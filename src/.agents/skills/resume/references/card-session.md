@@ -19,10 +19,8 @@ Before posting or rewriting a `Needs owner:` or `Returned:` comment, or writing 
    as section 7 says, followed by the `Run result` line, and the run goes on. Push authorisation stays the owner's yes,
    given after per-card presentation or in a batch review as section 7 says, and reaches the job by the route
    [owner-answer.md](owner-answer.md) names for it. The owner's reopening of the card session, which makes the checks
-   "Parking" gives a reopened session, is only the fallback. A small taste call is a choice inside the approved outcome
-   that no acceptance criterion settles; the job makes it and lists it under `**Taste calls I made**` in Not done. A
-   call that changes the outcome or product meaning is a decision. A card whose proof needs listening is built, with
-   what to listen for under `**Needs your ears**` and that proof named as untested. A card whose outcome is an answer,
+   "Parking" gives a reopened session, is only the fallback. A card whose proof needs listening is built, with what to
+   listen for under `**Needs your ears**` and that proof named as untested. A card whose outcome is an answer,
    not a change, ends in a written finding: a new document under `docs/`, indexed in `docs/README.md`, delivered like
    any card, with follow-up work as title-and-line entries under `Suggested cards`. In any card the job files no new
    card, a follow-up the "Owner gates" rule in `AGENTS.md` would file included. It lists at most 3 new cards it met, a

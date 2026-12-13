@@ -292,10 +292,10 @@ startable cards build meanwhile.
   then weighs a mechanism's recurring run time and upkeep against the failure it prevents, states that cost for any
   new or extended test or tooling, and names existing machinery the change makes unnecessary. A plan that sets the
   doing-less option aside quotes the card's words that require the extra it keeps, or asks the owner that trade-off
-  with the **Owner ask** below and builds only what the awaited answer approves. The build-seat choice keeps its
-  own rule: cost and latency break only equal-reliability ties. Use `builder` for bounded substantive
-  implementation, `builder-max` from the outset when uncertainty or failure consequence warrants deeper reasoning, and
-  `builder-lite` only for mechanical edits with strong verification and no remaining judgment.
+  with the **Owner ask** below. The build-seat choice keeps its own rule: cost and latency break only
+  equal-reliability ties. Use `builder` for bounded substantive implementation, `builder-max` from the outset when
+  uncertainty or failure consequence warrants deeper reasoning, and `builder-lite` only for mechanical edits with
+  strong verification and no remaining judgment.
 - Give the `architect` or `oracle` completed findings with `file:line` references and gaps or a bounded
   lookup. The seat dispatches its own `explorer` for the unresolved lookup and verifies the findings before
   judging. A Claude Code lookup names a distinct findings file such as `.claude/worklog/<branch>-discovery-<name>.md`.
@@ -315,8 +315,7 @@ startable cards build meanwhile.
   splits, stops or replans work for its estimated or actual size. An architect's finding that the card holds more
   than one independently demonstrable outcome goes to the owner as a split proposal before any build, and the
   session never narrows such a plan inline or merges slices to fit. A card that came out of a split is never split
-  again on a session's own judgment; only the owner starts another split. A parser, state machine, or general
-  framework the outcome did not name is a scope change and goes back to the owner before it is built.
+  again on a session's own judgment; only the owner starts another split.
 - Before implementation, fix each claim's observer, independent expectations and construction mode under
   `docs/TESTING-STRATEGY.md`. If the runnable baseline or observation is unavailable, use its alternative or stop.
   Model choice changes no admission. Label each new test `new behaviour` or
@@ -331,10 +330,16 @@ startable cards build meanwhile.
   runtime invalidate affected facts. Mark unknowns. Check selection and results on first run per the strategy.
   Static validity is not execution evidence. Receipt reuse alone governs passing receipts.
 - **Machinery rule.** Read [references/machinery.md](references/machinery.md) whole before a plan that adds to, changes or removes the workflow's scripts, tools, hooks or tests, or rewrites a testing strategy, a coding standard or the workflow text of `AGENTS.md`, and before a workflow-health assessment the owner asks for.
-- **Owner ask.** Once the plan is complete and every plan review finding settled, the session lists from the card and
-  the plan every owner action, as "Owner gates" in `AGENTS.md` defines one, that the work needs and the card does not
-  name, each with its limit. Where there is any, it asks the owner about all of them in one plain-language question with
-  a recommendation, and no builder is dispatched before the answer, which bounds the build. Where plan approval is on,
+- **Owner ask.** A detail the card does not write as a limit is illustrative. A job takes any authorised route that
+  keeps the approved outcome, stated limits, safeguards and strength of proof, and lists each choice no criterion
+  settles under `**Taste calls I made**` in the Summary. Where only an illustrative detail differs and the Problem
+  reproduces on the current environment, the job proves the fix there with evidence as strong and records what it
+  tested; otherwise each criterion left unproven stays `Untested`. Any other choice is work beyond the card, as
+  "Owner gates" in `AGENTS.md` says, and an owner question offers only viable options the job would defend. Once the
+  plan is complete and every plan review finding settled, the session lists from the card and the plan every owner
+  action, as "Owner gates" in `AGENTS.md` defines one, that the work needs and the card does not name, each with its
+  limit. Where there is any, it asks the owner about all of them in one plain-language question with a
+  recommendation, and no builder is dispatched before the answer, which bounds the build. Where plan approval is on,
   the list and the question are part of its presentation; in a run, the question parks the job as step 7 of
   [references/card-session.md](references/card-session.md) says.
 - **First step.** A card's `First step:` comment names its plan's first slice; once that slice is built, the session
@@ -358,13 +363,8 @@ startable cards build meanwhile.
   before the first builder dispatch.
 - Every edit goes to `builder-lite`, `builder`, or `builder-max` through `.agents/templates/builder-handoff.md`; the
   session never builds (AGENTS.md, Runtime notes), except that it makes a wording-only change and a mechanical change
-  itself. A change is wording-only when it touches no code, test, hook, guard or setting and its plan, after the plan
-  review of "4. Plan", fixes every replacement sentence word for word before any edit; a plan that owes no plan review
-  gets that same review first. Builders never run the full suite, never commit.
-- **Mechanical changes.** The session makes a change itself when it is mechanical as the `builder-lite` charter
-  defines, touches only files it has already read in this job, and one run of the slice's check proves it. A
-  failed run gets no second attempt: that change, and every slice carrying a `strict-tdd` claim, goes to a builder
-  seat through the usual handoff.
+  itself. A wording-only change's plan gets the plan review of "4. Plan" before any edit, even where none is otherwise
+  owed. Builders never run the full suite, never commit.
 - **Strict construction and clerical corrections.** Read
   [references/strict-construction.md](references/strict-construction.md) whole before the first handoff of any
   `strict-tdd` claim or of a review repair to one, and before authorizing any clerical correction.

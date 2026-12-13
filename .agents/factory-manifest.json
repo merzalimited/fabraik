@@ -235,7 +235,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "411caf6251c7a1d4dc6c2517f818bd1793bcb2614ac9cea6b902360f9fa59204"
+      "sha256": "0fe5c728b2155e869cf812e39b487c9039e60be3cf995f4e5f01e64893a62935"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -243,7 +243,7 @@
     },
     {
       "path": ".agents/skills/resume/references/card-session.md",
-      "sha256": "0e1d34a6e23b71bcd392462cfcc50dcd512f400bff1fbd17d16cb6ca4876066c"
+      "sha256": "6247113eb3d3158e130f700d01302a3056c424415239254e7c8491191e224f25"
     },
     {
       "path": ".agents/skills/resume/references/claim-reads.md",
@@ -375,7 +375,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "2ec52c0b9b6e09d3ee36bb9ada8a94b7e929d19e991760643c9e2e1a4199fe26"
+      "sha256": "e97d06ea08027786e5289626dc2528e6681d6b1451e6e31ffa68f3c7876c0b9c"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
@@ -427,7 +427,7 @@
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
-      "sha256": "e280215fb1dd20f5a0e545800b73eb8f50f16d7412736a245296133e82374f7d"
+      "sha256": "d778877eb1489db319c90979e0f06f7389e3593e8f753ddffed434febcc3f9b4"
     },
     {
       "path": ".agents/skills/to-tickets/references/wide-refactors.md",
@@ -903,7 +903,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "411caf6251c7a1d4dc6c2517f818bd1793bcb2614ac9cea6b902360f9fa59204"
+      "sha256": "0fe5c728b2155e869cf812e39b487c9039e60be3cf995f4e5f01e64893a62935"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
@@ -911,7 +911,7 @@
     },
     {
       "path": ".claude/skills/resume/references/card-session.md",
-      "sha256": "0e1d34a6e23b71bcd392462cfcc50dcd512f400bff1fbd17d16cb6ca4876066c"
+      "sha256": "6247113eb3d3158e130f700d01302a3056c424415239254e7c8491191e224f25"
     },
     {
       "path": ".claude/skills/resume/references/claim-reads.md",
@@ -1043,7 +1043,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "2ec52c0b9b6e09d3ee36bb9ada8a94b7e929d19e991760643c9e2e1a4199fe26"
+      "sha256": "e97d06ea08027786e5289626dc2528e6681d6b1451e6e31ffa68f3c7876c0b9c"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
@@ -1095,7 +1095,7 @@
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
-      "sha256": "e280215fb1dd20f5a0e545800b73eb8f50f16d7412736a245296133e82374f7d"
+      "sha256": "d778877eb1489db319c90979e0f06f7389e3593e8f753ddffed434febcc3f9b4"
     },
     {
       "path": ".claude/skills/to-tickets/references/wide-refactors.md",
@@ -1234,7 +1234,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "73ab3f2ec7bac5592bbc4ce7c612def2b6dedb86b83c4c43a698d6a7ab6f08de"
+      "sha256": "7e8b2321879b0704a0d2a2f88a6fb69fb91af2e89af8571fbcfc7dd5dda68b93"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",
