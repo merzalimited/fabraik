@@ -4,8 +4,8 @@
 
 The coordinator decides which Ready cards to start from the project's Herdr space. From the repository root, run
 `node scripts/coordinator.mjs open --login <login>` to open the saved runtime on fetched `main` in the `Coordinator`
-tab. Before any open, read [coordinator-runtime.md](coordinator-runtime.md): how each runtime starts, with which
-model and effort, and how to choose another for one open.
+tab. Before any open, and an Antigravity Coordinator at startup before its first host-only command, read
+[coordinator-runtime.md](coordinator-runtime.md).
 
 If the running Coordinator predates automatic root updates, close it, bring the root to a revision that supports
 them with one [Update local main](../../closeout/references/update-local-main.md) run, and open a fresh Coordinator
