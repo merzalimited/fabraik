@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto';
 import { gitEnvironment, regionText, MANIFEST_PATH } from './factory-sync.mjs';
 import { parseReleaseAsset, requireReleaseRepository, validReleaseTag, REQUIRABLE_SETTINGS } from './fabraik-release.mjs';
 import { readBlobs } from './workflow-pin.mjs';
-import { blankFencedBlocks } from './doc-lint.mjs';
 
 const COMMIT = /^[0-9a-f]{40}$/;
 const DECISIONS_HEADING = '## You must decide';
@@ -74,20 +73,18 @@ function groupsOf(root, revision, wanted) {
 
 // The bullets of the one section under heading, which ends at the next heading line or the end of the notes: blank lines
 // are skipped, `- ` opens a bullet and a line indented two spaces continues the open bullet; where accepted, one `none`
-// line stands for no bullet and must be the section's only line; any other line refuses. Headings inside fenced examples are not sections.
+// line stands for no bullet and must be the section's only line; any other line refuses.
 /** @param {string} notes @param {string} heading @param {string} name @param {(cause: string) => Error} refuse @param {boolean} [acceptsNone] */
 function bulletsOf(notes, heading, name, refuse, acceptsNone = false) {
   const lines = notes.split('\n');
-  const visible = blankFencedBlocks(notes).split('\n');
-  const sections = visible.flatMap((line, index) => (line === heading ? [index] : []));
+  const sections = lines.flatMap((line, index) => (line === heading ? [index] : []));
   if (sections.length === 0) throw refuse(`no ${heading} section`);
   if (sections.length > 1) throw refuse(`more than one ${heading} section`);
   /** @type {string[]} */
   const bullets = [];
   let nones = 0;
-  for (let index = sections[0] + 1; index < lines.length; index += 1) {
-    if (HEADING.test(visible[index])) break;
-    const line = lines[index];
+  for (const line of lines.slice(sections[0] + 1)) {
+    if (HEADING.test(line)) break;
     if (line.trim() === '') continue;
     if (acceptsNone && line === 'none') {
       nones += 1;
@@ -104,11 +101,11 @@ function bulletsOf(notes, heading, name, refuse, acceptsNone = false) {
 }
 
 // The one `Required settings:` line, which must precede the first `## ` heading: `none`, or distinct requirable names
-// joined by a comma and a space, kept in written order. Lines inside fenced examples are not read.
+// joined by a comma and a space, kept in written order.
 /** @param {string} notes @param {string} path */
 function requiredSettingsOf(notes, path) {
   const refuse = (/** @type {string} */ cause) => new Error(`invalid required settings declaration in ${path}: ${cause}`);
-  const lines = blankFencedBlocks(notes).split('\n');
+  const lines = notes.split('\n');
   const declarations = lines.flatMap((line, index) => (line.startsWith('Required settings:') ? [index] : []));
   if (declarations.length === 0) throw refuse('no Required settings line');
   if (declarations.length > 1) throw refuse('more than one Required settings line');
