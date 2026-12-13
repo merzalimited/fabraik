@@ -7,7 +7,6 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -2476,7 +2475,12 @@ const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === true;
 // resolves the open watch of `path` with that batch and settles what the panel started from it, and its `cancel()` resolves
 // it with [], as Herdr's do. A task whose start opens a watch keeps watching for good, so no settle waits for it; `svg` and `image` record the path they draw.
 // `setCache` sets the text `readTextFile` gives the panel's own `load()`, none where it is null; while `cacheGate` holds a
-// promise, that read takes the text set at its call and resolves only once the promise does, as a slow read would. `files` maps any other path to its text, null where unset; `render` is the panel's render, which fails the
+// promise, that read takes the text set at its call and resolves only once the promise does, as a slow read would. `files` maps any other path to its text, null where unset.
+// `writeTextFile(path, text, expected)` never settles where `droppedWrites` holds its path, as Herdr's call cancelled with
+// its closing copy; rejects with the cause `refusedWrites` maps its path to; rejects with "The file changed outside Herdr.
+// Reload before saving" where `files` holds other text than `expected`, null for none; and otherwise sets `files[path]`,
+// resolves null, and one turn of the event loop later resolves each open watch of its folder or an ancestor with `[path]`.
+// `render` is the panel's render, which fails the
 // test if it makes an `InputState`, as the kit forbids; `type` types into a drawn input and fires its change handlers, and
 // `emit` fires the handlers of one of its other events, such as `focus`, `blur` and `submit`, which Enter fires.
 // Focus handles hold focus one at a time, as a window does; `stopped` counts `cx.stop_propagation` calls; `opened` lists the
@@ -2484,12 +2488,16 @@ const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === true;
 // with `as` keeps its new name. `bindings` records `cx.bind_keys`.
 // By default `init` runs at load with a `spawn` that starts nothing, so no start-up work runs. With `lifecycle`, `init` waits
 // for `started()`, which runs it with the recording `cx`, so a test sets the cache first, and settles every task it started.
-// Each loaded module has one `AsyncLocalStorage` whose value is the copy whose code runs: a copy's `cx.spawn`, `task`, `started`
-// and `click` run their callbacks in it, and promise continuations keep the copy of the task that awaited, as Herdr's tasks keep
-// theirs. `host.close()` and each copy's `close()` run the panel's `close` in its copy, then mark the copy closed. The stub `exec`
-// notes the copy that called it, and where that copy has closed by the time the result would settle, it returns a promise that
-// never settles, as the worse reading of Herdr's cancellation of a closed copy's tasks has it; the option `closedExecs: 'settle'`
-// lets such a result settle late, the better reading.
+// Each loaded module has one `turn`, the copy whose turn runs or null, as Herdr runs the code a promise's resolution resumes
+// in the turn of the copy that resolved it.
+// A delivery sets `turn` to its copy and leaves it set: `started`, `task`, `click`, `close`, `emit`, `type` and `press` to theirs,
+// `batch` and a written file's watch delivery to each watch's owner, and each host call's result to its caller; `cx.spawn` sets
+// it to its own copy for the callback's synchronous start, then restores the turn it found.
+// `exec`, `readTextFile`, `writeTextFile` and `knownAgents` note `turn` as their caller, and where the caller has closed by the
+// time the result would settle, it never settles, as the worse reading of Herdr's cancellation of a closed copy's calls has it;
+// the option `closedCalls: 'settle'` lets such a result settle late, the better reading.
+// `watchFolder` records the turn that opened a watch as its `owner`.
+// `host.close()` and each copy's `close()` run the panel's `close` in its copy's turn, then mark the copy closed.
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
  * @typedef {ExecResult | ((program: string, args: string[], options?: { timeout?: number }) => ExecResult | Promise<ExecResult>)} Exec what the stub `exec` resolves
@@ -2498,11 +2506,26 @@ const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === true;
 /**
  * @param {Exec} execResult
  * @param {object} [props]
- * @param {{ lifecycle?: boolean, closedExecs?: 'never' | 'settle' }} [options]
+ * @param {{ lifecycle?: boolean, closedCalls?: 'never' | 'settle' }} [options]
  * @returns {Promise<PanelHost>}
  */
-async function loadPanel(execResult, props = {}, { lifecycle = false, closedExecs = 'never' } = {}) {
-  const copies = new AsyncLocalStorage();
+async function loadPanel(execResult, props = {}, { lifecycle = false, closedCalls = 'never' } = {}) {
+  /** @type {{ closed: boolean } | null} */
+  let turn = null;
+  // A host call made in `turn`, which settles in its caller's turn, and never where that caller has closed unless `closedCalls` is 'settle'.
+  const hostCall = async (/** @type {() => unknown} */ work) => {
+    const caller = turn;
+    let outcome;
+    try {
+      outcome = { value: await work() };
+    } catch (error) {
+      outcome = { error };
+    }
+    if (caller?.closed && closedCalls === 'never') await new Promise(() => {});
+    turn = caller;
+    if ('error' in outcome) throw outcome.error;
+    return outcome.value;
+  };
   const source = readFileSync(PANEL, 'utf8');
   const imports = [...source.matchAll(HOST_IMPORT)];
   assert.deepEqual(imports.map((found) => found[2]), ['gpui-kit', 'gpui-base', 'herdr'], 'the panel imports the three host modules once each');
@@ -2561,13 +2584,10 @@ async function loadPanel(execResult, props = {}, { lifecycle = false, closedExec
     TableRow: { new: (id, index) => element('table-row', id, { index }) },
     TableHead: { new: (id, index) => element('table-head', id, { index }) },
     TableCell: { new: (id, index) => element('table-cell', id, { index }) },
-    exec: async (/** @type {[string, string[], { timeout?: number }?]} */ ...call) => {
-      const caller = copies.getStore();
+    exec: (/** @type {[string, string[], { timeout?: number }?]} */ ...call) => hostCall(() => {
       calls.push(call);
-      const result = await (typeof execResult === 'function' ? execResult(...call) : execResult);
-      if (caller?.closed && closedExecs === 'never') await new Promise(() => {});
-      return result;
-    },
+      return typeof execResult === 'function' ? execResult(...call) : execResult;
+    }),
     appHome: () => '/herdr/home',
     props: () => activeProps,
     settings: () => host.settingsValue,
@@ -2580,10 +2600,10 @@ async function loadPanel(execResult, props = {}, { lifecycle = false, closedExec
       if (host.terminalList instanceof Error) throw host.terminalList;
       return host.terminalList;
     },
-    knownAgents: async () => {
+    knownAgents: () => hostCall(() => {
       if (host.agentPrograms instanceof Error) throw host.agentPrograms;
       return host.agentPrograms;
-    },
+    }),
     agents: () => host.agentList,
     panes: () => host.paneList,
     spaces: () => host.spaceList,
@@ -2591,7 +2611,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false, closedExec
     setAgentOrder: (addresses) => { host.agentOrders.push(addresses); return null; },
     watchFolder: (path) => {
       if (starting !== null) starting.watcher = true;
-      const entry = { path, settled: false, cancelled: false };
+      const entry = { path, owner: turn, settled: false, cancelled: false };
       /** @type {Promise<unknown> & { cancel?: () => void }} */
       const watch = new Promise((resolve, reject) => {
         entry.resolve = (paths) => { entry.settled = true; resolve(paths); };
@@ -2604,13 +2624,27 @@ async function loadPanel(execResult, props = {}, { lifecycle = false, closedExec
     },
     theme: () => host.theme ?? new Proxy({}, { get: (_target, name) => String(name) }),
     themes: () => host.themes ?? [],
-    readTextFile: async (path) => {
+    readTextFile: (path) => hostCall(async () => {
       if (path !== '/herdr/home/fabraik-queue/queue.json') return host.files[path] ?? null;
       assert.notEqual(cacheText, undefined, 'the test set no cache for the panel to read');
       const text = cacheText;
       if (host.cacheGate) await host.cacheGate;
       return text;
-    },
+    }),
+    writeTextFile: (path, text, expected) => hostCall(() => {
+      if (host.droppedWrites.has(path)) return new Promise(() => {});
+      if (host.refusedWrites.has(path)) throw new Error(host.refusedWrites.get(path));
+      if ((host.files[path] ?? null) !== expected) throw new Error('The file changed outside Herdr. Reload before saving');
+      host.files[path] = text;
+      const folder = dirname(path);
+      setImmediate(() => {
+        for (const watch of host.watches.filter((open) => !open.settled && (folder === open.path || folder.startsWith(`${open.path}/`)))) {
+          turn = watch.owner;
+          watch.resolve([path]);
+        }
+      });
+      return null;
+    }),
   };
   let mod;
   try {
@@ -2628,13 +2662,16 @@ async function loadPanel(execResult, props = {}, { lifecycle = false, closedExec
     const cx = {
       spawn: (run) => {
         const outer = starting;
+        const outerTurn = turn;
         const task = {};
         starting = task;
+        turn = copy;
         let done;
         try {
-          done = copies.run(copy, () => run(cx));
+          done = run(cx);
         } finally {
           starting = outer;
+          turn = outerTurn;
         }
         if (!task.watcher) pending.push(done);
         return done;
@@ -2664,13 +2701,17 @@ async function loadPanel(execResult, props = {}, { lifecycle = false, closedExec
     // Settles every task a start started.
     const task = async (start) => {
       const before = pending.length;
-      copies.run(copy, () => start(cx));
+      turn = copy;
+      start(cx);
       await drain(before);
     };
     // Presses a drawn control, as Herdr does unless it is off, and settles what the press started.
     const click = (button) => {
       const before = pending.length;
-      if (!isDisabled(button)) copies.run(copy, () => button.click({}, cx));
+      if (!isDisabled(button)) {
+        turn = copy;
+        button.click({}, cx);
+      }
       return settled(before);
     };
     const render = () => {
@@ -2684,9 +2725,10 @@ async function loadPanel(execResult, props = {}, { lifecycle = false, closedExec
       assert.deepEqual(madeWhileRendering, [], 'the panel makes no InputState while it renders');
       return tree;
     };
-    // Closes the copy as Herdr does: the panel's `close` runs in the copy, which then counts as closed.
+    // Closes the copy as Herdr does: the panel's `close` runs in the copy's turn, and the copy then counts as closed.
     const close = () => {
-      const closing = copies.run(copy, () => panel.close(cx));
+      turn = copy;
+      const closing = panel.close(cx);
       copy.closed = true;
       return closing;
     };
@@ -2717,6 +2759,8 @@ async function loadPanel(execResult, props = {}, { lifecycle = false, closedExec
     agentOrders: [],
     watches: [],
     refusedWatches: new Map(),
+    refusedWrites: new Map(),
+    droppedWrites: new Set(),
     handles,
     bindings,
     stopped: 0,
@@ -2746,19 +2790,25 @@ async function loadPanel(execResult, props = {}, { lifecycle = false, closedExec
       const open = host.watches.filter((watch) => watch.path === path && !watch.settled);
       assert.equal(open.length, 1, `one watch of ${path} is open, found ${open.length}`);
       const before = pending.length;
+      turn = open[0].owner;
       open[0].resolve(paths);
       // The watching task runs on to its next watch, and starts what the batch asks for, before the next turn.
       await new Promise((resolve) => { setImmediate(resolve); });
       await drain(before);
     },
     click,
-    emit: (input, event) => { for (const handler of input.state.handlers[event]) handler({}, cx); },
+    emit: (input, event) => {
+      turn = main.copy;
+      for (const handler of input.state.handlers[event]) handler({}, cx);
+    },
     type: (input, text) => {
+      turn = main.copy;
       input.state.text = text;
       for (const handler of input.state.handlers.change) handler({}, cx);
     },
     press: (keyName) => {
       const before = pending.length;
+      turn = main.copy;
       const found = [...walk(render())].find(([node]) => node.keyDown);
       assert.ok(found, 'the panel root handles key presses');
       found[0].keyDown({ key: keyName, keystroke: keyName, key_char: keyName, modifiers: { shift: false, control: false, alt: false, platform: false, function: false } }, cx);
@@ -3952,6 +4002,8 @@ test('a deliver menu the hook could not record offers no yes and says why', asyn
 // watchFolder contract; the deliver safeguard is the Decisions view's, as the test above pins it.
 const ASKS_FOLDER = `${HOME}/data/fabraik-asks`;
 const QUEUE_FOLDER = `${HOME}/fabraik-queue`;
+// The file a view writes to wake the inbox's watch of the queue folder.
+const WAKE = `${QUEUE_FOLDER}/wake`;
 const CLAUDE_CODE = { key: 'claude', name: 'Claude Code', icon: null, tint: false, tile: null, color: null, shell: false, agent: true };
 // Herdr's record of the session at `address`: in space `space-<n>` named `project<n>`, tab `tab-<n>` named `job <n>`.
 const herdrAgent = (address, status, n) => ({
@@ -5749,6 +5801,7 @@ test('with the inbox open a view\'s read and the one queued behind it run in the
   const inbox = await loadPanel((program, args) => (args[1] === 'refresh' ? reads.exec(program, args) : quiet(program, args)), {}, { lifecycle: true });
   const reads = heldReads((cache) => inbox.setCache(cache));
   inbox.setCache(readOfAge(1000));
+  inbox.files[WAKE] = 'left by an earlier run';
   await inbox.started();
   const asker = inbox.copy(DECISIONS);
   const asking = [asker.started()];
@@ -5786,8 +5839,8 @@ test('with no inbox open a read whose view closes is given up and read again by 
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const word = (view) => readHeader(view.render()).before[0];
   // Decisions presses Refresh while its read is held, and again where `queued`, so one more read waits behind it.
-  const closedScene = async (closedExecs, queued = true) => {
-    const host = await loadPanel((program, args) => reads.exec(program, args), DECISIONS, { lifecycle: true, closedExecs });
+  const closedScene = async (closedCalls, queued = true) => {
+    const host = await loadPanel((program, args) => reads.exec(program, args), DECISIONS, { lifecycle: true, closedCalls });
     const reads = heldReads((cache) => host.setCache(cache));
     host.setCache(readOfAge(1000));
     host.started();
@@ -5807,9 +5860,11 @@ test('with no inbox open a read whose view closes is given up and read again by 
   await nextTurn();
   assert.equal(refreshesOf(never.host).length, 2, '(i) the view that follows begins a read in place of the one given up');
   assert.equal(word(floor), 'Reading', '(i) the view that follows says Reading for it');
+  const atReplace = floor.notified;
   never.reads.release(2, readOfAge(0));
   await nextTurn();
   assert.notEqual(word(floor), 'Reading', '(i) the view that follows is idle once its read ends');
+  assert.ok(floor.notified > atReplace, '(i) the view that follows redraws as its read ends');
   await joining;
 
   // (ii) A closed copy's read ends late: that end never ends the read that replaced it.
@@ -5843,6 +5898,107 @@ test('with no inbox open a read whose view closes is given up and read again by 
   await nextTurn();
   assert.notEqual(word(opened), 'Reading', '(iii) the view that opened is idle once its read ends');
   await opening;
+});
+
+// The inbox of the tests below, whose refresh is held by `reads` and whose waiting menus are empty, over a young clean cache.
+const heldInbox = async () => {
+  const quiet = menusPrint(() => ({ items: [], problems: [] }));
+  const inbox = await loadPanel((program, args) => (args[1] === 'refresh' ? reads.exec(program, args) : quiet(program, args)), {}, { lifecycle: true });
+  const reads = heldReads((cache) => inbox.setCache(cache));
+  inbox.setCache(readOfAge(1000));
+  return { inbox, reads };
+};
+// The status word a view header draws before its read time, or undefined for none.
+const statusWord = (view) => readHeader(view.render()).before.find((text) => text.startsWith('Reading'));
+
+// new behaviour: with the inbox open, a read whose wake cannot be written ends as a failed read the view shows, and a later
+// press reads once the wake can be written. Expectations from card #327's criterion 1 ("cleanly updates the active view when
+// the refresh completes or fails") and criterion 2 ("shows clear active/failed status").
+test('with the inbox open a read whose wake cannot be written ends as a failed read that the view shows, and a later press reads once the wake can be written', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const { inbox, reads } = await heldInbox();
+  inbox.refusedWrites.set(WAKE, 'disk full');
+  await inbox.started();
+  const view = inbox.copy(DECISIONS);
+  const tasks = [view.started()];
+  await nextTurn();
+  assert.equal(refreshesOf(inbox).length, 0, 'a view opened over a young clean read reads nothing');
+  tasks.push(view.click(refreshControl(view.render())));
+  await nextTurn();
+  assert.equal(refreshesOf(inbox).length, 0, 'no read begins where the wake could not be written');
+  const failed = view.render();
+  assert.equal(statusWord(view), undefined, 'the view shows no status word once the read has failed');
+  assert.equal(readHeader(failed).label, 'Refresh, the last read failed', 'Refresh says the last read failed');
+  assert.ok(strings(failed).includes('Refresh failed: the Inbox could not be asked to read: disk full'), `the view names the failed wake: ${strings(failed).join(' | ')}`);
+  inbox.refusedWrites.delete(WAKE);
+  tasks.push(view.click(refreshControl(view.render())));
+  await reads.reached(1);
+  reads.release(1, readOfAge(0));
+  await nextTurn();
+  assert.equal(statusWord(view), undefined, 'the view is idle once the later read ends');
+  assert.ok(!strings(view.render()).some((text) => text.startsWith('Refresh failed:')), 'the later read clears the failure');
+  await Promise.all(tasks);
+});
+
+// new behaviour: when the inbox closes while it runs a read, the view that follows begins a read in its place and redraws when
+// it ends. Expectation from the plan's decision "every open view always reaches idle".
+test('when the inbox closes while it runs a read, the view that follows begins a read in its place and redraws when it ends', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const { inbox, reads } = await heldInbox();
+  await inbox.started();
+  const view = inbox.copy(FLOOR);
+  const tasks = [view.started()];
+  await nextTurn();
+  tasks.push(view.click(refreshControl(view.render())));
+  await reads.reached(1);
+  inbox.close();
+  await nextTurn();
+  assert.equal(refreshesOf(inbox).length, 2, "the view begins a read in place of the inbox's");
+  assert.equal(statusWord(view), 'Reading', 'the view says Reading for its read');
+  const atReplace = view.notified;
+  reads.release(2, readOfAge(0));
+  await nextTurn();
+  assert.equal(statusWord(view), undefined, 'the view is idle once its read ends');
+  assert.ok(view.notified > atReplace, 'the view redraws once its read ends');
+  await Promise.all(tasks);
+});
+
+// new behaviour: with the inbox open, a press in any open view wakes the inbox again while it has not begun the read, so a wake
+// lost with its closing view never leaves the read stuck. Expectations from card #327's criterion 2 ("stays clickable during an
+// active refresh (joining or queueing one follow-up read)") and the plan's decision "a queued follow-up always starts, and every
+// open view always reaches idle".
+test('with the inbox open a press in any open view wakes the inbox again while it has not begun the read, so a wake lost with its closing view never leaves the read stuck', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const { inbox, reads } = await heldInbox();
+  inbox.droppedWrites.add(WAKE);
+  await inbox.started();
+  const asker = inbox.copy(DECISIONS);
+  asker.started();
+  await nextTurn();
+  asker.click(refreshControl(asker.render()));
+  await nextTurn();
+  assert.equal(refreshesOf(inbox).length, 0, 'a lost wake begins no read');
+  assert.equal(statusWord(asker), 'Reading', 'the view that asked says Reading');
+  asker.close();
+  inbox.droppedWrites.delete(WAKE);
+  const next = inbox.copy(FLOOR);
+  const following = [next.started()];
+  await nextTurn();
+  assert.equal(refreshesOf(inbox).length, 0, 'a view that joins writes no wake');
+  assert.equal(statusWord(next), 'Reading', 'the view that follows says Reading');
+  following.push(next.click(refreshControl(next.render())));
+  await reads.reached(1);
+  assert.equal(refreshesOf(inbox).length, 1, 'a press wakes the inbox again and the read begins');
+  assert.equal(statusWord(next), 'Reading, one more queued', 'the press queues one more read');
+  reads.release(1, readOfAge(0));
+  await reads.reached(2);
+  assert.equal(refreshesOf(inbox).length, 2, 'the queued read begins once the first ends');
+  assert.equal(statusWord(next), 'Reading', 'the view that follows says Reading for the queued read');
+  reads.release(2, readOfAge(0));
+  await nextTurn();
+  assert.equal(statusWord(next), undefined, 'the view that follows is idle once the queued read ends');
+  assert.equal(refreshesOf(inbox).length, 2, 'at most one read runs and one waits');
+  await Promise.all(following);
 });
 
 // new behaviour: a view reuses a clean read younger than 30 seconds, and a Board so opened still reads its merge reports.
