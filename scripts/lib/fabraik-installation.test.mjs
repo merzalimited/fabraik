@@ -504,6 +504,10 @@ function fixtureExec(replies) {
     assert.ok(Object.hasOwn(replies, args[1]), `unexpected gh call ${args[1]}`); return replies[args[1]];
   };
 }
+/** Records each call's path in `paths` for one invocation, delegating to `exec`. */
+function recordingExec(exec, paths) {
+  return (args) => { paths.push(args[1]); return exec(args); };
+}
 function gitAt(target, ...args) {
   const run = spawnSync('git', ['-C', target, ...args], { encoding: 'utf8', env: { ...gitEnvironment(), GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(target, 'absent-global-config') } });
   assert.equal(run.status, 0, run.stderr); return run.stdout;
@@ -3127,7 +3131,10 @@ test('update applies changed runtimes, greptile, herdr and docSweep settings at 
   let seen = await checked(sameTag);
   assert.equal(seen.status, 1, seen.output); assert.deepEqual(seen.drift, toggled);
   let before = snapshot(f.target); let lines = [];
-  assert.equal(await runUpdate({ target: f.target, source, tag: TAG, exec: sameTag, log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  const firstCalls = [];
+  assert.equal(await runUpdate({ target: f.target, source, tag: TAG, exec: recordingExec(sameTag, firstCalls), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.equal(lines.some((line) => line.startsWith('adopt:')), false, lines.join('\n'));
+  assert.equal(firstCalls.includes(`repos/${CANONICAL}/releases?per_page=100`), false);
   assert.equal(lines.at(-1), owed); assert.notEqual(realpathSync(f.target), realpathSync(main.target));
   assert.deepEqual(changedPaths(before, snapshot(f.target)), toggled);
   assert.equal(text(greptile), addon); assert.equal(absent(SEAT_PATH), undefined); assert.equal(absent(sweep), undefined);
@@ -3138,7 +3145,10 @@ test('update applies changed runtimes, greptile, herdr and docSweep settings at 
   commitFixture(f.target);
   // The same release again is a verified no-op that still names the setup the machine owes, and writes nothing.
   before = snapshot(f.target); lines = [];
-  assert.equal(await runUpdate({ target: f.target, source, tag: TAG, exec: sameTag, log: (line) => lines.push(line) }), 3, lines.join('\n'));
+  const noopCalls = [];
+  assert.equal(await runUpdate({ target: f.target, source, tag: TAG, exec: recordingExec(sameTag, noopCalls), log: (line) => lines.push(line) }), 3, lines.join('\n'));
+  assert.equal(lines.some((line) => line.startsWith('adopt:')), false, lines.join('\n'));
+  assert.equal(noopCalls.includes(`repos/${CANONICAL}/releases?per_page=100`), false);
   assert.match(lines.at(-2), /verified no-op/); assert.equal(lines.at(-1), owed);
   assert.deepEqual(snapshot(f.target), before);
   // Step 2, a newer release: both runtimes and the sweep back on, both add-ons off.
@@ -4108,7 +4118,10 @@ test('update reports partial I/O failure honestly', async (t) => {
   // A rollback leaves the loose objects activation wrote unreferenced, for git gc; the index rows are compared below.
   const withoutObjects = (files) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.startsWith('.git/objects/')));
   const customers = customerSnapshot(f.target); const before = withoutObjects(snapshot(f.target)); const rows = gitAt(f.target, 'ls-files', '--stage'); const lines = [];
-  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 1, lines.join('\n'));
+  const calls = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: recordingExec(fixtureExec(f.replies), calls), log: (line) => lines.push(line) }), 1, lines.join('\n'));
+  assert.equal(lines.some((line) => line.startsWith('adopt:')), false, lines.join('\n'));
+  assert.equal(calls.includes(`repos/${CANONICAL}/releases?per_page=100`), false);
   const restored = /refused and the previous files were restored: cannot record [^"\r\n]*shared\/new\.txt as /;
   assert.match(lines.join('\n'), restored);
   assert.deepEqual(withoutObjects(snapshot(f.target)), before);
