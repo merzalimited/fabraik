@@ -38,7 +38,7 @@ import { View, div, image, svg } from "gpui-kit";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { v_flex, h_flex, TextView, Button, Toggle, InputState, Input, Progress, ProgressTrack, ProgressIndicator, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
-import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings } from "herdr";
+import { exec, appHome, readTextFile, writeTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings } from "herdr";
 
 // Herdr's longest exec: queue.mjs gives each repository's reader up to 120 s, all at once.
 const EXEC_OPTIONS = { timeout: 600000 };
@@ -1238,16 +1238,17 @@ async function runQueue(home, ...args) {
 }
 
 // The one read of the tracker every view copy shares, since Herdr runs this module once for all copies of the mod. Reads
-// are numbered from 1 in the order they start: `started` is the latest's number, `settled` the last to end, `lastGood`
-// the last to succeed and `lastFailed` the last to fail, 0 for none; `running` is the current read's promise, which
-// settles once its bookkeeping is done or the read is given up, or null, and `end` resolves it; `queued` whether one more
-// read starts when it ends; and `failure` the last failed read's line, kept until a read succeeds. `runner` is the copy
-// whose task runs the current read and those queued behind it, or null: the first of `hosts`, the inbox copies whose
-// cache-watch task runs reads, or else the copy that asked. `handed` settles, and `hand` resolves it, each time a read is
-// handed to a host. Herdr may never settle an `exec` a closed copy called, so a read whose runner closes is given up,
+// are numbered from 1 in the order they start: `started` is the latest's number, `begun` the last whose `exec` its runner
+// has called, `settled` the last to end, `lastGood` the last to succeed and `lastFailed` the last to fail, 0 for none;
+// `running` is the current read's promise, which settles once its bookkeeping is done, or once the read is given up or
+// failed for want of a wake, or null, and `end` resolves it; `queued` whether one more read starts when it ends; and
+// `failure` the last failed read's line, kept until a read succeeds. `runner` is the copy whose task runs the current read
+// and those queued behind it, or null: the first of `hosts`, the inbox copies whose cache-watch task runs reads, or else
+// the copy that asked. Herdr may never settle an `exec` a closed copy called, so a read whose runner closes is given up,
 // leaving `settled` below `started`.
 const sharedRead = {
   started: 0,
+  begun: 0,
   settled: 0,
   lastGood: 0,
   lastFailed: 0,
@@ -1261,16 +1262,7 @@ const sharedRead = {
   runner: null,
   /** @type {Set<Queue>} */
   hosts: new Set(),
-  /** @type {Promise<void>} */
-  handed: Promise.resolve(),
-  hand: () => {},
 };
-handOver();
-
-// Replaces `handed` with a promise that `hand` resolves.
-function handOver() {
-  sharedRead.handed = new Promise((resolve) => { sharedRead.hand = resolve; });
-}
 
 // Numbers the next read and makes its promise.
 function nextRead() {
@@ -1279,26 +1271,53 @@ function nextRead() {
   sharedRead.running = new Promise((resolve) => { sharedRead.end = resolve; });
 }
 
-// Begins a read and returns its number; the only place a read begins. A host runs it in its own task, or else the copy
-// that asked runs it in a task of its own.
+// Begins a read and returns its number; the only place a read begins. A host runs it in its own cache-watch turn, woken
+// by the wake file, or else the copy that asked runs it in a task of its own.
 function beginReads(copy, cx) {
   nextRead();
+  const read = sharedRead.started;
   const [host] = sharedRead.hosts;
   sharedRead.runner = host ?? copy;
-  if (host !== undefined) {
-    sharedRead.hand();
-    handOver();
-  } else {
-    cx.spawn(() => copy.runReads());
+  if (host !== undefined) writeWake(copy.home).catch((error) => wakeFailed(read, error));
+  else cx.spawn(() => copy.runReads());
+  return read;
+}
+
+// Wakes the inbox's cache watch. Herdr writes only over the text the file holds, so that text is passed; a write refused
+// because the file changed since its read means another write landed after this request, which wakes the inbox too.
+// Nothing reads the file's text for meaning.
+async function writeWake(home) {
+  const path = `${home}/fabraik-queue/wake`;
+  const before = await readTextFile(path);
+  try {
+    await writeTextFile(`${home}/fabraik-queue/wake`, `${Date.now()} ${sharedRead.started}`, before);
+  } catch (error) {
+    if (await readTextFile(path) === before) throw error;
   }
-  return sharedRead.started;
+}
+
+// Ends, as failed, a read the inbox could not be woken for, and any queued behind it, unless a later read has started,
+// the inbox has begun it or no inbox runs it.
+function wakeFailed(read, error) {
+  if (sharedRead.started !== read || sharedRead.begun >= read || !sharedRead.hosts.has(/** @type {Queue} */ (sharedRead.runner))) return;
+  if (sharedRead.queued) sharedRead.started += 1;
+  sharedRead.settled = sharedRead.lastFailed = sharedRead.started;
+  sharedRead.failure = `the Inbox could not be asked to read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`;
+  sharedRead.queued = false;
+  sharedRead.runner = null;
+  sharedRead.running = null;
+  sharedRead.end();
 }
 
 // The number of the read that answers a request, always one begun after it: during a read it queues one more, however
-// many ask.
+// many ask. While the inbox has not begun the current read, each request writes its wake again, so a wake lost with the
+// copy that wrote it never leaves the read waiting.
 function requestRead(copy, cx) {
   if (sharedRead.running === null) return beginReads(copy, cx);
   sharedRead.queued = true;
+  if (sharedRead.hosts.has(/** @type {Queue} */ (sharedRead.runner)) && sharedRead.begun < sharedRead.started) {
+    writeWake(copy.home).catch((error) => wakeFailed(sharedRead.started, error));
+  }
   return sharedRead.started + 1;
 }
 
@@ -1564,13 +1583,11 @@ export default class Queue extends View {
 
   // Loads the saved queue again at each batch of changes under its folder, so a read a view makes in an overlay reaches the
   // inbox's deliver menus. The next watch starts before each load, so a write during that load starts another. The same task
-  // runs each read handed to this copy, so a view's read and the one queued behind it outlive the view; once it stops, a
-  // read it runs is given up.
+  // runs, in this copy's own turn, each read a view names this copy to run: the view's wake write is a batch, and the
+  // read and the one queued behind it outlive the view. Once the task stops, a read it runs is given up.
   watchCache(cx) {
     cx.spawn(async (cx) => {
       let watch = this.watch(`${this.home}/fabraik-queue`);
-      // Whether a batch, not a handed read, woke the task; made once per watch, so a failed watch is handled once.
-      let batched = watch.then(() => true);
       sharedRead.hosts.add(this);
       while (!this.closed) {
         if (sharedRead.runner === this) {
@@ -1578,7 +1595,7 @@ export default class Queue extends View {
           continue;
         }
         try {
-          if (!await Promise.race([batched, sharedRead.handed.then(() => false)])) continue;
+          await watch;
         } catch (error) {
           this.watches.delete(watch);
           this.watchFailure = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
@@ -1588,7 +1605,6 @@ export default class Queue extends View {
         this.watches.delete(watch);
         if (this.closed) break;
         watch = this.watch(`${this.home}/fabraik-queue`);
-        batched = watch.then(() => true);
         await this.load();
         cx.notify();
       }
@@ -1600,6 +1616,7 @@ export default class Queue extends View {
   async runReads() {
     for (;;) {
       const read = sharedRead.started;
+      sharedRead.begun = read;
       const { failure } = await this.run("refresh", JSON.stringify(menuTerminalReports()));
       if (sharedRead.runner !== this) return;
       sharedRead.settled = read;
@@ -1756,7 +1773,8 @@ export default class Queue extends View {
   }
 
   // Follows the shared read and any queued behind it to their ends, loading and redrawing at each; one task per copy. A
-  // closed copy stops, and a live one begins the read that replaces one given up.
+  // closed copy stops. A live one begins the read that replaces one given up and awaits it straight away, since it may
+  // wake in the turn of the copy that gave the read up, where it makes no call.
   follow(cx) {
     if (this.following) return;
     this.following = true;
@@ -1764,7 +1782,10 @@ export default class Queue extends View {
       while (sharedRead.running !== null) {
         await sharedRead.running;
         if (this.closed) break;
-        if (sharedRead.running === null && sharedRead.settled < sharedRead.started) requestRead(this, cx);
+        if (sharedRead.running === null && sharedRead.settled < sharedRead.started) {
+          requestRead(this, cx);
+          continue;
+        }
         await this.loadFresh();
         this.readMerges(cx);
         cx.notify();

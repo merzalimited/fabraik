@@ -12660,9 +12660,10 @@ test('no panel or queue path writes input to a job terminal', {
   const calls = existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean) : [];
   for (const call of calls) assert.doesNotMatch(call, /\b(send|keys|interrupt|put|paste|type)\b/, `a queue path reached a terminal: ${call}`);
 
-  // The panel runs only the queue script and no Herdr action that sends input. The queue can read the live terminal for a
-  // Codex answer through one shell-free hc get, with all other terminal program references refused. Parsing both files
-  // lets the check inspect each Herdr exec or run call and program literal regardless of its quotes or spacing.
+  // The panel runs only the queue script and no Herdr action that sends input. Its one file write is its wake file in its
+  // own folder. The queue can read the live terminal for a Codex answer through one shell-free hc get, with all other
+  // terminal program references refused. Parsing both files lets the check inspect each Herdr exec or run call and
+  // program literal regardless of its quotes or spacing.
   // The parser is a development package, which an installed copy may lack: there this check skips and the rest still runs.
   let espree;
   try {
@@ -12677,8 +12678,14 @@ test('no panel or queue path writes input to a job terminal', {
   const imports = (tree, from) => tree.body.filter((node) => node.type === 'ImportDeclaration' && from.includes(node.source.value)).flatMap((node) => node.specifiers);
   const herdr = imports(panel, ['herdr']);
   assert.ok(herdr.length > 0 && herdr.every((specifier) => specifier.type === 'ImportSpecifier'), 'the panel imports Herdr by name');
-  for (const { imported } of herdr) assert.doesNotMatch(imported.name, /send|input|key|paste|type|write/i, `the panel imports Herdr's ${imported.name}`);
+  for (const { imported } of herdr) {
+    if (imported.name !== 'writeTextFile') assert.doesNotMatch(imported.name, /send|input|key|paste|type|write/i, `the panel imports Herdr's ${imported.name}`);
+  }
   const local = (name) => herdr.find((specifier) => specifier.imported.name === name)?.local.name;
+  if (local('writeTextFile') !== undefined) {
+    const writes = [...syntaxNodes(panel)].filter((node) => node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === local('writeTextFile'));
+    assert.ok(writes.length === 1 && writes.every(({ arguments: [path] }) => path?.type === 'TemplateLiteral' && path.quasis.at(-1).value.cooked === '/fabraik-queue/wake'), 'the panel writes only its own wake file');
+  }
   const firstArguments = (name) => [...syntaxNodes(panel)]
     .filter((node) => node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === local(name))
     .map((node) => fixedText(node.arguments[0]));
