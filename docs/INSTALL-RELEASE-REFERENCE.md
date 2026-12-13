@@ -156,7 +156,7 @@ its kind and name, says when it applies in a sentence starting `Applies where` a
 checked against the reviewed head because the tag does not exist yet; its `Apply it through` link reaches an existing
 route that applies it. The build refuses notes with no `You can adopt` section or more than one, a line in it that is
 neither a bullet, its continuation nor `none`, a blank bullet, a section with neither a bullet nor a sole `none`, and
-`none` beside a bullet or another `none`; what each bullet says stays with this review. The build also refuses notes holding a code fence or an HTML comment anywhere and names the first such line, so no example can stand for a section or the `Required settings` line. It also asks for the compatibility, migration and permissions claims and for any sentence that
+`none` beside a bullet or another `none`; what each bullet says stays with this review. The build reads the notes line by line, not as rendered Markdown: a line equal to a section heading opens that section and a line starting `Required settings:` is the declaration, wherever either sits. It refuses a line whose first non-space characters are three or more backticks or tildes, or that holds `<!--`, and names the first such line; any other layout that could hide or imitate a section, such as an HTML block or a quoted example, stays with this review. It also asks for the compatibility, migration and permissions claims and for any sentence that
 contradicts the rule it summarizes. Findings settle under the **Finding bar**,
 **Repair** and **Repair stop** bullets of
 [the review reference](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review).

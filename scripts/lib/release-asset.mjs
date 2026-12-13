@@ -10,7 +10,7 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const DECISIONS_HEADING = '## You must decide';
 const DECLARATION = /^Required settings: `(.*)`$/;
 const HEADING = /^#{1,6}(?: |$)/;
-// The section readers read lines, not Markdown, so release notes hold no fenced example or comment that could stand for a section or the Required settings line.
+// The section readers read lines, not Markdown; refusing fence and comment lines catches the common ways an example could stand for a section or the Required settings line, and the release-notes review owns the rest.
 const FENCE_OR_COMMENT = /^\s*(`{3,}|~{3,})|<!--/;
 // The per-object bound; readBlobs reads any one blob whole, so sizes are checked first.
 const MAX_OBJECT = 64 * 1024 * 1024;
