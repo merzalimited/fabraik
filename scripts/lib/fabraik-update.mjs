@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util';
 import { activate, capture, parseRows } from './activation.mjs';
 import { MANIFEST_PATH, gitEnvironment, honoursFileModes, isGithubRepository, parseManifest, regionText, renderSeat, replaceRegion } from './factory-sync.mjs';
-import { CANONICAL, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
+import { CANONICAL, listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
 import { MANUAL_LIMIT } from './repository-shape.mjs';
 import { checkContained, DOCS_SITE_WORKFLOW, isRecord, leftOutCause, readSettingsFile, SETTINGS_PATH } from './runtimes.mjs';
 import { blankFencedBlocks } from './doc-lint.mjs';
@@ -46,6 +46,8 @@ const RETIRED_REFERENCE_PATHS = [
   'docs-site/src/components/ReferenceTable.js',
 ];
 const RESTORE_RETIRED_BASELINE = "save your edits outside the managed paths, restore the verified release's bytes and mode in the commit and working copy, then retry";
+// Each skipped load makes its own release requests, anonymous and rate-limited per address for a public release.
+const MAX_SKIPPED_RELEASES = 10;
 /**
  * @overload
  * @param {string} target
@@ -498,6 +500,40 @@ async function apply(plan, log) {
   log(`update: incomplete (${quote(result.cause)}); every other path was restored; left as they now stand: ${result.kept.join('; ')}. Review each, save any edits you want to keep, then retry.`);
   return 4;
 }
+// A detail safe to publish: an exit status or an error code, never a message, which can carry a path or gh's stderr.
+function safeDiagnostic(error) {
+  for (const value of [error, error?.cause]) if (Number.isSafeInteger(value?.status)) return `status ${value.status}`;
+  for (const value of [error, error?.cause]) if (typeof value?.code === 'string' && /^[A-Z][A-Z0-9_]{0,39}$/.test(value.code)) return value.code;
+  return undefined;
+}
+async function adoptLines({ previous, next, from, to, exec }) {
+  if (from === to && previous.metadata.id === next.metadata.id) return [];
+  const own = (release) => release.adoptable === null
+    ? [`adopt: ${release.metadata.tag}: none (release predates the list)`]
+    : release.adoptable.length ? release.adoptable.map((entry) => `adopt: ${release.metadata.tag}: ${quote(entry)}`) : [`adopt: ${release.metadata.tag}: none`];
+  const unavailable = (cause) => [`adopt: unavailable (${quote(cause)}); read the notes of each release in between`, ...own(next)];
+  const failed = (stage, error) => { const diagnostic = safeDiagnostic(error); return diagnostic ? `${stage} (${diagnostic})` : stage; };
+  if (from !== to) return unavailable(`the installed release is on ${from} and the new one on ${to}`);
+  let catalog;
+  try { catalog = await listReleases({ exec, canonical: to }); } catch (error) { return unavailable(failed(`the release catalog of ${to} could not be read`, error)); }
+  // The match fabraik check uses: id, tag and publication time.
+  const at = (release) => catalog.findIndex((row) => row.id === release.metadata.id && row.tag === release.metadata.tag && row.publishedAt === release.publishedAt);
+  const start = at(previous);
+  if (start < 0) return unavailable(`installed release ${previous.metadata.tag} is not in the release catalog as verified`);
+  const end = at(next);
+  if (end < 0) return unavailable(`release ${next.metadata.tag} is not in the release catalog as verified`);
+  if (end < start) return unavailable(`release ${next.metadata.tag} was published before the installed release ${previous.metadata.tag}`);
+  const skipped = catalog.slice(start + 1, end);
+  if (skipped.length > MAX_SKIPPED_RELEASES) return unavailable(`${skipped.length} releases lie between ${previous.metadata.tag} and ${next.metadata.tag}, more than the ${MAX_SKIPPED_RELEASES} an update loads`);
+  const lines = [];
+  for (const row of skipped) {
+    let release;
+    try { release = await loadRelease({ tag: row.tag, exec, canonical: to }); } catch (error) { return unavailable(failed(`release ${row.tag} could not be loaded and verified`, error)); }
+    if (release.metadata.id !== row.id || release.publishedAt !== row.publishedAt) return unavailable(`release ${row.tag} differs from its catalog entry`);
+    lines.push(...own(release));
+  }
+  return [...lines, ...own(next)];
+}
 export function validUpdateTags(tag, from) {
   return validReleaseTag(tag) && (from === undefined || validReleaseTag(from));
 }
@@ -564,6 +600,7 @@ export async function runUpdate({ target, source, canonical = CANONICAL, tag, fr
     }
     if (code === 0) {
       if (plan.writes.some(({ path }) => path === DOCS_SITE_WORKFLOW)) log(`docs site: ${DOCS_SITE_WORKFLOW} builds the site on each push to main and keeps it as the build output docs-site; it publishes nowhere, so publish that output with a workflow of your own, as the distribution's docs/INSTALL-DOCS-SITE.md says`);
+      for (const line of await adoptLines({ previous, next, from: local.canonical, to: canonical, exec })) log(line);
       owed();
     }
     return code;
