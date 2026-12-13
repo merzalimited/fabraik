@@ -152,8 +152,8 @@ test('a judged branch whose head is missing fails loud instead of passing on an 
 // The central workflow's tests read the file inside their own bodies, so each fails alone while it is absent.
 const CENTRAL_PATH = '.github/workflows/sweep-scope-product.yml';
 const CENTRAL_CONDITION = "github.event_name == 'pull_request' && (startsWith(github.head_ref, 'docs-sweep/') || startsWith(github.head_ref, 'docs-triage/'))";
-const CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7';
-const SETUP_NODE = 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6';
+const CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1';
+const SETUP_NODE = 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38';
 const CENTRAL_GUARD_RUN = `set -euo pipefail
 if [[ -z "$FABRAIK_REPOSITORY" || ! "$FABRAIK_SHA" =~ ^[0-9a-f]{40}$ ]]; then
   echo "sweep-scope: GitHub named no pinned Fabraik commit for this workflow" >&2
@@ -197,7 +197,7 @@ test('ANTI-REGRESSION: the central sweep check holds a read-only token and reach
 });
 
 test("ANTI-REGRESSION: the central sweep check runs Fabraik's evaluator from its own pinned commit, never the candidate's tree", () => {
-  const { text, job } = readCentral();
+  const { job } = readCentral();
   assert.deepEqual(job.steps.map((step) => Object.keys(step).sort()), [
     ['env', 'run'],
     ['uses', 'with'],
@@ -225,7 +225,6 @@ test("ANTI-REGRESSION: the central sweep check runs Fabraik's evaluator from its
     'persist-credentials': false,
   });
   assert.deepEqual(node.with, { 'node-version': '26.13.1' });
-  assert.deepEqual(job.steps.map((step) => step.run).filter((run) => /\bnpm\b/.test(run ?? '')), [install.run]);
   assert.equal(install.run, 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix fabraik');
   assert.equal(check['working-directory'], 'product');
   assert.deepEqual(check.env, {
@@ -233,9 +232,9 @@ test("ANTI-REGRESSION: the central sweep check runs Fabraik's evaluator from its
     BASE_SHA: '${{ github.event.pull_request.base.sha }}',
   });
   assert.equal(check.run, CENTRAL_CHECK_RUN);
-  // The `# v` comment is not in the parsed value, so the pins are matched in the text.
-  assert.equal(text.split(`- uses: ${CHECKOUT}\n`).length - 1, 2);
-  assert.equal(text.split(`- uses: ${SETUP_NODE}\n`).length - 1, 1);
+  assert.equal(product.uses, CHECKOUT);
+  assert.equal(fabraik.uses, CHECKOUT);
+  assert.equal(node.uses, SETUP_NODE);
 });
 
 test('the central job condition judges only sweep and triage pull requests and alone reads the branch name', () => {
@@ -243,6 +242,7 @@ test('the central job condition judges only sweep and triage pull requests and a
   assert.deepEqual(Object.keys(document.jobs), ['scope']);
   assert.equal(job.if, CENTRAL_CONDITION);
   assert.deepEqual(Object.keys(job).sort(), ['if', 'runs-on', 'steps', 'timeout-minutes']);
+  assert.equal(job['runs-on'], 'ubuntu-latest');
   assert.doesNotMatch(JSON.stringify(job.steps), /head_ref|head\.ref/);
   for (const { run } of job.steps) if (run) assert.doesNotMatch(run, /\$\{\{/);
 });

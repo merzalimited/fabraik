@@ -221,36 +221,6 @@ auto-merge step. That step says to require the check named `sweep-scope` and cre
 [the sweep add-on](INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on) says. The command numbers the steps
 after it one higher. Where the answer is no, the sweep step and the three format pages are absent.
 
-### The sweep-scope check for a zero-copy product
-
-A zero-copy product carries no Fabraik file. It gets the required `sweep-scope` check from Fabraik's central workflow
-instead, through an organisation ruleset, so you add no sweep file and no status-check step to the product.
-
-To enrol products, an organisation on GitHub Team or Enterprise adds one organisation ruleset:
-
-1. Target the zero-copy products and their default branch, with no bypass actor.
-2. Add the rule "Require workflows to pass before merging".
-3. Name `merzalimited/fabraik` as the source repository, `.github/workflows/sweep-scope-product.yml` as the path and
-   `main` as the ref.
-
-This rule replaces requiring a `sweep-scope` status check. The rule names the source, so a candidate's own workflow
-cannot stand in for it.
-
-The check judges a pull request from a `docs-sweep/` or `docs-triage/` branch against the product's own scope table in
-`docs/DOC-SWEEP.md`, read at the pull request's base. Every other pull request skips the job without a runner, and
-GitHub reports the check as passing. A merge group reports a skipped run, so it does not judge a queued candidate
-again.
-
-These limits apply:
-
-- Change the product's `docs/DOC-SWEEP.md` only through the product's own reviewed pull request. The check does not
-  judge an ordinary branch, so the reviewer of a policy change there is the control.
-- A pull request from a fork with a sweep-prefixed branch fails closed, because the check never fetches its head.
-- The sweep and triage routines run the full-copy script `scripts/sweep-scope-check.mjs` locally, so a zero-copy
-  product gets the hosted check but cannot run those routines.
-- A product outside a GitHub Team or Enterprise organisation, or in another organisation than the source, has no
-  proven central route.
-
 With markdown cards, the command leaves out the step that creates the labels, since a card holds its kind in a file.
 The starter `docs/ISSUE-TRACKER.md` and the document index point to the [card manual](MARKDOWN-CARDS.md).
 
@@ -448,6 +418,42 @@ says how such a project gets its required `sweep-scope` check. Install the home 
    and loaded, as [Set runtime permissions and trust](INSTALL-RUNTIME-TRUST.md) says.
 
 A project job under a home starts as [the home job reference](../.agents/skills/resume/references/home-job.md) says.
+
+### The sweep-scope check for a zero-copy product
+
+A zero-copy product carries no Fabraik file. It gets the required `sweep-scope` check from Fabraik's central workflow
+instead, through an organisation ruleset, so you add no sweep file and no status-check step to the product.
+
+Before you enrol a product, merge its own `docs/DOC-SWEEP.md`, holding the scope table [Scope](DOC-SWEEP.md#scope)
+describes, into its default branch. The check reads that table at each pull request's base, so a sweep pull request
+against a branch without it fails.
+
+To enrol products, an organisation on GitHub Team or Enterprise adds one organisation ruleset:
+
+1. Target the zero-copy products and their default branch, set its enforcement status to Active,
+   and add no bypass actor.
+2. Add the rule "Require workflows to pass before merging".
+3. Name `merzalimited/fabraik` as the source repository, `.github/workflows/sweep-scope-product.yml` as the path and
+   `main` as the ref.
+
+This rule replaces requiring a `sweep-scope` status check. The rule names the source, so a candidate's own workflow
+cannot stand in for it.
+
+The check judges a pull request from a `docs-sweep/` or `docs-triage/` branch against the product's own scope table in
+`docs/DOC-SWEEP.md`, read at the pull request's base. Every other pull request skips the job without a runner, and
+GitHub reports the check as passing. A merge group reports a skipped run, so it does not judge a queued candidate
+again.
+
+These limits apply:
+
+- Change the product's `docs/DOC-SWEEP.md` only through the product's own reviewed pull request. The check does not
+  judge an ordinary branch, so the reviewer of a policy change there is the control.
+- A pull request from a fork with a sweep-prefixed branch fails closed unless its head commit is already on a branch or
+  tag of the product, because the check fetches only the product's own branches and tags.
+- The sweep and triage routines run the full-copy script `scripts/sweep-scope-check.mjs` locally, so a zero-copy
+  product gets the hosted check but cannot run those routines.
+- A product outside a GitHub Team or Enterprise organisation, or in another organisation than the source, has no
+  proven central route.
 
 ### Optional: add a Home Chief
 
