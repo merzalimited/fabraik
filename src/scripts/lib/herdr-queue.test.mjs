@@ -1267,8 +1267,8 @@ test('a failed refresh keeps its own cause and records nothing in a saved queue 
     return `${head}${'x'.repeat(1024 * 1024 + 1 - head.length - tail.length)}${tail}`;
   };
   // Each row: why, what it makes of the home before the failing refresh, returning any other path it must leave as is, and
-  // the reason the failure gives for recording nothing.
-  /** @type {[string, (made: { home: string, queue: string, lock: string }) => string[] | Promise<string[]>, string][]} */
+  // the reason the failure gives for recording nothing; null leaves the row out.
+  /** @type {[string, (made: { home: string, queue: string, lock: string }) => string[] | null | Promise<string[] | null>, string][]} */
   const rows = [
     ['absent', () => [], 'there is no saved queue to carry it'],
     ['a link to an outside format 2 queue', async ({ home, queue }) => {
@@ -1276,7 +1276,14 @@ test('a failed refresh keeps its own cause and records nothing in a saved queue 
       const outside = join(temporaryFolder(t, 'herdr-queue-outside-'), 'queue.json');
       writeFileSync(outside, readFileSync(queue));
       rmSync(queue);
-      symlinkSync(outside, queue);
+      try {
+        symlinkSync(outside, queue, 'file');
+      } catch (error) {
+        // Windows without Developer Mode or administrator rights refuses an unprivileged file symlink with EPERM.
+        if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+        t.diagnostic('this account cannot create a file symlink, so the linked queue case is left out');
+        return null;
+      }
       return [outside];
     }, UNREADABLE],
     ['1 048 577 bytes', ({ queue }) => { writeFileSync(queue, padded()); return []; }, UNREADABLE],
@@ -1299,7 +1306,9 @@ test('a failed refresh keeps its own cause and records nothing in a saved queue 
     const { home, state } = releasedHome(t, [repository]);
     const queue = join(state, 'queue.json');
     const lock = join(state, 'write.lock');
-    const paths = [queue, lock, ...(await prepare({ home, queue, lock }))];
+    const others = await prepare({ home, queue, lock });
+    if (others === null) continue;
+    const paths = [queue, lock, ...others];
     const shots = failShots(state);
     const before = paths.map(held);
 
@@ -5762,7 +5771,13 @@ test('a sheet opened or a Board write made during or beside a read is confirmed 
   writeScene.host = await loadPanel((program, args) => stub(program, args), BOARD_A, { lifecycle: true });
   writeScene.host.setCache(moveCache());
   await writeScene.host.started();
+  const opened = refreshesOf(writeScene.host).length;
   await writeScene.host.click(named(writeScene.host.render(), 'Move card 1 to Ready'));
+  for (let turns = 0; readHeader(writeScene.host.render()).before[0] === 'Reading'; turns += 1) {
+    assert.ok(turns < 100, "(b) Board: the write's read never landed");
+    await nextTurn();
+  }
+  assert.equal(refreshesOf(writeScene.host).length - opened, 1, "(b) Board: the write's own read ran and landed");
   assert.ok(shows(writeScene.host, MOVED_TO_READY), "(b) Board: another view's read saved last keeps the receipt");
   assertOff(writeScene.host.render(), true, "(b) Board: another view's read saved last");
   stub = (_program, args) => {
@@ -5788,38 +5803,6 @@ test('a sheet opened or a Board write made during or beside a read is confirmed 
   assert.ok(!shows(failing.host, MOVED_TO_READY), "(c) Board: the write's own read fails, and the receipt clears");
   assert.ok(shows(failing.host, `Refresh failed: ${CAUSE}`), `(c) Board: the failure shows: ${strings(failing.host.render()).join(' | ')}`);
   await Promise.all(failing.tasks);
-});
-
-// new behaviour: the write's own read, saved and then replaced by another view's read begun in the millisecond the move
-// ended, lands without confirming the move. Expectation from the plan's `load()` rule and the Board receipt rows of
-// DESIGN-SYSTEM-VIEWS.md: a receipt is confirmed only by a read begun after the write or by this view's own read.
-test('a Board receipt is not confirmed by another view\'s read saved in the same millisecond as the move', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  /** @type {PanelHost} */
-  let host;
-  // Each refresh saves this view's read, `own`, then another view's read begun in the same millisecond replaces it, and
-  // the refresh prints `own`.
-  host = await loadPanel((_program, args) => {
-    if (args[1] !== 'refresh') return OK;
-    const begun = new Date().toISOString();
-    host.setCache({ ...moveCache(), readStartedAt: begun, readId: 'own' });
-    host.setCache({ ...moveCache(), readStartedAt: begun, readId: 'other' });
-    return { ...OK, stdout: 'own\n' };
-  }, { view: 'board', repository: '/repos/a' }, { lifecycle: true });
-  host.setCache(moveCache());
-  await host.started();
-  const opened = refreshesOf(host).length;
-  await host.click(named(host.render(), 'Move card 1 to Ready'));
-  for (let turns = 0; readHeader(host.render()).before[0] === 'Reading'; turns += 1) {
-    assert.ok(turns < 100, "the write's read never landed");
-    await nextTurn();
-  }
-  assert.equal(refreshesOf(host).length - opened, 1, "the write's own read ran and landed");
-  const tree = host.render();
-  assert.ok(strings(tree).includes(MOVED_TO_READY), "another view's read saved in the move's millisecond keeps the receipt");
-  for (const name of ['Move card 1 to Ready', 'Move card 4 back to Backlog', 'Move card 6 back to Backlog', 'Move card 6 up to place 1']) {
-    assert.equal(isDisabled(named(tree, name)), true, `with the receipt, ${name} is off`);
-  }
 });
 
 // new behaviour: every view's header shows a running, queued or failed read beside its read time, and a failure stays
