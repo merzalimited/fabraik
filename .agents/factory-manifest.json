@@ -1271,11 +1271,11 @@
     },
     {
       "path": "docs-site/build.mjs",
-      "sha256": "51687e0d9d5090728090377e1293df9efd4f9f3dbdd4d86322d66ad6379a72b0"
+      "sha256": "5026d3bca136fe43340a8f962d98f536e43824fafc3b2820c6182406df178e38"
     },
     {
       "path": "docs-site/docusaurus.config.mjs",
-      "sha256": "767c660992e5ca3bfe21b120fb5970e376c735a9edf1153ebbee4f4b2a2f03ef"
+      "sha256": "ce59b68e0b2b7d4e5e46bf78673321e941cd21ed688a7c52ea12ab1852e4434b"
     },
     {
       "path": "docs-site/open.mjs",
@@ -1327,7 +1327,7 @@
     },
     {
       "path": "docs-site/site-profile.mjs",
-      "sha256": "bce529ce013451fb1e56533d26f43922260d47cabb7f768d4e51c0ba30994fc1"
+      "sha256": "7c6edce6aea868f33db71dea5da4d036c8a830db7b7de8a298cfbe5962534a8e"
     },
     {
       "path": "docs-site/src/components/ReleaseNotice.js",

@@ -245,8 +245,11 @@ async function previewInputs({ target, exec, env, platform, home }) {
   const digestName = release.metadata.digest.replace(':', '-');
   const folder = join(releases, digestName);
   const findings = verifyCache({ release, folder, platform });
+  if (findings.length === 1 && findings[0].path === '.' && findings[0].cause === 'missing') {
+    return refusal(`the release cache ${quote(folder)} is absent; run fabraik init --home ${lock.tag} to rebuild it`);
+  }
   if (findings.length > 0) {
-    return refusal(`the release cache ${quote(folder)} does not verify (${findings.map(({ path, cause }) => `${quote(path)} ${cause}`).join(', ')}); run fabraik check to repair it`);
+    return refusal(`the release cache ${quote(folder)} does not verify (${findings.map(({ path, cause }) => `${quote(path)} ${cause}`).join(', ')}); remove the folder after making it writable, then run fabraik init --home ${lock.tag}`);
   }
   const updateHome = 'update the Home with fabraik update to a release whose builder declares fabraikProductDocs 3';
   let files;
@@ -301,15 +304,18 @@ export async function runDocsPreview({ target, exec, env, platform, home, log, r
     mkdirSync(site);
     placePackage(workspace, 'docs-site', files, packageDirectories(files.keys()), honoursFileModes(workspace));
     // Ctrl-C reaches npm too; this process waits for it to end so it can remove the workspace.
-    const ignore = () => {};
-    process.on('SIGINT', ignore);
+    let interrupted = false;
+    const stop = () => {
+      interrupted = true;
+    };
+    process.on('SIGINT', stop);
     let ended;
     try {
       ended = await run('npm', ['run', 'docs:open'], { cwd: site, env: { ...env, FABRAIK_DOCS_PRODUCT_ROOT: root } });
     } finally {
-      process.off('SIGINT', ignore);
+      process.off('SIGINT', stop);
     }
-    if (ended.status === 0 || ended.signal === 'SIGINT') status = 0;
+    if (ended.status === 0 || interrupted) status = 0;
     else log('docs preview: the preview build failed; its output is above.');
   } catch (error) {
     log(`docs preview: failed (${quote(/** @type {Error} */ (error).message)}).`);

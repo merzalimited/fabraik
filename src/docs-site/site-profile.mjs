@@ -24,16 +24,29 @@ function isProductSite(siteDir) {
 export function siteSource(siteDir, env = process.env) {
   const root = env.FABRAIK_DOCS_PRODUCT_ROOT;
   if (root === undefined) return { root: path.dirname(siteDir), product: isProductSite(siteDir), external: false };
-  let prefix;
+  let answer;
   if (path.isAbsolute(root)) {
     try {
-      prefix = execFileSync('git', ['rev-parse', '--show-prefix'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      answer = execFileSync('git', ['rev-parse', '--is-inside-work-tree', '--show-prefix'], {
+        cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' },
+      });
     } catch {
       // A folder that is missing or outside Git is refused below like any other.
     }
   }
-  if (prefix?.trimEnd() !== '') throw new Error(`FABRAIK_DOCS_PRODUCT_ROOT must be the absolute path of a Git worktree root, not ${JSON.stringify(root)}`);
+  // A .git folder has no prefix either, so only a folder inside a work tree and at its top is a root.
+  const [insideWorkTree, prefix] = answer?.split('\n') ?? [];
+  if (insideWorkTree !== 'true' || prefix !== '') throw new Error(`FABRAIK_DOCS_PRODUCT_ROOT must be the absolute path of a Git worktree root, not ${JSON.stringify(root)}`);
   return { root, product: true, external: true };
+}
+
+// Docusaurus requests each page as '@site/' plus its path relative to the site folder, which on Windows is absolute when
+// the product is on another drive; webpack's resolver stops at the first alias that matches, so this one must come
+// before '@site'.
+export function withProductDriveAlias(siteDir, root, alias, pathModule) {
+  const relative = pathModule.relative(siteDir, root);
+  if (!pathModule.isAbsolute(relative)) return alias;
+  return { [`@site/${relative.split(pathModule.sep).join('/')}`]: root, ...alias };
 }
 
 function profileRefusal(profilePath) {

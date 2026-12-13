@@ -27,7 +27,7 @@ function run(args, env) {
 // Asks the builder's own worktree, not the product's, since the output folder is the builder's. A builder outside Git
 // has nothing tracked to protect.
 function refuseTrackedOutput() {
-  const git = (args) => execFileSync('git', args, { cwd: siteDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const git = (args) => execFileSync('git', args, { cwd: siteDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } });
   let showPrefix;
   try {
     showPrefix = git(['rev-parse', '--show-prefix']).trimEnd();

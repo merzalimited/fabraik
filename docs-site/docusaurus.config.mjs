@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { releaseFactsPlugin } from './build-facts.mjs';
 import { agentsNotePlaces, sharedFilesFrom } from './rule-source.mjs';
-import { brandHref, checkProductDocuments, readSiteProfile, siteSource } from './site-profile.mjs';
+import { brandHref, checkProductDocuments, readSiteProfile, siteSource, withProductDriveAlias } from './site-profile.mjs';
 import sidebars from './sidebars.mjs';
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
@@ -328,7 +328,17 @@ export default {
   },
   themes: ['@docusaurus/theme-mermaid'],
   // The footer and source links read the build's release facts from FABRAIK_DOCS_FACTS.
-  plugins: [[releaseFactsPlugin, { repository: profile.repository }]],
+  plugins: [
+    [releaseFactsPlugin, { repository: profile.repository }],
+    // A returned alias would be merged after '@site' and never reached, so the configuration's own alias is replaced.
+    ...(external ? [() => ({
+      name: 'product-drive-alias',
+      configureWebpack(config) {
+        config.resolve.alias = withProductDriveAlias(siteDir, repositoryRoot, config.resolve.alias, path);
+        return {};
+      },
+    })] : []),
+  ],
   themeConfig: {
     colorMode: { respectPrefersColorScheme: true },
     prism: { theme: codeLight, darkTheme: codeDark },
