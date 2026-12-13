@@ -605,15 +605,19 @@ user owns whose change time still equals its birth time; the hook's rollout must
 stopped job Herdr shows with no foreground takes its runtime from Herdr's launch record. It cannot see a file a process
 executes in place of the launch file while keeping its name and command line, a change of the process's working folder
 after launch, which rollout file the process writes beyond the path the payload names, a lock on another file system
-with the same inode number, a change to the launch file in the millisecond Herdr created the terminal, or a rename or
-link of the lock file within one file system timestamp tick of its creation; and, as before, it accepts a forged payload
-naming another thread of the same Codex process.
+with the same inode number, a change to the launch file in the millisecond Herdr created the terminal, a rename or link
+of the lock file within one file system timestamp tick of its creation, a rename of a folder above the launch file after
+Herdr created the terminal, or a moved lock where `statx` is unavailable and Node reports its change time as its birth
+time; and, as before, it accepts a forged payload naming another thread of the same Codex process.
 `307 binds a non-dumpable Codex job by its process, command line, launch file and held thread writer lock`,
 `307 refuses a Codex bind whose process does not hold its thread writer lock, writing no record`,
 `307 refuses a Codex bind whose process is not the launched native Codex file, writing no record`,
 `307 refuses a Codex bind whose rollout leaves its Codex home during the proof, writing no record`,
 `307 refuses a guarded Codex job command without its held thread writer lock` in
 `scripts/lib/codex-hook-adapters.test.mjs`, and
-`307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process` and
-`307 continues a stopped Home Codex job that Herdr shows with no foreground on its proven process` in
+`307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process`,
+`307 continues a stopped Home Codex job that Herdr shows with no foreground on its proven process`,
+`307 continues a stopped plain-root Codex job only on its proven process`,
+`307 refuses to continue a stopped Codex job whose proven process changes before its stop label is cleared` and
+`307 keeps a Codex predecessor whose replacement's proven process changes before the predecessor is removed` in
 `scripts/lib/coordinator.test.mjs` pin it. This grants no other process or thread evidence.
