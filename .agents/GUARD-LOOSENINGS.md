@@ -618,6 +618,9 @@ time; and, as before, it accepts a forged payload naming another thread of the s
 `307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process`,
 `307 continues a stopped Home Codex job that Herdr shows with no foreground on its proven process`,
 `307 continues a stopped plain-root Codex job only on its proven process`,
-`307 refuses to continue a stopped Codex job whose proven process changes before its stop label is cleared` and
+`307 refuses to continue a stopped Codex job whose proven process changes before its stop label is cleared`,
+`307 refuses to continue a stopped Codex holder that its card's job records do not show`,
+`307 refuses to continue a stopped Codex job that starts working during the hook preflight`,
+`307 refuses a Codex process proof that returns no re-verifier` and
 `307 keeps a Codex predecessor whose replacement's proven process changes before the predecessor is removed` in
 `scripts/lib/coordinator.test.mjs` pin it. This grants no other process or thread evidence.
