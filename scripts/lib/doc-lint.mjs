@@ -204,7 +204,8 @@ function escapeRegExp(s) {
 // markers) before the ILLEGAL-INVOCATION scan, so an EXAMPLE inside a fence
 // (documenting what NOT to write) never false-flags. A fence closes only on
 // a marker of the SAME character at least as long as the one that opened it
-// (CommonMark's rule) — a 4-backtick fence isn't closed by 3 backticks.
+// (CommonMark's rule) — a 4-backtick fence isn't closed by 3 backticks. A
+// backtick fence opens only where no backtick follows its run (an inline code span is not a fence).
 // Every fence/interior line is replaced with an empty line (never removed),
 // so line numbers seen by the caller stay accurate. Deliberately NOT used by
 // the path-ref scan — a fenced command (`node scripts/...`) is load-bearing
@@ -215,7 +216,7 @@ export function blankFencedBlocks(text) {
   /** @type {{ char: string, len: number } | null} */
   let fence = null; // { char: '`'|'~', len: N }
   for (const line of lines) {
-    const m = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    const m = line.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/);
     if (fence) {
       // A CLOSING fence is marker-only (CommonMark): a content line that merely
       // starts with backticks (e.g. "```js example") does not close the block.
