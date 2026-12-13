@@ -10,7 +10,7 @@ These patterns govern the three views the queue panel's mod draws over the windo
 Board. A view is drawn when the mod is opened as a window overlay with the props `{ view: "decisions" }`,
 `{ view: "floor" }` or `{ view: "board", repository }`, where `repository` is the project's folder, and Read it in Decisions adds `fresh: true`; the Inbox's Decisions
 and Floor controls, the Board strip's "<n> more" control and the Floor's Open board control open them. Any other props
-draw the [Inbox](DESIGN-SYSTEM-HERDR.md#queue-panel). Each view reads the saved queue as the Inbox's deliver menus do and the tracker through the one read the three views share, as [the queue panel page](QUEUE-PANEL.md#what-the-panel-shows) says, and takes the [panel's theme roles](DESIGN-SYSTEM-HERDR.md#queue-panel), so it follows the owner's Herdr theme and
+draw the [Inbox](DESIGN-SYSTEM-HERDR.md#queue-panel). Each view reads the saved queue as the Inbox's deliver menus do and the tracker as [the queue panel page](QUEUE-PANEL.md#what-the-panel-shows) says, and takes the [panel's theme roles](DESIGN-SYSTEM-HERDR.md#queue-panel), so it follows the owner's Herdr theme and
 adds no colour value of its own beyond [the per-theme palette](DESIGN-SYSTEM-HERDR.md#per-theme-palette). Each uses Herdr's interface font and sets only sizes and weights, except the monospace parts that the
 [shared header](#the-shared-header) names, and the Board's column titles, which are capitals.
 
@@ -41,7 +41,8 @@ While a read runs, the word "Reading", or "Reading, one more queued" once a pres
 the read time in 11 interface text in the text shade of `working`; the Refresh icon takes that shade and the
 control is labelled "Refresh, reading now" or "Refresh, one more read queued". After a failed read, while no read
 runs, the icon takes the text shade of `blocked` and the control is labelled "Refresh, the last read failed". The
-view's "Refresh failed:" line stays through any retry until a read succeeds. The header adds no motion.
+view's "Refresh failed:" line stays through any retry until a read succeeds, and a view opened meanwhile shows it
+too where the saved queue recorded it. The header adds no motion.
 
 ### Decisions view
 
@@ -358,7 +359,8 @@ Reopening during exit reverses the transition; an earlier transition or report c
   card or "merged at <hh:mm>" for a merge, and Close. Its body scrolls. A card shows its title, the four facts, its outcome and evidence, including what it waits
   on; where it waits on the owner, the response actions are in the fixed footer, sent through the queue and
   refused by name where the card moved. Opening a card's sheet reads every project again, and the sheet counts a read as
-  current only when the queue cache records that the read began at or after the sheet opened; until then a line above
+  current only when the queue cache records that the read began after the sheet opened, or in the same millisecond
+  where it is the sheet's own read; until then a line above
   the earlier read says why. Opening a merge's sheet reads no project. A report the queue kept from an earlier read, by
   any view or by the Board's own reading of its merges, shows at once with no reading line. The queue keeps a report for
   a day unless a part of it could read differently later, such as a screenshot whose download failed. Otherwise the
@@ -637,8 +639,9 @@ percent on a dragged card while a column would take it, as on a disabled button.
     runs, while its success line shows and while the side sheet is open. Focus moves at the press to the card's title
     button.
   - A success line, "Moved to Ready; the board confirms on its next read", "Moved back to Backlog; the board confirms on
-    its next read" or "Moved up; the board confirms on its next read", shows on the card until a read that began at or
-    after the move ended lands or a refresh fails. A refusal shows "<control> failed: <reason>" on the card until that card's
+    its next read" or "Moved up; the board confirms on its next read", shows on the card until a read that began after
+    the move ended, or this view's own read begun as it ended, lands, or until the read the move asked for fails with
+    no further read queued. A refusal shows "<control> failed: <reason>" on the card until that card's
     next move. When a move ends, a refresh starts.
 - Dragging, on a GitHub board only, takes a card while it offers a move control that is on, and shows the grab pointer
   over it. A press on one of the card's buttons is that button's and starts no drag. A Backlog card dropped on Ready to
@@ -666,8 +669,9 @@ percent on a dragged card while a column would take it, as on a disabled button.
   "Working" while it runs. It and every move control are off while a move or switch runs, while a success line shows
   and, on the Board, while the side sheet is open. Focus moves at a Board press to the card's title button, and stays
   in the sheet at a sheet press. "Show me first turned on; the board confirms on its next read" or "Show me first turned
-  off; the board confirms on its next read" shows, with the switch drawing the written state, until a read that began at
-  or after the write ended lands or a refresh fails. A refusal shows "Show me first failed: <reason>" until that card's
+  off; the board confirms on its next read" shows, with the switch drawing the written state, until a read that began after
+  the write ended, or this view's own read begun as it ended, lands, or until the read the write asked for fails with
+  no further read queued. A refusal shows "Show me first failed: <reason>" until that card's
   next press.  An In review card's sheet adds the line "If its merge is already queued, Show me first does not stop it: use
   Disable auto-merge on its pull request".
 - The side sheet is the Floor's, a card's with a Column fact whose value is the column or "None" where it has none,
@@ -707,7 +711,7 @@ percent on a dragged card while a column would take it, as on a disabled button.
 | A reader that predates moves | "Moves and Show me first not offered: this project's queue reader predates them" once above the columns, in `muted`, and no move control or switch |
 | A blocked Ready card with no order read | Its blocked note, with no badge and no "Blocked" chip |
 | A move running | "Working" on the pressed control, and every move control off |
-| A move done | Its success line on the card, every move control off, until a read that began at or after the move ended lands or a refresh fails |
+| A move done | Its success line on the card, every move control off, until a read that began after the move ended, or this view's own read begun as it ended, lands, or the read the move asked for fails with no further read queued |
 | A move refused | "<control> failed: <reason>" on the card until that card's next move |
 | A card dragged over a column that would take it | That column's `accent` outline and list fill, the card at 60 percent opacity and, in Ready to build, the mark where it would go |
 | A card dragged anywhere else | Nothing marked; a release runs no move |
@@ -715,7 +719,7 @@ percent on a dragged card while a column would take it, as on a disabled button.
 | A reader that predates Show me first | "Show me first not offered: this project's queue reader predates it" once above the columns, in `muted`, and no switch |
 | A card whose marker was not read | "Show me first not read: <cause>" as a problem line in place of its switch, never the switch drawn off |
 | A Show me first write running | "Working" on the pressed switch, and every move control and switch off |
-| A Show me first write done | Its success line on the card, the switch drawing the written state, every move control and switch off, until a read that began at or after the write ended lands or a refresh fails |
+| A Show me first write done | Its success line on the card, the switch drawing the written state, every move control and switch off, until a read that began after the write ended, or this view's own read begun as it ended, lands, or the read the write asked for fails with no further read queued |
 | A Show me first write refused | "Show me first failed: <reason>" on the card until that card's next press |
 | A side sheet | As on the Floor, with the Column fact's bare label and value, and every move control and Board switch off |
 
