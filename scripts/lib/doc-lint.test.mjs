@@ -324,6 +324,12 @@ test('blankFencedBlocks: KEY mutation guard — a marker+content line does not c
   assert.deepEqual(blankFencedBlocks(md).split('\n'), ['', '', '', '', 'after']);
 });
 
+test('blankFencedBlocks: a line opening with an inline code span opens no fence, and a tilde fence may carry backticks in its info string', () => {
+  const inline = ['```npm test``` runs it.', '## Heading', 'after'];
+  assert.deepEqual(blankFencedBlocks(inline.join('\n')).split('\n'), inline);
+  assert.deepEqual(blankFencedBlocks(['~~~ `x`', 'inside', '~~~', 'after'].join('\n')).split('\n'), ['', '', '', 'after']);
+});
+
 // --- parseSkillMeta ----------------------------------------------------------
 
 const fm = (name, disabled) =>
