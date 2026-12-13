@@ -653,6 +653,7 @@ test('ANTI-REGRESSION: release file: reads format 1 as before and format 2 only 
   assert.throws(() => read((payload) => { payload.format = 1; }), unsupported);
   assert.throws(() => read((payload) => { delete payload.adoptable; }), unsupported);
   assert.throws(() => read((payload) => { payload.format = 3; }), unsupported);
+  assert.throws(() => read((payload) => { payload.format = 3; delete payload.adoptable; }), unsupported);
   const invalid = { message: 'invalid adoptable list; use a newer Fabraik distribution' };
   for (const list of [null, 'x', [''], ['  '], [1]]) {
     assert.throws(() => read((payload) => { payload.adoptable = list; }), invalid, JSON.stringify(list));
@@ -693,6 +694,7 @@ test('release asset: refuses malformed release notes', async (t) => {
     'section with no bullet': NOTES.replace('- Keep customer files.\n', ''),
     'two decision sections': `${NOTES}\n## You must decide\n\n- Read the changes.\n`,
     'blank bullet': NOTES.replace('- Keep customer files.\n', '- \n- Keep customer files.\n'),
+    'none as the only decision': NOTES.replace('- Keep customer files.\n', 'none\n'),
   };
   for (const [name, notes] of Object.entries(cases)) {
     await t.test(name, () => {
