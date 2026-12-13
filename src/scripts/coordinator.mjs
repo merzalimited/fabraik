@@ -68,8 +68,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { join } from 'node:path';
 import { configuredTracker } from './lib/board-markdown.mjs';
 import { classifyCard, runCommand } from './lib/closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath, MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
@@ -79,10 +78,9 @@ import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { proveCodexRecord } from './lib/process-inspection.mjs';
-import { checkEnrollment, chooseCodexHome, codexBindingPath, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, readCodexBinding, readLiveCodexBinding, pinCodexExecutable, queryCodexPackage, readMiseCodex, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
+import { checkEnrollment, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, observeCodexBinding, openCoordinator, readLiveCodexBinding, pinCodexExecutable, queryCodexPackage, readMiseCodex, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
 import { leadFilePath, readCap } from './lib/settings-state.mjs';
-import { isCanonicalLeadFolder } from './lib/pre-approved-run.mjs';
 import { COORDINATOR_RUNTIMES, EFFORT_LEVELS, LOCAL_HERDR_TERMINAL, MODEL_NAME, readJobChoice, RUNTIMES } from './lib/runtimes.mjs';
 import { repositoryRoot } from './pre-approved-run.mjs';
 
@@ -267,24 +265,6 @@ async function readCodexClaimHistory({ root, threadId }, preflight) {
   preflight.verifyExecutable();
   if (!Array.isArray(data) || data.length > limit || nextCursor !== null) throw new Error('Codex claim history did not return one complete bounded page');
   return data;
-}
-
-async function observeCodexBinding({ root, address, wait }) {
-  const path = codexBindingPath(root, address);
-  const delivery = dirname(path);
-  const folders = [dirname(delivery), delivery];
-  const deadline = performance.now() + 5_000;
-  for (;;) {
-    if (lstatSync(path, { throwIfNoEntry: false })) return readCodexBinding({ root, address });
-    // A missing record can still sit below an unsafe directory, which must fail before any wait.
-    for (const folder of folders) {
-      if (!lstatSync(folder, { throwIfNoEntry: false })) break;
-      if (!isCanonicalLeadFolder(folder)) throw new Error(`${basename(folder)} must be an owned, physical 0700 directory`);
-    }
-    const remaining = deadline - performance.now();
-    if (!wait || remaining <= 0) return null;
-    await delay(Math.min(100, remaining));
-  }
 }
 
 // The stdout lines of a streaming `hc` command run with `args`, read from its start; ending the iteration stops the command.
