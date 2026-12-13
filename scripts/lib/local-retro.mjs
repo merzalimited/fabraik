@@ -19,7 +19,7 @@ import * as config from './board-config.mjs';
 import { isGitHubLogin } from './gh-exec.mjs';
 import { cardKindsProblem, enrollingHome } from './home-project.mjs';
 import { LONG_TOKEN, draftFault, fileOnce, filedIssue, placeInBacklog, redact, retroDraftsSection } from './owner-queue.mjs';
-import { kindTypesOf, trackerOf } from './tracker.mjs';
+import { RETIRED_TRACKER_CAUSE, RETIRED_TRACKERS, kindTypesOf, trackerOf } from './tracker.mjs';
 
 export const USAGE = 'usage: node scripts/local-retro.mjs --home <Herdr home> [--workstream <name>]';
 
@@ -385,6 +385,7 @@ async function targetOf(repository, folder, { loadConfig, homeRoot, folders }) {
       return { fault: null, key: types ? 'type' : 'label', names: { ...(types ?? cardKinds.labels) }, options: board.ROUTING_FIELD ? [...board.ROUTING_OPTIONS] : null };
     }
     const board = /** @type {any} */ (repository.toLowerCase() === OWN.toLowerCase() ? config : await loadConfig(folder)); // any because the config is parsed JSON that trackerOf reads
+    if (RETIRED_TRACKERS.includes(board.TRACKER)) return { fault: `that project's board names a tracker that ${RETIRED_TRACKER_CAUSE}` };
     trackerOf(board);
     const types = kindTypesOf(board);
     return { fault: null, key: types ? 'type' : 'label', names: { ...(types ?? board.KIND_LABELS) }, options: board.ROUTING_FIELD ? [...board.ROUTING_OPTIONS] : null };

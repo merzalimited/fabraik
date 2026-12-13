@@ -54,7 +54,13 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   const pid = dependencies.pid ?? process.pid;
   const home = dependencies.home ?? homedir();
   if (request.check) return printed(checkPaths(request.check, { run, platform, pid, home }), output);
-  const tracker = trackerOf(boardConfig);
+  let tracker;
+  try {
+    tracker = trackerOf(boardConfig);
+  } catch (error) {
+    output.error(`closeout-cleanup: ${/** @type {Error} */ (error).message}`);
+    return 1;
+  }
   if (!request.sweep && !/^[1-9]\d*$/.test(/** @type {string} */ (request.issue))) {
     output.log(`cleanup sweep: not applicable, the ${tracker} tracker's cards are not read by the sweep`);
     return 3;

@@ -111,6 +111,7 @@ function readRelay(args) {
   const { card, version, reply } = values;
   const enrolled = readEnrolled(values);
   if (enrolled === null) return null;
+  if (!('project' in enrolled)) configuredTracker();
   if (!CARD.test(card ?? '') || !DIGEST.test(version ?? '') || reply === undefined) return null;
   return { card: Number(card), version, reply, ...enrolled };
 }

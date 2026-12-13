@@ -1396,7 +1396,7 @@
     },
     {
       "path": "scripts/closeout-cleanup.mjs",
-      "sha256": "5981758b7bc90a2c1a20c19925cc0dd5084e8c15d48dcd3b803db0292f6cb749"
+      "sha256": "e9f3353add5cf8a6a1ba657d773e4c3eaa92bef62dd0cac443af61e5c2980191"
     },
     {
       "path": "scripts/factory-sync.mjs",
@@ -1669,7 +1669,7 @@
     },
     {
       "path": "scripts/lib/local-retro.mjs",
-      "sha256": "48e54d37ef4a13c2955eda4e30018a518cd008f82f80d2dcf1eb41430c1c0593"
+      "sha256": "65d1bf8eaa808a2fd5a9fa3b6d5802d954f25ca3634292aee904750e7c6e47a9"
     },
     {
       "path": "scripts/lib/local-retro.test.mjs",
@@ -1886,7 +1886,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "3c84823386edd6eb8b33eb2aa12fe4b1c05dc1c0b11b5dd096c3c2cc515bf773",
+      "sha256": "92c706453c305977deff235437861189c7ae293335a9848f950e14d1b0648520",
       "executable": true
     },
     {
