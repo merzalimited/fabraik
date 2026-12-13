@@ -186,8 +186,7 @@ function writeCache(root, cached, change = () => {}) {
 function home(t, { locked = T1, lock = lockFor(locked), committed = lock, cache = true, refFormat } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-home-check-'));
   t.after(() => {
-    makeWritable(join(base, 'cache'));
-    makeWritable(join(base, 'home'));
+    makeWritable(base);
     rmSync(base, { recursive: true, force: true });
   });
   const target = join(base, 'target');
