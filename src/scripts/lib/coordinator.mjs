@@ -1766,7 +1766,8 @@ export async function readLiveCodexBinding({ root, hc }) {
 }
 
 // A home's Codex job stays where it was bound: the native roster, not its labels, lists its terminal exactly once, in the
-// bound tab of the bound project space. A `finished` job (one Herdr dropped with its tab) is also placed where that read
+// bound tab of the bound project space. A `finished` job (one Herdr dropped with its tab, whose `herdr.tab` label names
+// its bound tab; the caller passes `finished` only then) is also placed where that read
 // lists no tab with the bound tab ID in the bound space, every tab of that space lists its terminals readably and none
 // lists the job; its replacement then launches in a tab the start opens. Returns the project space the read listed.
 /** @param {CodexBinding} binding @param {{ herdrApp: HerdrCommand, hc: HerdrCommand, finished?: boolean }} options */
@@ -2226,10 +2227,9 @@ async function boundCodexJob(native, receipt, options) {
   }
   let placed;
   if (binding.version === 2 && !replacement) {
-    if (native.state === 'finished' && labels['herdr.tab'] !== binding.tabId) {
-      throw new Error(`the finished Codex job at ${address} is labelled for tab ${labels['herdr.tab'] ?? 'of no label'}, not its bound tab ${binding.tabId}`);
-    }
-    placed = await checkedCodexPlacement(binding, { herdrApp, hc, finished: native.state === 'finished' });
+    // The missing-tab exception is taken only by a finished record whose herdr.tab label names its bound tab.
+    const finished = native.state === 'finished' && labels['herdr.tab'] === binding.tabId;
+    placed = await checkedCodexPlacement(binding, { herdrApp, hc, finished });
   }
   return { binding, reverify, space: placed };
 }
