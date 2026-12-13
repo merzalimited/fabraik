@@ -1455,17 +1455,21 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
   });
 });
 
-// Oracle: a native host bind requires the provider's live foreground process and its open rollout.
+// Oracle: a native host bind requires the launched Codex process and its held thread writer lock.
 // This fixture's plausible native inventory deliberately names a process that does not exist.
 test('929 refuses unverifiable Codex Herdr bind callbacks', { skip: without('codex') || withoutStandInGh }, (t) => {
   const { dir, git, hookRaw } = guardFixture(t, 'codex', 'main');
   const root = join(dir, 'repo');
   git('remote', 'add', 'origin', 'https://github.com/o/fixture.git');
   const gh = standInGh(dir);
-  const jobArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
+  const codexHome = join(dir, 'codex');
+  const program = join(gh.bin, 'codex');
+  writeFileSync(program, '');
+  const jobArgv = ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${RUN_START}`, 'PRE_APPROVED_RUN_CARD=7', 'FABRAIK_COORDINATED_JOB=1',
+    `CODEX_HOME=${codexHome}`, program, '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const parentArgv = ['codex', '--no-daemon'];
   const terminal = {
-    address: 't14g', state: 'live', cwd: root, created_ms: 1795090122648, parent: 't9y',
+    address: 't14g', state: 'live', cwd: root, created_ms: Math.floor(statSync(program).ctimeMs), parent: 't9y',
     argv: jobArgv, pid: 2147483647, status: { app: 'codex', state: 'working' },
     labels: {
       'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': RUN_START,
@@ -1489,7 +1493,6 @@ test('929 refuses unverifiable Codex Herdr bind callbacks', { skip: without('cod
   }] }]]);
 
   const state = join(dir, 'state');
-  const codexHome = join(dir, 'codex');
   const sessions = join(codexHome, 'sessions', '2026', '11', '19');
   const sessionId = '123e4567-e89b-42d3-a456-426614174000';
   const foreignId = '123e4567-e89b-42d3-a456-426614174001';

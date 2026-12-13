@@ -7,17 +7,18 @@
 // `git worktree list` runs and one Node start standing in for git; at most 13 scratch repositories with one empty
 // commit each, five of them with a second worktree; one directory fixture for the delivery cwd check;
 // one copy of the node binary on Windows only. The Linux Herdr binding test adds one scratch repository,
-// three settings snapshots and bounded read stand-ins. The enrolled Home bind tests add eleven binds, each with its
-// own Home and product scratch repository and the same stand-ins, one with a third unadmitted clone; the version 2
+// three settings snapshots and bounded read stand-ins. The enrolled Home job tests add 35 binds and two guarded
+// command proofs, each with its own Home and product scratch repository and the same stand-ins, one with a third
+// unadmitted clone; the Codex process behind each is a stand-in for its /proc reads, never a process. The version 2
 // record test adds one scratch repository and five record reads. Codex installs only.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import fs, { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bindCodexHerdrJob, checkedDeliveryCwd, codexCommandForGuard, codexCwdForGuard, codexHandoffHook } from './codex-hook-adapters.mjs';
 import * as adapters from './codex-hook-adapters.mjs';
@@ -173,9 +174,12 @@ test('1127 verifies both installed runtimes before binding a Codex child', {
   mkdirSync(join(root, '.agents'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
+  const thread = '123e4567-e89b-42d3-a456-426614174000';
+  const files = codexJobFiles(dir, thread);
   const childArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const terminal = {
-    address: 't14g', state: 'live', cwd: root, created_ms: 1795090122648, parent: 't9y', pid: 2147483647,
+    address: 't14g', state: 'live', cwd: root, created_ms: files.created, parent: 't9y', pid: 2147483647,
+    argv: plainCodexLaunch(files),
     labels: {
       'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': '2026-11-04T12:00:00Z',
       'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7',
@@ -205,38 +209,15 @@ console.log(${JSON.stringify(JSON.stringify(reply))});
 `, { mode: 0o755 });
   }
 
-  const codexHome = join(dir, 'codex');
-  const sessions = join(codexHome, 'sessions', '2026', '11', '19');
-  const thread = '123e4567-e89b-42d3-a456-426614174000';
-  const rollout = join(sessions, `rollout-2026-11-19T12-00-00-${thread}.jsonl`);
-  mkdirSync(sessions, { recursive: true });
-  writeFileSync(rollout, '');
+  const { codexHome, rollout } = files;
   const payload = {
     hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-1127', session_id: thread,
     cwd: root, transcript_path: rollout, tool_input: { command: 'node scripts/coordinator.mjs bind-job', workdir: root },
   };
 
-  // The process observer follows a real rollout inode through the simulated /proc entry. Binding receipts are real files.
-  const proc = `/proc/${terminal.pid}`;
-  const observed = join(dir, 'foreground');
-  const binary = join(bin, 'codex');
-  mkdirSync(join(observed, 'fd'), { recursive: true });
-  writeFileSync(binary, '');
-  writeFileSync(join(observed, 'stat'),
-    [`${terminal.pid} (codex)`, 'S', 1, terminal.pid, 2, 1, terminal.pid, ...Array(13).fill(0), 123].join(' '));
-  symlinkSync(binary, join(observed, 'exe'));
-  symlinkSync(root, join(observed, 'cwd'));
-  symlinkSync(rollout, join(observed, 'fd', '9'));
-
+  // Binding receipts are real files.
+  const restore = fakeCodexProcess(t, { ...codexProcessOf(terminal, files, root), dumpable: false });
   try {
-    for (const name of /** @type {const} */ (['readFileSync', 'readdirSync', 'readlinkSync', 'statSync'])) {
-      const read = fs[name];
-      t.mock.method(fs, name, (path, ...args) => {
-        const inProc = typeof path === 'string' && (path === proc || path.startsWith(`${proc}/`));
-        return Reflect.apply(read, fs, [inProc ? observed + path.slice(proc.length) : path, ...args]);
-      });
-    }
-    syncBuiltinESMExports();
     for (const [profile, runtimes, refusal] of [
       ['both', ['claude', 'codex'], null],
       ['no-parent', ['codex'], /installed Coordinator runtime/],
@@ -268,8 +249,7 @@ console.log(${JSON.stringify(JSON.stringify(reply))});
       }
     }
   } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
+    restore();
   }
 });
 
@@ -282,9 +262,12 @@ test('1211 binds a Codex child under an Antigravity Coordinator only where the s
   mkdirSync(join(root, '.agents'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
+  const thread = '123e4567-e89b-42d3-a456-426614174000';
+  const files = codexJobFiles(dir, thread);
   const childArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const terminal = {
-    address: 't14g', state: 'live', cwd: root, created_ms: 1795090122648, parent: 't9y', pid: 2147483647,
+    address: 't14g', state: 'live', cwd: root, created_ms: files.created, parent: 't9y', pid: 2147483647,
+    argv: plainCodexLaunch(files),
     labels: {
       'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': '2026-11-04T12:00:00Z',
       'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7',
@@ -314,38 +297,15 @@ console.log(${JSON.stringify(JSON.stringify(reply))});
 `, { mode: 0o755 });
   }
 
-  const codexHome = join(dir, 'codex');
-  const sessions = join(codexHome, 'sessions', '2026', '11', '19');
-  const thread = '123e4567-e89b-42d3-a456-426614174000';
-  const rollout = join(sessions, `rollout-2026-11-19T12-00-00-${thread}.jsonl`);
-  mkdirSync(sessions, { recursive: true });
-  writeFileSync(rollout, '');
+  const { codexHome, rollout } = files;
   const payload = {
     hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-1211', session_id: thread,
     cwd: root, transcript_path: rollout, tool_input: { command: 'node scripts/coordinator.mjs bind-job', workdir: root },
   };
 
-  // The process observer follows a real rollout inode through the simulated /proc entry. Binding receipts are real files.
-  const proc = `/proc/${terminal.pid}`;
-  const observed = join(dir, 'foreground');
-  const binary = join(bin, 'codex');
-  mkdirSync(join(observed, 'fd'), { recursive: true });
-  writeFileSync(binary, '');
-  writeFileSync(join(observed, 'stat'),
-    [`${terminal.pid} (codex)`, 'S', 1, terminal.pid, 2, 1, terminal.pid, ...Array(13).fill(0), 123].join(' '));
-  symlinkSync(binary, join(observed, 'exe'));
-  symlinkSync(root, join(observed, 'cwd'));
-  symlinkSync(rollout, join(observed, 'fd', '9'));
-
+  // Binding receipts are real files.
+  const restore = fakeCodexProcess(t, { ...codexProcessOf(terminal, files, root), dumpable: false });
   try {
-    for (const name of /** @type {const} */ (['readFileSync', 'readdirSync', 'readlinkSync', 'statSync'])) {
-      const read = fs[name];
-      t.mock.method(fs, name, (path, ...args) => {
-        const inProc = typeof path === 'string' && (path === proc || path.startsWith(`${proc}/`));
-        return Reflect.apply(read, fs, [inProc ? observed + path.slice(proc.length) : path, ...args]);
-      });
-    }
-    syncBuiltinESMExports();
     for (const [profile, settings, refusal] of /** @type {[string, object | null, RegExp | null][]} */ ([
       ['opted-in', { coordinator: { runtime: 'antigravity' } }, null],
       ['not-opted-in', null, /installed Coordinator runtime/],
@@ -376,17 +336,103 @@ console.log(${JSON.stringify(JSON.stringify(reply))});
       }
     }
   } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
+    restore();
   }
 });
 
-// The stand-ins repeat 1127's rather than share a helper, because 1127 and 1211 are protected unchanged by this card.
-/** @typedef {{ home: string, clone: string, terminal: { parent: string, argv: string[], labels: Record<string, string> }, parent: { foreground: object }, inventory: { spaces: { id: string, folder: string, tabs: { id: string, name: string, terminals: { terminal: string }[] }[] }[] }, entry: { repositoryId: string }, reads: Record<string, [string[], unknown][]> }} EnrolledFixture */
+// The files a launched Codex job leaves: its absolute launch program, its Codex home's root rollout and the thread
+// writer lock Codex creates there. `created` is a Herdr terminal creation time no earlier than the launch file's change.
+function codexJobFiles(dir, thread) {
+  const binary = join(dir, 'bin', 'codex');
+  const codexHome = join(dir, 'codex');
+  const sessions = join(codexHome, 'sessions', '2026', '11', '19');
+  const rollout = join(sessions, `rollout-2026-11-19T12-00-00-${thread}.jsonl`);
+  const lockFile = join(codexHome, 'thread-writer-locks', `${thread}.lock`);
+  for (const folder of [dirname(binary), sessions, dirname(lockFile)]) mkdirSync(folder, { recursive: true });
+  writeFileSync(binary, '', { mode: 0o755 });
+  writeFileSync(rollout, '');
+  // Codex creates its lock and never writes it, so the lock's change time stays its birth time.
+  closeSync(openSync(lockFile, 'wx'));
+  const lock = lstatSync(lockFile, { bigint: true });
+  assert.equal(lock.ctimeNs, lock.birthtimeNs, 'the fixture file system records a fresh lock\'s birth time');
+  const command = [binary, '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
+  return { binary, codexHome, rollout, lockFile, command, created: Math.floor(lstatSync(binary).ctimeMs) };
+}
 
-// The valid enrolled launch 89's bind tests share: `change` edits one piece of it before the bind runs.
+// A plain job's native launch, as the Coordinator passes it to `/usr/bin/env`.
+const plainCodexLaunch = ({ codexHome, command }) => ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z',
+  'PRE_APPROVED_RUN_CARD=7', 'FABRAIK_COORDINATED_JOB=1', `CODEX_HOME=${codexHome}`, ...command];
+
+// The fake Codex process that runs a fixture's launch in its terminal.
+const codexProcessOf = (terminal, { command, lockFile, rollout, binary }, cwd) => ({
+  pid: terminal.pid, command, lockFile, rollout, binary, cwd,
+});
+
+// /proc/locks while `pid` holds the exclusive flock Codex takes on a lock file of inode `ino`, after a stranger's lock.
+const STRANGER_LOCK = '1: POSIX  ADVISORY  WRITE 4242 00:20:17 0 EOF\n';
+const flockLine = (pid, ino, access = 'WRITE') => `2: FLOCK  ADVISORY  ${access.padEnd(5)} ${pid} 00:20:${ino} 0 EOF\n`;
+const heldLock = (pid, lockFile) => () => {
+  const lock = lstatSync(lockFile, { bigint: true, throwIfNoEntry: false });
+  return STRANGER_LOCK + (lock ? flockLine(pid, lock.ino) : '');
+};
+
+// The /proc entry and /proc/locks of a Codex process `pid` that never exists, read through the mocked `node:fs` reads.
+// `dumpable: false` is every Linux Codex release, which hides exe, cwd and fd; `dumpable: true` serves them as the kernel
+// does, its fd link resolving the rollout when read. `stat`, `cmdline`, the owner of /proc/<pid> and `locks`, by default
+// the flock held on `lockFile` as it is when read, stay readable. `onRead` runs before each served read, for a fact that
+// changes during the proof. Returns the restore.
+function fakeCodexProcess(t, {
+  pid, command, lockFile, dumpable, rollout, binary, cwd, comm = 'codex', tpgid = pid, uid = process.getuid?.(),
+  locks = heldLock(pid, lockFile), onRead = () => {},
+}) {
+  const real = { readFileSync: fs.readFileSync, readdirSync: fs.readdirSync, readlinkSync: fs.readlinkSync, statSync: fs.statSync };
+  const proc = `/proc/${pid}`;
+  const owner = () => {
+    const stats = real.statSync(cwd);
+    return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { uid });
+  };
+  const served = {
+    readFileSync: {
+      [`${proc}/stat`]: () => [`${pid} (${comm})`, 'S', 1, pid, 2, 1, tpgid, ...Array(13).fill(0), 123].join(' '),
+      [`${proc}/cmdline`]: () => `${command.join('\0')}\0`,
+      '/proc/locks': () => locks(),
+    },
+    readdirSync: { [`${proc}/fd`]: () => ['9'] },
+    readlinkSync: {
+      [`${proc}/exe`]: () => binary, [`${proc}/cwd`]: () => cwd, [`${proc}/fd/9`]: () => realpathSync.native(rollout),
+    },
+    statSync: { [proc]: owner, [`${proc}/fd/9`]: () => real.statSync(rollout) },
+  };
+  const readable = new Set([`${proc}/stat`, `${proc}/cmdline`, '/proc/locks', proc]);
+  const failure = (code, name, path) => Object.assign(new Error(`${code}: ${name} '${path}'`), { code, path });
+  for (const name of /** @type {const} */ (['readFileSync', 'readdirSync', 'readlinkSync', 'statSync'])) {
+    t.mock.method(fs, name, (path, ...args) => {
+      if (typeof path !== 'string' || (path !== '/proc/locks' && path !== proc && !path.startsWith(`${proc}/`))) {
+        return Reflect.apply(real[name], fs, [path, ...args]);
+      }
+      onRead();
+      const serve = served[name][path];
+      if (!serve) throw failure('ENOENT', name, path);
+      if (!dumpable && !readable.has(path)) throw failure('EACCES', name, path);
+      const value = serve();
+      const encoding = typeof args[0] === 'string' ? args[0] : args[0]?.encoding;
+      return name === 'readFileSync' && !encoding ? Buffer.from(value) : value;
+    });
+  }
+  syncBuiltinESMExports();
+  return () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  };
+}
+
+// Each fixture writes its own Herdr and GitHub stand-ins, because each answers only its own fixture's reads.
+/** @typedef {{ home: string, clone: string, terminal: { parent: string, argv: string[], labels: Record<string, string>, created_ms: number, foreground?: object }, parent: { foreground: object }, inventory: { spaces: { id: string, folder: string, tabs: { id: string, name: string, terminals: { terminal: string }[] }[] }[] }, entry: { repositoryId: string }, reads: Record<string, [string[], unknown][]> }} EnrolledFixture */
+
+// The valid enrolled launch 89's and 307's job tests share: `change` edits one piece of it before its stand-ins are
+// written. `codex` is the fake process running the launch, non-dumpable as every Codex release is.
 /** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] */
-async function enrolledCodexBind(t, change = () => {}) {
+async function enrolledCodexJob(t, change = () => {}) {
   const { root: dir, repo: home } = freshRepo(t);
   git(home, ['remote', 'add', 'origin', 'https://github.com/o/home.git']);
   mkdirSync(join(home, '.agents'));
@@ -408,13 +454,14 @@ async function enrolledCodexBind(t, change = () => {}) {
   };
 
   const bin = join(dir, 'bin');
-  mkdirSync(bin);
+  const thread = '123e4567-e89b-42d3-a456-426614174000';
+  const files = codexJobFiles(dir, thread);
   const childArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const launchArgv = ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z', 'PRE_APPROVED_RUN_CARD=7',
     'PRE_APPROVED_RUN_REPO=R_product', 'FABRAIK_COORDINATED_JOB=1',
-    `FABRAIK_WORKFLOW_ROOT=${join(home, '.git', 'fabraik-workflow', workflow)}`, ...childArgv];
+    `FABRAIK_WORKFLOW_ROOT=${join(home, '.git', 'fabraik-workflow', workflow)}`, `CODEX_HOME=${files.codexHome}`, ...files.command];
   const terminal = {
-    address: 't14g', state: 'live', cwd: home, created_ms: 1795090122648, parent: 't9y', pid: 2147483647, argv: launchArgv,
+    address: 't14g', state: 'live', cwd: home, created_ms: files.created, parent: 't9y', pid: 2147483647, argv: launchArgv,
     labels: {
       'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': '2026-11-04T12:00:00Z',
       'fabraik.space': 'spP', 'herdr.space': 'spP', 'herdr.tab': 'tbjob7',
@@ -456,62 +503,80 @@ console.log(reply);
 `, { mode: 0o755 });
   }
 
-  const codexHome = join(dir, 'codex');
-  const sessions = join(codexHome, 'sessions', '2026', '11', '19');
-  const thread = '123e4567-e89b-42d3-a456-426614174000';
-  const rollout = join(sessions, `rollout-2026-11-19T12-00-00-${thread}.jsonl`);
-  mkdirSync(sessions, { recursive: true });
-  writeFileSync(rollout, '');
   const payload = {
     hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-89', session_id: thread,
-    cwd: home, transcript_path: rollout, tool_input: { command: 'node scripts/coordinator.mjs bind-job', workdir: home },
+    cwd: home, transcript_path: files.rollout, tool_input: { command: 'node scripts/coordinator.mjs bind-job', workdir: home },
   };
-
-  const proc = `/proc/${terminal.pid}`;
-  const observed = join(dir, 'foreground');
-  const binary = join(bin, 'codex');
-  mkdirSync(join(observed, 'fd'), { recursive: true });
-  writeFileSync(binary, '');
-  writeFileSync(join(observed, 'stat'),
-    [`${terminal.pid} (codex)`, 'S', 1, terminal.pid, 2, 1, terminal.pid, ...Array(13).fill(0), 123].join(' '));
-  symlinkSync(binary, join(observed, 'exe'));
-  symlinkSync(home, join(observed, 'cwd'));
-  symlinkSync(rollout, join(observed, 'fd', '9'));
 
   const state = join(dir, 'state');
   mkdirSync(state, { mode: 0o700 });
   const env = {
     PATH: `${bin}${delimiter}${process.env.PATH}`,
     GIT_CONFIG_GLOBAL: join(dir, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1',
-    CODEX_HOME: codexHome, XDG_STATE_HOME: state,
+    CODEX_HOME: files.codexHome, XDG_STATE_HOME: state,
   };
+  const { codexBindingPath } = await import('./coordinator.mjs');
+  return {
+    dir, home, clone, workflow, thread, env, terminal, payload, files, bindingPath: codexBindingPath(home, 't14g', env),
+    codex: { ...codexProcessOf(terminal, files, home), dumpable: false },
+  };
+}
+
+/** @typedef {Awaited<ReturnType<typeof enrolledCodexJob>>} EnrolledJob */
+
+// The enrolled job's bind: `codex` returns what differs in the fake Codex process, after any change to its files.
+/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] @param {(job: EnrolledJob) => object} [codex] */
+async function enrolledCodexBind(t, change = () => {}, codex = () => ({})) {
+  const job = await enrolledCodexJob(t, change);
+  const restore = fakeCodexProcess(t, { ...job.codex, ...codex(job) });
   try {
-    for (const name of /** @type {const} */ (['readFileSync', 'readdirSync', 'readlinkSync', 'statSync'])) {
-      const read = fs[name];
-      t.mock.method(fs, name, (path, ...args) => {
-        const inProc = typeof path === 'string' && (path === proc || path.startsWith(`${proc}/`));
-        return Reflect.apply(read, fs, [inProc ? observed + path.slice(proc.length) : path, ...args]);
-      });
-    }
-    syncBuiltinESMExports();
-    const result = await bindCodexHerdrJob({ herdr: { terminal }, payload, operatingRoot: home, sessionCwd: home, env });
-    return { result, home, clone, workflow, thread, env };
+    const result = await bindCodexHerdrJob({
+      herdr: { terminal: job.terminal }, payload: job.payload, operatingRoot: job.home, sessionCwd: job.home, env: job.env,
+    });
+    return { ...job, result };
   } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
+    restore();
   }
 }
+
+// The enrolled job's guarded command, which reads its checked binding after the launch proof: what it threw.
+/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] @param {(job: EnrolledJob) => object} [codex] */
+async function enrolledCodexCommand(t, change = () => {}, codex = () => ({})) {
+  const job = await enrolledCodexJob(t, change);
+  const restore = fakeCodexProcess(t, { ...job.codex, ...codex(job) });
+  try {
+    return await adapters.readCodexHerdrDeliveryBinding({
+      herdr: { terminal: job.terminal }, payload: job.payload, operatingRoot: job.home, env: job.env,
+    }).then(() => assert.fail('the guarded command has no checked binding to read'), (error) => error);
+  } finally {
+    restore();
+  }
+}
+
+const BIND_UNAVAILABLE = 'a Codex Herdr job binding is unavailable: ';
+const UNPROVEN_BIND = `${BIND_UNAVAILABLE}the live Codex job process and its root thread writer lock could not be verified`;
+const LINUX_HERDR = { skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr };
+
+// A bind refused with `message`, or one starting with it, that wrote no record.
+function assertRefusedBind({ result, bindingPath }, row, message = UNPROVEN_BIND) {
+  if (message === BIND_UNAVAILABLE) assert.ok(result.startsWith(message), `${row}: ${result}`);
+  else assert.equal(result, message, row);
+  assert.equal(existsSync(bindingPath), false, `${row}: no record`);
+}
+
+// Whether the bind has written its temporary record, which it re-verifies the process for before renaming into place.
+const recordPending = (bindingPath) => existsSync(dirname(bindingPath))
+  && readdirSync(dirname(bindingPath)).some((name) => name.startsWith(`.${basename(bindingPath)}.`));
 
 // new behaviour
 test('89 binds an enrolled Codex job to the Home Coordinator, product space, tab, repository and pin', {
   skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
 }, async (t) => {
-  const { codexBindingPath } = await import('./coordinator.mjs');
-  const { result, home, clone, workflow, thread, env } = await enrolledCodexBind(t);
+  const { result, home, clone, workflow, thread, terminal, bindingPath } = await enrolledCodexBind(t);
   assert.equal(result, '', result);
-  assert.deepEqual(JSON.parse(readFileSync(codexBindingPath(home, 't14g', env), 'utf8')), {
+  assert.deepEqual(JSON.parse(readFileSync(bindingPath, 'utf8')), {
     version: 2, root: home, projectRoot: clone, repositoryId: 'R_product', card: 7, runStart: '2026-11-04T12:00:00Z',
-    terminalAddress: 't14g', terminalCreatedMs: 1795090122648, parentAddress: 't9y', threadId: thread,
+    terminalAddress: 't14g', terminalCreatedMs: terminal.created_ms, parentAddress: 't9y', threadId: thread,
     spaceId: 'spP', tabId: 'tbjob7', workflow,
   });
 });
@@ -521,7 +586,7 @@ test('307 reads a Codex job launch that carries its Codex home word', {
   skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
 }, async (t) => {
   const home = 'CODEX_HOME=/home/fixture/.codex';
-  const beforeProgram = (argv, word) => argv.flatMap((arg) => (arg === '/fixture/codex' || arg === 'codex' ? [word, arg] : [arg]));
+  const beforeProgram = (argv, word) => argv.flatMap((arg) => (arg === '/fixture/codex' ? [word, arg] : [arg]));
 
   // Plain: a terminal that lost its labels is read from its launch alone. Only `hc` answers, so the roster is unverified.
   const { root: dir, repo: root } = freshRepo(t);
@@ -545,11 +610,14 @@ console.log(${JSON.stringify(JSON.stringify(terminal))});
   assert.deepEqual(read(beforeProgram(launch, home)), unverifiedRoster, 'the launch with an absolute Codex home word');
   assert.equal(read(beforeProgram(launch, 'CODEX_HOME=relative/home')), null, 'a relative Codex home word is unreadable');
 
-  // Enrolled: the Home's bind admits the same launch with the word.
-  const { codexBindingPath } = await import('./coordinator.mjs');
-  const enrolled = await enrolledCodexBind(t, ({ terminal }) => { terminal.argv = beforeProgram(terminal.argv, home); });
+  // Enrolled: the Home's bind admits a launch whose word names the hook's Codex home, and refuses one naming another.
+  const enrolled = await enrolledCodexBind(t);
   assert.equal(enrolled.result, '', enrolled.result);
-  assert.equal(JSON.parse(readFileSync(codexBindingPath(enrolled.home, 't14g', enrolled.env), 'utf8')).threadId, enrolled.thread);
+  assert.equal(JSON.parse(readFileSync(enrolled.bindingPath, 'utf8')).threadId, enrolled.thread);
+  const elsewhere = await enrolledCodexBind(t, ({ terminal }) => {
+    terminal.argv = terminal.argv.map((word) => (word.startsWith('CODEX_HOME=') ? home : word));
+  }, () => ({ dumpable: true }));
+  assertRefusedBind(elsewhere, 'a launch home other than CODEX_HOME');
 });
 
 // new behaviour
@@ -625,10 +693,145 @@ test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, re
       }]);
     }],
   ])) {
-    const { result, home, env } = await enrolledCodexBind(t, change);
+    // A dumpable process passes either process proof, so each row reaches its own check.
+    const { result, home, env } = await enrolledCodexBind(t, change, () => ({ dumpable: true }));
     assert.ok(result.startsWith('a Codex Herdr job binding is unavailable: '), `${row}: ${result}`);
     assert.equal(existsSync(codexBindingPath(home, 't14g', env)), false, `${row}: no record`);
   }
+});
+
+// new behaviour
+test('307 binds a non-dumpable Codex job by its process, command line, launch file and held thread writer lock', LINUX_HERDR, async (t) => {
+  const { result, thread, terminal, bindingPath } = await enrolledCodexBind(t);
+  assert.equal(result, '', result);
+  const record = JSON.parse(readFileSync(bindingPath, 'utf8'));
+  assert.deepEqual([record.threadId, record.terminalCreatedMs], [thread, terminal.created_ms]);
+});
+
+// new behaviour
+test('307 a guarded Codex job command passes the launch proof on a non-dumpable Codex', LINUX_HERDR, async (t) => {
+  // Herdr shows no foreground for a non-dumpable process. Without a bind record, a passed launch proof fails next on it.
+  const error = await enrolledCodexCommand(t, ({ terminal }) => { delete terminal.foreground; });
+  assert.equal(error.message, `${BIND_UNAVAILABLE}the checked binding does not match the live native job, launch or root thread`);
+  assert.equal(error.cause, 'launch');
+});
+
+// new behaviour
+test('307 refuses a Codex bind whose process does not hold its thread writer lock, writing no record', LINUX_HERDR, async (t) => {
+  const inode = ({ files }) => lstatSync(files.lockFile, { bigint: true }).ino;
+  for (const [row, codex, message] of /** @type {[string, (job: EnrolledJob) => object, string?][]} */ ([
+    ['no lock file', ({ files }) => {
+      unlinkSync(files.lockFile);
+      return {};
+    }],
+    ['the lock held by another pid', (job) => {
+      const ino = inode(job);
+      return { locks: () => STRANGER_LOCK + flockLine(4242, ino) };
+    }],
+    ['a READ lock', (job) => {
+      const ino = inode(job);
+      return { locks: () => STRANGER_LOCK + flockLine(job.terminal.pid, ino, 'READ') };
+    }],
+    ['a lock on another inode', (job) => {
+      const ino = inode(job) + 1n;
+      return { locks: () => STRANGER_LOCK + flockLine(job.terminal.pid, ino) };
+    }],
+    ['a symlinked lock', ({ dir, files, terminal }) => {
+      const target = join(dir, 'elsewhere.lock');
+      closeSync(openSync(target, 'wx'));
+      unlinkSync(files.lockFile);
+      symlinkSync(target, files.lockFile);
+      const ino = lstatSync(target, { bigint: true }).ino;
+      return { locks: () => STRANGER_LOCK + flockLine(terminal.pid, ino) };
+    }],
+    ['a second hard link to the lock', ({ dir, files }) => {
+      linkSync(files.lockFile, join(dir, 'second-link.lock'));
+      return {};
+    }],
+    ["another thread's held lock renamed to this name", ({ dir, files }) => {
+      const other = join(dirname(files.lockFile), '123e4567-e89b-42d3-a456-426614174001.lock');
+      closeSync(openSync(other, 'wx'));
+      // The rename must land on a later file system tick than the lock's birth for its change time to show it.
+      const born = lstatSync(other, { bigint: true }).birthtimeNs;
+      const probe = join(dir, 'probe');
+      let tick = 0;
+      do writeFileSync(probe, String(tick += 1)); while (lstatSync(probe, { bigint: true }).ctimeNs <= born);
+      renameSync(other, files.lockFile);
+      const renamed = lstatSync(files.lockFile, { bigint: true });
+      assert.notEqual(renamed.ctimeNs, renamed.birthtimeNs, 'the rename changed the lock\'s change time');
+      return {};
+    }],
+    ['the lock lost before the receipt rename', ({ terminal, files, bindingPath }) => {
+      const held = heldLock(terminal.pid, files.lockFile);
+      return { locks: () => (recordPending(bindingPath) ? STRANGER_LOCK : held()) };
+    }, BIND_UNAVAILABLE],
+  ])) {
+    assertRefusedBind(await enrolledCodexBind(t, undefined, (job) => ({ dumpable: true, ...codex(job) })), row, message);
+  }
+});
+
+// new behaviour
+test('307 refuses a Codex bind whose process is not the launched native Codex file, writing no record', LINUX_HERDR, async (t) => {
+  for (const [row, change, codex, message] of /** @type {[string, ((fixture: EnrolledFixture) => void) | undefined, (job: EnrolledJob) => object, string?][]} */ ([
+    ['a wrapper runs the launch file', undefined, ({ files }) => ({ command: ['/bin/sh', ...files.command] })],
+    ['a changed last argument', undefined, ({ files }) => ({ command: [...files.command.slice(0, -1), 'another job'] })],
+    ['a bare launch program', ({ terminal }) => {
+      terminal.argv = terminal.argv.map((word) => (word.endsWith('/bin/codex') ? 'codex' : word));
+    }, ({ files }) => ({ command: ['codex', ...files.command.slice(1)] })],
+    ['the launch file changed after Herdr created the terminal', undefined, ({ files, terminal }) => {
+      do writeFileSync(files.binary, 'rewritten'); while (Math.floor(lstatSync(files.binary).ctimeMs) <= terminal.created_ms);
+      return {};
+    }],
+    // Herdr's creation time an hour after the launch file's change models a system clock stepped backward.
+    ['the launch file replaced during the proof', ({ terminal }) => {
+      terminal.created_ms += 3_600_000;
+    }, ({ files, bindingPath }) => {
+      let replaced = false;
+      return { onRead: () => {
+        if (replaced || !recordPending(bindingPath)) return;
+        replaced = true;
+        writeFileSync(files.binary, 'replaced');
+      } };
+    }, BIND_UNAVAILABLE],
+  ])) {
+    assertRefusedBind(await enrolledCodexBind(t, change, (job) => ({ dumpable: true, ...codex(job) })), row, message);
+  }
+});
+
+// new behaviour
+test('307 refuses a guarded Codex job command without its held thread writer lock', LINUX_HERDR, async (t) => {
+  const error = await enrolledCodexCommand(t, undefined, ({ files }) => {
+    unlinkSync(files.lockFile);
+    return { dumpable: true };
+  });
+  assert.equal(error.message, `${BIND_UNAVAILABLE}the native root callback or its thread writer lock could not be verified`);
+  assert.equal(error.cause, 'launch');
+});
+
+// existing behaviour
+test('307 refuses a Codex bind whose process is not its terminal\'s leading Codex, writing no record', LINUX_HERDR, async (t) => {
+  for (const [row, codex] of /** @type {[string, object][]} */ ([
+    ['the process is not named codex', { comm: 'node' }],
+    ["the process does not lead its terminal's foreground group", { tpgid: 4242 }],
+    ['another user owns /proc/<pid>', { uid: (process.getuid?.() ?? 0) + 1 }],
+  ])) {
+    assertRefusedBind(await enrolledCodexBind(t, undefined, () => ({ dumpable: true, ...codex })), row, BIND_UNAVAILABLE);
+  }
+});
+
+// existing behaviour
+test('307 refuses a Codex bind whose rollout leaves its Codex home during the proof, writing no record', LINUX_HERDR, async (t) => {
+  // Once the record is pending, the rollout's day folder moves outside the home and a symlink takes its old path.
+  const result = await enrolledCodexBind(t, undefined, ({ dir, files, bindingPath }) => {
+    const day = dirname(files.rollout);
+    const moved = join(dir, 'moved-day');
+    return { dumpable: true, onRead: () => {
+      if (existsSync(moved) || !recordPending(bindingPath)) return;
+      renameSync(day, moved);
+      symlinkSync(moved, day);
+    } };
+  });
+  assertRefusedBind(result, 'the rollout day folder moved outside the home', BIND_UNAVAILABLE);
 });
 
 // new behaviour
