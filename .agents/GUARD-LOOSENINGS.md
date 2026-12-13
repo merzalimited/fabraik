@@ -622,3 +622,18 @@ time; and, as before, it accepts a forged payload naming another thread of the s
 `307 refuses a Codex process proof that returns no re-verifier` and
 `307 keeps a Codex predecessor whose replacement's proven process changes before the predecessor is removed` in
 `scripts/lib/coordinator.test.mjs` pin it. This grants no other process or thread evidence.
+
+Fifty-fourth, on card #89 the owner approved that the coordinator resumes a Home's stopped version 2 Codex job whose
+tab Herdr removed. Where the one `herdr-app ls` read that proves the job's placement lists no tab with its bound tab
+ID in its bound project space, a finished job record is placed, where before it had to be listed once in that tab,
+provided its `herdr.tab` label names that tab ID, every tab of that space lists its terminals readably and none lists
+the job; its replacement launches in a `job <N>` tab that start opens and binds only to it. The same read chooses the
+tab: a start that finds the bound tab under another name, or another `job <N>` tab, changes nothing and starts
+nothing. It cannot tell a tab Herdr removed from one the owner or another process closed, it reads a label any
+process of the owner's account can rewrite, and, as before, it reads only the project space. A live or idle job, a
+job whose bound tab is still listed and a version 1 binding keep the exact placement rule.
+`89 resumes a finished Home Codex job whose tab Herdr removed, in the job tab the start opens`,
+`coordinator home: an enrolled Codex resume or continue refuses a moved Home, a foreign pin mark, a restored label naming another valid Home commit, a moved tab, another project or repository before any tab, label, send, kill, tracker or store change`,
+`ANTI-REGRESSION: 89 a Home Codex replacement in a tab its start opened is confirmed only on that tab` and
+`ANTI-REGRESSION: 89 a Home Codex resume that finds its bound tab renamed or another job tab refuses before any claim, store or Herdr change` in
+`scripts/lib/coordinator.test.mjs` pin it. This grants no other placement or binding permission.
