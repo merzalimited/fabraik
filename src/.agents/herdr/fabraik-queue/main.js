@@ -1228,8 +1228,9 @@ function openView(view, repository, fields = {}) {
   openOverlay({ mod: PANEL_MOD, props: { view, repository, ...fields }, kind: "window", key: "fabraik-queue-view", width: 0.94, height: 0.9 });
 }
 
-// owner-queue.mjs's NO_ORDER: the word for a tracker whose board carries no owner-set order, the one order not read that
-// is no problem, since there is none to read.
+// A word an older repository's collector still sends for a board with no owner-set order (owner-queue.mjs no longer emits
+// it): the one order not read that is no problem, since there is none to read. The exception stays while registered
+// repositories may run older collectors.
 const NO_ORDER = "this tracker's board carries no owner-set order";
 
 // Whether a loaded cache may be drawn instead of reading again: nothing in it is a problem, unread, repeated, failed or

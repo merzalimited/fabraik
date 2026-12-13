@@ -27,11 +27,9 @@ const GATE_KEPT = '- Documentation gate (no settings key): kept at `scripts/gate
 const GATE_OFF = '- Documentation gate (no settings key): not installed. ';
 const GATE_HOW = 'Turn on: run the `init` command again with an answers file, from a copy of the workflow whose manifest matches the installed one, such as the release or commit this repository was installed from, as "Add the gate after install" in the distribution\'s `docs/INSTALL-DOC-ROUTE.md` says.';
 const GATE_REVIEW = 'Review its policy before anyone relies on it, as the distribution\'s `docs/INSTALL-DOC-ROUTE.md` says.';
-const GATE_AZURE = 'Azure Boards setup does not install the default gate.';
-const WARNING_GITHUB = 'Warning: the docs site is on and the documentation sweep is off, so no sweep keeps the documents in its scope current. Turn the sweep on as its line above says.';
-const WARNING_OTHER = 'Warning: the docs site is on and the documentation sweep is off, so no sweep keeps the documents in its scope current; the sweep needs cards on a GitHub Project.';
+const WARNING = 'Warning: the docs site is on and the documentation sweep is off, so no sweep keeps the documents in its scope current. Turn the sweep on as its line above says.';
 
-const summaryOf = (text, github = true) => featureSummary({ settings: readSettingsHeader(text, 'settings'), github, azure: false, gate: 'absent' });
+const summaryOf = (text) => featureSummary({ settings: readSettingsHeader(text, 'settings'), gate: 'absent' });
 const withKeys = (keys) => JSON.stringify({ version: 1, seats: {}, ...keys });
 // Each feature line's state, read back from the summary's own text; every other line (heading, gate, warning) is ignored.
 const stateByKey = (lines) => Object.fromEntries(lines.flatMap((line) => {
@@ -47,14 +45,11 @@ test('the closing summary has a line for every settings key that is an optional 
   assert.ok(last.startsWith('- Documentation gate (no settings key): '), last);
 });
 
-test('the closing summary gives the documentation gate\'s state as this run left it, and how to add it except under Azure', () => {
-  const of = (github, azure, gate) => featureSummary({ settings: readSettingsHeader(withKeys({}), 'settings'), github, azure, gate }).filter((line) => line.startsWith('- Documentation gate'));
-  assert.deepEqual(of(true, false, 'written'), [`${GATE_ON}${GATE_HOW}`]);
-  assert.deepEqual(of(true, false, 'kept'), [`${GATE_KEPT}${GATE_REVIEW}`]);
-  assert.deepEqual(of(true, false, 'absent'), [`${GATE_OFF}${GATE_HOW}`]);
-  assert.deepEqual(of(false, false, 'absent'), [`${GATE_OFF}${GATE_HOW}`]);
-  assert.deepEqual(of(false, true, 'absent'), [`${GATE_OFF}${GATE_AZURE}`]);
-  assert.deepEqual(of(false, true, 'kept'), [`${GATE_KEPT}${GATE_AZURE}`]);
+test('the closing summary gives the documentation gate\'s state as this run left it, and how to add it', () => {
+  const of = (gate) => featureSummary({ settings: readSettingsHeader(withKeys({}), 'settings'), gate }).filter((line) => line.startsWith('- Documentation gate'));
+  assert.deepEqual(of('written'), [`${GATE_ON}${GATE_HOW}`]);
+  assert.deepEqual(of('kept'), [`${GATE_KEPT}${GATE_REVIEW}`]);
+  assert.deepEqual(of('absent'), [`${GATE_OFF}${GATE_HOW}`]);
 });
 
 test('the closing summary gives each feature\'s state as the settings file reads', () => {
@@ -100,17 +95,12 @@ test('the closing summary gives each feature\'s state as the settings file reads
   });
 });
 
-test('the closing summary warns where the docs site is on and the sweep is off, and recommends the sweep only where cards are on GitHub', () => {
+test('the closing summary warns where the docs site is on and the sweep is off', () => {
   for (const docsSite of ['local', 'online']) {
     const lines = summaryOf(withKeys({ docsSite, docSweep: false }));
-    assert.equal(lines.at(-1), WARNING_GITHUB, `docsSite ${docsSite}`);
+    assert.equal(lines.at(-1), WARNING, `docsSite ${docsSite}`);
     assert.equal(lines.filter((line) => line.startsWith('Warning')).length, 1);
   }
   assert.ok(!summaryOf(withKeys({ docsSite: 'local', docSweep: true })).some((line) => line.startsWith('Warning')));
   assert.ok(!summaryOf(withKeys({ docsSite: 'off', docSweep: false })).some((line) => line.startsWith('Warning')));
-
-  const lines = summaryOf(withKeys({ docsSite: 'local', docSweep: false }), false);
-  assert.equal(lines.at(-1), WARNING_OTHER);
-  assert.ok(lines.includes(`- Documentation sweep (\`docSweep\`): off. Unavailable: the sweep files a GitHub issue, so it needs cards on a GitHub Project.`));
-  assert.ok(lines.includes(`- Docs site (\`docsSite\`): on (local). Turn on: ${DOCS_SITE_HOW}.`));
 });

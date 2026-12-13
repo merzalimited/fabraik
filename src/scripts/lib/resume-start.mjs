@@ -733,10 +733,9 @@ function readInventory(git) {
 }
 
 // The sweep of this checkout's finished jobs, a home's coordinated projects included, as closeout-cleanup --sweep
-// runs it: exit 3 is a tracker whose cards the sweep does not read, which leaves the start complete.
+// runs it, after refusing a configuration that names a retired or unknown tracker.
 async function sweepThisCheckout(config) {
-  const tracker = trackerOf(config);
-  if (tracker !== 'github') return { lines: [`cleanup sweep: not applicable, the ${tracker} tracker's cards are not read by the sweep`], exitCode: 3 };
+  trackerOf(config);
   const seams = jobSeams();
   if (!seams) return { lines: ['closeout-cleanup: no usable executable for the sweep'], exitCode: 1 };
   return sweepJobs(seams);
@@ -746,7 +745,7 @@ async function sweepThisCheckout(config) {
 async function runSweep(sweep) {
   try {
     const { lines, exitCode } = await sweep();
-    return { lines, incomplete: exitCode !== 0 && exitCode !== 3 };
+    return { lines, incomplete: exitCode !== 0 };
   } catch (error) {
     return { lines: [`cleanup sweep: incomplete, it stopped: ${failureText(error)}`], incomplete: true };
   }

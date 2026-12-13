@@ -1,6 +1,6 @@
 // init-answers.mjs — the answers `fabraik init` is run with: one validator for an answers file and for typed replies.
 //
-// validateBoard(board, label): the frozen board of one answered `board` value, or a refusal; move-cards reads its answers with it.
+// validateBoard(board, label): the frozen board of one answered `board` value, or a refusal.
 // validateAnswers(raw, label, detected): the frozen answers, or a refusal in the message form of `refusal` (runtimes.mjs).
 // Each settings key the raw object leaves out takes the recommended value for the tools `detected` names (NOTHING_DETECTED
 // where none is), and `given` lists the settings keys the raw object held. The
@@ -10,15 +10,13 @@
 // askAnswers(ask, detected, packs): builds the same raw object from typed replies, `ask(question)` resolving to the typed
 // line, and validates it. The questions run in this order: the tools the owner has (claude, codex, gemini); the cross-family
 // question, only with both runtimes; the Herdr question, which first explains who does each job; the coordinator runtime,
-// only with Herdr; when finished work waits; plan approval; where cards live and the board questions; the docs website,
-// the weekly docs check (GitHub only) and Greptile; the direct documentation gate, the interface and the documents; last, the
+// only with Herdr; when finished work waits; plan approval; the board questions; the docs website, the weekly docs check
+// and Greptile; the direct documentation gate, the interface and the documents; last, the
 // packs, whose Enter takes `packs`, the packs detected in the target, with ui-web for a web interface.
 // An empty reply takes the recommended answer wherever the question offers one, and any other reply outside a choice is
 // asked again with its cause in front of the question. The cross-family yes is the owner's authorization, recorded in the
-// settings file. Markdown, Linear, Jira and Azure ask no GitHub project or sweep question. Only an answers file can turn
-// the docs website online. Linear asks for its team key; Jira asks for its non-secret project, status, issue-type and
-// blocking-link mappings. Azure asks for its existing organization, project UUID and JSON mappings, and does not offer
-// direct documentation delivery.
+// settings file. Only an answers file can turn the docs website online. A board naming a retired tracker is refused with
+// the archive tag that keeps it.
 //
 // askAtTerminal({ input, output }, target, env): asks those questions on the two streams with a readline interface, the
 // packs the root files of `target` show offered as their default, and rejects with an ordinary error, never a declined
@@ -28,21 +26,18 @@
 
 import { createInterface } from 'node:readline/promises';
 import { DOC_SWEEP_DEFAULT, DOCS_SITE_LEVELS, isRecord, readRuntimes, readSettingsHeader, refusal, RUNTIMES } from './runtimes.mjs';
-import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
-import { validateJiraConfig } from './jira-config.mjs';
-import { validateAzureConfig } from './azure-config.mjs';
+import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
+import { RETIRED_TRACKER_CAUSE, RETIRED_TRACKERS } from './tracker.mjs';
 import { detectedPacks, installedTools } from './init-paths.mjs';
 import { PACKS } from './init-documents.mjs';
 
 const KEYS = ['version', 'runtimes', 'crossFamilyReview', 'gemini', 'board', 'greptile', 'directDocs', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy', 'designSystem', 'packs'];
 const SETTINGS_KEYS = ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'];
 const REQUIRED_KEYS = ['version', 'board', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy'];
-const BOARD_KEYS = ['tracker', 'owner', 'ownerType', 'repository', 'project', 'create', 'team'];
-const TRACKERS = ['github', 'markdown', 'linear', 'jira', 'azure'];
+const BOARD_KEYS = ['owner', 'ownerType', 'repository', 'project', 'create'];
 const OWNER_TYPES = ['user', 'organization'];
 const OWNER_NAME = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
 const REPOSITORY_NAME = /^[A-Za-z0-9._-]+$/;
-const TEAM_KEY = /^[A-Z][A-Z0-9]*$/;
 const DOCUMENT_PATH = /^[A-Za-z0-9._/-]+$/;
 const STARTER = 'starter';
 const PACK_NAMES = PACKS.map(({ name }) => name);
@@ -53,32 +48,18 @@ const DECLINED = 'No board was created and nothing was written. Run again and an
 
 export function validateBoard(board, label) {
   if (!isRecord(board)) throw refusal(label, 'board', 'must be an object', board);
-  const azureBoard = board.tracker === 'azure';
-  const reject = (field, reason, value) => azureBoard ? new Error(`${label}: ${field}: ${reason}`) : refusal(label, field, reason, value);
-  const keys = azureBoard ? ['tracker', 'owner', 'ownerType', 'repository', 'azure'] : board.tracker === 'jira' ? ['tracker', 'owner', 'ownerType', 'repository', 'jira'] : BOARD_KEYS;
+  // Refused before any key check, so a retired board's own settings never pre-empt the cause.
+  if (RETIRED_TRACKERS.includes(board.tracker)) throw refusal(label, 'board.tracker', RETIRED_TRACKER_CAUSE, board.tracker);
   for (const key of Object.keys(board)) {
-    if (!keys.includes(key)) throw reject('board', azureBoard ? 'holds an unsupported key' : board.tracker === 'jira' ? 'holds a key besides tracker, owner, ownerType, repository and jira' : 'holds a key besides tracker, owner, ownerType, repository, project, create and team', key);
+    if (!BOARD_KEYS.includes(key) && !(key === 'tracker' && board.tracker === 'github')) throw refusal(label, 'board', 'holds a key besides owner, ownerType, repository, project and create', key);
   }
-  const { tracker, owner, ownerType, repository, project, create, team, jira, azure } = board;
-  if (tracker !== undefined && !TRACKERS.includes(tracker)) throw refusal(label, 'board.tracker', 'must be "github", "markdown", "linear", "jira" or "azure"', tracker);
+  const { owner, ownerType, repository, project, create } = board;
   if (typeof owner !== 'string' || owner.length > 39 || !OWNER_NAME.test(owner)) {
-    throw reject('board.owner', 'must be 1 to 39 letters, digits or hyphens, with no hyphen first, last or doubled', owner);
+    throw refusal(label, 'board.owner', 'must be 1 to 39 letters, digits or hyphens, with no hyphen first, last or doubled', owner);
   }
-  if (!OWNER_TYPES.includes(ownerType)) throw reject('board.ownerType', 'must be "user" or "organization"', ownerType);
+  if (!OWNER_TYPES.includes(ownerType)) throw refusal(label, 'board.ownerType', 'must be "user" or "organization"', ownerType);
   if (typeof repository !== 'string' || repository.length > 100 || !REPOSITORY_NAME.test(repository) || repository === '.' || repository === '..') {
-    throw reject('board.repository', 'must be 1 to 100 letters, digits, dots, hyphens or underscores, and neither "." nor ".."', repository);
-  }
-  if (azureBoard) return Object.freeze({ tracker, owner, ownerType, repository, azure: validateAzureConfig(azure, `${label}: board.azure`) });
-  if (tracker === 'jira') return Object.freeze({ tracker, owner, ownerType, repository, jira: validateJiraConfig(jira, `${label}: board.jira`) });
-  if (team !== undefined && tracker !== 'linear') throw refusal(label, 'board.team', 'is refused unless the tracker is "linear"', team);
-  if (tracker === 'markdown') {
-    if (project !== undefined || create !== undefined) throw refusal(label, 'board', 'must hold neither project nor create under the markdown tracker, which has no GitHub Project', board);
-    return Object.freeze({ tracker, owner, ownerType, repository });
-  }
-  if (tracker === 'linear') {
-    if (project !== undefined || create !== undefined) throw refusal(label, 'board', 'must hold neither project nor create under the linear tracker, which has no GitHub Project', board);
-    if (typeof team !== 'string' || !TEAM_KEY.test(team)) throw refusal(label, 'board.team', 'must be the key of the Linear team, capital letters and digits starting with a letter, such as ENG', team);
-    return Object.freeze({ tracker, owner, ownerType, repository, team });
+    throw refusal(label, 'board.repository', 'must be 1 to 100 letters, digits, dots, hyphens or underscores, and neither "." nor ".."', repository);
   }
   if ((project === undefined) === (create === undefined)) throw refusal(label, 'board', 'must hold exactly one of project and create', board);
   if (create !== undefined) {
@@ -142,15 +123,12 @@ export function validateAnswers(raw, label, detected = NOTHING_DETECTED) {
   const bothRuntimes = runtimes.length === RUNTIMES.length;
   if (!bothRuntimes && raw.crossFamilyReview !== undefined) throw refusal(label, 'crossFamilyReview', 'is refused where runtimes names one runtime', raw.crossFamilyReview);
   readSettingsHeader(JSON.stringify({ version: 1, runtimes, ...Object.fromEntries(['waitForOwner', 'planApproval'].filter((key) => raw[key] !== undefined).map((key) => [key, raw[key]])) }), label);
-  /** @type {ReturnType<typeof validateBoard> & { readonly tracker?: string }} */
   const board = validateBoard(raw.board, label);
   const optional = (key, fallback) => raw[key] === undefined ? fallback : validateBoolean(raw, key, label);
   const greptile = optional('greptile', false);
   const gemini = optional('gemini', detected.gemini === true);
-  const directDocs = raw.directDocs === undefined ? board.tracker !== 'azure' : validateBoolean(raw, 'directDocs', label);
-  if (board.tracker === 'azure' && directDocs) throw new Error(`${label}: directDocs: is refused under the azure tracker`);
-  const docSweep = raw.docSweep === undefined ? board.tracker === undefined && DOC_SWEEP_DEFAULT : validateBoolean(raw, 'docSweep', label);
-  if (board.tracker !== undefined && docSweep) throw refusal(label, 'docSweep', `is refused under the ${board.tracker} tracker, because the documentation sweep files a GitHub issue`, docSweep);
+  const directDocs = optional('directDocs', true);
+  const docSweep = raw.docSweep === undefined ? DOC_SWEEP_DEFAULT : validateBoolean(raw, 'docSweep', label);
   const herdr = optional('herdr', true);
   if (!herdr && raw.coordinator !== undefined) throw refusal(label, 'coordinator', 'is refused where herdr is false', raw.coordinator);
   const coordinators = gemini ? [...runtimes, 'antigravity'] : runtimes;
@@ -210,9 +188,6 @@ const WAIT_QUESTION = 'When should finished work wait for your yes? always: ever
 const WAIT_CHOICES = new Map([['always', 'always'], ['on-screen', 'on-screen'], ['never', 'when-needed']]);
 const DOCS_SITE_CHOICES = new Map([['yes', 'local'], ['no', 'off']]);
 const DOC_SWEEP_QUESTION = 'Turn on the weekly docs check, the documentation sweep? Yes installs the sweep-scope check and its parser packages, the documentation standard, the sweep and day-after triage manuals and the documentation format pages; the two routines run only once you create them as cloud routines on your Claude account. No leaves all of it out. (yes/no, Enter for yes)';
-const TRACKER_QUESTION = 'Where should cards live: a GitHub Project board (teams), Markdown files in this repository (one person), a Linear team, a Jira Cloud project, or an Azure Boards project? (github/markdown/linear/jira/azure)';
-const TEAM_QUESTION = 'The key of the Linear team that will hold the cards, the prefix of its issue IDs such as ENG:';
-const TRACKER_CHOICES = new Map(TRACKERS.map((tracker) => [tracker, tracker]));
 const OWNER_KINDS = new Map([['personal', 'user'], ['organisation', 'organization'], ['organization', 'organization']]);
 const TOOLS = [...RUNTIMES, 'gemini'];
 
@@ -230,15 +205,6 @@ export async function askChoice(ask, question, choices, fallback) {
 
 async function askText(ask, question) {
   return (await ask(question)).trim();
-}
-
-async function askTeamKey(ask) {
-  let prefix = '';
-  for (;;) {
-    const reply = await askText(ask, `${prefix}${TEAM_QUESTION}`);
-    if (TEAM_KEY.test(reply)) return reply;
-    prefix = `"${reply}" is not a team key, which starts with a capital letter followed by capital letters and digits, so it was not taken. `;
-  }
 }
 
 // Question 1: the tools the owner has. The tools found on PATH are only suggested, and an empty reply takes them where
@@ -302,56 +268,27 @@ export async function askAnswers(ask, detected = NOTHING_DETECTED, packs = []) {
   }
   const waitForOwner = await askChoice(ask, WAIT_QUESTION, WAIT_CHOICES, 'on-screen');
   const planApproval = await askChoice(ask, 'Approve each plan before anything is built? (yes/no, Enter for no)', YES_NO, false);
-  const tracker = await askChoice(ask, TRACKER_QUESTION, TRACKER_CHOICES);
   const owner = await askText(ask, 'GitHub login that owns the board, a personal account or an organisation:');
   const ownerType = await askChoice(ask, `Is ${owner} a personal account or an organisation? (personal/organisation)`, OWNER_KINDS);
   const repository = await askText(ask, 'The name of this repository on GitHub:');
-  const github = tracker === 'github';
-  const board = github ? { owner, ownerType, repository } : { tracker, owner, ownerType, repository };
-  if (tracker === 'linear') board.team = await askTeamKey(ask);
-  if (tracker === 'jira') {
-    board.jira = {
-      site: await askText(ask, 'Jira site origin, such as https://example.atlassian.net:'),
-      project: await askText(ask, 'Jira project key, such as ENG:'),
-      states: {}, issueTypes: {},
-    };
-    for (const column of STATUS_OPTIONS) board.jira.states[column] = await askText(ask, `Jira status ID for ${column}:`);
-    for (const kind of Object.keys(KIND_LABELS)) board.jira.issueTypes[kind] = await askText(ask, `Jira issue type ID for ${kind}:`);
-    board.jira.blockLinkType = await askText(ask, 'Jira blocking link type ID:');
-  }
-  if (tracker === 'azure') {
-    const organization = await askText(ask, 'Azure organization slug, such as example-org:');
-    const project = await askText(ask, 'UUID of the existing Azure Boards project:');
-    let workItemTypes;
-    let states;
-    try {
-      workItemTypes = JSON.parse(await askText(ask, 'Azure work item types as a JSON object with epic, feature, task, bug and docs keys:'));
-      states = JSON.parse(await askText(ask, 'Azure states as a JSON object mapping each configured work item type to Backlog, Ready, In progress, Awaiting push, In review and Done:'));
-    } catch {
-      throw new Error('answers: board.azure: work item types and states must be valid JSON objects');
+  const board = { owner, ownerType, repository };
+  const boardQuestion = ownerType === 'user'
+    ? 'Number of the existing GitHub Project to use as the board, or "create" to have one made:'
+    : 'Number of the existing GitHub Project to use as the board (this command makes a board only under a personal account):';
+  const reply = await askText(ask, boardQuestion);
+  if (reply.toLowerCase() === 'create') {
+    board.create = true;
+    // Under an organisation the validator refuses `create`, so the confirmation offers nothing the command can do.
+    if (ownerType === 'user' && !await askChoice(ask, `Create a GitHub Project named "${repository}" under ${owner}, with the Status and Workstream fields the workflow reads? (yes/no)`, YES_NO)) {
+      throw Object.assign(new Error(DECLINED), { declined: true });
     }
-    board.azure = { organization, project, workItemTypes, states };
-  }
-  if (github) {
-    const boardQuestion = ownerType === 'user'
-      ? 'Number of the existing GitHub Project to use as the board, or "create" to have one made:'
-      : 'Number of the existing GitHub Project to use as the board (this command makes a board only under a personal account):';
-    const reply = await askText(ask, boardQuestion);
-    if (reply.toLowerCase() === 'create') {
-      board.create = true;
-      // Under an organisation the validator refuses `create`, so the confirmation offers nothing the command can do.
-      if (ownerType === 'user' && !await askChoice(ask, `Create a GitHub Project named "${repository}" under ${owner}, with the Status and Workstream fields the workflow reads? (yes/no)`, YES_NO)) {
-        throw Object.assign(new Error(DECLINED), { declined: true });
-      }
-    } else {
-      board.project = /^\d+$/.test(reply) ? Number(reply) : reply;
-    }
+  } else {
+    board.project = /^\d+$/.test(reply) ? Number(reply) : reply;
   }
   const docsSite = await askChoice(ask, "Turn on the docs website, which renders this repository's documents as one site you build and open on your machine? (yes/no, Enter for yes)", DOCS_SITE_CHOICES, 'local');
-  // The sweep files a GitHub issue, so other trackers are not offered it.
-  const docSweep = github ? await askChoice(ask, DOC_SWEEP_QUESTION, YES_NO, true) : undefined;
+  const docSweep = await askChoice(ask, DOC_SWEEP_QUESTION, YES_NO, true);
   const greptile = await askChoice(ask, 'Turn on the Greptile external review add-on? The repository must be connected in the Greptile dashboard first. (yes/no, Enter for no)', YES_NO, false);
-  const directDocs = tracker !== 'azure' && await askChoice(ask, `${DIRECT_DOCS_DISCLOSURE} Install the default documentation gate? (yes/no)`, YES_NO);
+  const directDocs = await askChoice(ask, `${DIRECT_DOCS_DISCLOSURE} Install the default documentation gate? (yes/no)`, YES_NO);
   const userInterface = await askChoice(ask, 'Does the project have a user interface? (yes/no)', YES_NO);
   const webInterface = userInterface && await askChoice(ask, 'Is it a web interface, driven in a browser? (yes/no)', YES_NO);
   const documentQuestion = (name) => `${name}: the path of your existing document, or "starter" for a blank page to fill:`;

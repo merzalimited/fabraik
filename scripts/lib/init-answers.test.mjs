@@ -165,68 +165,15 @@ test('parseAnswers refuses create under an organisation and names the fields a b
   assert.equal(parseAnswers(board({ ownerType: 'organization' }), LABEL).board.ownerType, 'organization');
 });
 
-// The board of a markdown install: the GitHub repository its pull requests live in, and no project.
-const MARKDOWN_BOARD = { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' };
-const markdownFile = (changes = {}) => file({ board: MARKDOWN_BOARD, docSweep: false, ...changes });
-
-test('parseAnswers reads a markdown board as the owner, kind of owner and repository with no project, validated as for GitHub, and a github or absent tracker as before', () => {
-  const answers = parseAnswers(markdownFile(), LABEL);
-  assert.deepEqual(answers.board, MARKDOWN_BOARD);
-  assert.ok(Object.isFrozen(answers.board), 'answers that can be edited are not validated');
-  assert.equal(parseAnswers(markdownFile({ docSweep: undefined }), LABEL).docSweep, false);
-  assert.deepEqual(parseAnswers(markdownFile({ board: { ...MARKDOWN_BOARD, ownerType: 'organization' } }), LABEL).board.ownerType, 'organization');
-  assert.deepEqual(parseAnswers(board({ tracker: 'github' }), LABEL).board, COMPLETE.board, 'a github tracker answer is the board answer of today');
-  assert.deepEqual(parseAnswers(board({ tracker: 'github', project: undefined, create: true }), LABEL).board, { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true });
-  for (const owner of ['-octo', 'o'.repeat(40), 7]) {
-    assert.throws(() => parseAnswers(markdownFile({ board: { ...MARKDOWN_BOARD, owner } }), LABEL), /answers\.json: board\.owner: must be 1 to 39 letters, digits or hyphens/, `owner ${JSON.stringify(owner)}`);
-  }
-  assert.throws(() => parseAnswers(markdownFile({ board: { ...MARKDOWN_BOARD, ownerType: 'team' } }), LABEL), /answers\.json: board\.ownerType: must be "user" or "organization"; found "team"/);
-  assert.throws(() => parseAnswers(markdownFile({ board: { ...MARKDOWN_BOARD, repository: 'wid gets' } }), LABEL), /answers\.json: board\.repository: must be 1 to 100 letters, digits, dots, hyphens or underscores/);
-});
-
-test('parseAnswers refuses a board tracker other than github, markdown, linear, jira or azure', () => {
+// A board's `tracker: "github"` is accepted and dropped; a retired tracker is refused by name (the retired-tracker test
+// below), and any other value as a key the board does not hold.
+test('parseAnswers accepts and drops a board tracker of "github" and refuses any other tracker value', () => {
+  const parsed = parseAnswers(board({ tracker: 'github' }), LABEL).board;
+  assert.deepEqual(parsed, parseAnswers(board(), LABEL).board);
+  assert.equal('tracker' in parsed, false);
   for (const tracker of ['gitlab', 'Markdown', 'Linear', '', null, true, 7]) {
-    assert.throws(() => parseAnswers(board({ tracker }), LABEL), /answers\.json: board\.tracker: must be "github", "markdown", "linear", "jira" or "azure"/, `tracker ${JSON.stringify(tracker)}`);
+    assert.throws(() => parseAnswers(board({ tracker }), LABEL), /answers\.json: board: holds a key besides owner, ownerType, repository, project and create; found "tracker"/, `tracker ${JSON.stringify(tracker)}`);
   }
-});
-
-// The board of a Linear install: the GitHub repository its pull requests live in, the team key and no project.
-const LINEAR_BOARD = { tracker: 'linear', owner: 'octocat', ownerType: 'user', repository: 'widgets', team: 'ENG' };
-
-test('validateBoard takes a linear board with a team key and refuses a team elsewhere, a project or create under linear, and a lowercase team', () => {
-  const taken = validateBoard(LINEAR_BOARD, LABEL);
-  assert.deepEqual(taken, LINEAR_BOARD);
-  assert.ok(Object.isFrozen(taken), 'answers that can be edited are not validated');
-  assert.equal(/** @type {{ team?: string }} */ (validateBoard({ ...LINEAR_BOARD, team: 'A1' }, LABEL)).team, 'A1');
-  assert.deepEqual(parseAnswers(file({ board: LINEAR_BOARD, docSweep: false }), LABEL).board, LINEAR_BOARD);
-
-  const teamElsewhere = /answers\.json: board\.team: is refused unless the tracker is "linear"; found "ENG"/;
-  for (const held of [{}, { tracker: 'github' }, { tracker: 'markdown', project: undefined }]) {
-    assert.throws(() => validateBoard({ ...COMPLETE.board, ...held, team: 'ENG' }, LABEL), teamElsewhere, JSON.stringify(held));
-  }
-
-  const noProject = /answers\.json: board: must hold neither project nor create under the linear tracker, which has no GitHub Project; found /;
-  for (const held of [{ project: 7 }, { create: true }, { create: false }, { project: 7, create: true }, { project: null }]) {
-    assert.throws(() => validateBoard({ ...LINEAR_BOARD, ...held }, LABEL), noProject, JSON.stringify(held));
-  }
-
-  for (const team of ['eng', 'Eng', '', '1ENG', 'EN-G', 'ENG ', 7, null]) {
-    assert.throws(() => validateBoard({ ...LINEAR_BOARD, team }, LABEL), /answers\.json: board\.team: must be the key of the Linear team, capital letters and digits starting with a letter, such as ENG; found /, `team ${JSON.stringify(team)}`);
-  }
-  assert.throws(() => validateBoard({ ...LINEAR_BOARD, team: undefined }, LABEL), /answers\.json: board\.team: must be the key of the Linear team/);
-});
-
-test('ANTI-REGRESSION: a markdown board answer holding project or create is refused', () => {
-  const refused = /answers\.json: board: must hold neither project nor create under the markdown tracker, which has no GitHub Project; found /;
-  for (const held of [{ project: 7 }, { create: true }, { create: false }, { project: 7, create: true }, { project: null }]) {
-    assert.throws(() => parseAnswers(markdownFile({ board: { ...MARKDOWN_BOARD, ...held } }), LABEL), refused, JSON.stringify(held));
-  }
-});
-
-test('a markdown or linear board answer with docSweep true is refused', () => {
-  assert.throws(() => parseAnswers(markdownFile({ docSweep: true }), LABEL), /answers\.json: docSweep: is refused under the markdown tracker, because the documentation sweep files a GitHub issue; found true/);
-  assert.throws(() => parseAnswers(file({ board: LINEAR_BOARD, docSweep: true }), LABEL), /answers\.json: docSweep: is refused under the linear tracker, because the documentation sweep files a GitHub issue; found true/);
-  assert.equal(parseAnswers(file({ docSweep: true }), LABEL).docSweep, true, 'the sweep stays available to a GitHub board');
 });
 
 test('parseAnswers refuses a web interface without a user interface, and a design system answer without one', () => {
@@ -292,9 +239,6 @@ function scripted(script) {
   return { ask, asked, finished: () => remaining.length === 0 };
 }
 
-const TRACKER_Q = 'Where should cards live: a GitHub Project board (teams), Markdown files in this repository (one person), a Linear team, a Jira Cloud project, or an Azure Boards project? (github/markdown/linear/jira/azure)';
-const TEAM_Q = 'The key of the Linear team that will hold the cards, the prefix of its issue IDs such as ENG:';
-const teamRefusal = (reply) => `"${reply}" is not a team key, which starts with a capital letter followed by capital letters and digits, so it was not taken. `;
 const OWNER_Q = 'GitHub login that owns the board, a personal account or an organisation:';
 const REPOSITORY_Q = 'The name of this repository on GitHub:';
 const DIRECT_DOCS_Q = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required. Install the default documentation gate? (yes/no)';
@@ -319,8 +263,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     { question: 'Which runtime should run the Herdr coordinator? (claude/codex, Enter for claude)', reply: '' },
     { question: WAIT_Q, reply: '' },
     { question: PLAN_Q, reply: '' },
-    { question: TRACKER_Q, reply: 'unsupported' },
-    { question: notTaken('unsupported', 'github/markdown/linear/jira/azure', TRACKER_Q), reply: ' GitHub ' },
     { question: OWNER_Q, reply: 'octocat' },
     { question: PERSONAL_Q, reply: 'person' },
     { question: notTaken('person', 'personal/organisation/organization', PERSONAL_Q), reply: 'personal' },
@@ -343,7 +285,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 
   const organisation = scripted([
     ...frontSteps('claude'),
-    { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: 'acme' },
     { question: 'Is acme a personal account or an organisation? (personal/organisation)', reply: 'Organisation' },
     { question: REPOSITORY_Q, reply: 'tools' },
@@ -379,7 +320,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 
   const created = scripted([
     ...frontSteps('codex'),
-    { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: 'octocat' },
     { question: PERSONAL_Q, reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
@@ -395,7 +335,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 
   const malformed = scripted([
     ...frontSteps('codex'),
-    { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: '-octocat' },
     { question: 'Is -octocat a personal account or an organisation? (personal/organisation)', reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
@@ -415,7 +354,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 
   const organisationCreate = scripted([
     ...frontSteps('codex'),
-    { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: 'acme' },
     { question: 'Is acme a personal account or an organisation? (personal/organisation)', reply: 'organization' },
     { question: REPOSITORY_Q, reply: 'tools' },
@@ -438,7 +376,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 test('askAnswers asks the cross-family question only where both runtimes run and records a yes as true and a no as false', async () => {
   // Everything after the settings questions, for a project with no user interface.
   const rest = (owner) => [
-    { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: owner },
     { question: `Is ${owner} a personal account or an organisation? (personal/organisation)`, reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
@@ -471,96 +408,6 @@ test('askAnswers asks the cross-family question only where both runtimes run and
     assert.equal('crossFamilyReview' in await askAnswers(single.ask), false, runtime);
     assert.ok(single.finished(), runtime);
   }
-});
-
-test('askAnswers asks where cards live first among the board questions, naming each choice and who it is for', async () => {
-  const asked = [];
-  const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', 'yes', 'no', 'starter', 'starter', ''];
-  await askAnswers(async (question) => {
-    asked.push(question);
-    return replies.shift();
-  });
-  assert.equal(asked[4], TRACKER_Q);
-  assert.equal(asked[5], OWNER_Q);
-});
-
-test('askAnswers on markdown asks the owner, kind of owner and repository, never the project or the sweep, and records the sweep as off', async () => {
-  const markdown = scripted([
-    ...frontSteps('claude', 'yes'),
-    { question: TRACKER_Q, reply: ' Markdown ' },
-    { question: OWNER_Q, reply: 'octocat' },
-    { question: PERSONAL_Q, reply: 'personal' },
-    { question: REPOSITORY_Q, reply: 'widgets' },
-    { question: SITE_Q, reply: '' },
-    { question: GREPTILE_DEFAULT_Q, reply: 'no' },
-    { question: DIRECT_DOCS_Q, reply: 'yes' },
-    { question: INTERFACE_Q, reply: 'no' },
-    { question: document('Coding standards'), reply: 'starter' },
-    { question: document('Testing strategy'), reply: 'starter' },
-    { question: PACKS_Q('none'), reply: '' },
-  ]);
-  assert.deepEqual(await askAnswers(markdown.ask), {
-    version: 1,
-    runtimes: ['claude'],
-    board: MARKDOWN_BOARD,
-    greptile: false,
-    directDocs: true,
-    docSweep: false,
-    herdr: true,
-    docsSite: 'local',
-    coordinator: 'claude',
-    gemini: false,
-    waitForOwner: 'on-screen',
-    planApproval: false,
-    given: ['runtimes', 'gemini', 'greptile', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'],
-    userInterface: false,
-    webInterface: false,
-    codingStandards: 'starter',
-    testingStrategy: 'starter',
-  });
-  assert.ok(markdown.finished());
-});
-
-test('askAnswers under linear asks for the team key until it is valid and skips the documentation sweep', async () => {
-  const linear = scripted([
-    ...frontSteps('claude', 'yes'),
-    { question: TRACKER_Q, reply: ' Linear ' },
-    { question: OWNER_Q, reply: 'octocat' },
-    { question: PERSONAL_Q, reply: 'personal' },
-    { question: REPOSITORY_Q, reply: 'widgets' },
-    { question: TEAM_Q, reply: 'eng' },
-    { question: `${teamRefusal('eng')}${TEAM_Q}`, reply: '' },
-    { question: `${teamRefusal('')}${TEAM_Q}`, reply: '1ENG' },
-    { question: `${teamRefusal('1ENG')}${TEAM_Q}`, reply: ' ENG ' },
-    { question: SITE_Q, reply: '' },
-    { question: GREPTILE_DEFAULT_Q, reply: 'no' },
-    { question: DIRECT_DOCS_Q, reply: 'yes' },
-    { question: INTERFACE_Q, reply: 'no' },
-    { question: document('Coding standards'), reply: 'starter' },
-    { question: document('Testing strategy'), reply: 'starter' },
-    { question: PACKS_Q('none'), reply: '' },
-  ]);
-  assert.deepEqual(await askAnswers(linear.ask), {
-    version: 1,
-    runtimes: ['claude'],
-    board: LINEAR_BOARD,
-    greptile: false,
-    directDocs: true,
-    docSweep: false,
-    herdr: true,
-    docsSite: 'local',
-    coordinator: 'claude',
-    gemini: false,
-    waitForOwner: 'on-screen',
-    planApproval: false,
-    given: ['runtimes', 'gemini', 'greptile', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'],
-    userInterface: false,
-    webInterface: false,
-    codingStandards: 'starter',
-    testingStrategy: 'starter',
-  });
-  assert.ok(linear.finished(), 'every scripted question was asked, and none beyond them');
-  assert.ok(!linear.asked.some((question) => /documentation sweep|Number of the existing GitHub Project|API key|token/i.test(question)), JSON.stringify(linear.asked));
 });
 
 // The onboarding questions, written out by hand from the settled flow. `detected` is passed to askAnswers as its second
@@ -605,7 +452,6 @@ const extraSteps = (greptile = 'no') => [
 
 // The board questions and the rest, answered with literal replies.
 const boardSteps = [
-  { question: TRACKER_Q, reply: 'github' },
   { question: OWNER_Q, reply: 'octocat' },
   { question: PERSONAL_Q, reply: 'personal' },
   { question: REPOSITORY_Q, reply: 'widgets' },
@@ -872,7 +718,7 @@ function terminalStreams(replies) {
 test('askAtTerminal returns the answers of a full set of typed lines and rejects, as an ordinary error, when the input ends before every question is answered', async (t) => {
   const target = mkdtempSync(join(tmpdir(), 'init-answers-target-'));
   t.after(() => rmSync(target, { recursive: true, force: true }));
-  const typed = ['claude, codex', 'yes', 'yes', '', '', '', 'github', 'octocat', 'personal', 'widgets', '7', 'yes', 'yes', 'no', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter', 'none'];
+  const typed = ['claude, codex', 'yes', 'yes', '', '', '', 'octocat', 'personal', 'widgets', '7', 'yes', 'yes', 'no', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter', 'none'];
   assert.deepEqual(await askAtTerminal(terminalStreams(typed), target), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
 
   await assert.rejects(askAtTerminal(terminalStreams(typed.slice(0, 1)), target), (error) => {
@@ -951,8 +797,8 @@ test("askAtTerminal suggests in its first question what this machine's PATH can 
 test("askAtTerminal offers the packs its target's root files show as the Enter default: typescript for a tsconfig.json, python for a Python project file, and none for a folder at those names or a marker below the root", async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'init-answers-packs-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  // A markdown board and no user interface, the packs question last and answered with Enter.
-  const typed = ['claude', 'no', '', '', 'markdown', 'octocat', 'personal', 'widgets', '', 'no', 'yes', 'no', 'starter', 'starter', ''];
+  // A GitHub board and no user interface, the packs question last and answered with Enter.
+  const typed = ['claude', 'no', '', '', 'octocat', 'personal', 'widgets', '7', '', '', 'no', 'yes', 'no', 'starter', 'starter', ''];
   const offered = async (name, files, folders = [], links = []) => {
     const target = join(root, name);
     mkdirSync(target);
@@ -1075,152 +921,15 @@ test('directDocs asks for an explicit choice and discloses the bypass boundary',
   }
 });
 
-test('Azure answers select an existing project without external writes', (t) => {
-  // The literal mapping is the approved Azure contract, independent of the validator and installer renderer.
-  const azure = {
-    organization: 'example-org',
-    project: '11111111-1111-4111-8111-111111111111',
-    workItemTypes: { epic: 'Epic', feature: 'User Story', task: 'Task', bug: 'Bug', docs: 'Task' },
-    states: {
-      Epic: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-      'User Story': { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-      Task: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-      Bug: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-    },
-  };
-  const raw = {
-    version: 1, runtimes: ['claude'],
-    board: { tracker: 'azure', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', azure },
-    greptile: false, directDocs: false, docSweep: false, herdr: false, userInterface: false, webInterface: false,
-    codingStandards: 'starter', testingStrategy: 'starter',
-  };
-  const before = structuredClone(raw);
-  const externalCalls = [];
-  t.mock.method(globalThis, 'fetch', (...args) => {
-    externalCalls.push(args);
-    assert.fail('validating Azure answers must not contact a provider');
-  });
-  let answers;
-  assert.doesNotThrow(() => { answers = validateAnswers(raw, LABEL); }, 'the exact existing-project Azure answer is accepted');
-  assert.deepEqual(answers, { ...before, gemini: false, docsSite: 'local', waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'greptile', 'docSweep', 'herdr'] });
-  assert.deepEqual(raw, before, 'validation preserves the supplied mappings');
-  assert.deepEqual(Object.keys(answers.board).sort(), ['azure', 'owner', 'ownerType', 'repository', 'tracker']);
-  assert.deepEqual(externalCalls, []);
-});
-
-test('Jira init asks for configuration without credentials', async () => {
-  const jira = {
-    site: 'https://example.atlassian.net', project: 'ENG',
-    states: { Backlog: '10', Ready: '11', 'In progress': '12', 'Awaiting push': '13', 'In review': '14', Done: '15' },
-    issueTypes: { epic: '10001', feature: '10002', task: '10002', bug: '10002', docs: '10002' }, blockLinkType: '10003',
-  };
-  const asked = [];
-  let trackerPrompts = 0;
-  const answers = await askAnswers(async (question) => {
-    asked.push(question);
-    if (question === NOTHING_Q) return 'claude';
-    if (/Use Herdr\?/.test(question)) return 'no';
-    if ([WAIT_Q, PLAN_Q, SITE_Q].includes(question)) return '';
-    if (/Where should cards live/.test(question)) {
-      trackerPrompts++;
-      assert.equal(trackerPrompts, 1, 'the existing tracker interface rejected the typed Jira fourth choice');
-      return 'jira';
-    }
-    if (question === OWNER_Q) return 'example-owner';
-    if (/Is example-owner a personal account/.test(question)) return 'personal';
-    if (question === REPOSITORY_Q) return 'example-repo';
-    const lower = question.toLowerCase();
-    if (/jira.*site|site.*jira/.test(lower)) return jira.site;
-    if (/project.*key/.test(lower)) return jira.project;
-    if (/status|state/.test(lower)) {
-      const column = Object.keys(jira.states).find((name) => lower.includes(name.toLowerCase()));
-      if (column) return jira.states[column];
-    }
-    if (/issue.?type/.test(lower)) {
-      const kind = Object.keys(jira.issueTypes).find((name) => lower.includes(name) || (name === 'docs' && lower.includes('documentation')));
-      if (kind) return jira.issueTypes[kind];
-    }
-    if (/block.*link|link.*block/.test(lower)) return jira.blockLinkType;
-    if (question === GREPTILE_DEFAULT_Q) return 'no';
-    if (question === DIRECT_DOCS_Q) return 'yes';
-    if (question === INTERFACE_Q) return 'no';
-    if (question === document('Coding standards') || question === document('Testing strategy')) return 'starter';
-    if (question === PACKS_Q('none')) return '';
-    assert.fail('Unexpected Jira initialization question: ' + question);
-  });
-  assert.match(asked.find((question) => /Where should cards live/.test(question)), /jira/i);
-  assert.deepEqual(answers, {
-    version: 1, runtimes: ['claude'], board: { tracker: 'jira', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', jira },
-    greptile: false, gemini: false, directDocs: true, docSweep: false, herdr: false, docsSite: 'local', waitForOwner: 'on-screen', planApproval: false,
-    userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', given: ['runtimes', 'gemini', 'greptile', 'herdr', 'docsSite', 'waitForOwner', 'planApproval'],
-  });
-  assert.equal(asked.some((question) => /documentation sweep|Number of the existing GitHub Project|email|password|API token|API key/i.test(question)), false);
-  assert.equal(Object.hasOwn(answers.board.jira, 'email'), false);
-  assert.equal(Object.hasOwn(answers.board.jira, 'token'), false);
-});
-
-test('Jira init keeps tracker settings closed and rejects credentials', () => {
-  const jira = {
-    site: 'https://example.atlassian.net', project: 'ENG',
-    states: { Backlog: '10', Ready: '11', 'In progress': '12', 'Awaiting push': '13', 'In review': '14', Done: '15' },
-    issueTypes: { epic: '10001', feature: '10002', task: '10002', bug: '10002', docs: '10002' }, blockLinkType: '10003',
-  };
-  const configured = { tracker: 'jira', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', jira };
-  assert.deepEqual(validateBoard(configured, LABEL), configured);
-  for (const extra of [{ project: 7 }, { create: true }, { team: 'ENG' }]) {
-    assert.throws(() => validateBoard({ ...configured, ...extra }, LABEL), /board/i);
-  }
-  for (const configured of [COMPLETE.board, { ...COMPLETE.board, tracker: 'github' }, MARKDOWN_BOARD, LINEAR_BOARD]) {
-    assert.throws(() => validateBoard({ ...configured, jira }, LABEL), /board/i);
-  }
-  for (const key of ['email', 'token']) {
-    assert.throws(() => validateBoard({ ...configured, jira: { ...jira, [key]: 'must remain private' } }, LABEL), new RegExp(key));
-  }
-  assert.throws(() => validateAnswers({ ...COMPLETE, board: configured, docSweep: true }, LABEL), /docSweep.*refused/);
-  assert.equal(validateAnswers({ ...COMPLETE, board: configured, docSweep: false }, LABEL).board.tracker, 'jira');
-});
-
-test('Azure prompts collect existing mappings without credentials or direct documentation setup', async () => {
-  // A single native type is also a valid mapping, separate from the frozen four-type acceptance fixture.
-  const workItemTypes = { epic: 'Task', feature: 'Task', task: 'Task', bug: 'Task', docs: 'Task' };
-  const states = { Task: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' } };
-  const replies = scripted([
-    ...frontSteps('claude', 'yes'),
-    { question: TRACKER_Q, reply: 'azure' },
-    { question: OWNER_Q, reply: 'octocat' },
-    { question: PERSONAL_Q, reply: 'personal' },
-    { question: REPOSITORY_Q, reply: 'widgets' },
-    { question: 'Azure organization slug, such as example-org:', reply: 'example-org' },
-    { question: 'UUID of the existing Azure Boards project:', reply: '11111111-1111-4111-8111-111111111111' },
-    { question: 'Azure work item types as a JSON object with epic, feature, task, bug and docs keys:', reply: JSON.stringify(workItemTypes) },
-    { question: 'Azure states as a JSON object mapping each configured work item type to Backlog, Ready, In progress, Awaiting push, In review and Done:', reply: JSON.stringify(states) },
-    { question: SITE_Q, reply: '' },
-    { question: GREPTILE_DEFAULT_Q, reply: 'no' },
-    { question: INTERFACE_Q, reply: 'no' },
-    { question: document('Coding standards'), reply: 'starter' },
-    { question: document('Testing strategy'), reply: 'starter' },
-    { question: PACKS_Q('none'), reply: '' },
-  ]);
-  const answers = await askAnswers(replies.ask);
-  assert.deepEqual(answers.board, { tracker: 'azure', owner: 'octocat', ownerType: 'user', repository: 'widgets',
-    azure: { organization: 'example-org', project: '11111111-1111-4111-8111-111111111111', workItemTypes, states } });
-  assert.equal(answers.directDocs, false);
-  assert.equal(answers.docSweep, false);
-  assert.equal(answers.herdr, true);
-  assert.ok(replies.finished());
-  assert.equal(replies.asked.some((question) => /credential|token|password|documentation gate|documentation sweep|GitHub Project to use/i.test(question)), false);
-  const raw = { ...Object.fromEntries(Object.entries(answers).filter(([key]) => key !== 'given')), directDocs: undefined };
-  assert.equal(validateAnswers(raw, LABEL).directDocs, false);
-  assert.throws(() => validateAnswers({ ...raw, directDocs: true }, LABEL), /directDocs: is refused under the azure tracker/);
-  for (const configured of [
-    { ...answers.board, 'secret-key-sentinel': 'secret-value-sentinel' },
-    { ...answers.board, owner: 'secret-value-sentinel!' },
-    { ...answers.board, azure: { ...answers.board.azure, 'secret-key-sentinel': 'secret-value-sentinel' } },
-  ]) {
-    assert.throws(() => validateBoard(configured, LABEL), (error) => {
-      assert.doesNotMatch(/** @type {Error} */ (error).message, /secret-key-sentinel|secret-value-sentinel/);
-      assert.match(/** @type {Error} */ (error).message, /board/);
-      return true;
-    });
+// new behaviour
+test('validateBoard refuses each retired tracker with its own settings, naming the archive tag archive/multi-tracker-2026-12', () => {
+  const base = { owner: 'octocat', ownerType: 'user', repository: 'widgets', team: 'ENG' };
+  const boards = { linear: { tracker: 'linear', ...base }, jira: { tracker: 'jira', ...base, jira: {} }, azure: { tracker: 'azure', ...base, azure: {} }, markdown: { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' } };
+  for (const [tracker, board] of Object.entries(boards)) {
+    assert.throws(
+      () => validateBoard(board, 'answers'),
+      { message: `answers: board.tracker: is retired; GitHub Projects is the only supported tracker, and the retired trackers are kept in Fabraik's Git tag archive/multi-tracker-2026-12; found "${tracker}"` },
+      tracker,
+    );
   }
 });

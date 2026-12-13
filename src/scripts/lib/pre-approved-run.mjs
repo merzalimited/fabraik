@@ -9,6 +9,7 @@ import { cardIneligibility, COMMIT_TEXT, readCard, readOrigin, originRepository,
 import { parseWorktreeList } from './job-cards.mjs';
 import * as boardConfig from './board-config.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { RETIRED_TRACKER_CAUSE, RETIRED_TRACKERS } from './tracker.mjs';
 
 /** @typedef {NodeJS.ErrnoException & { inventoryCard?: number }} InventoryError */
 
@@ -463,7 +464,9 @@ export function inspectAdmission(request, { root, exec, git }) {
     admissionFields(request, ['runStart', 'phase', 'candidate', 'reservations'], 'admission request');
     if (!runTime(request.runStart) || !['build', 'deliver'].includes(request.phase) || !Array.isArray(request.reservations)) throw new Error('admission request has no valid runStart, phase or reservations');
     if (typeof exec !== 'function' || typeof git !== 'function' || !root) throw new Error('authoritative admission readers are unavailable');
-    if (/** @type {Record<string, unknown>} */ (boardConfig).TRACKER && /** @type {Record<string, unknown>} */ (boardConfig).TRACKER !== 'github') throw new Error('pre-approved admission requires GitHub issue ownership');
+    const { TRACKER } = /** @type {{ TRACKER?: string }} */ (boardConfig);
+    if (TRACKER !== undefined && RETIRED_TRACKERS.includes(TRACKER)) throw new Error(`pre-approved admission requires GitHub issue ownership; TRACKER "${TRACKER}" ${RETIRED_TRACKER_CAUSE}`);
+    if (TRACKER && TRACKER !== 'github') throw new Error('pre-approved admission requires GitHub issue ownership');
     const candidate = readPreparedReference(request.candidate, request.runStart);
     const reservations = request.reservations.map((reference) => readPreparedReference(reference, request.runStart, true));
     const jobs = [candidate, ...reservations];

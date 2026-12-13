@@ -2786,7 +2786,6 @@ const ADOPTER_PATHS = {
   'scripts/gates/stop': 'optional product hook point, checked for presence',
   'scripts/gates/pre-commit': 'optional product hook point, checked for presence',
   'scripts/gates/pre-push-main': 'optional product hook point, checked for presence',
-  '.agents/cards/': 'the markdown cards folder, which a repository whose board uses markdown cards keeps',
   '.agents/docs-site.json': 'the docs site profile a repository that turns the docs site on keeps',
 };
 const PATH_TOKEN = /[A-Za-z0-9_.@/*<>{}|$-]+/g;

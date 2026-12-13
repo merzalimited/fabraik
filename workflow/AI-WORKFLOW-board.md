@@ -48,9 +48,8 @@ flowchart LR
 ```
 
 The preceding diagram follows one card across the board. The owner can queue a card in Ready, and the session takes the
-top startable card there. A manual GitHub pick can claim a startable Backlog card directly; other trackers follow their
-own pick procedure. A markdown card, whose column changes only through a merged change, starts from its own column. It moves to In progress when its job starts. It reaches Awaiting push once local review passes, and In review
-once the draft opens. It ends in Done after the merge closes its issue. The dotted arrow is the direct route. A change
+top startable card there. A manual GitHub pick can claim a startable Backlog card directly. The card moves to In
+progress when its job starts. It reaches Awaiting push once local review passes, and In review once the draft opens. It ends in Done after the merge closes its issue. The dotted arrow is the direct route. A change
 pushed straight to `main` opens no pull request, so closeout moves its card from Awaiting push to Done. [The life of one
 change](AI-WORKFLOW-job.md) explains each stage of the job behind these moves.
 
@@ -58,8 +57,7 @@ change](AI-WORKFLOW-job.md) explains each stage of the job behind these moves.
 
 These scripts make up the board toolkit. `scripts/board.mjs` reads the board, `scripts/board-add.mjs` adds a card and
 `scripts/board-move.mjs` moves one. `scripts/board-claim.mjs` checks that a picked card is still free and claims it on
-the GitHub Projects tracker, and `scripts/verify-issue-publish.mjs` checks a published issue. `scripts/linear-card.mjs`,
-`scripts/jira-card.mjs` and `scripts/azure-card.mjs` are the card commands for Linear, Jira and Azure Boards. The head
+the GitHub Projects tracker, and `scripts/verify-issue-publish.mjs` checks a published issue. The head
 of each script owns its modes, argument forms and exit codes. `node scripts/board.mjs --help` prints the read modes
 without reading the board.
 
@@ -93,24 +91,6 @@ the empty value its row names.
 | `foreignBlockers` | Each open blocker in another repository as an object with `repository` and `number`, its number also in `openBlockers`; present only on a card with one |
 | `closingPullRequests` | One object with a `number` for each closing pull request, an empty array when none |
 | `subIssues` | The sub-issue summary with its `total` and `completed` counts, or null; it is not a verified child set |
-| `jobBranch` | An object `{ local, remote }` of booleans for the job branch locally and on origin; present only on a Markdown card with one |
-
-On Linear, Jira and Azure Boards, the fields differ from the GitHub meaning in these ways:
-
-- `number` is the identifier string, not an integer.
-- `assignees` holds display names on Linear, account IDs on Jira and native identity UUIDs on Azure Boards.
-- `closingPullRequests` holds GitHub pull request numbers.
-- `routing` is null, `parked` is false and `issueType` is absent, because those exist only on GitHub.
-- `subIssues` counts the native children. A child counts as completed when closed on Linear and Jira, or in Done on
-  Azure Boards.
-
-On a Markdown card, the fields differ in these ways:
-
-- `status` is the derived column, not the stored one.
-- `labels` holds the one kind label.
-- `state` is CLOSED exactly when the published status is Done.
-- `assignees` is always empty, because the job branch records the claim.
-- `closingPullRequests` lists open pull requests from `job/{{NUMBER}}`, only while the published status is Backlog or Ready.
 
 A null or an empty array is the normalised form, not evidence that the thing is absent. Intake details are not fields of
 this output. They are the body, the parent, the comments and the most recent claim, and they come from separate detail reads.
@@ -176,27 +156,8 @@ value does.
 
 ### Other trackers
 
-A repository chooses where its cards live at install, with the `TRACKER` line in `board-config.mjs`. Linear also
-needs `LINEAR_TEAM` in that file, Jira `JIRA_CONFIG` and Azure Boards `AZURE_CONFIG`. The same scripts read and move
-cards on every tracker, and the board shows the same six columns. Its tracker's identifier, such as `ENG-123`, names
-a card on Linear, Jira or Azure Boards. That identifier also names its job branch and the line in its pull request
-that closes it.
-
-| Tracker | Where the cards live | What differs | Its page |
-|---|---|---|---|
-| GitHub Project | A GitHub Project beside the repository's issues | The default; the board's own automation moves some cards | This page |
-| Markdown cards | One file per card, `.agents/cards/{{NUMBER}}.md` | The files store only Backlog, Ready and Done. The job branch and its pull request show the other three columns, so the branch is the claim. Suits one person working alone, since another machine sees a claim only after a push; a team chooses a GitHub board | [Markdown cards](../docs/MARKDOWN-CARDS.md) |
-| Linear | The issues of one Linear team | Linear's own automation moves a card to In review and Done, so the workflow writes the earlier columns and checks those two | [Linear cards](../docs/LINEAR-CARDS.md) |
-| Jira | One Jira Cloud project | The agent moves every column through Jira's own transitions and reads each back | [Jira cards](../docs/JIRA-CARDS.md) |
-| Azure Boards | One Azure Boards project | The agent moves every column, each write guarded by the card's revision and read back | [Azure Boards cards](../docs/AZURE-CARDS.md) |
-
-Linear, Jira and Azure Boards reach their tracker with a credential kept in a private file on the machine. No
-repository, log or cloud environment ever holds it. None of the three has a parked lane, so the tools refuse a lane
-request. On Markdown cards and on all three, the add script refuses and names how to file a card there. Jira and Azure
-Boards also have no cloud card build and no documentation sweep, and Azure Boards has no direct route to `main`. A
-repository that outgrows Markdown cards moves them onto a GitHub board with one installer command, as [Moving to a
-GitHub board](../docs/MARKDOWN-CARDS.md#moving-to-a-github-board) describes. Each tracker's page owns its setup, its claim and
-what each card step becomes.
+GitHub Projects is the only supported tracker. The Jira, Linear, Azure Boards and Local Markdown trackers are retired:
+they are kept at Fabraik's Git tag `archive/multi-tracker-2026-12`, and the board tools refuse them by that name.
 
 ### The board's own automation
 
@@ -238,8 +199,6 @@ what it reads, how it ranks and files proposals, and its card check.
   `scripts/verify-issue-publish.mjs`: each command's modes, argument forms, output streams and exit codes.
 - `scripts/lib/board-rules.mjs`: each drift rule, and which rows are advisory.
 - `scripts/lib/gh-exec.mjs`: the `BOARD_TOOLKIT_GH` contract.
-- [Markdown cards](../docs/MARKDOWN-CARDS.md), [Linear cards](../docs/LINEAR-CARDS.md), [Jira cards](../docs/JIRA-CARDS.md) and
-  [Azure Boards cards](../docs/AZURE-CARDS.md): each tracker's setup, claim and card steps.
 - [The `resume` skill](../.agents/skills/resume/SKILL.md): when a session moves a card, what Ready means, which `Ready`
   card a session takes and the candidates the owner picks from.
 - [The `closeout` skill](../.agents/skills/closeout/SKILL.md): the move to Done and the strict board check after a
@@ -259,8 +218,6 @@ what it reads, how it ranks and files proposals, and its card check.
 | Auto-add is off | A filed issue never reaches the board; a board copied from another starts with it off | Every issue joins through the add script, as the head of `scripts/board-add.mjs` says |
 | A batch move or a field write stops partway | The report names what completed, what it observed and what is unknown | The named recovery runs; nothing assumes the writes happened together |
 | The publication check finds a card missing | It names a card it could not find, an archived card or an unresolved read | The session unarchives an open archived card rather than adding it again, adds a confirmed absence and repeats an unresolved read |
-| A tracker other than GitHub cannot be read | The cause names the setting, page or tracker rule that refused | The session corrects it as the tracker's page says; a failed read is never an empty board |
-| A tracker adapter's tests pass | Its synthetic workflows are green | They prove the parts fit together; live writes to Jira or Azure Boards need their own executed evidence |
 
 A board read shows the cards as the tracker reports them. It is not a full audit of the tracker's consistency, and
 its drift rules cover the known cases only. The automation table records the settings the workflow expects on a
@@ -273,13 +230,6 @@ GitHub Project, not the settings a given board holds. Only a fresh read of that 
 - `scripts/verify-issue-publish.mjs`: checks a published issue and its children.
 - `scripts/lib/board-config.mjs`: the one file that differs between repositories.
 - `scripts/lib/board-rules.mjs`: the drift rules.
-- `scripts/lib/board-markdown.mjs`: the reader and mover for cards kept as files.
-- `scripts/lib/board-linear.mjs`, `scripts/lib/board-jira.mjs` and `scripts/lib/board-azure.mjs`: the reads and moves
-  for Linear, Jira and Azure Boards cards.
-- `scripts/linear-card.mjs`, `scripts/jira-card.mjs` and `scripts/azure-card.mjs`: the card commands for each of those
-  trackers, with their libraries under `scripts/lib/`.
-- `scripts/lib/linear-api.mjs`, `scripts/lib/jira-api.mjs` and `scripts/lib/azure-api.mjs`: each tracker's API calls and
-  the private credential they read.
 - `scripts/lib/board-toolkit-copy.mjs`: test support that loads the toolkit from a copy with a fixed configuration, so
   no shipped board test reads a repository's own `board-config.mjs`.
 - `scripts/lib/gh-exec.mjs`: the one route every `gh` call takes.

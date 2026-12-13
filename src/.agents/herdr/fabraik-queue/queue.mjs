@@ -467,7 +467,7 @@ function withNotificationJournal(state, work, initial) {
 const notificationConfigHome = () => process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
 const notificationStateHome = () => join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'fabraik-lead');
 const NOTIFICATION_CAP_MS = 3600_000;
-const NOTIFICATION_CODES = ['unsupported-tracker', 'login-unavailable', 'source-unavailable', 'ownership-unavailable'];
+const NOTIFICATION_CODES = ['login-unavailable', 'source-unavailable', 'ownership-unavailable'];
 
 // Private errors carry only a fixed code; the public boundary always creates an ordinary, cause-free Error.
 class NotificationUnavailable extends Error {

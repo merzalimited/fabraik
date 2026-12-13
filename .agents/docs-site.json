@@ -66,7 +66,6 @@
         "docs/INSTALL-ISSUE-TYPES",
         "docs/INSTALL-CHECK",
         "docs/INSTALL-UPDATE",
-        "docs/INSTALL-MOVE-CARDS",
         "docs/INSTALL-QUEUE-PANEL",
         "docs/QUEUE-PANEL",
         "docs/INSTALL-DOCS-SITE",
@@ -100,11 +99,7 @@
       "label": "Card trackers",
       "collapsed": true,
       "items": [
-        "docs/ISSUE-TRACKER",
-        "docs/MARKDOWN-CARDS",
-        "docs/LINEAR-CARDS",
-        "docs/JIRA-CARDS",
-        "docs/AZURE-CARDS"
+        "docs/ISSUE-TRACKER"
       ]
     },
     {

@@ -14,41 +14,21 @@
 // when a forgotten child is offset by a stray one. Given a single number, the count is reported
 // rather than asserted, because a lone number cannot distinguish a standalone issue from an Epic
 // whose children were forgotten: showing the count resolves that ambiguity visibly.
-// verifyMarkdownPublication applies the same checks to a markdown-tracked board's card files, and
-// verifyLinearPublication, verifyJiraPublication and verifyAzurePublication to their native provider issues.
 
-import { BOARD_OWNER, BOARD_REPOSITORY, KIND_LABELS, ROUTING_FIELD, TERMINAL_STATUSES } from './board-config.mjs';
-import { allNodes, linearTeamKey, readLinearBoard } from './board-linear.mjs';
-import { CARDS_DIR } from './board-markdown.mjs';
+import { BOARD_OWNER, BOARD_REPOSITORY, KIND_LABELS, ROUTING_FIELD } from './board-config.mjs';
 import { lookupIssueBoardItem } from './board-move.mjs';
 import { KIND_TYPES, isContentUnresolved, normalizeItem, parseNode } from './board.mjs';
-import { isClosedState } from './linear-card.mjs';
-import { readJiraChildren, readJiraIssue, readJiraProject } from './board-jira.mjs';
-import { readAzureChildren, readAzureIssue, readAzureProject, azureTags } from './board-azure.mjs';
-import { JIRA_IDENTIFIER, LINEAR_IDENTIFIER, cardRef, compareCardIds, isAzureIdentifier } from './tracker.mjs';
+import { cardRef, compareCardIds } from './tracker.mjs';
 
 const FIELDS_VERIFIED = ROUTING_FIELD ? `Statuses and ${ROUTING_FIELD}s` : 'Statuses';
 const KIND_LABEL_NAMES = Object.values(KIND_LABELS);
 
-// On native providers "number" carries the provider's public card identifier.
-export function parseIssuePublishArgs(args, tracker = 'github') {
+export function parseIssuePublishArgs(args) {
   if (!Array.isArray(args) || args.length < 1) {
-    throw new Error(tracker === 'jira' ? 'expected a Jira issue key, optionally followed by child keys' : 'expected an issue number, optionally followed by child numbers');
+    throw new Error('expected an issue number, optionally followed by child numbers');
   }
 
-  const keyed = tracker === 'linear' || tracker === 'jira' || tracker === 'azure';
-  const identifier = tracker === 'jira' ? JIRA_IDENTIFIER : LINEAR_IDENTIFIER;
   const numbers = args.map((arg) => {
-    if (tracker === 'azure') {
-      if (!isAzureIdentifier(arg)) throw new Error('expected an Azure card identifier AB-<positive int32>');
-      return arg;
-    }
-    if (keyed) {
-      if (typeof arg !== 'string' || !identifier.test(arg)) {
-        throw new Error(`expected a ${tracker === 'jira' ? 'Jira issue key' : 'Linear issue ID'} such as ENG-123, received ${JSON.stringify(arg)}`);
-      }
-      return arg;
-    }
     if (typeof arg !== 'string' || !/^[1-9]\d*$/.test(arg)) {
       throw new Error(`expected a positive issue number, received ${JSON.stringify(arg)}`);
     }
@@ -61,7 +41,7 @@ export function parseIssuePublishArgs(args, tracker = 'github') {
 
   const seen = new Set();
   for (const number of numbers) {
-    if (seen.has(number)) throw new Error(`duplicate issue ${keyed ? `ID ${number}` : `number #${number}`}`);
+    if (seen.has(number)) throw new Error(`duplicate issue number #${number}`);
     seen.add(number);
   }
 
@@ -166,8 +146,8 @@ function probedCard(number, item) {
 }
 
 // A requested card's fields: a routing value where the board has a routing field, a Status, and exactly one
-// kind label, or, where KIND_TYPES chooses native issue types, one named type and no kind label. Shared by
-// every tracker's path; cardRef prints a GitHub number as #<number>.
+// kind label, or, where KIND_TYPES chooses native issue types, one named type and no kind label. cardRef prints a
+// GitHub number as #<number>.
 function checkCardFields(number, card) {
   if (ROUTING_FIELD && (typeof card.routing !== 'string' || card.routing.trim() === '')) {
     throw new Error(`requested issue ${cardRef(number)} has no non-empty ${ROUTING_FIELD}`);
@@ -322,136 +302,4 @@ export function verifyIssuePublication(args, { fetchBoard, ghExec }) {
     ...verified,
     `issue-publish: native child set verified: #${subjectNumber} has exactly the ${childNumbers.length} supplied child issues.`,
   ];
-}
-
-// The pure card-file counterpart of verifyIssuePublication: the requested cards must each have a card file
-// in the checkout (the reader already refused any file that lacks a real Status, kind or routing value),
-// and an Epic's children, read from the Parent lines, must be exactly the supplied set.
-export function verifyMarkdownPublication(args, cards) {
-  const { subjectNumber, childNumbers } = parseIssuePublishArgs(args);
-  const requestedNumbers = [subjectNumber, ...childNumbers];
-  for (const number of requestedNumbers) {
-    if (!cards.has(number)) throw new Error(`#${number} has no card file ${CARDS_DIR}/${number}.md in this checkout`);
-  }
-  const requested = formatNumbers(requestedNumbers);
-  const verified = [
-    `issue-publish: card files verified for ${requested}.`,
-    `issue-publish: ${FIELDS_VERIFIED} verified for ${requested}.`,
-    `issue-publish: exactly one kind verified for ${requested}.`,
-  ];
-  const children = [...cards.values()].filter((card) => card.parent === subjectNumber).map((card) => card.number);
-
-  if (childNumbers.length === 0) {
-    return [
-      ...verified,
-      `issue-publish: #${subjectNumber} verified as a standalone card; it has ${children.length} child cards (none supplied; pass them as arguments to verify an Epic).`,
-    ];
-  }
-
-  assertChildSet(subjectNumber, childNumbers, children);
-  return [
-    ...verified,
-    `issue-publish: child card set verified: #${subjectNumber} has exactly the ${childNumbers.length} supplied child cards.`,
-  ];
-}
-
-const LINEAR_CHILDREN_QUERY =
-  'query($id: String!, $after: String) { issue(id: $id) { children(first: 50, after: $after, includeArchived: true) { nodes { identifier } pageInfo { hasNextPage endCursor } } } }';
-
-const LINEAR_DIRECT_QUERY =
-  'query($id: String!) { issue(id: $id) { identifier team { key } archivedAt state { type } labels(first: 20) { nodes { name } pageInfo { hasNextPage } } } }';
-
-// A requested card the Linear board read lacks, read directly. The board read leaves archived issues out, so a
-// closed archived card of the team is judged as a Done card, an open archived one is the operator's to unarchive,
-// and an issue that is not archived is one the read lagged.
-function directLinearCard(id, exec) {
-  const { issue } = exec(LINEAR_DIRECT_QUERY, { id });
-  if (issue.identifier !== id) {
-    throw new Error(`requested issue ${id} is ${issue.identifier} in Linear now, so this read is not the requested card; check the identifier rather than adding the card again.`);
-  }
-  if (issue.labels.pageInfo.hasNextPage) throw new Error(`${id}'s labels run past one page, so its kind label cannot be checked`);
-  if (issue.team.key !== linearTeamKey()) {
-    throw new Error(`requested issue ${id} belongs to team ${issue.team.key}, not the configured team ${linearTeamKey()}, so it is not on this board`);
-  }
-  if (issue.archivedAt === null) throw new Error(`requested issue ${id} is not in this board read, which lagged the card; re-run this check rather than adding the card again.`);
-  if (!isClosedState(issue.state)) throw new Error(`requested issue ${id} is archived while still open; unarchive it, never add a second.`);
-  return { status: TERMINAL_STATUSES[0], routing: null, labels: issue.labels.nodes.map((label) => label.name) };
-}
-
-// The Linear counterpart of verifyIssuePublication over the executor `exec(query, variables) -> data`: every
-// requested card on the team's board with a Status and one kind label, and an Epic's children, archived ones
-// included, exactly the supplied set by identifier.
-export function verifyLinearPublication(args, exec) {
-  const { subjectNumber, childNumbers } = parseIssuePublishArgs(args, 'linear');
-  const requestedNumbers = [subjectNumber, ...childNumbers];
-  const cards = new Map(readLinearBoard(exec).items.map(normalizeItem).map((card) => [card.number, card]));
-  const archivedNumbers = [];
-  for (const id of requestedNumbers) {
-    /** @type {{ status: unknown, routing: unknown, labels: unknown[] } | undefined} */
-    let card = cards.get(id);
-    if (!card) {
-      card = directLinearCard(id, exec);
-      archivedNumbers.push(id);
-    }
-    checkCardFields(id, card);
-  }
-  const children = allNodes(exec, LINEAR_CHILDREN_QUERY, { id: subjectNumber }, (data) => data.issue.children).map((child) => child.identifier);
-  const verified = [
-    ...boardVerifiedLines(requestedNumbers),
-    ...(archivedNumbers.length === 0 ? [] : [
-      `issue-publish: closed cards archived in Linear, verified by a direct read: ${formatNumbers(archivedNumbers)}.`,
-    ]),
-  ];
-  if (childNumbers.length === 0) {
-    return [
-      ...verified,
-      `issue-publish: ${subjectNumber} verified as a standalone issue; it has ${children.length} child issues (none supplied; pass them as arguments to verify an Epic).`,
-    ];
-  }
-  assertChildSet(subjectNumber, childNumbers, children);
-  return [
-    ...verified,
-    `issue-publish: child set verified: ${subjectNumber} has exactly the ${childNumbers.length} supplied child issues.`,
-  ];
-}
-
-
-// Direct project-bound Jira reads need no GitHub board or pull-request call to verify filing.
-export function verifyJiraPublication(args, exec) {
-  const { subjectNumber, childNumbers } = parseIssuePublishArgs(args, 'jira');
-  const project = readJiraProject(exec);
-  const requested = [subjectNumber, ...childNumbers];
-  for (const key of requested) {
-    const issue = readJiraIssue(key, exec);
-    if (!Array.isArray(issue.fields.labels)) throw new Error(`requested issue ${key} has unavailable labels`);
-    checkCardFields(key, { status: project.columnOf(issue.fields.status), routing: null, labels: issue.fields.labels });
-    const kind = Object.keys(KIND_LABELS).find((name) => issue.fields.labels.includes(KIND_LABELS[name]));
-    if (issue.fields.issuetype.id !== project.config.issueTypes[/** @type {string} */ (kind)]) throw new Error(`requested issue ${key} has an issue type that does not match its ${kind} kind`);
-  }
-  const children = readJiraChildren(subjectNumber, exec);
-  const verified = boardVerifiedLines(requested);
-  if (childNumbers.length === 0) {
-    return [...verified, `issue-publish: ${subjectNumber} verified as a standalone issue; it has ${children.total} child issues (none supplied; pass them as arguments to verify an Epic).`];
-  }
-  assertChildSet(subjectNumber, childNumbers, children.issues.map(({ key }) => key));
-  return [...verified, `issue-publish: child set verified: ${subjectNumber} has exactly the ${childNumbers.length} supplied child issues.`];
-}
-
-// Native direct reads prove the exact child identities and reciprocal parent evidence.
-export function verifyAzurePublication(args, exec) {
-  const { subjectNumber, childNumbers } = parseIssuePublishArgs(args, 'azure');
-  const project = readAzureProject(exec);
-  const requested = [subjectNumber, ...childNumbers];
-  let subject;
-  for (const id of requested) {
-    const issue = readAzureIssue(id, exec, project);
-    if (id === subjectNumber) subject = issue;
-    const labels = azureTags(issue);
-    checkCardFields(id, { status: project.columnOf(issue.fields['System.WorkItemType'], issue.fields['System.State']), routing: null, labels });
-  }
-  const children = readAzureChildren(subjectNumber, exec, project, subject);
-  const verified = boardVerifiedLines(requested);
-  if (childNumbers.length === 0) return [...verified, `issue-publish: ${subjectNumber} verified as a standalone issue; it has ${children.total} child issues (none supplied; pass them as arguments to verify an Epic).`];
-  assertChildSet(subjectNumber, childNumbers, children.issues.map(({ id }) => 'AB-' + id));
-  return [...verified, `issue-publish: child set verified: ${subjectNumber} has exactly the ${childNumbers.length} supplied child issues.`];
 }

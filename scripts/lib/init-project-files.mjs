@@ -3,9 +3,7 @@
 // starterSettings: the seat settings file records the settings answers: the sweep, the add-ons, the owner gates, the Herdr
 // coordinator's runtime, a yes to cross-family review and, only with both runtimes cross-checking, the Antigravity reviewer.
 // boardConfigParts / starterBoardConfig: the board configuration module. The two parts surround the project number, so the
-// preflight can recognise a file this command wrote and read its number without running it; a markdown install writes
-// them around `null` and ends on MARKDOWN_TRACKER_LINES; a Linear install also writes null routing and ends on
-// LINEAR_TRACKER_LINES; Jira and Azure write their validated native configuration with no routing or parked lane.
+// preflight can recognise a file this command wrote and read its number without running it.
 // lintScript / activatesHooks / starterPackage / mergePackage: the package.json, new or merged into the customer's.
 // IGNORE_LINES / starterIgnore / mergeIgnore: the ignore block. ATTRIBUTES_LINE: the one line a root attributes file holds.
 // BROWSER_RULES / starterBrowserRule: the Codex rule file for a browser launch; it only ever prompts.
@@ -18,8 +16,6 @@
 
 import { createRequire } from 'node:module';
 import { isRecord } from './runtimes.mjs';
-import { validateJiraConfig } from './jira-config.mjs';
-import { validateAzureConfig } from './azure-config.mjs';
 import {
   KIND_LABELS, PARKED_LANE, PICKABLE_STATUSES, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS, TERMINAL_STATUSES, WAIT_STATUSES,
 } from './board-config.mjs';
@@ -77,10 +73,9 @@ export function starterSettings({ runtimes, greptile, herdr, docSweep, docsSite,
 
 // The eight values the board check reads come from the module the check imports, so an install and `assertFieldSchema`
 // cannot disagree. The owner type is the answered one: this copy's own describes Fabraik's board.
-/** @param {{ owner: string, ownerType: string, repository: string, tracker?: string }} board */
-export function boardConfigParts({ owner, ownerType, repository, tracker }, { routingField = ROUTING_FIELD, routingOptions = ROUTING_OPTIONS, parkedLane = PARKED_LANE, kindLabels = KIND_LABELS } = {}) {
+/** @param {{ owner: string, ownerType: string, repository: string }} board */
+export function boardConfigParts({ owner, ownerType, repository }, { routingField = ROUTING_FIELD, routingOptions = ROUTING_OPTIONS, parkedLane = PARKED_LANE, kindLabels = KIND_LABELS } = {}) {
   const literal = (value) => JSON.stringify(value);
-  const unrouted = tracker === 'linear' || tracker === 'jira' || tracker === 'azure';
   return {
     before: `// board-config.mjs: the one home for every board value the board reader and writers use. Written by fabraik init.
 
@@ -95,48 +90,17 @@ export const PICKABLE_STATUSES = ${literal(PICKABLE_STATUSES)};
 export const WAIT_STATUSES = ${literal(WAIT_STATUSES)};
 export const TERMINAL_STATUSES = ${literal(TERMINAL_STATUSES)};
 
-export const ROUTING_FIELD = ${literal(unrouted ? null : routingField)};
-export const ROUTING_OPTIONS = ${literal(unrouted ? [] : routingOptions)};
-export const PARKED_LANE = ${literal(tracker === 'jira' || tracker === 'azure' ? null : parkedLane)};
+export const ROUTING_FIELD = ${literal(routingField)};
+export const ROUTING_OPTIONS = ${literal(routingOptions)};
+export const PARKED_LANE = ${literal(parkedLane)};
 export const KIND_LABELS = ${literal(kindLabels)};
 `,
   };
 }
 
-// A markdown install has no project, so its project number is null, and two lines after the GitHub starter's name the tracker.
-const MARKDOWN_TRACKER_LINES = `// Cards are markdown files under .agents/cards; docs/MARKDOWN-CARDS.md says how each card step works.
-export const TRACKER = "markdown";
-`;
-
-// The Linear state each Status column starts out mapped to: Linear's default Backlog, Todo, In Progress, In Review and Done,
-// and an Awaiting Push state the team adds.
-const LINEAR_STARTER_STATES = { 'Backlog': 'Backlog', 'Ready': 'Todo', 'In progress': 'In Progress', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', 'Done': 'Done' };
-
-const LINEAR_TRACKER_LINES = (team) => `// Cards are Linear issues of one team; docs/LINEAR-CARDS.md says how each card step works.
-export const TRACKER = "linear";
-export const LINEAR_TEAM = ${JSON.stringify(team)};
-export const LINEAR_STATES = ${JSON.stringify(LINEAR_STARTER_STATES)};
-`;
-
-/** @param {{ owner: string, ownerType: string, repository: string, project?: unknown, tracker?: string, team?: unknown, jira?: unknown, azure?: unknown }} board */
-export function starterBoardConfig({ owner, ownerType, repository, project, tracker, team, jira, azure }, configuration = {}) {
-  const { before, after } = boardConfigParts({ owner, ownerType, repository, tracker }, tracker === 'markdown' || tracker === 'linear' || tracker === 'jira' || tracker === 'azure' ? {} : configuration);
-  if (tracker === 'markdown') return `${before}null${after}${MARKDOWN_TRACKER_LINES}`;
-  if (tracker === 'linear') return `${before}null${after}${LINEAR_TRACKER_LINES(team)}`;
-  if (tracker === 'jira') {
-    const config = validateJiraConfig(jira, 'board.jira');
-    return `${before}null${after}// Cards are Jira project issues; docs/JIRA-CARDS.md owns setup and card commands.
-export const TRACKER = "jira";
-export const JIRA_CONFIG = ${JSON.stringify(config)};
-`;
-  }
-  if (tracker === 'azure') {
-    const config = validateAzureConfig(azure, 'board.azure');
-    return `${before}null${after}// Cards are Azure Boards work items; docs/AZURE-CARDS.md owns setup and card commands.
-export const TRACKER = "azure";
-export const AZURE_CONFIG = ${JSON.stringify(config)};
-`;
-  }
+/** @param {{ owner: string, ownerType: string, repository: string, project?: unknown }} board */
+export function starterBoardConfig({ owner, ownerType, repository, project }, configuration = {}) {
+  const { before, after } = boardConfigParts({ owner, ownerType, repository }, configuration);
   return `${before}${String(project)}${after}`;
 }
 

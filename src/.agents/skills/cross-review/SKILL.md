@@ -13,16 +13,6 @@ runtime-specific job-directory invocation in `resume` section 3; keep review com
 Section 4 carries the other review this skill reaches: the plan review the `resume` skill's Plan step names, run
 on the other family's `plan-reviewer` seat before any build, with declared exceptions.
 
-Where `scripts/lib/board-config.mjs` exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes. Where it exports `TRACKER = "linear"`, cards are issues in a Linear team, and
-`docs/LINEAR-CARDS.md` says what each card step here becomes. Where it exports `TRACKER = "jira"`, read
-`docs/JIRA-CARDS.md` before any card action and apply its Jira substitutions throughout this skill. Where it exports
-`TRACKER = "azure"`, read `docs/AZURE-CARDS.md` before any card action and apply its Azure substitutions
-throughout this skill, including complete native-comment review before claiming.
-
-For Jira or Azure card captures in every route below, use the selected guide's "Review snapshots" substitution, retaining the
-route's existing output file and redirection.
-
 ## 1. Dispatch the required seats as configured
 
 Dispatch the other family only where the `resume` skill, under "6. Verify and review", finds cross-family review
@@ -65,8 +55,7 @@ before reading any result. It writes the snapshot and private seat outcomes unde
 `.claude/worklog/<branch>-cross-review/<attempt>/`. Exit 0 means every selected seat validated. Exit 1 reports a
 failure; exit 2 refuses the inputs or starting state.
 
-For a non-GitHub tracker, capture its card and comments using that tracker's substitutions and pass the resulting
-file with `--card`. A supplied snapshot is read once without a GitHub lookup. To retry one failed seat, use a
+A card snapshot passed with `--card` is read once without a GitHub lookup. To retry one failed seat, use a
 new attempt name, the original attempt's `card.md`, `plan.md` and `settled.md`, the same pending text, context,
 writer, base and head, and `--seats primary` or `--seats supplemental`. Confirm the frozen refs still match before
 retrying. Retain valid peer evidence and any running or finished `security-reviewer` attempt, which a seat retry never starts again, and keep peer findings private from the retry.

@@ -26,7 +26,7 @@
 // Without an argument, and with `report`, it writes nothing. `act` writes only the action's route, and only where the queue read again
 // still holds card <n> at version <v> and the action answers its item, `pick` making proposal <k> of a weekly retro a card; after park, keep or drop its last stdout line is
 // `owner-queue: undo record <json>`. `relay` writes nothing to the card: where the queue read again still holds card
-// <key>, a number on GitHub and Markdown and an issue key on the other trackers, at version <v> as a complete merge, it
+// <key>, a card number, at version <v> as a complete merge, it
 // sends the queue panel answer line to the one receptive coordinator terminal with `hc send`. `undo` takes that record and writes the action's inverse only where the card is
 // still as the action left it. `move` writes the move only where the board read again still holds card <n> at the
 // version <v> the board section drew and the move fits it. `show-first` writes the marker only where the board read again
@@ -49,21 +49,17 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
-import { azureExec } from './lib/azure-api.mjs';
-import { configuredTracker } from './lib/board-markdown.mjs';
+import { configuredTracker } from './lib/board.mjs';
 import { longRealpath } from './lib/factory-sync.mjs';
 import { ghExec, ghStart, readGitHubLogin } from './lib/gh-exec.mjs';
-import { jiraExec } from './lib/jira-api.mjs';
 import { herdrCommand } from './lib/board-claim.mjs';
 import { relayToCoordinator } from './lib/coordinator.mjs';
 import { coordinatedHomeProjects, localHomeProject, workingHome } from './lib/home-project.mjs';
 import { sameFolder } from './lib/job-cards.mjs';
-import { linearExec } from './lib/linear-api.mjs';
 import { readCoordinator } from './lib/merge-evidence.mjs';
 import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } from './lib/owner-queue.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { coordinatorRuntimesOf } from './lib/runtimes.mjs';
-import { JIRA_IDENTIFIER, LINEAR_IDENTIFIER, isAzureIdentifier } from './lib/tracker.mjs';
 
 const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>]';
 // The pair naming a Home's enrolled project, which the reads, `report` and every write verb but `approve-deferral` take.
@@ -107,23 +103,17 @@ function readAct(args) {
   return withEnrolled(values, { card: Number(card), action, version, reply, ...(proposal === undefined ? {} : { proposal: Number(proposal) }) });
 }
 
-// Whether `key` names a card on `tracker`: a positive number on GitHub and Markdown, the tracker's issue key elsewhere.
-const CARD_KEYS = { linear: (key) => LINEAR_IDENTIFIER.test(key), jira: (key) => JIRA_IDENTIFIER.test(key), azure: isAzureIdentifier };
-const isCardKey = (tracker, key) => (CARD_KEYS[tracker] ?? ((text) => CARD.test(text)))(key);
-
-// The `relay` request, or null for any other shape: a card the tracker names, a version of 64 lowercase hex, a reply
-// and optionally one enrolled project, with no other option or operand. The tracker is the configured one, or GitHub
-// for an enrolled project, whose board its Home lists on GitHub. The card stays a number on GitHub and Markdown and a
-// string elsewhere.
+// The `relay` request, or null for any other shape: a card number, a version of 64 lowercase hex, a reply and
+// optionally one enrolled project, with no other option or operand.
 function readRelay(args) {
   const values = strictValues(args, RELAY_OPTIONS);
   if (values === null) return null;
   const { card, version, reply } = values;
   const enrolled = readEnrolled(values);
   if (enrolled === null) return null;
-  const tracker = 'project' in enrolled ? 'github' : configuredTracker();
-  if (!isCardKey(tracker, card ?? '') || !DIGEST.test(version ?? '') || reply === undefined) return null;
-  return { card: CARD_KEYS[tracker] ? card : Number(card), version, reply, ...enrolled };
+  if (!('project' in enrolled)) configuredTracker();
+  if (!CARD.test(card ?? '') || !DIGEST.test(version ?? '') || reply === undefined) return null;
+  return { card: Number(card), version, reply, ...enrolled };
 }
 
 // The relay to the project's coordinator. Herdr names a send's sender from HC_TERMINAL_ID, so the send runs without it
@@ -239,7 +229,6 @@ export function main(args = process.argv.slice(2), output = console, relay = und
   else if (verb.startsWith('--')) request = readHomeRead(args);
   else if (verb === 'act') request = readAct(args.slice(1));
   else if (verb === 'relay') {
-    // The configured tracker, read unless the request names an enrolled project, decides which card keys the shape takes.
     try {
       request = readRelay(args.slice(1));
     } catch (error) {
@@ -271,14 +260,15 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     // An enrolled project is read from its clone, and read and written on the GitHub board its Home lists.
     const { project, clone, ...fields } = /** @type {{ project?: string, clone?: string }} */ (request);
     const enrolled = project === undefined ? null : enrolledProject({ project, clone: /** @type {string} */ (clone) });
-    const tracker = enrolled === null ? configuredTracker() : 'github';
+    // The configured tracker is read unless the request names an enrolled project, so a retired one is refused.
+    if (enrolled === null) configuredTracker();
     const folder = enrolled?.root ?? root;
     const git = gitExecutable();
     if (git === null) throw new Error('found no git.exe in an absolute PATH entry');
     const run = (gitArgs) => execFileSync(git, gitArgs, { cwd: folder, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     if (verb === 'report') {
       const { sha } = /** @type {NonNullable<ReturnType<typeof readReport>>} */ (fields);
-      return report({ sha, executor: ghExec, run, fetch, tracker, repositoryName: enrolled?.repository }).then((document) => {
+      return report({ sha, executor: ghExec, run, fetch, repositoryName: enrolled?.repository }).then((document) => {
         output.log(JSON.stringify(document, null, 2));
         return 0;
       }, refuse);
@@ -290,18 +280,14 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     // The read verb on GitHub reads the login with the board's opening reads, started together through `ghStart`.
     const readers = {
       root: folder,
-      tracker,
       executor: ghExec,
-      linear: linearExec,
-      jira: jiraExec,
-      azure: azureExec,
       run,
       readFile: (path) => readFileSync(path),
       listFolder: readdirSync,
       fileTime: (path) => statSync(path).mtime.toISOString(),
       hostname: hostname(),
       notifications: !reading || setting === undefined,
-      ...(tracker !== 'github' ? { login: null } : !reading ? { login: readGitHubLogin() } : { start: ghStart }),
+      ...(!reading ? { login: readGitHubLogin() } : { start: ghStart }),
       ...(enrolled !== null && { board: enrolled.readBoard(ghExec), repositoryName: enrolled.repository, project }),
     };
     if (verb === 'relay') {
@@ -313,7 +299,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
         // instead of a saved default.
         if (enrolled !== null && document.board !== null) {
           document.board.coordinator = { unread: 'this project is enrolled in a Home, which runs its coordinator' };
-        } else if (tracker === 'github' && document.board !== null) {
+        } else if (document.board !== null) {
           try {
             const coordinator = readCoordinator({ git: run, herdr: true, includeInstalled: true });
             document.board.coordinator = { runtime: coordinator.runtime, installed: coordinatorRuntimesOf(coordinator, coordinator.installed) };

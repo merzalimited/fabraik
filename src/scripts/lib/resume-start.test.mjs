@@ -13,10 +13,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installFakeGh } from './fake-gh.mjs';
 import { gitExecutable } from './posix-shell.mjs';
-import * as boardConfig from './board-config.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { RESUME_START_EXIT, main } from './resume-start.mjs';
-import { trackerOf } from './tracker.mjs';
 
 const TARGET = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -1796,12 +1794,7 @@ test('resume-start as a process: a clean main checkout at the fetched commit exi
   assert.ok(result.stdout.includes(DOCUMENT), result.stdout);
   assert.equal(readFileSync(join(f.scratch, 'board-intake.txt'), 'utf8'), DOCUMENT);
   assert.equal(readFileSync(join(f.scratch, 'intake', '7.txt'), 'utf8'), 'card seven\n');
-  // Installed configurations run other trackers: the default one is swept, any other reports the sweep not applicable.
-  if (trackerOf(boardConfig) === trackerOf({})) {
-    assert.ok(result.stdout.includes('cleanup sweep: 0 job(s): 0 open, 0 merged-pr, 0 direct, 0 nothing-own, 0 unmerged, 0 unknown; 0 outer folder(s)\n'), result.stdout);
-  } else {
-    assert.ok(result.stdout.includes(`cleanup sweep: not applicable, the ${trackerOf(boardConfig)} tracker's cards are not read by the sweep\n`), result.stdout);
-  }
+  assert.ok(result.stdout.includes('cleanup sweep: 0 job(s): 0 open, 0 merged-pr, 0 direct, 0 nothing-own, 0 unmerged, 0 unknown; 0 outer folder(s)\n'), result.stdout);
   assert.ok(calls.some((call) => JSON.stringify(call) === JSON.stringify(OPEN_PULL_REQUEST_READ)), JSON.stringify(calls));
   assert.equal(f.git(f.checkout, 'rev-parse', 'HEAD').trim(), head);
   assert.equal(f.git(f.checkout, 'status', '--porcelain'), '');
@@ -1811,17 +1804,11 @@ test('resume-start as a process: the start output carries the sweep summary, and
   const f = fixture(t);
   f.git(f.checkout, 'branch', 'job/55');
   const { result } = f.run();
-  // Installed configurations run other trackers: the default one is swept, any other reports the sweep not applicable.
-  if (trackerOf(boardConfig) === trackerOf({})) {
-    assert.equal(result.status, RESUME_START_EXIT.cleanupIncomplete, result.stdout + result.stderr);
-    // The fixture's origin names no GitHub repository, so the leftover job classes unknown and is held.
-    assert.ok(result.stdout.includes('cleanup sweep: 1 job(s): 0 open, 0 merged-pr, 0 direct, 0 nothing-own, 0 unmerged, 1 unknown; 0 outer folder(s)\n'), result.stdout);
-    assert.ok(result.stdout.includes('sweep #55 unknown: held: job/55'), result.stdout);
-    assert.ok(result.stdout.includes('cleanup sweep: incomplete, 1 finished job(s) left'), result.stdout);
-  } else {
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.ok(result.stdout.includes(`cleanup sweep: not applicable, the ${trackerOf(boardConfig)} tracker's cards are not read by the sweep\n`), result.stdout);
-  }
+  assert.equal(result.status, RESUME_START_EXIT.cleanupIncomplete, result.stdout + result.stderr);
+  // The fixture's origin names no GitHub repository, so the leftover job classes unknown and is held.
+  assert.ok(result.stdout.includes('cleanup sweep: 1 job(s): 0 open, 0 merged-pr, 0 direct, 0 nothing-own, 0 unmerged, 1 unknown; 0 outer folder(s)\n'), result.stdout);
+  assert.ok(result.stdout.includes('sweep #55 unknown: held: job/55'), result.stdout);
+  assert.ok(result.stdout.includes('cleanup sweep: incomplete, 1 finished job(s) left'), result.stdout);
   assert.ok(f.git(f.checkout, 'branch', '--list', 'job/55').includes('job/55'));
   assert.ok(result.stdout.includes(DOCUMENT), result.stdout);
   assert.equal(readFileSync(join(f.scratch, 'board-intake.txt'), 'utf8'), DOCUMENT);

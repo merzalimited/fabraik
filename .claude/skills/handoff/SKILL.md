@@ -8,13 +8,6 @@ disable-model-invocation: true
 
 Owner-invoked to park unfinished work. Completed work uses `closeout`.
 
-Where `scripts/lib/board-config.mjs` exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes. Where it exports `TRACKER = "linear"`, cards are issues in a Linear team, and
-`docs/LINEAR-CARDS.md` says what each card step here becomes. Where it exports `TRACKER = "jira"`, read
-`docs/JIRA-CARDS.md` before any card action and apply its Jira substitutions throughout this skill. Where it exports
-`TRACKER = "azure"`, read `docs/AZURE-CARDS.md` before any card action and apply its Azure substitutions
-throughout this skill, including complete native-comment review before claiming.
-
 1. **Commit what exists** on the job branch with a message that says it is work in progress. Regenerate any
    artifact the `generated artifacts` row of the Conventions table in `.agents/REPOSITORY.md` names and commit it with its
    source; the Stop and pre-commit hooks enforce it.

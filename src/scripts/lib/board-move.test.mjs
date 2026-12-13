@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { installFakeGh } from './fake-gh.mjs';
-import { GITHUB_TEST_CONFIG, MARKDOWN_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals } from './board-toolkit-copy.mjs';
+import { GITHUB_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals } from './board-toolkit-copy.mjs';
 
 const toolkit = copyToolkit(GITHUB_TEST_CONFIG);
 after(() => toolkit.cleanup());
@@ -151,20 +151,6 @@ test('parseBatchArgs throws on a malformed pair', () => {
   assert.throws(() => parseBatchArgs(['abc:Done'])); // non-numeric issue
   assert.throws(() => parseBatchArgs(['453:'])); // empty status
   assert.throws(() => parseBatchArgs([':Done'])); // missing issue number
-});
-
-test('parseBatchArgs under linear takes "<ID>:<Status>" pairs and refuses a numeric or lowercase issue', () => {
-  assert.deepEqual(parseBatchArgs(['ENG-12:Done', 'FAB-3:In review'], 'Status', 'linear'), [
-    { issueNumber: 'ENG-12', statusName: 'Done' },
-    { issueNumber: 'FAB-3', statusName: 'In review' },
-  ]);
-  for (const arg of ['453:Done', 'eng-12:Done', 'ENG-0:Done', 'ENG-12x:Done', 'ENG:Done']) {
-    assert.throws(() => parseBatchArgs([arg], 'Status', 'linear'), {
-      message: `malformed batch pair "${arg}" — issue must be a Linear issue ID such as ENG-123`,
-    }, arg);
-  }
-  assert.throws(() => parseBatchArgs(['ENG-12:'], 'Status', 'linear'), { message: 'malformed batch pair "ENG-12:" — status must not be empty' });
-  assert.throws(() => parseBatchArgs(['ENG-12:Done']), { message: 'malformed batch pair "ENG-12:Done" — issue number must be a positive integer' });
 });
 
 // A `--lane` typo must be described as a Lane, not sent to the reader as a Status.
@@ -494,15 +480,13 @@ const USAGE_TEXT = 'usage: node scripts/board-move.mjs <issue#> <Status>   e.g. 
   '       node scripts/board-move.mjs --batch <issue#>:<Status> [...]   e.g. board-move.mjs --batch 453:Done 454:"In review"\n' +
   '       node scripts/board-move.mjs --lane <issue#>:<option|none> [...]   e.g. board-move.mjs --lane 12:none\n' +
   '       node scripts/board-move.mjs --project <name> [--top] <issue#> <Status>   from a home, on the board of the project <name> the home lists\n' +
-  '       node scripts/board-move.mjs --help   prints the modes, with no board read\n' +
-  '       on a Linear or Jira board <issue#> is the issue ID   e.g. board-move.mjs ENG-12 Ready\n' +
-  '       on an Azure board use AB-<positive int32>   e.g. board-move.mjs AB-299 Ready';
+  '       node scripts/board-move.mjs --help   prints the modes, with no board read';
 
 // Literal, like USAGE_TEXT: the printed help is the oracle for what an agent reads.
 const HELP_TEXT = `${USAGE_TEXT}
 
   <issue#> <Status>                 move one card; a several-word Status may be unquoted
-  --top <issue#> <Status>           move one card, then put it first in the board's order; GitHub Projects only
+  --top <issue#> <Status>           move one card, then put it first in the board's order
   --batch <issue#>:<Status>...      move each card to its Status
   --lane <issue#>:<option|none>...  put each card in a parked-lane option; none clears it
   --help                            this text, with no board read`;
@@ -712,7 +696,6 @@ function enrolledHome(configSource, marking = { coordinated: true }) {
   return home;
 }
 const githubHome = enrolledHome(GITHUB_TEST_CONFIG);
-const markdownHome = enrolledHome(MARKDOWN_TEST_CONFIG);
 const listedHome = enrolledHome(GITHUB_TEST_CONFIG, {});
 
 // Answers the owner's account type, the Status field query, the issue's item probe, the item edit and the
@@ -793,13 +776,12 @@ test("board-move: --project moves and places a card first in Ready on the enroll
   }
 });
 
-// Each refusal comes before any `gh` call. Its cause is the text before any usage line, so a usage that merely
+// The refusal comes before any `gh` call. Its cause is the text before any usage line, so a usage that merely
 // mentions both flags is no reason.
-test('board-move: --project is refused with --lane and on a home tracker other than GitHub', () => {
+test('board-move: --project is refused with --lane', () => {
   /** @type {[typeof githubHome, string[], RegExp[]][]} */
   const refused = [
     [githubHome, ['--project', 'enrolled', '--lane', '5:none'], [/--project/, /--lane/]],
-    [markdownHome, ['--project', 'enrolled', '5', 'Ready'], [/--project/, /GitHub/, /markdown/]],
   ];
   for (const [home, args, reasons] of refused) {
     const run = runMoveFromHome(home, args);

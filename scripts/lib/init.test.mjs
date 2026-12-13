@@ -21,7 +21,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, lstatSync, mkd
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, win32 } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { MANIFEST_PATH, REGION_END, REGION_START, computeEntries, entryState, gitEnvironment, honoursFileModes, readManifest, regionText, renderSettings, verifyManifest } from './factory-sync.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { applyInstall, preflight, proveSource, readConfiguredBoard, renderInstall, runInit, withoutRepositoryVariables } from './init.mjs';
@@ -31,7 +31,6 @@ import { buildTrackedSet, checkPathRefs, extractPathRefs, pathExists } from './d
 import { profileShapeProblem } from './repository-shape.mjs';
 import { ATTRIBUTES_LINE, BROWSER_RULES, STARTER_WORKFLOW, starterBoardConfig, starterBrowserRule, starterIgnore } from './init-project-files.mjs';
 import { parseContentOnlyMarkdown, parseMayEdit } from './sweep-scope.mjs';
-import { CLI_ENTRY_POINTS, TOOLKIT_LIB } from './board-toolkit-copy.mjs';
 
 /** @typedef {ReturnType<typeof fixture>} Fixture */
 /** @typedef {Error & { incomplete?: boolean, restored?: boolean }} InstallError */
@@ -138,8 +137,6 @@ function fixture(t, extraShared = {}, sharedFiles = SHARED_FILES) {
 }
 
 const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 };
-const MARKDOWN = { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' };
-const LINEAR = { tracker: 'linear', owner: 'octocat', ownerType: 'user', repository: 'widgets', team: 'ENG' };
 const WEB = { runtimes: ['claude', 'codex'], crossFamilyReview: false, userInterface: true, webInterface: true, designSystem: 'starter' };
 
 // Claude Code alone, no add-on, no user interface and two starter documents, unless `changes` says otherwise.
@@ -359,54 +356,23 @@ test('readConfiguredBoard reads the default generated profile without running it
   assert.deepEqual(read(), { ...board, project: 9007199254740991 });
 });
 
-test('ANTI-REGRESSION: a board-config this command did not write is refused for a markdown install', (t) => {
-  const fx = fixture(t);
-  const { base, target } = fx;
-  const github = { owner: 'octocat', ownerType: 'user', repository: 'widgets' };
-  const starter = starterBoardConfig(MARKDOWN);
-  const read = () => readConfiguredBoard(target, MARKDOWN);
-  const refuses = (text, what) => {
-    write(target, BOARD_CONFIG, text);
-    assert.throws(
-      read,
-      (err) => /** @type {Error} */ (err).message === `${BOARD_CONFIG}: the repository already holds a board configuration this command did not write for octocat/widgets as a personal account on the markdown tracker. Nothing was run and nothing was written. Move the file aside and run again.`,
-      what,
-    );
-  };
+// new behaviour: the oracle is card 348's third criterion and the plan's message for this reader. The bytes are the
+// linear and markdown starters the generator before the retirement wrote for octocat/widgets (linear with team ENG).
+test('init refuses a board-config the old generator wrote for a retired tracker, naming the archive tag, and writes nothing', async (t) => {
+  const OLD_LINEAR_STARTER = "// board-config.mjs: the one home for every board value the board reader and writers use. Written by fabraik init.\n\nexport const BOARD_OWNER = \"octocat\";\nexport const BOARD_OWNER_TYPE = \"user\";\nexport const BOARD_PROJECT_NUMBER = null;\nexport const BOARD_REPOSITORY = \"widgets\";\n\nexport const STATUS_OPTIONS = [\"Backlog\",\"Ready\",\"In progress\",\"Awaiting push\",\"In review\",\"Done\"];\nexport const PICKABLE_STATUSES = [\"Backlog\",\"Ready\"];\nexport const WAIT_STATUSES = [\"Awaiting push\"];\nexport const TERMINAL_STATUSES = [\"Done\"];\n\nexport const ROUTING_FIELD = null;\nexport const ROUTING_OPTIONS = [];\nexport const PARKED_LANE = null;\nexport const KIND_LABELS = {\"epic\":\"epic\",\"feature\":\"enhancement\",\"task\":\"task\",\"bug\":\"bug\",\"docs\":\"documentation\"};\n// Cards are Linear issues of one team; docs/LINEAR-CARDS.md says how each card step works.\nexport const TRACKER = \"linear\";\nexport const LINEAR_TEAM = \"ENG\";\nexport const LINEAR_STATES = {\"Backlog\":\"Backlog\",\"Ready\":\"Todo\",\"In progress\":\"In Progress\",\"Awaiting push\":\"Awaiting Push\",\"In review\":\"In Review\",\"Done\":\"Done\"};\n";
+  const OLD_MARKDOWN_STARTER = "// board-config.mjs: the one home for every board value the board reader and writers use. Written by fabraik init.\n\nexport const BOARD_OWNER = \"octocat\";\nexport const BOARD_OWNER_TYPE = \"user\";\nexport const BOARD_PROJECT_NUMBER = null;\nexport const BOARD_REPOSITORY = \"widgets\";\n\nexport const STATUS_OPTIONS = [\"Backlog\",\"Ready\",\"In progress\",\"Awaiting push\",\"In review\",\"Done\"];\nexport const PICKABLE_STATUSES = [\"Backlog\",\"Ready\"];\nexport const WAIT_STATUSES = [\"Awaiting push\"];\nexport const TERMINAL_STATUSES = [\"Done\"];\n\nexport const ROUTING_FIELD = \"Workstream\";\nexport const ROUTING_OPTIONS = [\"Go-to-market\",\"Product\",\"Platform\"];\nexport const PARKED_LANE = null;\nexport const KIND_LABELS = {\"epic\":\"epic\",\"feature\":\"enhancement\",\"task\":\"task\",\"bug\":\"bug\",\"docs\":\"documentation\"};\n// Cards are markdown files under .agents/cards; docs/MARKDOWN-CARDS.md says how each card step works.\nexport const TRACKER = \"markdown\";\n";
+  for (const [tracker, starter] of [['linear', OLD_LINEAR_STARTER], ['markdown', OLD_MARKDOWN_STARTER]]) {
+    const fx = fixture(t);
+    write(fx.target, BOARD_CONFIG, starter);
+    const before = treeDigest(fx.target);
 
-  assert.equal(read(), undefined);
-  write(target, BOARD_CONFIG, starter);
-  assert.deepEqual(read(), MARKDOWN);
+    const { code, lines, calls } = await command(fx, answersFor(), []);
 
-  // The preflight holds a markdown answer to the file it wrote, and refuses a GitHub board written for the same repository.
-  assert.deepEqual(check(fx, answersFor({ board: MARKDOWN })).refusals, []);
-  assert.deepEqual(check(fx, answersFor({ board: MARKDOWN })).state.configuredBoard, MARKDOWN);
-  write(target, BOARD_CONFIG, starterBoardConfig({ ...github, project: 7 }));
-  assert.equal(check(fx, answersFor({ board: MARKDOWN })).refusals.length, 1);
-  assert.throws(read, /did not write for octocat\/widgets as a personal account on the markdown tracker/);
-
-  refuses(starterBoardConfig({ ...github, project: 7 }), 'a GitHub board configuration');
-  refuses(starterBoardConfig({ ...github, project: null }), 'the markdown text without its two tracker lines');
-  refuses(starter.replace('\nexport const BOARD_OWNER =', '\n// Ours.\nexport const BOARD_OWNER ='), 'one comment line added');
-  refuses(`${starter}// Ours.\n`, 'one comment line added at the end');
-  refuses(starter.replace('"markdown"', '"github"'), 'another tracker');
-  refuses(starter.replace('= null;', '= 7;'), 'a project number');
-  refuses(starterBoardConfig({ ...MARKDOWN, owner: 'hubot' }), 'written for another owner');
-  refuses(starterBoardConfig({ ...MARKDOWN, ownerType: 'organization' }), 'written for the same login as an organisation');
-  refuses(
-    'export const BOARD_OWNER = "octocat";\nexport const BOARD_OWNER_TYPE = "user";\nexport const BOARD_PROJECT_NUMBER = null;\nexport const BOARD_REPOSITORY = "widgets";\nexport const TRACKER = "markdown";\n',
-    'only the identity values and the tracker line',
-  );
-  const marker = join(base, 'marker');
-  refuses(`import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'ran');\n${starter}`, 'a module with a side effect');
-  assert.equal(existsSync(marker), false, 'the module was run');
-
-  // A GitHub answer meets a markdown file with the message of today: it asks for a project number.
-  write(target, BOARD_CONFIG, starter);
-  assert.throws(
-    () => readConfiguredBoard(target, github),
-    (err) => /** @type {Error} */ (err).message.includes('octocat/widgets as a personal account') && /Move the file aside and run again naming its project number\.$/.test(/** @type {Error} */ (err).message),
-  );
+    assert.equal(code, 1, JSON.stringify(lines));
+    assert.ok(lines.includes(`${BOARD_CONFIG}: TRACKER "${tracker}" is retired; GitHub Projects is the only supported tracker, and the retired trackers are kept in Fabraik's Git tag archive/multi-tracker-2026-12. Nothing was run and nothing was written.`), `${tracker} ${JSON.stringify(lines)}`);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(treeDigest(fx.target), before);
+  }
 });
 
 test('init never overwrites a different file at a shared path: it names every such path and plans no write', (t) => {
@@ -1376,21 +1342,6 @@ test("init plans with a held settings file's own values where the answers leave 
   assert.equal(writes.find(({ path }) => path === 'package.json').data, baseline.find(({ path }) => path === 'package.json').data);
 });
 
-// existing behaviour, restored: the oracle is the refusal the base gave this combination, written by hand.
-test('init refuses a held documentation sweep that is on, set or by omission, where the answers put the cards off GitHub and leave the sweep out, and accepts one the file turns off', (t) => {
-  const answers = answersFor({ board: MARKDOWN, docSweep: undefined });
-  assert.equal(answers.docSweep, false);
-  const judged = (held) => {
-    const fx = fixture(t);
-    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, ...held })}\n`);
-    return check(fx, answers).refusals;
-  };
-  const refusal = `${SETTINGS}: it turns the documentation sweep on, and the answers turn it off. ${RECORD}`;
-  assert.deepEqual(judged({ docSweep: true }), [refusal], 'a sweep the file turns on');
-  assert.deepEqual(judged({}), [refusal], 'a sweep the file leaves on by omission');
-  assert.deepEqual(judged({ docSweep: false }), [], 'a sweep the file turns off');
-});
-
 test("init writes the sweep's shared files only where the answers turn the sweep on", (t) => {
   const SWEEP_FILE = 'scripts/sweep-scope-check.mjs';
   const on = plan(fixture(t), answersFor({ docSweep: true }));
@@ -1559,12 +1510,12 @@ test('init writes only the packs the answers select, each byte-equal to its temp
 
 // new behaviour: the oracle is the plan's two frozen refusal lines and the tree of the target before each run.
 test('ANTI-REGRESSION: init refuses a linked docs/packs folder and a folder at a pack page, exits 1, names the path and writes nothing, and installs the same packs into a real folder', async (t) => {
-  const answers = answersFor({ board: MARKDOWN, packs: ['python'] });
+  const answers = answersFor({ packs: ['python'] });
   const refused = async (arrange, line, what) => {
     const fx = packFixture(t);
     arrange(fx);
     const before = treeDigest(fx.target);
-    const { code, lines } = await command(fx, answers, []);
+    const { code, lines } = await command(fx, answers, [projectReply(BOARD.project)]);
     assert.equal(code, 1, `${what}: ${JSON.stringify(lines)}`);
     assert.deepEqual(lines.filter((logged) => logged.startsWith('docs/packs/')), [line], what);
     assert.deepEqual(treeDigest(fx.target), before, what);
@@ -1582,14 +1533,14 @@ test('ANTI-REGRESSION: init refuses a linked docs/packs folder and a folder at a
 
   const real = packFixture(t);
   mkdirSync(join(real.target, 'docs/packs'), { recursive: true });
-  const { code, lines } = await command(real, answers, []);
+  const { code, lines } = await command(real, answers, [projectReply(BOARD.project)]);
   assert.equal(code, 0, JSON.stringify(lines));
   assert.ok(readFileSync(join(real.target, 'docs/packs/python.md')).equals(packTemplate('python')));
 });
 
 // new behaviour: the oracle is the plan's selection rule (every selected pack has a page) and the frozen refusal line for a link at a path.
 test('ANTI-REGRESSION: init judges the page of every selected pack and refuses a link standing at a pack page, exits 1, names the path and writes nothing', { skip: !FILE_SYMLINKS && 'this machine cannot create a file symlink' }, async (t) => {
-  const answers = answersFor({ board: MARKDOWN, packs: ['api-data', 'python'] });
+  const answers = answersFor({ packs: ['api-data', 'python'] });
   const line = 'docs/packs/python.md: this command keeps or writes a regular file at this path, and it holds a symlink. Move it aside and run again.';
   for (const [what, destination] of [['inside the target', 'README-held.md'], ['outside the target', join('..', 'outside.md')]]) {
     const fx = packFixture(t);
@@ -1598,7 +1549,7 @@ test('ANTI-REGRESSION: init judges the page of every selected pack and refuses a
     mkdirSync(join(fx.target, 'docs/packs'), { recursive: true });
     symlinkSync(join(fx.target, destination), join(fx.target, 'docs/packs/python.md'), 'file');
     const before = treeDigest(fx.target);
-    const { code, lines } = await command(fx, answers, []);
+    const { code, lines } = await command(fx, answers, [projectReply(BOARD.project)]);
     assert.equal(code, 1, `${what}: ${JSON.stringify(lines)}`);
     assert.deepEqual(lines.filter((logged) => logged.startsWith('docs/packs/')), [line], what);
     assert.deepEqual(treeDigest(fx.target), before, what);
@@ -1739,14 +1690,14 @@ test('init refuses a target settings file holding the retired workflowGuides key
   const stockRow = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
   const shared = Object.fromEntries(Object.entries(SHARED_FILES).filter(([path]) => path !== guide));
   const fresh = () => fixture(t, {}, shared);
-  const baseAnswers = rawAnswersFor({ board: MARKDOWN });
+  const baseAnswers = rawAnswersFor();
   const run = async (fx) => {
     const lines = [];
     const code = await runInit({
       yes: true,
       source: fx.source, target: fx.target, env: fx.env,
       readAnswers: async () => parseAnswers(JSON.stringify(baseAnswers), 'answers.json'),
-      exec: (args) => { throw new Error('unexpected exec call: ' + args.join(' ')); },
+      exec: (args) => { if (args[1] === 'graphql') return projectReply(BOARD.project); throw new Error('unexpected exec call: ' + args.join(' ')); },
       log: (line) => lines.push(line),
     });
     return { code, lines };
@@ -1807,10 +1758,10 @@ test('init adds Codex compaction settings without owning the project config', as
       const ownerOnly = original !== undefined && process.platform !== 'win32';
       if (original !== undefined) write(fx.target, path, original);
       if (ownerOnly) chmodSync(join(fx.target, path), 0o600);
-      const answers = answersFor({ runtimes: ['codex'], board: MARKDOWN });
-      const first = await command(fx, answers, []);
+      const answers = answersFor({ runtimes: ['codex'] });
+      const first = await command(fx, answers, [projectReply(BOARD.project)]);
       assert.equal(first.code, 0, `${what}: ${first.lines.join('\n')}`);
-      assert.deepEqual(first.calls, []);
+      assert.deepEqual(first.calls.map((args) => args[1]), ['graphql']);
       assert.ok(existsSync(join(fx.target, path)), `${what}: init must create the owner config`);
       if (ownerOnly) assert.equal(statSync(join(fx.target, path)).mode & 0o777, 0o600, what);
       const text = read(fx.target, path);
@@ -1821,9 +1772,9 @@ test('init adds Codex compaction settings without owning the project config', as
       else assert.ok(first.lines.join('\n').includes('.codex/config.toml: compaction settings normalized. Other parsed settings are retained except that a negative-zero float may become positive zero. Comments, formatting, number spelling and date-time representations may change.'), `${what}: disclose normalization limits`);
       assert.ok(!readManifest(fx.target).entries.some((entry) => entry.path === path), 'config remains customer-owned');
       const before = treeDigest(fx.target);
-      const second = await command(fx, answers, []);
+      const second = await command(fx, answers, [projectReply(BOARD.project)]);
       assert.equal(second.code, 3, `${what}: repeated init is a no-op`);
-      assert.deepEqual(second.calls, []);
+      assert.deepEqual(second.calls.map((args) => args[1]), ['graphql']);
       assert.deepEqual(treeDigest(fx.target), before, what);
     } catch (error) {
       failures.push(`${what}: ${/** @type {Error} */ (error).message}`);
@@ -1833,16 +1784,16 @@ test('init adds Codex compaction settings without owning the project config', as
     try {
       const fx = fixture(t, PARSER_FILES);
       if (original !== undefined) write(fx.target, path, original);
-      const answers = answersFor({ board: MARKDOWN });
-      const first = await command(fx, answers, []);
+      const answers = answersFor();
+      const first = await command(fx, answers, [projectReply(BOARD.project)]);
       assert.equal(first.code, 0, what);
-      assert.deepEqual(first.calls, []);
+      assert.deepEqual(first.calls.map((args) => args[1]), ['graphql']);
       if (original === undefined) assert.equal(existsSync(join(fx.target, path)), false, what);
       else assert.equal(read(fx.target, path), original, what);
       const before = treeDigest(fx.target);
-      const second = await command(fx, answers, []);
+      const second = await command(fx, answers, [projectReply(BOARD.project)]);
       assert.equal(second.code, 3, what);
-      assert.deepEqual(second.calls, []);
+      assert.deepEqual(second.calls.map((args) => args[1]), ['graphql']);
       assert.deepEqual(treeDigest(fx.target), before, what);
     } catch (error) {
       failures.push(`${what}: ${/** @type {Error} */ (error).message}`);
@@ -2873,101 +2824,6 @@ test('init creates a board only where the answers say so, and never where the ta
   assert.deepEqual(third.lines.filter((line) => line.startsWith('created GitHub Project')), []);
 });
 
-test('a markdown install creates and verifies no board, writes the markdown configuration and cards pointer, leaves out the labels step, and is recognised on a second run', async (t) => {
-  const fresh = fixture(t);
-  const first = await command(fresh, answersFor({ board: MARKDOWN }), []);
-  assert.equal(first.code, 0, JSON.stringify(first.lines));
-  assert.deepEqual(first.calls, [], 'no GitHub call: a markdown install has no board to create or verify');
-  assert.equal(read(fresh.target, BOARD_CONFIG), starterBoardConfig(MARKDOWN));
-  assert.match(read(fresh.target, 'docs/ISSUE-TRACKER.md'), /Cards are Markdown files, one per card at `\.agents\/cards\/<N>\.md`/);
-  assert.ok(read(fresh.target, 'docs/README.md').includes('| [MARKDOWN-CARDS.md](MARKDOWN-CARDS.md) |'));
-  assert.deepEqual(closingSteps(first.lines), [
-    '1. Run `npm install` and commit `package-lock.json`, which the `tests` workflow needs.',
-    '2. Commit the install on a branch without `.github/workflows/tests.yml` and push it, then commit that workflow alone and push again, and open the pull request: a repository that has never run a workflow can miss one that first arrives in a push of more than 300 files, the pre-push hook refuses a push that creates `main`, and direct pushes require a qualifying gate already on remote `main`.',
-    '3. Mark the pull request ready and see the `tests` workflow report the check named `test`.',
-    '4. Only then set up the two branch rulesets and require `test`, as the `shared-files` skill says under "What a repository needs".',
-    '5. Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.',
-    '6. Have each runtime trust the hooks.',
-    '7. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md.',
-  ]);
-  assert.ok(first.lines.includes('- Documentation sweep (`docSweep`): off. Unavailable: the sweep files a GitHub issue, so it needs cards on a GitHub Project.'), JSON.stringify(first.lines));
-
-  // The file this run wrote is the one a second run recognises, and still no board is asked for.
-  const installed = treeDigest(fresh.target);
-  const second = await command(fresh, answersFor({ board: MARKDOWN }), []);
-  assert.equal(second.code, 3, JSON.stringify(second.lines));
-  assert.deepEqual(second.calls, []);
-  assert.equal(second.lines.at(-1), 'already installed: nothing written');
-  assert.deepEqual(treeDigest(fresh.target), installed);
-
-  // GitHub answers over that file are refused before any call, naming the file.
-  const github = await command(fresh, answersFor(), [projectReply(BOARD.project)]);
-  assert.equal(github.code, 1);
-  assert.deepEqual(github.calls, []);
-  assert.ok(github.lines.some((line) => line.startsWith(`${BOARD_CONFIG}: the repository already holds a board configuration this command did not write`)), JSON.stringify(github.lines));
-  assert.deepEqual(treeDigest(fresh.target), installed);
-});
-
-// The files of this repository the Linear board reader imports, as an install delivers them.
-const LINEAR_READER = Object.fromEntries(['board-linear', 'linear-api', 'tracker'].map((name) => [`scripts/lib/${name}.mjs`, readFileSync(join(REPOSITORY, `scripts/lib/${name}.mjs`))]));
-const LINEAR_STATES = [['s0', 'Backlog', 'backlog'], ['s1', 'Todo', 'unstarted'], ['s2', 'In Progress', 'started'], ['s3', 'Awaiting Push', 'started'], ['s4', 'In Review', 'started'], ['s5', 'Done', 'completed']];
-const LINEAR_RULES = [{ event: 'draft', state: null, targetBranch: null }, { event: 'start', state: { id: 's4' }, targetBranch: null }, { event: 'merge', state: { id: 's5' }, targetBranch: null }];
-
-test('a linear install writes the starter config, which the installed board-linear.mjs reads without refusal, never asks for a key, and names the Linear team setup as a next step', async (t) => {
-  const fresh = fixture(t, LINEAR_READER);
-  const first = await command(fresh, answersFor({ board: LINEAR }), []);
-  assert.equal(first.code, 0, JSON.stringify(first.lines));
-  assert.deepEqual(first.calls, [], 'no call: a linear install has no GitHub board and reaches Linear with no key to ask for');
-  assert.equal(read(fresh.target, BOARD_CONFIG), starterBoardConfig(LINEAR));
-  assert.match(read(fresh.target, 'docs/ISSUE-TRACKER.md'), /Cards are issues of the Linear team `ENG`/);
-  assert.ok(read(fresh.target, 'docs/README.md').includes('| [LINEAR-CARDS.md](LINEAR-CARDS.md) |'));
-  assert.deepEqual(verifyManifest(fresh.target), []);
-  assert.ok(!first.lines.some((line) => /linear-api-key|API key/i.test(line)), 'no line asks for or names a key to supply');
-  assert.deepEqual(closingSteps(first.lines), [
-    '1. Run `npm install` and commit `package-lock.json`, which the `tests` workflow needs.',
-    '2. Commit the install on a branch without `.github/workflows/tests.yml` and push it, then commit that workflow alone and push again, and open the pull request: a repository that has never run a workflow can miss one that first arrives in a push of more than 300 files, the pre-push hook refuses a push that creates `main`, and direct pushes require a qualifying gate already on remote `main`.',
-    '3. Mark the pull request ready and see the `tests` workflow report the check named `test`.',
-    '4. Only then set up the two branch rulesets and require `test`, as the `shared-files` skill says under "What a repository needs".',
-    '5. Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.',
-    '6. Have each runtime trust the hooks.',
-    '7. Set up the Linear team and the key file as the "Team setup" section of `docs/LINEAR-CARDS.md` says, then run `node scripts/board.mjs` to check them.',
-    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md.',
-  ]);
-
-  // The installed reader takes the installed configuration: its checks pass for a team that has the mapped states and rules.
-  const reader = await import(pathToFileURL(join(fresh.target, 'scripts/lib/board-linear.mjs')).href);
-  const sent = [];
-  const exec = (query, variables) => {
-    sent.push(variables);
-    return {
-      teams: {
-        nodes: [{
-          id: 'team-id',
-          key: 'ENG',
-          states: { nodes: LINEAR_STATES.map(([id, name, type]) => ({ id, name, type })), pageInfo: { hasNextPage: false } },
-          gitAutomationStates: { nodes: LINEAR_RULES, pageInfo: { hasNextPage: false } },
-        }],
-      },
-    };
-  };
-  const team = reader.readLinearTeam(exec);
-  assert.deepEqual(sent, [{ key: 'ENG' }]);
-  assert.equal(team.key, 'ENG');
-  assert.equal(team.stateIdOf('Ready'), 's1');
-  assert.equal(reader.linearTeamKey(), 'ENG');
-
-  // The file this run wrote is the one a second run recognises, and another team's answers over it are refused before any call.
-  const installed = treeDigest(fresh.target);
-  const second = await command(fresh, answersFor({ board: LINEAR }), []);
-  assert.equal(second.code, 3, JSON.stringify(second.lines));
-  assert.equal(second.lines.at(-1), 'already installed: nothing written');
-  const other = await command(fresh, answersFor({ board: { ...LINEAR, team: 'OPS' } }), []);
-  assert.equal(other.code, 1);
-  assert.ok(other.lines.some((line) => line.endsWith('for octocat/widgets as a personal account on the linear tracker for the team OPS. Nothing was run and nothing was written. Move the file aside and run again.')), JSON.stringify(other.lines));
-  assert.deepEqual([...second.calls, ...other.calls], []);
-  assert.deepEqual(treeDigest(fresh.target), installed);
-});
-
 test('every local refusal comes before a board is created', async (t) => {
   const linked = /** @type {[string, string, (fx: Fixture) => void]} */ (['docs linked to an empty folder', 'docs/', (fx) => {
     const outside = join(fx.base, 'outside');
@@ -3202,11 +3058,11 @@ test('runInit shows, under a cross-family review, an Antigravity reviewer or an 
 });
 
 test('runInit asks for confirmation only where it has a terminal to ask and --yes is not given, and records --yes as the confirmation', async (t) => {
-  const answers = answersFor({ board: MARKDOWN });
+  const answers = answersFor();
 
   const confirmed = fixture(t);
   const terminal = typing(['yes']);
-  const typed = await confirming(confirmed, answers, [], { ask: terminal.ask });
+  const typed = await confirming(confirmed, answers, [projectReply(BOARD.project)], { ask: terminal.ask });
   assert.equal(typed.code, 0, typed.lines.join('\n'));
   assert.deepEqual(terminal.asked, [CONFIRM_QUESTION]);
   assert.ok(typed.lines.includes(SETTINGS_HEADING), 'the settings are shown before the question');
@@ -3216,7 +3072,7 @@ test('runInit asks for confirmation only where it has a terminal to ask and --ye
   // --yes is the confirmation: a terminal that could be asked is not asked, and a line says what confirmed.
   const flagged = fixture(t);
   const unused = typing([]);
-  const withBoth = await confirming(flagged, answers, [], { yes: true, ask: unused.ask });
+  const withBoth = await confirming(flagged, answers, [projectReply(BOARD.project)], { yes: true, ask: unused.ask });
   assert.equal(withBoth.code, 0, withBoth.lines.join('\n'));
   assert.deepEqual(unused.asked, []);
   assert.ok(withBoth.lines.includes('Confirmed by --yes.'), JSON.stringify(withBoth.lines));
@@ -3224,7 +3080,7 @@ test('runInit asks for confirmation only where it has a terminal to ask and --ye
 
   // With --yes and no terminal at all the run installs as well.
   const alone = fixture(t);
-  const withYes = await confirming(alone, answers, [], { yes: true });
+  const withYes = await confirming(alone, answers, [projectReply(BOARD.project)], { yes: true });
   assert.equal(withYes.code, 0, withYes.lines.join('\n'));
   assert.ok(withYes.lines.includes('Confirmed by --yes.'));
 });
@@ -3381,14 +3237,12 @@ test('the next steps name exactly the starter pages check reports blank after th
   assert.deepEqual(filled(run.lines), [SEVEN], 'the fill list names the kept page in its usual position');
   assert.deepEqual(await blanksOf(kept.target), SEVEN, 'check reports the same pages');
 
-  // The step after the rulesets is the auto-merge step for every tracker.
-  for (const [board, replies] of /** @type {[{ tracker?: string }, unknown[]][]} */ ([[BOARD, [projectReply(BOARD.project)]], [MARKDOWN, []], [LINEAR, []]])) {
-    const { code, lines } = await command(fixture(t), answersFor({ board }), replies);
-    assert.equal(code, 0, JSON.stringify(lines));
-    const at = lines.findIndex((line) => line.endsWith(`. ${RULESETS}`));
-    assert.notEqual(at, -1, JSON.stringify(lines));
-    assert.equal(lines[at + 1].replace(/^\d+\. /, ''), AUTO_MERGE, `the ${board.tracker ?? 'github'} tracker`);
-  }
+  // The step after the rulesets is the auto-merge step.
+  const { code, lines } = await command(fixture(t), answersFor(), [projectReply(BOARD.project)]);
+  assert.equal(code, 0, JSON.stringify(lines));
+  const at = lines.findIndex((line) => line.endsWith(`. ${RULESETS}`));
+  assert.notEqual(at, -1, JSON.stringify(lines));
+  assert.equal(lines[at + 1].replace(/^\d+\. /, ''), AUTO_MERGE);
 });
 
 test('a fresh install from a copy at no release tag records no release and says check and update need --from', async (t) => {
@@ -3407,12 +3261,12 @@ test('a fresh install from a copy at no release tag records no release and says 
   cpSync(nested.source, emptyGit.source, { recursive: true });
   mkdirSync(join(emptyGit.source, '.git'));
   for (const fx of [plain, { ...nested, source: join(outer, 'workflow') }, emptyGit]) {
-    const { code, lines, calls } = await command(fx, answersFor({ board: MARKDOWN }), []);
+    const { code, lines, calls } = await command(fx, answersFor(), [projectReply(BOARD.project)]);
     assert.equal(code, 0, JSON.stringify(lines));
     assert.equal(Object.hasOwn(JSON.parse(read(fx.target, MANIFEST_PATH)), 'release'), false);
     assert.deepEqual(lines.filter((line) => line === UNTAGGED), [UNTAGGED], JSON.stringify(lines));
     assert.ok(lines.indexOf(UNTAGGED) < lines.findIndex((line) => line.startsWith('1. ')), 'the line comes before the numbered next steps');
-    assert.deepEqual(calls, [], 'no release lookup');
+    assert.deepEqual(calls.map((args) => args[1]), ['graphql'], 'no release lookup, only the project read');
   }
 });
 
@@ -3730,553 +3584,6 @@ test('direct docs installation refuses unsafe paths and helper collisions before
   assert.deepEqual(treeDigest(fx.target), before);
   assert.equal((await command(fx, answersFor(), [projectReply(7)])).code, 0);
   assert.equal(indexMode(fx, gate), '100755');
-});
-
-test('Azure installation writes exact mappings and preserves an existing configuration', async (t) => {
-  // Keep this literal oracle independent of the renderer and of the validator test's fixture.
-  const azure = {
-    organization: 'example-org',
-    project: '11111111-1111-4111-8111-111111111111',
-    workItemTypes: { epic: 'Epic', feature: 'User Story', task: 'Task', bug: 'Bug', docs: 'Task' },
-    states: {
-      Epic: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-      'User Story': { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-      Task: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-      Bug: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-    },
-  };
-  const raw = {
-    version: 1, runtimes: ['claude'],
-    board: { tracker: 'azure', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', azure: structuredClone(azure) },
-    greptile: false, directDocs: false, docSweep: false, herdr: false, userInterface: false, webInterface: false,
-    codingStandards: 'starter', testingStrategy: 'starter',
-  };
-  const fresh = fixture(t);
-  const previousTransport = process.env.BOARD_TOOLKIT_AZURE;
-  process.env.BOARD_TOOLKIT_AZURE = 'not a JSON argv array: init must never run an Azure transport';
-  t.after(() => {
-    if (previousTransport === undefined) delete process.env.BOARD_TOOLKIT_AZURE;
-    else process.env.BOARD_TOOLKIT_AZURE = previousTransport;
-  });
-  const externalCalls = [];
-  t.mock.method(globalThis, 'fetch', (...args) => {
-    externalCalls.push(args);
-    assert.fail('installing Azure mappings must not contact a provider');
-  });
-  const calls = [];
-  const lines = [];
-  const code = await runInit({ yes: true, source: fresh.source, target: fresh.target, env: fresh.env,
-    readAnswers: async () => validateAnswers(raw, 'Azure answers'),
-    exec: (args) => { calls.push(args); throw new Error('init must not call a provider'); }, log: (line) => lines.push(line) });
-  assert.equal(code, 0, lines.join('\n'));
-  assert.deepEqual(calls, []);
-  assert.deepEqual(externalCalls, []);
-  assert.deepEqual(verifyManifest(fresh.target), []);
-  const configured = await import(pathToFileURL(join(fresh.target, BOARD_CONFIG)).href);
-  assert.equal(configured.TRACKER, 'azure');
-  assert.deepEqual(configured.AZURE_CONFIG, azure);
-  assert.equal(configured.BOARD_OWNER, 'example-owner');
-  assert.equal(configured.BOARD_OWNER_TYPE, 'user');
-  assert.equal(configured.BOARD_REPOSITORY, 'example-repo');
-  assert.equal(configured.BOARD_PROJECT_NUMBER, null);
-  assert.equal(configured.ROUTING_FIELD, null);
-  assert.deepEqual(configured.ROUTING_OPTIONS, []);
-  assert.equal(configured.PARKED_LANE, null);
-  const tracker = read(fresh.target, 'docs/ISSUE-TRACKER.md');
-  assert.ok(tracker.includes('AZURE-CARDS.md'), 'the installed tracker points to the Azure manual');
-  assert.ok(tracker.includes('example-org'));
-  assert.ok(tracker.includes('11111111-1111-4111-8111-111111111111'));
-  assert.ok(read(fresh.target, 'docs/README.md').includes('[AZURE-CARDS.md](AZURE-CARDS.md)'));
-  assert.equal(existsSync(join(fresh.target, '.config/fabraik/azure.json')), false);
-  const configurationBytes = readFileSync(join(fresh.target, BOARD_CONFIG));
-  const trackerBytes = readFileSync(join(fresh.target, 'docs/ISSUE-TRACKER.md'));
-  const installed = treeDigest(fresh.target);
-  const same = await command(fresh, validateAnswers(raw, 'Azure answers'), []);
-  assert.equal(same.code, 3, same.lines.join('\n'));
-  assert.equal(same.lines.at(-1), 'already installed: nothing written');
-  const other = await command(fresh, validateAnswers({ ...raw, board: { ...raw.board,
-    azure: { ...azure, project: '22222222-2222-4222-8222-222222222222' } } }, 'Azure answers'), []);
-  assert.equal(other.code, 1, other.lines.join('\n'));
-  assert.deepEqual([...same.calls, ...other.calls], []);
-  assert.deepEqual(externalCalls, []);
-  assert.deepEqual(readFileSync(join(fresh.target, BOARD_CONFIG)), configurationBytes);
-  assert.deepEqual(readFileSync(join(fresh.target, 'docs/ISSUE-TRACKER.md')), trackerBytes);
-  assert.deepEqual(treeDigest(fresh.target), installed);
-});
-
-// Synthetic command/workflow composition. This is neither live Jira write evidence nor proof that
-// an agent follows the closeout instructions: supplied merge data and complete child reads gate this driver.
-test('Jira installed workflows complete synthetic filing claiming and closeout', async (t) => {
-  const jira = {
-    site: 'https://example.atlassian.net', project: 'ENG',
-    states: { Backlog: '10', Ready: '11', 'In progress': '12', 'Awaiting push': '13', 'In review': '14', Done: '15' },
-    issueTypes: { epic: '10001', feature: '10002', task: '10002', bug: '10002', docs: '10002' }, blockLinkType: '10003',
-  };
-  const raw = {
-    version: 1, runtimes: ['claude'], board: { tracker: 'jira', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', jira },
-    greptile: false, directDocs: false, docSweep: false, herdr: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
-  };
-  const toolkitPaths = [...TOOLKIT_LIB.filter((name) => name !== 'board-config.mjs').map((name) => `scripts/lib/${name}`), ...CLI_ENTRY_POINTS.map((name) => `scripts/${name}`)];
-  const extraShared = Object.fromEntries(toolkitPaths.map((path) => [path, readFileSync(join(REPOSITORY, path))]));
-  const fresh = fixture(t, extraShared);
-  for (const name of ['BOARD_TOOLKIT_JIRA', 'BOARD_TOOLKIT_GH']) {
-    const before = process.env[name];
-    process.env[name] = 'not a JSON argv array: default transports must never run in this synthetic test';
-    t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
-  }
-  const initCalls = [];
-  const initLines = [];
-  const code = await runInit({ yes: true, source: fresh.source, target: fresh.target, env: fresh.env,
-    readAnswers: async () => validateAnswers(raw, 'Jira answers'),
-    exec: (args) => { initCalls.push(args); throw new Error('init must not call a provider'); }, log: (line) => initLines.push(line) });
-  assert.equal(code, 0, initLines.join('\n'));
-  assert.deepEqual(initCalls, []);
-  assert.deepEqual(verifyManifest(fresh.target), []);
-  const configured = await import(pathToFileURL(join(fresh.target, BOARD_CONFIG)).href);
-  assert.equal(configured.TRACKER, 'jira');
-  assert.deepEqual(configured.JIRA_CONFIG, jira);
-  assert.equal(configured.BOARD_OWNER, 'example-owner');
-  assert.equal(configured.BOARD_REPOSITORY, 'example-repo');
-  assert.equal(configured.BOARD_PROJECT_NUMBER, null);
-  assert.equal(configured.ROUTING_FIELD, null);
-  assert.deepEqual(configured.ROUTING_OPTIONS, []);
-  assert.equal(configured.PARKED_LANE, null);
-  assert.equal(Object.hasOwn(configured.JIRA_CONFIG, 'email'), false);
-  assert.equal(Object.hasOwn(configured.JIRA_CONFIG, 'token'), false);
-  assert.equal(existsSync(join(fresh.target, '.config/fabraik/jira.json')), false);
-  const installed = treeDigest(fresh.target);
-  const same = await command(fresh, validateAnswers(raw, 'Jira answers'), []);
-  assert.equal(same.code, 3, same.lines.join('\n'));
-  assert.equal(same.lines.at(-1), 'already installed: nothing written');
-  const other = await command(fresh, validateAnswers({ ...raw, board: { ...raw.board, jira: { ...jira, project: 'OPS' } } }, 'Jira answers'), []);
-  assert.equal(other.code, 1, other.lines.join('\n'));
-  assert.deepEqual([...same.calls, ...other.calls], []);
-  assert.deepEqual(treeDigest(fresh.target), installed);
-
-  const { main: card } = await import(pathToFileURL(join(fresh.target, 'scripts/jira-card.mjs')).href);
-  const { main: move } = await import(pathToFileURL(join(fresh.target, 'scripts/board-move.mjs')).href);
-  const { main: publish } = await import(pathToFileURL(join(fresh.target, 'scripts/verify-issue-publish.mjs')).href);
-  const { main: board } = await import(pathToFileURL(join(fresh.target, 'scripts/board.mjs')).href);
-  const { readJiraChildren } = await import(pathToFileURL(join(fresh.target, 'scripts/lib/board-jira.mjs')).href);
-  const states = [
-    { id: '10', name: 'Backlog', statusCategory: { key: 'new' } }, { id: '11', name: 'Ready', statusCategory: { key: 'new' } },
-    { id: '12', name: 'In progress', statusCategory: { key: 'indeterminate' } }, { id: '13', name: 'Awaiting push', statusCategory: { key: 'indeterminate' } },
-    { id: '14', name: 'In review', statusCategory: { key: 'indeterminate' } }, { id: '15', name: 'Done', statusCategory: { key: 'done' } },
-  ];
-  const adf = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Acceptance text' }] }] };
-  const claimText = 'Claim: test, Codex, 2026-01-01T00:00Z';
-  const claimAdf = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Claim: test, Codex, 2026-01-01T00:00Z' }] }] };
-  const parent = { id: '20001', key: 'ENG-1', fields: { project: { id: '10000', key: 'ENG' }, summary: 'Parent', status: states[1], issuetype: { id: '10001' }, labels: ['epic'], assignee: null, parent: null, issuelinks: [], description: adf } };
-  const child = { id: '20002', key: 'ENG-2', fields: { project: { id: '10000', key: 'ENG' }, summary: 'Jira tracer', status: states[0], issuetype: { id: '10002' }, labels: ['task'], assignee: null, parent: { id: '20001', key: 'ENG-1' }, issuelinks: [], description: adf } };
-  const clone = (value) => structuredClone(value);
-  /** @type {(status: unknown, assignee?: { accountId: string } | null) => object} */
-  const childAt = (status, assignee = null) => ({ ...clone(child), fields: { ...clone(child.fields), status, assignee } });
-  const actor = { accountId: 'acct-self' };
-  const postedComment = { id: '30001', created: '2026-01-01T00:00:00.000Z', author: actor, body: claimAdf };
-  const transitions = {
-    10: { transitions: [{ id: '21', to: states[1], fields: {} }] }, 11: { transitions: [{ id: '22', to: states[2], fields: {} }] },
-    12: { transitions: [{ id: '23', to: states[3], fields: {} }] }, 13: { transitions: [{ id: '24', to: states[4], fields: {} }] },
-    14: { transitions: [{ id: '25', to: states[5], fields: {} }] },
-  };
-  const transition = (key, id) => ({ method: 'POST', path: `/rest/api/3/issue/${key}/transitions`, body: { transition: { id } } });
-  const steps = [
-    { request: { method: 'POST', path: '/rest/api/3/issue', body: { fields: { project: { id: '10000' }, issuetype: { id: '10002' }, summary: 'Jira tracer', description: adf, labels: ['task'], parent: { id: '20001' } } } }, response: { id: '20002', key: 'ENG-2' }, issue: child },
-    { request: transition('ENG-2', '21'), issue: childAt(states[1]) },
-    { request: transition('ENG-2', '22'), issue: childAt(states[2]) },
-    { request: { method: 'PUT', path: '/rest/api/3/issue/ENG-2/assignee', body: { accountId: 'acct-self' } }, issue: childAt(states[2], actor) },
-    { request: { method: 'POST', path: '/rest/api/3/issue/ENG-2/comment', body: { body: claimAdf } }, response: { id: '30001' }, comment: postedComment },
-    { request: transition('ENG-2', '23'), issue: childAt(states[3], actor) },
-    { request: transition('ENG-2', '24'), issue: childAt(states[4], actor) },
-    { request: transition('ENG-2', '25'), issue: childAt(states[5], actor) },
-    { request: transition('ENG-1', '25'), parent: { ...clone(parent), fields: { ...clone(parent.fields), status: states[5] } } },
-  ];
-  const expectedWrites = steps.map(({ request }) => clone(request));
-  const issues = { 'ENG-1': clone(parent) };
-  const comments = [];
-  const calls = [];
-  const writes = [];
-  let childMode = 'complete';
-  /** @type {Record<string, unknown> | null} */
-  let pull = null;
-  const exec = (request) => {
-    calls.push(clone(request));
-    const { method, path } = request;
-    const postSearch = method === 'POST' && path === '/rest/api/3/search/jql';
-    const query = postSearch ? request.body : request.query ?? {};
-    if (method !== 'GET' && !postSearch) {
-      const step = steps.shift();
-      assert.ok(step, 'unexpected Jira write');
-      assert.deepEqual(request, step.request);
-      writes.push(clone(request));
-      if (step.issue) issues['ENG-2'] = clone(step.issue);
-      if (step.parent) issues['ENG-1'] = clone(step.parent);
-      if (step.comment) comments.push(clone(step.comment));
-      return clone(step.response ?? null);
-    }
-    if (path === '/rest/api/3/project/ENG') return { id: '10000', key: 'ENG', issueTypes: [{ id: '10001', hierarchyLevel: 1 }, { id: '10002', hierarchyLevel: 0 }] };
-    if (path === '/rest/api/3/project/ENG/statuses') return clone([{ id: '10001', statuses: states }, { id: '10002', statuses: states }]);
-    if (path === '/rest/api/3/issueLinkType') return { issueLinkTypes: [{ id: '10003', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' }] };
-    if (path === '/rest/api/3/myself') return clone(actor);
-    if (path === '/rest/api/3/issue/createmeta/ENG/issuetypes/10002') {
-      const fields = [
-        { fieldId: 'project', required: true, hasDefaultValue: false }, { fieldId: 'issuetype', required: true, hasDefaultValue: false }, { fieldId: 'summary', required: true, hasDefaultValue: false },
-        { fieldId: 'description', required: false, hasDefaultValue: false }, { fieldId: 'labels', required: false, hasDefaultValue: false }, { fieldId: 'parent', required: false, hasDefaultValue: false },
-      ];
-      return { fields: clone(fields.slice(query.startAt, query.startAt + 3)), startAt: query.startAt, maxResults: 3, total: 6 };
-    }
-    if (path === '/rest/api/3/search/jql') {
-      const fields = 'summary,status,project,issuetype,labels,assignee,parent,issuelinks,description';
-      if (postSearch) {
-        assert.deepEqual(query.fields, fields.split(','));
-        assert.equal(query.jql, 'parent IN (' + Object.keys(issues).join(', ') + ') ORDER BY key ASC');
-      } else assert.equal(query.fields, fields);
-      if (query.jql === 'project = ENG ORDER BY key ASC') return { issues: clone(Object.values(issues)), isLast: true, total: Object.keys(issues).length };
-      if (query.jql === 'parent = ENG-2 ORDER BY key ASC') return { issues: [], isLast: true, total: 0 };
-      if (!postSearch) assert.equal(query.jql, 'parent = ENG-1 ORDER BY key ASC');
-      if (query.nextPageToken !== undefined && childMode === 'failed') throw new Error('synthetic child page failed');
-      if (query.nextPageToken !== undefined && childMode === 'duplicate') return { issues: [clone(issues['ENG-2'])], isLast: true, total: 2 };
-      if (childMode === 'failed' || childMode === 'duplicate') return { issues: [clone(issues['ENG-2'])], isLast: false, nextPageToken: 'more', total: 2 };
-      if (childMode === 'incomplete') return { issues: [clone(issues['ENG-2'])], isLast: false, total: 2 };
-      const children = issues['ENG-2'] ? [clone(issues['ENG-2'])] : [];
-      if (childMode === 'extra') children.push({ ...clone(child), id: '20003', key: 'ENG-3', fields: { ...clone(child.fields), status: states[1] } });
-      return { issues: children, isLast: true, total: children.length };
-    }
-    const match = /^\/rest\/api\/3\/issue\/(ENG-[12])(?:\/(transitions|comment))?$/.exec(path);
-    if (!match || !issues[match[1]]) throw new Error('unexpected Jira read: ' + JSON.stringify(request));
-    if (!match[2]) return clone(issues[match[1]]);
-    if (match[2] === 'transitions') {
-      assert.equal(query.expand, 'transitions.fields');
-      return clone(match[1] === 'ENG-1' ? { transitions: [{ id: '25', to: states[5], fields: {} }] } : transitions[issues['ENG-2'].fields.status.id]);
-    }
-    return { comments: clone(match[1] === 'ENG-2' ? comments : []), startAt: 0, maxResults: 100, total: match[1] === 'ENG-2' ? comments.length : 0 };
-  };
-  const gh = (args) => {
-    assert.deepEqual(args, ['api', 'repos/example-owner/example-repo/pulls?state=all&per_page=100', '--paginate', '--slurp']);
-    return JSON.stringify([pull ? [pull] : []]);
-  };
-  const run = async (main, args) => {
-    const stdout = [];
-    const stderr = [];
-    const status = await main(args, { jiraExec: exec, ghExec: gh, output: { log: (line) => stdout.push(line), error: (line) => stderr.push(line) } });
-    return { status, stdout, stderr };
-  };
-  const success = async (main, args) => {
-    const result = await run(main, args);
-    assert.equal(result.status, 0, result.stderr.join('\n'));
-    return result;
-  };
-  const body = join(fresh.target, 'jira-body.md');
-  writeFileSync(body, 'Acceptance text');
-  assert.deepEqual((await success(card, ['create', '--title', 'Jira tracer', '--body-file', body, '--status', 'Ready', '--kind', 'task', '--parent', 'ENG-1'])).stdout.map((line) => JSON.parse(line)), [['created', 'ENG-2']]);
-  const publication = await success(publish, ['ENG-1', 'ENG-2']);
-  assert.match(publication.stdout.at(-1), /ENG-1 has exactly the 1 supplied child issues/);
-  for (const mode of ['extra', 'duplicate', 'incomplete']) {
-    childMode = mode;
-    const before = writes.length;
-    const refused = await run(publish, ['ENG-1', 'ENG-2']);
-    assert.equal(refused.status, 1);
-    assert.deepEqual(refused.stdout, []);
-    assert.equal(writes.length, before);
-  }
-  childMode = 'complete';
-  await success(move, ['ENG-2', 'In progress']);
-  assert.deepEqual((await success(card, ['assign', 'ENG-2'])).stdout.map((line) => JSON.parse(line)), [['assignees', ['acct-self']]]);
-  await success(card, ['comment', 'ENG-2', '--body', claimText]);
-  assert.deepEqual((await success(card, ['view', 'ENG-2'])).stdout.map((line) => JSON.parse(line)), [
-    ['state', 'OPEN'], ['assignees', ['acct-self']], ['viewer', 'acct-self'],
-    ['claim', 1, 'acct-self', '2026-01-01T00:00:00.000Z', 'https://example.atlassian.net/browse/ENG-2?focusedCommentId=30001', claimText, '30001'], ['comments', 1],
-  ]);
-  const text = (await success(card, ['text', 'ENG-2'])).stdout.map((line) => JSON.parse(line));
-  assert.deepEqual(text, [['title', 'Jira tracer'], ['body', 'Acceptance text'], ['parent', 'ENG-1'], ['blockedBy', []], ['comment', 1, 'acct-self', '2026-01-01T00:00:00.000Z', 'https://example.atlassian.net/browse/ENG-2?focusedCommentId=30001', claimText]]);
-  await success(move, ['ENG-2', 'Awaiting push']);
-  let observed = JSON.parse((await success(board, ['--all', '--json'])).stdout[0]);
-  assert.deepEqual(observed.find(({ number }) => number === 'ENG-2').status, 'Awaiting push');
-  assert.equal(observed.find(({ number }) => number === 'ENG-2').state, 'OPEN');
-  pull = { number: 17, state: 'open', draft: false, merged_at: null, head: { ref: 'job/ENG-2', repo: { full_name: 'example-owner/example-repo' } }, base: { ref: 'main', repo: { full_name: 'example-owner/example-repo' } }, body: 'Closes ENG-2' };
-  await success(move, ['ENG-2', 'In review']);
-  observed = JSON.parse((await success(board, ['--all', '--json'])).stdout[0]);
-  assert.deepEqual(observed.find(({ number }) => number === 'ENG-2').closingPullRequests, [{ number: 17 }]);
-  pull = { ...pull, state: 'closed', merged_at: '2026-01-03T00:00:00.000Z' };
-  const mergeEvidence = JSON.parse(gh(['api', 'repos/example-owner/example-repo/pulls?state=all&per_page=100', '--paginate', '--slurp']))[0][0];
-  assert.equal(mergeEvidence.state, 'closed');
-  assert.ok(mergeEvidence.merged_at, 'supplied native merged evidence precedes the explicit Done move');
-  await success(move, ['ENG-2', 'Done']);
-  const finishParent = async () => {
-    const evidence = readJiraChildren('ENG-1', exec);
-    if (evidence.total === 0 || evidence.completed !== evidence.total) throw new Error('parent completion evidence is incomplete');
-    return success(move, ['ENG-1', 'Done']);
-  };
-  for (const mode of ['incomplete', 'failed']) {
-    childMode = mode;
-    const before = writes.length;
-    await assert.rejects(finishParent, /incomplete|page|cursor/i);
-    assert.equal(writes.length, before, 'no parent transition after unavailable child evidence');
-  }
-  childMode = 'complete';
-  const complete = readJiraChildren('ENG-1', exec);
-  assert.deepEqual([complete.total, complete.completed], [1, 1]);
-  await finishParent();
-  const final = await success(board, ['--all', '--json']);
-  assert.deepEqual(JSON.parse(final.stdout[0]).map(({ number, status, state }) => [number, status, state]), [['ENG-1', 'Done', 'CLOSED'], ['ENG-2', 'Done', 'CLOSED']]);
-  assert.equal((await success(board, ['--closeout'])).status, 0);
-  assert.deepEqual(writes, expectedWrites);
-  assert.equal(steps.length, 0);
-  assert.ok(calls.every(({ method }) => ['GET', 'POST', 'PUT'].includes(method)));
-});
-
-// This driver supplies native responses and merge evidence; it proves installed command composition,
-// not live Azure writes or that an agent follows the claim and closeout manuals.
-test('Azure installed workflows complete synthetic filing claiming and closeout', async (t) => {
-  const azure = {
-    organization: 'example-org', project: '11111111-1111-4111-8111-111111111111',
-    workItemTypes: { epic: 'Epic', feature: 'User Story', task: 'Task', bug: 'Bug', docs: 'Task' },
-    states: {
-      Epic: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-      'User Story': { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-      Task: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-      Bug: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-    },
-  };
-  const raw = { version: 1, runtimes: ['codex'],
-    board: { tracker: 'azure', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', azure },
-    greptile: false, directDocs: false, docSweep: false, herdr: false, userInterface: false, webInterface: false,
-    codingStandards: 'starter', testingStrategy: 'starter' };
-  const toolkitPaths = [...TOOLKIT_LIB.filter((name) => name !== 'board-config.mjs').map((name) => `scripts/lib/${name}`), ...CLI_ENTRY_POINTS.map((name) => `scripts/${name}`), 'docs/AZURE-CARDS.md'];
-  const shared = Object.fromEntries(toolkitPaths.map((path) => [path, readFileSync(join(REPOSITORY, path))]));
-  const fresh = fixture(t, shared);
-  const sentinel = 'AZURE-TRANSPORT-SENTINEL-408';
-  for (const name of ['BOARD_TOOLKIT_AZURE', 'BOARD_TOOLKIT_GH']) {
-    const before = process.env[name];
-    process.env[name] = sentinel + ': default transports must never run';
-    t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
-  }
-  const initLines = [];
-  assert.equal(await runInit({ yes: true, source: fresh.source, target: fresh.target, env: fresh.env,
-    readAnswers: async () => validateAnswers(raw, 'Azure answers'),
-    exec: () => assert.fail('init must not contact a provider'), log: (line) => initLines.push(line) }), 0, initLines.join('\n'));
-  assert.ok(initLines.includes(`- Documentation gate (no settings key): not installed. Azure Boards setup does not install the default gate.`), initLines.join('\n'));
-  assert.deepEqual(verifyManifest(fresh.target), []);
-  for (const path of toolkitPaths) assert.deepEqual(readFileSync(join(fresh.target, path)), shared[path], path);
-  const config = await import(pathToFileURL(join(fresh.target, BOARD_CONFIG)).href);
-  assert.equal(config.TRACKER, 'azure');
-  assert.deepEqual(config.AZURE_CONFIG, azure);
-  assert.equal(existsSync(join(fresh.target, '.config/fabraik/azure.json')), false);
-  const { main: card } = await import(pathToFileURL(join(fresh.target, 'scripts/azure-card.mjs')).href);
-  const { main: move } = await import(pathToFileURL(join(fresh.target, 'scripts/board-move.mjs')).href);
-  const { main: publish } = await import(pathToFileURL(join(fresh.target, 'scripts/verify-issue-publish.mjs')).href);
-  const { main: board } = await import(pathToFileURL(join(fresh.target, 'scripts/board.mjs')).href);
-  const root = '/11111111-1111-4111-8111-111111111111/_apis/wit';
-  const base = 'https://dev.azure.com/example-org/11111111-1111-4111-8111-111111111111';
-  const actor = { id: '22222222-2222-4222-8222-222222222222', emailAddress: 'viewer@example.test' };
-  const states = { count: 6, value: [
-    { name: 'New', category: 'Proposed' }, { name: 'Ready', category: 'Proposed' },
-    { name: 'Active', category: 'InProgress' }, { name: 'Awaiting Push', category: 'InProgress' },
-    { name: 'In Review', category: 'InProgress' }, { name: 'Closed', category: 'Completed' },
-  ] };
-  const relations = { count: 4, value: [
-    { referenceName: 'System.LinkTypes.Hierarchy-Reverse', attributes: { enabled: true, directional: true, usage: 'workItemLink', oppositeEndReferenceName: 'System.LinkTypes.Hierarchy-Forward' } },
-    { referenceName: 'System.LinkTypes.Hierarchy-Forward', attributes: { enabled: true, directional: true, usage: 'workItemLink', oppositeEndReferenceName: 'System.LinkTypes.Hierarchy-Reverse' } },
-    { referenceName: 'System.LinkTypes.Dependency-Reverse', attributes: { enabled: true, directional: true, usage: 'workItemLink', oppositeEndReferenceName: 'System.LinkTypes.Dependency-Forward' } },
-    { referenceName: 'System.LinkTypes.Dependency-Forward', attributes: { enabled: true, directional: true, usage: 'workItemLink', oppositeEndReferenceName: 'System.LinkTypes.Dependency-Reverse' } },
-  ] };
-  const parent = { id: 297, rev: 1, url: base + '/_apis/wit/workitems/297', fields: {
-    'System.Title': 'Parent', 'System.TeamProject': 'Example Project', 'System.WorkItemType': 'Epic', 'System.State': 'Ready', 'System.Tags': 'epic',
-  }, relations: [] };
-  const blocker = { id: 298, rev: 1, url: base + '/_apis/wit/workitems/298', fields: {
-    'System.Title': 'Finished prerequisite', 'System.TeamProject': 'Example Project', 'System.WorkItemType': 'Task', 'System.State': 'Closed', 'System.Tags': 'task',
-  }, relations: [] };
-  const child = { id: 299, rev: 1, url: base + '/_apis/wit/workitems/299', fields: {
-    'System.Title': 'Azure tracer', 'System.TeamProject': 'Example Project', 'System.WorkItemType': 'Task', 'System.State': 'New',
-    'System.Description': '<pre>Acceptance text</pre>', 'System.Tags': 'task',
-  }, relations: [
-    { rel: 'System.LinkTypes.Hierarchy-Reverse', url: base + '/_apis/wit/workitems/297' },
-    { rel: 'System.LinkTypes.Dependency-Reverse', url: base + '/_apis/wit/workitems/298' },
-  ] };
-  const parentWithChild = { ...parent, relations: [{ rel: 'System.LinkTypes.Hierarchy-Forward', url: base + '/_apis/wit/workitems/299' }] };
-  // Revisions and fields are fixed phases, never calculated from the request under test.
-  const ready = { ...child, rev: 2, fields: { ...child.fields, 'System.State': 'Ready' } };
-  const active = { ...child, rev: 3, fields: { ...child.fields, 'System.State': 'Active' } };
-  const assigned = { ...active, rev: 4, fields: { ...active.fields, 'System.AssignedTo': actor } };
-  const awaiting = { ...assigned, rev: 5, fields: { ...assigned.fields, 'System.State': 'Awaiting Push' } };
-  const review = { ...assigned, rev: 6, fields: { ...assigned.fields, 'System.State': 'In Review' } };
-  const done = { ...assigned, rev: 7, fields: { ...assigned.fields, 'System.State': 'Closed' } };
-  const parentDone = { ...parentWithChild, rev: 2, fields: { ...parent.fields, 'System.State': 'Closed' } };
-  const claim = 'Claim: fixture, Codex, 2026-01-01T00:00Z';
-  const nativeComment = { id: 700, workItemId: 299, version: 1, text: claim, format: 'markdown',
-    createdBy: actor, createdDate: '2026-01-01T00:00:00.000Z', isDeleted: false };
-  const createPatch = [
-    { op: 'add', path: '/fields/System.Title', value: 'Azure tracer' },
-    { op: 'add', path: '/fields/System.Description', value: '<pre>Acceptance text</pre>' },
-    { op: 'add', path: '/fields/System.State', value: 'New' },
-    { op: 'add', path: '/fields/System.Tags', value: 'task' },
-    { op: 'add', path: '/relations/-', value: { rel: 'System.LinkTypes.Hierarchy-Reverse', url: base + '/_apis/wit/workitems/297' } },
-    { op: 'add', path: '/relations/-', value: { rel: 'System.LinkTypes.Dependency-Reverse', url: base + '/_apis/wit/workitems/298' } },
-  ];
-  const readyPatch = [{ op: 'test', path: '/rev', value: 1 }, { op: 'add', path: '/fields/System.State', value: 'Ready' }];
-  const parentPatch = [{ op: 'test', path: '/rev', value: 1 }, { op: 'add', path: '/fields/System.State', value: 'Closed' }];
-  const activePatch = [{ op: 'test', path: '/rev', value: 2 }, { op: 'add', path: '/fields/System.State', value: 'Active' }];
-  const assignPatch = [{ op: 'test', path: '/rev', value: 3 }, { op: 'add', path: '/fields/System.AssignedTo', value: 'viewer@example.test' }];
-  const awaitPatch = [{ op: 'test', path: '/rev', value: 4 }, { op: 'add', path: '/fields/System.State', value: 'Awaiting Push' }];
-  const reviewPatch = [{ op: 'test', path: '/rev', value: 5 }, { op: 'add', path: '/fields/System.State', value: 'In Review' }];
-  const donePatch = [{ op: 'test', path: '/rev', value: 6 }, { op: 'add', path: '/fields/System.State', value: 'Closed' }];
-  const mutation = (method, path, body, response, validateOnly, extra = {}) => ({
-    request: { method, path: root + path, query: { 'api-version': '7.1', ...(validateOnly ? { validateOnly: true } : {}) }, body }, response, ...extra,
-  });
-  /** @type {{ request: object, response?: unknown, error?: string, child?: typeof parent, parent?: typeof parent, comment?: object }[]} */
-  const steps = [
-    mutation('POST', '/workitems/$Task', createPatch, child, true),
-    mutation('POST', '/workitems/$Task', createPatch, child, false, { child, parent: parentWithChild }),
-    mutation('PATCH', '/workitems/299', readyPatch, ready, true),
-    mutation('PATCH', '/workitems/299', readyPatch, ready, false, { child: ready }),
-    mutation('PATCH', '/workitems/297', parentPatch, null, true, { error: 'native required-field fixture refusal' }),
-    mutation('PATCH', '/workitems/299', activePatch, active, true),
-    mutation('PATCH', '/workitems/299', activePatch, active, false, { child: active }),
-    mutation('PATCH', '/workitems/299', assignPatch, assigned, true),
-    mutation('PATCH', '/workitems/299', assignPatch, assigned, false, { child: assigned }),
-    { request: { method: 'POST', path: root + '/workitems/299/comments', query: { 'api-version': '7.1-preview.4', format: 'markdown' }, body: { text: claim } }, response: nativeComment, comment: nativeComment },
-    mutation('PATCH', '/workitems/299', awaitPatch, awaiting, true),
-    mutation('PATCH', '/workitems/299', awaitPatch, awaiting, false, { child: awaiting }),
-    mutation('PATCH', '/workitems/299', reviewPatch, review, true),
-    mutation('PATCH', '/workitems/299', reviewPatch, review, false, { child: review }),
-    mutation('PATCH', '/workitems/299', donePatch, done, true),
-    mutation('PATCH', '/workitems/299', donePatch, done, false, { child: done }),
-    mutation('PATCH', '/workitems/297', parentPatch, parentDone, true),
-    mutation('PATCH', '/workitems/297', parentPatch, parentDone, false, { parent: parentDone }),
-  ];
-  assert.equal(steps.length, 18);
-  const expectedWrites = structuredClone(steps.map(({ request }) => request));
-  const items = new Map([[297, parent], [298, blocker]]);
-  const comments = [];
-  const writes = [];
-  /** @type {Record<string, unknown> | null} */
-  let pull = null;
-  const exec = (request) => {
-    const { method, path, query } = request;
-    if (method === 'GET') {
-      if (path === '/_apis/profile/profiles/me') {
-        assert.deepEqual(request, { method: 'GET', path, profile: true, query: { 'api-version': '7.1', details: true } });
-        return structuredClone(actor);
-      }
-      if (path === '/_apis/projects/11111111-1111-4111-8111-111111111111') {
-        assert.deepEqual(query, { 'api-version': '7.1' });
-        return { id: '11111111-1111-4111-8111-111111111111', name: 'Example Project' };
-      }
-      if (path === root + '/workitemtypes') {
-        assert.deepEqual(query, { 'api-version': '7.1' });
-        return { count: 4, value: [{ name: 'Epic' }, { name: 'User Story' }, { name: 'Task' }, { name: 'Bug' }] };
-      }
-      if ([root + '/workitemtypes/Epic/states', root + '/workitemtypes/User%20Story/states', root + '/workitemtypes/Task/states', root + '/workitemtypes/Bug/states'].includes(path)) {
-        assert.deepEqual(query, { 'api-version': '7.1' });
-        return structuredClone(states);
-      }
-      if (path === '/_apis/wit/workitemrelationtypes') {
-        assert.deepEqual(query, { 'api-version': '7.1' });
-        return structuredClone(relations);
-      }
-      for (const id of [297, 298, 299]) {
-        if (path === root + '/workitems/' + id) {
-          assert.deepEqual(query, { 'api-version': '7.1', $expand: 'All' });
-          assert.ok(items.has(id), 'direct read before the native item exists');
-          return structuredClone(items.get(id));
-        }
-        if (path === root + '/workitems/' + id + '/comments') {
-          assert.deepEqual(query, { 'api-version': '7.1-preview.4', $top: 100, includeDeleted: true, order: 'asc' });
-          return id === 299 ? { count: comments.length, totalCount: comments.length, comments: structuredClone(comments) } : { count: 0, totalCount: 0, comments: [] };
-        }
-      }
-    }
-    if (method === 'POST' && path === root + '/wiql') {
-      assert.deepEqual(request, { method: 'POST', path, query: { 'api-version': '7.1' }, body: { query: 'SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ORDER BY [System.Id] ASC' } });
-      return { queryType: 'flat', asOf: '2026-01-01T00:00:00.000Z', workItems: [{ id: 297 }, { id: 298 }, { id: 299 }] };
-    }
-    if (method === 'POST' && path === root + '/workitemsbatch') {
-      assert.deepEqual(request, { method: 'POST', path, query: { 'api-version': '7.1' }, body: { ids: [297, 298, 299], asOf: '2026-01-01T00:00:00.000Z', errorPolicy: 'Fail', $expand: 'All' } });
-      return { count: 3, value: structuredClone([items.get(297), items.get(298), items.get(299)]) };
-    }
-    const step = steps.shift();
-    assert.ok(step, 'unexpected Azure request: ' + JSON.stringify(request));
-    assert.deepEqual(request, step.request);
-    writes.push(structuredClone(request));
-    if (step.error) throw new Error(step.error);
-    if (step.child) items.set(299, structuredClone(step.child));
-    if (step.parent) items.set(297, structuredClone(step.parent));
-    if (step.comment) comments.push(structuredClone(step.comment));
-    return structuredClone(step.response);
-  };
-  const gh = (args) => {
-    assert.deepEqual(args, ['api', 'repos/example-owner/example-repo/pulls?state=all&per_page=100', '--paginate', '--slurp']);
-    return JSON.stringify([pull ? [pull] : []]);
-  };
-  const run = async (main, args) => {
-    const stdout = [];
-    const stderr = [];
-    const status = await main(args, { azureExec: exec, ghExec: gh, output: { log: (line) => stdout.push(line), error: (line) => stderr.push(line) } });
-    return { status, stdout, stderr };
-  };
-  const success = async (main, args) => {
-    const result = await run(main, args);
-    assert.equal(result.status, 0, result.stderr.join('\n'));
-    return result;
-  };
-  const rows = async (args) => (await success(card, args)).stdout.map((line) => JSON.parse(line));
-  const listed = async (expectedExit = 0, diagnostics = []) => {
-    const result = await run(board, ['--all', '--json']);
-    assert.equal(result.status, expectedExit, result.stderr.join('\n'));
-    for (const diagnostic of diagnostics) assert.ok(result.stderr.join('\n').includes(diagnostic), result.stderr.join('\n'));
-    return JSON.parse(result.stdout[0]);
-  };
-  const childAt = async (status, state = 'OPEN', expectedExit = 0, diagnostics = []) => {
-    const observed = (await listed(expectedExit, diagnostics)).find(({ number }) => number === 'AB-299');
-    assert.equal(observed.status, status);
-    assert.equal(observed.state, state);
-    return observed;
-  };
-  const body = join(fresh.base, 'azure-body.md');
-  writeFileSync(body, 'Acceptance text');
-  assert.deepEqual(await rows(['create', '--title', 'Azure tracer', '--body-file', body, '--status', 'Backlog', '--kind', 'task', '--parent', 'AB-297', '--blocked-by', 'AB-298']), [['created', 'AB-299']]);
-  assert.deepEqual((await childAt('Backlog')).openBlockers, []);
-  assert.deepEqual(await rows(['children', 'AB-297']), [['children', ['AB-299']], ['total', 1], ['completed', 0]]);
-  assert.match((await success(publish, ['AB-297', 'AB-299'])).stdout.join('\n'), /AB-297 has exactly the 1 supplied child issues/);
-  const partial = await run(move, ['--batch', 'AB-299:Ready', 'AB-297:Done']);
-  assert.equal(partial.status, 1);
-  assert.deepEqual(partial.stdout, []);
-  assert.match(partial.stderr.join('\n'), /confirmed AB-299 Ready; AB-297:.*native required-field fixture refusal/);
-  assert.equal(writes.length, 5, 'one confirmed move and one validation refusal; no retry');
-  await childAt('Ready');
-  await success(move, ['AB-299', 'In progress']);
-  await childAt('In progress', 'OPEN', 1, ['no assignee', 'no closing pull request']);
-  assert.deepEqual(await rows(['assign', 'AB-299']), [['assigned', 'AB-299', '22222222-2222-4222-8222-222222222222']]);
-  writeFileSync(body, claim);
-  assert.deepEqual(await rows(['comment', 'AB-299', '--body-file', body]), [['comment', 'AB-299', 700, base + '/_workitems/edit/299?discussionId=700']]);
-  const commentRow = ['comment', 700, 'markdown', 'markdown', '22222222-2222-4222-8222-222222222222', '2026-01-01T00:00:00.000Z', base + '/_workitems/edit/299?discussionId=700', claim, false];
-  const viewed = await rows(['view', 'AB-299']);
-  assert.deepEqual(viewed.slice(0, 3), [['state', 'OPEN'], ['assignees', ['22222222-2222-4222-8222-222222222222']], ['viewer', '22222222-2222-4222-8222-222222222222']]);
-  assert.equal(viewed[3][0], 'claim');
-  assert.match(viewed[3][1], /review complete native comments/);
-  assert.deepEqual(viewed.slice(4), [commentRow, ['comments', 1]]);
-  assert.deepEqual(await rows(['text', 'AB-299']), [['title', 'Azure tracer'], ['body', 'html', '<pre>Acceptance text</pre>'], ['parent', 'AB-297'], ['blockedBy', ['AB-298']], commentRow, ['comments', 1]]);
-  await success(move, ['AB-299', 'Awaiting push']);
-  await childAt('Awaiting push');
-  pull = { number: 17, state: 'open', draft: false, merged_at: null,
-    head: { ref: 'job/AB-299', repo: { full_name: 'example-owner/example-repo' } },
-    base: { ref: 'main', repo: { full_name: 'example-owner/example-repo' } },
-    body: 'Closes AB-299\nAzure Boards: https://dev.azure.com/example-org/11111111-1111-4111-8111-111111111111/_workitems/edit/299' };
-  await success(move, ['AB-299', 'In review']);
-  assert.deepEqual((await childAt('In review')).closingPullRequests, [{ number: 17 }]);
-  pull = { ...pull, state: 'closed', merged_at: '2026-01-03T00:00:00.000Z' };
-  const merged = JSON.parse(gh(['api', 'repos/example-owner/example-repo/pulls?state=all&per_page=100', '--paginate', '--slurp']))[0][0];
-  assert.equal(merged.state, 'closed');
-  assert.equal(merged.merged_at, '2026-01-03T00:00:00.000Z');
-  assert.deepEqual((await childAt('In review')).closingPullRequests, [{ number: 17 }]);
-  await success(move, ['AB-299', 'Done']);
-  await childAt('Done', 'CLOSED', 1, ['epic open but all 1 child issues closed']);
-  assert.deepEqual(await rows(['children', 'AB-297']), [['children', ['AB-299']], ['total', 1], ['completed', 1]]);
-  await success(move, ['AB-297', 'Done']);
-  assert.deepEqual((await listed()).map(({ number, status, state }) => [number, status, state]), [['AB-297', 'Done', 'CLOSED'], ['AB-298', 'Done', 'CLOSED'], ['AB-299', 'Done', 'CLOSED']]);
-  await success(board, ['--closeout']);
-  assert.deepEqual(writes, expectedWrites);
-  assert.equal(steps.length, 0);
-  for (const path of [...toolkitPaths, BOARD_CONFIG, 'docs/ISSUE-TRACKER.md']) assert.ok(!read(fresh.target, path).includes(sentinel), path);
 });
 
 const SETTINGS_MOVED = '.agents/factory-settings.json changed after the settings were shown';

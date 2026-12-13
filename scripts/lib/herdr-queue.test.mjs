@@ -5670,8 +5670,8 @@ test('a read with any problem, unread or repeated part, malformed boards, a reco
   const withBoard = (fields) => readOfAge(1000, { boards: [floorBoard('a', { cards: [building()], ...fields })] });
   const withCard = (fields) => withBoard({ cards: [floorCard(5, 'Ship it', 'In progress', { order: 1, ...fields })] });
   const ORDER_UNREAD = 'the order file was not readable';
-  // The word owner-queue.mjs gives (its NO_ORDER) for a tracker whose board carries no owner-set order, as
-  // owner-queue.test.mjs reads it for a markdown board.
+  // The word an older repository's collector still sends for a board with no owner-set order (owner-queue.mjs no longer
+  // emits it).
   const NO_ORDER = 'this tracker\'s board carries no owner-set order';
   const { worktree, ...unmatched } = building();
   const { merged, ...unmerged } = floorBoard('a', { cards: [building()] });
@@ -11743,7 +11743,7 @@ test('phone notifications exclude private and foreign-account evidence', async (
     ['foreign metadata login', collectorDocument({ notifications: { login: 'foreign', waits: [{ card: 1, kind: 'question' }], unavailable: null } }), 'ownership-unavailable'],
     ['missing metadata', collectorDocument({}), 'source-unavailable'],
     ['invalid wait', collectorDocument({ notifications: { login: 'owner', waits: [{ card: 1, kind: 'failure' }], unavailable: null } }), 'source-unavailable'],
-    ...['unsupported-tracker', 'login-unavailable', 'source-unavailable', 'ownership-unavailable'].map((code) => [code,
+    ...['login-unavailable', 'source-unavailable', 'ownership-unavailable'].map((code) => [code,
       collectorDocument({ notifications: { login: 'owner', waits: [], unavailable: code } }), code]),
   ]) {
     await t.test(`refuse ${name} before reservation or native work`, async () => {

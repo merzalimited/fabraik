@@ -15,6 +15,7 @@ import { FORMAT_PAGES, STARTER_MARKER } from './init-documents.mjs';
 import { starterIgnore } from './init-project-files.mjs';
 import { validateAnswers } from './init-answers.mjs';
 import { CARRIED_PATHS } from './init.mjs';
+import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { releaseFetchPreload } from '../integration/init-fixture.mjs';
 import { sheetLayout, writeSheetStock } from './fabraik-herdr-sheet-fixture.mjs';
@@ -2838,8 +2839,8 @@ const initRelease = (change = () => {}) => releaseFixture((payload) => {
 // A copy of the workflow that is the top folder of its own git work tree, its HEAD carrying `tags`: its manifest is
 // the fixture release's manifest and its shared files that release's bytes. Each case gets its own target repository.
 const INIT_PACKAGE = `${JSON.stringify({ name: 'fixture-workflow', private: true, engines: { node: '>=20.19.0' }, scripts: { 'lint:docs': 'node scripts/doc-lint.mjs', prepare: 'git config core.hooksPath .githooks || true', test: 'npm run test:scripts', 'test:scripts': 'node --test "scripts/lib/*.test.mjs"' }, devDependencies: { '@eslint/js': '^10.0.1', eslint: '^10.5.0', globals: '^17.6.0' } }, null, 2)}\n`;
-// A Markdown tracker has no board, so every gh call an install makes is a release call.
-const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' }, 'answers');
+// The board is an existing GitHub Project, so an install reads it with one graphql call that initFrom answers; every other gh call is a release call.
+const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
 function taggedSource(t, tags, release = initRelease()) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-release-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -2862,10 +2863,12 @@ function taggedSource(t, tags, release = initRelease()) {
   // The commit the release must attest: the one `source` is at now.
   return { source, target, env, get commit() { return gitAt(source, 'rev-parse', 'HEAD').trim(); } };
 }
+const projectField = (id, name, options) => ({ id, name, dataType: 'SINGLE_SELECT', options: options.map((option, at) => ({ id: `${id}_${at}`, name: option })) });
+const PROJECT_REPLY = JSON.stringify({ data: { user: { login: 'octocat', projectV2: { id: 'PVT_board', number: 7, closed: false, fields: { totalCount: 2, nodes: [projectField('PVTSSF_status', 'Status', STATUS_OPTIONS), projectField('PVTSSF_routing', ROUTING_FIELD, ROUTING_OPTIONS)] } } } } });
 async function initFrom(fx, exec, answers = INIT_ANSWERS) {
   const { runInit } = await import('./init.mjs');
   const lines = []; const calls = [];
-  const code = await runInit({ yes: true, source: fx.source, target: fx.target, readAnswers: async () => answers, exec: (args) => { calls.push(args); return exec(args); }, log: (line) => lines.push(line), env: fx.env });
+  const code = await runInit({ yes: true, source: fx.source, target: fx.target, readAnswers: async () => answers, exec: (args) => { calls.push(args); return args[0] === 'api' && args[1] === 'graphql' ? PROJECT_REPLY : exec(args); }, log: (line) => lines.push(line), env: fx.env });
   return { code, output: lines.join('\n'), calls };
 }
 const releaseCall = (args) => args[0] === 'release' || args[1].startsWith(`repos/${CANONICAL}/releases`);
@@ -2887,6 +2890,8 @@ test('a fresh install from a release tag records that release, and check and upd
   const proof = installed.calls.filter(releaseCall).map(normalizedCall);
   assert.equal(proof.length, 4);
   assert.deepEqual(rerun.calls.filter(releaseCall).map(normalizedCall), proof);
+  // The install verified the answered project, number 7, before it wrote anything.
+  assert.equal(installed.calls.filter((args) => args[1] === 'graphql' && args.some((arg) => arg.includes('projectV2(number:7)'))).length, 1);
   const checked = [];
   await runCheck({ target: fx.target, exec: checkTransport(release, [[release.metadata]]), log: (line) => checked.push(line) });
   const output = checked.join('\n');
@@ -4166,62 +4171,6 @@ test('update refuses invalid UTF-8 customer manual bytes with zero writes', asyn
     assert.match(lines.join('\n'), /nothing was written/);
     assert.deepEqual(snapshot(f.target), before);
   }
-});
-
-// New membership uses the existing integrity boundary; the other release tests own its full refusal corpus.
-test('Azure release additions preserve customer mappings and integrity refusals', async (t) => {
-  const { runUpdate } = await import('./fabraik-update.mjs');
-  const { runCheck } = await import('./fabraik-check.mjs');
-  const destinations = [
-    'scripts/azure-card.mjs', 'scripts/lib/azure-config.mjs', 'scripts/lib/azure-api.mjs',
-    'scripts/lib/board-azure.mjs', 'scripts/lib/azure-card.mjs',
-    'scripts/lib/azure-config.test.mjs', 'scripts/lib/azure-api.test.mjs', 'scripts/lib/board-azure.test.mjs',
-    'scripts/lib/azure-card.test.mjs', 'scripts/lib/azure-workflow.test.mjs', 'docs/AZURE-CARDS.md',
-  ];
-  const additions = Object.fromEntries(destinations.map((path) => [path, readFileSync(join(REPOSITORY, path))]));
-  const f = updateInstallation(t, { added: additions });
-  const mapping = Buffer.from("export const TRACKER = 'azure';\nexport const AZURE_CONFIG = { organization: 'customer-org', project: '33333333-3333-4333-8333-333333333333', workItemTypes: { task: 'Customer Task' }, states: { 'Customer Task': { Ready: 'Customer Ready' } } };\n");
-  const tracker = Buffer.from('# Customer tracker\n\nUse the customer project and its existing native mappings.\n');
-  f.put('scripts/lib/board-config.mjs', mapping);
-  f.put('docs/ISSUE-TRACKER.md', tracker);
-  commitFixture(f.target);
-  assert.deepEqual(destinations.filter((path) => f.previous.payload.manifest.entries.some((entry) => entry.path === path)), []);
-  assert.deepEqual(f.next.payload.manifest.entries.filter(({ path }) => destinations.includes(path)).map(({ path }) => path), destinations);
-  const customerBytes = () => {
-    assert.deepEqual(readFileSync(join(f.target, 'scripts/lib/board-config.mjs')), mapping);
-    assert.deepEqual(readFileSync(join(f.target, 'docs/ISSUE-TRACKER.md')), tracker);
-  };
-  const refuse = async (replies, cause) => {
-    const before = snapshot(f.target);
-    const lines = [];
-    assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(replies), log: (line) => lines.push(line) }), 1, lines.join('\n'));
-    assert.match(lines.join('\n'), cause);
-    assert.match(lines.join('\n'), /nothing was written/);
-    assert.deepEqual(snapshot(f.target), before);
-    customerBytes();
-  };
-  f.put('docs/AZURE-CARDS.md', 'Customer occupied path.\n');
-  commitFixture(f.target);
-  await refuse(f.replies, /AZURE-CARDS\.md.*new path is occupied/);
-  rmSync(join(f.target, 'docs/AZURE-CARDS.md'));
-  commitFixture(f.target);
-  const asset = `repos/${CANONICAL}/releases/assets/200`;
-  const forged = { ...f.replies, [asset]: f.replies[asset] + ' ' };
-  await refuse(forged, /digest|hash|size/i);
-  const lines = [];
-  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
-  customerBytes();
-  for (const path of destinations) assert.deepEqual(readFileSync(join(f.target, path)), additions[path], path);
-  const installed = JSON.parse(readFileSync(join(f.target, MANIFEST_PATH), 'utf8'));
-  assert.deepEqual(installed.entries.filter(({ path }) => destinations.includes(path)).map(({ path }) => path), destinations);
-  assert.deepEqual(installed.release, { tag: NEXT_TAG, id: 20, assetId: 200, digest: f.next.metadata.assets[0].digest });
-  commitFixture(f.target);
-  const checked = [];
-  assert.equal(await runCheck({ target: f.target, exec: fixtureExec(f.replies), log: (line) => checked.push(line) }), 0, checked.join('\n'));
-  customerBytes();
-  f.put('scripts/lib/azure-config.mjs', '// Customer changed shared bytes.\n');
-  commitFixture(f.target);
-  await refuse(f.replies, /azure-config\.mjs.*edited shared bytes/);
 });
 
 const PANEL = '.agents/herdr/fabraik-queue';

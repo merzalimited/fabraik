@@ -9,10 +9,8 @@
 // repair instruction and never lets the scan claim it covered the board.
 
 import { INTAKE_EXIT, isContentUnresolved, normalizeItem, pickable, sortForDisplay } from './board.mjs';
-import { configuredTracker } from './board-markdown.mjs';
 import { cardRef, compareCardIds } from './tracker.mjs';
 import {
-  KIND_LABELS,
   PICKABLE_STATUSES,
   ROUTING_FIELD,
   TERMINAL_STATUSES,
@@ -109,20 +107,10 @@ function strandedReadyDrift(cards) {
 
 // 4. An active card with no assignee names no one accountable: the board shows work in
 // progress that no session has actually taken. Advisory for the same reason as above —
-// a card is claimed at pick time, before the assignment is necessarily made. A markdown
-// card's claim is its job branch, which carries no assignee, so a card with one is exempt. A Linear card is
-// assigned through the provider card command, as are Jira and Azure cards.
+// a card is claimed at pick time, before the assignment is necessarily made.
 export function unassignedClaimDrift(card) {
-  if (card.state !== 'OPEN' || !isInFlight(card.status) || card.assignees.length > 0 || card.jobBranch) return null;
-  const tracker = configuredTracker();
-  const remedy = tracker === 'linear'
-    ? `node scripts/linear-card.mjs assign ${card.number}`
-    : tracker === 'jira'
-      ? `node scripts/jira-card.mjs assign ${card.number}`
-      : tracker === 'azure'
-        ? `node scripts/azure-card.mjs assign ${card.number}`
-        : `gh issue edit ${card.number} --add-assignee @me`;
-  return advisory(card, `claimed in "${card.status}" with no assignee — assign the session's owner (${remedy}) or return it to ${PICKABLE_PHRASE}`);
+  if (card.state !== 'OPEN' || !isInFlight(card.status) || card.assignees.length > 0) return null;
+  return advisory(card, `claimed in "${card.status}" with no assignee — assign the session's owner (gh issue edit ${card.number} --add-assignee @me) or return it to ${PICKABLE_PHRASE}`);
 }
 
 // How long a claim may record nothing before, with no running terminal found, it reads as stalled. A
@@ -195,14 +183,6 @@ export function epicUnstartedDrift(card, kinds) {
   if (!isEpic(card, kinds) || card.state !== 'OPEN' || !isInFlight(card.status)) return null;
   if (card.subIssues.total !== 0) return null;
   return advisory(card, `claimed in "${card.status}" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to ${READY}`);
-}
-
-export function kindLabelDrift(card) {
-  if (configuredTracker() !== 'azure') return null;
-  const kinds = Object.values(KIND_LABELS);
-  const labels = card.labels.filter((label) => kinds.includes(label));
-  if (labels.length === 1) return null;
-  return advisory(card, `card has ${labels.length} kind labels; set exactly one of ${kinds.join(', ')}`);
 }
 
 // One unreadable card → the one-line report row. Keyed by `id`: an unresolved card
@@ -347,7 +327,6 @@ const cardRules = (kinds) => [
   (card, observation) => stalledClaimDrift(card, observation, kinds),
   (card) => epicDoneDrift(card, kinds),
   (card) => epicUnstartedDrift(card, kinds),
-  kindLabelDrift,
 ];
 
 // One board read → the two channels. Every rule is answered from the cards already in

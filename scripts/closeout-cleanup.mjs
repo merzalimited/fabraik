@@ -16,7 +16,7 @@
 // summary and complete or incomplete lines; --sweep prints the background process lines, a card's line for each job and a line for each outer folder
 // it acts on or holds, then the summary. --check prints one line per path, unused, in use, unverifiable or absent.
 // Exit 0 when it removed something and retained nothing (--check: every path unused or absent; --sweep: nothing held or
-// left); 3 when there was nothing to do, or the tracker is not GitHub or the issue not a number; 4 when it retained
+// left); 3 when there was nothing to do or the issue is not a number; 4 when it retained
 // something (--sweep: or left a background process or watch record it could not attribute or end; --check: any path in
 // use or unverifiable); 1 when git is unavailable or the worktree list or branch could not be read, having done nothing;
 // 2 on a bad argument, before any external call.
@@ -54,8 +54,14 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   const pid = dependencies.pid ?? process.pid;
   const home = dependencies.home ?? homedir();
   if (request.check) return printed(checkPaths(request.check, { run, platform, pid, home }), output);
-  const tracker = dependencies.tracker ?? trackerOf(boardConfig);
-  if (tracker !== 'github' || (!request.sweep && !/^[1-9]\d*$/.test(/** @type {string} */ (request.issue)))) {
+  let tracker;
+  try {
+    tracker = trackerOf(boardConfig);
+  } catch (error) {
+    output.error(`closeout-cleanup: ${/** @type {Error} */ (error).message}`);
+    return 1;
+  }
+  if (!request.sweep && !/^[1-9]\d*$/.test(/** @type {string} */ (request.issue))) {
     output.log(`cleanup sweep: not applicable, the ${tracker} tracker's cards are not read by the sweep`);
     return 3;
   }

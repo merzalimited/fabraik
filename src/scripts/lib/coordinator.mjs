@@ -532,7 +532,8 @@ function checkEnrollmentBoard(project, gh) {
 // scripts/lib/board-config.mjs. `config` is that file's namespace, or undefined where the clone has none.
 function expectedCardKinds(project, gh, config) {
   if (config === undefined) return { labels: homeBoardConfig.KIND_LABELS };
-  if (trackerOf(config) !== 'github') throw new Error('The product configuration does not use the GitHub tracker.');
+  // A product configuration naming a retired or unknown tracker is refused with its own cause.
+  trackerOf(config);
   const { KIND_LABELS: labels, KIND_TYPES: types } = config;
   if (types !== undefined && project.readBoard(gh).ownerType !== 'organization') {
     throw new Error("The product configuration declares KIND_TYPES, which only an organization's board has.");

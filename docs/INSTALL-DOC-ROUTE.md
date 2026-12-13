@@ -8,8 +8,7 @@ The documentation route is a local gate that lets a documentation-only change re
 pull request. It matters when you answer the documentation-gate question at install and before you rely on a direct
 push.
 
-A fresh install offers this gate for documentation-only pushes and settings saves to `main`, except with Azure Boards, which requires the
-pull request route. Its two files belong to your project, not the shared manifest, so a named-release update preserves
+A fresh install offers this gate for documentation-only pushes and settings saves to `main`. Its two files belong to your project, not the shared manifest, so a named-release update preserves
 them. Their actual presence and content determine the route. The
 [`directDocs` answer](INSTALL-INIT-REFERENCE.md#the-questions) only decides whether init creates missing files.
 Declining writes neither file and does not disable an existing gate. Init reports local installation separately from

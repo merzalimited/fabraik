@@ -294,11 +294,7 @@ hook install, with the documentation sweep on. On Windows that install runs the 
 `existing-manual` suite has run the rest of the set. The installed suite runs two outer test files
 at a time, and so does the generated `test:scripts` command inside the Windows `existing-manual` suite; [Local CI operations](LOCAL-CI.md#resource-budget-and-shared-network) records the measurement behind that limit. All five Windows samples retain fresh init, settings and manifest
 witnesses and repeated-init refusal; the empty and existing-manual samples run the isolation proof. All samples validate the
-generated package command before any full-suite omission diagnostic. The `codex-only` sample selects Azure Boards
-and checks its generated mappings, command/manual copies, absent direct-route files and repeated-init refusal. On
-Windows and macOS it also runs exactly `Azure commands route native card identities without GitHub issue writes` from installed
-`scripts/lib/azure-workflow.test.mjs` after omitting its full child suite. This is native command composition with
-synthetic provider responses, not live Azure acceptance. It adds no application-suite run.
+generated package command before any full-suite omission diagnostic. It adds no application-suite run.
 For `npm run lint`, a changed Markdown file, a
 `.codex/agents/` seat file, a file under `src/`, `docs/`, `.github/` or `.agents/` outside `.agents/herdr/` that is not a shell script, PowerShell script, workflow file or actionlint's configuration file cannot affect it; any other path the lint row does not name is not covered by this table and is settled by finding out, as the Receipt reuse rule says.
 The other inputs of `npm run lint` show in no path: the installed packages, which an unchanged `package-lock.json`
@@ -350,7 +346,7 @@ non-GitHub tracker. Each omitted profile keeps its acceptance checks and emits `
 |---|---|---|
 | Any of the six | darwin branches: `closeout-cleanup.test.mjs`, `workflow-contract.test.mjs`, `codex-hooks-windows.test.mjs`, `run-folder.test.mjs` | none lost; macOS `both-greptile` installs them and runs them under the same skip conditions |
 | Any of the six | Guarantee 1 guard and hook tests (`unsafe-git`, `prepush`, `precommit`, `settings-policy`, `verify-green`, `check-agents`, `handoff-check`, `test-output-filter`, `codex-hook-adapters`, `posix-shell`, `run-log`, `owner-menu`) | macOS `both-greptile` (both runtimes, Herdr on); Herdr-off sample routing cases run from their own fixtures in `owner-menu.test.mjs` |
-| `claude-only`, `codex-only` | skip predicates and import resolution with a runtime absent; tracker-specific board config under markdown and Azure | Linux full suites; macOS keeps repeated-init and manifest acceptance, the Markdown shared-path scan (all platforms) and the Azure proof |
+| `claude-only`, `codex-only` | skip predicates and import resolution with a runtime absent | Linux full suites; macOS keeps repeated-init and manifest acceptance and the shared-path scan (all platforms) |
 | `empty` | docs site `local`, read by the shared-path scan in `workflow-contract.test.mjs` | Linux full suite; macOS keeps the local-site file and manifest checks, review-pair usage, stock-row retirement and isolation |
 | `existing-manual` | full suite in a hostile checkout | Linux and Windows full suites; macOS keeps hostile lint, CRLF drift check and corrupt-settings refusal |
 | `upgrade-oldest-off`, `upgrade-predecessor-home` | upgraded tree's suite (Herdr off, a file subset of `both-greptile`) | Linux full suites; macOS keeps every update, receipt, settings and drift-refusal acceptance |

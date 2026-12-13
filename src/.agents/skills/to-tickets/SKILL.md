@@ -9,13 +9,6 @@ Two shapes, one publish pipeline: **decompose** a plan/spec/Epic into ordered, b
 (tracer bullets), or **capture** a single bug, feature idea, or suggestion as one issue (slicing collapses to one;
 routing, body shape, publish, and verify are identical).
 
-Where `scripts/lib/board-config.mjs` exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes. Where it exports `TRACKER = "linear"`, cards are issues in a Linear team, and
-`docs/LINEAR-CARDS.md` says what each card step here becomes. Where it exports `TRACKER = "jira"`, read
-`docs/JIRA-CARDS.md` before any card action and apply its Jira substitutions throughout this skill. Where it exports
-`TRACKER = "azure"`, read `docs/AZURE-CARDS.md` before any card action and apply its Azure substitutions
-throughout this skill, including complete native-comment review before claiming.
-
 Claude may invoke this skill, but Step 4 (owner approval) is a HARD gate on every ordinary model-invoked proposal:
 create or update NOTHING on the board until the owner approves. Exceptions, none owned or gated by `/to-tickets`: a
 follow-up card, in `Backlog`, for work an approved job surfaces and genuinely cannot finish, filed under the "Owner
@@ -186,14 +179,6 @@ missing. Step 8 checks only that a Status is set, so compare each reconciled car
 `node scripts/board.mjs --all --json` read with its recorded Status. For a fold target or an existing card, the expected
 blockers are those recorded before its first write plus the approved ones.
 
-On Linear, Jira and Azure Boards, record each identifier `create` reports created, on success or in a partial-failure
-message, and finish that card with its card document's `view --board`, `text`, `block` and `board-move.mjs` forms.
-Their reads show no creator or creation time, so a marked card with no recorded identifier goes to the owner, never to
-a title match or an identifier a duplicate-title refusal names. On Markdown, record each card's file path before
-writing it: a marked card whose file is absent from the job worktree, committed or not, was never written and is
-written now, and any other card's `Status:` and `Blocked by:` lines are read and edited as `docs/MARKDOWN-CARDS.md`
-says.
-
 **a. Create:**
 
 ```bash
@@ -335,8 +320,7 @@ correct that issue's labels with `gh issue edit <N> --add-label` or `--remove-la
 type` or `does not name` means set it with `gh issue edit <N> --type <type>`, and `also carries kind label` means remove
 it with `gh issue edit <N> --remove-label <label>`, then re-run; `is archived on the board while still open` means
 unarchive that open card, never add a second; `is not on this board read` means the read returned cards it could not
-resolve, and on Linear `is not in this board read` means the read lagged: re-run the verifier, never add again; `could
-not confirm whether` and `could not be read` mean fix the named cause. A silent skip here is the exact failure this
+resolve: re-run the verifier, never add again; `could not confirm whether` and `could not be read` mean fix the named cause. A silent skip here is the exact failure this
 skill already made once.
 
 Read each folded target's updated title and body back and compare them with the owner-approved combined changes

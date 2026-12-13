@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GITHUB_KIND_TYPES_TEST_CONFIG, GITHUB_TEST_CONFIG, MARKDOWN_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals, shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
+import { GITHUB_KIND_TYPES_TEST_CONFIG, GITHUB_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals, shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 
 const toolkit = copyToolkit(GITHUB_TEST_CONFIG);
 after(() => toolkit.cleanup());
@@ -2934,7 +2934,6 @@ function enrolledHome(configSource, { kinds = /** @type {object | false} */ (ENR
   return home;
 }
 const githubHome = enrolledHome(GITHUB_TEST_CONFIG);
-const markdownHome = enrolledHome(MARKDOWN_TEST_CONFIG);
 
 // Answers the owner's account type, the slurped board walk and the issue walks, and, where a test sets
 // FAKE_ENTRY_DETAILS, each card detail read: from FAKE_ENTRY_DETAILS where the query names the listed project's
@@ -2995,13 +2994,12 @@ test("board: --project lists the enrolled project's board from the home", () => 
 
 // Each refusal comes before anything is read: no `gh` call, and no read of the home's project list. Its cause is
 // the text before the usage line, so a usage that merely mentions both flags is no reason.
-test('board: --project is refused as a bare flag and with a home tracker other than GitHub, and --worktree goes only with --waits --project', () => {
+test('board: --project is refused as a bare flag, and --worktree goes only with --waits --project', () => {
   /** @type {[typeof githubHome, string[], RegExp[]][]} */
   const refused = [
     [githubHome, ['--worktree', 'folder'], [/--worktree goes only with --waits --project/]],
     [githubHome, ['--project'], [/--project/, /\bname\b/]],
     [githubHome, ['--project', '--all'], [/--project/, /\bname\b/]],
-    [markdownHome, ['--project', 'enrolled'], [/--project/, /GitHub/, /markdown/]],
     [listed.home, ['--waits', '5', '--project', 'listed'], [/--waits with --project takes one --worktree/]],
     [listed.home, ['--project', 'listed', '--worktree', 'folder'], [/--waits with --project takes one --worktree/]],
   ];
@@ -3310,4 +3308,54 @@ test("board: --waits --worktree is refused unless the path is a registered workt
     assert.doesNotMatch(run.stdout, /\b(merges|waits) 5\b/, row);
     assert.deepEqual(run.calls, [], row);
   }
+});
+
+// A retired tracker in the configuration is refused at every board path, by the one handled `board: ` line that names
+// the archive tag; a customer-owned configuration still naming one never falls back to GitHub or ends in a stack.
+const RETIRED_JIRA_LINE = 'board: scripts/lib/board-config.mjs: TRACKER "jira" is retired; GitHub Projects is the only supported tracker, and the retired trackers are kept in Fabraik\'s Git tag archive/multi-tracker-2026-12\n';
+const RETIRED_JIRA_CONFIG = "export const TRACKER = 'jira';\n";
+const recordingGh = installFakeGh('board-retired-', `#!/usr/bin/env node
+require('node:fs').appendFileSync(process.env.FAKE_GH_CALLS, JSON.stringify(process.argv.slice(2)) + '\\n');
+process.stderr.write('unexpected gh invocation');
+process.exitCode = 2;
+`);
+after(() => recordingGh.cleanup());
+
+function runRetired(config, args) {
+  const home = copyToolkit(config);
+  after(() => home.cleanup());
+  const callsFile = recordingGh.newCallsFile();
+  writeFileSync(callsFile, '');
+  const run = spawnSync(process.execPath, [home.script('board.mjs'), ...args], {
+    encoding: 'utf8',
+    timeout: 30_000,
+    cwd: home.root,
+    env: recordingGh.env({ FAKE_GH_CALLS: callsFile }, gitVariables()),
+  });
+  return { ...run, calls: readFileSync(callsFile, 'utf8').split('\n').filter(Boolean) };
+}
+
+// new behaviour
+test('board refuses a retired tracker with exit 1, naming archive/multi-tracker-2026-12, before any tracker call', () => {
+  const run = runRetired(GITHUB_TEST_CONFIG + RETIRED_JIRA_CONFIG, []);
+
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.startsWith(RETIRED_JIRA_LINE), run.stderr);
+  assert.deepEqual(run.calls, []);
+});
+
+// new behaviour
+test('board --waits --before-ready reports a retired tracker with exit 2 and the archive tag', () => {
+  const run = runRetired(GITHUB_TEST_CONFIG + RETIRED_JIRA_CONFIG, ['--waits', '7', '--before-ready']);
+
+  assert.equal(run.status, 2, run.stderr);
+  assert.ok(run.stderr.startsWith(RETIRED_JIRA_LINE), run.stderr);
+});
+
+// new behaviour
+test('board reports a retired tracker that also exports KIND_TYPES as a handled refusal, not a crash', () => {
+  const run = runRetired(GITHUB_KIND_TYPES_TEST_CONFIG + RETIRED_JIRA_CONFIG, []);
+
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.startsWith(RETIRED_JIRA_LINE), run.stderr);
 });

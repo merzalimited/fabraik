@@ -150,11 +150,6 @@ export const PACKS = Object.freeze([
   ['python', 'writing or changing Python'],
 ].map(([name, trigger]) => Object.freeze({ name, trigger })));
 
-const MARKDOWN_INDEX_ROW = '| [MARKDOWN-CARDS.md](MARKDOWN-CARDS.md) | instruction | How a Markdown card is written and what each card step becomes where cards are files. |';
-const LINEAR_INDEX_ROW = '| [LINEAR-CARDS.md](LINEAR-CARDS.md) | instruction | How cards live in a Linear team and what each card step becomes there. |';
-const JIRA_INDEX_ROW = '| [JIRA-CARDS.md](JIRA-CARDS.md) | instruction | How cards live in a Jira project and what each card step becomes there. |';
-const AZURE_INDEX_ROW = '| [AZURE-CARDS.md](AZURE-CARDS.md) | instruction | How cards live in an Azure Boards project and what each card step becomes there. |';
-
 export function starterIndex(answers) {
   const designSystem = answers.userInterface ? 'How the user interface is built.' : 'Records that this project has no user interface.';
   return text([
@@ -174,10 +169,6 @@ export function starterIndex(answers) {
     '| [TESTING-STRATEGY.md](TESTING-STRATEGY.md) | instruction | The evidence every claim needs; whatever it holds, it keeps at least: an evidence route per kind of claim with its Ceiling, what its observer does not prove, and no test-count or coverage target. |',
     `| [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) | instruction | ${designSystem} |`,
     '| [ISSUE-TRACKER.md](ISSUE-TRACKER.md) | instruction | The tracker, the board and the triage vocabulary. |',
-    ...(answers.board.tracker === 'markdown' ? [MARKDOWN_INDEX_ROW] : []),
-    ...(answers.board.tracker === 'linear' ? [LINEAR_INDEX_ROW] : []),
-    ...(answers.board.tracker === 'jira' ? [JIRA_INDEX_ROW] : []),
-    ...(answers.board.tracker === 'azure' ? [AZURE_INDEX_ROW] : []),
     ...(answers.docSweep ? SWEEP_INDEX_ROWS : []),
     ...PACKS.filter(({ name }) => answers.packs?.includes(name)).map(({ name, trigger }) => `| [packs/${name}.md](packs/${name}.md) | instruction | Read before ${trigger}. |`),
   ]);
@@ -294,78 +285,26 @@ export function pointerPage(title, fixedPath, linkedPath) {
 }
 
 export function starterTracker(board, configuration) {
-  const tracker = board.tracker ?? 'github';
   const labels = Object.values(KIND_LABELS).map((label) => `\`${label}\``);
-  const kinds = Object.keys(KIND_LABELS).map((kind) => `\`${kind}\``);
-  const trackerLines = {
-    markdown: [
-      'Cards are Markdown files, one per card at `.agents/cards/<N>.md`, read with `node scripts/board.mjs`. Pull requests,',
-      `checks and merges still live on GitHub in \`${board.owner}/${board.repository}\`. \`scripts/lib/board-config.mjs\` holds the owner,`,
-      'the repository, the Status columns and the Workstream options. [docs/MARKDOWN-CARDS.md](MARKDOWN-CARDS.md) says how a card',
-      'is written and what each card step becomes.',
-    ],
-    linear: [
-      `Cards are issues of the Linear team \`${board.team}\`, read with \`node scripts/board.mjs\`. Pull requests, checks and merges`,
-      `still live on GitHub in \`${board.owner}/${board.repository}\`. \`scripts/lib/board-config.mjs\` holds the team key and the Linear state`,
-      'each Status column maps to. [docs/LINEAR-CARDS.md](LINEAR-CARDS.md) says how the team is set up and what each card step',
-      'becomes.',
-    ],
-    jira: [
-      `Cards are issues of Jira project \`${board.jira?.project}\` at \`${board.jira?.site}\`, read with \`node scripts/board.mjs\`.`,
-      `Pull requests, checks and merges still live on GitHub in \`${board.owner}/${board.repository}\`.`,
-      '`scripts/lib/board-config.mjs` holds the project and native status, issue-type and blocking-link mappings.',
-      '[docs/JIRA-CARDS.md](JIRA-CARDS.md) owns project setup and the native commands for each card step.',
-    ],
-    azure: [
-      `Cards are Azure Boards work items of project \`${board.azure?.project}\` in organization \`${board.azure?.organization}\`, read with \`node scripts/board.mjs\`.`,
-      `Pull requests, checks and merges still live on GitHub in \`${board.owner}/${board.repository}\`.`,
-      '`scripts/lib/board-config.mjs` holds the existing project UUID and native work item type and state mappings.',
-      '[docs/AZURE-CARDS.md](AZURE-CARDS.md) owns project setup and the native commands for each card step.',
-    ],
-    github: [
-      `Issues live in GitHub Issues of \`${board.owner}/${board.repository}\`. Planned work is the cards of GitHub Project ${board.project}`,
-      `under \`${board.owner}\`, read with \`node scripts/board.mjs\`. \`scripts/lib/board-config.mjs\` holds the owner, the`,
-      'project number, the Status columns and the Workstream options.',
-    ],
-  };
-  const labelLines = {
-    markdown: [
-      `The board tools record the kind of a card in its \`Kind:\` line, one of ${kinds.slice(0, -1).join(', ')}, ${kinds.at(-1)}.`,
-      'Starter: any triage labels of your own.',
-    ],
-    linear: [
-      `The board tools record the kind of a card with these labels, kept in the Linear team: ${labels.slice(0, -1).join(', ')},`,
-      `${labels.at(-1)}. Create them once in the labels of the team. Starter: any triage labels of your own.`,
-    ],
-    jira: [
-      '`KIND_LABELS` records each card kind with one label, paired with its native issue type in `JIRA_CONFIG`.',
-      'Use the configured project mappings as [docs/JIRA-CARDS.md](JIRA-CARDS.md) describes.',
-      'Starter: any triage labels of your own.',
-    ],
-    azure: [
-      '`KIND_LABELS` records each card kind with one native tag, paired with its work item type in `AZURE_CONFIG`.',
-      'Use the configured project mappings as [docs/AZURE-CARDS.md](AZURE-CARDS.md) describes.',
-      'Starter: any triage labels of your own.',
-    ],
-    github: [
-      `The board tools record the kind of an issue with these labels: ${labels.slice(0, -1).join(', ')},`,
-      `${labels.at(-1)}. \`epic\` and \`task\` are not GitHub defaults, so create them once in the label settings of the`,
-      'repository. Starter: any triage labels of your own.',
-    ],
-  };
-  const configured = tracker === 'github' && configuration !== undefined;
-  if (configured) {
-    trackerLines.github = [
-      `Issues live in GitHub Issues of \`${board.owner}/${board.repository}\`, read with \`node scripts/board.mjs\`.`,
-      '`scripts/lib/board-config.mjs` is the authority for the owner, project number, Status columns, routing and parked lane.',
-      '`PARKED_LANE`, when present, excludes matching cards from picking while keeping their Status.',
-    ];
-    labelLines.github = [
-      '`KIND_LABELS` in `scripts/lib/board-config.mjs` maps issue kinds to their actual GitHub labels.',
-      'The epic kind uses `KIND_LABELS.epic`. Create any missing configured labels in the repository label settings.',
-      'Starter: any triage labels of your own.',
-    ];
-  }
+  const configured = configuration !== undefined;
+  const trackerLines = configured ? [
+    `Issues live in GitHub Issues of \`${board.owner}/${board.repository}\`, read with \`node scripts/board.mjs\`.`,
+    '`scripts/lib/board-config.mjs` is the authority for the owner, project number, Status columns, routing and parked lane.',
+    '`PARKED_LANE`, when present, excludes matching cards from picking while keeping their Status.',
+  ] : [
+    `Issues live in GitHub Issues of \`${board.owner}/${board.repository}\`. Planned work is the cards of GitHub Project ${board.project}`,
+    `under \`${board.owner}\`, read with \`node scripts/board.mjs\`. \`scripts/lib/board-config.mjs\` holds the owner, the`,
+    'project number, the Status columns and the Workstream options.',
+  ];
+  const labelLines = configured ? [
+    '`KIND_LABELS` in `scripts/lib/board-config.mjs` maps issue kinds to their actual GitHub labels.',
+    'The epic kind uses `KIND_LABELS.epic`. Create any missing configured labels in the repository label settings.',
+    'Starter: any triage labels of your own.',
+  ] : [
+    `The board tools record the kind of an issue with these labels: ${labels.slice(0, -1).join(', ')},`,
+    `${labels.at(-1)}. \`epic\` and \`task\` are not GitHub defaults, so create them once in the label settings of the`,
+    'repository. Starter: any triage labels of your own.',
+  ];
   return text([
     '# Issue tracker',
     '',
@@ -375,10 +314,10 @@ export function starterTracker(board, configuration) {
     '',
     '## The tracker',
     '',
-    ...trackerLines[tracker],
+    ...trackerLines,
     '',
-    // Linear, Jira, Azure and explicitly unrouted GitHub boards have no routing field to describe.
-    ...(tracker === 'linear' || tracker === 'jira' || tracker === 'azure' || (configured && configuration.routingField === null) ? [] : [
+    // An explicitly unrouted board has no routing field to describe.
+    ...(configured && configuration.routingField === null ? [] : [
       '## Workstream convention',
       '',
       `Starter: which kind of work goes to each Workstream option: ${ROUTING_OPTIONS.join(', ')}.`,
@@ -391,7 +330,7 @@ export function starterTracker(board, configuration) {
     '',
     '## Triage labels',
     '',
-    ...labelLines[tracker],
+    ...labelLines,
     '',
     '## When a skill says "publish to the issue tracker"',
     '',
@@ -401,10 +340,6 @@ export function starterTracker(board, configuration) {
         : '`node scripts/board-add.mjs <issue#> <Status> <routing option>` adds an issue to the board.',
       '',
     ] : []),
-    ...(tracker === 'jira' ? [
-      '`node scripts/jira-card.mjs create` files a card; [docs/JIRA-CARDS.md](JIRA-CARDS.md) lists the required arguments and recovery steps.',
-    ] : tracker === 'azure' ? [
-      '`node scripts/azure-card.mjs create` files a card; [docs/AZURE-CARDS.md](AZURE-CARDS.md) lists the required arguments and recovery steps.',
-    ] : ['Starter: the command or steps that file an issue here and add it to the board.']),
+    'Starter: the command or steps that file an issue here and add it to the board.',
   ]);
 }

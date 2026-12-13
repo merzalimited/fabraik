@@ -22,8 +22,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'Widgets', project: 7 };
 const WEB = { runtimes: ['claude', 'codex'], board: BOARD, userInterface: true, webInterface: true };
 const SCREEN = { runtimes: ['claude'], board: BOARD, userInterface: true, webInterface: false };
-const MARKDOWN_BOARD = { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'Widgets' };
-const LINEAR_BOARD = { tracker: 'linear', owner: 'octocat', ownerType: 'user', repository: 'Widgets', team: 'ENG' };
 const NO_INTERFACE = { runtimes: ['claude', 'codex'], board: BOARD, userInterface: false, webInterface: false };
 
 test('the manual tail holds exactly the four product headings, the six surface rows and a numbered guarantee', () => {
@@ -105,7 +103,7 @@ test('the profile holds the four headings and the five convention rows, and its 
 test('a starter page holds the marker line, and the index, the pointer page and the no-interface page do not', () => {
   assert.equal(STARTER_MARKER, '<!-- fabraik-starter:blank -->');
   const hasMarker = (page) => page.split('\n').includes(STARTER_MARKER);
-  const starters = [manualTail(), starterProfile(WEB), starterGlossary(), starterCodingStandards(), starterTestingStrategy(), starterDesignSystem(), starterTracker(BOARD), starterTracker(MARKDOWN_BOARD), starterTracker(LINEAR_BOARD), starterArchitecture(), starterTours(), starterDiagrams()];
+  const starters = [manualTail(), starterProfile(WEB), starterGlossary(), starterCodingStandards(), starterTestingStrategy(), starterDesignSystem(), starterTracker(BOARD), starterArchitecture(), starterTours(), starterDiagrams()];
   for (const page of starters) assert.ok(hasMarker(page), `a starter holds the marker line: ${page.split('\n')[0]}`);
   const sectionOf = { 'docs/ARCHITECTURE.md': '## Parts and interfaces', 'docs/TOURS.md': '## First tour', 'docs/DIAGRAMS.md': '## System context' };
   assert.deepEqual(FORMAT_DOCUMENTS.map(({ path }) => path), Object.keys(sectionOf));
@@ -114,39 +112,9 @@ test('a starter page holds the marker line, and the index, the pointer page and 
   for (const page of settled) assert.ok(!hasMarker(page), `a settled page holds no marker line: ${page.split('\n')[0]}`);
 });
 
-test('the tracker page and the index of a markdown install point to the markdown cards manual and name no GitHub Project or label step, and those of a GitHub install name the manual nowhere', () => {
-  const markdown = starterTracker(MARKDOWN_BOARD);
-  assert.ok(markdown.includes('`.agents/cards/<N>.md`'), 'the card path');
-  assert.ok(markdown.includes('`octocat/Widgets`'), 'the repository its pull requests live in');
-  assert.ok(markdown.includes('[docs/MARKDOWN-CARDS.md](MARKDOWN-CARDS.md)'), markdown);
-  assert.doesNotMatch(markdown, /GitHub Project|label settings/);
+test('the tracker page of a GitHub install names its GitHub Project and the label step', () => {
   const github = starterTracker(BOARD);
   assert.ok(github.includes('GitHub Project 7') && github.includes('label settings of the'), github);
-  assert.ok(!github.includes('MARKDOWN-CARDS'), github);
-
-  const rowCells = (index) => index.split('\n').filter((line) => line.startsWith('|')).map((line) => line.split('|')[1].trim());
-  assert.ok(rowCells(starterIndex({ ...WEB, board: MARKDOWN_BOARD })).includes('[MARKDOWN-CARDS.md](MARKDOWN-CARDS.md)'));
-  assert.ok(!starterIndex(WEB).includes('MARKDOWN-CARDS'));
-});
-
-test('starterTracker and starterIndex under linear name docs/LINEAR-CARDS.md and carry no Workstream section', () => {
-  const linear = starterTracker(LINEAR_BOARD);
-  assert.ok(linear.includes('issues of the Linear team `ENG`'), linear);
-  assert.ok(linear.includes('`octocat/Widgets`'), 'the repository its pull requests live in');
-  assert.ok(linear.includes('[docs/LINEAR-CARDS.md](LINEAR-CARDS.md)'), linear);
-  assert.ok(linear.includes('kept in the Linear team: `epic`, `enhancement`, `task`, `bug`,\n`documentation`.'), linear);
-  assert.doesNotMatch(linear, /Workstream|GitHub Project|MARKDOWN-CARDS/);
-  assert.equal(linear.split('\n').filter((line) => line.startsWith('## ')).join('|'), '## The tracker|## Issue body sections|## Triage labels|## When a skill says "publish to the issue tracker"');
-  assert.ok(starterTracker(BOARD).includes('## Workstream convention'), 'a GitHub install keeps its Workstream section');
-  assert.ok(!starterTracker(BOARD).includes('LINEAR-CARDS'));
-  assert.ok(!starterTracker(MARKDOWN_BOARD).includes('LINEAR-CARDS'));
-
-  const rows = (index) => index.split('\n').filter((line) => line.startsWith('| ['));
-  const row = '| [LINEAR-CARDS.md](LINEAR-CARDS.md) | instruction | How cards live in a Linear team and what each card step becomes there. |';
-  assert.ok(rows(starterIndex({ ...WEB, board: LINEAR_BOARD })).includes(row));
-  assert.ok(!starterIndex({ ...WEB, board: LINEAR_BOARD }).includes('MARKDOWN-CARDS'));
-  assert.ok(!starterIndex(WEB).includes('LINEAR-CARDS'));
-  assert.ok(!starterIndex({ ...WEB, board: MARKDOWN_BOARD }).includes('LINEAR-CARDS'));
 });
 
 test('starterTracker renders configured GitHub guidance', () => {
@@ -176,8 +144,6 @@ test('starterTracker renders configured GitHub guidance', () => {
     }
   }
   assert.ok(starterTracker(BOARD).includes('## Workstream convention'));
-  assert.equal(starterTracker(MARKDOWN_BOARD, configuration), starterTracker(MARKDOWN_BOARD));
-  assert.equal(starterTracker(LINEAR_BOARD, configuration), starterTracker(LINEAR_BOARD));
 });
 
 test('a pointer page links the document of the customer relative to the fixed path', () => {

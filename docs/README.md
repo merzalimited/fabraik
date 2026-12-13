@@ -47,7 +47,6 @@ captures a decision or measurement.
 | [INSTALL-ISSUE-TYPES.md](INSTALL-ISSUE-TYPES.md) | instruction | Make each card's kind a native GitHub issue type instead of a label, after installation. |
 | [INSTALL-CHECK.md](INSTALL-CHECK.md) | instruction | Check an installed repository for blank starter pages, changed shared files, newer releases and manual size. |
 | [INSTALL-UPDATE.md](INSTALL-UPDATE.md) | instruction | Update an installed repository to a named release, so its shared files match that release's verified bytes. |
-| [INSTALL-MOVE-CARDS.md](INSTALL-MOVE-CARDS.md) | instruction | Move a markdown install's cards onto a GitHub Project board, in one direction only. |
 | [INSTALL-QUEUE-PANEL.md](INSTALL-QUEUE-PANEL.md) | instruction | Install the Herdr add-on's queue panel on a machine, from the panel files a named release carries. |
 | [QUEUE-PANEL.md](QUEUE-PANEL.md) | explanation | What the Herdr add-on's queue panel shows and gathers, where its data comes from and its limits. |
 | [INSTALL-DOCS-SITE.md](INSTALL-DOCS-SITE.md) | instruction | Open the docs site on your computer, or publish it on a host you choose, with Cloudflare Pages as a worked example. |
@@ -97,10 +96,6 @@ captures a decision or measurement.
 | [releases/v0.17.1.md](releases/v0.17.1.md) | record | v0.17.1 release preparation notes and outstanding publication and adoption evidence. |
 | [releases/v0.18.0.md](releases/v0.18.0.md) | record | v0.18.0 release preparation notes and outstanding publication and adoption evidence. |
 | [ISSUE-TRACKER.md](ISSUE-TRACKER.md) | instruction | The tracker, triage and wayfinding vocabulary the vendored intake skills expect: how an issue, a map and its tickets land on the board, and the entry the weekly retro reads before it files a proposal. |
-| [MARKDOWN-CARDS.md](MARKDOWN-CARDS.md) | instruction | The manual for cards kept as Markdown files, for one person working alone: the card format, the stored, published and shown states, and what each card step becomes in place of its GitHub step. |
-| [LINEAR-CARDS.md](LINEAR-CARDS.md) | instruction | The manual for cards kept as the issues of a Linear team: the team and key setup, the pull request automation, and what each card step becomes in place of its GitHub step. |
-| [JIRA-CARDS.md](JIRA-CARDS.md) | instruction | Jira Cloud project setup, private credentials, native card commands and the substitutions for claims, reviews and explicit closeout. |
-| [AZURE-CARDS.md](AZURE-CARDS.md) | instruction | Existing Azure Boards project setup, private Entra/PAT credentials, native card commands, complete claim evidence and GitHub delivery with explicit closeout. |
 | [DOC-SWEEP.md](DOC-SWEEP.md) | instruction | The manual for bounded documentation repairs and qualified findings-only source issues. Whether the routine is scheduled is for the documentation routines row of the Conventions table in `.agents/REPOSITORY.md` to say. |
 | [SWEEP-TRIAGE.md](SWEEP-TRIAGE.md) | instruction | The manual for next-day repair/finding-source selection, verdicts and task reuse. Whether the routine is scheduled is for the documentation routines row of the Conventions table in `.agents/REPOSITORY.md` to say. |
 | [WEEKLY-RETRO.md](WEEKLY-RETRO.md) | instruction | The manual the weekly retro follows. Whether the routine is scheduled is for the documentation routines row of the Conventions table in `.agents/REPOSITORY.md` to say. |

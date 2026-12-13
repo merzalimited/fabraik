@@ -4,7 +4,7 @@
 // The existing-manual sample is also hostile: it holds a home marker, customer folders and scripts, a readme citing a customer
 // path, a non-default epic label and a lint that counts the customer folder as a root, with line-ending conversion and run marks on.
 // It runs the adopter documentation lint, judges a CRLF checkout of the contract files by its drift check, then runs the full suite on Linux and Windows.
-// Windows and macOS also run one focused Azure command proof in the Codex-only sample; both omit the other
+// Windows and macOS omit the other
 // empty-repository and absent-runtime child contexts, and Windows also the dependency-free Greptile one.
 // Only the wire fixture installs npm dependencies, and it installs with the documentation sweep on. Retire with the installed-platform proof,
 // not the narrower installer and hook policy tests.
@@ -43,20 +43,10 @@ export const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'widgets
 export const SAMPLES = [
   { name: 'empty', runtimes: ['claude', 'codex'], greptile: false, herdr: false, docsSite: 'local' },
   { name: 'existing-manual', runtimes: ['claude', 'codex'], greptile: false, herdr: false },
-  { name: 'claude-only', runtimes: ['claude'], greptile: false, herdr: false, tracker: 'markdown' },
-  { name: 'codex-only', runtimes: ['codex'], greptile: false, herdr: false, tracker: 'azure' },
+  { name: 'claude-only', runtimes: ['claude'], greptile: false, herdr: false },
+  { name: 'codex-only', runtimes: ['codex'], greptile: false, herdr: false },
   { name: 'both-greptile', runtimes: ['claude', 'codex'], greptile: true, herdr: true },
 ];
-const AZURE = {
-  organization: 'example-org', project: '11111111-1111-4111-8111-111111111111',
-  workItemTypes: { epic: 'Epic', feature: 'User Story', task: 'Task', bug: 'Bug', docs: 'Task' },
-  states: {
-    Epic: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-    'User Story': { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-    Task: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-    Bug: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' },
-  },
-};
 export const MANUAL = '# Customer operating manual\n\nCUSTOMER-MANUAL-SENTINEL-45\nKeep this exact text, including its final blank line.\n\n';
 export const HOSTILE_FILES = {
   '.agents/home-projects.json': '{"projects":[]}\n',
@@ -333,12 +323,9 @@ export function installSample(t, name, { docSweep = false } = {}) {
   const expectedSettings = { version: 1, runtimes: shape.runtimes, seats: {}, greptile: shape.greptile, herdr: shape.herdr, docSweep, ...(docsSite === undefined ? {} : { docsSite }), ...(shape.runtimes.length === 2 ? { crossFamilyReview: true } : {}), planApproval: false, waitForOwner: 'on-screen', ...(shape.herdr ? { coordinator: { runtime: shape.runtimes[0] } } : {}) };
   const answers = {
     version: 1, runtimes: shape.runtimes, gemini: false, greptile: shape.greptile, herdr: shape.herdr,
-    board: shape.tracker === 'azure'
-      ? { tracker: 'azure', owner: BOARD.owner, ownerType: BOARD.ownerType, repository: BOARD.repository, azure: AZURE }
-      : shape.tracker === 'markdown' ? { tracker: 'markdown', owner: BOARD.owner, ownerType: BOARD.ownerType, repository: BOARD.repository } : BOARD,
+    board: BOARD,
     userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
     docSweep, docsSite: docsSite ?? 'off',
-    ...(shape.tracker === 'azure' ? { directDocs: false } : {}),
     ...(expectedSettings.crossFamilyReview === true ? { crossFamilyReview: true } : {}),
   };
   const answersPath = join(root, 'answers.json');
@@ -384,13 +371,6 @@ export function installSample(t, name, { docSweep = false } = {}) {
     assert.deepEqual(JSON.parse(readFileSync(join(target, 'package.json'), 'utf8')).dependencies, pins);
   }
   assert.deepEqual(verifyManifest(target), []);
-  if (shape.tracker === 'azure') {
-    assert.equal(existsSync(join(target, 'scripts/gates/pre-push-main')), false);
-    assert.equal(existsSync(join(target, 'scripts/lib/docs-route.mjs')), false);
-    for (const path of ['scripts/azure-card.mjs', 'scripts/lib/board-azure.mjs', 'docs/AZURE-CARDS.md']) {
-      assert.deepEqual(readFileSync(join(target, path)), readFileSync(join(SOURCE, 'src', path)), path);
-    }
-  }
   for (const skill of ['resume', 'cross-review']) {
     const path = `.agents/skills/${skill}/SKILL.md`;
     assert.deepEqual(readFileSync(join(target, path)), readFileSync(join(SOURCE, 'src', path)), path);
