@@ -30,7 +30,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   $R/decisions/view.png`.
 - Frozen observation: a dock row for `<folder>`, the worktree's folder name, with the whole Coordinator line "No
   Herdr space for this project", not cut, since the private window has no space for the worktree, and no problem
-  line but the expected "files differ from release <tag>", with Refresh drawn at full strength.
+  line but the expected "files differ from release <tag>", with no "Reading" word before the read time.
 - Failed read: a fresh "Read at" with any other `Problem:` line, or "Coordinator state unread: ...". That fails the
   proof even with the dock row drawn.
 - Colours: on the stand-in scene in [board.md](board.md), the header sits on `surface`, the rail on `surface` with `raised`

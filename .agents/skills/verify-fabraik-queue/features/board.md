@@ -34,8 +34,7 @@ progress on the board.
 - Frozen observation: the five column heads in capitals, "NEEDS YOU", "BACKLOG", "READY TO BUILD", "IN PROGRESS" and
   "MERGED", each followed by its count except that, while a problem line shows, such as the expected "files differ from
   release <tag>", NEEDS YOU shows "Not every card was read, so more may be waiting on you" in place of its count, card
-  `<n>` under "IN PROGRESS", found by its `#<n>` reference, no "No board read for this project", and Refresh drawn at
-  full strength.
+  `<n>` under "IN PROGRESS", found by its `#<n>` reference, no "No board read for this project", and no "Reading" word before the read time.
 - Failed read: "No board read for this project", or a fresh "Read at" with a problem line naming the board as
   unreadable. That fails the proof even with the columns drawn.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
