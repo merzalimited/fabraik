@@ -1335,6 +1335,16 @@ test('refresh prints the identifier it saved as the cache\'s readId, and each re
     return printed;
   });
   assert.notEqual(ids[0], ids[1], 'each refresh saves a new identifier');
+
+  const repository = temporaryFolder(t, 'herdr-queue-repo-');
+  mkdirSync(join(repository, 'scripts'));
+  writeFileSync(join(repository, 'scripts', 'owner-queue.mjs'),
+    `process.stdout.write(${JSON.stringify(JSON.stringify(collectorDocument({})))});\n`);
+  const reading = releasedHome(t, [repository]);
+  const read = queue('refresh', '--home', reading.home);
+  assert.equal(read.status, 0, read.stderr);
+  assert.notEqual(read.stdout.trim(), '', 'a refresh that reads a repository prints an identifier');
+  assert.equal(read.stdout.trim(), reading.cache().readId, 'a refresh that reads a repository prints the readId it saved');
 });
 
 // `act <key> <action> <version> [<reply>]` hands a panel answer to the repository's own queue reader. The stub reader
