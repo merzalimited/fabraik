@@ -2511,6 +2511,8 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
   /** @type {{ watcher?: boolean } | null} */
   let starting = null;
   let host;
+  // The props the copy whose `init` is running reads: each copy's own, as Herdr gives a copy its props.
+  let activeProps = props;
   globalThis[key] = {
     View: class {},
     div: () => element('div'),
@@ -2553,7 +2555,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     TableCell: { new: (id, index) => element('table-cell', id, { index }) },
     exec: async (/** @type {[string, string[], { timeout?: number }?]} */ ...call) => { calls.push(call); return typeof execResult === 'function' ? execResult(...call) : execResult; },
     appHome: () => '/herdr/home',
-    props: () => props,
+    props: () => activeProps,
     settings: () => host.settingsValue,
     run: (name, args) => { runs.push([name, args]); return null; },
     openOverlay: (spec) => { host.overlays.push(spec); return `overlay-${host.overlays.length}`; },
@@ -2605,61 +2607,68 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
   } finally {
     delete globalThis[key];
   }
-  const pending = [];
-  const cx = {
-    spawn: (run) => {
-      const outer = starting;
-      const task = {};
-      starting = task;
-      let done;
-      try {
-        done = run(cx);
-      } finally {
-        starting = outer;
+  // One copy of the panel from the loaded module: its own panel, tasks and `cx`, whose `notify` counts the redraws it asks for.
+  const copyOf = () => {
+    const pending = [];
+    const copy = { notified: 0 };
+    const cx = {
+      spawn: (run) => {
+        const outer = starting;
+        const task = {};
+        starting = task;
+        let done;
+        try {
+          done = run(cx);
+        } finally {
+          starting = outer;
+        }
+        if (!task.watcher) pending.push(done);
+        return done;
+      },
+      notify() { copy.notified += 1; },
+      sleep: async () => {},
+      timer: { every: (ms, handler) => { const timer = { ms, handler, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(timer); return timer; } },
+      focus_handle: () => {
+        const handle = { focused: false, focus() { for (const other of handles) other.focused = false; this.focused = true; }, is_focused() { return this.focused; }, release: () => true };
+        handles.push(handle);
+        return handle;
+      },
+      stop_propagation: () => { host.stopped += 1; },
+      open_url: (url) => { host.opened.push(url); },
+      bind_keys: (list) => { bindings.push(...list); return list.length; },
+    };
+    const panel = new mod.default();
+    // What the tasks a handler started are still doing, from the handler's own start.
+    const settled = (before) => Promise.all(pending.slice(before));
+    // Settles every task started since `before`, those the tasks started in turn included.
+    const drain = async (before) => {
+      for (let seen = 0; pending.length - before > seen;) {
+        seen = pending.length - before;
+        await settled(before);
       }
-      if (!task.watcher) pending.push(done);
-      return done;
-    },
-    notify() {},
-    sleep: async () => {},
-    timer: { every: (ms, handler) => { const timer = { ms, handler, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(timer); return timer; } },
-    focus_handle: () => {
-      const handle = { focused: false, focus() { for (const other of handles) other.focused = false; this.focused = true; }, is_focused() { return this.focused; }, release: () => true };
-      handles.push(handle);
-      return handle;
-    },
-    stop_propagation: () => { host.stopped += 1; },
-    open_url: (url) => { host.opened.push(url); },
-    bind_keys: (list) => { bindings.push(...list); return list.length; },
+    };
+    // Settles every task a start started.
+    const task = async (start) => {
+      const before = pending.length;
+      start(cx);
+      await drain(before);
+    };
+    const render = () => {
+      rendering = true;
+      let tree;
+      try {
+        tree = panel.render(cx);
+      } finally {
+        rendering = false;
+      }
+      assert.deepEqual(madeWhileRendering, [], 'the panel makes no InputState while it renders');
+      return tree;
+    };
+    return { copy, pending, cx, panel, settled, drain, task, render };
   };
-  const panel = new mod.default();
+  const main = copyOf();
+  const { pending, cx, panel, settled, drain, task, render } = main;
   if (!lifecycle) panel.init({}, { ...cx, spawn() {} });
-  // What the tasks a handler started are still doing, from the handler's own start.
-  const settled = (before) => Promise.all(pending.slice(before));
-  // Settles every task started since `before`, those the tasks started in turn included.
-  const drain = async (before) => {
-    for (let seen = 0; pending.length - before > seen;) {
-      seen = pending.length - before;
-      await settled(before);
-    }
-  };
-  // Settles every task a start started.
-  const task = async (start) => {
-    const before = pending.length;
-    start(cx);
-    await drain(before);
-  };
-  const render = () => {
-    rendering = true;
-    let tree;
-    try {
-      tree = panel.render(cx);
-    } finally {
-      rendering = false;
-    }
-    assert.deepEqual(madeWhileRendering, [], 'the panel makes no InputState while it renders');
-    return tree;
-  };
   host = {
     panel,
     calls,
@@ -2688,7 +2697,21 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     opened: [],
     render,
     task,
-    started: () => task((recording) => panel.init({}, recording)),
+    started: () => { activeProps = props; return task((recording) => panel.init({}, recording)); },
+    get notified() { return main.copy.notified; },
+    // Another copy of the panel from this loaded module, with its own props, tasks and redraw count, over the same exec stub,
+    // calls, cache and cache gate.
+    copy: (copyProps) => {
+      const other = copyOf();
+      return {
+        panel: other.panel,
+        cx: other.cx,
+        render: other.render,
+        task: other.task,
+        get notified() { return other.copy.notified; },
+        started: () => { activeProps = copyProps; return other.task((recording) => other.panel.init({}, recording)); },
+      };
+    },
     setCache: (cache) => { cacheText = cache === null ? null : JSON.stringify(cache); },
     batch: async (path, paths) => {
       const open = host.watches.filter((watch) => watch.path === path && !watch.settled);
@@ -5470,6 +5493,30 @@ test('a Floor sheet follows its card to the latest read and names a card that le
     await openCard5(untrusted);
     assertLines(sheetLines(untrusted), ['Current state not confirmed: this read gives no start time the panel can trust.', 'Building'], [reading], `a read ${why}`);
   }
+});
+
+// existing behaviour: a view reads when a press, a card sheet or Read it in Decisions asks, however young and clean the saved read.
+test('a Refresh press, a card sheet opening and Read it in Decisions each run a read even over a young clean snapshot', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const young = () => ({ ...panelCache([]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress')] })], readStartedAt: new Date(Date.now() - 1000).toISOString() });
+  const refreshes = (host) => commandsRun(host).filter((command) => command === 'refresh');
+
+  const pressed = await floorScene(young());
+  await pressed.click(named(pressed.render(), 'Refresh'));
+  assert.deepEqual(refreshes(pressed), ['refresh'], 'a Refresh press runs one refresh');
+
+  const opened = await floorScene(young());
+  await opened.click(sheetTileOf(opened, sheetKey(5)));
+  assert.deepEqual(refreshes(opened), ['refresh'], "a card's sheet opening runs one refresh");
+
+  const deliver = waitingMenu(1, { version: DELIVER_VERSION });
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [deliver], problems: [] }), cache: null });
+  await inbox.click(buttonOf(inbox.render(), deliver.key, READ_IN_DECISIONS));
+  assert.equal(inbox.overlays.length, 1, 'Read it in Decisions opens the view');
+  inbox.setCache(young());
+  const decisions = inbox.copy(inbox.overlays[0].props);
+  await decisions.started();
+  assert.deepEqual(refreshes(inbox), ['refresh'], 'the view Read it in Decisions opens runs one refresh');
 });
 
 test('a Floor sheet answers through the same command as the queue and names a refusal', async (t) => {
