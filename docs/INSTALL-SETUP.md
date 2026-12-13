@@ -123,8 +123,8 @@ prove meaningful instructions or a healthy installation.
 
 To add a pack, copy only its page from the release; you do not run the installer again. Run the commands in the
 Portable Operating System Interface (POSIX) shell, `sh`, that [Before you start](INSTALL-WORKFLOW.md#before-you-start)
-requires; on native Windows that is Git Bash from Git for Windows, because Windows PowerShell re-encodes the bytes it
-redirects into a file.
+requires; on native Windows that is Git Bash from Git for Windows, because Windows PowerShell does not pass the
+quotation marks inside the step 3 command through to Node.js.
 
 1. Take a copy of the release this repository has installed, as
    [The installed release baseline](INSTALL-CHECK.md#the-installed-release-baseline) identifies it, obtained as
@@ -135,14 +135,30 @@ redirects into a file.
    `git --no-replace-objects -C "<copy>" rev-parse "<tag>^{commit}"` prints. Read the pack page and the gate helper
    from that commit with replacement objects turned off, as the commands in steps 3 and 5 do, never from the copy's
    working tree, which a local edit can change.
-3. Copy the page. `docs` and, where it exists, the packs folder inside it must each be a real folder, not a link or a
-   file; where the packs folder is absent, create it inside `docs`. From the repository root, read the page into a
-   scratch file outside the repository with
-   `git --no-replace-objects -C "<copy>" show "<commit>:scripts/lib/init-packs/<name>.md" > "<scratch file>"`.
-   Only once that exits 0, write the page with `(set -C; cat "<scratch file>" > "docs/packs/<name>.md")`, which
-   refuses to overwrite an existing file. A failed read leaves the repository untouched, so correct the commit or the
-   name and read again. A refused write means a file now stands at `docs/packs/<name>.md`: stop and find out what
-   wrote it rather than replace it. Delete the scratch file once the page is written.
+3. Copy the page by running this command from the repository root, with `{{FABRAIK_DISTRIBUTION}}` replaced by the
+   copy's path, `{{RELEASE_COMMIT}}` by the commit step 2 printed and `{{PACK}}` by the pack's name. It reads the page
+   first, so a failed read changes nothing. It then requires `docs` and any existing packs folder to be real folders,
+   not links or files, creates the packs folder only where it is absent, and writes the page only where nothing at all
+   stands at `docs/packs/{{PACK}}.md`.
+
+   ```sh title="Terminal"
+   node -e '
+   const fs = require("node:fs");
+   const [copy, commit, name] = process.argv.slice(1);
+   const page = require("node:child_process").execFileSync("git",
+     ["--no-replace-objects", "-C", copy, "show", commit + ":scripts/lib/init-packs/" + name + ".md"]);
+   const packs = fs.lstatSync("docs/packs", { throwIfNoEntry: false });
+   if (fs.lstatSync("docs").isDirectory() === false || (packs && packs.isDirectory() === false)) {
+     throw new Error("docs and its packs folder must each be a real folder");
+   }
+   if (packs === undefined) fs.mkdirSync("docs/packs");
+   fs.writeFileSync("docs/packs/" + name + ".md", page, { flag: "wx" });
+   ' "{{FABRAIK_DISTRIBUTION}}" "{{RELEASE_COMMIT}}" "{{PACK}}"
+   ```
+
+   An error naming `EEXIST` means something already stands where the command meant to create the packs folder or the
+   page: stop and find out what put it there rather than remove it. On any other error, fix the cause it names and
+   run the command again.
 4. Add the pack's row to the table in `docs/README.md`, in the form
    [What it keeps](INSTALL-INIT-REFERENCE.md#what-it-keeps) gives for that pack.
 5. Keep the page off the direct documentation route. Where you kept the default gate, compare your
