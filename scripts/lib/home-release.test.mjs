@@ -2353,6 +2353,37 @@ test('docs preview exits 4 and creates nothing when Git cannot be run', (t) => {
   assert.equal(existsSync(previewParentOf(fx)), false, 'the docs-preview folder was not created');
 });
 
+// new behaviour
+test("docs preview exits 4 with Git's reason when Git refuses to read the target", (t) => {
+  const fx = home(t, { locked: V3 });
+  const target = productIn(fx);
+  // Git's own test switch makes it refuse every repository as owned by someone else. The process's Git variables are
+  // read once per process, so a child carrying the switch runs the preview.
+  const env = { ...process.env, ...fx.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' };
+  const probe = spawnSync('git', ['-C', target, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', env: { ...gitEnvironment(), ...env } });
+  if (probe.status === 0 || !probe.stderr.includes('dubious ownership')) {
+    t.skip('this Git does not honour GIT_TEST_ASSUME_DIFFERENT_OWNER');
+    return;
+  }
+  // The same child run as the test above, kept separate because that test's own environment has no PATH.
+  const script = `
+    const { runDocsPreview } = await import(${JSON.stringify(new URL('./fabraik-docs.mjs', import.meta.url).href)});
+    const calls = [];
+    const lines = [];
+    const status = await runDocsPreview({ target: ${JSON.stringify(target)}, exec: (args) => { calls.push(args); return ''; }, env: ${JSON.stringify(fx.env)}, platform: process.platform, home: ${JSON.stringify(fx.user)}, log: (line) => lines.push(line), run: async (...args) => { calls.push(args); return { status: 0, signal: null }; } });
+    console.log(JSON.stringify({ status, lines, calls }));
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env });
+  assert.equal(child.status, 0, child.stderr);
+  const { status, lines, calls } = JSON.parse(child.stdout);
+  const text = `exit ${status}\n${lines.join('\n')}`;
+  assert.equal(status, 4, text);
+  assert.match(text, /Git cannot read the target "[^"]+" \([^)]*dubious ownership[^)]*\)/, text);
+  assert.ok(!text.includes("name the product's top folder"), text);
+  assert.deepEqual(calls, [], 'neither gh nor the builder was called');
+  assert.equal(existsSync(previewParentOf(fx)), false, 'the docs-preview folder was not created');
+});
+
 test('docs preview gives each invocation its own workspace and removes only its own', async (t) => {
   assert.equal(typeof docs.runDocsPreview, 'function', 'fabraik-docs.mjs exports runDocsPreview');
   const exec = served(t);
@@ -2413,6 +2444,22 @@ test('docs preview exits 0 when the author stops it with Ctrl-C, whatever status
     workspace = dirname(cwd);
     process.emit('SIGINT');
     return { status: 1, signal: null };
+  } });
+  const text = `exit ${status}\n${lines.join('\n')}`;
+  assert.equal(status, 0, text);
+  assert.ok(!lines.some((line) => line.includes('the preview build failed')), text);
+  assert.equal(existsSync(workspace), false, 'the workspace was removed');
+});
+
+// new behaviour
+test('docs preview exits 0 when its build ends by Ctrl-C that only the build received', async (t) => {
+  const fx = home(t, { locked: V3 });
+  const lines = [];
+  let workspace;
+  // A task runner that interrupts npm directly ends it by SIGINT and leaves this process unsignalled.
+  const status = await docs.runDocsPreview({ target: productIn(fx), exec: served(t), env: fx.env, platform: process.platform, home: fx.user, log: (line) => lines.push(line), run: async (command, args, { cwd }) => {
+    workspace = dirname(cwd);
+    return { status: null, signal: 'SIGINT' };
   } });
   const text = `exit ${status}\n${lines.join('\n')}`;
   assert.equal(status, 0, text);
