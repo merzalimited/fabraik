@@ -169,7 +169,9 @@ changes, other than the two contract tests below where it changes a manifest-lis
 `npm run lint`; after its commit and before the next slice, `scripts/lib/repo-invariants.test.mjs` and
 `scripts/lib/workflow-contract.test.mjs` whenever it changes a manifest-listed file or a skill file. The applicable
 integrated evidence runs once at convergence, on the clean committed review head before review: `npm run lint` and
-`npm run test:scripts`. Documentation changes also run the stable `npm run lint:docs` command. Supply the applicable commands to
+`npm run test:scripts`. Spell the suite exactly so, never `npm test`: the package alias runs the same tests, but its
+receipt does not match the `npm run test:scripts` vector, so the suite stays owed and runs a second time.
+Documentation changes also run the stable `npm run lint:docs` command. Supply the applicable commands to
 `node scripts/job-evidence.mjs --checks-only` as exact vectors under the [receipt reuse rule](../.agents/skills/resume/references/deliver.md#receipt-reuse).
 The shared `node scripts/job-evidence.mjs` command defines pull request Evidence formatting. Use the [publication instructions](../.agents/skills/resume/references/deliver.md#evidence-for-publication).
 For a documentation job on the pull request route, the vectors are:
