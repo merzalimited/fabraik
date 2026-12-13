@@ -15,6 +15,7 @@ import { FORMAT_PAGES, STARTER_MARKER } from './init-documents.mjs';
 import { starterIgnore } from './init-project-files.mjs';
 import { validateAnswers } from './init-answers.mjs';
 import { CARRIED_PATHS } from './init.mjs';
+import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { releaseFetchPreload } from '../integration/init-fixture.mjs';
 import { sheetLayout, writeSheetStock } from './fabraik-herdr-sheet-fixture.mjs';
@@ -2838,8 +2839,8 @@ const initRelease = (change = () => {}) => releaseFixture((payload) => {
 // A copy of the workflow that is the top folder of its own git work tree, its HEAD carrying `tags`: its manifest is
 // the fixture release's manifest and its shared files that release's bytes. Each case gets its own target repository.
 const INIT_PACKAGE = `${JSON.stringify({ name: 'fixture-workflow', private: true, engines: { node: '>=20.19.0' }, scripts: { 'lint:docs': 'node scripts/doc-lint.mjs', prepare: 'git config core.hooksPath .githooks || true', test: 'npm run test:scripts', 'test:scripts': 'node --test "scripts/lib/*.test.mjs"' }, devDependencies: { '@eslint/js': '^10.0.1', eslint: '^10.5.0', globals: '^17.6.0' } }, null, 2)}\n`;
-// A Markdown tracker has no board, so every gh call an install makes is a release call.
-const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' }, 'answers');
+// The board is an existing GitHub Project, so an install reads it with one graphql call that initFrom answers; every other gh call is a release call.
+const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
 function taggedSource(t, tags, release = initRelease()) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-release-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -2862,10 +2863,12 @@ function taggedSource(t, tags, release = initRelease()) {
   // The commit the release must attest: the one `source` is at now.
   return { source, target, env, get commit() { return gitAt(source, 'rev-parse', 'HEAD').trim(); } };
 }
+const projectField = (id, name, options) => ({ id, name, dataType: 'SINGLE_SELECT', options: options.map((option, at) => ({ id: `${id}_${at}`, name: option })) });
+const PROJECT_REPLY = JSON.stringify({ data: { user: { login: 'octocat', projectV2: { id: 'PVT_board', number: 7, closed: false, fields: { totalCount: 2, nodes: [projectField('PVTSSF_status', 'Status', STATUS_OPTIONS), projectField('PVTSSF_routing', ROUTING_FIELD, ROUTING_OPTIONS)] } } } } });
 async function initFrom(fx, exec, answers = INIT_ANSWERS) {
   const { runInit } = await import('./init.mjs');
   const lines = []; const calls = [];
-  const code = await runInit({ yes: true, source: fx.source, target: fx.target, readAnswers: async () => answers, exec: (args) => { calls.push(args); return exec(args); }, log: (line) => lines.push(line), env: fx.env });
+  const code = await runInit({ yes: true, source: fx.source, target: fx.target, readAnswers: async () => answers, exec: (args) => { calls.push(args); return args[0] === 'api' && args[1] === 'graphql' ? PROJECT_REPLY : exec(args); }, log: (line) => lines.push(line), env: fx.env });
   return { code, output: lines.join('\n'), calls };
 }
 const releaseCall = (args) => args[0] === 'release' || args[1].startsWith(`repos/${CANONICAL}/releases`);
@@ -2887,6 +2890,8 @@ test('a fresh install from a release tag records that release, and check and upd
   const proof = installed.calls.filter(releaseCall).map(normalizedCall);
   assert.equal(proof.length, 4);
   assert.deepEqual(rerun.calls.filter(releaseCall).map(normalizedCall), proof);
+  // The install verified the answered project, number 7, before it wrote anything.
+  assert.equal(installed.calls.filter((args) => args[1] === 'graphql' && args.some((arg) => arg.includes('projectV2(number:7)'))).length, 1);
   const checked = [];
   await runCheck({ target: fx.target, exec: checkTransport(release, [[release.metadata]]), log: (line) => checked.push(line) });
   const output = checked.join('\n');

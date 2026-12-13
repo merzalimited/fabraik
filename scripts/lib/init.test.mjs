@@ -1559,12 +1559,12 @@ test('init writes only the packs the answers select, each byte-equal to its temp
 
 // new behaviour: the oracle is the plan's two frozen refusal lines and the tree of the target before each run.
 test('ANTI-REGRESSION: init refuses a linked docs/packs folder and a folder at a pack page, exits 1, names the path and writes nothing, and installs the same packs into a real folder', async (t) => {
-  const answers = answersFor({ board: MARKDOWN, packs: ['python'] });
+  const answers = answersFor({ packs: ['python'] });
   const refused = async (arrange, line, what) => {
     const fx = packFixture(t);
     arrange(fx);
     const before = treeDigest(fx.target);
-    const { code, lines } = await command(fx, answers, []);
+    const { code, lines } = await command(fx, answers, [projectReply(BOARD.project)]);
     assert.equal(code, 1, `${what}: ${JSON.stringify(lines)}`);
     assert.deepEqual(lines.filter((logged) => logged.startsWith('docs/packs/')), [line], what);
     assert.deepEqual(treeDigest(fx.target), before, what);
@@ -1582,14 +1582,14 @@ test('ANTI-REGRESSION: init refuses a linked docs/packs folder and a folder at a
 
   const real = packFixture(t);
   mkdirSync(join(real.target, 'docs/packs'), { recursive: true });
-  const { code, lines } = await command(real, answers, []);
+  const { code, lines } = await command(real, answers, [projectReply(BOARD.project)]);
   assert.equal(code, 0, JSON.stringify(lines));
   assert.ok(readFileSync(join(real.target, 'docs/packs/python.md')).equals(packTemplate('python')));
 });
 
 // new behaviour: the oracle is the plan's selection rule (every selected pack has a page) and the frozen refusal line for a link at a path.
 test('ANTI-REGRESSION: init judges the page of every selected pack and refuses a link standing at a pack page, exits 1, names the path and writes nothing', { skip: !FILE_SYMLINKS && 'this machine cannot create a file symlink' }, async (t) => {
-  const answers = answersFor({ board: MARKDOWN, packs: ['api-data', 'python'] });
+  const answers = answersFor({ packs: ['api-data', 'python'] });
   const line = 'docs/packs/python.md: this command keeps or writes a regular file at this path, and it holds a symlink. Move it aside and run again.';
   for (const [what, destination] of [['inside the target', 'README-held.md'], ['outside the target', join('..', 'outside.md')]]) {
     const fx = packFixture(t);
@@ -1598,7 +1598,7 @@ test('ANTI-REGRESSION: init judges the page of every selected pack and refuses a
     mkdirSync(join(fx.target, 'docs/packs'), { recursive: true });
     symlinkSync(join(fx.target, destination), join(fx.target, 'docs/packs/python.md'), 'file');
     const before = treeDigest(fx.target);
-    const { code, lines } = await command(fx, answers, []);
+    const { code, lines } = await command(fx, answers, [projectReply(BOARD.project)]);
     assert.equal(code, 1, `${what}: ${JSON.stringify(lines)}`);
     assert.deepEqual(lines.filter((logged) => logged.startsWith('docs/packs/')), [line], what);
     assert.deepEqual(treeDigest(fx.target), before, what);
@@ -1739,14 +1739,14 @@ test('init refuses a target settings file holding the retired workflowGuides key
   const stockRow = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
   const shared = Object.fromEntries(Object.entries(SHARED_FILES).filter(([path]) => path !== guide));
   const fresh = () => fixture(t, {}, shared);
-  const baseAnswers = rawAnswersFor({ board: MARKDOWN });
+  const baseAnswers = rawAnswersFor();
   const run = async (fx) => {
     const lines = [];
     const code = await runInit({
       yes: true,
       source: fx.source, target: fx.target, env: fx.env,
       readAnswers: async () => parseAnswers(JSON.stringify(baseAnswers), 'answers.json'),
-      exec: (args) => { throw new Error('unexpected exec call: ' + args.join(' ')); },
+      exec: (args) => { if (args[1] === 'graphql') return projectReply(BOARD.project); throw new Error('unexpected exec call: ' + args.join(' ')); },
       log: (line) => lines.push(line),
     });
     return { code, lines };
@@ -1807,10 +1807,10 @@ test('init adds Codex compaction settings without owning the project config', as
       const ownerOnly = original !== undefined && process.platform !== 'win32';
       if (original !== undefined) write(fx.target, path, original);
       if (ownerOnly) chmodSync(join(fx.target, path), 0o600);
-      const answers = answersFor({ runtimes: ['codex'], board: MARKDOWN });
-      const first = await command(fx, answers, []);
+      const answers = answersFor({ runtimes: ['codex'] });
+      const first = await command(fx, answers, [projectReply(BOARD.project)]);
       assert.equal(first.code, 0, `${what}: ${first.lines.join('\n')}`);
-      assert.deepEqual(first.calls, []);
+      assert.deepEqual(first.calls.map((args) => args[1]), ['graphql']);
       assert.ok(existsSync(join(fx.target, path)), `${what}: init must create the owner config`);
       if (ownerOnly) assert.equal(statSync(join(fx.target, path)).mode & 0o777, 0o600, what);
       const text = read(fx.target, path);
@@ -1821,9 +1821,9 @@ test('init adds Codex compaction settings without owning the project config', as
       else assert.ok(first.lines.join('\n').includes('.codex/config.toml: compaction settings normalized. Other parsed settings are retained except that a negative-zero float may become positive zero. Comments, formatting, number spelling and date-time representations may change.'), `${what}: disclose normalization limits`);
       assert.ok(!readManifest(fx.target).entries.some((entry) => entry.path === path), 'config remains customer-owned');
       const before = treeDigest(fx.target);
-      const second = await command(fx, answers, []);
+      const second = await command(fx, answers, [projectReply(BOARD.project)]);
       assert.equal(second.code, 3, `${what}: repeated init is a no-op`);
-      assert.deepEqual(second.calls, []);
+      assert.deepEqual(second.calls.map((args) => args[1]), ['graphql']);
       assert.deepEqual(treeDigest(fx.target), before, what);
     } catch (error) {
       failures.push(`${what}: ${/** @type {Error} */ (error).message}`);
@@ -1833,16 +1833,16 @@ test('init adds Codex compaction settings without owning the project config', as
     try {
       const fx = fixture(t, PARSER_FILES);
       if (original !== undefined) write(fx.target, path, original);
-      const answers = answersFor({ board: MARKDOWN });
-      const first = await command(fx, answers, []);
+      const answers = answersFor();
+      const first = await command(fx, answers, [projectReply(BOARD.project)]);
       assert.equal(first.code, 0, what);
-      assert.deepEqual(first.calls, []);
+      assert.deepEqual(first.calls.map((args) => args[1]), ['graphql']);
       if (original === undefined) assert.equal(existsSync(join(fx.target, path)), false, what);
       else assert.equal(read(fx.target, path), original, what);
       const before = treeDigest(fx.target);
-      const second = await command(fx, answers, []);
+      const second = await command(fx, answers, [projectReply(BOARD.project)]);
       assert.equal(second.code, 3, what);
-      assert.deepEqual(second.calls, []);
+      assert.deepEqual(second.calls.map((args) => args[1]), ['graphql']);
       assert.deepEqual(treeDigest(fx.target), before, what);
     } catch (error) {
       failures.push(`${what}: ${/** @type {Error} */ (error).message}`);
@@ -3202,11 +3202,11 @@ test('runInit shows, under a cross-family review, an Antigravity reviewer or an 
 });
 
 test('runInit asks for confirmation only where it has a terminal to ask and --yes is not given, and records --yes as the confirmation', async (t) => {
-  const answers = answersFor({ board: MARKDOWN });
+  const answers = answersFor();
 
   const confirmed = fixture(t);
   const terminal = typing(['yes']);
-  const typed = await confirming(confirmed, answers, [], { ask: terminal.ask });
+  const typed = await confirming(confirmed, answers, [projectReply(BOARD.project)], { ask: terminal.ask });
   assert.equal(typed.code, 0, typed.lines.join('\n'));
   assert.deepEqual(terminal.asked, [CONFIRM_QUESTION]);
   assert.ok(typed.lines.includes(SETTINGS_HEADING), 'the settings are shown before the question');
@@ -3216,7 +3216,7 @@ test('runInit asks for confirmation only where it has a terminal to ask and --ye
   // --yes is the confirmation: a terminal that could be asked is not asked, and a line says what confirmed.
   const flagged = fixture(t);
   const unused = typing([]);
-  const withBoth = await confirming(flagged, answers, [], { yes: true, ask: unused.ask });
+  const withBoth = await confirming(flagged, answers, [projectReply(BOARD.project)], { yes: true, ask: unused.ask });
   assert.equal(withBoth.code, 0, withBoth.lines.join('\n'));
   assert.deepEqual(unused.asked, []);
   assert.ok(withBoth.lines.includes('Confirmed by --yes.'), JSON.stringify(withBoth.lines));
@@ -3224,7 +3224,7 @@ test('runInit asks for confirmation only where it has a terminal to ask and --ye
 
   // With --yes and no terminal at all the run installs as well.
   const alone = fixture(t);
-  const withYes = await confirming(alone, answers, [], { yes: true });
+  const withYes = await confirming(alone, answers, [projectReply(BOARD.project)], { yes: true });
   assert.equal(withYes.code, 0, withYes.lines.join('\n'));
   assert.ok(withYes.lines.includes('Confirmed by --yes.'));
 });
@@ -3407,12 +3407,12 @@ test('a fresh install from a copy at no release tag records no release and says 
   cpSync(nested.source, emptyGit.source, { recursive: true });
   mkdirSync(join(emptyGit.source, '.git'));
   for (const fx of [plain, { ...nested, source: join(outer, 'workflow') }, emptyGit]) {
-    const { code, lines, calls } = await command(fx, answersFor({ board: MARKDOWN }), []);
+    const { code, lines, calls } = await command(fx, answersFor(), [projectReply(BOARD.project)]);
     assert.equal(code, 0, JSON.stringify(lines));
     assert.equal(Object.hasOwn(JSON.parse(read(fx.target, MANIFEST_PATH)), 'release'), false);
     assert.deepEqual(lines.filter((line) => line === UNTAGGED), [UNTAGGED], JSON.stringify(lines));
     assert.ok(lines.indexOf(UNTAGGED) < lines.findIndex((line) => line.startsWith('1. ')), 'the line comes before the numbered next steps');
-    assert.deepEqual(calls, [], 'no release lookup');
+    assert.deepEqual(calls.map((args) => args[1]), ['graphql'], 'no release lookup, only the project read');
   }
 });
 

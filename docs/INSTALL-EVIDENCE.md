@@ -32,10 +32,6 @@ source-specific run diagnostics and continuous integration (CI) receipts.
 
 No sample supplies the retired `workflowGuides` answer. Every sample checks that the installed tree and manifest omit retired workflow guides and Fabraik reference files. It also checks that the installed settings omit the retired key.
 
-The `codex-only` sample selects Azure Boards with complete nonsecret project, type and state mappings. It checks the
-generated Azure configuration, Azure command and manual copies, absent direct-route files and repeated-init refusal.
-The provider responses in its command tests are synthetic; it uses no Azure credential or live service.
-
 Linux jobs use `LINUX_TEST_RUNNER`. The Windows installed shards use the validated `WINDOWS_TEST_RUNNER` repository
 variable, and the macOS installed shards the validated `MACOS_TEST_RUNNER` repository variable. The
 [route selection contract](LOCAL-CI.md#select-a-route) owns their accepted values and exact runner labels; invalid
@@ -72,10 +68,6 @@ Every sample validates its generated `npm run test:scripts` command, exactly
 `node --test --test-concurrency=2 "scripts/lib/*.test.mjs"`. On Linux, all five samples stage their
 installed files and run that command. On macOS, only `both-greptile` does, and on Windows, only `existing-manual`. The
 other four on each retain all installation acceptance checks and emit an explicit full-suite omission diagnostic.
-
-The `codex-only` sample on Windows and macOS then runs one focused installed test from `scripts/lib/azure-workflow.test.mjs`:
-`Azure commands route native card identities without GitHub issue writes`. It requires exactly one passing test. This
-supplies native command-composition evidence without claiming a full child suite or live Azure acceptance.
 
 The command selects the tests its manifest delivers, plus the carried `doc-lint.test.mjs`. It does not run Fabraik's
 source-only installer or integration tests, or a customer's application suite. Init does not add the canonical
