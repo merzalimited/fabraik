@@ -151,7 +151,7 @@ const raster = (name, path, bytes) => ({ name, path, bytes });
 function assertRefused(bytes, name, named) {
   const reason = svgRefusal(bytes);
   assert.equal(typeof reason, 'string', `${name} is refused`);
-  if (named !== undefined) assert.match(reason, named, `${name}'s reason names it`);
+  if (named !== undefined) assert.match(String(reason), named, `${name}'s reason names it`);
 }
 
 test('ANTI-REGRESSION lane: the SVG allowlist refuses script, style, foreignObject, links, images, animation, event attributes, entities, declarations and external references', () => {
