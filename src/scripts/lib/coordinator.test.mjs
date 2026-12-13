@@ -11149,6 +11149,27 @@ test('307 refuses a Codex replacement that does not carry its Codex home label',
 });
 
 // new behaviour
+test('307 a coordinator start refuses a card whose live Codex job Herdr shows with no foreground', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // A labelled Codex job on its launch form, which Herdr cannot dump a foreground for, still runs its card.
+  const codex = jobFixture({ spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, ROOT)], pages: READY_BOARD() });
+  codex.addJob('t71', 5, 'codex', 'working', { 'fabraik.runtime': 'codex' });
+  codex.details.t71.argv = nativeArgv(codexJobRunArgs('t0', RUN_AT, undefined, codexExecutable));
+  delete codex.details.t71.foreground;
+  assert.equal(await codex.start(5), 1, codex.lines.join('\n'));
+  assert.match(codex.lines.join('\n'), /^Card 5 not started: .*\bt71\b.* is still running a program for it/);
+  assert.deepEqual(codex.calls.filter(([kind]) => ['kill', 'run'].includes(kind)), [], 'a refused start kills and runs nothing');
+
+  // Any other live record with no foreground stays unreadable.
+  const hand = jobFixture({ spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, ROOT)], pages: READY_BOARD() });
+  hand.addJob('t70', 5, 'claude');
+  delete hand.details.t70.foreground;
+  assert.equal(await hand.start(5), 1, hand.lines.join('\n'));
+  assert.match(hand.lines.join('\n'), /^Card 5 not started: .*\bt70\b.*unreadable reply/);
+  assert.deepEqual(hand.calls.filter(([kind]) => ['kill', 'run'].includes(kind)), [], 'a refused start kills and runs nothing');
+});
+
+// new behaviour
 test('1159 a Codex replacement without its predecessor\'s model and effort labels is refused and the predecessor kept', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const resumed = codexJobFixture(true);
