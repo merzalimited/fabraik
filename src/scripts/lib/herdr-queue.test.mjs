@@ -3430,6 +3430,42 @@ test('Refresh stays on during a read, shows it at once, and any number of presse
     'the panel draws no Refresh control');
 });
 
+// new behaviour: a view closed after its read ended, while it loads that read's result, starts no read it queued.
+// Expectation from the plan's Design, "a closed view starts nothing further".
+test('a view closed while its read\'s result loads never starts the read it queued', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  for (const view of LIFECYCLE_VIEWS) {
+    let holding = false;
+    /** @type {PanelHost} */
+    let host;
+    const reads = heldReads((cache) => host.setCache(cache));
+    host = await loadPanel((program, args) => (holding ? reads.exec(program, args) : OK), view.props, { lifecycle: true });
+    host.setCache(readOfAge(1000));
+    await host.started();
+    holding = true;
+    const presses = [host.click(refreshControl(host.render()))];
+    await reads.reached(1);
+    presses.push(host.click(refreshControl(host.render())));
+    assert.equal(readHeader(host.render()).before[0], 'Reading, one more queued', `${view.name}: one more read is queued`);
+    // The load of read 1's result waits at the cache gate, a thenable that records the load reached it.
+    let gateReached = false;
+    let openLoad = () => {};
+    host.cacheGate = { then: (resolve) => { gateReached = true; openLoad = () => resolve(undefined); } };
+    reads.release(1, readOfAge(0));
+    for (let turns = 0; !gateReached; turns += 1) {
+      assert.ok(turns < 100, `${view.name}: read 1's result was never loaded`);
+      await nextTurn();
+    }
+    await host.panel.close();
+    const closed = ran(host);
+    host.cacheGate = null;
+    openLoad();
+    await Promise.all(presses);
+    await nextTurn();
+    assert.deepEqual(ran(host), closed, `${view.name}: the view closed during the load runs nothing more, its queued read included`);
+  }
+});
+
 test('a view shows when it read as a clock time, with the date when that was not today', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 19, 15, 30).getTime() });
   const read = (at) => ({ ...panelCache([queueItem('merge', 5)]), refreshedAt: new Date(at).toISOString() });
@@ -5730,6 +5766,38 @@ test('a sheet opened or a Board write made during or beside a read is confirmed 
   assert.ok(!shows(failing.host, MOVED_TO_READY), "(c) Board: the write's own read fails, and the receipt clears");
   assert.ok(shows(failing.host, `Refresh failed: ${CAUSE}`), `(c) Board: the failure shows: ${strings(failing.host.render()).join(' | ')}`);
   await Promise.all(failing.tasks);
+});
+
+// new behaviour: the write's own read, saved and then replaced by another view's read begun in the millisecond the move
+// ended, lands without confirming the move. Expectation from the plan's `load()` rule and the Board receipt rows of
+// DESIGN-SYSTEM-VIEWS.md: a receipt is confirmed only by a read begun after the write or by this view's own read.
+test('a Board receipt is not confirmed by another view\'s read saved in the same millisecond as the move', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  /** @type {PanelHost} */
+  let host;
+  // Each refresh saves this view's read, `own`, then another view's read begun in the same millisecond replaces it, and
+  // the refresh prints `own`.
+  host = await loadPanel((_program, args) => {
+    if (args[1] !== 'refresh') return OK;
+    const begun = new Date().toISOString();
+    host.setCache({ ...moveCache(), readStartedAt: begun, readId: 'own' });
+    host.setCache({ ...moveCache(), readStartedAt: begun, readId: 'other' });
+    return { ...OK, stdout: 'own\n' };
+  }, { view: 'board', repository: '/repos/a' }, { lifecycle: true });
+  host.setCache(moveCache());
+  await host.started();
+  const opened = refreshesOf(host).length;
+  await host.click(named(host.render(), 'Move card 1 to Ready'));
+  for (let turns = 0; readHeader(host.render()).before[0] === 'Reading'; turns += 1) {
+    assert.ok(turns < 100, "the write's read never landed");
+    await nextTurn();
+  }
+  assert.equal(refreshesOf(host).length - opened, 1, "the write's own read ran and landed");
+  const tree = host.render();
+  assert.ok(strings(tree).includes(MOVED_TO_READY), "another view's read saved in the move's millisecond keeps the receipt");
+  for (const name of ['Move card 1 to Ready', 'Move card 4 back to Backlog', 'Move card 6 back to Backlog', 'Move card 6 up to place 1']) {
+    assert.equal(isDisabled(named(tree, name)), true, `with the receipt, ${name} is off`);
+  }
 });
 
 // new behaviour: every view's header shows a running, queued or failed read beside its read time, and a failure stays
