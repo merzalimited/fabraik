@@ -709,6 +709,25 @@ test('release asset: refuses malformed release notes', async (t) => {
   });
 });
 
+test('release asset: refuses release notes holding a code fence or an HTML comment, naming its line', async (t) => {
+  /** @type {Record<string, [string, number]>} */
+  const cases = {
+    'a backtick fence under Changes': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n```sh\nnpm test\n```\n'), 19],
+    'a tilde fence': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n~~~\nnpm test\n~~~\n'), 19],
+    'an indented fence inside a list item': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n  ```sh\n  npm test\n  ```\n'), 19],
+    'an HTML comment': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n<!-- note -->\n'), 19],
+    'a line opening with three backticks': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n```npm test``` runs it.\n'), 19],
+    'the You can adopt section only inside a fenced example': [`${NOTES.replace(`## You can adopt\n\n- ${ADOPT}\n\n`, '')}\n\`\`\`markdown\n## You can adopt\n\nnone\n\n## Example\n\`\`\`\n`, 15],
+    'the Required settings line only inside a fenced example': [NOTES.replace('Required settings: `none`', '```\nRequired settings: `none`\n```'), 5],
+  };
+  for (const [name, [notes, line]] of Object.entries(cases)) {
+    await t.test(name, () => {
+      const revision = withNotes(notes);
+      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: `malformed release notes docs/releases/v1.0.0.md: line ${line} holds a code fence or an HTML comment, which release notes may not contain` });
+    });
+  }
+});
+
 test('release asset: a replacement object cannot substitute the notes', () => {
   // Distinct notes text, so the replacement touches no blob another test reads.
   const original = NOTES.replace('Keep customer files.', 'Keep the original text.');
