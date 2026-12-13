@@ -12616,6 +12616,42 @@ test('89 resumes a finished Home Codex job whose tab Herdr removed, in the job t
   assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `the predecessor is removed\n${said}`);
 });
 
+// existing behaviour: start waits for a resumed Codex replacement's binding, so one its model records 6 seconds in, as live run 3's did, is confirmed and the predecessor removed. Oracle: the owner-approved 2-minute wait on card 89 and live run 3's timing; the production observer with a fake clock.
+test('ANTI-REGRESSION: 89 a Home Codex resume confirms a replacement whose binding bind-job records 6 seconds in', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { home, job, receipts, start } = enrolledCodexJob(t, { jobTab: null, tab: null });
+  const state = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-resume-')));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const delivery = join(state, 'fabraik-lead', 'codex-delivery');
+  mkdirSync(delivery, { recursive: true, mode: 0o700 });
+  chmodSync(join(state, 'fabraik-lead'), 0o700);
+  chmodSync(delivery, 0o700);
+  const env = { XDG_STATE_HOME: state };
+  const record = (address) => writeFileSync(join(delivery, `bind-${createHash('sha256').update(`${home}\0${address}`).digest('hex')}.json`),
+    JSON.stringify(receipts.get(address)), { mode: 0o600 });
+  record('t11');
+  let at = 0;
+  /** @type {number | null} */
+  let waitedFrom = null;
+  const status = await start({ readCodexBinding: (options) => {
+    if (options.address === 't20' && options.wait && waitedFrom === null) waitedFrom = at;
+    return coordinatorModule.observeCodexBinding({ ...options, env, now: () => at, delay: async (ms) => {
+      at += ms;
+      if (waitedFrom !== null && at - waitedFrom >= 6_000 && !existsSync(join(delivery, `bind-${createHash('sha256').update(`${home}\0t20`).digest('hex')}.json`))) record('t20');
+    } });
+  } });
+  const said = job.lines.join('\n');
+  assert.equal(status, 0, said);
+  const [run, ...more] = job.runs();
+  assert.deepEqual(more, [], said);
+  const launched = run.slice(run.indexOf('--json') + 2);
+  const resumeAt = launched.indexOf('resume');
+  assert.deepEqual(launched.slice(resumeAt, resumeAt + 2), ['resume', '9cfca99b-cf2b-447c-a7c8-bfca98b32db7'], run.join(' '));
+  assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
+  assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `the predecessor is removed\n${said}`);
+  assert.ok(waitedFrom !== null && at - waitedFrom >= 6_000, `the confirmation waited, to ${at - (waitedFrom ?? 0)} ms`);
+});
+
 // new behaviour: the start chooses the resumed job's tab from the placement read, so a bound job tab the first roster read listed and Herdr then removed is not reused; a fresh job tab opens. Oracle: card #89's live run, where Herdr removed the finished job's tab, and the placement read, which lists no tbprojjob5.
 test('ANTI-REGRESSION: 89 a Home Codex resume whose bound tab Herdr removes between roster reads opens its job tab from the placement read', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
