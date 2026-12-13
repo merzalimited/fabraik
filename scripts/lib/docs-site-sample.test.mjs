@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { DomUtils, parseDocument } from 'htmlparser2';
+import { load } from 'js-yaml';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
@@ -610,6 +611,50 @@ test("ANTI-REGRESSION: a product-root build refuses a product root that is not a
     };
   });
   assert.deepEqual(observed, cases.map(({ input }) => ({ input, status: 1, namedCause: true, html: [], indexed: false, trackedChanges: '' })));
+});
+
+const WORKFLOW_PATH = path.join(root, '.github/workflows/docs-site-product-build.yml');
+const occurrences = (value, expression) => value.split(expression).length - 1;
+
+test('ANTI-REGRESSION: the central product docs workflow builds only on push, with a read-only token, no secret, no cache, no persisted credentials and the builder from its own pinned commit', () => {
+  assert.ok(existsSync(WORKFLOW_PATH), 'the central workflow .github/workflows/docs-site-product-build.yml exists');
+  const source = readFileSync(WORKFLOW_PATH, 'utf8');
+  const workflow = load(source);
+
+  assert.deepEqual(Object.keys(workflow.on), ['workflow_call'], 'a called workflow only: no pull request, schedule or other trigger');
+  assert.deepEqual(workflow.on.workflow_call ?? {}, {}, 'it takes no inputs and no secrets');
+  assert.deepEqual(workflow.permissions, { contents: 'read' });
+  assert.equal(workflow['cache-mode'], 'none', 'the workflow must set cache-mode: none');
+  assert.equal(occurrences(source, 'secrets.'), 0, 'the workflow names no secret');
+
+  const names = Object.keys(workflow.jobs);
+  assert.deepEqual(names, ['build'], 'exactly one job');
+  const build = workflow.jobs.build;
+  assert.deepEqual(build.permissions, { contents: 'read' }, 'the job holds its own read-only token');
+  assert.equal(build.environment, undefined, 'the job names no environment');
+  assert.equal(build['cache-mode'], undefined, 'the job must not set its own cache-mode');
+  assert.equal(build.if, "github.event_name == 'push'", 'the job builds only on push');
+  for (const step of build.steps) {
+    const where = step.name ?? step.uses ?? step.run;
+    assert.equal(step.with?.cache, undefined, `${where} must not pass a cache input`);
+    assert.ok(!step.uses?.startsWith('actions/cache'), `${where} must not use actions/cache`);
+    if (step.uses) assert.match(step.uses, /@[0-9a-f]{40}$/, `${where} must pin a full commit SHA`);
+  }
+
+  const checkouts = build.steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(checkouts.length, 2, 'the product and the builder are the only checkouts');
+  for (const checkout of checkouts) assert.equal(checkout.with['persist-credentials'], false, 'every checkout must drop the token from the tree');
+  const product = checkouts.find((checkout) => checkout.with.repository === undefined);
+  assert.equal(product?.with.ref, '${{ github.sha }}', 'the product is built at the pushed commit');
+  const builder = checkouts.find((checkout) => checkout.with.repository !== undefined);
+  assert.equal(builder?.with.repository, '${{ job.workflow_repository }}');
+  assert.equal(builder?.with.ref, '${{ job.workflow_sha }}', 'the builder comes from the commit its caller pinned');
+
+  const buildStep = build.steps.find((step) => step.env?.FABRAIK_DOCS_PRODUCT_ROOT !== undefined);
+  assert.equal(buildStep?.env.FABRAIK_DOCS_PRODUCT_ROOT, '${{ github.workspace }}/product');
+  const upload = build.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(upload?.with.name, 'docs-site', 'the publisher downloads the artifact docs-site');
+  assert.equal(upload?.with.path, 'fabraik/docs-site/build');
 });
 
 test("the owner page's starting profile is valid and keeps only values the sample repository builds", () => {
