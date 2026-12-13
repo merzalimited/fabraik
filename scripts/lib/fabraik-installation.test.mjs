@@ -3992,6 +3992,11 @@ test('update after one release, from --from, or across ten skipped releases prin
   f = updateInstallation(t, { nextRelease });
   assert.deepEqual(await adopted(f, [f.previous, ...skippedReleases(10), f.next]),
     [...Array.from({ length: 10 }, (_, at) => predatesList(`0.1.0-skipped.${at + 1}`)), ADOPT_NEXT], 'ten skipped releases');
+  f = updateInstallation(t, { nextRelease });
+  const entries = Array.from({ length: 150000 }, (_, at) => `Entry ${at}.`);
+  const many = versionFixture('0.1.0-skipped.1', SKIPPED_FILES, [], { adoptable: entries, id: 11, publishedAt: '2026-01-01T06:00:00Z' });
+  assert.deepEqual(await adopted(f, [f.previous, many, f.next]),
+    [...entries.map((entry) => `adopt: 0.1.0-skipped.1: "${entry}"`), ADOPT_NEXT], '150,000 entries in one skipped release');
 });
 
 // new behaviour: the oracle is the plan's fixed cause for each unreadable step; the update itself still succeeds.
@@ -3999,7 +4004,7 @@ test('ANTI-REGRESSION: update reports the adopt list unavailable with its cause,
   const { runUpdate } = await import('./fabraik-update.mjs');
   const between = (f) => [f.previous, SKIPPED_1, SKIPPED_2, f.next];
   const deniedAsset = (exec) => (args) => {
-    if (args[0] === 'release' && args[1] === 'verify-asset' && args[2] === '0.1.0-skipped.1') {
+    if (args[0] === 'release' && args[1] === 'verify-asset' && args[2] === '0.1.0-skipped.2') {
       throw Object.assign(new Error('Command failed: gh release verify-asset\nopen /home/private/attest: permission denied'), { status: 1, stderr: 'open /home/private/attest: permission denied' });
     }
     return exec(args);
@@ -4017,7 +4022,7 @@ test('ANTI-REGRESSION: update reports the adopt list unavailable with its cause,
     { cause: 'release 0.1.0-fixture.2 is not in the release catalog as verified',
       replies: (f) => catalogReplies([f.previous, f.next], [f.previous, { metadata: { ...f.next.metadata, published_at: '2026-01-02T01:00:00Z' } }]) },
     { cause: 'release 0.1.0-fixture.2 was published before the installed release 0.1.0-fixture.1', publishedAt: '2025-12-31T00:00:00Z', replies: (f) => catalogReplies([f.previous, f.next]) },
-    { cause: 'release 0.1.0-skipped.1 could not be loaded and verified (status 1)', replies: (f) => catalogReplies(between(f)), exec: deniedAsset },
+    { cause: 'release 0.1.0-skipped.2 could not be loaded and verified (status 1)', replies: (f) => catalogReplies(between(f)), exec: deniedAsset },
     { cause: 'release 0.1.0-skipped.1 differs from its catalog entry',
       replies: (f) => catalogReplies([f.previous, { ...SKIPPED_1, metadata: { ...SKIPPED_1.metadata, published_at: '2026-01-01T07:00:00Z' } }, SKIPPED_2, f.next], between(f)) },
     { cause: 'release 0.1.0-skipped.1 differs from its catalog entry',
