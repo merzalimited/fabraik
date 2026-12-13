@@ -82,6 +82,9 @@ extractor finds its visible spelling as a whole token in the base tree; the chec
 only through the newly rendered destination count rather than refusing a legitimate edit around text the repository
 already carries. Its individual record remains internal and is not printed.
 
+A zero-copy product runs the same check from Fabraik's central workflow, as
+[the install guide](INSTALL-WORKFLOW.md#the-sweep-scope-check-for-a-zero-copy-product) says.
+
 `.github/workflows/sweep-scope.yml` starts on pull-request events and skips its one job on a branch outside the sweep
 and triage prefixes, so no runner starts and GitHub reports the required check as passing. On a sweep or triage branch
 the job executes the tracked checker from the base branch and never runs code from the pull-request tree. Its
@@ -159,7 +162,9 @@ The entire prompt is:
 > Never push to `main`. If the manual and this prompt ever disagree, the manual wins.
 
 That last clause is drafting hygiene, not enforcement: whoever can edit the console prompt can delete it too. The
-real control is the `sweep-scope` check, `.github/workflows/sweep-scope.yml`, which Scope enforcement describes.
+real control is the `sweep-scope` check, `.github/workflows/sweep-scope.yml`, which Scope enforcement describes. A
+zero-copy product runs the same check from Fabraik's central workflow, as
+[the install guide](INSTALL-WORKFLOW.md#the-sweep-scope-check-for-a-zero-copy-product) says.
 
 Changing what the sweep does means editing this file through an ordinary pull request, not editing the routine.
 

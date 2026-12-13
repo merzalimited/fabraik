@@ -1,12 +1,15 @@
-// sweep-scope-workflow.test.mjs — the safe shape of the tracked `sweep-scope` guard in
-// .github/workflows/sweep-scope.yml.
+// sweep-scope-workflow.test.mjs — the safe shape of the two sweep-scope guards: the tracked
+// .github/workflows/sweep-scope.yml and the central .github/workflows/sweep-scope-product.yml that
+// an organisation ruleset runs for zero-copy products.
 //
 // The guard judges a pull request the sweep or triage routine opened, so the enforcer must not come
 // from the pull request it judges: the workflow runs on pull_request_target, checks out the base
 // branch, installs only that branch's own locked production dependencies, executes nothing from the
 // pull request's tree. Its job skips outside managed pull request branches and on merge groups.
+// The central workflow runs on pull_request, which the ruleset route makes trusted, and takes its
+// evaluator from Fabraik's own pinned commit, never the candidate's tree.
 // The lock's shape is pinned because the guard installs the base's dependencies. Tracked bytes do not
-// prove a maintenance routine, schedule, required check, or publication environment is active.
+// prove a maintenance routine, schedule, required check, ruleset, or publication environment is active.
 // Each assertion guards the committed bytes (docs/TESTING-STRATEGY.md section 2).
 
 import { test } from 'node:test';
@@ -142,6 +145,123 @@ test('a judged branch whose head is missing fails loud instead of passing on an 
     env: { ...process.env, HEAD_SHA: '0'.repeat(40), BASE_SHA: 'unused' },
     encoding: 'utf8',
   });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /was not fetched/);
+});
+
+// The central workflow's tests read the file inside their own bodies, so each fails alone while it is absent.
+const CENTRAL_PATH = '.github/workflows/sweep-scope-product.yml';
+const CENTRAL_CONDITION = "github.event_name == 'pull_request' && (startsWith(github.head_ref, 'docs-sweep/') || startsWith(github.head_ref, 'docs-triage/'))";
+const CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1';
+const SETUP_NODE = 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38';
+const CENTRAL_GUARD_RUN = `set -euo pipefail
+if [[ -z "$FABRAIK_REPOSITORY" || ! "$FABRAIK_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "sweep-scope: GitHub named no pinned Fabraik commit for this workflow" >&2
+  exit 1
+fi
+`;
+const CENTRAL_CHECK_RUN = `set -euo pipefail
+if ! git cat-file -e "$HEAD_SHA^{commit}"; then
+  echo "sweep-scope: head $HEAD_SHA was not fetched; a later push re-runs this check" >&2
+  exit 1
+fi
+node ../fabraik/scripts/sweep-scope-check.mjs "$BASE_SHA" "$HEAD_SHA"
+`;
+
+function readCentral() {
+  const text = readFileSync(resolve(ROOT, CENTRAL_PATH), 'utf8');
+  const document = load(text);
+  return { text, document, job: document.jobs.scope };
+}
+
+function runBash(run, env) {
+  return spawnSync('bash', ['-c', run], { env: { ...process.env, ...env }, encoding: 'utf8' });
+}
+
+test('ANTI-REGRESSION: the central sweep check starts only from a pull request or a merge group', () => {
+  const { document } = readCentral();
+  assert.deepEqual(Object.keys(document.on).sort(), ['merge_group', 'pull_request']);
+  assert.equal(document.on.pull_request, null);
+  assert.deepEqual(document.on.merge_group, { types: ['checks_requested'] });
+});
+
+test('ANTI-REGRESSION: the central sweep check holds a read-only token and reaches no cache', () => {
+  const { text, document, job } = readCentral();
+  assert.deepEqual(document.permissions, { contents: 'read' });
+  assert.equal(job.permissions, undefined, 'no job may widen the token');
+  assert.equal(document['cache-mode'], 'none');
+  assert.doesNotMatch(text, /npx|secrets\./);
+  const checkouts = job.steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(checkouts.length, 2);
+  for (const step of checkouts) assert.equal(step.with['persist-credentials'], false);
+});
+
+test("ANTI-REGRESSION: the central sweep check runs Fabraik's evaluator from its own pinned commit, never the candidate's tree", () => {
+  const { job } = readCentral();
+  assert.deepEqual(job.steps.map((step) => Object.keys(step).sort()), [
+    ['env', 'run'],
+    ['uses', 'with'],
+    ['uses', 'with'],
+    ['uses', 'with'],
+    ['run'],
+    ['env', 'run', 'working-directory'],
+  ]);
+  const [guard, product, fabraik, node, install, check] = job.steps;
+  assert.deepEqual(guard.env, {
+    FABRAIK_REPOSITORY: '${{ job.workflow_repository }}',
+    FABRAIK_SHA: '${{ job.workflow_sha }}',
+  });
+  assert.equal(guard.run, CENTRAL_GUARD_RUN);
+  assert.deepEqual(product.with, {
+    ref: '${{ github.event.pull_request.base.sha }}',
+    path: 'product',
+    'fetch-depth': 0,
+    'persist-credentials': false,
+  });
+  assert.deepEqual(fabraik.with, {
+    repository: '${{ job.workflow_repository }}',
+    ref: '${{ job.workflow_sha }}',
+    path: 'fabraik',
+    'persist-credentials': false,
+  });
+  assert.deepEqual(node.with, { 'node-version': '26.13.1' });
+  assert.equal(install.run, 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix fabraik');
+  assert.equal(check['working-directory'], 'product');
+  assert.deepEqual(check.env, {
+    HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
+    BASE_SHA: '${{ github.event.pull_request.base.sha }}',
+  });
+  assert.equal(check.run, CENTRAL_CHECK_RUN);
+  assert.equal(product.uses, CHECKOUT);
+  assert.equal(fabraik.uses, CHECKOUT);
+  assert.equal(node.uses, SETUP_NODE);
+});
+
+test('the central job condition judges only sweep and triage pull requests and alone reads the branch name', () => {
+  const { document, job } = readCentral();
+  assert.deepEqual(Object.keys(document.jobs), ['scope']);
+  assert.equal(job.if, CENTRAL_CONDITION);
+  assert.deepEqual(Object.keys(job).sort(), ['if', 'runs-on', 'steps', 'timeout-minutes']);
+  assert.equal(job['runs-on'], 'ubuntu-latest');
+  assert.doesNotMatch(JSON.stringify(job.steps), /head_ref|head\.ref/);
+  for (const { run } of job.steps) if (run) assert.doesNotMatch(run, /\$\{\{/);
+});
+
+test('ANTI-REGRESSION: the central check refuses to run when GitHub names no pinned Fabraik commit', () => {
+  const { job } = readCentral();
+  const commit = 'a'.repeat(40);
+  const empty = runBash(job.steps[0].run, { FABRAIK_REPOSITORY: '', FABRAIK_SHA: commit });
+  assert.equal(empty.status, 1);
+  const branch = runBash(job.steps[0].run, { FABRAIK_REPOSITORY: 'merzalimited/fabraik', FABRAIK_SHA: 'main' });
+  assert.equal(branch.status, 1);
+  assert.match(branch.stderr, /no pinned Fabraik commit/);
+  const valid = runBash(job.steps[0].run, { FABRAIK_REPOSITORY: 'merzalimited/fabraik', FABRAIK_SHA: commit });
+  assert.equal(valid.status, 0);
+});
+
+test('a judged branch whose head is missing fails loud in the central check too', () => {
+  const { job } = readCentral();
+  const result = runBash(job.steps.at(-1).run, { HEAD_SHA: '0'.repeat(40), BASE_SHA: 'a'.repeat(40) });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /was not fetched/);
 });
