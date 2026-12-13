@@ -3,8 +3,8 @@
 # `cache-mode`, which both copies of the sweep-scope workflow, the central sweep-scope workflow and the release
 # candidate workflow use to deny their token any Actions cache, and the test and Home release proof workflows use so
 # no job restores or saves one, as does the central product documentation build workflow. It also does not know the
-# `job.workflow_repository` and `job.workflow_sha` context properties, which the central sweep-scope workflow reads
-# to check out Fabraik's own pinned commit.
+# `job.workflow_repository` and `job.workflow_sha` context properties GitHub gives a called workflow, which the
+# central sweep-scope and product documentation build workflows read to check out Fabraik's own pinned commit.
 paths:
   '**/docs-site-build.yml':
     ignore:
@@ -29,3 +29,5 @@ paths:
   '**/docs-site-product-build.yml':
     ignore:
       - 'unexpected key "cache-mode" for "workflow" section'
+      - 'property "workflow_repository" is not defined'
+      - 'property "workflow_sha" is not defined'
