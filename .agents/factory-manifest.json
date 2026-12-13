@@ -115,7 +115,7 @@
     },
     {
       "path": ".agents/skills/diagnosing-bugs/SKILL.md",
-      "sha256": "ce71d43efbf11a19c32cc585933a0ed49437a22266eaa3c5b242ab73051f450a"
+      "sha256": "26bb78c5c868c3593f8fa5c96f84037d825ba0ed06576e5098e1a43bc9c1301e"
     },
     {
       "path": ".agents/skills/domain-modeling/ADR-FORMAT.md",
@@ -271,7 +271,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "5152e3f0fbdbd7d62ee8c4425d1bff23c4cb1c15700af5d4decca03586d27cff"
+      "sha256": "414c62bc04c085287f5d00cccb57efb31afe4e4ad9a7b1ed37a20fd1f09b2426"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -783,7 +783,7 @@
     },
     {
       "path": ".claude/skills/diagnosing-bugs/SKILL.md",
-      "sha256": "ce71d43efbf11a19c32cc585933a0ed49437a22266eaa3c5b242ab73051f450a"
+      "sha256": "26bb78c5c868c3593f8fa5c96f84037d825ba0ed06576e5098e1a43bc9c1301e"
     },
     {
       "path": ".claude/skills/domain-modeling/ADR-FORMAT.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "5152e3f0fbdbd7d62ee8c4425d1bff23c4cb1c15700af5d4decca03586d27cff"
+      "sha256": "414c62bc04c085287f5d00cccb57efb31afe4e4ad9a7b1ed37a20fd1f09b2426"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -1445,7 +1445,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "9353219ce1d6c27d0e8cf8b0bfd10076147ed6f596fbca53a3d03f8a4f11dbc9"
+      "sha256": "c507a921dc2545a922818adcc477140a982300d81075dbbef1ed58662b29b540"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",

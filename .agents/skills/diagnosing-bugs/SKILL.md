@@ -92,14 +92,17 @@ defect, in the same change.
 
 With a correct seam: turn the minimised repro into a failing test, watch it fail, fix, watch it pass, re-run the
 Phase 1 loop against the original scenario, regenerate any artifact the Conventions table's `generated artifacts`
-row names together with its source, then `npm run lint` and `npm test` green. **If no correct seam exists, that
-is the finding**: note it, don't force a shallow test; recommend `/improve-codebase-architecture` to the owner
-(user-invoked — surface it, don't fire it).
+row names together with its source, then the focused tests and `npm run lint` green. The convergence checks
+`docs/TESTING-STRATEGY.md` names, the script suite spelt `npm run test:scripts`, then run once, logged through
+`node scripts/run-log.mjs` on the clean committed head as the `resume` skill's Receipt reuse says. **If no correct
+seam exists, that is the finding**: note it, don't force a shallow test; recommend
+`/improve-codebase-architecture` to the owner (user-invoked — surface it, don't fire it).
 
 ## Phase 6: Cleanup + post-mortem
 
 Before declaring done: original repro no longer reproduces; regression test passes (or the seam absence is
 documented and handed to `/improve-codebase-architecture`); all `[DEBUG-...]` instrumentation removed (grep the
-prefix); throwaway harnesses deleted from the scratchpad; `npm test` + `npm run lint` green ("Tests: N pass"); the
-correct hypothesis stated in the commit or report. Then ask what would have prevented the bug; if the answer is
-architectural, recommend `/improve-codebase-architecture` after the fix is in.
+prefix); throwaway harnesses deleted from the scratchpad; passing receipts on the clean committed head for the
+convergence checks Phase 5 names ("Tests: N pass"); the correct hypothesis stated in the commit or report.
+Then ask what would have prevented the bug; if the answer is architectural, recommend
+`/improve-codebase-architecture` after the fix is in.

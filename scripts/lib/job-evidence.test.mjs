@@ -354,6 +354,24 @@ test('evaluateChecks handles clean-head reuse, dirty-tree invalidation, --allow-
   assert.match(unreadableCarry.checks[0].reason, /could not list changed paths/);
 });
 
+test('evaluateChecks leaves npm run test:scripts owed when the only suite receipt is npm test', () => {
+  const lintPass = makeReceipt({ label: 'lint', command: ['npm', 'run', 'lint'], head: HEAD_A, tree: 'clean', diff: 'none' });
+  const npmTestPass = makeReceipt({ label: 'npm test', command: ['npm', 'test'], head: HEAD_A, tree: 'clean', diff: 'none' });
+  const parsed = parseWorklog(`${lintPass}\n${npmTestPass}\n`);
+  assert.equal(parsed.error, null);
+
+  const result = evaluateChecks({
+    receipts: parsed.receipts,
+    state: { head: HEAD_A, status: '', diff: 'none' },
+    requiredChecks: FIXTURE_CHECKS,
+    allowDirty: false,
+    verifyCarry: () => assert.fail('no carry selected'),
+  });
+  const checkFor = (argv) => result.checks.find((c) => JSON.stringify(c.argv) === JSON.stringify(argv));
+  assert.equal(checkFor(SCRIPT_CHECK.argv)?.status, 'owed');
+  assert.equal(checkFor(LINT_CHECK.argv)?.status, 'reusable');
+});
+
 test('inspectSeatArtifacts requires recorded outcome.json exit status, rejects failed exits with well-formed payloads, and marks Codex seats relay-valid', () => {
   const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
   const expectedVerdict = {

@@ -74,9 +74,10 @@ Use `"invalidated":true` when a known input change such as reinstalled dependenc
 An unchanged head can reuse its latest exact-command successful root receipt on a clean tree. Exit 0 means usable
 receipts for the supplied checks and no unresolved current-state failure in the log. Review, hosted and declared
 checks still follow their own gates. Exit 3 means evidence is owed. Run each owed check with
-`node scripts/run-log.mjs <label> -- <command> <args>`, settle each reported failure under the strategy, then rerun
-the reader. Drop carry or invalidation for a fresh receipt that settles the check. For exit 2, correct the reported
-input or read failure and rerun the reader.
+`node scripts/run-log.mjs <label> -- <command> <args>`, spelling the command exactly as its declared vector does,
+settle each reported failure under the strategy, then rerun the reader. A receipt satisfies only the check whose
+declared vector it matches. Drop carry or invalidation for a fresh receipt that settles the check. For exit 2,
+correct the reported input or read failure and rerun the reader.
 
 Use the applicable carry form with the actual IDs and path set. `from` names the receipt head and `to` the current head.
 
