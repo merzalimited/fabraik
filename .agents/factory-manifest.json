@@ -1633,11 +1633,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "ea192251e62afb744bb950e61b9655ac7006562f0567642a0814c6c0c8769044"
+      "sha256": "8bc6bbde98d940d1cdbe46dac78271904a25bdf8d44ee78b5e361b8ecce1a602"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "23921edfb312ea891d61eb44820a57b1f806c2da8e32ca1c01255eb93ed742f4"
+      "sha256": "9b5947a6ab8d2b176dbe5f7664889eb6c646e6c65f451bef3995766180b423c7"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",

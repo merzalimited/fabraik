@@ -1488,10 +1488,11 @@ function jobSources({ worktrees, git, gh, repository }) {
 // The address of a live terminal running a program for each card of `worktrees` (card → its job worktree): one labelled as
 // the card's job in space `space`, where there is one, or one whose folder is the card's job worktree or inside it. Each is
 // judged by their native activity, with marked Windows launchers also considered for explicit runtime verification.
-// A running holder wins over a stopped job. Throws when a listing or the record of a listed or matched terminal cannot be read.
+// A running holder wins over a stopped job; `hidden` marks one Herdr shows with no foreground. Throws when a listing or the
+// record of a listed or matched terminal cannot be read.
 /** @param {{ hc: HerdrCommand, space: string | undefined, worktrees: Map<number, string | undefined>, except?: string, platform?: NodeJS.Platform, stoppedWindowsLaunchers?: boolean }} options */
 async function runningTerminals({ hc, space, worktrees, except, platform = process.platform, stoppedWindowsLaunchers = false }) {
-  /** @type {Map<number, { address: string, stopped: string | undefined }>} */
+  /** @type {Map<number, { address: string, stopped: string | undefined, hidden: boolean }>} */
   const running = new Map();
   const read = new Map();
   const judge = async (address, card) => {
@@ -1502,7 +1503,8 @@ async function runningTerminals({ hc, space, worktrees, except, platform = proce
         // Classify the marked launcher before checking its foreground so an ambiguous record cannot fall through to replacement.
         const launcher = stoppedWindowsLaunchers && stoppedKind(state) && isLaunchCommand(record.argv, 'launch-job')
           && windowsAbsolutePath(record.argv[0]);
-        return { ...state, running: state.running || Boolean(launcher) };
+        // Only a labelled Codex job in the launch form runs with no foreground (see interpretTerminal).
+        return { ...state, running: state.running || Boolean(launcher), hidden: record.foreground == null };
       }));
     }
     const state = read.get(address);
@@ -1510,7 +1512,7 @@ async function runningTerminals({ hc, space, worktrees, except, platform = proce
     if (!state.running || !worktrees.has(owner)) return;
     const stopped = stoppedKind(state);
     const previous = running.get(owner);
-    if (!previous || (previous.stopped && !stopped)) running.set(owner, { address, stopped });
+    if (!previous || (previous.stopped && !stopped)) running.set(owner, { address, stopped, hidden: state.hidden });
   };
   if (space) {
     for (const { address, state } of await jobTerminals(hc, ['fabraik.role=job', `fabraik.space=${space}`])) {
@@ -2083,9 +2085,8 @@ function isCodexJobRecord({ native }) {
 
 const jobRuntimeName = (name) => name === 'claude' || name === 'codex' ? name : undefined;
 
-// Trust the foreground of a stopped job only when its available runtime evidence agrees; with no foreground, a retained
-// Codex launch names the runtime, which the continuation then proves on its process. Only a `home`'s Codex job
-// carries a workflow version.
+// Trust the foreground of a stopped job only when its available runtime evidence agrees. Only a `home`'s Codex job carries a
+// workflow version.
 function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, node, home) {
   const windows = platform === 'win32';
   const launcher = windows && isLaunchCommand(argv, 'launch-job');
@@ -2096,7 +2097,7 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
     ? jobRuntimeName(windows ? win32.basename(program).toLowerCase().replace(/\.exe$/, '') : basename(program))
     : undefined;
 
-  let runtime = foreground ? jobRuntimeName(foreground.name) : retained === 'codex' ? 'codex' : undefined;
+  let runtime = jobRuntimeName(foreground.name);
   if (launcher) {
     // The tab runs the coordinator of the job's own recorded workflow version in this root's store, whose common dir is the
     // integration root's `.git`, or the root's for a job launched before pins; the record's mark never names the path.
@@ -2105,7 +2106,7 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
       ...(workflow?.mark ? [win32.join(root, '.git', STORE, /** @type {string} */ (workflow.commit), 'scripts', 'coordinator.mjs')] : [])];
     if (retained !== 'claude' || !windowsAbsolutePath(argv[0]) || !windowsAbsolutePath(node) || !sameFolder(argv[0], node, 'win32')
       || !windowsAbsolutePath(argv[1]) || !scripts.some((script) => sameFolder(argv[1], script, 'win32'))) return undefined;
-    const live = foreground?.argv;
+    const live = foreground.argv;
     if (runtime === undefined && isLaunchCommand(live, 'launch-job') && typeof foreground.name === 'string'
       && foreground.name.toLowerCase() === win32.basename(argv[0]).toLowerCase()
       && windowsAbsolutePath(live[0]) && sameFolder(live[0], argv[0], 'win32')
@@ -4361,6 +4362,11 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         }
       }
       if (stopped) {
+        // A stopped Codex job Herdr shows with no foreground is not continued in place; stopped, it resumes on its proven process.
+        if (holder?.hidden) {
+          print(`Card ${card}'s stopped Codex job ${stopped.address} was not continued in place: Herdr does not show its process; nothing was sent. hc kill ${stopped.address} stops it, and start then resumes card ${card}'s conversation.`);
+          return 1;
+        }
         if (runtimeOverride !== undefined) {
           const address = stopped.address;
           const native = await readRecord(hc, address, 'verify the stopped job runtime', (record) => record);
@@ -4369,35 +4375,29 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           if (!jobRuntime) throw new Error(`the recorded job runtime at ${address} could not be verified`);
           requireJobRuntime(jobRuntime);
         }
-        const stoppedRecord = await readRecord(hc, stopped.address, 'verify the stopped job repository binding and runtime', (record) => record);
-        const stoppedBinding = stoppedRecord?.labels?.['fabraik.repository'];
+        const stoppedBinding = verified && (await readRecord(hc, stopped.address, 'verify the stopped job repository binding', (record) => record))?.labels?.['fabraik.repository'];
         if (verified && stoppedBinding !== verified.id) {
           print(`Card ${card}'s stopped job ${stopped.address} was not continued: its record is bound to ${stoppedBinding ?? 'no repository'}, not ${repository} (${verified.id}); nothing was sent.`);
           return 1;
         }
-        // The proof follows the stopped terminal itself, not only its card's job records, which may not show it.
-        if (recordedRuntime === 'codex' || (stoppedRecord != null && isCodexJobRecord({ native: stoppedRecord }))) {
-          // A stopped Codex job carries on only where it was bound, live on its exact launch and proven process, still
-          // stopped, and a home's only with the home checked out at its workflow version; its process is re-verified just
-          // before its stop label is cleared.
+        if (entry && recordedRuntime === 'codex') {
+          // A home's stopped Codex job carries on only where it was bound, live on its exact launch, with the home checked out
+          // at its workflow version, and its process is re-verified just before its stop label is cleared.
           const { codexHome } = await readyCodexHooks({ checkCodexHooks, observeCodexBinding, root: coordinatorRoot });
           const observe = /** @type {NonNullable<typeof observeCodexBinding>} */ (observeCodexBinding);
           const address = stopped.address;
           let cause;
           try {
             const native = await readRecord(hc, address, 'verify the stopped Codex job binding', (record) => record);
-            if (native?.address !== address || native.state !== 'live' || !holder || stoppedKind(interpretTerminal(native, true)) !== holder.stopped) {
-              throw new Error('it is no longer stopped');
-            }
             const receipt = await observe({ root: coordinatorRoot, address, wait: false });
             const { binding, reverify } = await boundCodexJob(native, receipt, { root: coordinatorRoot, card, space: space.id, address, herdrApp, hc, codexHome, ...homeProof, running: true, proveProcess: proveCodexProcess });
-            cause = entry ? homeCodexPinCause({ owner: coordinatorRoot, address, native, binding }) : '';
+            cause = homeCodexPinCause({ owner: coordinatorRoot, address, native, binding });
             if (!cause) reverify();
           } catch (error) {
             cause = /** @type {Error} */ (error).message;
           }
           if (cause) {
-            print(`Card ${card}'s stopped job ${address} was not continued: ${cause}; nothing was sent. hc rm ${(old.length > 0 ? old : [address]).join(' and hc rm ')} lets start begin card ${card} afresh.`);
+            print(`Card ${card}'s stopped job ${address} was not continued: ${cause}; nothing was sent. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} afresh.`);
             return 1;
           }
         }

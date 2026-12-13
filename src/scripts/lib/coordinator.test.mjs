@@ -12219,10 +12219,10 @@ test("307 launches a Codex job under the preflight's Codex home and still recogn
   assert.ok(nativeArgv(older.job.runs()[0]).includes(home), 'the replacement launch carries the preflight\'s Codex home');
 });
 
-// new behaviour: a stopped Home Codex job that Herdr shows with no foreground is continued only on its proven native Codex
-// process, looked up under the selected Codex home when its launch predates the CODEX_HOME word, and a requested runtime
-// still meets its recorded one. Oracle: the injected process proof, which passes or throws, and the recorded Codex launch.
-test('307 continues a stopped Home Codex job that Herdr shows with no foreground on its proven process', async (t) => {
+// existing behaviour: a stopped Home Codex job is continued only on its proven native Codex process, looked up under the
+// selected Codex home when its launch predates the CODEX_HOME word, and a requested runtime still meets its recorded one.
+// Oracle: the injected process proof, which passes or throws, and the recorded Codex launch.
+test('307 continues a stopped Home Codex job only on its proven process', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const thread = '9cfca99b-cf2b-447c-a7c8-bfca98b32db7';
   const selected = { address: 't11', thread, codexHome: CODEX_PREFLIGHT_FIXTURE.codexHome };
@@ -12253,7 +12253,6 @@ test('307 continues a stopped Home Codex job that Herdr shows with no foreground
     } },
   ]) await t.test(label, async (row) => {
     const { job, start } = enrolledCodexJob(row, { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] });
-    delete job.details.t11.foreground;
     if (older) job.details.t11.argv = job.details.t11.argv.filter((word) => !word.startsWith('CODEX_HOME='));
     const proof = codexProcessProof(passes);
     const code = await start({ runtimeOverride: runtime, proveCodexProcess: proof.prove });
@@ -12273,16 +12272,13 @@ const plainStoppedCodexJob = () => {
   return stopped;
 };
 
-// new behaviour
+// existing behaviour
 test('307 refuses to continue a stopped Codex job whose proven process changes before its stop label is cleared', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const changed = 'the Codex job process, launch file or thread writer lock changed';
-  // The proof passes; the re-verifier it returns finds the process changed.
-  const prove = () => () => { throw new Error(changed); };
   for (const { label, address, setup } of [
     { label: 'a Home', address: 't11', setup: (row) => {
       const { job, start } = enrolledCodexJob(row, { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] });
-      delete job.details.t11.foreground;
       // The process changes at the Home placement read, the last Herdr read before the stop label is cleared: the re-verifier
       // passes before that read and throws after it.
       const placed = [];
@@ -12297,10 +12293,6 @@ test('307 refuses to continue a stopped Codex job whose proven process changes b
       return { job, start: () => start({ runtimeOverride: 'codex', proveCodexProcess: atPlacement }),
         ranAfter: () => assert.deepEqual(placed, [true], 'the re-verifier ran after the Home placement read') };
     } },
-    { label: 'a plain root', address: 't10', setup: () => {
-      const { job, start } = plainStoppedCodexJob();
-      return { job, start: () => start({ proveCodexProcess: prove }), ranAfter: () => {} };
-    } },
   ]) await t.test(label, async (row) => {
     const { job, start, ranAfter } = setup(row);
     const code = await start();
@@ -12313,43 +12305,13 @@ test('307 refuses to continue a stopped Codex job whose proven process changes b
   });
 });
 
-// new behaviour
-test('307 continues a stopped plain-root Codex job only on its proven process', async (t) => {
+// new behaviour: a stopped Codex job that Herdr shows with no foreground, whether a Home's, a plain root's or a holder its
+// card's job records do not show, is refused in place before any hook check, proof, label or send, naming its stop and a
+// restart. Oracle: the refusal line and the untouched terminal.
+test('307 refuses to continue in place a stopped Codex job that Herdr shows with no foreground', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  for (const { label, passes, check } of [
-    { label: 'an unproven process', passes: 0, check: ({ code, job, said }) => {
-      assert.equal(code, 1, said);
-      assert.ok(said.includes("Card 5's stopped job t10 was not continued: ") && said.includes('lacks its proven native Codex process'), said);
-      assert.equal(job.details.t10.labels['fabraik.stopped'], 'overload', said);
-      assert.deepEqual(job.calls.filter(([verb]) => verb === 'send' || verb === 'label'), [], said);
-    } },
-    { label: 'a proven process', passes: Infinity, check: ({ code, job, said, proof }) => {
-      assert.equal(code, 0, said);
-      assert.ok(job.lines.includes("Card 5's stopped job t10 was told to carry on."), said);
-      assert.equal(job.details.t10.labels['fabraik.stopped'], '', said);
-      assert.deepEqual(job.calls.filter(([verb]) => verb === 'send'), [['send', 't10', 'Carry on with card #5.']], said);
-      assert.ok(proof.calls.length > 0, said);
-      for (const call of proof.calls) {
-        assert.deepEqual(call, { address: 't10', thread: KEPT_SESSION, codexHome: CODEX_PREFLIGHT_FIXTURE.codexHome }, JSON.stringify(proof.calls));
-      }
-    } },
-  ]) await t.test(label, async () => {
-    const { job, start } = plainStoppedCodexJob();
-    const proof = codexProcessProof(passes);
-    const code = await start({ proveCodexProcess: proof.prove });
-    check({ code, job, said: `${label}: ${job.lines.join('\n')}`, proof });
-  });
-});
-
-// new behaviour: a stopped Codex holder found only through its card's registered worktree is proven itself, not passed
-// over because its card's job records show no Codex job. Oracle: the not-continued line and the kept stop label.
-test("307 refuses to continue a stopped Codex holder that its card's job records do not show", async (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
-  for (const { label, card, finishedClaude = false } of [
-    { label: 'a holder with no card label' },
-    { label: 'a holder with a non-canonical card label', card: '05' },
-    { label: 'a holder beside a finished Claude record', finishedClaude: true },
-  ]) await t.test(label, async () => {
+  /** @param {{ card?: string, finishedClaude?: boolean }} [options] */
+  const holder = ({ card, finishedClaude = false } = {}) => () => {
     const job = jobFixture({ spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, ROOT)],
       pages: [leanBoardPage([issue(11, { status: 'In progress' })])], branches: [11], worktrees: [11] });
     if (finishedClaude) {
@@ -12367,32 +12329,37 @@ test("307 refuses to continue a stopped Codex holder that its card's job records
     delete record.foreground;
     const binding = { version: 1, root: ROOT, repositoryId: 'R_1', card: 11, runStart: RUN_AT, terminalAddress: 't11',
       terminalCreatedMs: record.created_ms, parentAddress: 't0', threadId: KEPT_SESSION };
-    const code = await job.start(11, {
-      checkCodexHooks: async () => ({ status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} }),
-      readCodexBinding: () => binding,
-      proveCodexProcess: codexProcessProof().prove,
+    return { job, card: 11, address: 't11', start: (options) => job.start(11, { readCodexBinding: () => binding, ...options }) };
+  };
+  for (const { label, setup } of [
+    { label: 'a Home job', setup: (row) => {
+      const { job, start } = enrolledCodexJob(row, { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] });
+      delete job.details.t11.foreground;
+      return { job, card: 5, address: 't11', start: (options) => start({ runtimeOverride: 'codex', ...options }) };
+    } },
+    { label: 'a plain root job', setup: () => ({ ...plainStoppedCodexJob(), card: 5, address: 't10' }) },
+    { label: 'a holder with no card label', setup: holder() },
+    { label: 'a holder with a non-canonical card label', setup: holder({ card: '05' }) },
+    { label: 'a holder beside a finished Claude record', setup: holder({ finishedClaude: true }) },
+  ]) await t.test(label, async (row) => {
+    const { job, card, address, start } = setup(row);
+    const hooks = [];
+    const proof = codexProcessProof();
+    const code = await start({
+      checkCodexHooks: async ({ root }) => {
+        hooks.push(root);
+        return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} };
+      },
+      proveCodexProcess: proof.prove,
     });
     const said = `${label}: ${job.lines.join('\n')}`;
     assert.equal(code, 1, said);
-    assert.ok(said.includes("Card 11's stopped job t11 was not continued: "), said);
-    assert.equal(job.details.t11.labels['fabraik.stopped'], 'overload', said);
-    assert.deepEqual(job.calls.filter(([verb]) => verb === 'send' || verb === 'label'), [], said);
+    assert.ok(job.lines.includes(`Card ${card}'s stopped Codex job ${address} was not continued in place: Herdr does not show its process; nothing was sent. hc kill ${address} stops it, and start then resumes card ${card}'s conversation.`), said);
+    assert.equal(job.details[address].labels['fabraik.stopped'], 'overload', said);
+    assert.deepEqual(job.calls.filter(([verb]) => ['label', 'send', 'kill', 'rm', 'run'].includes(verb)), [], said);
+    assert.deepEqual(hooks, [], 'the hooks preflight is not called');
+    assert.deepEqual(proof.calls, [], 'the process proof is not called');
   });
-});
-
-// new behaviour: a stopped Codex job that starts working while its hooks are checked is no longer stopped at the final read.
-// Oracle: the not-continued line, with nothing labelled or sent.
-test('307 refuses to continue a stopped Codex job that starts working during the hook preflight', async (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const { job, start } = plainStoppedCodexJob();
-  const code = await start({ checkCodexHooks: async () => {
-    job.details.t10.status = { app: 'codex', state: 'working' };
-    return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} };
-  } });
-  const said = job.lines.join('\n');
-  assert.equal(code, 1, said);
-  assert.ok(said.includes("Card 5's stopped job t10 was not continued: ") && said.includes('is no longer stopped'), said);
-  assert.deepEqual(job.calls.filter(([verb]) => verb === 'send' || verb === 'label'), [], said);
 });
 
 // new behaviour: a process proof that returns no re-verifier proves nothing, for a stopped job's continuation and for a
@@ -12402,13 +12369,13 @@ test('307 refuses a Codex process proof that returns no re-verifier', async (t) 
   const cause = 'the proof returned no re-verifier';
   const prove = () => undefined;
 
-  await t.test('a stopped job continuation', async () => {
-    const { job, start } = plainStoppedCodexJob();
-    const code = await start({ proveCodexProcess: prove });
+  await t.test('a stopped job continuation', async (row) => {
+    const { job, start } = enrolledCodexJob(row, { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] });
+    const code = await start({ runtimeOverride: 'codex', proveCodexProcess: prove });
     const said = job.lines.join('\n');
     assert.equal(code, 1, said);
-    assert.ok(said.includes("Card 5's stopped job t10 was not continued: ") && said.includes(cause), said);
-    assert.equal(job.details.t10.labels['fabraik.stopped'], 'overload', said);
+    assert.ok(said.includes("Card 5's stopped job t11 was not continued: ") && said.includes(cause), said);
+    assert.equal(job.details.t11.labels['fabraik.stopped'], 'overload', said);
     assert.deepEqual(job.calls.filter(([verb]) => verb === 'send' || verb === 'label'), [], said);
   });
 
