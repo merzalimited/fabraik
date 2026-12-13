@@ -2,8 +2,9 @@
 # documentation build workflow use to queue pending runs instead of replacing them, and workflow-level
 # `cache-mode`, which both copies of the sweep-scope workflow, the central sweep-scope workflow and the release
 # candidate workflow use to deny their token any Actions cache, and the test and Home release proof workflows use so
-# no job restores or saves one. It also does not know the `job.workflow_repository` and `job.workflow_sha` context
-# properties, which the central sweep-scope workflow reads to check out Fabraik's own pinned commit.
+# no job restores or saves one, as does the central product documentation build workflow. It also does not know the
+# `job.workflow_repository` and `job.workflow_sha` context properties, which the central sweep-scope workflow reads
+# to check out Fabraik's own pinned commit.
 paths:
   '**/docs-site-build.yml':
     ignore:
@@ -23,5 +24,8 @@ paths:
     ignore:
       - 'unexpected key "cache-mode" for "workflow" section'
   '**/home-release-proof.yml':
+    ignore:
+      - 'unexpected key "cache-mode" for "workflow" section'
+  '**/docs-site-product-build.yml':
     ignore:
       - 'unexpected key "cache-mode" for "workflow" section'
