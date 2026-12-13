@@ -761,15 +761,19 @@ test('307 refuses a Codex bind whose process does not hold its thread writer loc
       assert.equal(lock.nlink, 2n, 'the lock has a second hard link');
       return {};
     }],
-    ["another thread's held lock renamed to this name", ({ dir, files }) => {
+    ["another thread's held lock renamed to this name", ({ files }) => {
       const other = join(dirname(files.lockFile), '123e4567-e89b-42d3-a456-426614174001.lock');
       closeSync(openSync(other, 'wx'));
-      // The rename must land on a later file system tick than the lock's birth for its change time to show it.
-      const born = lstatSync(other, { bigint: true }).birthtimeNs;
-      const probe = join(dir, 'probe');
-      let tick = 0;
-      do writeFileSync(probe, String(tick += 1)); while (lstatSync(probe, { bigint: true }).ctimeNs <= born);
       renameSync(other, files.lockFile);
+      // The rename's change time is set one tick after the lock's birth, as a rename on a later file system tick leaves it.
+      const real = fs.lstatSync;
+      t.mock.method(fs, 'lstatSync', (path, ...args) => {
+        const stats = Reflect.apply(real, fs, [path, ...args]);
+        return path === files.lockFile && args[0]?.bigint
+          ? Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { ctimeNs: stats.birthtimeNs + 1n })
+          : stats;
+      });
+      syncBuiltinESMExports();
       const renamed = lstatSync(files.lockFile, { bigint: true });
       assert.notEqual(renamed.ctimeNs, renamed.birthtimeNs, 'the rename changed the lock\'s change time');
       return {};
@@ -792,7 +796,16 @@ test('307 refuses a Codex bind whose process is not the launched native Codex fi
       terminal.argv = terminal.argv.map((word) => (word.endsWith('/bin/codex') ? 'codex' : word));
     }, ({ files }) => ({ command: ['codex', ...files.command.slice(1)] })],
     ['the launch file changed after Herdr created the terminal', undefined, ({ files, terminal }) => {
-      do writeFileSync(files.binary, 'rewritten'); while (Math.floor(lstatSync(files.binary).ctimeMs) <= terminal.created_ms);
+      writeFileSync(files.binary, 'rewritten');
+      // The launch file's change time is set one millisecond after the terminal's creation, as a rewrite on a later tick leaves it.
+      const real = fs.lstatSync;
+      t.mock.method(fs, 'lstatSync', (path, ...args) => {
+        const stats = Reflect.apply(real, fs, [path, ...args]);
+        return path === files.binary && args[0]?.bigint
+          ? Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { ctimeMs: BigInt(terminal.created_ms) + 1n })
+          : stats;
+      });
+      syncBuiltinESMExports();
       return {};
     }],
     // Herdr's creation time an hour after the launch file's change models a system clock stepped backward.

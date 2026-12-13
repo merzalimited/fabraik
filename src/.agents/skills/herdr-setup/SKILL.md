@@ -193,9 +193,9 @@ project's integration root with the executable, Codex home and session flags the
 CODEX_HOME="<Codex home>" "<Codex executable>" --no-daemon --enable default_mode_request_user_input
 ```
 
-The Codex executable is the one `mise which codex` names at the integration root when mise selects a version-addressed
-installation there, otherwise the native `codex` file that `pacman -Qlq openai-codex` lists, owned by root in folders
-only root can write; any other Codex holds startup. The Codex home is `CODEX_HOME` when set, otherwise the folder an
+The Codex executable is the version-addressed installation `mise which codex` selects; where mise selects no Codex, it
+is the native `codex` file that `pacman -Qlq openai-codex` lists, owned by root in folders only root can write. Any
+other Codex, an unversioned mise selection included, holds startup. The Codex home is `CODEX_HOME` when set, otherwise the folder an
 installed `omarchy-agent-account-home codex` prints, otherwise `~/.codex`.
 
 In Codex, open `/hooks`. Review and trust the project's enabled `PreToolUse` registrations in `.codex/hooks.json` for

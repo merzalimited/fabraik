@@ -175,7 +175,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "5b4455bca2e38f1ebadf912e8b819cdcb0ac63b8b50b44b99255fdaad81020e9"
+      "sha256": "ac6ac5333ac4dda93bd8fcbd0f82258dcc3b8b426e512ed90e6e5968f4371253"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -843,7 +843,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "5b4455bca2e38f1ebadf912e8b819cdcb0ac63b8b50b44b99255fdaad81020e9"
+      "sha256": "ac6ac5333ac4dda93bd8fcbd0f82258dcc3b8b426e512ed90e6e5968f4371253"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
@@ -1617,7 +1617,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "8248f967f7172a1d37b14576bdaf94781482dc7d487d610669b7f2120a8c3fa9"
+      "sha256": "c4b8beed413db609bee15ac73d9b5844d61cc038460eb4dc9f8b5ff86ba02193"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1633,11 +1633,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "858a6b76a4e14bdf5c658912290b09882b71a731663fac6090c33c9ff50e14d5"
+      "sha256": "8c9314ed28465fcf29a25435d830d74c542a01884dcfa8b085a2531aa5ae5d73"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "445cec8070aa4669979644730d6746b5631d26a36d9c3a2e6007f436f50f5f65"
+      "sha256": "0df6e3fa40b3882e2a6039be79d5289284df88fbffa45d534aee64b52600772c"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",

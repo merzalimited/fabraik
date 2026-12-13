@@ -12219,7 +12219,7 @@ test("307 launches a Codex job under the preflight's Codex home and still recogn
   assert.ok(nativeArgv(older.job.runs()[0]).includes(home), 'the replacement launch carries the preflight\'s Codex home');
 });
 
-// existing behaviour: a stopped Home Codex job is continued only on its proven native Codex process, looked up under the
+// new behaviour: a stopped Home Codex job is continued only on its proven native Codex process, looked up under the
 // selected Codex home when its launch predates the CODEX_HOME word, and a requested runtime still meets its recorded one.
 // Oracle: the injected process proof, which passes or throws, and the recorded Codex launch.
 test('307 continues a stopped Home Codex job only on its proven process', async (t) => {
@@ -12272,7 +12272,7 @@ const plainStoppedCodexJob = () => {
   return stopped;
 };
 
-// existing behaviour
+// new behaviour
 test('307 refuses to continue a stopped Codex job whose proven process changes before its stop label is cleared', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const changed = 'the Codex job process, launch file or thread writer lock changed';
@@ -12306,8 +12306,8 @@ test('307 refuses to continue a stopped Codex job whose proven process changes b
 });
 
 // new behaviour: a stopped Codex job that Herdr shows with no foreground, whether a Home's, a plain root's or a holder its
-// card's job records do not show, is refused in place before any hook check, proof, label or send, naming its stop and a
-// restart. The refusal promises no resume: a live check showed that hc kill closes a Home job's tab, so start cannot resume it. Oracle: the refusal line and the untouched terminal.
+// card's job records do not show, is refused in place before any hook check, proof, label or send, naming how to stop it.
+// The refusal promises no resume: a live check showed that hc kill closes a Home job's tab, so start cannot resume it. Oracle: the refusal line and the untouched terminal.
 test('307 refuses to continue in place a stopped Codex job that Herdr shows with no foreground', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   /** @param {{ card?: string, finishedClaude?: boolean }} [options] */

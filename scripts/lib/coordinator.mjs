@@ -4362,7 +4362,6 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         }
       }
       if (stopped) {
-        // A stopped Codex job Herdr shows with no foreground is not continued in place; a resume is promised only for one of the card's job records.
         // A stopped Codex job Herdr shows with no foreground is not continued in place, and no resume is promised: hc kill closes a Home job's tab.
         if (holder?.hidden) {
           print(`Card ${card}'s stopped Codex job ${stopped.address} was not continued in place: Herdr does not show its process; nothing was sent. hc kill ${stopped.address} stops it.`);

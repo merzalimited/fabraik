@@ -591,7 +591,7 @@ that file and every folder above it and none is writable by group or others.
 `307 admits only a native codex the openai-codex package records and only root can write`
 in `scripts/lib/coordinator.test.mjs` pin it. This grants no other executable source.
 
-Fifty-third, a Codex job's hooks and the coordinator's checks of a stopped or replacement Codex job prove its live
+Fifty-third, a Codex job's hooks and the coordinator's checks of a Home's stopped Codex job and of a replacement Codex job prove its live
 process by evidence a non-dumpable Codex leaves readable, not by the kernel's record of its running file, working
 folder and open files; Herdr reports no foreground for such a process. The Herdr terminal's own process must be named
 `codex`, lead its terminal's foreground process group, belong to the same user, keep the start time first read and run
@@ -608,7 +608,7 @@ after launch, which rollout file the process writes beyond the path the payload 
 with the same inode number, a change to the launch file in the millisecond Herdr created the terminal, a rename or link
 of the lock file within one file system timestamp tick of its creation, a rename of a folder above the launch file after
 Herdr created the terminal, or a moved lock where `statx` is unavailable and Node reports its change time as its birth
-time; and, as before, it accepts a forged payload naming another thread of the same Codex process.
+time; and, as before, it accepts a forged payload naming another thread of the same Codex process. A stopped Codex job outside a Home is continued, as before, with no process check.
 `307 binds a non-dumpable Codex job by its process, command line, launch file and held thread writer lock`,
 `307 refuses a Codex bind whose process does not hold its thread writer lock, writing no record`,
 `307 refuses a Codex bind whose process is not the launched native Codex file, writing no record`,
