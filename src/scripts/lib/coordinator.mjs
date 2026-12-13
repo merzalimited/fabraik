@@ -2123,7 +2123,7 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
   return undefined;
 }
 
-/** @param {{ root: string, card: number, space: string, address: string, herdrApp: HerdrCommand, hc: HerdrCommand, codexHome: string, projectRoot?: string, repositoryId?: string, prior?: CodexBinding, parent?: string, argv?: string[], replacement?: boolean, running?: boolean, choice?: { model: string, effort: string }, proveProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => (() => void) | void }} options
+/** @param {{ root: string, card: number, space: string, address: string, herdrApp: HerdrCommand, hc: HerdrCommand, codexHome: string, projectRoot?: string, repositoryId?: string, prior?: CodexBinding, parent?: string, argv?: string[], replacement?: boolean, running?: boolean, choice?: { model: string, effort: string }, proveProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options
  * `codexHome` is the preflight's Codex home, which a `fabraik.codexhome` label or launch word recording one must name,
  * the label first since a restored shell keeps only its labels; a job recorded before either existed carries none and is
  * admitted as before, with no agreement claimed.
@@ -2132,7 +2132,7 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
  * which `proveProcess` throws to refuse and which nothing proves without it; `choice` is the predecessor's recorded model and effort,
  * which a replacement's labels must carry, with its `fabraik.codexhome` label. A retained home job must also hold its bound placement.
  * Returns the binding and `reverify`, the re-verifier the process proof returned, which throws once the proven process has
- * changed; undefined where no process was proven. */
+ * changed; undefined on the predecessor path, which proves no process. */
 async function boundCodexJob(native, receipt, options) {
   const { root, card, space, address, herdrApp, hc, codexHome, projectRoot, repositoryId, prior, parent, argv, replacement = false, running = false, choice, proveProcess } = options;
   if (receipt == null) throw new Error(`the Codex binding at ${address} is unavailable`);
@@ -2190,7 +2190,7 @@ async function boundCodexJob(native, receipt, options) {
     } catch (error) {
       return `lacks its proven native Codex process (${/** @type {Error} */ (error).message})`;
     }
-    return undefined;
+    return typeof reverify === 'function' ? undefined : 'lacks its proven native Codex process (the proof returned no re-verifier)';
   };
   if (running) {
     const cause = unproven();
@@ -4163,7 +4163,7 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // that job's workflow version: it is pinned in the home's store and launched at the home's root with homeJobPrompt. A fresh
 // Codex job there checks the home's hooks first, and refuses, exit 1, unless the home is checked out at that version with no
 // tracked file changed.
-/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => (() => void) | void }} options */
+/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
 export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
   platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess, readBoard, cardKinds, ...tracker }) {
@@ -4369,30 +4369,35 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           if (!jobRuntime) throw new Error(`the recorded job runtime at ${address} could not be verified`);
           requireJobRuntime(jobRuntime);
         }
-        const stoppedBinding = verified && (await readRecord(hc, stopped.address, 'verify the stopped job repository binding', (record) => record))?.labels?.['fabraik.repository'];
+        const stoppedRecord = await readRecord(hc, stopped.address, 'verify the stopped job repository binding and runtime', (record) => record);
+        const stoppedBinding = stoppedRecord?.labels?.['fabraik.repository'];
         if (verified && stoppedBinding !== verified.id) {
           print(`Card ${card}'s stopped job ${stopped.address} was not continued: its record is bound to ${stoppedBinding ?? 'no repository'}, not ${repository} (${verified.id}); nothing was sent.`);
           return 1;
         }
-        if (recordedRuntime === 'codex') {
-          // A stopped Codex job carries on only where it was bound, live on its exact launch and proven process, and a home's
-          // only with the home checked out at its workflow version; its process is re-verified just before its stop label
-          // is cleared.
+        // The proof follows the stopped terminal itself, not only its card's job records, which may not show it.
+        if (recordedRuntime === 'codex' || (stoppedRecord != null && isCodexJobRecord({ native: stoppedRecord }))) {
+          // A stopped Codex job carries on only where it was bound, live on its exact launch and proven process, still
+          // stopped, and a home's only with the home checked out at its workflow version; its process is re-verified just
+          // before its stop label is cleared.
           const { codexHome } = await readyCodexHooks({ checkCodexHooks, observeCodexBinding, root: coordinatorRoot });
           const observe = /** @type {NonNullable<typeof observeCodexBinding>} */ (observeCodexBinding);
           const address = stopped.address;
           let cause;
           try {
             const native = await readRecord(hc, address, 'verify the stopped Codex job binding', (record) => record);
+            if (native?.address !== address || native.state !== 'live' || !holder || stoppedKind(interpretTerminal(native, true)) !== holder.stopped) {
+              throw new Error('it is no longer stopped');
+            }
             const receipt = await observe({ root: coordinatorRoot, address, wait: false });
             const { binding, reverify } = await boundCodexJob(native, receipt, { root: coordinatorRoot, card, space: space.id, address, herdrApp, hc, codexHome, ...homeProof, running: true, proveProcess: proveCodexProcess });
             cause = entry ? homeCodexPinCause({ owner: coordinatorRoot, address, native, binding }) : '';
-            if (!cause) reverify?.();
+            if (!cause) reverify();
           } catch (error) {
             cause = /** @type {Error} */ (error).message;
           }
           if (cause) {
-            print(`Card ${card}'s stopped job ${address} was not continued: ${cause}; nothing was sent. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} afresh.`);
+            print(`Card ${card}'s stopped job ${address} was not continued: ${cause}; nothing was sent. hc rm ${(old.length > 0 ? old : [address]).join(' and hc rm ')} lets start begin card ${card} afresh.`);
             return 1;
           }
         }
@@ -4760,7 +4765,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           }
         }
         // The replacement's process is re-verified after the last tracker read, just before its predecessor is removed.
-        reverify?.();
+        reverify();
         const removed = await hc(['rm', original]);
         if (removed.code !== 0) throw new Error(`hc rm ${original} failed: ${removed.stderr.trim() || `exit ${removed.code}`}`);
       });

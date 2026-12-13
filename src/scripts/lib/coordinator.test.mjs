@@ -3874,6 +3874,7 @@ const codexProcessProof = (passes = Infinity) => {
   const prove = ({ native, thread, codexHome }) => {
     calls.push({ address: native?.address, thread, codexHome });
     if (calls.length > passes) throw new Error('the native Codex process could not be proven');
+    return () => {};
   };
   return { calls, prove };
 };
