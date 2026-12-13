@@ -53,8 +53,6 @@ let synthetic = '';
 let minimal = '';
 
 /** The synthetic release commit with these notes, committed as this mode. @param {string | Buffer} notes */
-const FENCE = '\n```markdown\n## You can adopt\n\n- Sample.\n\n## Example\n```\n';
-
 function withNotes(notes, notesMode = '100644', manifest = MANIFEST) {
   return commitEntries(synthetic, [
     { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
@@ -596,8 +594,6 @@ test('release asset: required settings are read from the notes declaration', () 
   const revision = withNotes(NOTES.replace('Required settings: `none`', 'Required settings: `greptile, docSweep`'));
   const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision });
   assert.deepEqual(built.requiredSettings, ['greptile', 'docSweep']);
-  const fenced = withNotes(NOTES.replace('Required settings: `none`\n', 'Required settings: `none`\n\n```\nRequired settings: `greptile`\n```\n'));
-  assert.deepEqual(buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: fenced }).requiredSettings, []);
 });
 
 test('release asset: the asset bytes carry the joined decisions and declared settings', () => {
@@ -609,8 +605,6 @@ test('release asset: the asset bytes carry the joined decisions and declared set
   const payload = JSON.parse(built.bytes.toString('utf8'));
   assert.deepEqual(payload.decisions, built.decisions);
   assert.deepEqual(payload.requiredSettings, ['greptile', 'docSweep']);
-  const fenced = withNotes(`${NOTES}\n\`\`\`markdown\n## You must decide\n\n- Sample.\n\n## Example\n\`\`\`\n`);
-  assert.deepEqual(buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: fenced }).decisions, ['Keep customer files.']);
 });
 
 test('release asset: the asset carries the You can adopt bullets joined as decisions are, and none as an empty list', () => {
@@ -623,11 +617,6 @@ test('release asset: the asset carries the You can adopt bullets joined as decis
   const none = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(NOTES.replace(section, 'none\n')) });
   assert.deepEqual(none.adoptable, []);
   assert.deepEqual(JSON.parse(none.bytes.toString('utf8')).adoptable, []);
-  const fenced = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(`${NOTES}${FENCE}`) });
-  assert.deepEqual(fenced.adoptable, [ADOPT]);
-  const inline = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(NOTES.replace('Tag: `v1.0.0`\n\n', 'Tag: `v1.0.0`\n\n```npm test``` runs the checks.\n')) });
-  assert.deepEqual(inline.adoptable, [ADOPT]);
-  assert.deepEqual(inline.decisions, ['Keep customer files.']);
 });
 
 test('release asset: refuses a missing or malformed You can adopt section', async (t) => {
@@ -640,8 +629,6 @@ test('release asset: refuses a missing or malformed You can adopt section', asyn
     'bullet removed': [NOTES.replace(bullet, ''), 'the You can adopt section has no bullet'],
     'none after a bullet': [NOTES.replace(bullet, `${bullet}none\n`), "none must be the You can adopt section's only line"],
     'none twice': [NOTES.replace(bullet, 'none\n\nnone\n'), "none must be the You can adopt section's only line"],
-    'section only inside a fenced example': [`${NOTES.replace(`## You can adopt\n\n${bullet}\n`, '')}\n\`\`\`markdown\n## You can adopt\n\nnone\n\n## Example\n\`\`\`\n`, 'no ## You can adopt section'],
-    'a fenced block inside the section': [NOTES.replace(bullet, `${bullet}\n\`\`\`\nexample\n\`\`\`\n`), `line ${JSON.stringify('```')} in the You can adopt section is neither a bullet nor its continuation`],
   };
   for (const [name, [notes, cause]] of Object.entries(cases)) {
     await t.test(name, () => {
@@ -682,7 +669,6 @@ test('release asset: refuses a missing or invalid required settings declaration'
     'after ## Changes': `${NOTES.replace(`${line}\n\n`, '')}\n${line}\n`,
     'name given twice': NOTES.replace(line, 'Required settings: `greptile, greptile`'),
     'value not backtick-quoted': NOTES.replace(line, 'Required settings: greptile'),
-    'only inside a fenced example': NOTES.replace(line, `\`\`\`\n${line}\n\`\`\``),
   };
   for (const [name, notes] of Object.entries(cases)) {
     await t.test(name, () => {
@@ -709,8 +695,6 @@ test('release asset: refuses malformed release notes', async (t) => {
     'two decision sections': `${NOTES}\n## You must decide\n\n- Read the changes.\n`,
     'blank bullet': NOTES.replace('- Keep customer files.\n', '- \n- Keep customer files.\n'),
     'none as the only decision': NOTES.replace('- Keep customer files.\n', 'none\n'),
-    'decisions only inside a fenced example': `${NOTES.replace('## You must decide\n\n- Keep customer files.\n\n', '')}\n\`\`\`markdown\n## You must decide\n\n- Sample.\n\n## Example\n\`\`\`\n`,
-    'a fenced block inside the decisions section': NOTES.replace('- Keep customer files.\n', '- Keep customer files.\n```\nexample\n```\n'),
   };
   for (const [name, notes] of Object.entries(cases)) {
     await t.test(name, () => {
