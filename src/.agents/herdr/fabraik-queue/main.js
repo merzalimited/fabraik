@@ -32,7 +32,7 @@
 // later press replaces in place. Inbox Open selects the agent's space, tab and pane. The Decisions runtime controls
 // leave a new or stopped Coordinator's tab handling to the project's locked opener. A view's header shows when it read,
 // with Refresh and Close. Esc in a view ends a drag, else closes its open sheet, else closes the overlay, as its
-// Close control does.
+// Close control does. Ctrl+Shift+V and Shift+Insert paste the clipboard text into the focused answer box.
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { View, div, image, svg } from "gpui-kit";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
@@ -163,6 +163,8 @@ const DIGEST_ID = "fabraik-queue-digest-";
 const SHEET_CONTEXT = "FabraikQueueSheet";
 const SHEET_NEXT = "fabraik-queue-sheet-next";
 const SHEET_PREV = "fabraik-queue-sheet-prev";
+const PANEL_CONTEXT = "FabraikQueuePanel";
+const PASTE = "fabraik-queue-paste";
 // A merge report's chips by outcome, and the sentences of why it did not wait that hold whatever its level and screen.
 const REPORT_CHIPS = {
   nothing: "Merged, nothing needed you",
@@ -1299,11 +1301,12 @@ export default class Queue extends View {
     /** @type {Map<string, string>} */
     this.handled = new Map();
     // One InputState per merge answer box and answerable question, by `<key>@<version>`; the draft keys whose input
-    // holds the keyboard; and the questions whose draft a changed version cleared.
+    // holds the keyboard, each with the item and question index that made the draft; and the questions whose draft a
+    // changed version cleared.
     /** @type {Map<string, Handle>} */
     this.drafts = new Map();
-    /** @type {Set<string>} */
-    this.typing = new Set();
+    /** @type {Map<string, { item: any, index: number }>} any because an item is the parsed queue read the panel checks field by field. */
+    this.typing = new Map();
     /** @type {Set<string>} */
     this.replaced = new Set();
     // The labels picked for each question of a waiting menu that takes several, by draft key; and the asks whose answer this
@@ -1326,9 +1329,12 @@ export default class Queue extends View {
     this.focusHandle = cx.focus_handle();
     // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc.
     if (this.overlay !== null) this.focusHandle.focus();
-    // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's own deeper context, run first. A
-    // reload binds them again, which changes nothing.
+    // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's own deeper context, run first. The
+    // paste shortcuts, which Herdr binds only to its terminals, run the panel's own paste. A reload binds them again,
+    // which changes nothing.
     cx.bind_keys([
+      { keystroke: "ctrl-shift-v", action: PASTE, context: PANEL_CONTEXT },
+      { keystroke: "shift-insert", action: PASTE, context: PANEL_CONTEXT },
       { keystroke: "tab", action: SHEET_NEXT, context: SHEET_CONTEXT },
       { keystroke: "shift-tab", action: SHEET_PREV, context: SHEET_CONTEXT },
     ]);
@@ -1620,23 +1626,44 @@ export default class Queue extends View {
     const menu = item.category === "menu";
     const placeholder = menu ? MENU_PLACEHOLDER : item.category === "merge" ? "Your answer: yes, what to change, or no" : `Your answer for ${folderName(item.repository)}`;
     const state = InputState.new({ placeholder });
-    // Typing into a single-select question's box takes its picked choice back: it takes one choice or a text, never both.
-    state.on("change", (_event, cx) => {
-      this.replaced.delete(item.key);
-      if (menu && !menuForm(item)[index].multiSelect && state.value().trim() !== "") this.chosen.delete(key);
-      cx.notify();
-    });
+    state.on("change", (_event, cx) => this.draftChanged(item, key, index, cx));
     state.on("submit", (_event, cx) => {
-      // Floor and Board drafts accept input through their current card sheet.
-      if ((this.view === "floor" || this.view === "board")
-        && (!this.sheetOpen || this.opener.repository !== item.repository || this.opener.card !== item.card)) return;
-      if (this.beneathSheet()) return;
+      if (!this.draftLive(item)) return;
       if (menu) this.sendMenu(item, this.menuEntries(item), isSimple(item) ? SEND_LABEL : MENU_SEND_ALL, cx);
       else this.send(item, cx);
     });
-    state.on("focus", () => this.typing.add(key));
+    state.on("focus", () => this.typing.set(key, { item, index }));
     state.on("blur", () => this.typing.delete(key));
     return state;
+  }
+
+  // Typing into a single-select question's box takes its picked choice back: it takes one choice or a text, never both.
+  draftChanged(item, key, index, cx) {
+    this.replaced.delete(item.key);
+    if (item.category === "menu" && !menuForm(item)[index].multiSelect && this.drafts.get(key).value().trim() !== "") this.chosen.delete(key);
+    cx.notify();
+  }
+
+  // Whether the item's draft takes input now: Floor and Board drafts accept it through their current card sheet, and none
+  // while a sheet or its exit lies over the view.
+  draftLive(item) {
+    if ((this.view === "floor" || this.view === "board")
+      && (!this.sheetOpen || this.opener.repository !== item.repository || this.opener.card !== item.card)) return false;
+    return !this.beneathSheet();
+  }
+
+  // Herdr takes these shortcuts before a focused Input sees them, so an eligible press is always taken, whatever the clipboard holds.
+  paste(cx) {
+    const [entry] = this.typing;
+    if (entry === undefined) return;
+    const [key, { item, index }] = entry;
+    if (!this.draftLive(item) || this.running.has(item.key)) return;
+    cx.stop_propagation();
+    const text = cx.read_from_clipboard();
+    if (typeof text !== "string" || text === "") return;
+    this.drafts.get(key).replace(text);
+    // Herdr does not say whether replace fires change; a second run of the change changes nothing.
+    this.draftChanged(item, key, index, cx);
   }
 
   // Starts a read and returns its number, or, while one runs, queues one more however often it is asked, which starts once
@@ -3635,6 +3662,7 @@ export default class Queue extends View {
     // Every view's root takes the keys keyDown handles and the presses rootPress does.
     const page = v_flex().id("fabraik-queue").size_full().min_h(0).bg(t.surface).text_color(t.foreground).relative()
       .track_focus(this.focusHandle).on_key_down((event, cx) => this.keyDown(event, cx))
+      .key_context(PANEL_CONTEXT).on_action(PASTE, (_action, cx) => this.paste(cx))
       .on_mouse_down("left", (event, cx) => this.rootPress(event, cx));
     // The controls that open the sheet record whether the one that opened it is drawn, for focus to go back to.
     this.returnDrawn = false;
