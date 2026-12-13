@@ -6,6 +6,10 @@ onto it.
 
 ## The tracker
 
+- GitHub Projects is the only supported tracker. The last versions of the Jira, Linear, Azure Boards and Local
+  Markdown trackers, with their commands and guides, are kept at Fabraik's Git tag `archive/multi-tracker-2026-12`,
+  the recovery pointer for an installation that needs one; a board configuration or init answer naming one of them is
+  refused with that tag's name.
 - Issues are GitHub Issues on `merzalimited/fabraik`, reached through `gh`. Planned work is on the private
   Merza Limited Fabraik Project 5, read with `node scripts/board.mjs`.
 - An issue joins the board with `node scripts/board-add.mjs <issue> <Status> <Workstream>`, the Status chosen as
