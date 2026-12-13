@@ -186,11 +186,11 @@ builds, so preview only a product whose pages you trust. Run it from inside the 
 node "$distribution/scripts/fabraik.mjs" docs preview --target "$product_root"
 ```
 
-It needs a product whose current branch has a commit, a Home release whose builder is package version 3, a Home lock
-committed at `HEAD` and `gh` signed in. It refuses, creates nothing and exits 1 where the lock is not committed, the
-Home's release cannot be verified or its cached copy does not verify, or the release's builder is older than version 3.
-In that last case run `fabraik update` in the Home to a release that carries version 3. Where Git cannot be run or
-cannot read the Home's lock, it says why, creates nothing and exits 4.
+It needs a product with a commit checked out, a Home release whose builder is package version 3, a Home lock committed
+at `HEAD` and `gh` signed in. It refuses, creates nothing and exits 1 where the lock is not committed, the Home's
+release cannot be verified or its cached copy does not verify, or the release's builder is older than version 3. In that
+last case run `fabraik update` in the Home to a release that carries version 3. Where Git cannot be run or cannot read
+the Home's lock, it says why, creates nothing and exits 4.
 
 Each run builds in a fresh folder of its own, under `fabraik/docs-preview/` in your cache folder beside the release
 cache, from the Home's verified builder. It builds your profile and pages, serves the site at a local address and opens
