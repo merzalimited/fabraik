@@ -78,6 +78,7 @@ import { checkableProjectName, coordinatedHomeProjects, localHomeProject, readEn
 import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
+import { proveCodexRecord } from './lib/process-inspection.mjs';
 import { checkEnrollment, chooseCodexHome, codexBindingPath, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, readCodexBinding, readLiveCodexBinding, pinCodexExecutable, queryCodexPackage, readMiseCodex, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
 import { leadFilePath, readCap } from './lib/settings-state.mjs';
@@ -525,7 +526,7 @@ async function main(args) {
     };
     return await startJob({ root, coordinatorRoot, repository: project?.repository, card: options.card, login: options.login, runtimeOverride: options.runtimeOverride, jobChoice, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
       now: Date.now, cap: () => readCap(leadFilePath()),
-      capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, ...tracker });
+      capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker });
   } catch (error) {
     const command = options.command === 'bind-job' ? 'Codex bind read-back' : 'Coordinator command';
     const reason = /** @type {Error} */ (error).message;

@@ -1420,7 +1420,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "8166a758d58133fc30e87ffc3c24aa7867b7f93b831494e089fa0622a061430d",
+      "sha256": "2df3ef98d250fa0735b09a611febfb1903517eae60f194417d95088a7c8d2b1f",
       "executable": true
     },
     {
@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "dad291b461ad047e175ad891db5b43f1974a1ce4ea4771b1ea504fa3f47d7ca7"
+      "sha256": "026678ff29495e7f6c3dfacfd0f4055ebfa0ded224f576ee5ef44a0cf28f8012"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1633,7 +1633,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "e3064b483417c884e0db87db7276c4b7102e1dbd718a4a91f4f7581e3bb234df"
+      "sha256": "13d06e440ba972373778dfa66d3b82bb39b8bb0ed20b3f33b1f9aaa56013bba5"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/process-inspection.mjs",
-      "sha256": "cdeeb65782ff98141d722469965289fc9146ea1eb24e91001fb2a32b00789620"
+      "sha256": "8a6a399de064ac4f57a43d45acc1deb233d9ba6e43f9ab0e403cbd6a32196622"
     },
     {
       "path": "scripts/lib/process-inspection.test.mjs",
@@ -1949,7 +1949,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "e861b066099feeace563a2d4ab6339c091b164cbec67148f01c4e44ec1ff5147"
+      "sha256": "0a5d1c177e52893ad8a0857eb4b427ec705336361ac839baff3ec4f2a2163837"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

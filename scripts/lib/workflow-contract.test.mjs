@@ -477,7 +477,7 @@ test('1213 the shipped Antigravity question hook prints nothing and exits 0 when
 // Recurring cost: disposable Git fixtures and bounded hook starts, no network.
 const GUARDS = {
   claude: { hook: '.claude/hooks/block-unsafe-git.mjs', modules: [], payload: (cwd, command) => ({ cwd, tool_input: { command } }) },
-  codex: { hook: '.codex/hooks/block-unsafe-git.mjs', modules: ['scripts/lib/codex-hook-adapters.mjs', 'scripts/lib/owner-menu.mjs'], payload: (cwd, command) => ({ cwd, tool_input: { cmd: command } }) },
+  codex: { hook: '.codex/hooks/block-unsafe-git.mjs', modules: ['scripts/lib/codex-hook-adapters.mjs', 'scripts/lib/process-inspection.mjs', 'scripts/lib/owner-menu.mjs'], payload: (cwd, command) => ({ cwd, tool_input: { cmd: command } }) },
 };
 const GUARD_MODULES = [
   'scripts/lib/unsafe-git.mjs',
