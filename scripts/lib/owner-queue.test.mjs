@@ -38,9 +38,10 @@ after(() => toolkit.cleanup());
 const { act, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } = await toolkit.load('lib/owner-queue.mjs');
 const { main: readerMain } = await toolkit.load('owner-queue.mjs');
 const {
-  LINEAR_AWAITING, boardReadExec, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, linearBoard, linearIssue, membership, walkedIssue,
+  LINEAR_AWAITING, boardReadExec, boardRequestKind, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, linearBoard, linearIssue, membership, walkedIssue,
 } = await toolkit.load('lib/board-fixtures.mjs');
 const { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } = await toolkit.load('lib/board-config.mjs');
+const { DETAIL_BATCH_SIZE } = await toolkit.load('lib/board.mjs');
 
 const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 
@@ -139,12 +140,12 @@ const notFound = () => {
 };
 
 /** @param {{ page: unknown, details?: unknown, jobs: Record<string, string>, files?: Record<string, string>, dirty?: number[], digest?: string, fileTime?: (path: string) => string, issues?: unknown, items?: unknown, other?: unknown, run?: (args: string[]) => string }} options */
-const read = ({
+const read = async ({
   page, details, jobs, files = {}, dirty, digest, fileTime = notFound, issues, items,
   other = { data: { repository: details } }, run = scriptedGit(jobs, dirty, digest),
 }) => {
   const { exec, calls } = boardReadExec({ board: [page], other, issues, items });
-  const document = collect({
+  const document = await collect({
     root: ROOT, tracker: 'github', executor: exec, run, hostname: HOST, login: 'owner', fileTime, ...folder(files),
   });
   return { document, calls };
@@ -192,7 +193,7 @@ const CLEAR_PROOF = [
   '',
 ].join('\n');
 
-test('an awaiting card with a saved write-up becomes a merge item', () => {
+test('an awaiting card with a saved write-up becomes a merge item', async () => {
   const body7 = [
     '## Summary',
     '',
@@ -256,7 +257,7 @@ test('an awaiting card with a saved write-up becomes a merge item', () => {
     [join(reviewFolder(12, 'bbb12'), 'body.md')]: body12,
   };
 
-  const { document, calls } = read({ page, details, jobs: { 7: 'aaa7', 12: 'bbb12' }, files });
+  const { document, calls } = await read({ page, details, jobs: { 7: 'aaa7', 12: 'bbb12' }, files });
 
   assert.deepEqual(shown(document.items), [
     {
@@ -284,7 +285,7 @@ test('an awaiting card with a saved write-up becomes a merge item', () => {
   assert.deepEqual([7, 9, 10, 12].map((number) => detailQuery.includes(`i${number}:`)), [true, false, true, true]);
 });
 
-test('a held card shows its question even when awaiting push', () => {
+test('a held card shows its question even when awaiting push', async () => {
   const page = leanBoardPage([
     card(21, 'A parked job', 'Awaiting push'),
     card(22, 'A backlog card', 'Backlog'),
@@ -300,7 +301,7 @@ test('a held card shows its question even when awaiting push', () => {
     [join(reviewFolder(21, 'ccc21'), 'body.md')]: '## Evidence\n\nno visual change\n\n<summary>Decision card</summary>\n\nA card.\n\n</details>\n',
   };
 
-  const { document } = read({ page, details, jobs: { 21: 'ccc21' }, files });
+  const { document } = await read({ page, details, jobs: { 21: 'ccc21' }, files });
 
   assert.deepEqual(shown(document.items), [
     { card: 21, title: 'A parked job', category: 'question', question: 'Needs owner: Pick the panel colours. Job: job/21 on machine-a.', heldOn: 'machine-a' },
@@ -308,18 +309,18 @@ test('a held card shows its question even when awaiting push', () => {
   ]);
 });
 
-test('a question item names only the first line of its comment', () => {
+test('a question item names only the first line of its comment', async () => {
   const page = leanBoardPage([card(63, 'A question with a link', 'Backlog')]);
   const details = { i63: detail(63, '', ['Needs owner: Which colour?\n[click](https://example.com)']) };
 
-  const { document } = read({ page, details, jobs: {} });
+  const { document } = await read({ page, details, jobs: {} });
 
   assert.deepEqual(shown(document.items), [
     { card: 63, title: 'A question with a link', category: 'question', question: 'Needs owner: Which colour?' },
   ]);
 });
 
-test('an awaiting card names the first batch-review fact that fails', () => {
+test('an awaiting card names the first batch-review fact that fails', async () => {
   const HERE = 'Claim: machine-a, Claude Code, 2026-11-02T09:00Z';
   const complete = '## Evidence\n\nno visual change\n\n<summary>Decision card</summary>\n\nA card.\n\n</details>\n';
   const noDecisionCard = '## Evidence\n\nno visual change\n';
@@ -348,7 +349,7 @@ test('an awaiting card names the first batch-review fact that fails', () => {
   };
   const jobs = { 31: 'h31', 32: 'h32', 33: 'h33', 35: 'h35', 36: 'h36', 37: 'h37', 38: 'h38' };
 
-  const { document } = read({ page, details, jobs, files, dirty: [35] });
+  const { document } = await read({ page, details, jobs, files, dirty: [35] });
 
   const missing = (number, fact, next) => ({ card: number, title: `Card ${number}`, category: 'merge', missing: { fact, next } });
   const reopen = 'Reopen the job\'s session on this machine.';
@@ -366,14 +367,14 @@ test('an awaiting card names the first batch-review fact that fails', () => {
   ]);
 });
 
-test('an Evidence section that only mentions visual change still needs a screenshot', () => {
+test('an Evidence section that only mentions visual change still needs a screenshot', async () => {
   const HERE = 'Claim: machine-a, Claude Code, 2026-11-02T09:00Z';
   const pending = '## Evidence\n\nNo visual change evidence yet; screenshots are pending.\n\n<summary>Decision card</summary>\n\nA card.\n\n</details>\n';
   const page = leanBoardPage([card(64, 'Screenshots still pending', 'Awaiting push')]);
   const details = { i64: detail(64, '', [HERE]) };
   const files = { [join(reviewFolder(64, 'ddd64'), 'body.md')]: pending };
 
-  const { document } = read({ page, details, jobs: { 64: 'ddd64' }, files });
+  const { document } = await read({ page, details, jobs: { 64: 'ddd64' }, files });
 
   assert.deepEqual(shown(document.items), [
     {
@@ -385,21 +386,21 @@ test('an Evidence section that only mentions visual change still needs a screens
   ]);
 });
 
-test('an Evidence line that reads exactly No visual change. still counts as no visual change', () => {
+test('an Evidence line that reads exactly No visual change. still counts as no visual change', async () => {
   const HERE = 'Claim: machine-a, Claude Code, 2026-11-02T09:00Z';
   const exact = `## Evidence\n\nNo visual change.\n\n<summary>Decision card</summary>\n\nA card.\n\n</details>\n${CLEAR_PROOF}`;
   const page = leanBoardPage([card(65, 'Exactly no visual change', 'Awaiting push')]);
   const details = { i65: detail(65, waitingLine(65, 'eee65', ['body.md']), [HERE]) };
   const files = { [join(reviewFolder(65, 'eee65'), 'body.md')]: exact };
 
-  const { document } = read({ page, details, jobs: { 65: 'eee65' }, files });
+  const { document } = await read({ page, details, jobs: { 65: 'eee65' }, files });
 
   assert.deepEqual(shown(document.items), [
     { card: 65, title: 'Exactly no visual change', category: 'merge', decisionCard: 'A card.', visual: 'none', head: 'eee65', identity: ids(65, 'eee65', ['body.md']) },
   ]);
 });
 
-test('each card takes its first matching category', () => {
+test('each card takes its first matching category', async () => {
   const page = leanBoardPage([
     card(51, 'Held and waiting', 'Awaiting push'),
     card(52, 'Waiting for approval', 'Awaiting push'),
@@ -421,7 +422,7 @@ test('each card takes its first matching category', () => {
     i59: detail(59, '', []),
   };
 
-  const { document } = read({ page, details, jobs: {} });
+  const { document } = await read({ page, details, jobs: {} });
 
   const missing = { fact: 'its newest claim does not name this machine', next: 'Review it on the machine that built it.' };
   assert.deepEqual(shown(document.items), [
@@ -451,7 +452,7 @@ function settingsGit(settings = {}) {
   };
 }
 
-test('an unclaimed Ready card is never a queue item of its own', () => {
+test('an unclaimed Ready card is never a queue item of its own', async () => {
   const page = leanBoardPage([
     card(56, 'Ready and plain', 'Ready'),
     card(57, 'Ready and plain too', 'Ready'),
@@ -464,13 +465,13 @@ test('an unclaimed Ready card is never a queue item of its own', () => {
     i58: detail(58, '', ['Claim: machine-b, Codex, 2026-11-02T09:00Z']),
     i59: detail(59, '', []),
   };
-  const { document } = read({ page, details, jobs: {} });
+  const { document } = await read({ page, details, jobs: {} });
 
   assert.deepEqual(shown(document.items), [{ card: 59, title: 'Proposed: Ready and proposed', category: 'suggested' }]);
   assert.deepEqual(document.sources, [{ name: 'board', ok: true }, { name: 'details', ok: true }]);
 });
 
-test('the digest lists the last day\'s first-parent merges newest first', () => {
+test('the digest lists the last day\'s first-parent merges newest first', async () => {
   const page = leanBoardPage([]);
   const digest = [
     'c3c3c3\t2026-11-09T09:30:00+00:00\tThe queue panel shows the digest (#600)',
@@ -482,7 +483,7 @@ test('the digest lists the last day\'s first-parent merges newest first', () => 
     return '2026-11-09T10:00:00.000Z';
   };
 
-  const withFetch = read({ page, details: {}, jobs: {}, digest, fileTime: fetchedHead });
+  const withFetch = await read({ page, details: {}, jobs: {}, digest, fileTime: fetchedHead });
 
   assert.deepEqual(withFetch.document.digest, [
     { sha: 'c3c3c3', at: '2026-11-09T09:30:00+00:00', subject: 'The queue panel shows the digest (#600)' },
@@ -491,7 +492,7 @@ test('the digest lists the last day\'s first-parent merges newest first', () => 
   ]);
   assert.equal(withFetch.document.fetchedAt, '2026-11-09T10:00:00.000Z');
 
-  const neverFetched = read({ page, details: {}, jobs: {} });
+  const neverFetched = await read({ page, details: {}, jobs: {} });
   assert.deepEqual(neverFetched.document.digest, []);
   assert.equal(neverFetched.document.fetchedAt, null);
 });
@@ -499,7 +500,7 @@ test('the digest lists the last day\'s first-parent merges newest first', () => 
 // The sources that failed, whatever else was read.
 const failedSources = (document) => document.sources.filter((source) => !source.ok);
 
-test('a failed source is reported with its cause', (t) => {
+test('a failed source is reported with its cause', async (t) => {
   const unresolved = leanNode({ id: 'PVTI_unresolved', content: { __typename: 'Issue', title: 'Content that did not resolve' }, status: 'Backlog', routing: 'Platform' });
   const page = leanBoardPage([card(7, 'A ready card', 'Ready'), card(8, 'A waiting card', 'Awaiting push'), unresolved]);
   const other = (args) => {
@@ -523,7 +524,7 @@ test('a failed source is reported with its cause', (t) => {
     };
   };
 
-  const unread = read({ page, other, jobs: {} });
+  const unread = await read({ page, other, jobs: {} });
 
   assert.deepEqual(failedSources(unread.document), [
     { name: 'board', ok: false, error: '1 card(s) could not be read on this scan: their content did not resolve' },
@@ -532,14 +533,14 @@ test('a failed source is reported with its cause', (t) => {
   assert.deepEqual(shown(unread.document.items), []);
 
   // A GitHub board that exists and lists nothing is an empty board, not a failed source.
-  const empty = read({ page: leanBoardPage([]), details: {}, jobs: {} });
+  const empty = await read({ page: leanBoardPage([]), details: {}, jobs: {} });
   assert.deepEqual(failedSources(empty.document), []);
   assert.deepEqual(shown(empty.document.items), []);
 
   // A merge digest that cannot be read is null, never the empty list that reads as "nothing merged".
   const waiting = leanBoardPage([card(12, 'A backlog card', 'Backlog')]);
   const waitingDetails = { i12: detail(12, '', []) };
-  const unreadableDigest = read({
+  const unreadableDigest = await read({
     page: waiting,
     details: waitingDetails,
     jobs: {},
@@ -557,7 +558,7 @@ test('a failed source is reported with its cause', (t) => {
 
   // Without the worktree list no waiting card can be judged, so none is shown as a merge.
   const here = detail(13, '', ['Claim: machine-a, Claude Code, 2026-11-02T09:00Z']);
-  const noWorktrees = read({
+  const noWorktrees = await read({
     page: leanBoardPage([card(13, 'A waiting card', 'Awaiting push')]),
     details: { i13: here },
     jobs: {},
@@ -588,7 +589,7 @@ test('a failed source is reported with its cause', (t) => {
   assert.equal(refused.stdout, '');
 });
 
-test('a card whose comments were not all read is reported and never classified', () => {
+test('a card whose comments were not all read is reported and never classified', async () => {
   const page = leanBoardPage([card(7, 'A ready card', 'Ready'), card(8, 'A ready card with an older page', 'Ready')]);
   // Card 8's loaded comment is a held question, so a reader that classified partial evidence would emit it.
   const other = (args) => {
@@ -612,7 +613,7 @@ test('a card whose comments were not all read is reported and never classified',
     };
   };
 
-  const { document } = read({ page, other, jobs: {} });
+  const { document } = await read({ page, other, jobs: {} });
 
   assert.deepEqual(failedSources(document), [{ name: 'details', ok: false, error: 'card 8: older page offline' }]);
   assert.deepEqual(shown(document.items), [
@@ -625,7 +626,7 @@ const NO_WAITING_VERSION = {
   next: 'Finish any change request in chat, or reopen the job\'s session on this machine.',
 };
 
-test('a merge item is missing only where its card ends with a waiting version that does not match its worktree', () => {
+test('a merge item is missing only where its card ends with a waiting version that does not match its worktree', async () => {
   const HERE = 'Claim: machine-a, Claude Code, 2026-11-02T09:00Z';
   const head = '6'.repeat(40);
   const names = ['body.md', 'screenshot-1.png'];
@@ -647,18 +648,18 @@ test('a merge item is missing only where its card ends with a waiting version th
     ['a parked line', 'Scope of card 66.\nParked: from the queue panel', complete],
     ['a matching line', `Scope of card 66.\n${waitingLine(66, head, names)}`, complete],
   ];
-  const observed = rows.map(([row, body]) => {
+  const observed = await Promise.all(rows.map(async ([row, body]) => {
     const page = leanBoardPage([card(66, 'A waiting card', 'Awaiting push')]);
-    const { document } = read({ page, details: { i66: detail(66, body, [HERE]) }, jobs: { 66: head }, files });
+    const { document } = await read({ page, details: { i66: detail(66, body, [HERE]) }, jobs: { 66: head }, files });
     return { row, items: shown(document.items) };
-  });
+  }));
   assert.deepEqual(observed, rows.map(([row, , item]) => ({ row, items: [item] })));
 });
 
 // A deliver menu draws its Yes only where the version its job asked about is the version its merge shows, so a complete
 // merge item carries the proof it was judged on: its worktree's head and the identities of its saved write-up and
 // screenshots, as a waiting line names them.
-test('a complete merge item carries the head and identity of the proof it was judged on', () => {
+test('a complete merge item carries the head and identity of the proof it was judged on', async () => {
   const HERE = 'Claim: machine-a, Claude Code, 2026-11-02T09:00Z';
   const head = '5'.repeat(40);
   const names = ['body.md', 'screenshot-1.png', 'screenshot-2.png'];
@@ -669,7 +670,7 @@ test('a complete merge item carries the head and identity of the proof it was ju
   };
   for (const body of ['Scope of card 67.', `Scope of card 67.\n${waitingLine(67, head, names)}`]) {
     const page = leanBoardPage([card(67, 'A card with a proof', 'Awaiting push')]);
-    const { document } = read({ page, details: { i67: detail(67, body, [HERE]) }, jobs: { 67: head }, files });
+    const { document } = await read({ page, details: { i67: detail(67, body, [HERE]) }, jobs: { 67: head }, files });
     const [item] = shown(document.items);
     assert.equal(item.missing, undefined, `the merge is complete: ${JSON.stringify(item)}`);
     assert.deepEqual({ head: item.head, identity: item.identity }, { head, identity: ids(67, head, names) }, `its proof, under the card body ${JSON.stringify(body)}`);
@@ -680,7 +681,7 @@ test('a complete merge item carries the head and identity of the proof it was ju
 // listed it, its column, its place within that column, the open blockers, the newest claim and the first queue item it
 // waits on. A Done card is left out, and a card whose comments were not all read says so and shows no claim or wait. A
 // GitHub board says it moves and places cards, and each card it read carries a version.
-test('every open card of a fixed board carries its column, place, open blockers, claim, what it waits on, its outcome and its job worktree', () => {
+test('every open card of a fixed board carries its column, place, open blockers, claim, what it waits on, its outcome and its job worktree', async () => {
   const claimed = leanNode({
     id: 'PVTI_11',
     content: { __typename: 'Issue', number: 11, title: 'A claimed job', blockers: [{ number: 3, state: 'OPEN' }, { number: 4, state: 'CLOSED', stateReason: 'COMPLETED' }] },
@@ -713,7 +714,7 @@ test('every open card of a fixed board carries its column, place, open blockers,
     };
   };
 
-  const { document } = read({ page, other, jobs: { 11: 'a'.repeat(40) } });
+  const { document } = await read({ page, other, jobs: { 11: 'a'.repeat(40) } });
 
   assert.deepEqual(unversioned(document.board), {
     moves: true,
@@ -727,12 +728,12 @@ test('every open card of a fixed board carries its column, place, open blockers,
   });
 });
 
-test('a board that cannot be read is null, never empty', () => {
-  const offline = collect({
+test('a board that cannot be read is null, never empty', async () => {
+  const offline = await collect({
     root: ROOT, tracker: 'github', executor: () => { throw new Error('gh: offline'); }, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
   // A GitHub board that exists and lists nothing is an empty board: available, with no cards.
-  const { document: empty } = read({ page: leanBoardPage([]), details: {}, jobs: {} });
+  const { document: empty } = await read({ page: leanBoardPage([]), details: {}, jobs: {} });
 
   assert.deepEqual(failedSources(offline), [{ name: 'board', ok: false, error: 'gh: offline' }]);
   assert.deepEqual(failedSources(empty), []);
@@ -741,12 +742,12 @@ test('a board that cannot be read is null, never empty', () => {
   assert.deepEqual(empty.board.cards, []);
 });
 
-test('a board that stays unavailable is reported in plain words with no raw command', () => {
+test('a board that stays unavailable is reported in plain words with no raw command', async () => {
   const pauses = [];
   // A failed `gh` call as Node's execFileSync throws it when GitHub's error body is not JSON.
   const unavailable = () => Object.assign(new Error('Command failed: gh api graphql --paginate --slurp -f query=...\ngh: HTTP 503\n'), { status: 1, stderr: 'gh: HTTP 503\n' });
 
-  const document = collect({
+  const document = await collect({
     root: ROOT, tracker: 'github', executor: () => { throw unavailable(); }, pause: (ms) => pauses.push(ms), run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
 
@@ -756,10 +757,10 @@ test('a board that stays unavailable is reported in plain words with no raw comm
   assert.deepEqual(pauses, [1000, 4000, 9000]);
 });
 
-test('a board read refused for an expired sign-in is reported in plain words, with the raw failure as its details', () => {
+test('a board read refused for an expired sign-in is reported in plain words, with the raw failure as its details', async () => {
   const refused = Object.assign(new Error('Command failed: gh api graphql -f query=q\ngh: Bad credentials (HTTP 401)\n'), { status: 1, stderr: 'gh: Bad credentials (HTTP 401)\n' });
 
-  const document = collect({
+  const document = await collect({
     root: ROOT, tracker: 'github', executor: () => { throw refused; }, pause: () => {}, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
 
@@ -771,12 +772,198 @@ test('a board read refused for an expired sign-in is reported in plain words, wi
   });
 });
 
+// A `start` as `ghStart` gives one: it records each request it starts and resolves it to its outcome, a function that
+// returns `answer`'s reply or throws its failure. A request `holds` picks stays pending until the test releases it,
+// with the failure it should settle with, if any; every other request settles at once. `peak.pending` is the largest
+// number of requests held at one time.
+/** @param {(args: string[]) => string} answer @param {(args: string[]) => boolean} holds */
+function heldStart(answer, holds) {
+  /** @type {string[][]} */
+  const started = [];
+  /** @type {{ request: string[], release: (failure?: Error) => void }[]} */
+  const held = [];
+  const peak = { pending: 0 };
+  /** @param {string[]} request @param {Error} [failure] */
+  const outcome = (request, failure) => {
+    if (failure !== undefined) return () => { throw failure; };
+    try {
+      const reply = answer(request);
+      return () => reply;
+    } catch (error) {
+      return () => { throw error; };
+    }
+  };
+  const start = (/** @type {string[]} */ request) => {
+    started.push(request);
+    if (!holds(request)) return Promise.resolve(outcome(request));
+    return new Promise((resolve) => {
+      const entry = { request, release: (/** @type {Error | undefined} */ failure) => {
+        held.splice(held.indexOf(entry), 1);
+        resolve(outcome(request, failure));
+      } };
+      held.push(entry);
+      peak.pending = Math.max(peak.pending, held.length);
+    });
+  };
+  return { start, started, held, peak };
+}
+
+// One turn of the event loop: every promise a settled read resolved has run on by the end of it. The tests wait on
+// it, never on a held read, so a collector that starts nothing ends at an assertion instead of hanging.
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+const IDENTITY_READ = 'api user --jq .login';
+const requestKind = (args) => (args.join(' ') === IDENTITY_READ ? 'identity' : boardRequestKind(args));
+
+// new behaviour: the queue's opening reads need no reply of one another, so they are in flight together: the gh
+// login, the project listing without its Done cards and the open issue walk. The recently updated walk is read after
+// the open walk answered, as fetchBoard reads it, and the login the queue reports is the one the identity read printed.
+test('collect starts the identity, the Done-filtered listing and the open issue walk together, and the recently updated walk only after', async () => {
+  const replies = {
+    board: [leanBoardPage([card(10, 'A ready card', 'Ready')])],
+    other: (/** @type {string[]} */ args) => (args.join(' ') === IDENTITY_READ ? 'signed-in-owner\n' : { data: { repository: { i10: detail(10, '', []) } } }),
+  };
+  const answers = boardReadExec(replies);
+  const { exec, calls } = boardReadExec(replies);
+  let holding = true;
+  const reads = heldStart(answers.exec, () => holding);
+
+  const collecting = collect({
+    root: ROOT, tracker: 'github', executor: exec, start: reads.start, run: scriptedGit({}), hostname: HOST, fileTime: notFound, ...folder({}),
+  });
+  await turn();
+
+  assert.deepEqual(reads.started.map(requestKind).sort(), ['board', 'identity', 'issues']);
+  const listing = reads.started.find((args) => boardRequestKind(args) === 'board');
+  assert.match(/** @type {string[]} */ (listing).join(' '), /-status:Done/);
+  assert.deepEqual(reads.started.find((args) => requestKind(args) === 'identity'), ['api', 'user', '--jq', '.login']);
+  assert.ok(!calls.some((args) => boardRequestKind(args) === 'closedIssues'), calls.map((args) => args.join(' ')).join('\n'));
+
+  holding = false;
+  for (const entry of [...reads.held]) entry.release();
+  await turn();
+  const document = await collecting;
+
+  assert.ok(calls.some((args) => boardRequestKind(args) === 'closedIssues'), calls.map((args) => args.join(' ')).join('\n'));
+  assert.equal(document.notifications.login, 'signed-in-owner');
+});
+
+// new behaviour: card details are read in batches of DETAIL_BATCH_SIZE cards, at most four batches in flight, the
+// next starting as one settles; a batch that fails leaves exactly its own cards unread, whatever order batches settle in.
+test('collect reads card details at most four batches at a time and attributes each card', async () => {
+  const numbers = Array.from({ length: 5 * DETAIL_BATCH_SIZE }, (_, index) => index + 1);
+  const isDetailRead = (/** @type {string[]} */ args) => (args.find((arg) => arg.startsWith('query=')) ?? '').includes('CardDetails');
+  const replies = {
+    board: [leanBoardPage(numbers.map((number) => card(number, `Card ${number}`, 'Ready')))],
+    other: (/** @type {string[]} */ args) => {
+      const query = args.find((arg) => arg.startsWith('query=')) ?? '';
+      const asked = [...query.matchAll(/\bi(\d+): issue\(number:/g)].map(([, number]) => Number(number));
+      return { data: { repository: Object.fromEntries(asked.map((number) => [`i${number}`, detail(number, '', [])])) } };
+    },
+  };
+  const answers = boardReadExec(replies);
+  const { exec } = boardReadExec(replies);
+  const reads = heldStart(answers.exec, isDetailRead);
+  const detailsStarted = () => reads.started.filter(isDetailRead);
+
+  const collecting = collect({
+    root: ROOT, tracker: 'github', executor: exec, start: reads.start, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+  });
+  await turn();
+
+  assert.equal(detailsStarted().length, 4);
+  assert.equal(reads.held.length, 4);
+
+  // The second batch settles first and fails.
+  /** @type {{ release: (failure?: Error) => void }} */ (reads.held[1]).release(new Error('gh: batch offline'));
+  await turn();
+
+  assert.equal(detailsStarted().length, 5);
+  for (const entry of [...reads.held]) entry.release();
+  await turn();
+  const document = await collecting;
+
+  assert.equal(reads.peak.pending, 4);
+  const failedCards = Array.from({ length: DETAIL_BATCH_SIZE }, (_, index) => DETAIL_BATCH_SIZE + 1 + index);
+  assert.deepEqual(document.sources.find((source) => source.name === 'details'), {
+    name: 'details', ok: false, error: failedCards.map((number) => `card ${number}: gh: batch offline`).join('; '),
+  });
+  assert.deepEqual(document.board.cards.filter((entry) => entry.unread !== undefined).map((entry) => entry.card), failedCards);
+});
+
+// new behaviour: card #326, review repair R2. Oracle: card AC4 and the job base's attribution, where a batch whose
+// request cannot be built is that batch's failure. A malformed board reply gives card 11 its number as text: the cards of
+// 11's batch are unread, the next batch is still read, and the collection finishes.
+test('a card number that cannot build its detail request fails only its own batch', async () => {
+  const first = Array.from({ length: DETAIL_BATCH_SIZE }, (_, index) => index + 1);
+  const second = [DETAIL_BATCH_SIZE + 1, DETAIL_BATCH_SIZE + 2];
+  const { exec } = boardReadExec({
+    board: [leanBoardPage([...first, ...second].map((number) => card(number === 11 ? '11' : number, `Card ${number}`, 'Ready')))],
+    other: (/** @type {string[]} */ args) => {
+      const query = args.find((arg) => arg.startsWith('query=')) ?? '';
+      const asked = [...query.matchAll(/\bi(\d+): issue\(number:/g)].map(([, number]) => Number(number));
+      return { data: { repository: Object.fromEntries(asked.map((number) => [`i${number}`, detail(number, '', [])])) } };
+    },
+  });
+
+  let document;
+  await assert.doesNotReject(async () => {
+    document = await collect({
+      root: ROOT, tracker: 'github', executor: exec, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+    });
+  });
+
+  const details = document.sources.find((source) => source.name === 'details');
+  assert.equal(details?.ok, false, JSON.stringify(details));
+  assert.deepEqual(details.error.split('; ').map((entry) => /^card (\S+): ./.exec(entry)?.[1]), first.map(String));
+  assert.deepEqual(document.board.cards.filter((entry) => entry.unread !== undefined).map((entry) => String(entry.card)), first.map(String));
+  assert.deepEqual(document.board.cards.filter((entry) => entry.unread === undefined).map((entry) => entry.card), second);
+});
+
+// new behaviour: card #326, review repair R3. Oracle: retryTransient's admission rule, that a retry starts only if its
+// wait plus a repeat of the failed attempt's own length still ends within the 90 s budget. The listing fails with HTTP 503
+// 100 ms after it started while the open issue walk settles 50 s in: 50 s, the 1 s wait and 100 ms end well inside the
+// budget, so the listing is asked once more and the board is read whole. Time spent waiting on the sibling is not the
+// listing's attempt. The clock is Date's, which the read's retry budget keeps time by.
+test('an opening read that failed quickly keeps its own retry room while a sibling read is still running', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  /** @type {number[]} */
+  const pauses = [];
+  const unavailable = Object.assign(new Error('Command failed: gh api graphql --paginate --slurp -f query=...\ngh: HTTP 503\n'), { status: 1, stderr: 'gh: HTTP 503\n' });
+  const replies = { board: [leanBoardPage([card(10, 'A ready card', 'Ready')])], other: { data: { repository: { i10: detail(10, '', []) } } } };
+  const answers = boardReadExec(replies);
+  const { exec, calls } = boardReadExec(replies);
+  const reads = heldStart(answers.exec, (args) => ['board', 'issues'].includes(boardRequestKind(args)));
+  const heldRead = (/** @type {string} */ kind) => {
+    const entry = reads.held.find(({ request }) => boardRequestKind(request) === kind);
+    assert.ok(entry, `the ${kind} read is in flight`);
+    return entry;
+  };
+
+  const collecting = collect({
+    root: ROOT, tracker: 'github', executor: exec, start: reads.start, pause: (ms) => pauses.push(ms), run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+  });
+  await turn();
+  t.mock.timers.setTime(100);
+  heldRead('board').release(unavailable);
+  await turn();
+  t.mock.timers.setTime(50_000);
+  heldRead('issues').release();
+  const document = await collecting;
+
+  assert.deepEqual({
+    pauses,
+    retries: calls.filter((args) => boardRequestKind(args) === 'board').length,
+    board: document.sources.find((source) => source.name === 'board'),
+  }, { pauses: [1000], retries: 1, board: { name: 'board', ok: true } });
+});
+
 // A board read that is whole on GitHub keeps the board's own order, and every other read has none to keep: a card
 // GitHub's listing left out is read back after the listed ones, and the other trackers list their cards by id or key.
 // A GitHub board still moves and places cards and versions each one it read; another tracker's board does none of them.
-test('a board read that recovered omitted cards, or another tracker\'s, carries no order and says why', (t) => {
+test('a board read that recovered omitted cards, or another tracker\'s, carries no order and says why', async (t) => {
   const omitted = { id: 'PVTI_12', content: { __typename: 'Issue', number: 12, title: 'An omitted card' }, status: 'Ready', routing: 'Platform' };
-  const recovered = read({
+  const recovered = await read({
     page: leanBoardPage([card(10, 'A listed card', 'Ready')]),
     details: { i10: detail(10, '', []), i12: detail(12, '', []) },
     jobs: {},
@@ -816,7 +1003,7 @@ test('a board read that recovered omitted cards, or another tracker\'s, carries 
   const never = () => {
     throw new Error('neither a pull request nor an approval is asked on a markdown board');
   };
-  const markdown = collect({
+  const markdown = await collect({
     root: ROOT, tracker: 'markdown', executor: never, run: scriptedGit({}), hostname: HOST, login: null, fileTime: notFound, ...folder({}),
   });
 
@@ -832,13 +1019,13 @@ test('a board read that recovered omitted cards, or another tracker\'s, carries 
   });
 });
 
-test('a board whose worktrees could not be read explains why its waits are unreadable', () => {
+test('a board whose worktrees could not be read explains why its waits are unreadable', async () => {
   const { exec } = boardReadExec({ board: [leanBoardPage([card(8, 'A ready card', 'Ready')])], other: { data: { repository: { i8: detail(8, '', []) } } } });
   const run = (args) => {
     if (args[0] === 'worktree') throw new Error('fatal: not a git repository');
     return scriptedGit({})(args);
   };
-  const document = collect({
+  const document = await collect({
     root: ROOT, tracker: 'github', executor: exec, run, hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
 
@@ -853,7 +1040,7 @@ test('a board whose worktrees could not be read explains why its waits are unrea
 
 // A GitHub board card carries whether the tracker holds the show-me-first marker on it, read with the board and so
 // present on a card whose details were not read; labels that are not text give the cause, never an absent marker.
-test('ANTI-REGRESSION: each GitHub board card carries its show-me-first marker as the tracker holds it, and a card whose labels are not text as unread, never off', () => {
+test('ANTI-REGRESSION: each GitHub board card carries its show-me-first marker as the tracker holds it, and a card whose labels are not text as unread, never off', async () => {
   const page = leanBoardPage([
     card(10, 'A card marked in lower case', 'Ready', ['bug', 'show-me-first']),
     card(11, 'A card marked in another case with spaces', 'In progress', [' Show-Me-First ']),
@@ -874,7 +1061,7 @@ test('ANTI-REGRESSION: each GitHub board card carries its show-me-first marker a
     };
   };
 
-  const { document } = read({ page, other, jobs: {} });
+  const { document } = await read({ page, other, jobs: {} });
 
   assert.deepEqual(document.board.cards.map((entry) => [entry.card, entry.showFirst]), [
     [10, true],
@@ -888,39 +1075,39 @@ test('ANTI-REGRESSION: each GitHub board card carries its show-me-first marker a
 });
 
 // A card's version binds a board move to the card as the panel drew it: what the owner approves and where it lands.
-test('a card version is fixed by its number, title, column, place and body and by nothing else the board shows', () => {
+test('a card version is fixed by its number, title, column, place and body and by nothing else the board shows', async () => {
   // Card `number` as a board read draws it: listed after card 9, which is in `before`, with its own title, column, open
   // blockers and body and comments, read beside the job heads `jobs`.
   /** @param {{ number?: number, title?: string, column?: string, before?: string, blockers?: { number: number, state: string }[], body?: string, comments?: string[], jobs?: Record<string, string> }} [options] */
-  const drawn = ({
+  const drawn = async ({
     number = 11, title = 'A versioned card', column = 'Ready', before = 'In progress', blockers = [], body = 'Scope of the card.', comments = [], jobs = {},
   } = {}) => {
     const page = leanBoardPage([
       card(9, 'A card listed first', before),
       leanNode({ id: `PVTI_${number}`, content: { __typename: 'Issue', number, title, blockers }, status: column, routing: 'Platform' }),
     ]);
-    const { document } = read({ page, details: { i9: detail(9, '', []), [`i${number}`]: detail(number, body, comments) }, jobs });
+    const { document } = await read({ page, details: { i9: detail(9, '', []), [`i${number}`]: detail(number, body, comments) }, jobs });
     return document.board.cards.find((entry) => entry.card === number);
   };
-  const base = drawn();
+  const base = await drawn();
   assert.match(String(base.version), /^[0-9a-f]{64}$/);
-  assert.equal(drawn().version, base.version, 'the same card read again keeps its version');
+  assert.equal((await drawn()).version, base.version, 'the same card read again keeps its version');
 
   const changed = {
-    number: drawn({ number: 12 }),
-    title: drawn({ title: 'A renamed card' }),
-    column: drawn({ column: 'Backlog' }),
-    place: drawn({ before: 'Ready' }),
-    body: drawn({ body: 'Another scope.' }),
+    number: await drawn({ number: 12 }),
+    title: await drawn({ title: 'A renamed card' }),
+    column: await drawn({ column: 'Backlog' }),
+    place: await drawn({ before: 'Ready' }),
+    body: await drawn({ body: 'Another scope.' }),
   };
   assert.deepEqual([base, changed.column, changed.place].map((entry) => [entry.column, entry.order]), [['Ready', 1], ['Backlog', 1], ['Ready', 2]]);
   assert.deepEqual(Object.entries(changed).filter(([, entry]) => entry.version === base.version).map(([name]) => name), []);
 
   const kept = {
-    claim: drawn({ comments: ['Claim: machine-a, Claude Code, 2026-11-01T09:00Z'] }),
-    waitsOn: drawn({ comments: ['Needs owner: Which colour?'] }),
-    worktree: drawn({ jobs: { 11: 'a'.repeat(40) } }),
-    blockers: drawn({ blockers: [{ number: 3, state: 'OPEN' }] }),
+    claim: await drawn({ comments: ['Claim: machine-a, Claude Code, 2026-11-01T09:00Z'] }),
+    waitsOn: await drawn({ comments: ['Needs owner: Which colour?'] }),
+    worktree: await drawn({ jobs: { 11: 'a'.repeat(40) } }),
+    blockers: await drawn({ blockers: [{ number: 3, state: 'OPEN' }] }),
   };
   assert.deepEqual([kept.claim.claim, kept.waitsOn.waitsOn, kept.worktree.worktree, kept.blockers.blockers],
     [{ machine: 'machine-a', runtime: 'Claude Code' }, 'question', worktreeOf(11), [3]]);
@@ -1232,12 +1419,12 @@ const modelReaders = (model) => {
  * @param {Model} model
  * @param {{ login?: string | null, host?: string }} [options]
  */
-function collectModel(model, { login = 'owner', host = HOST } = {}) {
+async function collectModel(model, { login = 'owner', host = HOST } = {}) {
   const { exec, calls } = actExec(model);
-  return { document: collect({ ...modelReaders(model), hostname: host, tracker: 'github', executor: exec, login }), calls };
+  return { document: await collect({ ...modelReaders(model), hostname: host, tracker: 'github', executor: exec, login }), calls };
 }
 
-const versionsOf = (model, options) => new Map(collectModel(model, options).document.items.map((item) => [item.card, item.version]));
+const versionsOf = async (model, options) => new Map((await collectModel(model, options)).document.items.map((item) => [item.card, item.version]));
 
 // `act` over the model: the writes it made, the body files it named, the lines it logged, and the line it refused with
 // where it refused. The login it is given is what the model's login read prints, or null where that read cannot be
@@ -1295,26 +1482,26 @@ const greptileSettings = (greptile, claudeReviewFallback = undefined) => JSON.st
 });
 
 // new behaviour: current fallback without an owner skip clears the queue's reviewer hold with Greptile off.
-test('ANTI-REGRESSION: owner queue judges saved sign-off fallback against fetched settings and its job head', (t) => {
+test('ANTI-REGRESSION: owner queue judges saved sign-off fallback against fetched settings and its job head', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-28T18:12:42.000Z') });
   /** @param {typeof CLAUDE_REVIEW_FALLBACK} [claudeReviewFallback] */
-  const collectReview = (greptile, head, review, prose = '', claudeReviewFallback = undefined) => {
+  const collectReview = async (greptile, head, review, prose = '', claudeReviewFallback = undefined) => {
     const model = actModel();
     model.settingText = greptileSettings(greptile, claudeReviewFallback);
     model.files[join(reviewFolder(8, H8), 'body.md')] = writeUp('Card 8 reads once.',
       `No visual change.\n\n${prose}Reviewed commit: ${head}`, proofOf({ review }));
-    const { document, calls } = collectModel(model);
+    const { document, calls } = await collectModel(model);
     const item = shown(document.items).find((each) => each.card === 8 && each.category === 'merge');
     assert.ok(item);
     return { item, calls };
   };
   const signOff = 'outside a Herdr job also: sign-off';
-  const current = collectReview(true, H8, SIGN_OFF_FALLBACK_REVIEW);
+  const current = await collectReview(true, H8, SIGN_OFF_FALLBACK_REVIEW);
   assert.equal(current.item.reason, signOff, 'current review with Greptile enabled');
 
-  const control = collectReview(true, H8, SIGN_OFF_ADD_ON_REVIEW);
+  const control = await collectReview(true, H8, SIGN_OFF_ADD_ON_REVIEW);
   assert.equal(control.item.reason, signOff, 'ordinary settled sign-off control');
-  const literal = collectReview(true, H8, SIGN_OFF_FALLBACK_REVIEW, 'Review context: \uFFFD\n\n');
+  const literal = await collectReview(true, H8, SIGN_OFF_FALLBACK_REVIEW, 'Review context: \uFFFD\n\n');
   assert.equal(literal.item.reason, signOff, 'valid UTF-8 containing a literal replacement character');
   assert.deepEqual(current.calls, control.calls);
   const cardEightOptionReads = control.calls.filter((args) => args.at(-1) === 'number=8');
@@ -1322,14 +1509,14 @@ test('ANTI-REGRESSION: owner queue judges saved sign-off fallback against fetche
   assert.deepEqual(literal.calls, control.calls);
 
   const check = `check; ${signOff}`;
-  /** @type {[string, ReturnType<typeof collectReview>, string][]} */
+  /** @type {[string, Awaited<ReturnType<typeof collectReview>>, string][]} */
   const rows = [
-    ['owner-skip review with Greptile disabled', collectReview(false, H8, SIGN_OFF_FALLBACK_REVIEW), check],
-    ['stale review with Greptile enabled', collectReview(true, H7, SIGN_OFF_FALLBACK_REVIEW), check],
-    ['current fallback with Greptile disabled', collectReview(false, H8, SIGN_OFF_DISABLED_REVIEW), signOff],
-    ['stale fallback with Greptile disabled', collectReview(false, H7, SIGN_OFF_DISABLED_REVIEW), check],
-    ['current Antigravity fallback with its model set and Greptile disabled', collectReview(false, H8, SIGN_OFF_ANTIGRAVITY_REVIEW, '', CLAUDE_REVIEW_FALLBACK), signOff],
-    ['current Antigravity fallback with no model set and Greptile disabled', collectReview(false, H8, SIGN_OFF_ANTIGRAVITY_REVIEW), check],
+    ['owner-skip review with Greptile disabled', await collectReview(false, H8, SIGN_OFF_FALLBACK_REVIEW), check],
+    ['stale review with Greptile enabled', await collectReview(true, H7, SIGN_OFF_FALLBACK_REVIEW), check],
+    ['current fallback with Greptile disabled', await collectReview(false, H8, SIGN_OFF_DISABLED_REVIEW), signOff],
+    ['stale fallback with Greptile disabled', await collectReview(false, H7, SIGN_OFF_DISABLED_REVIEW), check],
+    ['current Antigravity fallback with its model set and Greptile disabled', await collectReview(false, H8, SIGN_OFF_ANTIGRAVITY_REVIEW, '', CLAUDE_REVIEW_FALLBACK), signOff],
+    ['current Antigravity fallback with no model set and Greptile disabled', await collectReview(false, H8, SIGN_OFF_ANTIGRAVITY_REVIEW), check],
   ];
   assert.deepEqual(rows.map(([label, row]) => ({ label, reason: row.item.reason, calls: row.calls })),
     rows.map(([label, , reason]) => ({ label, reason, calls: control.calls })));
@@ -1367,22 +1554,22 @@ test('ANTI-REGRESSION: a held merge names each reason its saved write-up holds, 
   const outsideHerdr = (holds) => `outside a Herdr job also: ${holds}`;
 
   // The wait level is read from fetched main's settings; at `always` every card waits, whatever its write-up holds.
-  await t.test('at always every merge also waits on the level, after the reasons its write-up holds', () => {
-    const { document } = collectModel(heldModel({ settingText: '{"version":1,"waitForOwner":"always"}' }));
+  await t.test('at always every merge also waits on the level, after the reasons its write-up holds', async () => {
+    const { document } = await collectModel(heldModel({ settingText: '{"version":1,"waitForOwner":"always"}' }));
     const items = mergesOf(document);
     const named = (number) => items.find((item) => item.card === number);
     assert.deepEqual(named(8), { card: 8, title: 'A merge with no visual change', category: 'merge', decisionCard: 'Card 8 reads once.', visual: 'none', reason: outsideHerdr(everyCardWaits), ...proof8 });
     assert.deepEqual(named(11), held(11, `check; ${outsideHerdr(everyCardWaits)}`));
     assert.deepEqual(named(13), held(13, `check; ${outsideHerdr(`beyond-card, sign-off, hard-to-undo, ${everyCardWaits}`)}`));
   });
-  await t.test('at when-needed a merge holds only its write-up reasons', () => {
-    const { document } = collectModel(heldModel({ settingText: '{"version":1,"waitForOwner":"when-needed"}' }));
+  await t.test('at when-needed a merge holds only its write-up reasons', async () => {
+    const { document } = await collectModel(heldModel({ settingText: '{"version":1,"waitForOwner":"when-needed"}' }));
     const items = mergesOf(document);
     assert.deepEqual(items.find((item) => item.card === 8), { card: 8, title: 'A merge with no visual change', category: 'merge', decisionCard: 'Card 8 reads once.', visual: 'none', ...proof8 });
     assert.deepEqual(items.find((item) => item.card === 11), held(11, 'check'));
   });
-  await t.test('a level that cannot be read is a failed source and leaves no merge clear', () => {
-    const { document } = collectModel(heldModel({ settingOid: 'not-an-object' }));
+  await t.test('a level that cannot be read is a failed source and leaves no merge clear', async () => {
+    const { document } = await collectModel(heldModel({ settingOid: 'not-an-object' }));
     assert.equal(document.sources.filter((source) => !source.ok).length, 1, `one failed source: ${JSON.stringify(document.sources)}`);
     const merges = mergesOf(document);
     assert.ok(merges.length >= 2);
@@ -1390,7 +1577,7 @@ test('ANTI-REGRESSION: a held merge names each reason its saved write-up holds, 
   });
 
   const model = heldModel();
-  const items = shown(collectModel(model).document.items).filter((item) => item.category === 'merge' && item.card >= 8);
+  const items = shown((await collectModel(model)).document.items).filter((item) => item.category === 'merge' && item.card >= 8);
   const named = (number) => items.find((item) => item.card === number);
 
   assert.deepEqual([named(8), named(11), named(12), named(13)], [
@@ -1407,7 +1594,7 @@ test('ANTI-REGRESSION: a held merge names each reason its saved write-up holds, 
   }
 });
 
-test('ANTI-REGRESSION: a merge card carrying show-me-first waits naming it, and work on screen waits at on-screen', () => {
+test('ANTI-REGRESSION: a merge card carrying show-me-first waits naming it, and work on screen waits at on-screen', async () => {
   const model = (settingText, marked = []) => {
     const built = Object.assign(actModel(), { settingText });
     for (const number of marked) built.cards[number].labels = ['show-me-first'];
@@ -1419,20 +1606,20 @@ test('ANTI-REGRESSION: a merge card carrying show-me-first waits naming it, and 
   const outsideHerdr = (holds) => `outside a Herdr job also: ${holds}`;
 
   // A card with no visual change still shows its decision card and says so, and the label alone holds it.
-  const { document } = collectModel(model(level('when-needed'), [8]));
+  const { document } = await collectModel(model(level('when-needed'), [8]));
   assert.deepEqual(shown(document.items).find((item) => item.card === 8),
     { card: 8, title: 'A merge with no visual change', category: 'merge', decisionCard: 'Card 8 reads once.', visual: 'none', reason: 'show-me-first',
       head: H8, identity: ids(8, H8, ['body.md']) });
   assert.equal(reasonOf(document, 7), undefined, 'a card without the label is not held by it');
-  assert.equal(reasonOf(collectModel(model(level('when-needed'))).document, 8), undefined);
-  assert.equal(reasonOf(collectModel(model(level('always'), [8])).document, 8), `show-me-first; ${outsideHerdr(everyCardWaits)}`);
+  assert.equal(reasonOf((await collectModel(model(level('when-needed')))).document, 8), undefined);
+  assert.equal(reasonOf((await collectModel(model(level('always'), [8]))).document, 8), `show-me-first; ${outsideHerdr(everyCardWaits)}`);
 
   // At on-screen the work on screen waits and work with no visual change merges, so a marked card is held only by its label.
-  const onScreen = collectModel(model(level('on-screen'))).document;
+  const onScreen = (await collectModel(model(level('on-screen')))).document;
   assert.equal(reasonOf(onScreen, 7), outsideHerdr('on-screen'));
   assert.equal(reasonOf(onScreen, 8), undefined);
-  assert.equal(reasonOf(collectModel(model(level('on-screen'), [7, 8])).document, 7), `show-me-first; ${outsideHerdr('on-screen')}`);
-  assert.equal(reasonOf(collectModel(model(level('on-screen'), [8])).document, 8), 'show-me-first');
+  assert.equal(reasonOf((await collectModel(model(level('on-screen'), [7, 8]))).document, 7), `show-me-first; ${outsideHerdr('on-screen')}`);
+  assert.equal(reasonOf((await collectModel(model(level('on-screen'), [8]))).document, 8), 'show-me-first');
 
   // A "no visual change" line quoted in a fenced code block is not the write-up saying it, as the guard reads it, and
   // the label is matched by its name trimmed and lower-cased, so a near-miss spelling still holds the card.
@@ -1441,8 +1628,8 @@ test('ANTI-REGRESSION: a merge card carrying show-me-first waits naming it, and 
   const nearMiss = model(level('when-needed'));
   nearMiss.cards[8].labels = [' Show-Me-First '];
   assert.deepEqual({
-    'on-screen, no visual change quoted in a fence': reasonOf(collectModel(quoted).document, 7),
-    'when-needed, a card labelled " Show-Me-First "': reasonOf(collectModel(nearMiss).document, 8),
+    'on-screen, no visual change quoted in a fence': reasonOf((await collectModel(quoted)).document, 7),
+    'when-needed, a card labelled " Show-Me-First "': reasonOf((await collectModel(nearMiss)).document, 8),
   }, {
     'on-screen, no visual change quoted in a fence': outsideHerdr('on-screen'),
     'when-needed, a card labelled " Show-Me-First "': 'show-me-first',
@@ -1492,9 +1679,9 @@ function homeJobQueue(t) {
 }
 
 // A Home job's policy is its Home's fetched main, so an item judged on the clone's own fetched main would wait.
-test("ANTI-REGRESSION: a Home job's queue item takes the Home's wait level, not its clone's", (t) => {
+test("ANTI-REGRESSION: a Home job's queue item takes the Home's wait level, not its clone's", async (t) => {
   const { head, read } = homeJobQueue(t);
-  const document = read();
+  const document = await read();
 
   assert.deepEqual(failedSources(document), []);
   const merge = shown(document.items).find((item) => item.card === 7);
@@ -1521,7 +1708,7 @@ test("ANTI-REGRESSION: a Home job whose entry records a clone outside the Home's
 
 // new behaviour: a Home whose fetched main or project list cannot be read is one failed source, so the queue keeps every
 // other item and fails only the Home job's.
-test("ANTI-REGRESSION: an unreadable Home fails only its own job's queue item and keeps the healthy siblings", (t) => {
+test("ANTI-REGRESSION: an unreadable Home fails only its own job's queue item and keeps the healthy siblings", async (t) => {
   const question = 'Needs owner: Which tracker should this use?';
   for (const [row, unreadable, cause] of /** @type {[string, (home: string) => void, RegExp][]} */ ([
     ['no fetched main', (home) => realGit(home, 'update-ref', '-d', 'refs/remotes/origin/main'), /fetched main/],
@@ -1532,8 +1719,8 @@ test("ANTI-REGRESSION: an unreadable Home fails only its own job's queue item an
     realGit(join(home, 'projects', 'enrolled'), 'worktree', 'add', '-q', '-b', 'job/8', join(home, 'worktrees', 'enrolled', 'job-8'));
     unreadable(home);
     let document;
-    assert.doesNotThrow(() => {
-      document = read([card(8, 'A second Home merge', 'Awaiting push'), card(22, 'A backlog card', 'Backlog')], {
+    await assert.doesNotReject(async () => {
+      document = await read([card(8, 'A second Home merge', 'Awaiting push'), card(22, 'A backlog card', 'Backlog')], {
         i8: detail(8, 'Scope of card 8.', ['Claim: machine-a, Claude Code, 2026-11-02T09:00Z']),
         i22: detail(22, '', [question]),
       });
@@ -1557,14 +1744,14 @@ test("ANTI-REGRESSION: an unreadable Home fails only its own job's queue item an
   }
 });
 
-test('ANTI-REGRESSION: a merge card whose labels are not text is reported unreadable on its own, and its sibling still reads', () => {
+test('ANTI-REGRESSION: a merge card whose labels are not text is reported unreadable on its own, and its sibling still reads', async () => {
   // Card 7's board answer gives a label that is not text; card 8 is healthy and carries show-me-first.
   const model = Object.assign(actModel(), { settingText: '{"version":1,"waitForOwner":"when-needed"}' });
   // @ts-expect-error a number among the labels, passed on purpose to prove the label read refuses it
   model.cards[7].labels = [7];
   model.cards[8].labels = ['show-me-first'];
 
-  const { document } = collectModel(model);
+  const { document } = await collectModel(model);
   const merge = (number) => document.items.find((item) => item.card === number && item.category === 'merge');
   assert.equal(merge(8)?.reason, 'show-me-first', 'the healthy sibling keeps its own hold');
   assert.deepEqual(merge(7)?.missing, {
@@ -1573,11 +1760,11 @@ test('ANTI-REGRESSION: a merge card whose labels are not text is reported unread
   });
 });
 
-test('every queue item carries a version bound to what the panel shows, the account and the local proof', () => {
-  const baseline = versionsOf(actModel());
+test('every queue item carries a version bound to what the panel shows, the account and the local proof', async () => {
+  const baseline = await versionsOf(actModel());
   assert.deepEqual([...baseline.keys()], [7, 8, 9, 21, 22, 23, 54, 55]);
   for (const [number, version] of baseline) assert.match(String(version), /^[0-9a-f]{64}$/, `card ${number}'s version`);
-  assert.deepEqual(versionsOf(actModel()), baseline, 'the same inputs give the same versions');
+  assert.deepEqual(await versionsOf(actModel()), baseline, 'the same inputs give the same versions');
   /** @type {[string, Edit, number[]][]} */
   const rows = [
     ['the title', (model) => { model.cards[23].title = 'A local job\'s renamed question'; }, [23]],
@@ -1595,15 +1782,15 @@ test('every queue item carries a version bound to what the panel shows, the acco
     ['the saved identity', (model) => { model.files[join(reviewFolder(9, H9), 'screenshot-2.png')] = ''; }, [9]],
   ];
   const changed = (versions) => [...baseline].filter(([number, version]) => versions.get(number) !== version).map(([number]) => number);
-  const observed = rows.map(([row, change]) => {
+  const observed = await Promise.all(rows.map(async ([row, change]) => {
     const model = actModel();
     change(model);
-    return { row, changed: changed(versionsOf(model)) };
-  });
-  observed.push({ row: 'the account', changed: changed(versionsOf(actModel(), { login: 'someone' })) });
+    return { row, changed: changed(await versionsOf(model)) };
+  }));
+  observed.push({ row: 'the account', changed: changed(await versionsOf(actModel(), { login: 'someone' })) });
   assert.deepEqual(observed, [...rows.map(([row, , cards]) => ({ row, changed: cards })), { row: 'the account', changed: [...baseline.keys()] }]);
 
-  const items = shown(collectModel(actModel()).document.items);
+  const items = shown((await collectModel(actModel())).document.items);
   const scoped = items.find((item) => item.card === 54);
   assert.equal(typeof scoped.scope, 'string', 'a suggestion with both sections carries its scope');
   for (const line of ['## What to build', 'A Keep control.', '## Acceptance criteria', '- [ ] Keep files it.']) assert.ok(scoped.scope.includes(line), `its scope holds ${line}`);
@@ -1611,12 +1798,12 @@ test('every queue item carries a version bound to what the panel shows, the acco
   assert.equal(Object.hasOwn(items.find((item) => item.card === 55), 'scope'), false, 'a suggestion lacking a section has no scope');
 });
 
-test('ANTI-REGRESSION: a question names the computer its hold\'s Job sentence names, and names none where that sentence cannot be read', () => {
+test('ANTI-REGRESSION: a question names the computer its hold\'s Job sentence names, and names none where that sentence cannot be read', async () => {
   // Card 22's one comment is its hold; the reader runs on machine-a.
-  const questionOf = (body) => {
+  const questionOf = async (body) => {
     const model = actModel();
     model.cards[22].comments[0].body = body;
-    return collectModel(model).document.items.find((item) => item.card === 22);
+    return (await collectModel(model)).document.items.find((item) => item.card === 22);
   };
   for (const [why, body, machine] of [
     ['another computer', 'Needs owner: Which tracker? Job: job/22 on machine-b.', 'machine-b'],
@@ -1625,7 +1812,7 @@ test('ANTI-REGRESSION: a question names the computer its hold\'s Job sentence na
     ['the sentence that ends the line, past one the question quotes', 'Needs owner: Is "Job: job/22 on machine-c." right? Job: job/22 on machine-b.', 'machine-b'],
     ['the first line alone', 'Needs owner: Which tracker? Job: job/22 on machine-b.\nMore words. Job: job/22 on machine-c.', 'machine-b'],
     ['spaces after the sentence', 'Needs owner: Which tracker? Job: job/22 on machine-b.  \nMore words.', 'machine-b'],
-  ]) assert.equal(questionOf(body).heldOn, machine, `${why}: the question names ${machine}`);
+  ]) assert.equal((await questionOf(body)).heldOn, machine, `${why}: the question names ${machine}`);
   for (const [why, body] of [
     ['no Job sentence', 'Needs owner: Which tracker should this use?'],
     ['another card\'s Job sentence', 'Needs owner: Which tracker? Job: job/24 on machine-b.'],
@@ -1637,21 +1824,21 @@ test('ANTI-REGRESSION: a question names the computer its hold\'s Job sentence na
     ['an empty name', 'Needs owner: Which tracker? Job: job/22 on .'],
     ['a name of 254 characters', `Needs owner: Which tracker? Job: job/22 on ${'m'.repeat(254)}.`],
   ]) {
-    const item = questionOf(body);
+    const item = await questionOf(body);
     assert.equal(item.category, 'question', `${why}: the card is still a question`);
     assert.equal(Object.hasOwn(item, 'heldOn'), false, `${why}: the question names no computer, got ${item.heldOn}`);
   }
 });
 
 // new behaviour: a merge answer goes to the coordinator chat, so no card comment shapes the merge item.
-test('ANTI-REGRESSION: a waiting merge item carries no answer read from its card comments', () => {
+test('ANTI-REGRESSION: a waiting merge item carries no answer read from its card comments', async () => {
   const answerLine = (head, names, words) => `Owner answer: job/7 at ${head} ${ids(7, head, names)}: ${words}`;
   const answer = answerLine(H7, ['body.md', 'screenshot-1.png'], 'yes');
   // The editor-aware card read of card 7, by which an answer was once read.
   const cardRead = (args) => args.some((arg) => arg.startsWith('query=') && arg.includes('comments(first: 100)')) && args.includes('number=7');
   // Card 7's item with its version left out, since the version binds every comment.
   const unversioned = (document) => Object.fromEntries(Object.entries(document.items.find((item) => item.card === 7)).filter(([key]) => key !== 'version'));
-  const expected = unversioned(collectModel(actModel()).document);
+  const expected = unversioned((await collectModel(actModel())).document);
   // Each row: card 7 with one more comment, by `login`, and an executor that fails the card read where `failing`.
   /** @type {[string, string, string, boolean?][]} */
   const rows = [
@@ -1660,7 +1847,7 @@ test('ANTI-REGRESSION: a waiting merge item carries no answer read from its card
     ['an answer quoted after other text', `Quote: ${answer}`, 'owner'],
     ['an answer whose card read fails', answer, 'owner', true],
   ];
-  const observed = rows.map(([row, body, login, failing]) => {
+  const observed = await Promise.all(rows.map(async ([row, body, login, failing]) => {
     const model = actModel();
     model.cards[7].comments.push(comment(7, 3100, body, login));
     const { exec } = actExec(model);
@@ -1668,16 +1855,16 @@ test('ANTI-REGRESSION: a waiting merge item carries no answer read from its card
       if (failing && cardRead(args)) throw new Error('gh: comments unreadable');
       return exec(args);
     };
-    const document = collect({ ...modelReaders(model), hostname: HOST, tracker: 'github', executor, login: 'owner' });
+    const document = await collect({ ...modelReaders(model), hostname: HOST, tracker: 'github', executor, login: 'owner' });
     return { row, item: unversioned(document), commentSource: document.sources.some((source) => source.name === 'card 7 comments') };
-  });
+  }));
   assert.deepEqual(observed, rows.map(([row]) => ({ row, item: expected, commentSource: false })));
   assert.equal(Object.hasOwn(expected, 'actedOnBy') || Object.hasOwn(expected, 'answered'), false, 'the item names no one who acts and no answer');
 });
 
 // new behaviour: a merge answer goes to the coordinator chat, so no card comment marks a board card answered, whether
 // its merge item is complete or misses a fact.
-test('ANTI-REGRESSION: a board card never carries answered whatever its card comments record', () => {
+test('ANTI-REGRESSION: a board card never carries answered whatever its card comments record', async () => {
   const names = ['body.md', 'screenshot-1.png'];
   const answerLine = (head, words, identity = names) => `Owner answer: job/7 at ${head} ${ids(7, head, identity)}: ${words}`;
   /** @param {{ body?: string | null, login?: string }} [options] */
@@ -1707,22 +1894,22 @@ test('ANTI-REGRESSION: a board card never carries answered whatever its card com
     };
     return collect({ ...modelReaders(model), hostname: HOST, tracker: 'github', executor, login: 'owner' });
   };
-  const of = (model) => collectModel(model).document;
+  const of = async (model) => (await collectModel(model)).document;
 
-  const dirtyAnswered = of(rebuilding());
+  const dirtyAnswered = await of(rebuilding());
   const rows = [
-    ['an answer for the shown head and identity by the owner', of(modelWith())],
-    ['no answer', of(modelWith({ body: null }))],
-    ['an answer for another head', of(modelWith({ body: answerLine(H8, 'yes') }))],
-    ['an answer with another identity', of(modelWith({ body: answerLine(H7, 'yes', ['body.md']) }))],
-    ['an answer by another account', of(modelWith({ login: 'someone' }))],
-    ['a comment read that fails', unreadable(modelWith())],
+    ['an answer for the shown head and identity by the owner', await of(modelWith())],
+    ['no answer', await of(modelWith({ body: null }))],
+    ['an answer for another head', await of(modelWith({ body: answerLine(H8, 'yes') }))],
+    ['an answer with another identity', await of(modelWith({ body: answerLine(H7, 'yes', ['body.md']) }))],
+    ['an answer by another account', await of(modelWith({ login: 'someone' }))],
+    ['a comment read that fails', await unreadable(modelWith())],
     ['a dirty worktree, its recorded waiting version answered by the owner', dirtyAnswered],
-    ['a moved head with no saved write-up, the recorded waiting version answered by the owner', of(rebuilding({ dirty: false, moved: true }))],
-    ['a dirty worktree, an answer for another head', of(rebuilding({ reply: answerLine(H8, 'fix it') }))],
-    ['a dirty worktree, an answer by another account', of(rebuilding({ login: 'someone' }))],
-    ['a dirty worktree, a card body with no waiting version', of(rebuilding({ body: 'Scope of card 7.' }))],
-    ['a dirty worktree, a comment read that fails', unreadable(rebuilding())],
+    ['a moved head with no saved write-up, the recorded waiting version answered by the owner', await of(rebuilding({ dirty: false, moved: true }))],
+    ['a dirty worktree, an answer for another head', await of(rebuilding({ reply: answerLine(H8, 'fix it') }))],
+    ['a dirty worktree, an answer by another account', await of(rebuilding({ login: 'someone' }))],
+    ['a dirty worktree, a card body with no waiting version', await of(rebuilding({ body: 'Scope of card 7.' }))],
+    ['a dirty worktree, a comment read that fails', await unreadable(rebuilding())],
   ];
   assert.deepEqual(
     rows.map(([row, document]) => {
@@ -1774,12 +1961,12 @@ test('ANTI-REGRESSION: a panel answer on a changed, foreign or impersonated item
   };
   // The positive control: the unchanged merge is put aside by its ordinary tracker route.
   const control = actModel();
-  const controlled = await acting(control, { card: 7, action: 'park', version: versionsOf(control).get(7) });
+  const controlled = await acting(control, { card: 7, action: 'park', version: (await versionsOf(control)).get(7) });
   const observed = [{ row: 'the current put-aside', writes: controlled.writes.length, refused: controlled.refused }];
   for (const [row, { item, ...request }, before, after, fixed, tracker] of rows) {
     const model = actModel();
     before?.(model);
-    const version = versionsOf(model).get(item ?? request.card);
+    const version = (await versionsOf(model)).get(item ?? request.card);
     after?.(model);
     const { writes, refused } = await acting(model, { ...request, version }, { tracker });
     observed.push({ row, writes: writes.length, refused: refusal(refused, fixed) });
@@ -1807,14 +1994,14 @@ test('each panel action writes exactly its existing route', async () => {
       { args: ['project', 'item-edit', '--id', 'PVTI_55', '--project-id', 'PVT_act', '--field-id', 'PVTSSF_status', '--single-select-option-id', 'opt-done'] },
     ]],
   ];
-  assert.deepEqual(shown(collectModel(actModel()).document.items).find((item) => item.card === 9), {
+  assert.deepEqual(shown((await collectModel(actModel())).document.items).find((item) => item.card === 9), {
     card: 9, title: 'A merge whose card names another version', category: 'merge', missing: NO_WAITING_VERSION,
   });
   const observed = [];
   const placeholders = [];
   for (const [row, request] of rows) {
     const model = actModel();
-    const { calls, writes, bodyFiles, refused } = await acting(model, { ...request, version: versionsOf(model).get(request.card) });
+    const { calls, writes, bodyFiles, refused } = await acting(model, { ...request, version: (await versionsOf(model)).get(request.card) });
     observed.push({ row, writes, refused, left: bodyFiles.filter((path) => existsSync(path)) });
     placeholders.push(...calls.filter((args) => args.some((arg) => /\{owner\}|\{repo\}/.test(arg))));
   }
@@ -1871,7 +2058,7 @@ test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub, Linear an
 
   // GitHub: card 7 of the act model, with its screenshot.
   const model = actModel();
-  const version = versionsOf(model).get(7);
+  const version = (await versionsOf(model)).get(7);
   const github = actExec(model);
   const toGitHub = relayer();
   await relayAnswer({ ...modelReaders(model), tracker: 'github', executor: github.exec, login: 'owner', card: 7, version, reply, relay: toGitHub.relay, output: QUIET });
@@ -1891,7 +2078,7 @@ test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub, Linear an
     };
     return { readers, calls: board.calls };
   };
-  const linearVersion = linearQueue.collect(linearReaders().readers).items.find((item) => item.card === 'ENG-7').version;
+  const linearVersion = (await linearQueue.collect(linearReaders().readers)).items.find((item) => item.card === 'ENG-7').version;
   const linear = linearReaders();
   const toLinear = relayer();
   await linearQueue.relayAnswer({ ...linear.readers, card: 'ENG-7', version: linearVersion, reply: 'yes', relay: toLinear.relay, output: QUIET });
@@ -1903,7 +2090,7 @@ test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub, Linear an
   const waitingLine = (key) => `Scope of ENG-7.\n\nWaiting version: job/${key} ${LINEAR_HEAD} ${linearIdentity} run r1`;
   for (const [row, key] of [['Linear waiting line', 'ENG-7'], ['Linear waiting line of a longer key', 'ENG-70'], ['Linear waiting line in another case', 'eng-7']]) {
     const waiting = linearReaders(waitingLine(key));
-    const shown = linearQueue.collect(waiting.readers).items.find((item) => item.card === 'ENG-7')?.version;
+    const shown = (await linearQueue.collect(waiting.readers)).items.find((item) => item.card === 'ENG-7')?.version;
     const toWaiting = relayer();
     try {
       await linearQueue.relayAnswer({ ...waiting.readers, card: 'ENG-7', version: shown, reply: 'yes', relay: toWaiting.relay, output: QUIET });
@@ -1915,7 +2102,7 @@ test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub, Linear an
   const markdownGh = [];
   const markdownReaders = markdown.readers((args) => { markdownGh.push(args); throw new Error('unexpected gh on a Markdown board'); });
   const markdownState = () => [realGit(toolkit.root, 'for-each-ref'), realGit(toolkit.root, 'status', '--porcelain'), readFileSync(markdown.cardFile, 'utf8')];
-  const markdownVersion = collect(markdownReaders).items.find((item) => item.card === 7)?.version;
+  const markdownVersion = (await collect(markdownReaders)).items.find((item) => item.card === 7)?.version;
   const before = markdownState();
   const toMarkdown = relayer();
   await relayAnswer({ ...markdownReaders, card: 7, version: markdownVersion, reply: 'yes', relay: toMarkdown.relay, output: QUIET });
@@ -1940,7 +2127,7 @@ test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub, Linear an
   };
   for (const [row, request, after, sent = relayer(), fixed] of rows) {
     const refusing = actModel();
-    const shownVersion = versionsOf(refusing).get(request.card);
+    const shownVersion = (await versionsOf(refusing)).get(request.card);
     after?.(refusing);
     const { exec, writes } = actExec(refusing);
     let refused;
@@ -1972,7 +2159,7 @@ test('a Markdown merge is relayable only on the claim branch job/<card> (local),
   };
   const readers = repository.readers(executor);
   const observe = async () => {
-    const item = collect(readers).items.find((found) => found.card === 7);
+    const item = (await collect(readers)).items.find((found) => found.card === 7);
     const sent = relayer();
     let refused;
     try {
@@ -2076,7 +2263,7 @@ test('ANTI-REGRESSION: Undo takes back park, keep and drop while the card is as 
     model.cards[number].closed = false;
     before?.(model);
     const snapshot = cardState(model.cards[number]);
-    const acted = await acting(model, { card: number, action, version: versionsOf(model).get(number) });
+    const acted = await acting(model, { card: number, action, version: (await versionsOf(model)).get(number) });
     after?.(model);
     const { writes, refused } = await undoing(model, { card: number, action, record: recordOf(acted.logged) });
     if (Array.isArray(outcome)) {
@@ -2185,10 +2372,10 @@ function omittedModel() {
 }
 
 // Card `number` as the model's board read draws it, or undefined where the read has no board or no such card.
-const boardCard = (model, number) => collectModel(model).document.board?.cards.find((entry) => entry.card === number);
+const boardCard = async (model, number) => (await collectModel(model)).document.board?.cards.find((entry) => entry.card === number);
 
 // The cards of the model's Ready column, read back in board order.
-const readyCards = (model) => collectModel(model).document.board.cards.filter((entry) => entry.column === 'Ready').map((entry) => entry.card);
+const readyCards = async (model) => (await collectModel(model)).document.board.cards.filter((entry) => entry.column === 'Ready').map((entry) => entry.card);
 
 // The writes a move makes, as `actExec` records them: card `number`'s Status set to `column`, and its position write
 // after card `after`'s item, or first where `after` is null.
@@ -2205,7 +2392,7 @@ const positionWrite = (number, after) => ({ position: { item: `PVTI_${number}`, 
  * @param {{ tracker?: string, change?: Edit }} [options]
  */
 async function moving(model, request, { tracker = 'github', change } = {}) {
-  const version = 'version' in request ? request.version : boardCard(model, request.card)?.version;
+  const version = 'version' in request ? request.version : (await boardCard(model, request.card))?.version;
   change?.(model);
   const { exec, writes } = actExec(model);
   const logged = [];
@@ -2224,7 +2411,7 @@ test('Move to Ready places the card after the last ranked Ready card, then write
   for (const number of [31, 37]) {
     const model = moveModel();
     const { writes, logged, refused } = await moving(model, { card: number, move: 'ready' });
-    observed.push({ number, writes, refused, last: logged.at(-1), ready: readyCards(model) });
+    observed.push({ number, writes, refused, last: logged.at(-1), ready: await readyCards(model) });
   }
   assert.deepEqual(observed, [31, 37].map((number) => ({
     number, writes: [positionWrite(number, 35), statusWrite(number, 'Ready')], refused: undefined, last: `owner-queue: card ${number}: ready written`, ready: [32, 33, 34, 35, number],
@@ -2237,7 +2424,7 @@ test('the first card moved to an empty build order makes no position write', asy
 
   const { writes, logged, refused } = await moving(model, { card: 31, move: 'ready' });
 
-  assert.deepEqual({ writes, refused, last: logged.at(-1), ready: readyCards(model) },
+  assert.deepEqual({ writes, refused, last: logged.at(-1), ready: await readyCards(model) },
     { writes: [statusWrite(31, 'Ready')], refused: undefined, last: 'owner-queue: card 31: ready written', ready: [31] });
 });
 
@@ -2246,7 +2433,7 @@ test('Back to Backlog writes Backlog and makes no position write', async () => {
 
   const { writes, logged, refused } = await moving(model, { card: 34, move: 'backlog' });
 
-  assert.deepEqual({ writes, refused, last: logged.at(-1), ready: readyCards(model) },
+  assert.deepEqual({ writes, refused, last: logged.at(-1), ready: await readyCards(model) },
     { writes: [statusWrite(34, 'Backlog')], refused: undefined, last: 'owner-queue: card 34: backlog written', ready: [32, 33, 35] });
 });
 
@@ -2258,7 +2445,7 @@ test('Move up places the card after the card two ranks above it, and first from 
   for (const [number] of rows) {
     const model = moveModel();
     const { writes, logged, refused } = await moving(model, { card: number, move: 'up' });
-    observed.push({ number, writes, refused, last: logged.at(-1), ready: readyCards(model) });
+    observed.push({ number, writes, refused, last: logged.at(-1), ready: await readyCards(model) });
   }
   assert.deepEqual(observed, rows.map(([number, after, ready]) => ({
     number, writes: [positionWrite(number, after)], refused: undefined, last: `owner-queue: card ${number}: up written`, ready,
@@ -2273,7 +2460,7 @@ test('a place move puts a Ready card at the place it names in the build order, p
   for (const [number, to] of rows) {
     const model = moveModel();
     const { writes, logged, refused } = await moving(model, { card: number, move: 'place', to });
-    observed.push({ number, to, writes, refused, last: logged.at(-1), ready: readyCards(model) });
+    observed.push({ number, to, writes, refused, last: logged.at(-1), ready: await readyCards(model) });
   }
   assert.deepEqual(observed, rows.map(([number, to, after, ready]) => ({
     number, to, writes: [positionWrite(number, after)], refused: undefined, last: `owner-queue: card ${number}: place written`, ready,
@@ -2306,7 +2493,7 @@ test('the build order ranks only cards whose titles are not proposals', async ()
 
 test('ANTI-REGRESSION: a board move writes nothing where the tracker, card, details, version, column, proposal, order or rank refuses it', async () => {
   const hex = 'a'.repeat(64);
-  const { orderUnread } = collectModel(omittedModel()).document.board;
+  const { orderUnread } = (await collectModel(omittedModel())).document.board;
   assert.match(String(orderUnread), /^GitHub's project listing left out 1 card/);
   // A refusal the plan words only in part is one line holding `includes`; ONE_LINE is any one line naming no fixture
   // failure.
@@ -2362,6 +2549,71 @@ test('a Move to Ready whose placement fails writes no Status and names the card 
     refused: 'card 31 was not moved to Ready: its place last in the build order could not be set: position write GraphQL response has no updateProjectV2ItemPosition object',
     written: false,
   });
+});
+
+// new behaviour: card #326, review repair R1. Oracle: card AC4 and both reviews' failure scenarios. A Done card is never
+// shown, so a closed Done card GitHub's listing leaves out, which the recently updated walk would recover, or a Done card
+// whose content does not resolve changes nothing the panel drew: an unchanged card's drawn version still holds when a
+// write reads the queue again, and the write reaches GitHub.
+test('a write route reads the same Done-filtered board the collection drew, so an omitted or unresolved Done card does not stale an unchanged card', async () => {
+  const finished = { id: 'PVTI_99', content: { __typename: 'Issue', number: 99, title: 'A finished card', state: 'CLOSED' }, status: 'Done' };
+  // Each scene's Done card: `recent` is the recently updated walk and `unresolved` a node only the listing without the
+  // Done filter carries; `items` is the model's item hydration.
+  const scenes = {
+    omitted: { recent: [issuesPage([walkedIssue(99, [membership('PVTI_99', { status: { name: 'Done' } })])])], items: [hydratedItem(finished)] },
+    unresolved: { unresolved: leanNode({ id: 'PVTI_98', content: null, status: 'Done' }) },
+  };
+  // The model's executor with the scene's Done card added, and the writes it records.
+  const sceneExec = (/** @type {Model} */ model, /** @type {{ recent?: unknown, unresolved?: unknown }} */ { recent, unresolved }) => {
+    const { exec, writes } = actExec(model);
+    const executor = (/** @type {string[]} */ args) => {
+      const kind = boardRequestKind(args);
+      if (kind === 'closedIssues' && recent !== undefined) return JSON.stringify(recent);
+      const reply = exec(args);
+      if (kind !== 'board' || unresolved === undefined || args.some((arg) => arg.includes('-status:Done'))) return reply;
+      const pages = JSON.parse(reply);
+      const { items } = pages[0].data[BOARD_OWNER_TYPE].projectV2;
+      items.nodes.push(unresolved);
+      items.totalCount += 1;
+      return JSON.stringify(pages);
+    };
+    return { executor, writes };
+  };
+  const observed = {};
+  for (const [scene, done] of Object.entries(scenes)) {
+    const entry = (title, status) => ({ title, status, body: `Scope: ${title}.`, comments: [] });
+    /** @type {Model} */
+    const model = { login: 'owner', heads: {}, dirty: [], files: {}, items: done.items, cards: {
+      31: entry('An unchanged ready card', 'Ready'),
+      38: entry('Proposed: A suggestion in Backlog', 'Backlog'),
+      99: { ...entry('A finished card', 'Done'), closed: true },
+    } };
+    const readers = (executor) => ({ ...modelReaders(model), tracker: 'github', executor, login: 'owner', hostname: HOST, output: QUIET });
+    const drawn = await collect(readers(sceneExec(model, done).executor));
+    const cardVersion = drawn.board?.cards.find((shownCard) => shownCard.card === 31)?.version;
+    const itemVersion = drawn.items.find((item) => item.card === 38)?.version;
+    assert.ok(cardVersion !== undefined && itemVersion !== undefined, `${scene}: the panel drew card 31 and item 38`);
+    const outcome = async (write) => {
+      const { executor, writes } = sceneExec(model, done);
+      try {
+        await write(readers(executor));
+        return { writes, refused: undefined };
+      } catch (error) {
+        if (error instanceof TypeError) throw error;
+        return { writes, refused: /** @type {Error} */ (error).message };
+      }
+    };
+    observed[scene] = {
+      moved: await outcome((written) => moveOnBoard({ ...written, card: 31, move: 'backlog', version: cardVersion })),
+      dropped: await outcome((written) => act({ ...written, card: 38, action: 'drop', version: itemVersion })),
+    };
+  }
+
+  const accepted = {
+    moved: { writes: [statusWrite(31, 'Backlog')], refused: undefined },
+    dropped: { writes: [{ args: ['issue', 'close', '38', '--repo', BOARD_SLUG, '--reason', 'not planned'] }, statusWrite(38, 'Done')], refused: undefined },
+  };
+  assert.deepEqual(observed, { omitted: accepted, unresolved: accepted });
 });
 
 test('the move command refuses any other argument shape with exit 2 before any read', () => {
@@ -2483,18 +2735,18 @@ test('ANTI-REGRESSION: show-first writes the marker only where the card is in Re
   ]);
 });
 
-test('a card switched on while it is built is held at its merge by show-me-first, and switched off is not', () => {
+test('a card switched on while it is built is held at its merge by show-me-first, and switched off is not', async () => {
   const model = Object.assign(actModel(), { settingText: '{"version":1,"waitForOwner":"when-needed"}' });
   // Card 8 is switched while it is in progress, then reaches its merge, where the queue reads whether it waits.
-  const atMerge = (state) => {
+  const atMerge = async (state) => {
     model.cards[8].status = 'In progress';
     const { writes, refused } = marking(model, { card: 8, state });
     model.cards[8].status = 'Awaiting push';
-    const merge = collectModel(model).document.items.find((item) => item.card === 8 && item.category === 'merge');
+    const merge = (await collectModel(model)).document.items.find((item) => item.card === 8 && item.category === 'merge');
     return { writes: writes.length, refused, reason: merge.reason };
   };
 
-  assert.deepEqual([atMerge('on'), atMerge('off')], [
+  assert.deepEqual([await atMerge('on'), await atMerge('off')], [
     { writes: 1, refused: undefined, reason: 'show-me-first' },
     { writes: 1, refused: undefined, reason: undefined },
   ]);
@@ -3130,7 +3382,7 @@ function retroModel(proposals = RETRO_DRAFTS, writeUp = RETRO_WRITE_UP) {
   return model;
 }
 
-const retroItem = (model) => collectModel(model).document.items.find((item) => item.card === RETRO);
+const retroItem = async (model) => (await collectModel(model)).document.items.find((item) => item.card === RETRO);
 
 // The card a picked draft is filed as: its three sections, its routing line where it goes to another repository, and
 // the week of the retro it came from. Nothing else.
@@ -3142,7 +3394,7 @@ const pickedLine = (proposal, number, repository) => ({ args: ['issue', 'comment
   text: `Picked: proposal ${proposal} became card ${number} in ${repository}.` });
 
 test('ANTI-REGRESSION: picking a retro proposal posts only its stored draft to the repository the draft names', async () => {
-  const pick = (model, proposal, version = versionsOf(model).get(RETRO)) => acting(model, { card: RETRO, action: 'pick', proposal, version });
+  const pick = async (model, proposal, version) => acting(model, { card: RETRO, action: 'pick', proposal, version: version ?? (await versionsOf(model)).get(RETRO) });
   const created = (draft) => ({ args: ['issue', 'create', '--repo', draft.repository, '--title', draft.title, '--body-file', '<file>', '--label', draft.label], text: pickedCard(draft) });
 
   const [elsewhere, own] = RETRO_DRAFTS;
@@ -3185,7 +3437,7 @@ test('ANTI-REGRESSION: picking a retro proposal posts only its stored draft to t
   };
   const observed = [];
   for (const [row, model, proposal, after, fixed] of rows) {
-    const version = versionsOf(model).get(RETRO);
+    const version = (await versionsOf(model)).get(RETRO);
     after?.(model);
     const { writes, refused } = await pick(model, proposal, version);
     observed.push({ row, writes, refused: refusal(refused, fixed) });
@@ -3193,39 +3445,39 @@ test('ANTI-REGRESSION: picking a retro proposal posts only its stored draft to t
   assert.deepEqual(observed, rows.map(([row, , , , fixed]) => ({ row, writes: [], refused: fixed ?? 'one line' })));
 });
 
-test('ANTI-REGRESSION: a weekly retro write-up holding an image or raw HTML is carried as plain text', () => {
+test('ANTI-REGRESSION: a weekly retro write-up holding an image or raw HTML is carried as plain text', async () => {
   const image = `${RETRO_WRITE_UP}\n\n![shot](https://example.com/a.png)`;
   const html = `${RETRO_WRITE_UP}\n\n<img src="https://example.com/a.png">`;
-  assert.deepEqual([image, html, RETRO_WRITE_UP].map((writeUp) => retroItem(retroModel(RETRO_DRAFTS, writeUp)).writeUp), [{ plain: image }, { plain: html }, RETRO_WRITE_UP]);
+  assert.deepEqual(await Promise.all([image, html, RETRO_WRITE_UP].map(async (writeUp) => (await retroItem(retroModel(RETRO_DRAFTS, writeUp))).writeUp)), [{ plain: image }, { plain: html }, RETRO_WRITE_UP]);
 });
 
-test('a retro proposal already picked is marked with its card', () => {
-  const cardsOf = (login) => {
+test('a retro proposal already picked is marked with its card', async () => {
+  const cardsOf = async (login) => {
     const model = retroModel();
     model.cards[RETRO].comments.push(comment(RETRO, 3601, `Picked: proposal 2 became card 77 in ${BOARD_SLUG}.`, login));
-    const { proposals } = retroItem(model);
+    const { proposals } = await retroItem(model);
     assert.ok(Array.isArray(proposals), 'the retro item carries its proposals');
     return proposals.map(({ n, card: made }) => ({ n, card: made ?? null }));
   };
-  assert.deepEqual(cardsOf('owner'), [{ n: 1, card: null }, { n: 2, card: { repository: BOARD_SLUG, number: 77 } }]);
-  assert.deepEqual(cardsOf('someone'), [{ n: 1, card: null }, { n: 2, card: null }], 'the same words from another account mark nothing');
+  assert.deepEqual(await cardsOf('owner'), [{ n: 1, card: null }, { n: 2, card: { repository: BOARD_SLUG, number: 77 } }]);
+  assert.deepEqual(await cardsOf('someone'), [{ n: 1, card: null }, { n: 2, card: null }], 'the same words from another account mark nothing');
 });
 
-test('a weekly retro issue reads as a suggested item with its write-up and proposals', () => {
-  const item = retroItem(retroModel());
+test('a weekly retro issue reads as a suggested item with its write-up and proposals', async () => {
+  const item = await retroItem(retroModel());
   assert.equal(item.category, 'suggested');
   assert.equal(item.writeUp, RETRO_WRITE_UP, 'the write-up is the body before the card drafts');
   assert.deepEqual(item.proposals, RETRO_DRAFTS.map((draft) => Object.fromEntries(Object.entries(draft).filter(([name]) => name !== 'kind'))));
   const section = (heading, count) => Array.from({ length: count }, (_, index) => `### ${heading} ${index + 1}\n\nSummary: One line.`).join('\n\n');
-  const reasonOf = (proposals, points) => retroItem(retroModel([], `Opening line.\n\n## Proposals\n\n${section('Proposal', proposals)}\n\n## Where I think you were wrong\n\n${section('Point', points)}`)).reason;
-  assert.deepEqual([item.reason, reasonOf(1, 2), reasonOf(0, 0)],
+  const reasonOf = async (proposals, points) => (await retroItem(retroModel([], `Opening line.\n\n## Proposals\n\n${section('Proposal', proposals)}\n\n## Where I think you were wrong\n\n${section('Point', points)}`))).reason;
+  assert.deepEqual([item.reason, await reasonOf(1, 2), await reasonOf(0, 0)],
     ['3 proposals and 1 place I think you were wrong', '1 proposal and 2 places I think you were wrong', 'Nothing to report this week']);
 
-  const unread = collectModel(retroModel(), { login: null }).document.items.find((each) => each.card === RETRO);
+  const unread = (await collectModel(retroModel(), { login: null })).document.items.find((each) => each.card === RETRO);
   assert.deepEqual([unread.category, unread.writeUp, unread.proposals], ['suggested', undefined, undefined], 'read with no login it is an ordinary suggested card');
 });
 
-test('a retro issue with a malformed drafts block reads as a plain suggested card', () => {
+test('a retro issue with a malformed drafts block reads as a plain suggested card', async () => {
   const [first] = RETRO_DRAFTS;
   const lines = [
     ['a block that is not JSON', '{"format": 1, "week":'],
@@ -3233,12 +3485,12 @@ test('a retro issue with a malformed drafts block reads as a plain suggested car
     ['a draft holding a web address', JSON.stringify({ format: 1, week: RETRO_WEEK, proposals: [{ ...first, problem: 'See https://example.com/page for it.' }] })],
     ['two drafts of one number', JSON.stringify({ format: 1, week: RETRO_WEEK, proposals: [first, first] })],
   ];
-  const observed = lines.map(([row, line]) => {
+  const observed = await Promise.all(lines.map(async ([row, line]) => {
     const model = retroModel();
     model.cards[RETRO].body = `${RETRO_WRITE_UP}\n\n## Card drafts\n\n\`\`\`json fabraik-retro\n${line}\n\`\`\`\n`;
-    const { category, writeUp, proposals } = retroItem(model);
+    const { category, writeUp, proposals } = await retroItem(model);
     return { row, category, writeUp, proposals };
-  });
+  }));
   assert.deepEqual(observed, lines.map(([row]) => ({ row, category: 'suggested', writeUp: undefined, proposals: undefined })));
 });
 
@@ -3246,7 +3498,7 @@ test('a pick finishes a card an earlier pick created and closes a racing twin', 
   const [, own] = RETRO_DRAFTS;
   const twin = { number: 31, title: own.title, body: pickedCard(own), state: 'open', html_url: `https://github.com/${BOARD_SLUG}/issues/31` };
   const standing = (entry) => ({ title: own.title, body: pickedCard(own), comments: [], ...entry });
-  const pick = (model) => acting(model, { card: RETRO, action: 'pick', proposal: 2, version: versionsOf(model).get(RETRO) });
+  const pick = async (model) => acting(model, { card: RETRO, action: 'pick', proposal: 2, version: (await versionsOf(model)).get(RETRO) });
   const placed = [
     { board: { card: 31, added: true } },
     { board: { card: 31, field: 'Status', value: 'Backlog' } },
@@ -3299,7 +3551,7 @@ test('picking a retro proposal works on a board with no routing field', async (t
   const pick = async (draft) => {
     const model = retroModel([draft]);
     const readers = { ...modelReaders(model), tracker: 'github', login: 'owner' };
-    const version = reader.collect({ ...readers, hostname: HOST, executor: actExec(model).exec }).items.find((item) => item.card === RETRO).version;
+    const version = (await reader.collect({ ...readers, hostname: HOST, executor: actExec(model).exec })).items.find((item) => item.card === RETRO).version;
     const { exec, writes } = actExec(model);
     try {
       await reader.act({ ...readers, executor: exec, output: { log: () => {}, error: () => {} }, card: RETRO, action: 'pick', proposal: 2, version });
@@ -4169,7 +4421,7 @@ const readNotifications = (model, { login = 'owner', tracker = 'github', change,
 };
 
 // new behaviour: a merge answer goes to the coordinator chat, so no card comment stops a held merge waiting on the phone.
-test('phone notifications count a waiting merge as unanswered whatever its card comments record', () => {
+test('phone notifications count a waiting merge as unanswered whatever its card comments record', async () => {
   /** @type {[string, string | null, string?][]} */
   const rows = [
     ['no answer', null],
@@ -4179,11 +4431,11 @@ test('phone notifications count a waiting merge as unanswered whatever its card 
     ['an answer by another account', reviewAnswer(), 'someone'],
     ['an answer quoted after other text', `Quoted: ${reviewAnswer()}`],
   ];
-  const observed = rows.map(([row, body, login = 'owner']) => {
+  const observed = await Promise.all(rows.map(async ([row, body, login = 'owner']) => {
     const model = heldReview();
     if (body !== null) model.cards[7].comments.push(comment(7, 3100, body, login));
-    return { row, notifications: readNotifications(model).notifications };
-  });
+    return { row, notifications: (await readNotifications(model)).notifications };
+  }));
   assert.deepEqual(observed, rows.map(([row]) => ({ row, notifications: { login: 'owner', waits: [{ card: 7, kind: 'review' }], unavailable: null } })));
 });
 
@@ -4204,16 +4456,16 @@ test('phone notifications classify only unanswered owner waits', async (t) => {
   const r = [{ card: 7, kind: 'review' }];
   const cardQuery = (args) => args.some((arg) => arg.startsWith('query=') && arg.includes('comments(first: 100)'));
   for (const [name, number] of /** @type {[string, number][]} */ ([['question after a return', 21], ['local job question', 23]])) {
-    await t.test(name, () => {
-      const document = readNotifications(question(number));
+    await t.test(name, async () => {
+      const document = await readNotifications(question(number));
       assert.deepEqual(document.notifications, expected(q(number)));
       assert.equal(document.items.find((item) => item.card === number).category, 'question');
       assert.equal(document.items.find((item) => item.card === number).answerable, undefined,
         'notification attribution keeps the question in chat');
     });
   }
-  await t.test('held review', () => {
-    const document = readNotifications(heldReview());
+  await t.test('held review', async () => {
+    const document = await readNotifications(heldReview());
     assert.deepEqual(document.notifications, expected(r));
     assert.equal(document.items.find((item) => item.card === 7).category, 'merge');
     assert.ok(document.items.find((item) => item.card === 7).reason.trim(), 'the saved proof actually holds for owner review');
@@ -4243,8 +4495,8 @@ test('phone notifications classify only unanswered owner waits', async (t) => {
     ['closed work is excluded', () => { const model = question(); model.cards[23].closed = true; model.cards[99] = { title: 'Plain card', status: 'Ready', body: '', comments: [] }; return model; }, []],
   ];
   for (const [name, make, waits, unavailable = null] of cases) {
-    await t.test(name, () => {
-      const document = readNotifications(make());
+    await t.test(name, async () => {
+      const document = await readNotifications(make());
       assert.deepEqual(document.notifications, expected(waits, unavailable));
       assert.equal(JSON.stringify(document.notifications).includes('PRIVATE'), false, 'metadata contains only its fixed safe schema');
     });
@@ -4264,8 +4516,8 @@ test('phone notifications classify only unanswered owner waits', async (t) => {
     ['source has priority over ownership', { login: 'someone', fail: (args) => args.some((arg) => arg.includes('CardDetails')) }, 'source-unavailable', 'someone'],
   ];
   for (const [name, options, code, login = 'owner'] of unavailable) {
-    await t.test(name, () => {
-      const document = readNotifications(question(), options);
+    await t.test(name, async () => {
+      const document = await readNotifications(question(), options);
       assert.deepEqual(document.notifications, expected([], code, login));
       assert.equal(JSON.stringify(document.notifications).includes('PRIVATE_SOURCE_ERROR_583'), false);
     });
@@ -4861,4 +5113,166 @@ test('home owner queue: the real command refuses an enrolled clone whose origin 
   assert.match(refused.stderr, /^owner-queue: .*listed-owner\/listed/);
   assert.match(refused.stderr, /enrolled-owner\/enrolled/);
   assert.deepEqual(refused.reads, []);
+});
+
+// The ownership evidence reads among `gh` calls: the repository view and the card read that names the signed-in viewer.
+const ownershipReads = (/** @type {string[][]} */ requests) => requests.filter((args) => (args[0] === 'repo' && args[1] === 'view')
+  || (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=') && arg.includes('viewer'))));
+
+// new behaviour: card #326. The panel's refresh never shows notification evidence, so a collection asked to omit it
+// reads none. Oracle: the plan's S3 design; the default collection over the same board proves the fixture reads it.
+test('a collection asked to omit notifications reads no ownership evidence and carries no notifications field', async () => {
+  const collected = async (extra) => {
+    const model = actModel();
+    model.cards = { 23: model.cards[23] };
+    const { exec } = actExec(model);
+    const requests = [];
+    const executor = (args) => {
+      requests.push(args);
+      return exec(args);
+    };
+    const document = await collect({ ...modelReaders(model), tracker: 'github', login: 'owner', hostname: HOST, executor, ...extra });
+    return { document, requests };
+  };
+
+  const kept = await collected({});
+  assert.ok(kept.document.notifications, 'the default collection carries notifications');
+  assert.ok(ownershipReads(kept.requests).length > 0, 'the fixture reads ownership evidence by default');
+
+  const omitted = await collected({ notifications: false });
+  assert.equal('notifications' in omitted.document, false);
+  assert.deepEqual(ownershipReads(omitted.requests), []);
+});
+
+// new behaviour: card #326. An environment value an older or newer panel could not mean is refused, never guessed.
+test('the collector refuses an unknown notifications setting before any read', (t) => {
+  const recording = installFakeGh('owner-queue-notifications-', `
+require('node:fs').appendFileSync(process.env.QUEUE_CALLS, process.argv.slice(2).join(' ') + '\\n');
+process.stderr.write('fake gh: offline'); process.exitCode = 1;`);
+  t.after(() => recording.cleanup());
+  const calls = recording.newCallsFile();
+  const refused = spawnSync(process.execPath, [toolkit.script('owner-queue.mjs')], {
+    cwd: toolkit.root, encoding: 'utf8', timeout: 30_000,
+    env: recording.env({ FABRAIK_QUEUE_NOTIFICATIONS: 'bogus', QUEUE_CALLS: calls }),
+  });
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.ok(refused.stderr.includes('FABRAIK_QUEUE_NOTIFICATIONS'), refused.stderr);
+  assert.equal(refused.stdout, '');
+  assert.equal(existsSync(calls), false, 'no gh call was made');
+});
+
+// new behaviour: card #326, review repair R4. Oracle: the plan's S3 design, where the setting steers only queue document
+// collection: the Home's roster read and a merge report collect no queue document, so they run as with the setting unset.
+test("the collector's other commands ignore the notifications setting", async (t) => {
+  const { clone, read } = enrolledHome(t);
+  const saved = process.env.FABRAIK_QUEUE_NOTIFICATIONS;
+  process.env.FABRAIK_QUEUE_NOTIFICATIONS = 'bogus';
+  let listed;
+  let reported;
+  try {
+    listed = await read(['--projects']);
+    reported = await read(['report', `--sha=${MERGE}`, '--project=enrolled', `--clone=${clone}`]);
+  } finally {
+    if (saved === undefined) delete process.env.FABRAIK_QUEUE_NOTIFICATIONS;
+    else process.env.FABRAIK_QUEUE_NOTIFICATIONS = saved;
+  }
+
+  assert.deepEqual([listed, reported].map(({ code, errors }) => ({ code, errors })), [{ code: 0, errors: [] }, { code: 0, errors: [] }]);
+  assert.deepEqual(JSON.parse(listed.stdout), { format: 1, projects: [{ name: 'enrolled', path: clone }] });
+});
+
+// The fake `gh` of the collector command's opening reads. It records each call's arguments in OPENING_CALLS, answers the
+// account read, the project listing, both issue walks and the card details from OPENING_REPLIES, and fails every other
+// call as an offline `gh` does. Where OPENING_MARKERS names a folder, each opening read, the account read, the listing
+// and the open issue walk, leaves its marker there, waits until all three markers exist and records whether it saw them
+// all. One that has waited 10 s leaves `gave-up`, so the rest stop waiting too and a command that makes them one at a
+// time ends at the test's assertion instead of hanging.
+const OPENING_GH = String.raw`
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+const args = process.argv.slice(2);
+const call = args.join(' ');
+const query = args.find((arg) => arg.startsWith('query=')) || '';
+appendFileSync(process.env.OPENING_CALLS, JSON.stringify(args) + '\n');
+const replies = JSON.parse(readFileSync(process.env.OPENING_REPLIES, 'utf8'));
+const listing = /\bprojectV2\(number:/.test(query) && /\bitems\(first:/.test(query);
+const walk = /\bissues\(/.test(query);
+const opening = call === 'api user --jq .login' ? 'identity' : listing ? 'listing' : walk && !/filterBy:/.test(query) ? 'openIssues' : null;
+const markers = process.env.OPENING_MARKERS;
+if (markers && opening) {
+  const all = () => ['identity', 'listing', 'openIssues'].every((name) => existsSync(join(markers, name)));
+  writeFileSync(join(markers, opening), '');
+  const tick = new Int32Array(new SharedArrayBuffer(4));
+  const ends = Date.now() + 10000;
+  while (!all() && !existsSync(join(markers, 'gave-up'))) {
+    if (Date.now() > ends) writeFileSync(join(markers, 'gave-up'), opening);
+    else Atomics.wait(tick, 0, 0, 10);
+  }
+  appendFileSync(join(markers, 'seen'), JSON.stringify({ opening, all: all() }) + '\n');
+}
+let reply;
+if (opening === 'identity') reply = 'owner\n';
+else if (listing) reply = JSON.stringify(replies.board);
+else if (walk) reply = JSON.stringify(replies.issues);
+else if (query.includes('CardDetails')) reply = JSON.stringify(replies.details);
+if (reply === undefined) {
+  process.stderr.write('fake gh: offline');
+  process.exitCode = 1;
+} else process.stdout.write(reply);
+`;
+
+// The toolkit copy's collector command run from its root against OPENING_GH, over a board whose one card, 61, holds a
+// question this machine's job asked. `run(extra, removed)` runs it with `extra` added to and `removed` taken from its
+// environment, and gives its exit status, what it printed and every `gh` call it made.
+function openingCommand(t) {
+  const fake = installFakeGh('owner-queue-opening-', OPENING_GH);
+  t.after(() => fake.cleanup());
+  const replies = join(dirname(fake.newCallsFile()), 'replies.json');
+  writeFileSync(replies, JSON.stringify({
+    board: [leanBoardPage([card(61, 'A held question', 'Backlog')])],
+    issues: [issuesPage([])],
+    details: { data: { repository: { i61: detail(61, 'Scope of card 61.', [`Claim: ${hostname()}, Claude Code, 2026-11-02T09:00Z`,
+      `Needs owner: Which colour? Job: job/61 on ${hostname()}.`]) } } },
+  }));
+  const run = (extra = {}, removed = []) => {
+    const calls = fake.newCallsFile();
+    const done = spawnSync(process.execPath, [toolkit.script('owner-queue.mjs')], {
+      cwd: toolkit.root, encoding: 'utf8', timeout: 30_000, env: fake.env({ OPENING_REPLIES: replies, OPENING_CALLS: calls, ...extra }, removed),
+    });
+    const made = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+    return { status: done.status, stdout: done.stdout, stderr: done.stderr, calls: made };
+  };
+  return { run };
+}
+
+// new behaviour: card #326, review repair R5. Oracle: card AC1, that the account identity, the project listing and the
+// open issue walk are read together. The real command's own `gh` calls are observed: each opening read waits until the
+// other two have started, so each sees all three only where the command has them in flight at once.
+test('the collector command starts its opening GitHub reads together', (t) => {
+  const markers = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-opening-markers-')));
+  t.after(() => rmSync(markers, { recursive: true, force: true }));
+
+  const done = openingCommand(t).run({ OPENING_MARKERS: markers }, ['FABRAIK_QUEUE_NOTIFICATIONS']);
+
+  assert.equal(done.status, 0, done.stderr);
+  const seen = readFileSync(join(markers, 'seen'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    .sort((a, b) => a.opening.localeCompare(b.opening));
+  assert.deepEqual(seen, [{ opening: 'identity', all: true }, { opening: 'listing', all: true }, { opening: 'openIssues', all: true }]);
+});
+
+// new behaviour: card #326, review repair R6. Oracle: the plan's S3 design, the positive wire of the setting: `omit`
+// reaches the collection through the real command. The default run over the same board proves the fixture reads
+// ownership evidence and prints it.
+test('the collector command asked to omit notifications prints no notifications field and reads no ownership evidence', (t) => {
+  const command = openingCommand(t);
+
+  const kept = command.run({}, ['FABRAIK_QUEUE_NOTIFICATIONS']);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.ok('notifications' in JSON.parse(kept.stdout), 'the default collection prints notifications');
+  assert.ok(ownershipReads(kept.calls).length > 0, 'the fixture reads ownership evidence by default');
+
+  const omitted = command.run({ FABRAIK_QUEUE_NOTIFICATIONS: 'omit' });
+  assert.equal(omitted.status, 0, omitted.stderr);
+  assert.equal('notifications' in JSON.parse(omitted.stdout), false);
+  assert.deepEqual(ownershipReads(omitted.calls), []);
 });

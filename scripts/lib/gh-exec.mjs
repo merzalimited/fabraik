@@ -222,9 +222,10 @@ export class GhUnavailableError extends Error {
 // is thrown as it is, at once; one that is still a 502, 503 or 504 after the last retry, or when the next retry could
 // not finish within `budget`, is thrown as GhUnavailableError. A retry starts only if its wait plus a repeat of the
 // last attempt's length still ends by the budget. Only reads use it: a 502 or 504 on a write may already have landed.
-// `firstStartedAt` is when the first attempt began, for a read a caller started before this call.
-/** @param {() => unknown} read @param {(ms: number) => void} [pause] @param {() => unknown} [again] @param {ReturnType<typeof retryBudget>} [budget] @param {number} [firstStartedAt] */
-export function retryTransient(read, pause = sleepSync, again = read, budget = retryBudget(), firstStartedAt) {
+// `firstStartedAt` is when the first attempt began, for a read a caller started before this call, and `firstSettledAt`
+// when it settled, where known, so its length leaves out the time before the caller looked at its outcome.
+/** @param {() => unknown} read @param {(ms: number) => void} [pause] @param {() => unknown} [again] @param {ReturnType<typeof retryBudget>} [budget] @param {number} [firstStartedAt] @param {number} [firstSettledAt] */
+export function retryTransient(read, pause = sleepSync, again = read, budget = retryBudget(), firstStartedAt, firstSettledAt) {
   for (let retry = 0; ; retry += 1) {
     const startedAt = retry === 0 && firstStartedAt !== undefined ? firstStartedAt : budget.now();
     try {
@@ -234,7 +235,8 @@ export function retryTransient(read, pause = sleepSync, again = read, budget = r
       if (status !== 502 && status !== 503 && status !== 504) throw error;
       if (retry === TRANSIENT_RETRY_WAITS_MS.length) throw new GhUnavailableError(status, error);
       const wait = TRANSIENT_RETRY_WAITS_MS[retry];
-      if (budget.now() + wait + (budget.now() - startedAt) > budget.endsAt) throw new GhUnavailableError(status, error, retry);
+      const settledAt = retry === 0 && firstSettledAt !== undefined ? firstSettledAt : budget.now();
+      if (budget.now() + wait + (settledAt - startedAt) > budget.endsAt) throw new GhUnavailableError(status, error, retry);
       pause(wait);
     }
   }

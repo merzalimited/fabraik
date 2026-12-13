@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "6dcb55ec26994812889b5d85afbd3b2b30a0945b227e8feca792e6df6eb98991"
+      "sha256": "25812aad19f298b555afddd5cf0d62dfb3889154ff51a2b43c3cb5a1ecc9901b"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -1513,7 +1513,7 @@
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
-      "sha256": "bc77a63324672d76c8309dbeca166aef7204721bada4274f6b1b75365dd90703"
+      "sha256": "ba32e2d672f6784eeb6a6405655847f71b2f6ec4103d0f7f6a8b92c503d53359"
     },
     {
       "path": "scripts/lib/board-linear.mjs",
@@ -1545,7 +1545,7 @@
     },
     {
       "path": "scripts/lib/board-read.mjs",
-      "sha256": "eb3139f9818fee95b6fc14249ed65cc421184c4ea324d88bdb4895df68afa2d7"
+      "sha256": "a30e522c79ac3509b91fc0573b0c647398fa30016b2ed22e8e5bc5f9daa2b0e3"
     },
     {
       "path": "scripts/lib/board-rules.mjs",
@@ -1561,11 +1561,11 @@
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "aacc04fb0955df446ae282e8edcecc38185e57553879f51ad5dc03cc5a9ff3ee"
+      "sha256": "7a1cc5e9b563998d1f7d1e037141dc1923b6a4194c6b15660bd79139ae6124d9"
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "7e0ee6d2e6d3c11f36d5bb73f7a00400b1954d1efde3b507129402143137865b"
+      "sha256": "e97d2f6b2aa8e44fe087d8685452619cfc5f7f2ee24d92f532eb5ad2bb58d17f"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1677,7 +1677,7 @@
     },
     {
       "path": "scripts/lib/gh-exec.mjs",
-      "sha256": "91e10059177583b6586f363e0edc700087f54d10e669f96bbb02d850b0ade2a3"
+      "sha256": "faafc153958058fe79a8f79085665400b9f96e702456db2310bcb02e87be4207"
     },
     {
       "path": "scripts/lib/gh-exec.test.mjs",
@@ -1697,7 +1697,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "89535a2bf423e7d20cb3fdc089276363dd9f4885dc0171fb84ccde497e0e0e52"
+      "sha256": "4a98ff1d9f8cacff87a73bf18502374ad8de2d3a599158a581f9df289eda4ac0"
     },
     {
       "path": "scripts/lib/home-project.mjs",
@@ -1777,11 +1777,11 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "f8ee1d7e1fdebeeef9d7a5e64c9da5b9c769c0d373738ed761fc6432489a5040"
+      "sha256": "eae50371d803d6ade5552ef3786c86586a1e8cdd409a3bfcd307ead87841c717"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "5e3ec45d22e1c2aee7ad3a6a7e6f881ee8f7493e4f0004f3eb764722fa2982c5"
+      "sha256": "deff5c7661712048bfd005511337470192d359874a95bd25c05fd7d6fb7ee2b1"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1974,7 +1974,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "0f801b0d15d4efc8551dd581ac1fa9d55ec16767a9ec63713ff1c80f3e0428b8",
+      "sha256": "81e38d2fcb81c377bb4b07577cfd4172c2ef9b9ac7acb22bc388b787aef49585",
       "executable": true
     },
     {

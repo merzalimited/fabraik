@@ -950,6 +950,111 @@ test('ANTI-REGRESSION: board reads refuse inconsistent recovery evidence', () =>
   ]);
 });
 
+// A Done-filtered read leaves Done cards out of the listing with GitHub's own `query` filter on the project's items
+// (`-status:Done`), so its recovery must tell a card the filter left out from one GitHub dropped by the Status its
+// issue side reports.
+const listingQueryOf = (args) => args.find((arg) => arg.startsWith('query='));
+const DONE_FILTER = /items\([^)]*\bquery:"-status:Done"[^)]*\)/;
+
+// new behaviour: the listing and the opening request a caller starts both ask GitHub to leave Done cards out.
+test('fetchBoard with withoutDone asks the listing and its opening request to leave out Done cards', () => {
+  const filtered = boardReadExec({ board: [leanBoardPage([RECOVERY_LISTED])] });
+  fetchBoard(filtered.exec, { withoutDone: true });
+  const filteredListing = listingQueryOf(filtered.calls.find((args) => boardRequestKind(args) === 'board'));
+  assert.match(filteredListing, DONE_FILTER);
+  const filteredOpening = board.boardOpeningRequests(undefined, undefined, true).listing;
+  assert.match(listingQueryOf(filteredOpening), DONE_FILTER);
+  assert.equal(listingQueryOf(filteredOpening), filteredListing);
+  // The two walks the recovery reads ask each membership for its Status, so a Done card can be told from a dropped one.
+  const walkQueryOf = (calls, kind) => listingQueryOf(calls.find((args) => boardRequestKind(args) === kind));
+  for (const kind of ['issues', 'closedIssues']) {
+    assert.match(walkQueryOf(filtered.calls, kind), /fieldValueByName\(name:"Status"\)/, kind);
+  }
+
+  const whole = boardReadExec({ board: [leanBoardPage([RECOVERY_LISTED])] });
+  fetchBoard(whole.exec);
+  assert.doesNotMatch(listingQueryOf(whole.calls.find((args) => boardRequestKind(args) === 'board')), /-status:Done/);
+  assert.doesNotMatch(listingQueryOf(board.boardOpeningRequests().listing), /-status:Done/);
+  for (const kind of ['issues', 'closedIssues']) {
+    assert.doesNotMatch(walkQueryOf(whole.calls, kind), /fieldValueByName/, kind);
+  }
+});
+
+// new behaviour: an open Done card and a recently closed Done card are left out by the filter, never dropped by GitHub.
+test('ANTI-REGRESSION: a Done-filtered board read recovers a dropped open card and never reads a Done card as omitted', () => {
+  const ready = omittedCard('PVTI_ready_11', 11, 'OPEN', 'Ready');
+  const openDone = omittedCard('PVTI_done_12', 12, 'OPEN', 'Done');
+  const closedDone = omittedCard('PVTI_done_13', 13, 'CLOSED', 'Done');
+  const openDoing = omittedCard('PVTI_doing_14', 14, 'OPEN', 'Doing');
+  const { exec, calls } = boardReadExec({
+    board: [leanBoardPage([RECOVERY_LISTED])],
+    issues: [issuesPage([
+      walkedIssue(LISTED_ISSUE, [membership('PVTI_listed', { status: { name: 'Ready' } })]),
+      walkedIssue(11, [membership(ready.id, { status: { name: 'Ready' } })]),
+      walkedIssue(12, [membership(openDone.id, { status: { name: 'Done' } })]),
+      walkedIssue(14, [membership(openDoing.id, { status: { name: 'Doing' } })]),
+    ])],
+    closedIssues: [issuesPage([walkedIssue(13, [membership(closedDone.id, { status: { name: 'Done' } })])])],
+    // Every walked card is readable by id, so leaving a Done one unread is the reader's own decision.
+    items: [hydratedItem(ready), hydratedItem(openDone), hydratedItem(closedDone), hydratedItem(openDoing)],
+  });
+  const advisories = [];
+
+  const items = fetchBoard(exec, { withoutDone: true, onOmission: (advisory) => advisories.push(advisory) });
+
+  const itemReads = calls.filter((args) => boardRequestKind(args) === 'items');
+  assert.equal(itemReads.length, 1);
+  assert.deepEqual(listingQueryOf(itemReads[0]).match(/PVTI_[A-Za-z0-9_-]+/g), [ready.id, openDoing.id]);
+  assert.deepEqual(sortedById(items).map((i) => [i.id, i.content.number]), [
+    [openDoing.id, 14],
+    ['PVTI_listed', LISTED_ISSUE],
+    [ready.id, 11],
+  ]);
+  assert.equal(advisories.length, 1, advisories.join('\n'));
+  assert.ok(namesId(advisories[0], ready.id) && namesNumber(advisories[0], 11), advisories[0]);
+  assert.ok(namesId(advisories[0], openDoing.id) && namesNumber(advisories[0], 14), advisories[0]);
+  for (const card of [openDone, closedDone]) {
+    assert.equal(namesId(advisories[0], card.id), false, advisories[0]);
+    assert.equal(namesNumber(advisories[0], card.content.number), false, advisories[0]);
+  }
+});
+
+// new behaviour: a Status the read cannot tell Done or not is refused, never guessed either way.
+test('ANTI-REGRESSION: a Done-filtered board read refuses a membership Status it cannot read', () => {
+  // The membership fixture turns an undefined status into null, so the no-key case removes the key from the built node.
+  const noStatusKey = membership('PVTI_unreadable_11');
+  delete noStatusKey.status;
+  /** @type {[string, ReturnType<typeof membership>][]} */
+  const unreadable = [
+    ['an empty status object', membership('PVTI_unreadable_11', { status: {} })],
+    ['a non-string status name', membership('PVTI_unreadable_11', { status: { name: 7 } })],
+    ['no status key', noStatusKey],
+  ];
+  for (const [label, node] of unreadable) {
+    const card = omittedCard('PVTI_unreadable_11', 11, 'OPEN', 'Ready');
+    const { exec } = boardReadExec({
+      board: [leanBoardPage([RECOVERY_LISTED])],
+      issues: [issuesPage([
+        walkedIssue(LISTED_ISSUE, [membership('PVTI_listed', { status: { name: 'Ready' } })]),
+        walkedIssue(11, [node]),
+      ])],
+      items: [hydratedItem(card)],
+    });
+    assert.throws(
+      () => fetchBoard(exec, { withoutDone: true, onOmission: () => {} }),
+      /incomplete board recovery/,
+      label,
+    );
+  }
+});
+
+// new behaviour: card #326, review repair R7. A collector that starts the open issue walk itself sends the opening
+// request, never fetchBoard's own query, so that request must ask for the Status the Done-filtered recovery judges.
+test("boardOpeningRequests asks the open issue walk for each card's Status only when Done cards are left out", () => {
+  assert.match(listingQueryOf(board.boardOpeningRequests(undefined, undefined, true).openIssues), /fieldValueByName\(name:"Status"\)/);
+  assert.doesNotMatch(listingQueryOf(board.boardOpeningRequests().openIssues), /fieldValueByName/);
+});
+
 test('an issue in both walks whose two observations disagree, or whose closed observation is malformed, fails the read naming the issue', () => {
   const open41 = walkedIssue(41, [membership('PVTI_open_41')]);
   const hydrated = [hydratedItem(omittedCard('PVTI_open_41', 41, 'OPEN', 'Backlog'))];

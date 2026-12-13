@@ -139,7 +139,7 @@ const LAST_PAGE = { hasNextPage: false, endCursor: null };
 // misspelt field fails the type check, while the write takes any value.
 /** @typedef {{ hasNextPage: boolean, endCursor: string | null }} PageInfo */
 /** @typedef {{ number: number, get owner(): { login: string }, set owner(value: unknown) }} MembershipProject */
-/** @typedef {{ get id(): string, set id(value: unknown), get isArchived(): boolean, set isArchived(value: unknown), get project(): MembershipProject, set project(value: unknown) }} Membership */
+/** @typedef {{ get id(): string, set id(value: unknown), get isArchived(): boolean, set isArchived(value: unknown), get project(): MembershipProject, set project(value: unknown), status: unknown }} Membership */
 /** @typedef {{ totalCount: number, get nodes(): Membership[], set nodes(value: unknown) }} MembershipConnection */
 /** @typedef {{ get number(): number, set number(value: unknown), get projectItems(): MembershipConnection, set projectItems(value: unknown) }} WalkedIssue */
 /** @template [Node=WalkedIssue] @typedef {{ totalCount: number, pageInfo: PageInfo, nodes: Node[] }} IssueConnection */
@@ -154,10 +154,11 @@ const LAST_PAGE = { hasNextPage: false, endCursor: null };
 export const READD_WARNING = /\b(not|never|don't)\b[^.\n]*\b(re-?add|add)\b/i;
 
 // One project membership as the issue side reports it: an unarchived item on the configured
-// board unless `project`, `owner` or `isArchived` says otherwise.
-/** @type {(id: string, options?: { isArchived?: boolean, project?: number, owner?: string }) => Membership} */
-export function membership(id, { isArchived = false, project = BOARD_PROJECT_NUMBER, owner = BOARD_OWNER } = {}) {
-  return { id, isArchived, project: { number: project, owner: { login: owner } } };
+// board unless `project`, `owner` or `isArchived` says otherwise. `status` is the item's Status value as GitHub
+// answers it, null for none, and rides through untouched so a guard test can spell a malformed one.
+/** @type {(id: string, options?: { isArchived?: boolean, project?: number, owner?: string, status?: unknown }) => Membership} */
+export function membership(id, { isArchived = false, project = BOARD_PROJECT_NUMBER, owner = BOARD_OWNER, status = null } = {}) {
+  return { id, isArchived, project: { number: project, owner: { login: owner } }, status };
 }
 
 // One issue of the repository issue walk with its first page of memberships, counted whole

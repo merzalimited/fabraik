@@ -41,7 +41,9 @@
 // Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker or approved the deferral. 1: it could not, or
 // `act`, `relay`, `undo`, `move`, `show-first` or `approve-deferral` refused (the reason is one line on stderr). 2: any other argument shape, refused before any read with
 // the usage line, `report`'s own for a `report` shape and the reads' own for a shape that opens with an option. The queue panel the Herdr add-on installs runs this command in
-// each repository it lists.
+// each repository it lists. The environment variable FABRAIK_QUEUE_NOTIFICATIONS steers only the queue document read, with no argument or with
+// `--project` and `--clone`: unset collects the document's `notifications` evidence and `omit` skips its reads and leaves the field out, as the
+// panel's refresh asks; any other value refuses that read with exit 2 and a usage line before any read. Every other command ignores it.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -50,7 +52,7 @@ import { parseArgs } from 'node:util';
 import { azureExec } from './lib/azure-api.mjs';
 import { configuredTracker } from './lib/board-markdown.mjs';
 import { longRealpath } from './lib/factory-sync.mjs';
-import { ghExec, readGitHubLogin } from './lib/gh-exec.mjs';
+import { ghExec, ghStart, readGitHubLogin } from './lib/gh-exec.mjs';
 import { jiraExec } from './lib/jira-api.mjs';
 import { herdrCommand } from './lib/board-claim.mjs';
 import { relayToCoordinator } from './lib/coordinator.mjs';
@@ -72,6 +74,7 @@ const UNDO_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, rec
 // A refused `report` shape prints its own usage line, so USAGE keeps the form the panel's other verbs are refused with.
 const REPORT_USAGE = 'usage: node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]';
 const READ_USAGE = 'usage: node scripts/owner-queue.mjs [--projects | --project=<name> --clone=<path>]';
+const NOTIFICATIONS_USAGE = 'usage: FABRAIK_QUEUE_NOTIFICATIONS is unset (collect notification evidence) or omit (skip it)';
 const READ_OPTIONS = { projects: { type: 'boolean' }, ...ENROLLED_OPTIONS };
 const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, version: { type: 'string' }, to: { type: 'string' }, ...ENROLLED_OPTIONS };
 const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, ...ENROLLED_OPTIONS };
@@ -220,7 +223,8 @@ function enrolledProject({ project: name, clone }) {
   return listed;
 }
 
-// The exit code, or for `report` and `relay` a promise of it, the verbs that wait on another program. `relay` sends
+// The exit code, or for `report`, `relay` and the queue document read a promise of it, the verbs that wait on another
+// program or a started read. `relay` sends
 // through `relay(line)`, the project's coordinator unless given.
 export function main(args = process.argv.slice(2), output = console, relay = undefined) {
   const verb = args[0];
@@ -251,6 +255,13 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     output.error(verb === 'report' ? REPORT_USAGE : verb?.startsWith('--') ? READ_USAGE : USAGE);
     return 2;
   }
+  // The read verb collects the queue document; `--projects` lists the Home's projects instead.
+  const reading = args.length === 0 || (verb.startsWith('--') && !('projects' in request));
+  const setting = process.env.FABRAIK_QUEUE_NOTIFICATIONS;
+  if (reading && setting !== undefined && setting !== 'omit') {
+    output.error(NOTIFICATIONS_USAGE);
+    return 2;
+  }
   try {
     if ('projects' in request) {
       const projects = coordinatedHomeProjects(workingHome()).map(({ name, root: path }) => ({ name, path }));
@@ -276,6 +287,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec });
       return 0;
     }
+    // The read verb on GitHub reads the login with the board's opening reads, started together through `ghStart`.
     const readers = {
       root: folder,
       tracker,
@@ -288,28 +300,32 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       listFolder: readdirSync,
       fileTime: (path) => statSync(path).mtime.toISOString(),
       hostname: hostname(),
-      login: tracker === 'github' ? readGitHubLogin() : null,
+      notifications: !reading || setting === undefined,
+      ...(tracker !== 'github' ? { login: null } : !reading ? { login: readGitHubLogin() } : { start: ghStart }),
       ...(enrolled !== null && { board: enrolled.readBoard(ghExec), repositoryName: enrolled.repository, project }),
     };
     if (verb === 'relay') {
       return relayAnswer({ ...readers, .../** @type {NonNullable<ReturnType<typeof readRelay>>} */ (fields), relay: relay ?? coordinatorRelay(root), output }).then(() => 0, refuse);
     }
-    if (args.length === 0 || verb.startsWith('--')) {
-      const document = collect(readers);
-      // An enrolled project's coordinator is its Home's, not one its clone's settings name, so its board names that
-      // instead of a saved default.
-      if (enrolled !== null && document.board !== null) {
-        document.board.coordinator = { unread: 'this project is enrolled in a Home, which runs its coordinator' };
-      } else if (tracker === 'github' && document.board !== null) {
-        try {
-          const coordinator = readCoordinator({ git: run, herdr: true, includeInstalled: true });
-          document.board.coordinator = { runtime: coordinator.runtime, installed: coordinatorRuntimesOf(coordinator, coordinator.installed) };
-        } catch (error) {
-          document.board.coordinator = { unread: /** @type {Error} */ (error).message };
+    if (reading) {
+      return collect(readers).then((document) => {
+        // An enrolled project's coordinator is its Home's, not one its clone's settings name, so its board names that
+        // instead of a saved default.
+        if (enrolled !== null && document.board !== null) {
+          document.board.coordinator = { unread: 'this project is enrolled in a Home, which runs its coordinator' };
+        } else if (tracker === 'github' && document.board !== null) {
+          try {
+            const coordinator = readCoordinator({ git: run, herdr: true, includeInstalled: true });
+            document.board.coordinator = { runtime: coordinator.runtime, installed: coordinatorRuntimesOf(coordinator, coordinator.installed) };
+          } catch (error) {
+            document.board.coordinator = { unread: /** @type {Error} */ (error).message };
+          }
         }
-      }
-      output.log(JSON.stringify(document, null, 2));
-    } else if (verb === 'act') act({ ...readers, .../** @type {NonNullable<ReturnType<typeof readAct>>} */ (fields), output });
+        output.log(JSON.stringify(document, null, 2));
+        return 0;
+      }, refuse);
+    }
+    if (verb === 'act') act({ ...readers, .../** @type {NonNullable<ReturnType<typeof readAct>>} */ (fields), output });
     else if (verb === 'undo') undo({ ...readers, .../** @type {NonNullable<ReturnType<typeof readUndo>>} */ (fields), output });
     else if (verb === 'show-first') markShowFirst({ ...readers, .../** @type {NonNullable<ReturnType<typeof readShowFirst>>} */ (fields), output });
     else moveOnBoard({ ...readers, .../** @type {NonNullable<ReturnType<typeof readMove>>} */ (fields), output });
