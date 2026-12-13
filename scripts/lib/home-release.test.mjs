@@ -2123,6 +2123,8 @@ test('ANTI-REGRESSION: docs preview refuses with its named cause before creating
     {
       what: 'a cached file that was edited',
       cause: /docs\/home-fixture\.md[^]*fabraik check/,
+      // The advice fabraik check itself gives for a cache that does not verify.
+      advice: `remove the folder after making it writable, then run fabraik init --home ${V3.tag}`,
       make(st) {
         const fx = home(st, { locked: V3 });
         fx.edit(() => writeFileSync(join(fx.folder, 'docs/home-fixture.md'), '# edited\n'));
@@ -2168,8 +2170,6 @@ test('ANTI-REGRESSION: docs preview refuses with its named cause before creating
         const fx = home(st, { locked: V3, cache: false });
         const target = productIn(fx);
         const place = cacheInsideProduct(target, V3);
-        // The cache is read-only, so it is made writable before the scratch folder is removed, which this test's own cleanup follows.
-        st.after(() => makeWritable(join(target, 'inside-the-product')));
         return { exec: served(st), target, ...place, parent: join(place.base, 'fabraik', 'docs-preview') };
       },
     },
@@ -2182,7 +2182,7 @@ test('ANTI-REGRESSION: docs preview refuses with its named cause before creating
       },
     },
   ];
-  for (const { what, cause, make, absent = false } of cases) {
+  for (const { what, cause, advice, make, absent = false } of cases) {
     await t.test(what, async (st) => {
       const made = make(st);
       if (made === undefined) return;
@@ -2193,6 +2193,7 @@ test('ANTI-REGRESSION: docs preview refuses with its named cause before creating
       const text = `exit ${status}\n${lines.join('\n')}`;
       assert.equal(status, 1, text);
       assert.match(lines.join('\n'), cause, text);
+      if (advice !== undefined) assert.ok(text.includes(advice), text);
       assert.deepEqual(calls, [], 'the builder was never started');
       assert.deepEqual(existsSync(parent) ? readdirSync(parent) : [], [], 'no workspace exists');
       if (absent) assert.equal(existsSync(parent), false, 'the docs-preview folder was not created');
@@ -2251,6 +2252,43 @@ test('docs preview gives each invocation its own workspace and removes only its 
   assert.deepEqual(readdirSync(parent), ['planted']);
 });
 
+test('docs preview exits 0 when the author stops it with Ctrl-C, whatever status the stopped build returns', async (t) => {
+  const fx = home(t, { locked: V3 });
+  const lines = [];
+  let workspace;
+  // Windows and a POSIX shell report an npm that Ctrl-C stopped as status 1 with no signal.
+  const status = await docs.runDocsPreview({ target: productIn(fx), exec: served(t), env: fx.env, platform: process.platform, home: fx.user, log: (line) => lines.push(line), run: async (command, args, { cwd }) => {
+    workspace = dirname(cwd);
+    process.emit('SIGINT');
+    return { status: 1, signal: null };
+  } });
+  const text = `exit ${status}\n${lines.join('\n')}`;
+  assert.equal(status, 0, text);
+  assert.ok(!lines.some((line) => line.includes('the preview build failed')), text);
+  assert.equal(existsSync(workspace), false, 'the workspace was removed');
+});
+
+test('docs preview exits 4 and names its workspace when that workspace cannot be removed', {
+  skip: process.platform === 'win32' && 'permission bits do not block removal on Windows',
+}, async (t) => {
+  // The Home's own cleanup makes its whole scratch folder, this workspace included, writable before removing it.
+  const fx = home(t, { locked: V3 });
+  const lines = [];
+  let workspace;
+  const status = await docs.runDocsPreview({ target: productIn(fx), exec: served(t), env: fx.env, platform: process.platform, home: fx.user, log: (line) => lines.push(line), run: async (command, args, { cwd }) => {
+    workspace = dirname(cwd);
+    const stuck = join(workspace, 'stuck');
+    mkdirSync(stuck);
+    writeFileSync(join(stuck, 'kept.txt'), 'a file in a read-only folder\n');
+    chmodSync(stuck, 0o555);
+    return { status: 0, signal: null };
+  } });
+  const text = `exit ${status}\n${lines.join('\n')}`;
+  assert.equal(status, 4, text);
+  assert.ok(lines.some((line) => line.includes(workspace)), text);
+  assert.equal(existsSync(workspace), true, 'the workspace was kept');
+});
+
 // new behaviour: the containment check reads a Windows 8.3 short name on either side as the folder it names, so a
 // preview folder inside the product is refused whichever side is spelt short.
 const ONLY_WINDOWS = { skip: process.platform !== 'win32' && 'only Windows gives a folder an 8.3 short name' };
@@ -2258,24 +2296,20 @@ test('short name: docs preview refuses a preview folder inside the product which
   const fx = home(t, { locked: V3, cache: false });
   const product = productIn(fx);
   const place = cacheInsideProduct(product, V3);
-  try {
-    const productAlias = shortAlias(t, product);
-    if (productAlias === undefined) return;
-    const exec = served(t);
-    const sides = [
-      { what: 'the cache base', target: product, base: shortNameOf(place.base) },
-      { what: 'the target', target: productAlias, base: place.base },
-    ];
-    for (const { what, target, base } of sides) {
-      const calls = [];
-      const lines = [];
-      const status = await docs.runDocsPreview({ target, exec, env: { XDG_CACHE_HOME: base, LOCALAPPDATA: base }, platform: process.platform, home: place.user, log: (line) => lines.push(line), run: fixtureRun(calls) });
-      assert.equal(status, 1, `${what}: ${lines.join('\n')}`);
-      assert.match(lines.join('\n'), /inside the product/i, what);
-      assert.deepEqual(calls, [], what);
-      assert.equal(existsSync(join(place.base, 'fabraik', 'docs-preview')), false, `${what}: the docs-preview folder was not created`);
-    }
-  } finally {
-    makeWritable(join(product, 'inside-the-product'));
+  const productAlias = shortAlias(t, product);
+  if (productAlias === undefined) return;
+  const exec = served(t);
+  const sides = [
+    { what: 'the cache base', target: product, base: shortNameOf(place.base) },
+    { what: 'the target', target: productAlias, base: place.base },
+  ];
+  for (const { what, target, base } of sides) {
+    const calls = [];
+    const lines = [];
+    const status = await docs.runDocsPreview({ target, exec, env: { XDG_CACHE_HOME: base, LOCALAPPDATA: base }, platform: process.platform, home: place.user, log: (line) => lines.push(line), run: fixtureRun(calls) });
+    assert.equal(status, 1, `${what}: ${lines.join('\n')}`);
+    assert.match(lines.join('\n'), /inside the product/i, what);
+    assert.deepEqual(calls, [], what);
+    assert.equal(existsSync(join(place.base, 'fabraik', 'docs-preview')), false, `${what}: the docs-preview folder was not created`);
   }
 });

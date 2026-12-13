@@ -1,11 +1,12 @@
 // An adopter and a standalone product build their documentation sites from shared site files and their own documents
-// and profiles. A product can also be built from its root by a builder outside it. Recurring cost: five full builds, one
+// and profiles. A product can also be built from its root by a builder outside it. Recurring cost: six full builds, one
 // broken-link build that stops before indexing, and early refusals.
 // The site builds use the packages installed in this checkout and skip where those packages are absent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -271,8 +272,8 @@ function productRootSample(t, extraFiles = {}) {
   return { sample, target, commit, builder, siteDir, out: path.join(siteDir, 'build') };
 }
 
-function buildProductRoot({ sample, siteDir }, productRoot) {
-  return runSample(sample, 'npm', ['run', 'docs:build'], { cwd: siteDir, env: { ...sample.env, FABRAIK_DOCS_PRODUCT_ROOT: productRoot } });
+function buildProductRoot({ sample, siteDir }, productRoot, env = {}) {
+  return runSample(sample, 'npm', ['run', 'docs:build'], { cwd: siteDir, env: { ...sample.env, ...env, FABRAIK_DOCS_PRODUCT_ROOT: productRoot } });
 }
 
 const LINKED_BRAND_ENTRY = `${PROFILE.brand.folder}/icons/linked`;
@@ -501,6 +502,45 @@ test('standalone docs containment: Markdown sources resolve inside the product',
   assert.throws(() => checkProductDocuments(productRoot, ['inside.md', '../sibling.md']), /\.\.\/sibling\.md/);
 });
 
+// Docusaurus requests a page as '@site/' plus the posix form of its path relative to the site folder, which on Windows
+// is absolute when the product sits on another drive than the builder.
+test('a product root on another Windows drive than its builder resolves through the @site request Docusaurus generates', { skip: noSitePackages }, async () => {
+  const withProductDriveAlias = Reflect.get(await import('../../docs-site/site-profile.mjs'), 'withProductDriveAlias');
+  assert.equal(typeof withProductDriveAlias, 'function', 'withProductDriveAlias is unavailable');
+
+  const siteDir = 'C:\\cache\\fabraik\\docs-preview\\ws\\docs-site';
+  const productRoot = 'D:\\products\\widgets';
+  const page = 'D:\\products\\widgets\\README.md';
+  const alias = { '@site': siteDir };
+  const result = withProductDriveAlias(siteDir, productRoot, alias, path.win32);
+  assert.deepEqual(Object.keys(result), ['@site/D:/products/widgets', '@site']);
+  assert.deepEqual(alias, { '@site': siteDir }, 'the alias handed in is unchanged');
+
+  // A file system holding only the product page and the folders above it, named the Windows way.
+  const folders = new Set(['C:\\', 'D:\\', 'D:\\products', productRoot]);
+  const stats = (file) => {
+    const name = path.win32.normalize(file);
+    const isFile = name === page;
+    if (!isFile && !folders.has(name)) throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' });
+    return { isFile: () => isFile, isDirectory: () => !isFile, isSymbolicLink: () => false };
+  };
+  const fileSystem = {
+    statSync: stats,
+    lstatSync: stats,
+    readFileSync: (file) => { throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' }); },
+    readdirSync: () => [],
+    readlinkSync: (file) => { throw Object.assign(new Error(`EINVAL: ${file}`), { code: 'EINVAL' }); },
+  };
+  const { ResolverFactory } = createRequire(path.join(sitePackages, 'package.json'))('enhanced-resolve');
+  const resolver = ResolverFactory.createResolver({ fileSystem, useSyncFileSystemCalls: true, alias: result });
+  assert.equal(resolver.resolveSync({}, siteDir, '@site/D:/products/widgets/README.md'), page);
+
+  const sameDrive = { '@site': siteDir };
+  assert.equal(withProductDriveAlias(siteDir, 'C:\\products\\widgets', sameDrive, path.win32), sameDrive);
+  const posix = { '@site': '/cache/fabraik/docs-preview/ws/docs-site' };
+  assert.equal(withProductDriveAlias('/cache/fabraik/docs-preview/ws/docs-site', '/products/widgets', posix, path.posix), posix);
+});
+
 test('standalone docs containment: a regular file alias confined to product branding is publishable', { skip: noSitePackages }, (t) => {
   const { sample, target } = committedSample(t, { builderFolder: STANDALONE_FOLDER, writeFiles: writeStandaloneSample, extraFiles: {} });
   const alias = 'mark-alias.svg';
@@ -570,6 +610,37 @@ test("a product-root build renders only the product's pages from a builder outsi
   assert.equal(runSampleGit(fixture.sample, 'status', '--porcelain', '--ignored'), '', 'the build wrote nothing into the product');
 });
 
+test('a product-root build outside any Git repository proceeds whatever language Git reports in', {
+  skip: noSitePackages || (process.platform === 'win32' && 'the stand-in Git is a POSIX shell script'),
+}, (t) => {
+  const fixture = productRootSample(t);
+  const realGit = runSample(fixture.sample, 'sh', ['-c', 'command -v git']).stdout.trim();
+  assert.ok(path.isAbsolute(realGit), `the real git resolves to an absolute path, not ${JSON.stringify(realGit)}`);
+  // A Git that reports its failures in German unless LC_ALL=C asks for its untranslated messages.
+  const bin = path.join(path.dirname(fixture.target), 'german-git');
+  sampleWriter(bin)('git', [
+    '#!/bin/sh',
+    'stderr_file=$(mktemp) || exit 1',
+    `'${realGit.replaceAll("'", "'\\''")}' "$@" 2>"$stderr_file"`,
+    'status=$?',
+    'if [ "$status" -eq 128 ] && [ "${LC_ALL-}" != C ]; then',
+    "  echo 'Schwerwiegend: Kein Git-Repository (oder irgendein Elternverzeichnis bis zum Einhängepunkt /)' >&2",
+    'else',
+    '  cat "$stderr_file" >&2',
+    'fi',
+    'rm -f "$stderr_file"',
+    'exit "$status"',
+    '',
+  ].join('\n'));
+  chmodSync(path.join(bin, 'git'), 0o755);
+
+  const build = buildProductRoot(fixture, fixture.target, {
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`, LANGUAGE: 'de', LC_ALL: 'de_DE.UTF-8',
+  });
+  assert.equal(build.status, 0, build.diagnostic);
+  assert.deepEqual(siteOutputFiles(fixture.out).filter((file) => file.endsWith('.html')).sort(), ['404.html', 'handbook/guide/index.html', 'index.html']);
+});
+
 test("ANTI-REGRESSION: a product-root build refuses a product root that is not an absolute Git worktree root, linked branding, and output its builder's worktree tracks, before producing a searchable site", { skip: noSitePackages }, (t) => {
   const rootRefusal = (productRoot) => `FABRAIK_DOCS_PRODUCT_ROOT must be the absolute path of a Git worktree root, not ${JSON.stringify(productRoot)}`;
   const ownOutput = 'docs-site/build/own.txt';
@@ -577,6 +648,7 @@ test("ANTI-REGRESSION: a product-root build refuses a product root that is not a
     // From the builder's site folder this names the product, so only its being relative is wrong.
     { input: 'relative root', productRoot: () => path.join('..', '..', 'widgets'), cause: rootRefusal },
     { input: 'product subfolder', productRoot: ({ target }) => path.join(target, 'handbook'), cause: rootRefusal },
+    { input: 'Git administrative directory', productRoot: ({ target }) => path.join(target, '.git'), cause: rootRefusal },
     {
       input: 'linked branding', productRoot: ({ target }) => target, cause: () => LINKED_BRAND_ENTRY,
       prepare: ({ target }) => linkBrandEntry(target),
@@ -630,6 +702,7 @@ test('ANTI-REGRESSION: the central product docs workflow builds only on push, wi
   const names = Object.keys(workflow.jobs);
   assert.deepEqual(names, ['build'], 'exactly one job');
   const build = workflow.jobs.build;
+  assert.equal(build['runs-on'], 'ubuntu-latest', 'the job runs on a GitHub-hosted runner');
   assert.deepEqual(build.permissions, { contents: 'read' }, 'the job holds its own read-only token');
   assert.equal(build.environment, undefined, 'the job names no environment');
   assert.equal(build['cache-mode'], undefined, 'the job must not set its own cache-mode');
