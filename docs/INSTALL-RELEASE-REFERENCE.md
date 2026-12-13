@@ -140,14 +140,20 @@ use the [tagged documentation check](#public-publication).
 
 ### Release-notes template
 
-The [release-notes template](RELEASE-NOTES-TEMPLATE.md) records changes, compatibility, evidence and decisions. The
-[v0.1.0 notes](releases/v0.1.0.md) distinguish prepared content from publication and outstanding adoption evidence.
+The [release-notes template](RELEASE-NOTES-TEMPLATE.md) records changes, compatibility, evidence, decisions and what an
+adopter can adopt. The [v0.1.0 notes](releases/v0.1.0.md) distinguish prepared content from publication and outstanding
+adoption evidence.
 
 A change to the notes alone takes one primary cross-family review pass at the `code` tier, as [the repository
 profile](../.agents/REPOSITORY.md#architecture-seams) records. Its dispatch asks the reviewer to check the bullets under
-`You must decide` against their sources. It also asks for the compatibility, migration and permissions claims and for
-any sentence that contradicts the rule it summarizes. Findings settle under the **Finding bar**, **Repair** and **Repair
-stop** bullets of [the review reference](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review).
+`You must decide` against their sources. It asks the reviewer to check `You can adopt` against what the tag ships,
+comparing the reviewed head with the previous release's tag: each pack, optional setting and standards rule the release
+adds or strengthens has one entry, and `none` stands only where the release adds none of them. Each entry's links must
+reach the named file and heading and an existing route that applies it; a link at the tag's address is checked against
+the reviewed head, because the tag does not exist yet. It also asks for the compatibility, migration and permissions
+claims and for any sentence that contradicts the rule it summarizes. Findings settle under the **Finding bar**,
+**Repair** and **Repair stop** bullets of
+[the review reference](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review).
 
 A release's notes always merge through a pull request, whatever the direct-route gate admits, and that pull request
 merges like any other. The release commit is the commit on `main` that contains the notes and passes the manual
@@ -168,8 +174,8 @@ Neither route approves publication: the release itself still needs the owner's y
 2. In the notes' Evidence, mark hosted certification as pending. Say it is the run titled `Hosted Windows check of
    <release commit>`, where the release commit is the commit the release's tag names.
 3. Before the final review, reconcile in one batch the commits merged to `main` since the baseline. Add each to the
-   notes, and review any changed compatibility, migration, permissions or decision claim. Then collect every wording
-   repair the review asks for and push them together, so the notes converge on one final head.
+   notes, and review any changed compatibility, migration, permissions, decision or `You can adopt` claim. Then collect
+   every wording repair the review asks for and push them together, so the notes converge on one final head.
 4. Mark the pull request ready and merge it. If `main` moves before the merge, add its new commits to the notes the
    same way when you update the branch. The merge commit is the release commit.
 5. Certify the release commit. Run `git fetch origin main`, which must exit 0. Then check that `git diff --quiet
