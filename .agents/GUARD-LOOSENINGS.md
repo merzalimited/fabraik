@@ -590,3 +590,30 @@ that file and every folder above it and none is writable by group or others.
 `307 refuses a changed native Codex executable generation` and
 `307 admits only a native codex the openai-codex package records and only root can write`
 in `scripts/lib/coordinator.test.mjs` pin it. This grants no other executable source.
+
+Fifty-third, a Codex job's hooks and the coordinator's checks of a stopped or replacement Codex job prove its live
+process by evidence a non-dumpable Codex leaves readable, not by the kernel's record of its running file, working
+folder and open files; Herdr reports no foreground for such a process. The Herdr terminal's own process must be named
+`codex`, lead its terminal's foreground process group, belong to the same user, keep the start time first read and run
+exactly the command line its verified launch passed to `/usr/bin/env`; the launch file, an absolute path, must have
+changed no later than the millisecond Herdr created the terminal and not at all during the proof, which assumes the
+system clock was not stepped backward between the two, so a launch file replaced after a backward clock step passes;
+and the process must hold, as `/proc/locks` lists by process and inode, the exclusive `flock` Codex takes on
+`thread-writer-locks/<thread>.lock` under the Codex home the launch's `CODEX_HOME` word names, or the selected home for
+a launch recorded before that word, for the hook's root thread or the binding's thread, a single-link regular file the
+user owns whose change time still equals its birth time; the hook's rollout must stay inside that home throughout. A
+stopped job Herdr shows with no foreground takes its runtime from Herdr's launch record. It cannot see a file a process
+executes in place of the launch file while keeping its name and command line, a change of the process's working folder
+after launch, which rollout file the process writes beyond the path the payload names, a lock on another file system
+with the same inode number, a change to the launch file in the millisecond Herdr created the terminal, or a rename or
+link of the lock file within one file system timestamp tick of its creation; and, as before, it accepts a forged payload
+naming another thread of the same Codex process.
+`307 binds a non-dumpable Codex job by its process, command line, launch file and held thread writer lock`,
+`307 refuses a Codex bind whose process does not hold its thread writer lock, writing no record`,
+`307 refuses a Codex bind whose process is not the launched native Codex file, writing no record`,
+`307 refuses a Codex bind whose rollout leaves its Codex home during the proof, writing no record`,
+`307 refuses a guarded Codex job command without its held thread writer lock` in
+`scripts/lib/codex-hook-adapters.test.mjs`, and
+`307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process` and
+`307 continues a stopped Home Codex job that Herdr shows with no foreground on its proven process` in
+`scripts/lib/coordinator.test.mjs` pin it. This grants no other process or thread evidence.
