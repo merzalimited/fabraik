@@ -4863,6 +4863,22 @@ test("home owner queue: each write verb given --project with --clone writes only
   assert.deepEqual(herdr.sends().map(([address]) => address), ['t9'], 'the one wake reached the coordinator terminal');
 });
 
+// new behaviour: AC3, a retired tracker is refused with the archive tag. Oracle: AC3's wording and the sibling CLIs' idiom,
+// `<cli>: <message>` on stderr and exit 1; a legacy card key under a retired tracker is that refusal, not a usage error.
+test('owner queue relay with a legacy card key under a retired tracker names the archive tag and sends nothing', async (t) => {
+  const copied = copyOwnerQueueToolkit(`${GITHUB_TEST_CONFIG}export const TRACKER = 'linear';\n`);
+  t.after(() => copied.cleanup());
+  const { main } = await copied.load('owner-queue.mjs');
+  const errors = [];
+  const sent = [];
+  const code = await main(['relay', '--card=ENG-7', `--version=${'a'.repeat(64)}`, '--reply=yes'],
+    { log: () => {}, error: (line) => errors.push(line) }, async (line) => { sent.push(line); return { code: 0, message: '' }; });
+  assert.equal(code, 1, errors.join('\n'));
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^owner-queue: .*archive\/multi-tracker-2026-12/);
+  assert.deepEqual(sent, []);
+});
+
 // new behaviour: card #296 review repair R3. Oracle: the repair plan's R3, a Home whose own tracker is not GitHub (its
 // toolkit copy configured for a retired tracker) writing to an enrolled GitHub board: Park's Backlog move and Move to Backlog both
 // exit 0 and every Status item-edit names the enrolled board's project id and Status field, none another board.

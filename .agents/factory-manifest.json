@@ -1529,7 +1529,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "64e3f376b6c44ab5b85855ae56af2361448f16584f2c985a699e53ca4895ac77"
+      "sha256": "6fa38efb44096bcd736f1f0d9b47704ff053727837c06c9df6e5e4d90a25c9ce"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",
@@ -1673,7 +1673,7 @@
     },
     {
       "path": "scripts/lib/local-retro.test.mjs",
-      "sha256": "8a36d5792e943f522f849a74e3a496c152ec24cdfac57c82211af560773c87cd"
+      "sha256": "261d6478c891e870a31cf69e9df8682909134c356ccfddb7b2021a7e0a7de29d"
     },
     {
       "path": "scripts/lib/merge-watch.mjs",
@@ -1697,7 +1697,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "a04cf12cf6b9ab6213e98bcbbca8e1c57fa26ca3b5d14abd3749a229de3d56b0"
+      "sha256": "ea770965824718ae5af59365021e40c8184cfbf101ce59a433b0716d20dcde89"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",

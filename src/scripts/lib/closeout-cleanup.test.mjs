@@ -12,7 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync,
+  chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +21,7 @@ import { basename, delimiter, dirname, join, parse, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { runCommand } from './closeout-cleanup.mjs';
 import { dockerSnapshot } from './closeout-docker.mjs';
 import { installFakeGh } from './fake-gh.mjs';
@@ -8136,4 +8137,25 @@ test('ANTI-REGRESSION: sweep: a temporary entry of another repository, another u
     assert.equal(result.exitCode, 4, report);
     assert.deepEqual(s.unexpected, []);
   });
+});
+
+// new behaviour: AC3, a retired tracker is refused with the archive tag. Oracle: AC3's wording and the sibling CLIs' idiom,
+// `<cli>: <message>` on stderr and exit 1, as scripts/board.mjs does.
+test('closeout-cleanup --sweep on a retired tracker is a handled refusal naming the archive tag, running no command', async (t) => {
+  const copied = copyToolkit(`${GITHUB_TEST_CONFIG}export const TRACKER = 'jira';\n`);
+  t.after(() => copied.cleanup());
+  copyFileSync(new URL('../closeout-cleanup.mjs', import.meta.url), copied.script('closeout-cleanup.mjs'));
+  const { main: copiedMain } = await copied.load('closeout-cleanup.mjs');
+  const out = [];
+  const errors = [];
+  const ran = [];
+  const code = await copiedMain(['--sweep'], {
+    output: { log: (line) => out.push(line), error: (line) => errors.push(line) },
+    run: (...call) => { ran.push(call); return { status: 1, stdout: '', stderr: '' }; },
+  });
+  assert.equal(code, 1, errors.join('\n'));
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^closeout-cleanup: .*archive\/multi-tracker-2026-12/);
+  assert.deepEqual(out, []);
+  assert.deepEqual(ran, []);
 });

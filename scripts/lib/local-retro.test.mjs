@@ -844,6 +844,8 @@ test('the weekly retro offers no card for a project whose cards are not GitHub i
   const proposals = entries(part(body, 'Proposals'));
   assert.deepEqual(proposals.map((entry) => entry.split('\n', 1)[0]), offers.map(([repository], index) => `Proposal ${index + 1} for ${repository}`));
   assert.deepEqual(proposals.map((entry) => entry.includes('\nNo card offered: ')), [true, true, true, true, false, false, true, true]);
+  assert.ok(proposals[0].includes('archive/multi-tracker-2026-12'), 'a retired tracker names the archive tag');
+  assert.ok(!proposals[0].includes('the board settings of that project cannot be read'), 'a retired tracker is not an unreadable settings file');
   assert.equal(part(body, 'Left out').trim(), '- Project not read because its origin is not a GitHub address: mirror');
 });
 
