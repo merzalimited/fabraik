@@ -12307,7 +12307,7 @@ test('307 refuses to continue a stopped Codex job whose proven process changes b
 
 // new behaviour: a stopped Codex job that Herdr shows with no foreground, whether a Home's, a plain root's or a holder its
 // card's job records do not show, is refused in place before any hook check, proof, label or send, naming its stop and a
-// restart. The refusal promises a resume only for one of the card's job records. Oracle: the refusal line and the untouched terminal.
+// restart. The refusal promises no resume: a live check showed that hc kill closes a Home job's tab, so start cannot resume it. Oracle: the refusal line and the untouched terminal.
 test('307 refuses to continue in place a stopped Codex job that Herdr shows with no foreground', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   /** @param {{ card?: string, finishedClaude?: boolean }} [options] */
@@ -12329,20 +12329,20 @@ test('307 refuses to continue in place a stopped Codex job that Herdr shows with
     delete record.foreground;
     const binding = { version: 1, root: ROOT, repositoryId: 'R_1', card: 11, runStart: RUN_AT, terminalAddress: 't11',
       terminalCreatedMs: record.created_ms, parentAddress: 't0', threadId: KEPT_SESSION };
-    return { job, card: 11, address: 't11', recorded: false, start: (options) => job.start(11, { readCodexBinding: () => binding, ...options }) };
+    return { job, card: 11, address: 't11', start: (options) => job.start(11, { readCodexBinding: () => binding, ...options }) };
   };
   for (const { label, setup } of [
     { label: 'a Home job', setup: (row) => {
       const { job, start } = enrolledCodexJob(row, { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] });
       delete job.details.t11.foreground;
-      return { job, card: 5, address: 't11', recorded: true, start: (options) => start({ runtimeOverride: 'codex', ...options }) };
+      return { job, card: 5, address: 't11', start: (options) => start({ runtimeOverride: 'codex', ...options }) };
     } },
-    { label: 'a plain root job', setup: () => ({ ...plainStoppedCodexJob(), card: 5, address: 't10', recorded: true }) },
+    { label: 'a plain root job', setup: () => ({ ...plainStoppedCodexJob(), card: 5, address: 't10' }) },
     { label: 'a holder with no card label', setup: holder() },
     { label: 'a holder with a non-canonical card label', setup: holder({ card: '05' }) },
     { label: 'a holder beside a finished Claude record', setup: holder({ finishedClaude: true }) },
   ]) await t.test(label, async (row) => {
-    const { job, card, address, recorded, start } = setup(row);
+    const { job, card, address, start } = setup(row);
     const hooks = [];
     const proof = codexProcessProof();
     const code = await start({
@@ -12354,11 +12354,9 @@ test('307 refuses to continue in place a stopped Codex job that Herdr shows with
     });
     const said = `${label}: ${job.lines.join('\n')}`;
     assert.equal(code, 1, said);
-    const line = recorded
-      ? `Card ${card}'s stopped Codex job ${address} was not continued in place: Herdr does not show its process; nothing was sent. hc kill ${address} stops it, and start then resumes card ${card}'s conversation.`
-      : `Card ${card}'s stopped Codex job ${address} was not continued in place: Herdr does not show its process, and it is not one of card ${card}'s job records, so start cannot resume it; nothing was sent. hc kill ${address} stops it.`;
+    const line = `Card ${card}'s stopped Codex job ${address} was not continued in place: Herdr does not show its process; nothing was sent. hc kill ${address} stops it.`;
     assert.ok(job.lines.includes(line), said);
-    if (!recorded) assert.ok(!job.lines.some((text) => text.includes('resumes')), said);
+    assert.ok(!job.lines.some((text) => text.includes('resume')), said);
     assert.equal(job.details[address].labels['fabraik.stopped'], 'overload', said);
     assert.deepEqual(job.calls.filter(([verb]) => ['label', 'send', 'kill', 'rm', 'run'].includes(verb)), [], said);
     assert.deepEqual(hooks, [], 'the hooks preflight is not called');
