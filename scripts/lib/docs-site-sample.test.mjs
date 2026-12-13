@@ -1,5 +1,6 @@
 // An adopter and a standalone product build their documentation sites from shared site files and their own documents
-// and profiles. Recurring cost: four full builds, one broken-link build that stops before indexing, and early refusals.
+// and profiles. A product can also be built from its root by a builder outside it. Recurring cost: five full builds, one
+// broken-link build that stops before indexing, and early refusals.
 // The site builds use the packages installed in this checkout and skip where those packages are absent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -159,6 +160,12 @@ function writeStandaloneSample(target, extraFiles) {
     if (!file.startsWith('docs-site/') || ['docs-site/build-releases.mjs', 'docs-site/release-catalog.mjs'].includes(file)) continue;
     write(file.replace('docs-site/', STANDALONE_FOLDER + '/'), readFileSync(path.join(root, file)));
   }
+  writeProduct(target, extraFiles);
+}
+
+// The product's own files alone: its profile, pages and branding.
+function writeProduct(target, extraFiles) {
+  const write = sampleWriter(target);
   const { url, repository, brand } = PROFILE;
   const profile = {
     title: STANDALONE_TITLE, url, repository, brand,
@@ -189,8 +196,12 @@ function sidebarGroups(page) {
   });
 }
 
-// A committed sample repository, with `extraFiles` (path to content) tracked beside its own, and the site packages linked
-// in after the commit so its history holds only its own files.
+// A committed sample repository, with `extraFiles` (path to content) tracked beside its own, and, where it holds a
+// builder folder, the site packages linked in after the commit so its history holds only its own files.
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {{ builderFolder?: string, writeFiles: (target: string, extraFiles: object) => void, extraFiles: object }} options
+ */
 function committedSample(t, { builderFolder, writeFiles, extraFiles }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'docs-site-sample-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -215,7 +226,7 @@ function committedSample(t, { builderFolder, writeFiles, extraFiles }) {
   if (Object.keys(extraFiles).length > 0) runSampleGit(sample, 'add', '--force', '--', ...Object.keys(extraFiles));
   runSampleGit(sample, 'commit', '--quiet', '-m', 'sample');
   const commit = runSampleGit(sample, 'rev-parse', 'HEAD');
-  symlinkSync(sitePackages, path.join(target, builderFolder, 'node_modules'), 'junction');
+  if (builderFolder) symlinkSync(sitePackages, path.join(target, builderFolder, 'node_modules'), 'junction');
   return { sample, target, commit };
 }
 
@@ -235,6 +246,42 @@ function buildStandaloneSample(sample) {
     build: runSample(sample, 'npm', ['--prefix', STANDALONE_FOLDER, 'run', 'docs:build']),
     out: path.join(sample.target, STANDALONE_FOLDER, 'build'),
   };
+}
+
+// Docusaurus prefers docusaurus.config.js over the site's own .mjs, so a build that loads this wrapper shows its item.
+const WRAPPER_CONFIG = [
+  "import config from './docusaurus.config.mjs';",
+  '',
+  "const items = [...config.themeConfig.navbar.items, { label: 'WRAPPER-WITNESS', href: '/', position: 'left' }];",
+  'export default { ...config, themeConfig: { ...config.themeConfig, navbar: { ...config.themeConfig.navbar, items } } };',
+  '',
+].join('\n');
+
+// A product committed at <tmp>/widgets with no builder files, and beside it a builder at <tmp>/builder/docs-site holding
+// the manifest-listed site files, the wrapper configuration and the only link to the site packages.
+function productRootSample(t, extraFiles = {}) {
+  const { sample, target, commit } = committedSample(t, { writeFiles: writeProduct, extraFiles });
+  const builder = path.join(path.dirname(target), 'builder');
+  const write = sampleWriter(builder);
+  for (const file of listedPaths()) if (file.startsWith('docs-site/')) write(file, readFileSync(path.join(root, file)));
+  write('docs-site/docusaurus.config.js', WRAPPER_CONFIG);
+  const siteDir = path.join(builder, 'docs-site');
+  symlinkSync(sitePackages, path.join(siteDir, 'node_modules'), 'junction');
+  return { sample, target, commit, builder, siteDir, out: path.join(siteDir, 'build') };
+}
+
+function buildProductRoot({ sample, siteDir }, productRoot) {
+  return runSample(sample, 'npm', ['run', 'docs:build'], { cwd: siteDir, env: { ...sample.env, FABRAIK_DOCS_PRODUCT_ROOT: productRoot } });
+}
+
+const LINKED_BRAND_ENTRY = `${PROFILE.brand.folder}/icons/linked`;
+
+function linkBrandEntry(target) {
+  const emptyFolder = path.join(target, 'empty-brand-target');
+  const link = path.join(target, LINKED_BRAND_ENTRY);
+  mkdirSync(emptyFolder);
+  mkdirSync(path.dirname(link));
+  symlinkSync(emptyFolder, link, 'junction');
 }
 
 function siteOutputFiles(out) {
@@ -469,17 +516,10 @@ test('standalone docs containment: a regular file alias confined to product bran
 });
 
 test('standalone docs review: refuses linked branding', { skip: noSitePackages }, (t) => {
-  const linkedEntry = `${PROFILE.brand.folder}/icons/linked`;
-  const { build, out } = runStandaloneSample(t, {}, (target) => {
-    const emptyFolder = path.join(target, 'empty-brand-target');
-    const link = path.join(target, linkedEntry);
-    mkdirSync(emptyFolder);
-    mkdirSync(path.dirname(link));
-    symlinkSync(emptyFolder, link, 'junction');
-  });
+  const { build, out } = runStandaloneSample(t, {}, linkBrandEntry);
   assert.deepEqual({
     status: build.status,
-    namedEntry: build.stderr.replaceAll('\\', '/').includes(linkedEntry),
+    namedEntry: build.stderr.replaceAll('\\', '/').includes(LINKED_BRAND_ENTRY),
     html: existsSync(out) ? siteOutputFiles(out).filter((file) => file.endsWith('.html')) : [],
     indexed: existsSync(path.join(out, 'pagefind')),
   }, { status: 1, namedEntry: true, html: [], indexed: false }, build.diagnostic);
@@ -505,6 +545,71 @@ test('a docs site build refuses to start where the repository tracks files in it
   assert.match(build.stderr, /^docs:build: docs-site\/build\/ holds files the repository tracks, such as docs-site\/build\/own\.txt; the build writes that folder, so move them out of it and build again$/m);
   assert.equal(readFileSync(path.join(target, 'docs-site/build/own.txt'), 'utf8'), 'a file the repository tracks\n');
   assert.ok(!existsSync(path.join(target, 'docs-site/build/index.html')), 'nothing was built into the folder');
+});
+
+test("a product-root build renders only the product's pages from a builder outside the product and writes nothing into the product", { skip: noSitePackages }, (t) => {
+  const fixture = productRootSample(t);
+  const { out } = fixture;
+  const build = buildProductRoot(fixture, fixture.target);
+  assert.equal(build.status, 0, build.diagnostic);
+
+  const outputFiles = siteOutputFiles(out);
+  assert.deepEqual(outputFiles.filter((file) => file.endsWith('.html')).sort(), ['404.html', 'handbook/guide/index.html', 'index.html']);
+  assert.equal(readFileSync(path.join(out, 'mark 1.svg'), 'utf8'), BRAND_SVG);
+  const guide = parseDocument(readFileSync(path.join(out, 'handbook/guide/index.html'), 'utf8'));
+  const sourceLine = findOne(hasClass('page-source'), guide);
+  assert.ok(sourceLine, 'the guide carries a source line');
+  assert.equal(findOne((element) => element.name === 'a', sourceLine)?.attribs.href,
+    `https://github.com/octocat/widgets/blob/${fixture.commit}/handbook/guide.md`);
+  const named = outputFiles.flatMap((file) => {
+    const bytes = readFileSync(path.join(out, file));
+    return [...FABRAIK_NAMES, 'WRAPPER-WITNESS'].filter((name) => bytes.includes(name)).map((name) => `${file}: ${name}`);
+  });
+  assert.deepEqual(named, []);
+  assert.equal(runSampleGit(fixture.sample, 'status', '--porcelain', '--ignored'), '', 'the build wrote nothing into the product');
+});
+
+test("ANTI-REGRESSION: a product-root build refuses a product root that is not an absolute Git worktree root, linked branding, and output its builder's worktree tracks, before producing a searchable site", { skip: noSitePackages }, (t) => {
+  const rootRefusal = (productRoot) => `FABRAIK_DOCS_PRODUCT_ROOT must be the absolute path of a Git worktree root, not ${JSON.stringify(productRoot)}`;
+  const ownOutput = 'docs-site/build/own.txt';
+  const cases = [
+    // From the builder's site folder this names the product, so only its being relative is wrong.
+    { input: 'relative root', productRoot: () => path.join('..', '..', 'widgets'), cause: rootRefusal },
+    { input: 'product subfolder', productRoot: ({ target }) => path.join(target, 'handbook'), cause: rootRefusal },
+    {
+      input: 'linked branding', productRoot: ({ target }) => target, cause: () => LINKED_BRAND_ENTRY,
+      prepare: ({ target }) => linkBrandEntry(target),
+    },
+    {
+      input: 'tracked builder output', productRoot: ({ target }) => target,
+      cause: () => `docs-site/build/ holds files the repository tracks, such as ${ownOutput}`,
+      prepare: ({ sample, builder }) => {
+        const builderRepository = { ...sample, target: builder };
+        sampleWriter(builder)(ownOutput, 'a file the builder repository tracks\n');
+        runSampleGit(builderRepository, 'init', '--quiet', '--initial-branch=main');
+        runSampleGit(builderRepository, 'add', '--force', '--', ownOutput);
+        runSampleGit(builderRepository, 'commit', '--quiet', '-m', 'builder');
+      },
+    },
+  ];
+  const slashes = (value) => value.replaceAll('\\', '/');
+  const observed = cases.map(({ input, productRoot, cause, prepare }) => {
+    const fixture = productRootSample(t);
+    prepare?.(fixture);
+    const value = productRoot(fixture);
+    const build = buildProductRoot(fixture, value);
+    t.diagnostic(input + '\n' + build.diagnostic);
+    const repositories = [fixture.target, fixture.builder].filter((dir) => existsSync(path.join(dir, '.git')));
+    return {
+      input,
+      status: build.status,
+      namedCause: slashes(build.stderr).includes(slashes(cause(value))),
+      html: existsSync(fixture.out) ? siteOutputFiles(fixture.out).filter((file) => file.endsWith('.html')) : [],
+      indexed: existsSync(path.join(fixture.out, 'pagefind')),
+      trackedChanges: repositories.map((dir) => runSampleGit({ ...fixture.sample, target: dir }, 'status', '--porcelain', '--untracked-files=no')).join(''),
+    };
+  });
+  assert.deepEqual(observed, cases.map(({ input }) => ({ input, status: 1, namedCause: true, html: [], indexed: false, trackedChanges: '' })));
 });
 
 test("the owner page's starting profile is valid and keeps only values the sample repository builds", () => {
