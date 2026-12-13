@@ -33,10 +33,12 @@
 // commands read without changing. They read <configHome>/fabraik/notifications.json and use state only under
 // <state>/notifications/. That state can include events saved by earlier installations.
 // A refresh removes shot copies no item names once they are a day old. A `shots` that is a link or a file,
-// not a real folder, fails the refresh before anything is written.
+// not a real folder, fails the refresh, which writes nothing but its failure record.
 //
 // A refresh rebuilds the cache whole from the collectors, never from the previous cache, so a rebuild after a restart
-// gives the same items once each; the cache is derived and deleting it loses nothing. The Clear marks are the one
+// gives the same items once each; the cache is derived and deleting it loses nothing. A failed refresh records its cause
+// as the cache's `failedRead` where it can take the write lock at once, and the next successful refresh drops it. Each
+// refresh saves a new `readId` and prints it. The Clear marks are the one
 // thing a refresh keeps, read from disk each time: a repository's digest shows only the merges newer than its mark.
 //
 // The cache's `fetchedAt` is the oldest time the repositories' own remotes were last fetched, among those whose queue
@@ -134,7 +136,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync,
+  closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync,
   utimesSync, writeFileSync, readSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -162,6 +164,7 @@ const RELEASE_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const RELEASE_KEYS = ['assetId', 'digest', 'id', 'tag'];
 // The panel reads no larger cache.
 const CACHE_MAX_BYTES = 1024 * 1024;
+const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
 const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
@@ -1284,10 +1287,10 @@ function oldestFetch(times) {
 // Writes the cache, or where it would be over the panel's read limit first with every board unreadable, keeping its problem
 // lines, then with only its problems and the too-large line (it keeps `digestUnread` and `machineProblems` either way), then prunes the kept reports over a day old and the
 // shots neither it nor a remaining kept report names.
-function writeCache(paths, readStartedAt, problems, machineProblems, items, digestUnread, fetchedAt, boards) {
+function writeCache(paths, readStartedAt, readId, problems, machineProblems, items, digestUnread, fetchedAt, boards) {
   const now = new Date();
   const cache = (shown) => jsonText({
-    format: CACHE_FORMAT, readStartedAt, refreshedAt: now.toISOString(), fetchedAt, digestUnread, machineProblems, ...shown,
+    format: CACHE_FORMAT, readStartedAt, readId, refreshedAt: now.toISOString(), fetchedAt, digestUnread, machineProblems, ...shown,
   });
   const tooLarge = (shown) => Buffer.byteLength(cache(shown)) > CACHE_MAX_BYTES;
   let shown = { problems, items, boards };
@@ -1306,6 +1309,55 @@ function writeCache(paths, readStartedAt, problems, machineProblems, items, dige
   pruneShots(paths.shots, referenced, now.getTime());
 }
 
+// Records a failed refresh's cause `line` as the saved queue's `failedRead`, so a view opened later shows it, and returns
+// null; or returns why it recorded nothing. It takes the write lock only where it is free at once, never waiting for it
+// or removing one it did not make, and it rewrites only a regular file it read whole, within the panel's read limit, as
+// a format 2 queue, never through a link.
+function recordFailedRead(paths, line) {
+  try {
+    mkdirSync(paths.lock);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') return 'another write held the queue';
+    throw error;
+  }
+  try {
+    let fd;
+    try {
+      fd = openSync(paths.cache, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch (error) {
+      return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT' ? 'there is no saved queue to carry it' : CACHE_UNREADABLE;
+    }
+    let text;
+    try {
+      const info = fstatSync(fd);
+      if (!info.isFile() || info.size > CACHE_MAX_BYTES) return CACHE_UNREADABLE;
+      const bytes = Buffer.alloc(CACHE_MAX_BYTES + 1);
+      let used = 0;
+      let size;
+      while ((size = readSync(fd, bytes, used, bytes.length - used, null)) > 0) {
+        used += size;
+        if (used > CACHE_MAX_BYTES) return CACHE_UNREADABLE;
+      }
+      text = bytes.subarray(0, used).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+    let cache;
+    try {
+      cache = JSON.parse(text);
+    } catch {
+      return CACHE_UNREADABLE;
+    }
+    if (!isObject(cache) || cache.format !== CACHE_FORMAT) return CACHE_UNREADABLE;
+    const recorded = jsonText({ ...cache, failedRead: line.slice(0, 500) });
+    if (Buffer.byteLength(recorded) > CACHE_MAX_BYTES) return 'the saved queue is at its size limit';
+    writeAtomically(paths.cache, recorded);
+    return null;
+  } finally {
+    rmdirSync(paths.lock);
+  }
+}
+
 /**
  * Rebuilds `<home>/fabraik-queue/queue.json` from the collector of every source `selectSources` selects from the
  * repositories the machine record lists. `runRoster(home)` returns, or resolves to, a Home's roster; by default it runs
@@ -1313,8 +1365,8 @@ function writeCache(paths, readStartedAt, problems, machineProblems, items, dige
  * repository's collector document, asking the collector to omit its notification evidence, which an older collector
  * may still include; by default it runs `node <repository>/scripts/owner-queue.mjs` there or, for a clone
  * enrolled `via` `{ home, name }`, `node <home>/scripts/owner-queue.mjs --project=<name> --clone=<repository>` in the Home,
- * all sources at once once the rosters are read. It throws before writing anything where
- * `shots` or `reports` is not a real folder. `terminals` is the herdr-core terminal list text the panel read as the refresh began,
+ * all sources at once once the rosters are read. It throws where `shots` or `reports` is not a real folder, writing
+ * nothing but the cache's `failedRead`. `terminals` is the herdr-core terminal list text the panel read as the refresh began,
  * undefined where none was given, which it reads the waiting menus against once the collectors have finished; it holds
  * the write lock through its writes. The cache records when its read began,
  * so a reader can tell a read begun after it asked from one begun before.
@@ -1323,41 +1375,58 @@ function writeCache(paths, readStartedAt, problems, machineProblems, items, dige
  */
 export async function refresh({ home, runCollector = runCollectorProcess, runRoster = runRosterProcess, terminals }) {
   const readStartedAt = new Date().toISOString();
+  const readId = randomUUID();
   const paths = statePaths(home);
-  requireRealFolder(paths.shots);
-  requireRealFolder(paths.reports);
-  const record = readRecord(paths, home);
-  if (record.repositories.length === 0) return withWriteLock(paths.lock, () => writeCache(paths, readStartedAt, record.problems, record.problems, [], [], null, []));
-  const sources = await selectSources(record.repositories, runRoster);
-  const repositories = sources.map(({ repository }) => repository);
-  const read = await Promise.all(sources.map((source) => readRepository(source, runCollector, record.tag)));
-  const boards = boardsOf(repositories, read);
-  return withWriteLock(paths.lock, () => {
-    const collected = repositories.map((repository, index) => ({
-      repository,
-      items: read[index].items.map((item) => withShotCopies(item, paths.shots)),
-      digest: read[index].digest,
-    }));
-    const problems = [...record.problems];
-    // Read under the lock and written before it is released, so a Clear made while the collectors ran still holds.
-    let marks = {};
-    try {
-      marks = readMarks(paths.marks);
-    } catch (error) {
-      problems.push(`Clear marks unreadable: ${oneLine(/** @type {NodeJS.ErrnoException} */ (error).message)}; the digest is shown whole`);
+  try {
+    requireRealFolder(paths.shots);
+    requireRealFolder(paths.reports);
+    const record = readRecord(paths, home);
+    if (record.repositories.length === 0) {
+      withWriteLock(paths.lock, () => writeCache(paths, readStartedAt, readId, record.problems, record.problems, [], [], null, []));
+      return readId;
     }
-    problems.push(...repositories.flatMap((repository, index) => read[index].problems
-      .map((problem) => `${basename(repository)}: ${problem}`)));
-    const ranked = rank(collected.map((entry) => ({ ...entry, digest: unmarked(entry.digest, marks[entry.repository]) })));
-    const menus = readMenus(home, terminals);
-    problems.push(...menus.problems);
-    const machineProblems = [...record.problems, ...menus.problems];
-    const after = ranked.findIndex((item) => ['suggested', 'failure', 'digest'].includes(item.category));
-    const items = after === -1 ? [...ranked, ...menus.items] : [...ranked.slice(0, after), ...menus.items, ...ranked.slice(after)];
-    const digestUnread = repositories.filter((repository, index) => read[index].digest === null);
-    const accepted = read.filter((entry) => entry.fetchedAt !== undefined);
-    writeCache(paths, readStartedAt, problems, machineProblems, items, digestUnread, oldestFetch(accepted.map((entry) => entry.fetchedAt)), boards);
-  });
+    const sources = await selectSources(record.repositories, runRoster);
+    const repositories = sources.map(({ repository }) => repository);
+    const read = await Promise.all(sources.map((source) => readRepository(source, runCollector, record.tag)));
+    const boards = boardsOf(repositories, read);
+    withWriteLock(paths.lock, () => {
+      const collected = repositories.map((repository, index) => ({
+        repository,
+        items: read[index].items.map((item) => withShotCopies(item, paths.shots)),
+        digest: read[index].digest,
+      }));
+      const problems = [...record.problems];
+      // Read under the lock and written before it is released, so a Clear made while the collectors ran still holds.
+      let marks = {};
+      try {
+        marks = readMarks(paths.marks);
+      } catch (error) {
+        problems.push(`Clear marks unreadable: ${oneLine(/** @type {NodeJS.ErrnoException} */ (error).message)}; the digest is shown whole`);
+      }
+      problems.push(...repositories.flatMap((repository, index) => read[index].problems
+        .map((problem) => `${basename(repository)}: ${problem}`)));
+      const ranked = rank(collected.map((entry) => ({ ...entry, digest: unmarked(entry.digest, marks[entry.repository]) })));
+      const menus = readMenus(home, terminals);
+      problems.push(...menus.problems);
+      const machineProblems = [...record.problems, ...menus.problems];
+      const after = ranked.findIndex((item) => ['suggested', 'failure', 'digest'].includes(item.category));
+      const items = after === -1 ? [...ranked, ...menus.items] : [...ranked.slice(0, after), ...menus.items, ...ranked.slice(after)];
+      const digestUnread = repositories.filter((repository, index) => read[index].digest === null);
+      const accepted = read.filter((entry) => entry.fetchedAt !== undefined);
+      writeCache(paths, readStartedAt, readId, problems, machineProblems, items, digestUnread, oldestFetch(accepted.map((entry) => entry.fetchedAt)), boards);
+    });
+    return readId;
+  } catch (error) {
+    const failure = /** @type {Error} */ (error);
+    let reason;
+    try {
+      reason = recordFailedRead(paths, oneLine(failure.message));
+    } catch (cause) {
+      reason = `the record failed: ${oneLine(/** @type {Error} */ (cause).message).slice(0, 200)}`;
+    }
+    if (reason !== null) failure.message = `${failure.message}; other views were not told: ${reason}`;
+    throw failure;
+  }
 }
 
 /**

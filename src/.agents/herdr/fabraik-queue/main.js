@@ -4,8 +4,9 @@
 // an answerable state, never on a timer or from the tracker. A deliver menu offers its yes only where the saved queue
 // `queue.mjs refresh` wrote holds the decision card of the version its job asked about, else the control that opens
 // Decisions to read it. `queue.mjs` beside this file builds that saved queue, which the views draw. Nothing here reads the
-// tracker on a timer: each overlay view runs `queue.mjs refresh` once as it opens and again at each press of its Refresh control
-// (and where a sheet opens or an answer lands), with the herdr-core terminal list it reads as each refresh begins; ages are
+// tracker on a timer: each overlay view runs `queue.mjs refresh` as it opens, unless it draws a clean read begun under 30
+// seconds ago, and at each press of its Refresh control (and where a sheet opens or an answer lands), one more queued
+// behind a running one, with the herdr-core terminal list it reads as each refresh begins; ages are
 // clock times, which stay true with no timer. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
 // `queue.mjs act` with the
 // item's key, action and version (and an answer's text), a waiting menu's `queue.mjs answer-menu`, and Undo on a put-aside, accepted or rejected card's receipt runs `queue.mjs undo` with the record `act` printed. Each merge
@@ -1220,9 +1221,34 @@ const queuedNote = (t) => h_flex().flex_wrap().px(7).py(6).rounded(5).bg(t.popov
   .child(div().font_semibold().child("Disable ")).child(div().font_semibold().child("auto-merge ")).children(words("on its pull request"));
 
 // Opens `view` over the window in Herdr's one window overlay of this key, so a view opened while another shows takes its
-// place there.
-function openView(view, repository) {
-  openOverlay({ mod: PANEL_MOD, props: { view, repository }, kind: "window", key: "fabraik-queue-view", width: 0.94, height: 0.9 });
+// place there. `fresh` props ask the view to read as it opens, whatever read it finds.
+function openView(view, repository, fields = {}) {
+  openOverlay({ mod: PANEL_MOD, props: { view, repository, ...fields }, kind: "window", key: "fabraik-queue-view", width: 0.94, height: 0.9 });
+}
+
+// owner-queue.mjs's NO_ORDER: the word for a tracker whose board carries no owner-set order, the one order not read that
+// is no problem, since there is none to read.
+const NO_ORDER = "this tracker's board carries no owner-set order";
+
+// Whether a loaded cache may be drawn instead of reading again: nothing in it is a problem, unread, repeated, failed or
+// not drawn. Only a board whose cards take no places may leave its order unread, and only for want of one.
+function cleanRead(cache) {
+  return problemTexts(cache).length === 0 && cache.digestUnread.length === 0 && cache.failedRead === undefined
+    && Array.isArray(cache.boards) && new Set(cache.boards.map((board) => board?.repository)).size === cache.boards.length
+    && cache.boards.every((board) => isProject(board) && boardCause(board) === null
+      && (board.places !== true || orderCause(board) === null)
+      && (board.orderUnread === undefined || (board.places === false && board.orderUnread === NO_ORDER))
+      && board.waitsOnUnread === undefined && (board.problems === undefined || (Array.isArray(board.problems) && board.problems.length === 0))
+      && mergesCause(board.merged) === null && coordinatorChoice(board)?.unread === undefined
+      && board.cards.every((card) => boardColumn(card) !== null && card.unread === undefined && card.worktree !== undefined
+        && typeof card.showFirst !== "object" && typeof card.outcome?.unread !== "string"));
+}
+
+// Whether a cache's read began under 30 seconds ago; a read with no start the panel can trust is never young.
+const REUSE_MS = 30_000;
+function young(cache) {
+  const began = readStart(cache);
+  return began !== null && Date.now() - began < REUSE_MS;
 }
 
 /** @typedef {{ checking?: boolean, reading?: boolean, failure?: string, report?: any }} ReportState What a merge sheet's report read gave; any because the report is parsed JSON that `isReport` checks field by field. */
@@ -1243,6 +1269,18 @@ export default class Queue extends View {
     this.state = { kind: "loading" };
     this.refreshing = false;
     this.refreshAgain = false;
+    // This copy's reads, numbered from 1 as they begin: the latest begun, the last to end, the last to succeed and the
+    // identifier its refresh printed (null where it printed none), all 0 or null for none; and its loads begun.
+    /** @type {number} */
+    this.reads = 0;
+    /** @type {number} */
+    this.ended = 0;
+    /** @type {number} */
+    this.landed = 0;
+    /** @type {string | null} */
+    this.landedId = null;
+    /** @type {number} */
+    this.loads = 0;
     this.clearing = false;
     this.refreshFailure = null;
     this.clearFailure = null;
@@ -1299,6 +1337,9 @@ export default class Queue extends View {
     this.sheetClosing = false;
     /** @type {number | null} */
     this.sheetOpenedAt = null;
+    // The number of the read that answers the open card sheet.
+    /** @type {number} */
+    this.sheetRead = 0;
     this.opener = null;
     this.sheetFocus = null;
     this.sheetReturn = null;
@@ -1330,13 +1371,13 @@ export default class Queue extends View {
     this.mergesReadOn = null;
     this.mergeFailed = null;
     // The Board's writes, a move or a Show me first state: the one running (its card key and control label), the line each
-    // card keeps for a refused write, the write whose success line shows (its card key, line, the time it ended and, for
-    // Show me first, the state written), and the card title that holds the keyboard after a Board press with the handle
-    // made for it.
+    // card keeps for a refused write, the write whose success line shows (its card key, line, the time it ended, the number
+    // of the read that confirms it and, for Show me first, the state written), and the card title that holds the keyboard
+    // after a Board press with the handle made for it.
     this.boardMove = null;
     /** @type {Map<string, string>} */
     this.boardFailures = new Map();
-    /** @type {{ key: string, line: string, at: number, showFirst?: unknown } | null} */
+    /** @type {{ key: string, line: string, at: number, read: number, showFirst?: unknown } | null} */
     this.boardMoved = null;
     /** @type {{ key: string, handle: Handle } | null} */
     this.boardReturn = null;
@@ -1365,12 +1406,15 @@ export default class Queue extends View {
     /** @type {Set<Handle>} */
     this.watches = new Set();
     this.closed = false;
-    // The panel only loads the saved queue it finds, for its deliver menus; a view reads the tracker once as it opens, and at
-    // each press of Refresh.
+    // The panel only loads the saved queue it finds, for its deliver menus. A view opening draws a clean read begun under 30
+    // seconds ago, unless its props ask it to read fresh, and otherwise reads the tracker; a read already running, begun
+    // by a press as it loaded, answers the opening too.
     cx.spawn(async (cx) => {
       await this.load();
       cx.notify();
-      if (this.view !== "panel") this.refresh(cx);
+      if (this.view === "panel" || this.closed || this.refreshing) return;
+      if (props()?.fresh !== true && this.state.kind === "read" && cleanRead(this.state.cache) && young(this.state.cache)) this.readMerges(cx);
+      else this.refresh(cx);
     });
     if (this.view === "panel") {
       this.watchAsks(cx);
@@ -1477,25 +1521,30 @@ export default class Queue extends View {
     }
   }
 
+  // A load that a later one began after ends with no change, so the later one's read stays drawn.
   async load() {
-    const today = localDate();
-    for (const [key, date] of this.handled) if (date !== today) this.handled.delete(key);
+    const ticket = ++this.loads;
     // Herdr's agent programs, which the Floor, the Decisions cards and the side sheet show for a card's claim: `{ list }`,
     // or `{ unread }` naming why not.
-    if (this.view !== "panel") {
-      this.programs = await knownAgents().then(
-        (list) => (isProgramList(list) ? { list } : { unread: "it is not a program list" }),
-        (error) => ({ unread: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) }),
-      );
-    }
+    const programs = this.view === "panel" ? null : await knownAgents().then(
+      (list) => (isProgramList(list) ? { list } : { unread: "it is not a program list" }),
+      (error) => ({ unread: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) }),
+    );
+    const read = await readTextFile(`${this.home}/fabraik-queue/queue.json`).then((text) => ({ text }), (error) => ({ error }));
+    if (ticket !== this.loads) return;
+    const today = localDate();
+    for (const [key, date] of this.handled) if (date !== today) this.handled.delete(key);
+    if (programs !== null) this.programs = programs;
     try {
-      const text = await readTextFile(`${this.home}/fabraik-queue/queue.json`);
+      if (read.error !== undefined) throw read.error;
+      const { text } = read;
       if (text === null) { this.state = { kind: "absent" }; return; }
       let cache = JSON.parse(text);
       if (cache?.format !== CACHE_FORMAT || !Array.isArray(cache.problems) || !Array.isArray(cache.items)
         || !Array.isArray(cache.digestUnread) || !cache.digestUnread.every((path) => typeof path === "string")
         || Number.isNaN(Date.parse(cache.refreshedAt))
-        || (cache.fetchedAt !== null && (typeof cache.fetchedAt !== "string" || Number.isNaN(Date.parse(cache.fetchedAt))))) {
+        || (cache.fetchedAt !== null && (typeof cache.fetchedAt !== "string" || Number.isNaN(Date.parse(cache.fetchedAt))))
+        || ![cache.failedRead, cache.readId].every((field) => field === undefined || (typeof field === "string" && oneLine(field) !== ""))) {
         throw new Error(`it is not a format ${CACHE_FORMAT} queue cache`);
       }
       if (!cache.items.every((item) => CATEGORIES.includes(item?.category))) throw new Error("an entry has no known category");
@@ -1522,9 +1571,11 @@ export default class Queue extends View {
         .flatMap((board) => (Array.isArray(board.merged) ? board.merged.map((merge) => `${board.repository}@${merge?.sha}`) : [])));
       for (const key of this.outcomes.keys()) if (!listed.has(key)) this.outcomes.delete(key);
       this.state = { kind: "read", cache };
-      // A Board write's line stays until a read begun at or after the write's end lands.
+      // A Board write's line stays until a read lands begun after the write's end, or begun in its millisecond where that
+      // read is this copy's own one the write asked for, or a later one.
       const began = readStart(cache);
-      if (this.boardMoved !== null && began !== null && began >= this.boardMoved.at) this.boardMoved = null;
+      if (this.boardMoved !== null && began !== null && (began > this.boardMoved.at
+        || (began === this.boardMoved.at && this.landed >= this.boardMoved.read && cache.readId === this.landedId))) this.boardMoved = null;
       if (this.sheetOpen && this.opener.sha === undefined && !sameKeys(this.sheetKeys(before), this.sheetKeys(cache.items))) {
         this.takeKeyboardInSheet();
       }
@@ -1587,24 +1638,39 @@ export default class Queue extends View {
     return state;
   }
 
-  // A refresh that starts while one runs is skipped; a failed one keeps the queue last read beside its line. A sheet that
-  // opens while a refresh runs asks for one more, since that one began before the opening. A failed one also takes down a
-  // Board write's success line, since no later read is coming to confirm it.
+  // Starts a read and returns its number, or, while one runs, queues one more however often it is asked, which starts once
+  // the running read ends, and returns that one's number; the header shows either at once. A failed read keeps the queue
+  // last read beside its line, and takes down a Board write's success line once the read the write asked for has failed
+  // with no further read queued. A copy closed while its read runs loads nothing and starts no queued read.
   refresh(cx) {
-    if (this.refreshing) return;
+    if (this.refreshing) {
+      this.refreshAgain = true;
+      cx.notify();
+      return this.reads + 1;
+    }
     this.refreshing = true;
+    this.reads += 1;
+    const read = this.reads;
+    cx.notify();
     cx.spawn(async (cx) => {
-      this.refreshFailure = (await this.run("refresh", JSON.stringify(menuTerminalReports()))).failure;
-      if (this.refreshFailure !== null) this.boardMoved = null;
+      const { failure, stdout } = await this.run("refresh", JSON.stringify(menuTerminalReports()));
+      if (this.closed) return;
+      this.ended = read;
+      this.refreshFailure = failure;
+      if (failure === null) {
+        this.landed = read;
+        this.landedId = stdout.trim() || null;
+      } else if (this.boardMoved !== null && !this.refreshAgain && read >= this.boardMoved.read) this.boardMoved = null;
       await this.load();
       this.readMerges(cx);
       this.refreshing = false;
-      if (this.refreshAgain) {
+      if (this.refreshAgain && !this.closed) {
         this.refreshAgain = false;
         this.refresh(cx);
       }
       cx.notify();
     });
+    return read;
   }
 
   clear(cx) {
@@ -1640,12 +1706,10 @@ export default class Queue extends View {
       else if (command === "answer-menu") {
         this.sent.add(item.askId);
         if (this.view === "panel") this.readAsks(cx);
-        else if (this.refreshing) this.refreshAgain = true;
         else this.refresh(cx);
       } else if (action === "pick") {
         this.picks.add(`${item.key}#${args[4]}`);
-        if (this.refreshing) this.refreshAgain = true;
-        else this.refresh(cx);
+        this.refresh(cx);
       } else if (receipt) this.mark(item, receipt, false, cx, { action, record: UNDOABLE.includes(action) ? stdout.trim() : "" });
       cx.notify();
     });
@@ -1681,7 +1745,8 @@ export default class Queue extends View {
 
   // Runs one Board write for a card, the queue.mjs command `args`: a move at the version the panel drew, or a Show me first
   // state, which also carries `showFirst`, the state written. The pressed control reads "Working" and every Board move
-  // control and switch is off until the write ends and, on success, until a read begun after it lands. A refusal leaves
+  // control and switch is off until the write ends and, on success, until a read begun after it, or the one it asked for,
+  // lands, or that one fails with no further read queued. A refusal leaves
   // one line naming the control on its card. The keyboard goes to the card's title, which keeps it through the refresh
   // that follows every press, or, for a press in the side sheet, stays in the sheet; a press while a refresh runs asks for
   // one more, since that one began before the write ended.
@@ -1702,11 +1767,12 @@ export default class Queue extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       const { failure } = await this.run(...args);
+      if (this.closed) return;
       this.boardMove = null;
-      if (failure === null) this.boardMoved = { key, line: `${done}${MOVE_CONFIRMS}`, at: Date.now(), showFirst };
+      const at = Date.now();
+      const read = this.refresh(cx);
+      if (failure === null) this.boardMoved = { key, line: `${done}${MOVE_CONFIRMS}`, at, read, showFirst };
       else this.boardFailures.set(key, `${label} failed: ${failure}`);
-      if (this.refreshing) this.refreshAgain = true;
-      else this.refresh(cx);
       cx.notify();
     });
   }
@@ -1800,8 +1866,7 @@ export default class Queue extends View {
     this.floorHovered = null;
     this.sheetOpenedAt = Date.now();
     if (opener.sha !== undefined) this.readReport(cx);
-    else if (this.refreshing) this.refreshAgain = true;
-    else this.refresh(cx);
+    else this.sheetRead = this.refresh(cx);
     this.sheetFocus.focus();
     cx.notify();
     if (!this.sheetEntering) return;
@@ -2219,7 +2284,7 @@ export default class Queue extends View {
           lines: why === undefined ? [] : [mutedLine(t, why)],
           buttons: [
             ...(isSimple(item) ? form[0].options.flatMap((option, index) => (option.label === DELIVER_APPROVE ? [] : [choice(option, index)])) : []),
-            ...(this.view === "panel" ? [controlButton(t, `fabraik-queue-read-${item.key}`, READ_IN_DECISIONS, () => openView("decisions"))] : []),
+            ...(this.view === "panel" ? [controlButton(t, `fabraik-queue-read-${item.key}`, READ_IN_DECISIONS, () => openView("decisions", undefined, { fresh: true }))] : []),
           ],
         };
       }
@@ -2758,14 +2823,27 @@ export default class Queue extends View {
       }));
   }
 
-  // A view header's right end: the read's time once a read is loaded, the Refresh icon, which is off while a refresh runs,
-  // then, in an overlay, the Close icon. Both are beneath the sheet, so inert, while one is open.
+  // The failed read this view shows until a read succeeds: its own last read's, else the one the saved queue records, as
+  // one line of at most 500 characters; null for none.
+  readFailure() {
+    const failure = this.refreshFailure ?? (this.state.kind === "read" ? this.state.cache.failedRead : undefined) ?? null;
+    return failure === null ? null : oneLine(failure).slice(0, 500);
+  }
+
+  // A view header's right end: while this view's read runs, a word saying so in working's text shade; the read's time once
+  // a read is loaded; the Refresh icon, which stays on, drawn in working's shade while a read runs and in blocked's while
+  // the last read failed and none runs; then, in an overlay, the Close icon. Both are beneath the sheet, so inert, while
+  // one is open.
   headerEnd(t, cache) {
+    const { word = null, icon = null, label } = this.refreshing
+      ? { word: this.refreshAgain ? "Reading, one more queued" : "Reading", icon: ink(t, t.working), label: this.refreshAgain ? "Refresh, one more read queued" : "Refresh, reading now" }
+      : this.readFailure() !== null ? { icon: ink(t, t.blocked), label: "Refresh, the last read failed" } : { label: "Refresh" };
     return h_flex().flex_1().justify_end().items_center().gap(4)
+      .when(word !== null, (el) => el.child(div().flex_none().text_size(11).text_color(ink(t, t.working)).child(word)))
       .when(cache !== null, (el) => el.child(stampLine("Read", cache.refreshedAt).font_family(monoFace()).text_size(11).text_color(t.dim)))
-      .child(ghostButton(t, VIEW_REFRESH_ID, svg(REFRESH).size(14).flex_none(),
-        this.sheetOpen ? null : (_event, cx) => this.refresh(cx), this.refreshing).w(26).h(26).px(0).rounded(5)
-        .accessibility_label("Refresh"))
+      .child(ghostButton(t, VIEW_REFRESH_ID, svg(REFRESH).size(14).flex_none().when(icon !== null, (el) => el.text_color(icon)),
+        this.sheetOpen ? null : (_event, cx) => this.refresh(cx)).w(26).h(26).px(0).rounded(5)
+        .accessibility_label(label))
       .when(this.overlay !== null, (el) => el.child(ghostButton(t, VIEW_CLOSE_ID, svg(X).size(14).flex_none(),
         this.sheetOpen ? null : () => closeOverlay(this.overlay)).w(26).h(26).px(0).rounded(5).accessibility_label("Close overlay")
         .tooltip("Close (Esc)")));
@@ -3139,15 +3217,17 @@ export default class Queue extends View {
     return cache.items.filter((item) => WAITING.includes(item.category) && this.handledMark(item) === undefined).length;
   }
 
-  // The line above the earlier read where the loaded read is not one begun at or after the opening: reading, failed, a
-  // read begun before the opening that finished last, or a read time the panel cannot trust.
+  // The line above the earlier read where the loaded read is not one begun after the opening, or in its millisecond where
+  // it is this copy's own read the sheet asked for or a later one: reading, failed, a read begun before the opening that
+  // finished last, or a read time the panel cannot trust.
   readLine(t, cache) {
     const began = cache === null ? null : readStart(cache);
-    if (began !== null && began >= /** @type {number} */ (this.sheetOpenedAt)) return [];
-    if (this.refreshing || this.refreshAgain) {
+    const opened = /** @type {number} */ (this.sheetOpenedAt);
+    if (began !== null && (began > opened || (began === opened && this.landed >= this.sheetRead && cache.readId === this.landedId))) return [];
+    if (this.ended < this.sheetRead) {
       return [mutedLine(t, "Reading this card's current state. Until that read lands, this is the earlier read.")];
     }
-    if (this.refreshFailure !== null) return [problemLine(t, `Current state not read: ${this.refreshFailure}. This is the earlier read.`)];
+    if (this.landed < this.sheetRead) return [problemLine(t, `Current state not read: ${this.refreshFailure}. This is the earlier read.`)];
     if (cache === null) return [];
     return [problemLine(t, began === null
       ? "Current state not confirmed: this read gives no start time the panel can trust."
@@ -3545,8 +3625,9 @@ export default class Queue extends View {
     const t = palette(theme(), presetThemes());
     const cache = this.state.kind === "read" ? this.state.cache : null;
     const readAge = () => stampLine("Read", cache.refreshedAt).text_color(t.dim);
+    const failed = this.readFailure();
     const failures = [
-      ...(this.refreshFailure ? [problemLine(t, `Refresh failed: ${this.refreshFailure}`)] : []),
+      ...(failed !== null ? [problemLine(t, `Refresh failed: ${failed}`)] : []),
       ...(this.clearFailure ? [problemLine(t, `Clear failed: ${this.clearFailure}`)] : []),
     ];
     // Every view's root takes the keys keyDown handles and the presses rootPress does.

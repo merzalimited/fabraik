@@ -1294,7 +1294,7 @@ test('a failed refresh keeps its own cause and records nothing in a saved queue 
 
     await assert.rejects(
       refresh({ home, runCollector }),
-      new RegExp(`^${literal(shots)} is not a real folder.*; other views were not told: ${literal(reason)}$`),
+      new RegExp(`^Error: ${literal(shots)} is not a real folder.*; other views were not told: ${literal(reason)}$`),
       `${why}: the refresh fails with its own cause, then why nothing was recorded`,
     );
     assert.deepEqual(paths.map(held), before, `${why}: the saved queue, any link and its target, and any lock are unchanged`);
@@ -5712,6 +5712,7 @@ test('a sheet opened or a Board write made during or beside a read is confirmed 
     writeScene.host.setCache({ ...moveCache(), readStartedAt: new Date().toISOString(), readId: 'own-2' });
     return { ...OK, stdout: 'own-2\n' };
   };
+  await nextTurn();
   await writeScene.host.click(refreshControl(writeScene.host.render()));
   assert.ok(!shows(writeScene.host, MOVED_TO_READY), "(b) Board: a Refresh whose own read is saved clears the receipt");
   assertOff(writeScene.host.render(), false, '(b) Board: once its own read landed');
