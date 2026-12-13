@@ -1671,3 +1671,16 @@ test('ANTI-REGRESSION: the retired product manager arguments and malformed argum
     assert.equal(sessions.calls.length, 0, args.join(' '));
   }
 });
+
+// new behaviour: the oracle is card 348's third criterion and the plan's admission message for a retired tracker.
+test('pre-approved admission names the archive tag for a retired tracker', async (t) => {
+  const toolkit = copyToolkit(`${GITHUB_TEST_CONFIG}export const TRACKER = 'jira';\n`);
+  t.after(() => toolkit.cleanup());
+  const { inspectAdmission } = await toolkit.load('lib/pre-approved-run.mjs');
+  const request = { runStart: '2026-11-05T10:00:00Z', phase: 'build', candidate: {}, reservations: [] };
+
+  assert.deepEqual(inspectAdmission(request, { root: toolkit.root, exec: () => '', git: () => '' }), {
+    decision: 'unavailable',
+    reasons: ['pre-approved admission requires GitHub issue ownership; TRACKER "jira" is retired; GitHub Projects is the only supported tracker, and the retired trackers are kept in Fabraik\'s Git tag archive/multi-tracker-2026-12'],
+  });
+});

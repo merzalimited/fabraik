@@ -1159,6 +1159,19 @@ test('Jira init asks for configuration without credentials', async () => {
   assert.equal(Object.hasOwn(answers.board.jira, 'token'), false);
 });
 
+// new behaviour
+test('validateBoard refuses each retired tracker with its own settings, naming the archive tag archive/multi-tracker-2026-12', () => {
+  const base = { owner: 'octocat', ownerType: 'user', repository: 'widgets', team: 'ENG' };
+  const boards = { linear: { tracker: 'linear', ...base }, jira: { tracker: 'jira', ...base, jira: {} }, azure: { tracker: 'azure', ...base, azure: {} } };
+  for (const [tracker, board] of Object.entries(boards)) {
+    assert.throws(
+      () => validateBoard(board, 'answers'),
+      { message: `answers: board.tracker: is retired; GitHub Projects is the only supported tracker, and the retired trackers are kept in Fabraik's Git tag archive/multi-tracker-2026-12; found "${tracker}"` },
+      tracker,
+    );
+  }
+});
+
 test('Jira init keeps tracker settings closed and rejects credentials', () => {
   const jira = {
     site: 'https://example.atlassian.net', project: 'ENG',

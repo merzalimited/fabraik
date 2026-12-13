@@ -3311,3 +3311,53 @@ test("board: --waits --worktree is refused unless the path is a registered workt
     assert.deepEqual(run.calls, [], row);
   }
 });
+
+// A retired tracker in the configuration is refused at every board path, by the one handled `board: ` line that names
+// the archive tag; a customer-owned configuration still naming one never falls back to GitHub or ends in a stack.
+const RETIRED_JIRA_LINE = 'board: scripts/lib/board-config.mjs: TRACKER "jira" is retired; GitHub Projects is the only supported tracker, and the retired trackers are kept in Fabraik\'s Git tag archive/multi-tracker-2026-12\n';
+const RETIRED_JIRA_CONFIG = "export const TRACKER = 'jira';\n";
+const recordingGh = installFakeGh('board-retired-', `#!/usr/bin/env node
+require('node:fs').appendFileSync(process.env.FAKE_GH_CALLS, JSON.stringify(process.argv.slice(2)) + '\\n');
+process.stderr.write('unexpected gh invocation');
+process.exitCode = 2;
+`);
+after(() => recordingGh.cleanup());
+
+function runRetired(config, args) {
+  const home = copyToolkit(config);
+  after(() => home.cleanup());
+  const callsFile = recordingGh.newCallsFile();
+  writeFileSync(callsFile, '');
+  const run = spawnSync(process.execPath, [home.script('board.mjs'), ...args], {
+    encoding: 'utf8',
+    timeout: 30_000,
+    cwd: home.root,
+    env: recordingGh.env({ FAKE_GH_CALLS: callsFile }, gitVariables()),
+  });
+  return { ...run, calls: readFileSync(callsFile, 'utf8').split('\n').filter(Boolean) };
+}
+
+// new behaviour
+test('board refuses a retired tracker with exit 1, naming archive/multi-tracker-2026-12, before any tracker call', () => {
+  const run = runRetired(GITHUB_TEST_CONFIG + RETIRED_JIRA_CONFIG, []);
+
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.startsWith(RETIRED_JIRA_LINE), run.stderr);
+  assert.deepEqual(run.calls, []);
+});
+
+// new behaviour
+test('board --waits --before-ready reports a retired tracker with exit 2 and the archive tag', () => {
+  const run = runRetired(GITHUB_TEST_CONFIG + RETIRED_JIRA_CONFIG, ['--waits', '7', '--before-ready']);
+
+  assert.equal(run.status, 2, run.stderr);
+  assert.ok(run.stderr.startsWith(RETIRED_JIRA_LINE), run.stderr);
+});
+
+// new behaviour
+test('board reports a retired tracker that also exports KIND_TYPES as a handled refusal, not a crash', () => {
+  const run = runRetired(GITHUB_KIND_TYPES_TEST_CONFIG + RETIRED_JIRA_CONFIG, []);
+
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.startsWith(RETIRED_JIRA_LINE), run.stderr);
+});

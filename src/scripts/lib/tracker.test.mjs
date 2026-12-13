@@ -35,6 +35,17 @@ test('trackerOf refuses a value other than github, markdown, linear, jira or azu
   assert.throws(() => trackerOf({ TRACKER: null }), { message: /; found null$/ });
 });
 
+// new behaviour
+test('trackerOf refuses each retired tracker, naming the archive tag archive/multi-tracker-2026-12', () => {
+  for (const tracker of ['linear', 'jira', 'azure']) {
+    assert.throws(
+      () => trackerOf({ TRACKER: tracker }),
+      { message: `scripts/lib/board-config.mjs: TRACKER "${tracker}" is retired; GitHub Projects is the only supported tracker, and the retired trackers are kept in Fabraik's Git tag archive/multi-tracker-2026-12` },
+      tracker,
+    );
+  }
+});
+
 test('Azure accepts exactly AB identifiers in the positive int32 range', () => {
   assert.equal(trackerOf({ TRACKER: 'azure' }), 'azure');
   for (const id of ['AB-1', 'AB-299', 'AB-2147483647']) {

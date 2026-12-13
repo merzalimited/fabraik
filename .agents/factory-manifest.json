@@ -1565,7 +1565,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "e97d2f6b2aa8e44fe087d8685452619cfc5f7f2ee24d92f532eb5ad2bb58d17f"
+      "sha256": "43e435e50e6c99fd00370417927229e9e233aa34ee75fa850d0f002dfde1b466"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1809,7 +1809,7 @@
     },
     {
       "path": "scripts/lib/pre-approved-run.test.mjs",
-      "sha256": "db8893f9e9f217589f3ad4aefdb51f808a55151c803c7ce49d2427f1ade109b8"
+      "sha256": "a8c4c3c4dabf1fe19f88a483e85574d989dcd5022a39fb9c5c8fa367b567fc3b"
     },
     {
       "path": "scripts/lib/process-inspection.mjs",
@@ -1929,7 +1929,7 @@
     },
     {
       "path": "scripts/lib/tracker.test.mjs",
-      "sha256": "49f2aff4db5b63557add43acebf0aa0c12c979fceed4cc0fed57579bd412a71b"
+      "sha256": "3cbe68f2e74e71c5188785aa47620e9b1dede788298afa769188ab5043b70b43"
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
