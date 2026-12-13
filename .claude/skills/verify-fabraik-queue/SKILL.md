@@ -85,9 +85,10 @@ Never use `ydotool` or anything else that writes kernel input (uinput): it reach
 - **Read state:** private `herdr-app status` lists open overlays: the Decisions, Floor and Board views are the
   overlay `fabraik-queue`.
 - Wait for a view's read before judging it. An overlay draws its saved read at once and reads the board again as it
-  opens. That read has finished when no "Reading" word stands before the header's read time and no "Refresh failed: ..." line
-shows. A capture with that word, or with that line, is no proof. The private install's expected "files differ from
-release <tag>" problem keeps every read from being clean, so each opening reads afresh there.
+  opens. That read has finished when no "Reading" word stands before the header's read time and no
+  "Refresh failed: ..." line shows. A capture with that word, or with that line, is no proof. The private install's
+  expected "files differ from release <tag>" problem keeps every read from being clean, so each opening reads afresh
+  there.
 
 ## Evidence
 
