@@ -1701,7 +1701,7 @@ export function readCodexBinding({ root, address, env = process.env }) {
   return validateCodexBinding(binding, root, address);
 }
 
-const CODEX_BINDING_WAIT_MS = 5_000;
+const CODEX_BINDING_WAIT_MS = 120_000;
 
 /** @param {{ root: string, address: string, wait: boolean, env?: NodeJS.ProcessEnv, now?: () => number, delay?: (ms: number) => Promise<void> }} options
  * @returns {Promise<CodexBinding | null>} */
