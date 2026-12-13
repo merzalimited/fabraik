@@ -8788,7 +8788,7 @@ test('89 the Codex binding observer returns a recorded binding, and with no bind
 
   const spent = clock();
   assert.equal(await coordinatorModule.observeCodexBinding({ root, address, wait: true, env, ...spent }), null);
-  assert.equal(spent.elapsed(), 5_000, 'it gives up only once its 5-second budget is spent');
+  assert.equal(spent.elapsed(), 120_000, 'it gives up only once its 2-minute budget is spent');
   assert.ok(spent.pauses.length > 0 && spent.pauses.every((ms) => ms <= 100), spent.pauses.join(','));
 
   const key = createHash('sha256').update(`${root}\0${address}`).digest('hex');
@@ -8799,6 +8799,37 @@ test('89 the Codex binding observer returns a recorded binding, and with no bind
   assert.ok(binding, 'the recorded binding is returned');
   assert.equal(binding.terminalAddress, address);
   assert.deepEqual(found.pauses, [], 'a binding already on disk is returned without a pause');
+});
+
+// new behaviour: start confirms a resumed Codex replacement whose model writes its binding after the 5 seconds the job base waited; live run 3's replacement wrote it about 6 seconds after launch. Oracle: the owner-approved 2-minute wait on card 89.
+test('ANTI-REGRESSION: 89 a resumed Codex replacement whose binding bind-job records 6 seconds in is confirmed', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-observe-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const address = 't10';
+  const state = join(root, 'state');
+  const delivery = join(state, 'fabraik-lead', 'codex-delivery');
+  mkdirSync(delivery, { recursive: true, mode: 0o700 });
+  chmodSync(join(state, 'fabraik-lead'), 0o700);
+  chmodSync(delivery, 0o700);
+  const env = { XDG_STATE_HOME: state };
+  const key = createHash('sha256').update(`${root}\0${address}`).digest('hex');
+  let at = 0;
+  let written = false;
+  const now = () => at;
+  const delay = async (ms) => {
+    at += ms;
+    if (at >= 6_000 && !written) {
+      written = true;
+      writeFileSync(join(delivery, `bind-${key}.json`), JSON.stringify({ version: 1, root, repositoryId: 'R_1', card: 5, runStart: RUN_AT,
+        terminalAddress: address, terminalCreatedMs: 1795090122648, parentAddress: 't9', threadId: SESSION }), { mode: 0o600 });
+    }
+  };
+
+  const binding = await coordinatorModule.observeCodexBinding({ root, address, wait: true, env, now, delay });
+  assert.ok(binding, 'a binding recorded 6 seconds in is confirmed');
+  assert.equal(binding.terminalAddress, address);
+  assert.ok(at >= 6_000 && at < 6_100, `the wait ends as the binding appears, at ${at}`);
 });
 
 test('coordinator command refuses unknown arguments with exit 2', (t) => {
