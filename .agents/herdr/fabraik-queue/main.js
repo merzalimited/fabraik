@@ -1240,8 +1240,12 @@ async function runQueue(home, ...args) {
 // The one read of the tracker every view copy shares, since Herdr runs this module once for all copies of the mod. Reads
 // are numbered from 1 in the order they start: `started` is the latest's number, `settled` the last to end, `lastGood`
 // the last to succeed and `lastFailed` the last to fail, 0 for none; `running` is the current read's promise, which
-// settles once its bookkeeping below is done, or null; `queued` whether one more read starts when it ends; and `failure`
-// the last failed read's line, kept until a read succeeds.
+// settles once its bookkeeping is done or the read is given up, or null, and `end` resolves it; `queued` whether one more
+// read starts when it ends; and `failure` the last failed read's line, kept until a read succeeds. `runner` is the copy
+// whose task runs the current read and those queued behind it, or null: the first of `hosts`, the inbox copies whose
+// cache-watch task runs reads, or else the copy that asked. `handed` settles, and `hand` resolves it, each time a read is
+// handed to a host. Herdr may never settle an `exec` a closed copy called, so a read whose runner closes is given up,
+// leaving `settled` below `started`.
 const sharedRead = {
   started: 0,
   settled: 0,
@@ -1249,39 +1253,63 @@ const sharedRead = {
   lastFailed: 0,
   /** @type {Promise<void> | null} */
   running: null,
+  end: () => {},
   queued: false,
   /** @type {string | null} */
   failure: null,
+  /** @type {Queue | null} */
+  runner: null,
+  /** @type {Set<Queue>} */
+  hosts: new Set(),
+  /** @type {Promise<void>} */
+  handed: Promise.resolve(),
+  hand: () => {},
 };
+handOver();
 
-// Starts a read and returns its number; the only place a read starts.
-function startRead(home) {
-  const read = (sharedRead.started += 1);
-  sharedRead.running = runQueue(home, "refresh", JSON.stringify(menuTerminalReports())).then(({ failure }) => {
-    sharedRead.settled = read;
-    if (failure === null) {
-      sharedRead.lastGood = read;
-      sharedRead.failure = null;
-    } else {
-      sharedRead.lastFailed = read;
-      sharedRead.failure = failure;
-    }
-    if (sharedRead.queued) {
-      sharedRead.queued = false;
-      startRead(home);
-    } else {
-      sharedRead.running = null;
-    }
-  });
-  return read;
+// Replaces `handed` with a promise that `hand` resolves.
+function handOver() {
+  sharedRead.handed = new Promise((resolve) => { sharedRead.hand = resolve; });
 }
 
-// The number of the read that answers a request: the running read, or the one queued behind it, joins a request; a
-// `fresh` one needs a read begun after it, so during a read it queues one more, however many ask.
-function requestRead(home, { fresh }) {
-  if (sharedRead.running === null) return startRead(home);
-  if (fresh) sharedRead.queued = true;
-  return sharedRead.queued ? sharedRead.started + 1 : sharedRead.started;
+// Numbers the next read and makes its promise.
+function nextRead() {
+  sharedRead.started += 1;
+  sharedRead.queued = false;
+  sharedRead.running = new Promise((resolve) => { sharedRead.end = resolve; });
+}
+
+// Begins a read and returns its number; the only place a read begins. A host runs it in its own task, or else the copy
+// that asked runs it in a task of its own.
+function beginReads(copy, cx) {
+  nextRead();
+  const [host] = sharedRead.hosts;
+  sharedRead.runner = host ?? copy;
+  if (host !== undefined) {
+    sharedRead.hand();
+    handOver();
+  } else {
+    cx.spawn(() => copy.runReads());
+  }
+  return sharedRead.started;
+}
+
+// The number of the read that answers a request, always one begun after it: during a read it queues one more, however
+// many ask.
+function requestRead(copy, cx) {
+  if (sharedRead.running === null) return beginReads(copy, cx);
+  sharedRead.queued = true;
+  return sharedRead.started + 1;
+}
+
+// Runs as a copy closes or a host stops running reads: a read that copy runs is given up, waking all that await it.
+function leave(copy) {
+  sharedRead.hosts.delete(copy);
+  if (sharedRead.runner !== copy) return;
+  sharedRead.runner = null;
+  sharedRead.queued = false;
+  sharedRead.running = null;
+  sharedRead.end();
 }
 
 // Whether a loaded cache may be drawn instead of reading again: nothing in it is a problem or unread. A board whose cards
@@ -1447,21 +1475,22 @@ export default class Queue extends View {
     /** @type {Set<Handle>} */
     this.watches = new Set();
     this.closed = false;
-    // The panel only loads the saved queue it finds, for its deliver menus. A view opened with `fresh` asks for a read begun
-    // after it; any view joins a read that runs, draws a young clean read with no failed read since, and otherwise reads.
+    // The panel only loads the saved queue it finds, for its deliver menus, and runs the reads views ask for. A view opened
+    // with `fresh` asks for a read begun after it; any view joins a read that runs, draws a young clean read with no failed
+    // or given-up read since, and otherwise reads.
     cx.spawn(async (cx) => {
       if (this.view === "panel") {
         await this.load();
         cx.notify();
         return;
       }
-      if (fresh) requestRead(this.home, { fresh: true });
+      if (fresh) requestRead(this, cx);
       await this.loadFresh();
       cx.notify();
       if (sharedRead.running !== null) this.follow(cx);
-      else if (sharedRead.failure === null && this.state.kind === "read" && cleanRead(this.state.cache) && young(this.state.cache)) this.readMerges(cx);
+      else if (sharedRead.failure === null && sharedRead.settled === sharedRead.started && this.state.kind === "read" && cleanRead(this.state.cache) && young(this.state.cache)) this.readMerges(cx);
       else {
-        requestRead(this.home, { fresh: false });
+        requestRead(this, cx);
         cx.notify();
         this.follow(cx);
       }
@@ -1475,6 +1504,7 @@ export default class Queue extends View {
   async close() {
     this.closed = true;
     for (const watch of this.watches) watch.cancel();
+    leave(this);
   }
 
   // A second request during a read runs after it, to observe a change the first request might have missed.
@@ -1533,26 +1563,63 @@ export default class Queue extends View {
   }
 
   // Loads the saved queue again at each batch of changes under its folder, so a read a view makes in an overlay reaches the
-  // inbox's deliver menus. The next watch starts before each load, so a write during that load starts another.
+  // inbox's deliver menus. The next watch starts before each load, so a write during that load starts another. The same task
+  // runs each read handed to this copy, so a view's read and the one queued behind it outlive the view; once it stops, a
+  // read it runs is given up.
   watchCache(cx) {
     cx.spawn(async (cx) => {
       let watch = this.watch(`${this.home}/fabraik-queue`);
+      // Whether a batch, not a handed read, woke the task; made once per watch, so a failed watch is handled once.
+      let batched = watch.then(() => true);
+      sharedRead.hosts.add(this);
       while (!this.closed) {
+        if (sharedRead.runner === this) {
+          await this.runReads();
+          continue;
+        }
         try {
-          await watch;
+          if (!await Promise.race([batched, sharedRead.handed.then(() => false)])) continue;
         } catch (error) {
+          this.watches.delete(watch);
           this.watchFailure = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
           cx.notify();
-          return;
-        } finally {
-          this.watches.delete(watch);
+          break;
         }
-        if (this.closed) return;
+        this.watches.delete(watch);
+        if (this.closed) break;
         watch = this.watch(`${this.home}/fabraik-queue`);
+        batched = watch.then(() => true);
         await this.load();
         cx.notify();
       }
+      leave(this);
     });
+  }
+
+  // Runs the shared read and each queued behind it in this copy's task. A read given up while it ran ends unheeded.
+  async runReads() {
+    for (;;) {
+      const read = sharedRead.started;
+      const { failure } = await this.run("refresh", JSON.stringify(menuTerminalReports()));
+      if (sharedRead.runner !== this) return;
+      sharedRead.settled = read;
+      if (failure === null) {
+        sharedRead.lastGood = read;
+        sharedRead.failure = null;
+      } else {
+        sharedRead.lastFailed = read;
+        sharedRead.failure = failure;
+      }
+      const end = sharedRead.end;
+      if (!sharedRead.queued) {
+        sharedRead.runner = null;
+        sharedRead.running = null;
+        end();
+        return;
+      }
+      nextRead();
+      end();
+    }
   }
 
   watch(folder) {
@@ -1688,13 +1755,16 @@ export default class Queue extends View {
     if (this.boardMoved !== null && sharedRead.lastFailed >= this.boardMoved.read) this.boardMoved = null;
   }
 
-  // Follows the shared read and any queued behind it to their ends, loading and redrawing at each; one task per copy.
+  // Follows the shared read and any queued behind it to their ends, loading and redrawing at each; one task per copy. A
+  // closed copy stops, and a live one begins the read that replaces one given up.
   follow(cx) {
     if (this.following) return;
     this.following = true;
     cx.spawn(async (cx) => {
       while (sharedRead.running !== null) {
         await sharedRead.running;
+        if (this.closed) break;
+        if (sharedRead.running === null && sharedRead.settled < sharedRead.started) requestRead(this, cx);
         await this.loadFresh();
         this.readMerges(cx);
         cx.notify();
@@ -1706,7 +1776,7 @@ export default class Queue extends View {
   // A press of Refresh asks for a read begun after it: during a read it queues one more, which a failed read keeps
   // beside its line until a read succeeds. The header shows the read at once.
   refresh(cx) {
-    requestRead(this.home, { fresh: true });
+    requestRead(this, cx);
     cx.notify();
     this.follow(cx);
   }
@@ -1806,7 +1876,7 @@ export default class Queue extends View {
       const { failure } = await this.run(...args);
       this.boardMove = null;
       const at = Date.now();
-      const read = requestRead(this.home, { fresh: true });
+      const read = requestRead(this, cx);
       if (failure === null) this.boardMoved = { key, line: `${done}${MOVE_CONFIRMS}`, at, read, showFirst };
       else this.boardFailures.set(key, `${label} failed: ${failure}`);
       cx.notify();
@@ -1904,7 +1974,7 @@ export default class Queue extends View {
     this.sheetOpenedAt = Date.now();
     if (opener.sha !== undefined) this.readReport(cx);
     else {
-      this.sheetRead = requestRead(this.home, { fresh: true });
+      this.sheetRead = requestRead(this, cx);
       this.follow(cx);
     }
     this.sheetFocus.focus();
