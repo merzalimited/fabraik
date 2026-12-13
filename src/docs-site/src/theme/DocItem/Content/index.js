@@ -16,7 +16,7 @@ export default function ContentWrapper(props) {
   const { metadata } = useDoc();
   const { siteConfig } = useDocusaurusContext();
   const originals = displayFacts(/** @type {import('../../../../build-facts.mjs').ReleaseFacts} */ (usePluginData(RELEASE_FACTS_PLUGIN))).sources;
-  const [banner, content, sourceLine] = sourceNoteElements(React, { docPath: repositoryPath(metadata.source), fields: siteConfig.customFields, originals, content: h(Content, props) });
+  const [banner, content, sourceLine] = sourceNoteElements(React, { docPath: repositoryPath(metadata.source, /** @type {string} */ (siteConfig.customFields?.sourcePrefix)), fields: siteConfig.customFields, originals, content: h(Content, props) });
   return h(
     React.Fragment,
     null,

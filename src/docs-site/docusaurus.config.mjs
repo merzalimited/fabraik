@@ -1,17 +1,17 @@
-// Renders the repository's own documents in place: one docs instance rooted at the repository, so relative links
-// between folders resolve natively, and every broken link, Markdown link or anchor fails the build.
+// Renders the repository's own documents in place: one docs instance rooted at the repository, or at the product root
+// siteSource names, so relative links between folders resolve natively, and every broken link, Markdown link or anchor
+// fails the build.
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { releaseFactsPlugin } from './build-facts.mjs';
 import { agentsNotePlaces, sharedFilesFrom } from './rule-source.mjs';
-import { brandHref, checkProductDocuments, isProductSite, readSiteProfile } from './site-profile.mjs';
+import { brandHref, checkProductDocuments, readSiteProfile, siteSource } from './site-profile.mjs';
 import sidebars from './sidebars.mjs';
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
-const repositoryRoot = path.dirname(siteDir);
-const product = isProductSite(siteDir);
+const { root: repositoryRoot, product, external } = siteSource(siteDir);
 const profile = readSiteProfile(repositoryRoot, { product });
 
 function workflowFields() {
@@ -252,7 +252,7 @@ const docsPreset = [
   'classic',
   {
     docs: {
-      path: '..',
+      path: external ? repositoryRoot : '..',
       routeBasePath: '/',
       sidebarPath: './sidebars.mjs',
       sidebarItemsGenerator,
@@ -285,13 +285,15 @@ export default {
   baseUrl: '/',
   // Read by the source notes in src/theme/DocItem/Content: which paths are shared files, which skills are vendored, which
   // runtimes are installed, the canonical repository a shared file's change belongs in (null in that repository itself),
-  // and which pages carry the agents note. The content wrapper uses the mode to place the workflow release notice.
+  // and which pages carry the agents note. The content wrapper uses the mode to place the workflow release notice, and
+  // strips sourcePrefix, the start Docusaurus gives every rendered document's source, to get its repository path.
   customFields: {
     ...sourceFields,
     mode: product ? 'product' : 'workflow',
+    sourcePrefix: `@site/${path.relative(siteDir, repositoryRoot).split(path.sep).join('/')}/`,
   },
   // The brand files are served from their one home, at the root of the output.
-  staticDirectories: [`../${profile.brand.folder}`],
+  staticDirectories: [external ? path.join(repositoryRoot, profile.brand.folder) : `../${profile.brand.folder}`],
   // The brand icons, in the order the profile lists them.
   headTags: profile.brand.icons.map(({ rel, file, type, sizes }) => ({
     tagName: 'link',

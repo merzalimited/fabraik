@@ -1,7 +1,7 @@
 {
   "name": "fabraik-site",
   "private": true,
-  "fabraikProductDocs": 2,
+  "fabraikProductDocs": 3,
   "engines": {
     "node": ">=26.13.1"
   },

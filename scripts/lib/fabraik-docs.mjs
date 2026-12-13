@@ -47,8 +47,8 @@ function requireProductCapability(data) {
     throw new Error('docs-site/package.json is invalid UTF-8 JSON');
   }
   const version = isRecord(metadata) ? metadata.fabraikProductDocs : undefined;
-  if (version !== 1 && version !== 2) {
-    throw new Error('docs-site/package.json must declare numeric fabraikProductDocs of 1 or 2; use a compatible release and extractor');
+  if (version !== 1 && version !== 2 && version !== 3) {
+    throw new Error('docs-site/package.json must declare numeric fabraikProductDocs of 1, 2 or 3; use a compatible release and extractor');
   }
   return version;
 }
@@ -67,7 +67,7 @@ function projectPackage(release) {
   const manifestFile = requireFile('docs-site/' + PACKAGE);
   const version = requireProductCapability(manifestFile.data);
   const files = new Map(PACKAGE_PATHS.map((path) => [path, requireFile('docs-site/' + path)]));
-  if (version === 2) {
+  if (version >= 2) {
     for (const path of NOTICE_PATHS) files.set(path, requireFile('.agents/licenses/fabraik/' + path));
   }
   // Write the package manifest last so partial installs lack a build entry point.

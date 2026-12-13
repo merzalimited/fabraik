@@ -3,7 +3,8 @@
 // FABRAIK_DOCS_PUBLISHED (the published tags) and, for a release site, FABRAIK_DOCS_RELEASE; without them the build is
 // local, needs no account and names its commit alone. A main build told FABRAIK_DOCS_RELEASE_SITES=none still names its
 // newest release but lists and links no release site.
-// A standalone product build uses its local commit. Every build refuses to overwrite files tracked in its output folder.
+// A standalone product build uses its local commit, and FABRAIK_DOCS_PRODUCT_ROOT points a product build at a product
+// outside the builder's folder. Every build refuses to overwrite files its own worktree tracks in its output folder.
 // Exit status: 0 built, 1 refused or a build failed.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -13,19 +14,33 @@ import { parsePublished, readLocalFacts, readReleaseFacts, releaseSitesSetting, 
 import { checkBuiltPages } from './page-checks.mjs';
 import { buildSearchIndex } from './search.mjs';
 import { sharedFilesFrom } from './rule-source.mjs';
-import { isProductSite, readSiteProfile } from './site-profile.mjs';
+import { readSiteProfile, siteSource } from './site-profile.mjs';
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
-const root = path.dirname(siteDir);
 const prefix = path.basename(siteDir);
-const product = isProductSite(siteDir);
 
 function run(args, env) {
-  const result = spawnSync(process.execPath, args, { cwd: root, env, stdio: 'inherit' });
+  const result = spawnSync(process.execPath, args, { cwd: siteDir, env, stdio: 'inherit' });
   if (result.status !== 0) throw new Error(`${args.join(' ')} failed${result.error ? `: ${result.error.message}` : ''}`);
 }
 
-async function readBuildFacts() {
+// Asks the builder's own worktree, not the product's, since the output folder is the builder's. A builder outside Git
+// has nothing tracked to protect.
+function refuseTrackedOutput() {
+  const git = (args) => execFileSync('git', args, { cwd: siteDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  let showPrefix;
+  try {
+    showPrefix = git(['rev-parse', '--show-prefix']).trimEnd();
+  } catch (error) {
+    const { status, stderr } = /** @type {{ status: number | null, stderr: string }} */ (error);
+    if (status === 128 && stderr.includes('not a git repository')) return;
+    throw error;
+  }
+  const [tracked] = git(['ls-files', '-z', '--full-name', '--', 'build']).split('\0');
+  if (tracked) throw new Error(`${showPrefix}build/ holds files the repository tracks, such as ${tracked}; the build writes that folder, so move them out of it and build again`);
+}
+
+async function readBuildFacts({ root, product }) {
   let release;
   let published;
   let sites;
@@ -49,12 +64,13 @@ async function build() {
   // The npm that started this build runs the site's own build, so the site uses the same package manager.
   const npm = process.env.npm_execpath;
   if (!npm) throw new Error(`npm_execpath is not set; run the build as npm --prefix ${prefix} run docs:build`);
-  const output = `${prefix}/build`;
-  const [tracked] = execFileSync('git', ['ls-files', '-z', '--', output], { cwd: root, encoding: 'utf8' }).split('\0');
-  if (tracked) throw new Error(`${output}/ holds files the repository tracks, such as ${tracked}; the build writes that folder, so move them out of it and build again`);
-  const facts = await readBuildFacts();
+  const source = siteSource(siteDir);
+  const { product } = source;
+  refuseTrackedOutput();
+  const facts = await readBuildFacts(source);
   const env = { ...process.env, FABRAIK_DOCS_FACTS: JSON.stringify(facts) };
-  run([npm, '--prefix', prefix, 'run', 'build'], env);
+  // Docusaurus would otherwise prefer a docusaurus.config.js placed beside the site's own configuration.
+  run([npm, 'run', 'build', ...(product ? ['--', '--config', path.join(siteDir, 'docusaurus.config.mjs')] : [])], env);
   const outDir = path.join(siteDir, 'build');
   checkBuiltPages({ outDir, requireTemplateGuidance: !product });
   await buildSearchIndex({ outDir });
