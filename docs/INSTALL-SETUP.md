@@ -121,7 +121,10 @@ prove meaningful instructions or a healthy installation.
 
 ## Add packs to an existing install
 
-To add a pack, copy only its page from the release; you do not run the installer again.
+To add a pack, copy only its page from the release; you do not run the installer again. Run the commands in the
+Portable Operating System Interface (POSIX) shell, `sh`, that [Before you start](INSTALL-WORKFLOW.md#before-you-start)
+requires; on native Windows that is Git Bash from Git for Windows, because Windows PowerShell re-encodes the bytes it
+redirects into a file.
 
 1. Take a copy of the release this repository has installed, as
    [The installed release baseline](INSTALL-CHECK.md#the-installed-release-baseline) identifies it, obtained as
@@ -129,22 +132,27 @@ To add a pack, copy only its page from the release; you do not run the installer
    not carry the pack, [update to the release](INSTALL-UPDATE.md) that does first.
 2. Prove the copy is that release. `gh release verify <tag> --repo github.com/<canonical repository>`, with the
    repository `.agents/factory-manifest.json` names as `canonical`, must exit 0 and resolve the tag to the commit that
-   `git -C "<copy>" rev-parse "<tag>^{commit}"` prints. Read every release file below from that commit, never from the
-   copy's working tree, which a local edit can change.
-3. Check the destination. `docs` and, where it exists, the packs folder inside it must each be a real folder, not a
-   link or a file. Where the packs folder is absent, create it inside `docs`. Nothing may stand at
-   `docs/packs/<name>.md`.
-4. From the repository root, write the page with
-   `git -C "<copy>" show "<commit>:scripts/lib/init-packs/<name>.md" > "docs/packs/<name>.md"`.
-5. Add the pack's row to the table in `docs/README.md`, in the form
+   `git --no-replace-objects -C "<copy>" rev-parse "<tag>^{commit}"` prints. Read the pack page and the gate helper
+   from that commit with replacement objects turned off, as the commands in steps 3 and 5 do, never from the copy's
+   working tree, which a local edit can change.
+3. Copy the page. `docs` and, where it exists, the packs folder inside it must each be a real folder, not a link or a
+   file; where the packs folder is absent, create it inside `docs`. From the repository root, read the page into a
+   scratch file outside the repository with
+   `git --no-replace-objects -C "<copy>" show "<commit>:scripts/lib/init-packs/<name>.md" > "<scratch file>"`.
+   Only once that exits 0, write the page with `(set -C; cat "<scratch file>" > "docs/packs/<name>.md")`, which
+   refuses to overwrite an existing file. A failed read leaves the repository untouched, so correct the commit or the
+   name and read again. A refused write means a file now stands at `docs/packs/<name>.md`: stop and find out what
+   wrote it rather than replace it. Delete the scratch file once the page is written.
+4. Add the pack's row to the table in `docs/README.md`, in the form
    [What it keeps](INSTALL-INIT-REFERENCE.md#what-it-keeps) gives for that pack.
-6. Keep the page off the direct documentation route. Where you kept the default gate, compare your
+5. Keep the page off the direct documentation route. Where you kept the default gate, compare your
    `scripts/lib/docs-route.mjs` with the release's helper, read with
-   `git -C "<copy>" show "<commit>:scripts/lib/init-docs-route.mjs"`, which refuses the pack pages, and carry that
-   refusal into yours, keeping any exclusions of your own. Where your repository keeps a custom gate, review its policy
-   as [The documentation route](INSTALL-DOC-ROUTE.md) says and make it refuse `docs/packs/<name>.md`. The gate reads
-   its policy on `main`, so the page leaves the direct route once that change merges.
-7. Merge these changes through a pull request.
+   `git --no-replace-objects -C "<copy>" show "<commit>:scripts/lib/init-docs-route.mjs"`, which refuses the pack
+   pages, and carry that refusal into yours, keeping any exclusions of your own. Where your repository keeps a custom
+   gate, review its policy as [The documentation route](INSTALL-DOC-ROUTE.md) says and make it refuse
+   `docs/packs/<name>.md`. The gate reads its policy on `main`, so the page leaves the direct route once that change
+   merges.
+6. Merge these changes through a pull request.
 
 By default setup leaves the pack pages as init wrote them, and it applies no configuration; the
 [setup skill](../.agents/skills/fabraik-setup/SKILL.md#1-explore-the-installed-documents-and-product) says when it

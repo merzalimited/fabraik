@@ -148,10 +148,12 @@ A change to the notes alone takes one primary cross-family review pass at the `c
 profile](../.agents/REPOSITORY.md#architecture-seams) records. Its dispatch asks the reviewer to check the bullets under
 `You must decide` against their sources. It asks the reviewer to check `You can adopt` against what the tag ships,
 comparing the reviewed head with the previous release's tag: each pack, optional setting and standards rule the release
-adds or strengthens has one entry, and `none` stands only where the release adds none of them. Each entry's links must
-reach the named file and heading and an existing route that applies it; a link at the tag's address is checked against
-the reviewed head, because the tag does not exist yet. It also asks for the compatibility, migration and permissions
-claims and for any sentence that contradicts the rule it summarizes. Findings settle under the **Finding bar**,
+adds or strengthens has one entry, and `none` stands only where the release adds none of them. Each entry starts with
+its kind and name, says when it applies in a sentence starting `Applies where` and why it helps in a sentence starting
+`Helps by`, and ends with two links. Its `Held in` link uses the tag's address and reaches the named file and heading,
+checked against the reviewed head because the tag does not exist yet; its `Apply it through` link reaches an existing
+route that applies it. It also asks for the compatibility, migration and permissions claims and for any sentence that
+contradicts the rule it summarizes. Findings settle under the **Finding bar**,
 **Repair** and **Repair stop** bullets of
 [the review reference](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review).
 
