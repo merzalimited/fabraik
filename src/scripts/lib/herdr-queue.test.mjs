@@ -2623,7 +2623,7 @@ const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === true;
 // `emit` fires the handlers of one of its other events, such as `focus`, `blur` and `submit`, which Enter fires.
 // Focus handles hold focus one at a time, as a window does; `notified` counts `cx.notify` calls; `stopped` counts `cx.stop_propagation` calls; `opened` lists the
 // address of each `cx.open_url`; a host import renamed
-// with `as` keeps its new name. `bindings` records `cx.bind_keys`.
+// with `as` keeps its new name. `bindings` records `cx.bind_keys`; `clipboard` is the text, or undefined, that `cx.read_from_clipboard` gives, and `clipboardReads` counts those reads.
 // By default `init` runs at load with a `spawn` that starts nothing, so no start-up work runs. With `lifecycle`, `init` waits
 // for `started()`, which runs it with the recording `cx`, so a test sets the cache first, and settles every task it started.
 /**
@@ -2673,12 +2673,21 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
         return {
           placeholder: options.placeholder,
           text: options.value ?? '',
+          /** @type {{ start: number, end: number } | null} */
+          selection: null,
           focused: false,
           handlers,
           value() { return this.text; },
           set_value(next) { this.text = typeof next === 'string' ? next : next.text; },
-          replace(text) { this.text = text; },
-          set_selected_range() {},
+          // Typing and `replace` put the cursor after the text; a selection a test sets holds until then. Like the host's
+          // documented minimum, `replace` fires no handler.
+          replace(text) {
+            const { start, end } = this.selected_range();
+            this.text = this.text.slice(0, start) + text + this.text.slice(end);
+            this.selection = { start: start + text.length, end: start + text.length };
+          },
+          selected_range() { return this.selection ?? { start: this.text.length, end: this.text.length }; },
+          set_selected_range(range) { this.selection = range; },
           on(event, handler) { handlers[event].push(handler); return true; },
           focus() { this.focused = true; },
           release() { return true; },
@@ -2774,6 +2783,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     stop_propagation: () => { host.stopped += 1; },
     open_url: (url) => { host.opened.push(url); },
     bind_keys: (list) => { bindings.push(...list); return list.length; },
+    read_from_clipboard: () => { host.clipboardReads += 1; return host.clipboard; },
   };
   const panel = new mod.default();
   if (!lifecycle) panel.init({}, { ...cx, spawn() {} });
@@ -2829,6 +2839,8 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     bindings,
     notified: 0,
     stopped: 0,
+    clipboard: undefined,
+    clipboardReads: 0,
     opened: [],
     render,
     task,
@@ -6191,7 +6203,7 @@ test('the open Floor sheet keeps Tab and Shift-Tab inside itself, wrapping at it
     assert.deepEqual(press(start, landsOn, keystroke), { moves: asked, focused: after }, `step ${number}: ${keystroke} from ${handleNames.get(start)}`);
   }
   assert.equal(host.stopped, 7, 'each press stops there, so Herdr takes no step of its own');
-  assert.deepEqual(host.bindings, [
+  assert.deepEqual(host.bindings.filter(({ context }) => context === 'FabraikQueueSheet'), [
     { keystroke: 'tab', action: 'fabraik-queue-sheet-next', context: 'FabraikQueueSheet' },
     { keystroke: 'shift-tab', action: 'fabraik-queue-sheet-prev', context: 'FabraikQueueSheet' },
   ], 'the sheet binds Tab and Shift+Tab to its own actions');
@@ -6227,6 +6239,166 @@ test('the open Floor sheet keeps Tab and Shift-Tab inside itself, wrapping at it
     ends(why);
     assert.deepEqual(press(close, close, 'shift-tab'), { moves: [['prev', 'end stop']], focused: 'Close' }, `${why}: Shift+Tab from Close`);
     assert.deepEqual(press(close, end, 'tab'), { moves: [['next', 'Close']], focused: 'Close' }, `${why}: Tab from Close`);
+  }
+});
+
+// A press of a paste shortcut reaches the view's root as the action its binding names, in the context the root draws; with no
+// binding for it the press does nothing, as the host's own Input takes it.
+const PASTE_KEYS = ['ctrl-shift-v', 'shift-insert'];
+function pasteWith(host, keystroke) {
+  const binding = host.bindings.find((found) => found.keystroke === keystroke);
+  if (!binding) return;
+  const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
+  assert.ok(root, 'the panel root handles key presses');
+  assert.equal(called(root, 'key_context').at(-1)?.[0], binding.context, `${keystroke}: the root is the context its binding names`);
+  const handler = called(root, 'on_action').find(([action]) => action === binding.action)?.[1];
+  assert.ok(handler, `${keystroke}: the root handles ${binding.action}`);
+  handler({ action: binding.action }, host.cx);
+}
+
+// The steps and strings are written by hand from card #334's criteria: a paste shortcut puts the clipboard's text where the
+// cursor or selection of the box holding the keyboard is, as typing would, and is taken so Herdr does nothing else with it.
+// new behaviour
+test('Ctrl+Shift+V and Shift+Insert paste the clipboard text into the focused answer box at its cursor or selection, as typing does', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const menu = waitingMenu(1, { card: '7', questions: [SINGLE_QUESTION] });
+  const several = waitingMenu(4, { card: '6', questions: [SINGLE_QUESTION, MULTI_QUESTION] });
+  for (const keystroke of PASTE_KEYS) {
+    // Presses the shortcut and gives the check that it was taken, run once the draft's text is checked.
+    const press = (host, clipboard) => {
+      host.clipboard = clipboard;
+      const before = host.stopped;
+      pasteWith(host, keystroke);
+      return () => {
+        assert.equal(host.stopped, before + 1, `${keystroke}: the press is taken`);
+        assert.ok(!host.bindings.some((binding) => binding.keystroke === 'ctrl-v'), 'plain Ctrl+V stays the host Input\'s');
+      };
+    };
+
+    // The Inbox's live waiting menu: the text goes in at the cursor.
+    const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [menu], problems: [] }) });
+    const [box] = nodesOf(inbox.render(), 'input');
+    assert.ok(box, `${keystroke}: the Inbox draws the menu's answer box`);
+    inbox.emit(box, 'focus');
+    inbox.type(box, 'ab');
+    box.state.set_selected_range({ start: 1, end: 1 });
+    const pastedInbox = press(inbox, 'XY');
+    assert.equal(box.state.value(), 'aXYb', `${keystroke}: the Inbox box takes the text at its cursor`);
+    pastedInbox();
+
+    // The Decisions view: the paste runs the draft's change, which takes the picked choice of a single-select question back.
+    const decisions = await selectedScene([several], several.key);
+    const toggle = (label) => nodesOf(decisions.render(), 'toggle').find((found) => labelOf(found) === `${label} for card 6`);
+    await decisions.task((cx) => called(toggle('Red'), 'on_change').at(-1)[0](true, cx));
+    assert.equal(called(toggle('Red'), 'pressed').at(-1)[0], true, `${keystroke}: Red is picked`);
+    const other = boxOf(decisions.render(), 'Other answer to Colour');
+    decisions.emit(other, 'focus');
+    const pastedDecisions = press(decisions, 'Green');
+    assert.equal(other.state.value(), 'Green', `${keystroke}: the Decisions box takes the text`);
+    assert.equal(called(toggle('Red'), 'pressed').at(-1)[0], false, `${keystroke}: the paste took the picked choice back, as typing does`);
+    pastedDecisions();
+
+    // The open Floor sheet's draft: a selected range is replaced.
+    const floor = await floorScene({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5)] });
+    await floor.click(sheetTileOf(floor, sheetKey(5)));
+    const [draft] = nodesOf(nodeWithId(floor.render(), SHEET_ID), 'input');
+    assert.ok(draft, `${keystroke}: the open sheet draws the card's draft`);
+    floor.emit(draft, 'focus');
+    floor.type(draft, 'abcd');
+    draft.state.set_selected_range({ start: 1, end: 3 });
+    const pastedSheet = press(floor, 'XY');
+    assert.equal(draft.state.value(), 'aXYd', `${keystroke}: the sheet's draft has its selection replaced`);
+    pastedSheet();
+
+    // An eligible press is taken even where the clipboard holds no text, and leaves the draft as it was.
+    const empty = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [menu], problems: [] }) });
+    const [kept] = nodesOf(empty.render(), 'input');
+    empty.emit(kept, 'focus');
+    empty.type(kept, 'ab');
+    for (const clipboard of [undefined, '']) {
+      const pasted = press(empty, clipboard);
+      assert.equal(kept.state.value(), 'ab', `${keystroke}: a clipboard of ${JSON.stringify(clipboard)} leaves the draft`);
+      pasted();
+    }
+  }
+});
+
+// existing behaviour: every case already leaves the draft unchanged where nothing is bound, so each passes first; each keeps
+// its draft focused, so that only the one guard named holds the press.
+test('Ctrl+Shift+V and Shift+Insert leave the answer box untouched on an empty or non-text clipboard, with no box focused, under an open sheet or while its answer sends', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const menu = waitingMenu(1, { card: '7', questions: [SINGLE_QUESTION] });
+  const inboxBox = async () => {
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [menu], problems: [] }) });
+    return { host, box: nodesOf(host.render(), 'input')[0] };
+  };
+  for (const keystroke of PASTE_KEYS) {
+    const leaves = (host, box, text, why) => {
+      host.clipboard = 'X';
+      const before = host.stopped;
+      const reads = host.clipboardReads;
+      pasteWith(host, keystroke);
+      assert.equal(host.clipboardReads, reads, `${keystroke}, ${why}: the clipboard is not read`);
+      assert.equal(box.state.value(), text, `${keystroke}, ${why}: the draft is untouched`);
+      assert.equal(host.stopped, before, `${keystroke}, ${why}: the press is not taken`);
+    };
+
+    // No box focused.
+    const blurred = await inboxBox();
+    blurred.host.emit(blurred.box, 'focus');
+    blurred.host.type(blurred.box, 'ab');
+    blurred.host.emit(blurred.box, 'blur');
+    leaves(blurred.host, blurred.box, 'ab', 'no box focused');
+
+    // Beneath the open Decisions sheet.
+    const decisions = await decisionsScene(mergeCache(MERGES, [queueItem('merge', 5)]), () => reportRead(MERGES[0]));
+    const [beneath] = nodesOf(decisions.render(), 'input');
+    decisions.emit(beneath, 'focus');
+    decisions.type(beneath, 'abc');
+    await decisions.click(digestOpener(decisions.render(), MERGES[0]));
+    assert.ok(nodeWithId(decisions.render(), SHEET_ID), `${keystroke}: the Decisions sheet is open`);
+    leaves(decisions, beneath, 'abc', 'under the open sheet');
+
+    // During a Floor sheet's exit.
+    const floor = await floorScene({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5)] });
+    /** @type {(() => void)[]} */
+    const releases = [];
+    floor.cx.sleep = () => new Promise((resolve) => { releases.push(() => resolve(undefined)); });
+    const opening = floor.click(cardTileOf(floor.render(), 5));
+    releases.shift()?.();
+    await opening;
+    const [exiting] = nodesOf(nodeWithId(floor.render(), SHEET_ID), 'input');
+    floor.emit(exiting, 'focus');
+    floor.type(exiting, 'Not yet');
+    const closing = floor.click(nodeWithId(floor.render(), SHEET_CLOSE_ID));
+    assert.ok(nodeWithId(floor.render(), SHEET_ID), `${keystroke}: the sheet is still drawn while it exits`);
+    leaves(floor, exiting, 'Not yet', 'during the sheet exit');
+    releases.shift()?.();
+    await closing;
+
+    // While its answer sends.
+    /** @type {(result: ExecResult) => void} */
+    let release = () => {};
+    const held = new Promise((resolve) => { release = resolve; });
+    const sending = await itemScene([queueItem('merge', 5)], () => held);
+    const [sent] = nodesOf(sending.render(), 'input');
+    sending.emit(sent, 'focus');
+    sending.type(sent, 'yes');
+    const pressed = sending.click(named(sending.render(), sendName(5)));
+    leaves(sending, sent, 'yes', 'while its answer sends');
+    release(OK);
+    await pressed;
+
+    // An empty or non-text clipboard.
+    const { host, box } = await inboxBox();
+    host.emit(box, 'focus');
+    host.type(box, 'abc');
+    box.state.set_selected_range({ start: 0, end: 3 });
+    for (const clipboard of [undefined, '']) {
+      host.clipboard = clipboard;
+      pasteWith(host, keystroke);
+      assert.equal(box.state.value(), 'abc', `${keystroke}: a clipboard of ${JSON.stringify(clipboard)} leaves the draft`);
+    }
   }
 });
 

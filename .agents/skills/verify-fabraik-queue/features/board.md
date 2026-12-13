@@ -37,6 +37,10 @@ progress on the board.
   `<n>` under "IN PROGRESS", found by its `#<n>` reference, no "No board read for this project", and no "Reading" word before the read time.
 - Failed read: "No board read for this project", or a fresh "Read at" with a problem line naming the board as
   unreadable. That fails the proof even with the columns drawn.
+- Paste, on the combined scene below, as [SKILL.md](../SKILL.md) says under Paste: press Review merge on 901 and press
+  the sheet's answer box. Put `Ship it` on the clipboard and send Shift+Insert: the box reads `Ship it` and its Send
+  control turns on. Capture with `node scripts/run-log.mjs <slice>-board-paste -- herdr-app shot $R/board/paste.png`.
+  Do not press Send.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
 ## The combined scene, with read-only stand-in boards
