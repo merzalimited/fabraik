@@ -8764,6 +8764,43 @@ test('929 refuses malformed or unavailable Herdr bind read-back', (t) => {
   }
 });
 
+// existing behaviour: the observer start uses to confirm a Codex replacement reads the binding bind-job records, and gives up with null at once or after its wait budget. Oracle: scripts/coordinator.mjs at the job base, whose observer this is.
+test('89 the Codex binding observer returns a recorded binding, and with no binding returns null at once or once its wait is spent', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-observe-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const address = 't10';
+  const state = join(root, 'state');
+  const delivery = join(state, 'fabraik-lead', 'codex-delivery');
+  mkdirSync(delivery, { recursive: true, mode: 0o700 });
+  chmodSync(join(state, 'fabraik-lead'), 0o700);
+  chmodSync(delivery, 0o700);
+  const env = { XDG_STATE_HOME: state };
+  const clock = () => {
+    let at = 0;
+    const pauses = [];
+    return { pauses, elapsed: () => at, now: () => at, delay: async (ms) => { pauses.push(ms); at += ms; } };
+  };
+
+  const immediate = clock();
+  assert.equal(await coordinatorModule.observeCodexBinding({ root, address, wait: false, env, ...immediate }), null);
+  assert.deepEqual(immediate.pauses, [], 'asked not to wait, it never pauses');
+
+  const spent = clock();
+  assert.equal(await coordinatorModule.observeCodexBinding({ root, address, wait: true, env, ...spent }), null);
+  assert.equal(spent.elapsed(), 5_000, 'it gives up only once its 5-second budget is spent');
+  assert.ok(spent.pauses.length > 0 && spent.pauses.every((ms) => ms <= 100), spent.pauses.join(','));
+
+  const key = createHash('sha256').update(`${root}\0${address}`).digest('hex');
+  writeFileSync(join(delivery, `bind-${key}.json`), JSON.stringify({ version: 1, root, repositoryId: 'R_1', card: 5, runStart: RUN_AT,
+    terminalAddress: address, terminalCreatedMs: 1795090122648, parentAddress: 't9', threadId: SESSION }), { mode: 0o600 });
+  const found = clock();
+  const binding = await coordinatorModule.observeCodexBinding({ root, address, wait: true, env, ...found });
+  assert.ok(binding, 'the recorded binding is returned');
+  assert.equal(binding.terminalAddress, address);
+  assert.deepEqual(found.pauses, [], 'a binding already on disk is returned without a pause');
+});
+
 test('coordinator command refuses unknown arguments with exit 2', (t) => {
   const { calls, run } = wireFixture(t, { listing: (name, root) => ({ spaces: [space('spproject1', name, [], null, root)] }) });
   const unknown = [[], ['open'], ['open', '--login'], ['open', '--login', 'bad/name'], ['open', '--login', 'owner', '--extra', 'x'], ['frobnicate', '--login', 'owner'], ['host', '--space', 'sp1'],

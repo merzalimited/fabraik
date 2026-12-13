@@ -1701,6 +1701,28 @@ export function readCodexBinding({ root, address, env = process.env }) {
   return validateCodexBinding(binding, root, address);
 }
 
+const CODEX_BINDING_WAIT_MS = 5_000;
+
+/** @param {{ root: string, address: string, wait: boolean, env?: NodeJS.ProcessEnv, now?: () => number, delay?: (ms: number) => Promise<void> }} options
+ * @returns {Promise<CodexBinding | null>} */
+export async function observeCodexBinding({ root, address, wait, env = process.env, now = () => performance.now(), delay: pause = delay }) {
+  const path = codexBindingPath(root, address, env);
+  const delivery = dirname(path);
+  const folders = [dirname(delivery), delivery];
+  const deadline = now() + CODEX_BINDING_WAIT_MS;
+  for (;;) {
+    if (lstatSync(path, { throwIfNoEntry: false })) return readCodexBinding({ root, address, env });
+    // A missing record can still sit below an unsafe directory, which must fail before any wait.
+    for (const folder of folders) {
+      if (!lstatSync(folder, { throwIfNoEntry: false })) break;
+      if (!isCanonicalLeadFolder(folder)) throw new Error(`${basename(folder)} must be an owned, physical 0700 directory`);
+    }
+    const remaining = deadline - now();
+    if (!wait || remaining <= 0) return null;
+    await pause(Math.min(100, remaining));
+  }
+}
+
 /** @typedef {{ version: 1 | 2, root: string, repositoryId: string, card: number, runStart: string, terminalAddress: string, terminalCreatedMs: number, parentAddress: string, threadId: string, projectRoot?: string, spaceId?: string, tabId?: string, workflow?: string }} CodexBinding */
 
 /** @returns {CodexBinding} */
