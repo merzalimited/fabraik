@@ -2,6 +2,7 @@
 // read as data, so nothing from the revision is imported or run.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { blankFencedBlocks } from './doc-lint.mjs';
 import { gitEnvironment, regionText, MANIFEST_PATH } from './factory-sync.mjs';
 import { parseReleaseAsset, requireReleaseRepository, validReleaseTag, REQUIRABLE_SETTINGS } from './fabraik-release.mjs';
 import { readBlobs } from './workflow-pin.mjs';
@@ -73,10 +74,10 @@ function groupsOf(root, revision, wanted) {
 
 // The bullets of the one section under heading, which ends at the next heading line or the end of the notes: blank lines
 // are skipped, `- ` opens a bullet and a line indented two spaces continues the open bullet; where accepted, one `none`
-// line stands for no bullet and must be the section's only line; any other line refuses.
+// line stands for no bullet and must be the section's only line; any other line refuses. Fenced examples are not read.
 /** @param {string} notes @param {string} heading @param {string} name @param {(cause: string) => Error} refuse @param {boolean} [acceptsNone] */
 function bulletsOf(notes, heading, name, refuse, acceptsNone = false) {
-  const lines = notes.split('\n');
+  const lines = blankFencedBlocks(notes).split('\n');
   const sections = lines.flatMap((line, index) => (line === heading ? [index] : []));
   if (sections.length === 0) throw refuse(`no ${heading} section`);
   if (sections.length > 1) throw refuse(`more than one ${heading} section`);

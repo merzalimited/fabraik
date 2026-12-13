@@ -530,7 +530,7 @@ async function adoptLines({ previous, next, from, to, exec }) {
     let release;
     try { release = await loadRelease({ tag: row.tag, exec, canonical: to }); } catch (error) { return unavailable(failed(`release ${row.tag} could not be loaded and verified`, error)); }
     if (release.metadata.id !== row.id || release.publishedAt !== row.publishedAt) return unavailable(`release ${row.tag} differs from its catalog entry`);
-    lines.push(...own(release));
+    for (const line of own(release)) lines.push(line);
   }
   return [...lines, ...own(next)];
 }
