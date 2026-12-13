@@ -4049,6 +4049,19 @@ function stoppedRuntimeFixture(root, foreground) {
   const record = job.details.t15;
   record.cwd = root;
   record.foreground.cwd = root;
+  // A stopped Codex job continues only on its Codex hooks, binding and proven process, so the record carries what its binding
+  // names and every start passes those checks.
+  Object.assign(record, { parent: 't90', created_ms: 1795090122663 });
+  Object.assign(record.labels, { 'herdr.space': 'spproject1', 'fabraik.runstart': RUN_AT });
+  const binding = { version: 1, root, repositoryId: 'R_1', card: 5, runStart: RUN_AT, terminalAddress: 't15',
+    terminalCreatedMs: record.created_ms, parentAddress: 't90', threadId: KEPT_SESSION };
+  const start = job.start;
+  job.start = (card, options = {}) => start(card, {
+    checkCodexHooks: async () => ({ status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} }),
+    readCodexBinding: () => binding,
+    proveCodexProcess: codexProcessProof().prove,
+    ...options,
+  });
   return { job, record };
 }
 

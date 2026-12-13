@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "ee15e4d3a287c8576affee913cfef934c368f2ebeeceaa89e6214ea3f0904f90"
+      "sha256": "adb1f89e853f35d51bb1ff64dbb41a3bbebb28c921c182b7eb3ef0e5ddb1924e"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
@@ -1633,11 +1633,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "13d06e440ba972373778dfa66d3b82bb39b8bb0ed20b3f33b1f9aaa56013bba5"
+      "sha256": "e291e1180cc9506ae0d4489c08302b25c07ca30cddef16925499eb2645924e66"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "c07b0de788d92ad6c98ea3c1a8a09be493079512238ec1704e97b27d86d99849"
+      "sha256": "b26bbb50ebb553dac9e3245d398faee35a04c27026255604843f09d531597bef"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/process-inspection.mjs",
-      "sha256": "8a6a399de064ac4f57a43d45acc1deb233d9ba6e43f9ab0e403cbd6a32196622"
+      "sha256": "3055881acb32ac255fa7c0f4e8e6dd5ce6a9c2d52278353eea4aa522c9a4ea7a"
     },
     {
       "path": "scripts/lib/process-inspection.test.mjs",

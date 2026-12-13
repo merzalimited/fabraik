@@ -179,8 +179,9 @@ function codexProcess(pid, command) {
   return { start, tty };
 }
 
-// Any rewrite, replacement, link or mode change sets the launch file's kernel change time, which no user can set back.
-// Herdr's `created` is wall-clock time, so this assumes the clock was not stepped backward since the terminal began.
+// A rewrite, link or mode change of the launch file sets its kernel change time, which no user can set back; renaming a
+// folder above it does not, so a same-user folder swap after the terminal began is not seen. Herdr's `created` is
+// wall-clock time, so this assumes the clock was not stepped backward since the terminal began.
 function launchFile(program, created) {
   const file = isAbsolute(program) && realpathSync.native(program) === program ? lstatSync(program, { bigint: true }) : undefined;
   if (!file?.isFile() || file.ctimeMs > BigInt(created)) throw new Error('unverified Codex launch file');
@@ -190,6 +191,7 @@ function launchFile(program, created) {
 
 // Codex holds an exclusive flock on its thread writer lock while the thread runs. /proc/locks names the superblock
 // device, not the file's, so only the inode is compared. A lock renamed or linked into place has changed since its birth.
+// Where statx is unavailable, Node reports the change time as the birth time, so a moved lock is not seen.
 const HELD_FLOCK = /^\d+: FLOCK\s+ADVISORY\s+WRITE\s+(\d+)\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s+0\s+EOF$/;
 function heldThreadLock(path, pid) {
   const lock = realpathSync.native(path) === path ? lstatSync(path, { bigint: true }) : undefined;

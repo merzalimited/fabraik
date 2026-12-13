@@ -453,15 +453,16 @@ export function isLive(address, state) {
 
 // What `hc get` reads of terminal `address`: whether it is `running` a program, its status and its labels. A live terminal
 // is running when its foreground is a known runtime, is a different process from the terminal or uses the job launch form.
-// A live record with no foreground is running only as a labelled Codex job in the launch form, which Herdr shows so while
-// the process cannot be dumped. A finished record is stopped. Throws when a field a live record needs cannot be read.
+// A live record whose foreground is omitted or null is running only as a labelled Codex job in the launch form, which Herdr
+// shows so while the process cannot be dumped. A finished record is stopped. Throws when a field a live record needs
+// cannot be read.
 export function interpretTerminal(record, live) {
   if (!live) return { running: false, status: undefined, labels: record.labels };
   const { pid, argv, foreground, status, labels } = record;
   if (!Number.isInteger(pid)) throw new Error();
   if (!Array.isArray(argv) || typeof argv[0] !== 'string') throw new Error();
   if (status !== null && typeof status.state !== 'string') throw new Error();
-  if (!foreground) {
+  if (foreground == null) {
     if (labels?.['fabraik.role'] !== 'job' || labels['fabraik.runtime'] !== 'codex' || argv[0] !== LAUNCH_PROGRAM) throw new Error();
     return { running: true, status: status?.state, labels };
   }
