@@ -3865,6 +3865,18 @@ const assertNoHookSetting = (runs, label) => {
 
 const nativeArgv = (command) => command.slice(command.indexOf('--') + 1);
 const codex = liveRecord({ foreground: 'codex', argv: ['codex', '--no-daemon'], status: { state: 'working' }, foregroundPid: 100 });
+// A stand-in for the native Codex process proof: it records each call's record address, thread and Codex home, and throws once
+// it has passed `passes` calls.
+const codexProcessProof = (passes = Infinity) => {
+  /** @type {{ address: unknown, thread: unknown, codexHome: unknown }[]} */
+  const calls = [];
+  /** @param {{ native?: { address?: unknown }, thread?: unknown, codexHome?: unknown }} proof */
+  const prove = ({ native, thread, codexHome }) => {
+    calls.push({ address: native?.address, thread, codexHome });
+    if (calls.length > passes) throw new Error('the native Codex process could not be proven');
+  };
+  return { calls, prove };
+};
 /** @param {boolean} [restart] @param {[string, string][]} [tabs] @param {{ branches?: number[], pages?: unknown }} [tracker] */
 const codexJobFixture = (restart = false, tabs = [['tbjob5', 'job 5']], {
   branches = restart ? [5] : [],
@@ -3920,6 +3932,7 @@ const codexJobFixture = (restart = false, tabs = [['tbjob5', 'job 5']], {
       job.calls.push(['<lock>']);
       try { return await work(); } finally { job.calls.push(['</lock>']); }
     },
+    proveCodexProcess: codexProcessProof().prove,
     ...options,
   });
   return { job, launch, receipts, start };
@@ -11077,6 +11090,39 @@ test('1159 a resumed Codex job relaunches on its recorded model and effort, not 
   assert.ok(resumed.job.lines.includes('Card 5 keeps the model and effort it started on; a named choice applies only to a job that starts fresh.'), resumed.job.lines.join('\n'));
 });
 
+// new behaviour: a resumed Codex job's replacement that Herdr shows with no foreground is accepted on its proven native Codex
+// process, proven again before its predecessor is removed. Oracle: the injected process proof, which passes or throws.
+test('307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const recorded = { model: 'gpt-6.1-terra', effort: 'high' };
+  const resume = async (proof) => {
+    const resumed = codexJobFixture(true);
+    Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
+    resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', recorded));
+    resumed.launch('t14h', 't90', KEPT_RUN, (receipt) => {
+      delete resumed.job.details.t14h.foreground;
+      return receipt;
+    }, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
+    const code = await resumed.start({ proveCodexProcess: proof.prove });
+    return { code, job: resumed.job, said: resumed.job.lines.join('\n') };
+  };
+  const removed = (job) => job.calls.some(([kind, address]) => kind === 'rm' && address === 't10');
+
+  const proven = codexProcessProof();
+  const accepted = await resume(proven);
+  assert.equal(accepted.code, 0, accepted.said);
+  assert.ok(removed(accepted.job), 'the stopped predecessor is removed');
+  assert.ok(proven.calls.length >= 2, `the process is proven at the bind and again before the predecessor is removed: ${JSON.stringify(proven.calls)}`);
+  for (const call of proven.calls) {
+    assert.deepEqual(call, { address: 't14h', thread: KEPT_SESSION, codexHome: CODEX_PREFLIGHT_FIXTURE.codexHome }, JSON.stringify(proven.calls));
+  }
+
+  const changed = await resume(codexProcessProof(1));
+  assert.equal(changed.code, 1, changed.said);
+  assert.ok(!removed(changed.job), 'the predecessor is kept');
+  assert.ok(changed.said.includes('lacks its proven native Codex process'), changed.said);
+});
+
 // new behaviour
 test('1159 a labelled Codex job whose terminal Herdr restored as a shell resumes on its labels', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
@@ -12027,6 +12073,7 @@ function enrolledCodexJob(t, { argv, live = false, tab = 'tbprojjob5', branches 
       bindingRoots.push(root);
       return root === home ? receipts.get(address) ?? null : null;
     },
+    proveCodexProcess: codexProcessProof().prove,
     ...options });
   return { home, enrolled, homeMain, marks, store: join(homeCommonDir, STORE), job, receipts, start, hookRoots, bindingRoots };
 }
@@ -12060,6 +12107,48 @@ test("307 launches a Codex job under the preflight's Codex home and still recogn
   assert.equal(resumed, 0, older.job.lines.join('\n'));
   assert.equal(older.job.runs().length, 1, 'the older launch is recognized and resumed');
   assert.ok(nativeArgv(older.job.runs()[0]).includes(home), 'the replacement launch carries the preflight\'s Codex home');
+});
+
+// new behaviour: a stopped Home Codex job that Herdr shows with no foreground is continued only on its proven native Codex
+// process, looked up under the selected Codex home when its launch predates the CODEX_HOME word, and a requested runtime
+// still meets its recorded one. Oracle: the injected process proof, which passes or throws, and the recorded Codex launch.
+test('307 continues a stopped Home Codex job that Herdr shows with no foreground on its proven process', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const thread = '9cfca99b-cf2b-447c-a7c8-bfca98b32db7';
+  const selected = { address: 't11', thread, codexHome: CODEX_PREFLIGHT_FIXTURE.codexHome };
+  const sent = (job) => job.calls.filter(([verb]) => verb === 'send');
+  for (const { label, older = false, runtime = 'codex', passes = Infinity, check } of [
+    { label: 'a proven process', check: ({ code, job, said, proof }) => {
+      assert.equal(code, 0, said);
+      assert.ok(job.lines.includes("Card 5's stopped job t11 was told to carry on."), said);
+      assert.equal(job.details.t11.labels['fabraik.stopped'], '', said);
+      assert.ok(proof.calls.length > 0, said);
+      for (const call of proof.calls) assert.deepEqual(call, selected, JSON.stringify(proof.calls));
+    } },
+    { label: 'a launch recorded before the CODEX_HOME word', older: true, check: ({ code, said, proof }) => {
+      assert.equal(code, 0, said);
+      assert.ok(proof.calls.length > 0, said);
+      for (const call of proof.calls) assert.deepEqual(call, selected, JSON.stringify(proof.calls));
+    } },
+    { label: 'an unproven process', passes: 0, check: ({ code, job, said }) => {
+      assert.equal(code, 1, said);
+      assert.ok(said.includes('was not continued') && said.includes('lacks its proven native Codex process'), said);
+      assert.equal(job.details.t11.labels['fabraik.stopped'], 'overload', said);
+      assert.deepEqual(sent(job), [], said);
+    } },
+    { label: 'a requested Claude Code runtime', runtime: 'claude', check: ({ code, job, said }) => {
+      assert.equal(code, 1, said);
+      assert.match(said, /recorded (?:job )?runtime (?:is )?codex\b/i);
+      assert.deepEqual(sent(job), [], said);
+    } },
+  ]) await t.test(label, async (row) => {
+    const { job, start } = enrolledCodexJob(row, { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] });
+    delete job.details.t11.foreground;
+    if (older) job.details.t11.argv = job.details.t11.argv.filter((word) => !word.startsWith('CODEX_HOME='));
+    const proof = codexProcessProof(passes);
+    const code = await start({ runtimeOverride: runtime, proveCodexProcess: proof.prove });
+    check({ code, job, said: `${label}: ${job.lines.join('\n')}`, proof });
+  });
 });
 
 // new behaviour: a retained enrolled Codex job resumes from the Home, whose trusted hooks it loads, on its bound thread and Home
