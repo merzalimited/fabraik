@@ -1234,9 +1234,10 @@ const NO_ORDER = "this tracker's board carries no owner-set order";
 // not drawn. Only a board whose cards take no places may leave its order unread, and only for want of one.
 function cleanRead(cache) {
   return problemTexts(cache).length === 0 && cache.digestUnread.length === 0 && cache.failedRead === undefined
+    && (cache.machineProblems === undefined || (Array.isArray(cache.machineProblems) && cache.machineProblems.length === 0))
     && Array.isArray(cache.boards) && new Set(cache.boards.map((board) => board?.repository)).size === cache.boards.length
     && cache.boards.every((board) => isProject(board) && boardCause(board) === null
-      && (board.places !== true || orderCause(board) === null)
+      && (orderCause(board) === null || (board.places === false && board.orderUnread === NO_ORDER))
       && (board.orderUnread === undefined || (board.places === false && board.orderUnread === NO_ORDER))
       && board.waitsOnUnread === undefined && (board.problems === undefined || (Array.isArray(board.problems) && board.problems.length === 0))
       && mergesCause(board.merged) === null && coordinatorChoice(board)?.unread === undefined
@@ -1407,12 +1408,12 @@ export default class Queue extends View {
     this.watches = new Set();
     this.closed = false;
     // The panel only loads the saved queue it finds, for its deliver menus. A view opening draws a clean read begun under 30
-    // seconds ago, unless its props ask it to read fresh, and otherwise reads the tracker; a read already running, begun
-    // by a press as it loaded, answers the opening too.
+    // seconds ago, unless its props ask it to read fresh, and otherwise reads the tracker; a read a press began as it
+    // loaded, running or ended, answers the opening too.
     cx.spawn(async (cx) => {
       await this.load();
       cx.notify();
-      if (this.view === "panel" || this.closed || this.refreshing) return;
+      if (this.view === "panel" || this.closed || this.reads > 0) return;
       if (props()?.fresh !== true && this.state.kind === "read" && cleanRead(this.state.cache) && young(this.state.cache)) this.readMerges(cx);
       else this.refresh(cx);
     });
@@ -1548,7 +1549,8 @@ export default class Queue extends View {
         throw new Error(`it is not a format ${CACHE_FORMAT} queue cache`);
       }
       if (!cache.items.every((item) => CATEGORIES.includes(item?.category))) throw new Error("an entry has no known category");
-      if (!cache.items.every((item) => !TIERS.includes(item.category) || typeof item.repository === "string")) {
+      if (!cache.items.every((item) => (!TIERS.includes(item.category) || typeof item.repository === "string")
+        && (item.category !== "problem" || (typeof item.repository === "string" && typeof item.problem === "string")))) {
         throw new Error("an entry is not one this view can read");
       }
       // A waiting card whose key an earlier waiting card holds is not drawn; one problem line names each repeated key.
@@ -1662,6 +1664,7 @@ export default class Queue extends View {
         this.landedId = stdout.trim() || null;
       } else if (this.boardMoved !== null && !this.refreshAgain && read >= this.boardMoved.read) this.boardMoved = null;
       await this.load();
+      if (this.closed) return;
       this.readMerges(cx);
       this.refreshing = false;
       if (this.refreshAgain && !this.closed) {
@@ -3218,8 +3221,8 @@ export default class Queue extends View {
   }
 
   // The line above the earlier read where the loaded read is not one begun after the opening, or in its millisecond where
-  // it is this copy's own read the sheet asked for or a later one: reading, failed, a read begun before the opening that
-  // finished last, or a read time the panel cannot trust.
+  // it is this copy's own read the sheet asked for or a later one: reading, failed, a read that finished last and may have
+  // begun before the opening, or a read time the panel cannot trust.
   readLine(t, cache) {
     const began = cache === null ? null : readStart(cache);
     const opened = /** @type {number} */ (this.sheetOpenedAt);
@@ -3231,7 +3234,7 @@ export default class Queue extends View {
     if (cache === null) return [];
     return [problemLine(t, began === null
       ? "Current state not confirmed: this read gives no start time the panel can trust."
-      : "Current state not read: a read begun before this sheet opened finished last. Reopen the sheet to read again; this is the earlier read.")];
+      : "Current state not confirmed: the read that finished last may have begun before this sheet opened. Reopen the sheet to read again; this is the earlier read.")];
   }
 
   sheetDetail(t, cache) {

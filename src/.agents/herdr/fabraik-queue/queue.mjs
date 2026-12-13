@@ -164,6 +164,10 @@ const RELEASE_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const RELEASE_KEYS = ['assetId', 'digest', 'id', 'tag'];
 // The panel reads no larger cache.
 const CACHE_MAX_BYTES = 1024 * 1024;
+// The most characters of a failed refresh's cause the recorder keeps, and the most bytes that `failedRead` key adds to a
+// saved queue as `jsonText` writes it: its line, key and quotes, and six bytes for each character JSON escapes worst.
+const FAILED_READ_CHARS = 500;
+const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
 const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
@@ -1284,15 +1288,15 @@ function oldestFetch(times) {
   return times.reduce((oldest, time) => (Date.parse(time) < Date.parse(oldest) ? time : oldest));
 }
 
-// Writes the cache, or where it would be over the panel's read limit first with every board unreadable, keeping its problem
-// lines, then with only its problems and the too-large line (it keeps `digestUnread` and `machineProblems` either way), then prunes the kept reports over a day old and the
+// Writes the cache, or where it would leave no room within the panel's read limit for the largest `failedRead` the
+// recorder can add, first with every board unreadable, keeping its problem lines, then with only its problems and the too-large line (it keeps `digestUnread` and `machineProblems` either way), then prunes the kept reports over a day old and the
 // shots neither it nor a remaining kept report names.
 function writeCache(paths, readStartedAt, readId, problems, machineProblems, items, digestUnread, fetchedAt, boards) {
   const now = new Date();
   const cache = (shown) => jsonText({
     format: CACHE_FORMAT, readStartedAt, readId, refreshedAt: now.toISOString(), fetchedAt, digestUnread, machineProblems, ...shown,
   });
-  const tooLarge = (shown) => Buffer.byteLength(cache(shown)) > CACHE_MAX_BYTES;
+  const tooLarge = (shown) => Buffer.byteLength(cache(shown)) > CACHE_MAX_BYTES - FAILED_READ_BYTES;
   let shown = { problems, items, boards };
   if (tooLarge(shown)) {
     shown = {
@@ -1312,7 +1316,7 @@ function writeCache(paths, readStartedAt, readId, problems, machineProblems, ite
 // Records a failed refresh's cause `line` as the saved queue's `failedRead`, so a view opened later shows it, and returns
 // null; or returns why it recorded nothing. It takes the write lock only where it is free at once, never waiting for it
 // or removing one it did not make, and it rewrites only a regular file it read whole, within the panel's read limit, as
-// a format 2 queue, never through a link.
+// a format 2 queue, never through a link. Where the platform has no O_NOFOLLOW, it refuses a link it finds before opening.
 function recordFailedRead(paths, line) {
   try {
     mkdirSync(paths.lock);
@@ -1321,9 +1325,10 @@ function recordFailedRead(paths, line) {
     throw error;
   }
   try {
+    if (constants.O_NOFOLLOW === undefined && lstatSync(paths.cache, { throwIfNoEntry: false })?.isSymbolicLink()) return CACHE_UNREADABLE;
     let fd;
     try {
-      fd = openSync(paths.cache, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      fd = openSync(paths.cache, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK);
     } catch (error) {
       return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT' ? 'there is no saved queue to carry it' : CACHE_UNREADABLE;
     }
@@ -1349,7 +1354,7 @@ function recordFailedRead(paths, line) {
       return CACHE_UNREADABLE;
     }
     if (!isObject(cache) || cache.format !== CACHE_FORMAT) return CACHE_UNREADABLE;
-    const recorded = jsonText({ ...cache, failedRead: line.slice(0, 500) });
+    const recorded = jsonText({ ...cache, failedRead: line.slice(0, FAILED_READ_CHARS) });
     if (Buffer.byteLength(recorded) > CACHE_MAX_BYTES) return 'the saved queue is at its size limit';
     writeAtomically(paths.cache, recorded);
     return null;

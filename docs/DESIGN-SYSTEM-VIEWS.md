@@ -430,7 +430,7 @@ Reopening during exit reverses the transition; an earlier transition or report c
 | A failed refresh | Its problem line above the grid until a read succeeds, the header keeping the time of the read drawn, and while no read runs the Refresh icon in the text shade of `blocked` |
 | A side sheet opening | "Reading this card's current state. Until that read lands, this is the earlier read." above the earlier read |
 | A side sheet whose read failed | "Current state not read: <cause>. This is the earlier read." above the earlier read |
-| A side sheet whose read was replaced by one begun before it opened | "Current state not read: a read begun before this sheet opened finished last. Reopen the sheet to read again; this is the earlier read." above the earlier read |
+| A side sheet whose read was replaced by one that may have begun before it opened | "Current state not confirmed: the read that finished last may have begun before this sheet opened. Reopen the sheet to read again; this is the earlier read." above the earlier read |
 | A side sheet over a cache with no read time it can trust | "Current state not confirmed: this read gives no start time the panel can trust." above the read |
 | A side sheet's card moved off the Floor | "Not on the Floor now: the card is in <column>", or "Not on the Floor now: the card has no column", in place of its stage |
 | A side sheet's card gone from the read | "Not on the board now: this read lists no open card <ref> in <folder>, so it has closed or left the board", and nothing else |
