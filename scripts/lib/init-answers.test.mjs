@@ -1007,7 +1007,7 @@ test('directDocs asks for an explicit choice and discloses the bypass boundary',
 // new behaviour
 test('validateBoard refuses each retired tracker with its own settings, naming the archive tag archive/multi-tracker-2026-12', () => {
   const base = { owner: 'octocat', ownerType: 'user', repository: 'widgets', team: 'ENG' };
-  const boards = { linear: { tracker: 'linear', ...base }, jira: { tracker: 'jira', ...base, jira: {} }, azure: { tracker: 'azure', ...base, azure: {} } };
+  const boards = { linear: { tracker: 'linear', ...base }, jira: { tracker: 'jira', ...base, jira: {} }, azure: { tracker: 'azure', ...base, azure: {} }, markdown: { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' } };
   for (const [tracker, board] of Object.entries(boards)) {
     assert.throws(
       () => validateBoard(board, 'answers'),

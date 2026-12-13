@@ -408,19 +408,22 @@ test('ANTI-REGRESSION: a board-config this command did not write is refused for 
 });
 
 // new behaviour: the oracle is card 348's third criterion and the plan's message for this reader. The bytes are the
-// linear starter the generator before the retirement wrote for octocat/widgets, team ENG.
+// linear and markdown starters the generator before the retirement wrote for octocat/widgets (linear with team ENG).
 test('init refuses a board-config the old generator wrote for a retired tracker, naming the archive tag, and writes nothing', async (t) => {
   const OLD_LINEAR_STARTER = "// board-config.mjs: the one home for every board value the board reader and writers use. Written by fabraik init.\n\nexport const BOARD_OWNER = \"octocat\";\nexport const BOARD_OWNER_TYPE = \"user\";\nexport const BOARD_PROJECT_NUMBER = null;\nexport const BOARD_REPOSITORY = \"widgets\";\n\nexport const STATUS_OPTIONS = [\"Backlog\",\"Ready\",\"In progress\",\"Awaiting push\",\"In review\",\"Done\"];\nexport const PICKABLE_STATUSES = [\"Backlog\",\"Ready\"];\nexport const WAIT_STATUSES = [\"Awaiting push\"];\nexport const TERMINAL_STATUSES = [\"Done\"];\n\nexport const ROUTING_FIELD = null;\nexport const ROUTING_OPTIONS = [];\nexport const PARKED_LANE = null;\nexport const KIND_LABELS = {\"epic\":\"epic\",\"feature\":\"enhancement\",\"task\":\"task\",\"bug\":\"bug\",\"docs\":\"documentation\"};\n// Cards are Linear issues of one team; docs/LINEAR-CARDS.md says how each card step works.\nexport const TRACKER = \"linear\";\nexport const LINEAR_TEAM = \"ENG\";\nexport const LINEAR_STATES = {\"Backlog\":\"Backlog\",\"Ready\":\"Todo\",\"In progress\":\"In Progress\",\"Awaiting push\":\"Awaiting Push\",\"In review\":\"In Review\",\"Done\":\"Done\"};\n";
-  const fx = fixture(t);
-  write(fx.target, BOARD_CONFIG, OLD_LINEAR_STARTER);
-  const before = treeDigest(fx.target);
+  const OLD_MARKDOWN_STARTER = "// board-config.mjs: the one home for every board value the board reader and writers use. Written by fabraik init.\n\nexport const BOARD_OWNER = \"octocat\";\nexport const BOARD_OWNER_TYPE = \"user\";\nexport const BOARD_PROJECT_NUMBER = null;\nexport const BOARD_REPOSITORY = \"widgets\";\n\nexport const STATUS_OPTIONS = [\"Backlog\",\"Ready\",\"In progress\",\"Awaiting push\",\"In review\",\"Done\"];\nexport const PICKABLE_STATUSES = [\"Backlog\",\"Ready\"];\nexport const WAIT_STATUSES = [\"Awaiting push\"];\nexport const TERMINAL_STATUSES = [\"Done\"];\n\nexport const ROUTING_FIELD = \"Workstream\";\nexport const ROUTING_OPTIONS = [\"Go-to-market\",\"Product\",\"Platform\"];\nexport const PARKED_LANE = null;\nexport const KIND_LABELS = {\"epic\":\"epic\",\"feature\":\"enhancement\",\"task\":\"task\",\"bug\":\"bug\",\"docs\":\"documentation\"};\n// Cards are markdown files under .agents/cards; docs/MARKDOWN-CARDS.md says how each card step works.\nexport const TRACKER = \"markdown\";\n";
+  for (const [tracker, starter] of [['linear', OLD_LINEAR_STARTER], ['markdown', OLD_MARKDOWN_STARTER]]) {
+    const fx = fixture(t);
+    write(fx.target, BOARD_CONFIG, starter);
+    const before = treeDigest(fx.target);
 
-  const { code, lines, calls } = await command(fx, answersFor(), []);
+    const { code, lines, calls } = await command(fx, answersFor(), []);
 
-  assert.equal(code, 1, JSON.stringify(lines));
-  assert.ok(lines.includes(`${BOARD_CONFIG}: TRACKER "linear" is retired; GitHub Projects is the only supported tracker, and the retired trackers are kept in Fabraik's Git tag archive/multi-tracker-2026-12. Nothing was run and nothing was written.`), JSON.stringify(lines));
-  assert.deepEqual(calls, []);
-  assert.deepEqual(treeDigest(fx.target), before);
+    assert.equal(code, 1, JSON.stringify(lines));
+    assert.ok(lines.includes(`${BOARD_CONFIG}: TRACKER "${tracker}" is retired; GitHub Projects is the only supported tracker, and the retired trackers are kept in Fabraik's Git tag archive/multi-tracker-2026-12. Nothing was run and nothing was written.`), `${tracker} ${JSON.stringify(lines)}`);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(treeDigest(fx.target), before);
+  }
 });
 
 test('init never overwrites a different file at a shared path: it names every such path and plans no write', (t) => {

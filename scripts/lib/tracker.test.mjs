@@ -26,7 +26,7 @@ test('trackerOf refuses a value other than github or markdown', () => {
 
 // new behaviour
 test('trackerOf refuses each retired tracker, naming the archive tag archive/multi-tracker-2026-12', () => {
-  for (const tracker of ['linear', 'jira', 'azure']) {
+  for (const tracker of ['linear', 'jira', 'azure', 'markdown']) {
     assert.throws(
       () => trackerOf({ TRACKER: tracker }),
       { message: `scripts/lib/board-config.mjs: TRACKER "${tracker}" is retired; GitHub Projects is the only supported tracker, and the retired trackers are kept in Fabraik's Git tag archive/multi-tracker-2026-12` },
