@@ -744,26 +744,22 @@ test('307 refuses a Codex bind whose process does not hold its thread writer loc
       const ino = lstatSync(target, { bigint: true }).ino;
       return { locks: () => STRANGER_LOCK + flockLine(terminal.pid, ino) };
     }],
-    ['a second hard link to the lock', (job) => {
-      const { dir, files, terminal } = job;
-      const link = join(dir, 'second-link.lock');
-      unlinkSync(files.lockFile);
-      // The link must land on the lock's birth tick so only the link count shows it.
-      let lock;
-      for (let attempt = 1; attempt <= 50 && !lock; attempt += 1) {
-        closeSync(openSync(files.lockFile, 'wx', 0o600));
-        linkSync(files.lockFile, link);
-        const made = lstatSync(files.lockFile, { bigint: true });
-        if (made.ctimeNs === made.birthtimeNs && made.nlink === 2n) lock = made;
-        else {
-          unlinkSync(files.lockFile);
-          unlinkSync(link);
-        }
-      }
-      assert.ok(lock, 'a link landed on the lock\'s birth tick within 50 attempts');
-      assert.equal(lock.ctimeNs, lock.birthtimeNs, 'the link left the lock\'s change time at its birth time');
+    ['a second hard link to the lock', ({ dir, files }) => {
+      linkSync(files.lockFile, join(dir, 'second-link.lock'));
+      // The lock's stat reports its change time as its birth time, as a link landing on its birth tick leaves it, so only the
+      // link count shows the link.
+      const real = fs.lstatSync;
+      t.mock.method(fs, 'lstatSync', (path, ...args) => {
+        const stats = Reflect.apply(real, fs, [path, ...args]);
+        return path === files.lockFile && args[0]?.bigint
+          ? Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { ctimeMs: stats.birthtimeMs, ctimeNs: stats.birthtimeNs })
+          : stats;
+      });
+      syncBuiltinESMExports();
+      const lock = lstatSync(files.lockFile, { bigint: true });
+      assert.equal(lock.ctimeNs, lock.birthtimeNs, 'the lock\'s change time reads as its birth time');
       assert.equal(lock.nlink, 2n, 'the lock has a second hard link');
-      return { locks: () => STRANGER_LOCK + flockLine(terminal.pid, lock.ino) };
+      return {};
     }],
     ["another thread's held lock renamed to this name", ({ dir, files }) => {
       const other = join(dirname(files.lockFile), '123e4567-e89b-42d3-a456-426614174001.lock');

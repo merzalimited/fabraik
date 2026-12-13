@@ -10481,6 +10481,26 @@ test('307 refuses a changed native Codex executable generation', async (t) => {
   assert.throws(swapped.verifyExecutable, changed(linked), 'a symbolic link to another native file');
 });
 
+// new behaviour
+test('307 refuses a native Codex executable rewritten in place since the preflight', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pinCodexExecutable = Reflect.get(coordinatorModule, 'pinCodexExecutable');
+  const executable = '/opt/codex/bin/codex';
+  const changed = { message: `native Codex executable ${executable} changed since the preflight` };
+  // The pinned file as a bigint `lstat` reports it: the same device and inode throughout, its change time and size given.
+  const file = (ctimeMs, size) => ({ dev: 1n, ino: 7n, size, ctimeMs, ctimeNs: ctimeMs * 1000000n, isFile: () => true });
+  const rewritten = (later) => {
+    let current = file(1795090122648n, 4096n);
+    const lstat = /** @type {typeof lstatSync} */ (/** @type {unknown} */ (() => current));
+    const pin = pinCodexExecutable(executable, '0.177.3', { lstat, realpath: (path) => path, native: () => true });
+    assert.equal(pin.verifyExecutable(), undefined, 'the pinned file verifies before it is rewritten');
+    current = later;
+    return pin;
+  };
+  assert.throws(rewritten(file(1795090122649n, 4096n)).verifyExecutable, changed, 'the same device and inode with a later change time');
+  assert.throws(rewritten(file(1795090122648n, 8192n)).verifyExecutable, changed, 'the same device and inode with another size');
+});
+
 // The installed openai-codex package as a fake `lstat` sees it, so no test reads the machine's own pacman or Codex.
 const codexPackageFixture = () => {
   const TYPE = { file: 0o100000, directory: 0o040000, link: 0o120000, fifo: 0o010000 };
@@ -11134,6 +11154,29 @@ test('307 resumes a Codex job whose replacement Herdr shows with no foreground o
 });
 
 // new behaviour
+test('307 keeps a Codex predecessor whose replacement\'s proven process changes before the predecessor is removed', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const recorded = { model: 'gpt-6.1-terra', effort: 'high' };
+  const resumed = codexJobFixture(true);
+  Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
+  resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', recorded));
+  resumed.launch('t14h', 't90', KEPT_RUN, undefined, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
+  // Every proof of the replacement passes; the re-verifier each returns finds its process changed.
+  const proven = [];
+  const prove = ({ native }) => {
+    proven.push(native?.address);
+    return () => { throw new Error('the Codex job process, launch file or thread writer lock changed'); };
+  };
+  const code = await resumed.start({ proveCodexProcess: prove });
+  const said = resumed.job.lines.join('\n');
+  assert.ok(proven.includes('t14h'), `the replacement's process was proven: ${JSON.stringify(proven)}`);
+  assert.equal(code, 1, said);
+  assert.ok(!resumed.job.calls.some(([kind, address]) => kind === 'rm' && address === 't10'), 'the predecessor is kept');
+  assert.ok(said.includes("Card 5's Codex replacement t14h could not be confirmed: ")
+    && said.includes('the Codex job process, launch file or thread writer lock changed; the previous record t10 was kept.'), said);
+});
+
+// new behaviour
 test('1159 a labelled Codex job whose terminal Herdr restored as a shell resumes on its labels', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const recorded = { model: 'gpt-6.1-terra', effort: 'high' };
@@ -11223,6 +11266,28 @@ test('307 a coordinator start refuses a card whose live Codex job Herdr shows wi
   assert.equal(await hand.start(5), 1, hand.lines.join('\n'));
   assert.match(hand.lines.join('\n'), /^Card 5 not started: .*\bt70\b.*unreadable reply/);
   assert.deepEqual(hand.calls.filter(([kind]) => ['kill', 'run'].includes(kind)), [], 'a refused start kills and runs nothing');
+});
+
+// new behaviour
+test('307 a coordinator start reads a labelled Codex job with a malformed foreground as unreadable', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // Only an omitted or null foreground is Herdr's no-foreground record; any other value that is no foreground is malformed.
+  for (const [label, foreground, refusal] of /** @type {[string, unknown, RegExp][]} */ ([
+    ['false', false, /^Card 5 not started: .*\bt71\b.*unreadable reply/],
+    ['0', 0, /^Card 5 not started: .*\bt71\b.*unreadable reply/],
+    ['an empty string', '', /^Card 5 not started: .*\bt71\b.*unreadable reply/],
+    ['null', null, /^Card 5 not started: .*\bt71\b.* is still running a program for it/],
+  ])) {
+    const codex = jobFixture({ spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, ROOT)], pages: READY_BOARD() });
+    codex.addJob('t71', 5, 'codex', 'working', { 'fabraik.runtime': 'codex' });
+    codex.details.t71.argv = nativeArgv(codexJobRunArgs('t0', RUN_AT, undefined, codexExecutable));
+    codex.details.t71.foreground = foreground;
+    const code = await codex.start(5);
+    const said = `${label}: ${codex.lines.join('\n')}`;
+    assert.equal(code, 1, said);
+    assert.match(codex.lines.join('\n'), refusal, said);
+    assert.deepEqual(codex.calls.filter(([kind]) => ['kill', 'run'].includes(kind)), [], `${label}: a refused start kills and runs nothing`);
+  }
 });
 
 // new behaviour
@@ -12157,6 +12222,73 @@ test('307 continues a stopped Home Codex job that Herdr shows with no foreground
     if (older) job.details.t11.argv = job.details.t11.argv.filter((word) => !word.startsWith('CODEX_HOME='));
     const proof = codexProcessProof(passes);
     const code = await start({ runtimeOverride: runtime, proveCodexProcess: proof.prove });
+    check({ code, job, said: `${label}: ${job.lines.join('\n')}`, proof });
+  });
+});
+
+// A stopped Codex job t10 on the plain root, bound and launched as codexJobFixture records it, which Herdr shows live with its
+// stop label and no foreground.
+const plainStoppedCodexJob = () => {
+  const stopped = codexJobFixture(true);
+  const record = stopped.job.details.t10;
+  Object.assign(record, { state: 'live', status: { app: 'codex', state: 'done' } });
+  delete record.foreground;
+  record.labels['fabraik.stopped'] = 'overload';
+  Object.assign(stopped.job.terminals.find(({ address }) => address === 't10') ?? {}, { state: 'live' });
+  return stopped;
+};
+
+// new behaviour
+test('307 refuses to continue a stopped Codex job whose proven process changes before its stop label is cleared', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const changed = 'the Codex job process, launch file or thread writer lock changed';
+  // The proof passes; the re-verifier it returns finds the process changed.
+  const prove = () => () => { throw new Error(changed); };
+  for (const { label, address, setup } of [
+    { label: 'a Home', address: 't11', setup: (row) => {
+      const { job, start } = enrolledCodexJob(row, { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] });
+      delete job.details.t11.foreground;
+      return { job, start: () => start({ runtimeOverride: 'codex', proveCodexProcess: prove }) };
+    } },
+    { label: 'a plain root', address: 't10', setup: () => {
+      const { job, start } = plainStoppedCodexJob();
+      return { job, start: () => start({ proveCodexProcess: prove }) };
+    } },
+  ]) await t.test(label, async (row) => {
+    const { job, start } = setup(row);
+    const code = await start();
+    const said = `${label}: ${job.lines.join('\n')}`;
+    assert.equal(code, 1, said);
+    assert.ok(said.includes(`Card 5's stopped job ${address} was not continued: `) && said.includes(changed), said);
+    assert.equal(job.details[address].labels['fabraik.stopped'], 'overload', said);
+    assert.deepEqual(job.calls.filter(([verb]) => verb === 'send' || verb === 'label'), [], said);
+  });
+});
+
+// new behaviour
+test('307 continues a stopped plain-root Codex job only on its proven process', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  for (const { label, passes, check } of [
+    { label: 'an unproven process', passes: 0, check: ({ code, job, said }) => {
+      assert.equal(code, 1, said);
+      assert.ok(said.includes("Card 5's stopped job t10 was not continued: ") && said.includes('lacks its proven native Codex process'), said);
+      assert.equal(job.details.t10.labels['fabraik.stopped'], 'overload', said);
+      assert.deepEqual(job.calls.filter(([verb]) => verb === 'send' || verb === 'label'), [], said);
+    } },
+    { label: 'a proven process', passes: Infinity, check: ({ code, job, said, proof }) => {
+      assert.equal(code, 0, said);
+      assert.ok(job.lines.includes("Card 5's stopped job t10 was told to carry on."), said);
+      assert.equal(job.details.t10.labels['fabraik.stopped'], '', said);
+      assert.deepEqual(job.calls.filter(([verb]) => verb === 'send'), [['send', 't10', 'Carry on with card #5.']], said);
+      assert.ok(proof.calls.length > 0, said);
+      for (const call of proof.calls) {
+        assert.deepEqual(call, { address: 't10', thread: KEPT_SESSION, codexHome: CODEX_PREFLIGHT_FIXTURE.codexHome }, JSON.stringify(proof.calls));
+      }
+    } },
+  ]) await t.test(label, async () => {
+    const { job, start } = plainStoppedCodexJob();
+    const proof = codexProcessProof(passes);
+    const code = await start({ proveCodexProcess: proof.prove });
     check({ code, job, said: `${label}: ${job.lines.join('\n')}`, proof });
   });
 });
