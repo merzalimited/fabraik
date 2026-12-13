@@ -5298,6 +5298,30 @@ function assertLines(shown, expected, absent, why) {
   for (const line of absent) assert.ok(!shown.includes(line), `${why}: ${line} is not drawn: ${shown.join(' | ')}`);
 }
 
+// existing behaviour: a view reads when a press, a card sheet or Read it in Decisions asks, however young and clean the saved read.
+test('a Refresh press, a card sheet opening and Read it in Decisions each run a read even over a young clean snapshot', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const young = () => ({ ...panelCache([]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress')] })], readStartedAt: new Date(Date.now() - 1000).toISOString() });
+  const refreshes = (host) => commandsRun(host).filter((command) => command === 'refresh');
+
+  const pressed = await floorScene(young());
+  await pressed.click(named(pressed.render(), 'Refresh'));
+  assert.deepEqual(refreshes(pressed), ['refresh'], 'a Refresh press runs one refresh');
+
+  const opened = await floorScene(young());
+  await opened.click(sheetTileOf(opened, sheetKey(5)));
+  assert.deepEqual(refreshes(opened), ['refresh'], "a card's sheet opening runs one refresh");
+
+  const deliver = waitingMenu(1, { version: DELIVER_VERSION });
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [deliver], problems: [] }), cache: null });
+  await inbox.click(buttonOf(inbox.render(), deliver.key, READ_IN_DECISIONS));
+  assert.equal(inbox.overlays.length, 1, 'Read it in Decisions opens the view');
+  const decisions = await loadPanel(OK, inbox.overlays[0].props, { lifecycle: true });
+  decisions.setCache(young());
+  await decisions.started();
+  assert.deepEqual(refreshes(decisions), ['refresh'], 'the view Read it in Decisions opens runs one refresh');
+});
+
 test('ANTI-REGRESSION: a question names its holding computer when readable and routes its answer to chat', async () => {
   const views = {
     'the Decisions view': async (item) => {
