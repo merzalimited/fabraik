@@ -219,7 +219,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   and a view opened while another shows takes its place. The Inbox's Decisions and Floor controls, the Board strip's
   "<n> more" control and a project's Open board control open one. Each view's header is [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header): its tabs switch between the
   views, and it ends with the time of its read, "Read at 14:02", or "Read 18 Nov, 14:02" for a read from another
-  day, then the Refresh icon, which is off while a read runs, and the Close icon. Esc ends a drag, else closes the open sheet, else closes the overlay, as Close
+  day, then the Refresh icon, which stays on while a read runs, and the Close icon. Esc ends a drag, else closes the open sheet, else closes the overlay, as Close
   does. Inbox Open selects the agent's space, tab and pane. A runtime press in Decisions uses the project's locked
   Coordinator opener, which can open a space or replace a stopped Coordinator tab. See
   [views over the window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window).

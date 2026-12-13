@@ -34,8 +34,17 @@ control opens Decisions to make the read.
 Decisions, Floor and Board open over the window and close with Esc or Close. Each view's header has the tabs Decisions, Floor and Board, which switch between the views, and shows when it read,
 as "Read at 14:02", with Refresh and Close. Decisions lists the waiting cards in a rail, split into "Holding up work"
 and "When you can", with the projects and their Coordinators in a dock at its foot. It shows the selected card
-beside the rail; `j` and `k` move the selection. A view reads the tracker as it opens and at each press of Refresh. It
-reads it again when a card's sheet opens, and after an answer or a move made in it.
+beside the rail; `j` and `k` move the selection. Decisions, Floor and Board share one read of the tracker: a view that opens while a read runs waits for that read
+rather than starting another, and shows how it ended. A view that opens within 30 seconds of the start of a clean
+read draws that read with its "Read at" time and reads nothing. A clean read is one with no problem line, no board
+or part of a board it could not read, and no failed read after it. Any other view reads the tracker as it opens.
+Refresh stays pressable while a read runs, with "Reading" before the read time; a press then queues one more read,
+however often it is pressed, which starts once the running read ends, and the view says "Reading, one more queued".
+A press of Refresh, Read it in Decisions, a card's sheet as it opens, a move or Show me first press on the Board, a
+waiting menu answer sent in a view and a picked retro proposal each take a read that begins after them. Other
+answers keep their receipt until the next read confirms it. After a failed read, the Refresh icon is drawn in the
+blocked colour beside its "Refresh failed:" line; a retry shows "Reading" like any read, and the line stays until a
+read succeeds.
 
 Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "card 12, waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "wait time not recorded". A menu whose ask time cannot be read says "wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.
 

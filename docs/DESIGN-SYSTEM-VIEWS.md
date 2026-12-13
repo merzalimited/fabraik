@@ -8,10 +8,9 @@ description: The Decisions, Floor and Board views the Herdr queue panel draws ov
 
 These patterns govern the three views the queue panel's mod draws over the window: Decisions, Floor and a project's
 Board. A view is drawn when the mod is opened as a window overlay with the props `{ view: "decisions" }`,
-`{ view: "floor" }` or `{ view: "board", repository }`, where `repository` is the project's folder; the Inbox's Decisions
+`{ view: "floor" }` or `{ view: "board", repository }`, where `repository` is the project's folder, and Read it in Decisions adds `fresh: true`; the Inbox's Decisions
 and Floor controls, the Board strip's "<n> more" control and the Floor's Open board control open them. Any other props
-draw the [Inbox](DESIGN-SYSTEM-HERDR.md#queue-panel). Each view reads the saved queue as the Inbox's deliver menus do and the tracker once as it
-opens and at each Refresh, and takes the [panel's theme roles](DESIGN-SYSTEM-HERDR.md#queue-panel), so it follows the owner's Herdr theme and
+draw the [Inbox](DESIGN-SYSTEM-HERDR.md#queue-panel). Each view reads the saved queue as the Inbox's deliver menus do and the tracker through the one read the three views share, as [the queue panel page](QUEUE-PANEL.md#what-the-panel-shows) says, and takes the [panel's theme roles](DESIGN-SYSTEM-HERDR.md#queue-panel), so it follows the owner's Herdr theme and
 adds no colour value of its own beyond [the per-theme palette](DESIGN-SYSTEM-HERDR.md#per-theme-palette). Each uses Herdr's interface font and sets only sizes and weights, except the monospace parts that the
 [shared header](#the-shared-header) names, and the Board's column titles, which are capitals.
 
@@ -28,7 +27,7 @@ opens the Board of the Board's own project, of the selected card's project in De
 read lists, and is off, in `dim`, while no project has been read. The middle part is the view's own; it keeps its own
 size between a left and a right part of equal basis, so it sits centred. At the right are the read time, "Read at
 14:02", in monospace 11 `dim`, then the Refresh icon, the panel's own refresh.svg at 14 in a 26
-by 26 ghost control labelled "Refresh", off while a read runs, and, in the overlay, a 26 by 26 ghost control holding
+by 26 ghost control labelled "Refresh", which stays on while a read runs, and, in the overlay, a 26 by 26 ghost control holding
 the 14 x icon, `muted` at rest and `foreground` under the pointer, labelled "Close overlay" with the tooltip "Close
 (Esc)". The tabs, Refresh and Close show before a cache is read. Monospace, Herdr's terminal font, sets only digits,
 clock times and card references: the Decisions tab's count at 10.5 and the header's read time at 11, a side sheet's read
@@ -37,6 +36,12 @@ reference and a digest line's time, each at 11 except a dock row's count at 12 a
 Board, monospace also sets a column's count chip at 10.5, the strip's count chip at 10.5, a strip pill's card number at
 11.5, a card's and a Needs you entry's reference, a merged entry's time and a Ready card's rank digit at 11, and a
 blocker link's number at 11.5.
+
+While a read runs, the word "Reading", or "Reading, one more queued" once a press has queued a read, stands before
+the read time in 11 interface text in the text shade of `working`; the Refresh icon takes that shade and the
+control is labelled "Refresh, reading now" or "Refresh, one more read queued". After a failed read, while no read
+runs, the icon takes the text shade of `blocked` and the control is labelled "Refresh, the last read failed". The
+view's "Refresh failed:" line stays through any retry until a read succeeds. The header adds no motion.
 
 ### Decisions view
 
@@ -208,7 +213,8 @@ panel, and the progress fill's width changes over 200 milliseconds.
 | The dock closed | Its heading and those lines only |
 | A board entry the view cannot read | The rest of the view drawn |
 | No digest line, or a digest not read | As in the panel |
-| A failed Refresh or Clear press | Its problem line above the queue last read, whose time the header keeps showing |
+| A read running, or one queued behind it | "Reading" or "Reading, one more queued" before the read time, the Refresh icon in the text shade of `working`, and Refresh still on, a retry after a failure included |
+| A failed Refresh or Clear press | Its problem line above the queue last read, whose time the header keeps showing; after a failed read the line stays until a read succeeds, and while no read runs the Refresh icon takes the text shade of `blocked` |
 
 ### Floor view
 
@@ -418,7 +424,8 @@ Reopening during exit reverses the transition; an earlier transition or report c
 | An agent building now | The spinner and "Building now" on its card |
 | A project's merges not read | "Merges not read", "Merges not in this read" or "Merges unreadable: an entry is not one this view can read" in its Merged today cell |
 | A read from an earlier day | "Not read today" in each Merged today cell |
-| A failed refresh | Its problem line above the grid, the header keeping the time of the read drawn |
+| A read running, or one queued behind it | "Reading" or "Reading, one more queued" before the read time, the Refresh icon in the text shade of `working`, and Refresh still on, a retry after a failure included |
+| A failed refresh | Its problem line above the grid until a read succeeds, the header keeping the time of the read drawn, and while no read runs the Refresh icon in the text shade of `blocked` |
 | A side sheet opening | "Reading this card's current state. Until that read lands, this is the earlier read." above the earlier read |
 | A side sheet whose read failed | "Current state not read: <cause>. This is the earlier read." above the earlier read |
 | A side sheet whose read was replaced by one begun before it opened | "Current state not read: a read begun before this sheet opened finished last. Reopen the sheet to read again; this is the earlier read." above the earlier read |
@@ -682,7 +689,8 @@ percent on a dragged card while a column would take it, as on a disabled button.
 | No cache | "No queue read yet", under the shared header holding the folder name, and no strip |
 | A cache it cannot read | "Queue cache unreadable: <cause>", under the shared header holding the folder name, and no strip |
 | Problems of the project or the whole machine | One "Problem:" line each, under the header; another project's problem is not shown |
-| A failed refresh | "Refresh failed: <cause>" above the columns, the header keeping the time of the read drawn |
+| A read running, or one queued behind it | "Reading" or "Reading, one more queued" before the read time, the Refresh icon in the text shade of `working`, and Refresh still on, a retry after a failure included |
+| A failed refresh | "Refresh failed: <cause>" above the columns until a read succeeds, the header keeping the time of the read drawn, and while no read runs the Refresh icon in the text shade of `blocked` |
 | A tab that names no project | "Board not shown: this tab names no project" under the header, and no columns |
 | A read with no board for the project | "No board read for this project" under the header, followed by the whole machine's problem lines that explain it, and no columns |
 | A board the view cannot read | Its cause as a problem line under the header, and no columns |
