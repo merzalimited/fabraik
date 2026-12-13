@@ -9,11 +9,12 @@ it, and what a release number and its records mean. Use it to judge which releas
 
 ```json title="fabraik-release.json"
 {
-  "format": 1,
+  "format": 2,
   "tag": "{{TAG}}",
   "renderer": 1,
   "decisions": ["{{DECISION}}"],
   "requiredSettings": ["{{SETTING}}"],
+  "adoptable": ["{{ADOPTABLE}}"],
   "manifest": { "canonical": "merzalimited/fabraik", "entries": [{ "path": "{{PATH}}", "sha256": "{{SHA256}}" }] },
   "files": [{ "path": "{{PATH}}", "base64": "{{BASE64}}" }]
 }
@@ -67,15 +68,16 @@ domains and never follows a payload-supplied download address. Catalog reads mus
 ## Asset fields
 
 The asset uses Unicode Transformation Format (UTF-8) encoding and is a JavaScript Object Notation (JSON) object with
-exactly these fields, each required:
+exactly these fields, each required except `adoptable`, which format 2 requires and format 1 does not carry:
 
 | Field | Type | Accepted value |
 |---|---|---|
-| `format` | Number | `1` |
+| `format` | Number | `1` or `2`; this distribution reads both |
 | `tag` | String | The exact requested release tag |
 | `renderer` | Number | `1`, the running distribution's seat-rendering contract |
 | `decisions` | Array of strings | An array of nonblank strings, shown before setup questions |
 | `requiredSettings` | Array of strings | An array of distinct names from `runtimes`, `greptile`, `docSweep`, `planApproval`; the notes' `Required settings` line supplies it |
+| `adoptable` | Array of strings | Format 2 only: this release's own `You can adopt` bullets, each continuation line joined after one space, empty where the section says `none`; the reader checks only that each is a nonblank string |
 | `manifest` | Object | Exactly `{ "canonical": ..., "entries": [...] }`, with the requested supported repository identity |
 | `files` | Array of objects | Exactly one `{ "path": ..., "base64": ... }` per manifest entry; base64 must be canonical and decode to bytes with the entry's fingerprint |
 
@@ -152,7 +154,9 @@ adds or strengthens has one entry, and `none` stands only where the release adds
 its kind and name, says when it applies in a sentence starting `Applies where` and why it helps in a sentence starting
 `Helps by`, and ends with two links. Its `Held in` link uses the tag's address and reaches the named file and heading,
 checked against the reviewed head because the tag does not exist yet; its `Apply it through` link reaches an existing
-route that applies it. It also asks for the compatibility, migration and permissions claims and for any sentence that
+route that applies it. The build refuses notes with no `You can adopt` section or more than one, a line in it that is
+neither a bullet, its continuation nor `none`, a blank bullet, a section with neither a bullet nor a sole `none`, and
+`none` beside a bullet or another `none`; what each bullet says stays with this review. It also asks for the compatibility, migration and permissions claims and for any sentence that
 contradicts the rule it summarizes. Findings settle under the **Finding bar**,
 **Repair** and **Repair stop** bullets of
 [the review reference](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review).
@@ -225,8 +229,9 @@ request; never edit the asset or the release by hand to make a comparison pass.
    installed suite. Keep the run's address for step 4.
 2. Build and validate the asset. Run `node scripts/release-asset.mjs <tag> --revision <release commit> --out <file>`,
    with `<file>` named `fabraik-release.json` in a new temporary folder outside the checkout. Accept exit 0 only. Its
-   printed line gives the file, the commit, the size, the digest, the decision count and the required settings. The
-   count must equal the bullets under the notes' `You must decide`, and the settings must equal the notes' `Required
+   printed line gives the file, the commit, the size, the digest, the decision count, the adoptable count and the
+   required settings. The decision count must equal the bullets under the notes' `You must decide`, the adoptable
+   count the bullets under `You can adopt`, `0` where it says `none`, and the settings must equal the notes' `Required
    settings` line. Fix a refusal through a pull request.
 3. Get the owner's yes naming the exact release commit, tag and asset digest. Publishing is the owner's action.
 4. Create the draft. `gh release create <tag> <file> --repo zaingulel/fabraik --draft --target <release commit> --title
