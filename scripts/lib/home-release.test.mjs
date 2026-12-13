@@ -2184,8 +2184,127 @@ test('ANTI-REGRESSION: docs preview refuses with its named cause before creating
         return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
       },
     },
+    // new behaviour
+    {
+      what: 'a target that does not exist',
+      cause: /target "[^"]*absent" cannot be read/,
+      make(st) {
+        const fx = home(st, { locked: V3 });
+        return { exec: served(st), target: join(fx.base, 'absent'), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    // new behaviour
+    {
+      what: 'a working lock that is not a valid lock',
+      cause: /the Home lock cannot be read[^]*lock is not UTF-8 JSON/,
+      make(st) {
+        const fx = home(st, { locked: V3, lock: 'not a lock\n' });
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    // new behaviour
+    {
+      what: 'a committed lock whose blob Git cannot read',
+      cause: /the Home lock committed at HEAD could not be read[^]*make the Home repository readable to Git/,
+      exit: 4,
+      make(st) {
+        const fx = home(st, { locked: V3 });
+        const oid = homeGit(fx)('rev-parse', `HEAD:${LOCK}`);
+        const object = join(fx.target, '.git', 'objects', oid.slice(0, 2), oid.slice(2));
+        chmodSync(object, 0o644);
+        rmSync(object);
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    // new behaviour
+    {
+      what: 'a lock that was never committed',
+      cause: new RegExp(`lock is not committed at HEAD; run fabraik init --home ${V3.tag.replaceAll('.', '\\.')} to commit it`),
+      make(st) {
+        const fx = home(st, { locked: V3, committed: null });
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    // new behaviour
+    {
+      what: 'a lock committed as a symbolic link',
+      cause: /the lock committed at HEAD is not a regular file/,
+      make(st) {
+        // The link is recorded in the index alone, so no platform has to allow creating one.
+        const fx = home(st, { locked: V3, committed: null });
+        const git = homeGit(fx);
+        const linkTarget = join(fx.base, 'link-target');
+        writeFileSync(linkTarget, 'elsewhere');
+        const oid = git('hash-object', '-w', linkTarget);
+        git('update-index', '--add', '--cacheinfo', `120000,${oid},${LOCK}`);
+        git('-c', 'user.name=Home', '-c', 'user.email=home@example.invalid', '-c', 'commit.gpgSign=false', '-c', noHooks(fx), 'commit', '--quiet', '-m', 'lock link');
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    // new behaviour
+    {
+      what: 'no usable cache location',
+      cause: /; put the cache location right and run again/,
+      make(st) {
+        const fx = home(st, { locked: V3 });
+        const user = process.platform === 'darwin' ? 'relative-home' : fx.user;
+        return { exec: served(st), target: productIn(fx), env: { XDG_CACHE_HOME: 'relative-cache', LOCALAPPDATA: '' }, user, parent: previewParentOf(fx) };
+      },
+    },
+    // new behaviour
+    {
+      what: 'a release gh cannot verify',
+      cause: /the Home's release could not be verified[^]*sign in to gh and restore read access/,
+      make(st) {
+        const fx = home(st, { locked: V3 });
+        served(st);
+        const exec = () => {
+          throw new Error('gh: authentication required');
+        };
+        return { exec, target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    // new behaviour
+    {
+      what: 'a lock whose digest does not match the verified release',
+      cause: /lock digest differs from the canonical release[^]*; restore \.agents\/fabraik-lock\.json from Git history/,
+      make(st) {
+        const fx = home(st, { locked: V3, lock: lockText({ digest: `"${OTHER_DIGEST}"` }) });
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    // new behaviour
+    {
+      what: 'a release whose builder declares no numeric fabraikProductDocs',
+      cause: /must declare numeric fabraikProductDocs[^]*; update the Home with fabraik update/,
+      make(st) {
+        const undeclared = docsRelease('"3"');
+        const fx = home(st, { locked: undeclared });
+        return { exec: served(st, undeclared), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    // new behaviour
+    {
+      what: 'an existing docs-preview folder whose real path cannot be read',
+      cause: /docs-preview" cannot be read \(EACCES\); restore read access to it/,
+      make(st) {
+        const fx = home(st, { locked: V3 });
+        const parent = previewParentOf(fx);
+        mkdirSync(parent);
+        // Every path but the docs-preview folder passes through, on both the plain and the native realpath.
+        const denied = (real) => (path, ...rest) => {
+          if (String(path) === parent) throw Object.assign(new Error(`EACCES: permission denied, realpath '${parent}'`), { code: 'EACCES' });
+          return real(path, ...rest);
+        };
+        const original = fs.realpathSync;
+        fs.realpathSync = /** @type {typeof fs.realpathSync} */ (Object.assign(denied(original), { native: denied(original.native) }));
+        syncBuiltinESMExports();
+        st.after(() => { fs.realpathSync = original; syncBuiltinESMExports(); });
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent };
+      },
+    },
   ];
-  for (const { what, cause, advice, notAdvice, make, absent = false } of cases) {
+  for (const { what, cause, advice, notAdvice, make, absent = false, exit = 1 } of cases) {
     await t.test(what, async (st) => {
       const made = make(st);
       if (made === undefined) return;
@@ -2194,7 +2313,7 @@ test('ANTI-REGRESSION: docs preview refuses with its named cause before creating
       const lines = [];
       const status = await docs.runDocsPreview({ target, exec, env, platform: process.platform, home: user, log: (line) => lines.push(line), run: fixtureRun(calls) });
       const text = `exit ${status}\n${lines.join('\n')}`;
-      assert.equal(status, 1, text);
+      assert.equal(status, exit, text);
       assert.match(lines.join('\n'), cause, text);
       if (advice !== undefined) assert.ok(text.includes(advice), text);
       if (notAdvice !== undefined) assert.ok(!text.includes(notAdvice), text);
@@ -2203,6 +2322,35 @@ test('ANTI-REGRESSION: docs preview refuses with its named cause before creating
       if (absent) assert.equal(existsSync(parent), false, 'the docs-preview folder was not created');
     });
   }
+});
+
+// new behaviour
+test('docs preview exits 4 and creates nothing when Git cannot be run', (t) => {
+  const fx = home(t, { locked: V3 });
+  const target = productIn(fx);
+  const noGit = join(fx.base, 'no-git');
+  mkdirSync(noGit);
+  // The process's Git variables are read once per process, so a child with no Git on its PATH runs the preview.
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH')), ...fx.env, PATH: noGit };
+  if (spawnSync('git', ['--version'], { env }).status === 0) {
+    t.skip('this platform finds Git without PATH');
+    return;
+  }
+  const script = `
+    const { runDocsPreview } = await import(${JSON.stringify(new URL('./fabraik-docs.mjs', import.meta.url).href)});
+    const calls = [];
+    const lines = [];
+    const status = await runDocsPreview({ target: ${JSON.stringify(target)}, exec: (args) => { calls.push(args); return ''; }, env: ${JSON.stringify(fx.env)}, platform: process.platform, home: ${JSON.stringify(fx.user)}, log: (line) => lines.push(line), run: async (...args) => { calls.push(args); return { status: 0, signal: null }; } });
+    console.log(JSON.stringify({ status, lines, calls }));
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env });
+  assert.equal(child.status, 0, child.stderr);
+  const { status, lines, calls } = JSON.parse(child.stdout);
+  const text = `exit ${status}\n${lines.join('\n')}`;
+  assert.equal(status, 4, text);
+  assert.match(text, /Git could not be run[^]*install Git, then run again/, text);
+  assert.deepEqual(calls, [], 'neither gh nor the builder was called');
+  assert.equal(existsSync(previewParentOf(fx)), false, 'the docs-preview folder was not created');
 });
 
 test('docs preview gives each invocation its own workspace and removes only its own', async (t) => {
