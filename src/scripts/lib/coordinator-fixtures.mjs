@@ -620,7 +620,8 @@ export const WIRE_COORDINATOR_GET = { 'get:t0:--json': JSON.stringify({ ...liveR
 
 export const ENROLLED_OWNER = 'enrolled-owner';
 
-// The card labels a Home records for an enrolled project, one per kind.
+// The card labels a fixture Home's list records for an enrolled project, one per kind. The coordinator reads them from the
+// entry; where it reads the host's own board configuration instead, a test expects board-config.mjs's KIND_LABELS.
 export const HOME_KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' };
 
 // The wire home's project `name`: beside the home, or with `enrolled` in its projects folder, where a start can launch it.
