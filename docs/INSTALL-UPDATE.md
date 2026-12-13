@@ -63,8 +63,7 @@ its context limit. Start the card in a fresh session.
    ```
 
    A successful update writes the record for the next one. Keep that run's `adopt:` lines with its run-log receipt,
-   in the job notes or the draft pull request body, for the pull request; a rerun after success is a no-op and prints
-   none.
+   in the job notes or the draft pull request body, for the pull request, since a rerun prints none.
 6. Check the result with the same distribution, without `--from`, since the update has recorded the new release.
 
    ```sh title="Terminal"
