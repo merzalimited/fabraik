@@ -602,7 +602,7 @@ and the process must hold, as `/proc/locks` lists by process and inode, the excl
 `thread-writer-locks/<thread>.lock` under the Codex home the launch's `CODEX_HOME` word names, or the selected home for
 a launch recorded before that word, for the hook's root thread or the binding's thread, a single-link regular file the
 user owns whose change time still equals its birth time; the hook's rollout must stay inside that home throughout. A
-stopped job Herdr shows with no foreground takes its runtime from Herdr's launch record. It cannot see a file a process
+stopped Codex job Herdr shows with no foreground is not continued in place; stopped, it resumes as a replacement. It cannot see a file a process
 executes in place of the launch file while keeping its name and command line, a change of the process's working folder
 after launch, which rollout file the process writes beyond the path the payload names, a lock on another file system
 with the same inode number, a change to the launch file in the millisecond Herdr created the terminal, a rename or link
@@ -616,11 +616,9 @@ time; and, as before, it accepts a forged payload naming another thread of the s
 `307 refuses a guarded Codex job command without its held thread writer lock` in
 `scripts/lib/codex-hook-adapters.test.mjs`, and
 `307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process`,
-`307 continues a stopped Home Codex job that Herdr shows with no foreground on its proven process`,
-`307 continues a stopped plain-root Codex job only on its proven process`,
+`307 continues a stopped Home Codex job only on its proven process`,
+`307 refuses to continue in place a stopped Codex job that Herdr shows with no foreground`,
 `307 refuses to continue a stopped Codex job whose proven process changes before its stop label is cleared`,
-`307 refuses to continue a stopped Codex holder that its card's job records do not show`,
-`307 refuses to continue a stopped Codex job that starts working during the hook preflight`,
 `307 refuses a Codex process proof that returns no re-verifier` and
 `307 keeps a Codex predecessor whose replacement's proven process changes before the predecessor is removed` in
 `scripts/lib/coordinator.test.mjs` pin it. This grants no other process or thread evidence.
