@@ -3441,7 +3441,7 @@ const ROUTE_ACTIONS = ['answer', 'drop', 'keep', 'park', 'pick'];
 const SPACE_COMMANDS = ['space.new', 'space.select', 'tab.new', 'tab.select', 'tab.close'];
 // The one window overlay Herdr's overlay contract (herdr.d.ts, OverlaySpec) gives a view: keyed, so a second view replaces
 // the first in place, and 0.94 by 0.9 of the window.
-const viewSpec = (view, repository) => ({ mod: 'fabraik-queue', props: { view, repository }, kind: 'window', key: 'fabraik-queue-view', width: 0.94, height: 0.9 });
+const viewSpec = (view, repository, fields = {}) => ({ mod: 'fabraik-queue', props: { view, repository, ...fields }, kind: 'window', key: 'fabraik-queue-view', width: 0.94, height: 0.9 });
 const inRepository = (folder, category, card, fields) => queueItem(category, card, {
   repository: `/repos/${folder}`, key: `/repos/${folder}#${card}`, title: `${folder}${card}`, ...fields,
 });
@@ -4359,7 +4359,7 @@ test('a deliver ask in the inbox offers Yes only where the saved queue holds the
     assert.deepEqual(nodesOf(cardOf(host.render(), deliver.key), 'input'), [], `${why}: no chat field`);
     if (line) assert.equal(strings(host.render()).filter(line).length, 1, `${why}: one line says why`);
     await host.click(buttonOf(host.render(), deliver.key, READ_IN_DECISIONS));
-    assert.deepEqual(host.overlays, [viewSpec('decisions', undefined)], `${why}: the control opens Decisions over the window`);
+    assert.deepEqual(host.overlays, [viewSpec('decisions', undefined, { fresh: true })], `${why}: the control opens Decisions over the window, asking for a read begun after it`);
   }
   const matching = panelCache([queueItem('merge', 5, { ...DELIVER_VERSION })]);
   const host = await inboxScene({ agents, printed, cache: null });
