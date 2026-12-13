@@ -1644,8 +1644,8 @@ export default class Queue extends View {
     cx.notify();
   }
 
-  // Whether the item's draft takes input now: Floor and Board drafts accept it through their current card sheet, and none
-  // while a sheet or its exit lies over the view.
+  // Whether the item's draft takes input now: a Floor or Board draft only through its own card's sheet while that sheet
+  // is open, not during its exit, and a Decisions draft not while a sheet is open over Decisions.
   draftLive(item) {
     if ((this.view === "floor" || this.view === "board")
       && (!this.sheetOpen || this.opener.repository !== item.repository || this.opener.card !== item.card)) return false;

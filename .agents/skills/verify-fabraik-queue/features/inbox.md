@@ -44,15 +44,19 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   longer counts it, and its Handled row shows the receipt with no Undo, since a sent answer cannot be taken back.
 - Dismiss, where an undelivered handoff waits: press Dismiss, then take a fresh `shot`. The card has left Needs you
   and its Handled row shows a ghost Undo. Press Undo and the card returns to Needs you.
-- Paste, with one live session: an Inbox answer box and a waiting menu's choices exist only for a real session whose
-  ask hook writes into the private home, so start one in the private core with the private environment:
+- Paste, with one live session: run it only where the owner has approved a live session for this job, since the
+  session runs on the owner's account; otherwise record the Inbox paste and the Decisions toggle as Untested with that
+  cause. An Inbox answer box and a waiting menu's choices exist only for a real session whose ask hook writes into the
+  private home, so start one in the private core with the private environment:
   `hc run --bg --name paste-ask --cwd <worktree root> env HERDR_APP_HOME=$P/home FABRAIK_COORDINATED_JOB=1
   PRE_APPROVED_RUN_CARD=<n> claude`. Before it is given anything to do, find its `claude` process and check that
   `/proc/<pid>/environ` holds `HERDR_APP_HOME=$P/home`; if it does not, kill it, since its ask would reach the owner's
   Queue. Then run `hc send paste-ask "Call AskUserQuestion once with two questions and do nothing else: 'Which colour
   do you pick?' with header Colour, single-select, options Red and Blue; and 'Which letters go in?' with header
   Letters, multi-select, options A, B and C."`. Once `hc` reports `paste-ask` as `blocked`, its ask is
-  `$P/home/data/fabraik-asks/<terminal>/<id>/ask.json` and Needs you shows it with Colour and Letters.
+  `$P/home/data/fabraik-asks/<terminal>/<id>/ask.json`. The Inbox lists only terminals with a pane, so give it one:
+  where the private window has no space open, run `herdr-app do space.new --name paste-check --folder <worktree root>`
+  first, then `herdr-app do terminal.keep --terminal <terminal>`. Needs you then shows it with Colour and Letters.
 - Paste observation, as [SKILL.md](../SKILL.md) says under Paste: press Red, press the Colour question's answer box,
   put `Green` on the clipboard and send Ctrl+Shift+V: the box reads `Green` and Red is no longer pressed. Press the
   Letters question's answer box, put `D` on the clipboard and send Shift+Insert: the box reads `D` and no letter is

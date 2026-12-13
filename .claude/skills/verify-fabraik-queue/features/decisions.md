@@ -46,10 +46,11 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   card in the rail and press its answer box. Put `Ship it` on the clipboard and send Ctrl+Shift+V: the box reads
   `Ship it` and the Send control turns on. Capture with
   `node scripts/run-log.mjs <slice>-decisions-paste -- herdr-app shot $R/decisions/paste.png`. Do not press Send.
-- Toggle, with the live session from [inbox.md](inbox.md) still waiting: select its card in the rail, press Red, press
-  the Colour question's answer box, put `Green` on the clipboard and send Ctrl+Shift+V: the box reads `Green` and Red
-  is no longer pressed. Capture with `node scripts/run-log.mjs <slice>-decisions-toggle -- herdr-app shot
-  $R/decisions/toggle.png`. Do not press Send answers.
+- Toggle, where [inbox.md](inbox.md) started an approved live session and it still waits: select its card in the
+  rail, press Red, press the Colour question's answer box, put `Green` on the clipboard and send Ctrl+Shift+V: the box
+  reads `Green` and Red is no longer pressed. Capture with
+  `node scripts/run-log.mjs <slice>-decisions-toggle -- herdr-app shot $R/decisions/toggle.png`. Do not press Send
+  answers.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 

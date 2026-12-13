@@ -2623,7 +2623,7 @@ const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === true;
 // `emit` fires the handlers of one of its other events, such as `focus`, `blur` and `submit`, which Enter fires.
 // Focus handles hold focus one at a time, as a window does; `notified` counts `cx.notify` calls; `stopped` counts `cx.stop_propagation` calls; `opened` lists the
 // address of each `cx.open_url`; a host import renamed
-// with `as` keeps its new name. `bindings` records `cx.bind_keys`; `clipboard` is the text, or undefined, that `cx.read_from_clipboard` gives.
+// with `as` keeps its new name. `bindings` records `cx.bind_keys`; `clipboard` is the text, or undefined, that `cx.read_from_clipboard` gives, and `clipboardReads` counts those reads.
 // By default `init` runs at load with a `spawn` that starts nothing, so no start-up work runs. With `lifecycle`, `init` waits
 // for `started()`, which runs it with the recording `cx`, so a test sets the cache first, and settles every task it started.
 /**
@@ -2783,7 +2783,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     stop_propagation: () => { host.stopped += 1; },
     open_url: (url) => { host.opened.push(url); },
     bind_keys: (list) => { bindings.push(...list); return list.length; },
-    read_from_clipboard: () => host.clipboard,
+    read_from_clipboard: () => { host.clipboardReads += 1; return host.clipboard; },
   };
   const panel = new mod.default();
   if (!lifecycle) panel.init({}, { ...cx, spawn() {} });
@@ -2840,6 +2840,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     notified: 0,
     stopped: 0,
     clipboard: undefined,
+    clipboardReads: 0,
     opened: [],
     render,
     task,
@@ -6335,7 +6336,9 @@ test('Ctrl+Shift+V and Shift+Insert leave the answer box untouched on an empty o
     const leaves = (host, box, text, why) => {
       host.clipboard = 'X';
       const before = host.stopped;
+      const reads = host.clipboardReads;
       pasteWith(host, keystroke);
+      assert.equal(host.clipboardReads, reads, `${keystroke}, ${why}: the clipboard is not read`);
       assert.equal(box.state.value(), text, `${keystroke}, ${why}: the draft is untouched`);
       assert.equal(host.stopped, before, `${keystroke}, ${why}: the press is not taken`);
     };
