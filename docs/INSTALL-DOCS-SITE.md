@@ -6,7 +6,9 @@ description: Open your docs site on your computer, or build it on each push to m
 
 Open your repository's docs site on your computer, or build it on each push to `main` and publish it on a host you
 choose. For a standalone product site, follow [Set up a standalone site](#set-up-a-standalone-site).
-With the Fabraik workflow, your settings file's `docsSite` key chooses the mode. `local` installs the site.
+To build on each push without committing a builder, follow
+[Build on push with the central workflow](#build-on-push-with-the-central-workflow). With the Fabraik workflow, your
+settings file's `docsSite` key chooses the mode. `local` installs the site.
 `online` also installs its build workflow, which keeps the finished site as a build output.
 [Settings chosen at install](INSTALL-UPDATE.md#settings-chosen-at-install) says how to change it.
 
@@ -55,13 +57,16 @@ repository Contents read permission. Start in your product Git worktree root.
    The command verifies the release and extracts its builder into `fabraik-docs-<TAG>/`. It needs `gh` access for
    extraction. Each compatible release carries the builder in its release asset.
 
-   The extractor supports standalone package versions 1 and 2. An older version 1-only extractor refuses a version 2
-   package before writing; use a distribution whose extractor supports version 2 for that package. Version 1 contains
-   23 fixed builder files, with `package.json` written last.
+   The extractor supports standalone package versions 1, 2 and 3. An older extractor refuses a package version it does
+   not support before writing; use a distribution whose extractor supports that version. Version 1 contains 23 fixed
+   builder files, with `package.json` written last.
 
    Version 2 adds four pinned files: `LICENSE`, `COPYRIGHT`, `prism-react-renderer-2.4.1.LICENSE` and
    `.gitattributes`. Its scoped `-text` rule preserves the upstream notice's carriage return and line feed (CRLF)
    bytes under stock root Git attributes.
+
+   Version 3 is the builder the [central workflow](#build-on-push-with-the-central-workflow) and
+   [`fabraik docs preview`](#preview-with-fabraik-docs-preview) use, and it builds a product that commits no builder.
 3. **Commit and build.** In the product root, append `/fabraik-docs-*/** -text` to `.gitattributes` after broader text
    rules. If the file is absent, create it with that line. This rule keeps the extracted bytes identical across Git
    checkouts by disabling line-ending conversion for the versioned builder files.
@@ -85,7 +90,46 @@ To adopt a newer compatible release, repeat step 2 with a fresh fixed distributi
 new folder. When you choose to adopt it, point your product's build command at that prefix. Each product keeps its
 own pin, and earlier version folders remain in place.
 
-## Open the site on your computer
+## Build on push with the central workflow
+
+Use this route to build a product site on each push to `main` while committing no builder files. The build is a
+reusable workflow in the Fabraik repository, which a small workflow of your own calls. It builds your commit with the
+builder from the Fabraik commit you pin, and keeps the result as the build output `docs-site`, as
+[Publish it online](#publish-it-online) describes. It takes no input and no secret.
+
+1. **Write your profile and pages.** Do step 1 of [Set up a standalone site](#set-up-a-standalone-site). Do not extract
+   or commit a builder: steps 2 and 3 there are not part of this route.
+2. **Add the calling workflow.** Create this file, replace `{{FABRAIK_COMMIT}}` as the next paragraph says, and commit
+   it to `main`:
+
+   ```yaml title=".github/workflows/docs-build.yml"
+   name: documentation build
+
+   on:
+     push:
+       branches: [main]
+
+   permissions: {}
+
+   concurrency:
+     group: docs-site-build
+     cancel-in-progress: false
+     queue: max
+
+   jobs:
+     build:
+       permissions:
+         contents: read
+       uses: merzalimited/fabraik/.github/workflows/docs-site-product-build.yml@{{FABRAIK_COMMIT}}
+   ```
+
+   `{{FABRAIK_COMMIT}}` is a full 40-character commit on Fabraik's `main` branch, never a tag or a branch name. The
+   build takes its builder from exactly that commit, so advance it only through your own reviewed commit that changes
+   the line. Never add `secrets:` to the call: the build needs none and is given none.
+3. **Publish the output.** The build publishes nothing itself. Publishing is the workflow in
+   [Phase 2, step 5](#phase-2-hand-the-workflow-its-token) of the Cloudflare example, unchanged: it follows the run
+   named `documentation build`, which is why the calling workflow carries that name.
+
 
 1. **Write the site profile.** Create `.agents/docs-site.json`. This starting profile builds a site from your
    `README.md` and a `handbook` folder:
@@ -128,6 +172,28 @@ own pin, and earlier version folders remain in place.
    It installs the site's packages and builds the site. It prints `Serving`, the built folder and a local address,
    then opens your browser there. The build needs no account.
 
+## Preview with `fabraik docs preview`
+
+Use this to preview a product's docs on your computer when the product sits inside a Fabraik Home, a project the Fabraik
+workflow installed. Run it from inside that Home's project, launching the command line as
+[Obtain the fixed distribution](INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution) and the install steps do, with
+`product_root` set to the product's worktree root:
+
+```sh title="Terminal"
+node "$distribution/scripts/fabraik.mjs" docs preview --target "$product_root"
+```
+
+It needs a Home release whose builder is package version 3, a Home lock committed at `HEAD` and `gh` signed in. It
+refuses, creates nothing and exits 1 where the lock is not committed, the Home's release cannot be verified or its
+cached copy does not verify, or the release's builder is older than version 3. In that last case run `fabraik update`
+in the Home to a release that carries version 3.
+
+Each run builds in a fresh folder of its own, under `fabraik/docs-preview/` in your cache folder beside the release
+cache, from the Home's verified builder. It builds your profile and pages, serves the site at a local address and opens
+your browser. Stop it with Ctrl-C. The run then removes its own folder and no other. It exits 0 when the preview ends
+and 1 when the build fails, with its output above. If the folder cannot be removed, it names the folder, asks you to
+remove it yourself and exits 4.
+
 ## Publish it online
 
 With `docsSite` set to `online`, each push to `main` runs the `documentation build` workflow. It builds the site and
@@ -144,8 +210,10 @@ it. Phase 1 proves the email sign-in on a harmless page before anything private 
 that uploads each new build, and nothing is uploaded before its step 5.
 
 You need a Cloudflare account, and `gh` signed in as an administrator of the repository. You also need the site
-profile and every file it names, written as [Open the site on your computer](#open-the-site-on-your-computer), step 1
-says. Replace each placeholder with your own value:
+profile and every file it names, which your route's profile step writes: [Set up a standalone site](#set-up-a-standalone-site),
+step 1, for a product, or [Open the site on your computer](#open-the-site-on-your-computer), step 1, for a workflow
+install. For a product on the central route, [the build](#build-on-push-with-the-central-workflow) is the calling
+workflow named `documentation build`. Replace each placeholder with your own value:
 
 - `{{OWNER}}/{{REPOSITORY}}`: your repository's owner and name. Each `gh` command names it with `--repo` or in its
   path, so it acts on that repository from any folder, never on a fork's parent.
@@ -154,6 +222,8 @@ says. Replace each placeholder with your own value:
 - `{{PAGES_ADDRESS}}`: the project's production host, which phase 1, step 2 shows.
 - `{{ENVIRONMENT_NAME}}`: the GitHub environment that holds the token, which phase 2, step 2 creates.
 - `{{BRAND_FOLDER}}`: the brand folder your profile names, such as `handbook/brand`.
+- `{{PROFILE_PATH}}`: your profile's path, `docs-site.json` for a product or `.agents/docs-site.json` for a workflow
+  install.
 
 #### Phase 1: Prove the sign-in on a harmless page
 
@@ -241,11 +311,12 @@ The token lives only in an environment that admits `main` alone, and the workflo
    not. Where no organization owns the repository, the fourth lists nothing or answers `Validation Failed (HTTP 422)`;
    either passes. In the Cloudflare dashboard, confirm the project's production branch is `main` and each Access
    policy lists only your readers.
-4. **Check the profile on `main`.** The catalog job reads the profile and its brand files from `main`, so merge them
-   there first. Then run these:
+4. **Check the profile on `main`.** The build reads the profile and its brand files from `main`, with no catalog job
+   required, so merge them there first. Then run these, naming `docs-site.json` for a product route or
+   `.agents/docs-site.json` for a workflow install:
 
    ```sh title="Terminal"
-   gh api 'repos/{{OWNER}}/{{REPOSITORY}}/contents/.agents/docs-site.json?ref=main' -H 'Accept: application/vnd.github.raw+json'
+   gh api 'repos/{{OWNER}}/{{REPOSITORY}}/contents/{{PROFILE_PATH}}?ref=main' -H 'Accept: application/vnd.github.raw+json'
    gh api 'repos/{{OWNER}}/{{REPOSITORY}}/contents/{{BRAND_FOLDER}}?ref=main' --jq '.[].name'
    ```
 
@@ -333,7 +404,8 @@ The token lives only in an environment that admits `main` alone, and the workflo
    against `refs/heads/main`, so a tag named `main` cannot stand in for the branch. The publish job runs only after
    that job succeeds, and its run token reads only Actions data. The publish job checks out none of your files. It
    downloads the build's output into a folder outside its working folder and runs nothing from it. The check is the
-   publisher's own: the shared build workflow itself builds only for a push to the `main` branch, which keeps a tag's build out. Wrangler is
+   publisher's own. What keeps a tag's build out is the build's own push to the `main` branch: the product's calling
+   workflow on the central route, and the installed build workflow otherwise. Wrangler is
    installed in a step without the token, and the upload step runs it offline. It refuses an output that holds a `_worker.js`
    file, which Cloudflare would run as code rather than serve as a page, and otherwise uploads the output as the
    project's production site. Only that upload step reads the token. From the next push to `main`, each build
