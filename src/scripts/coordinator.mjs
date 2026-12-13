@@ -34,7 +34,7 @@
 // an Antigravity Coordinator, where it runs Claude Code, or Codex where Claude Code is not installed. It runs on a named
 // model and effort, else Claude on fetched main's coordinator model and effort (opus at medium where that coordinator is
 // Antigravity) and Codex on its own settings. An existing session or live stopped job keeps its runtime and its recorded model and effort. Codex requires
-// verified native hooks and a versioned mise install.
+// verified native hooks and a native Codex from a version-addressed mise install or the root-owned openai-codex package.
 // `start` refuses a card whose job session
 // still runs, an unfinished job whose verdict is not continue or stopped, and one that would take more running places than the
 // cap allows: a job waiting on the owner takes none.
@@ -66,9 +66,9 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { configuredTracker } from './lib/board-markdown.mjs';
 import { classifyCard, runCommand } from './lib/closeout-cleanup.mjs';
@@ -78,7 +78,8 @@ import { checkableProjectName, coordinatedHomeProjects, localHomeProject, readEn
 import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
-import { checkEnrollment, codexBindingPath, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, readCodexBinding, readLiveCodexBinding, requireVersionedCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
+import { proveCodexRecord } from './lib/process-inspection.mjs';
+import { checkEnrollment, chooseCodexHome, codexBindingPath, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, readCodexBinding, readLiveCodexBinding, pinCodexExecutable, queryCodexPackage, readMiseCodex, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
 import { leadFilePath, readCap } from './lib/settings-state.mjs';
 import { isCanonicalLeadFolder } from './lib/pre-approved-run.mjs';
@@ -102,43 +103,24 @@ function installedFile(root, path) {
   return file;
 }
 
-function readNativeExecutable(pid) {
-  try {
-    const processExecutable = `/proc/${pid}/exe`;
-    const executable = readlinkSync(processExecutable);
-    if (!isAbsolute(executable) || basename(executable) !== 'codex') {
-      throw new Error('the responding app-server is not a native codex process; a launcher wrapper can hide it');
-    }
-    const { dev, ino } = statSync(processExecutable, { bigint: true });
-    const verifyExecutable = () => {
-      const message = 'the native Codex executable generation changed or its canonical path is unavailable';
-      try {
-        const file = lstatSync(executable, { bigint: true });
-        if (file.isFile() && realpathSync.native(executable) === executable && file.dev === dev && file.ino === ino) return;
-      } catch (cause) {
-        throw new Error(message, { cause });
-      }
-      throw new Error(message);
-    };
-    verifyExecutable();
-    return { executable, verifyExecutable };
-  } catch (error) {
-    return new Error(`unverified native Codex executable identity: ${/** @type {Error} */ (error).message}`);
-  }
-}
-
-// This connection only initializes and makes one read request. It never starts a thread or a turn.
+// This connection only initializes and makes one read request. It never starts a thread or a turn. It runs under
+// `codexHome`, which `initialize` must report back. The responder check runs on the reply, while the app-server is still
+// alive, and its refusal is returned for the caller to raise in order.
 /** @param {'hooks/list' | 'thread/items/list'} request
  * @param {{ cwds: string[] } | { threadId: string, limit: number }} params
- * @returns {Promise<{ reply: { data?: unknown, nextCursor?: unknown }, identity: ReturnType<typeof readNativeExecutable> }>} */
-async function readNativeAppServer(root, request, params, executable = 'codex') {
-  const child = spawn(executable, ['app-server', '--listen', 'stdio://'], { cwd: root, stdio: ['pipe', 'pipe', 'ignore'] });
+ * @param {{ executable: string, release: string }} pin
+ * @param {string} codexHome
+ * @returns {Promise<{ reply: { data?: unknown, nextCursor?: unknown }, responder: Error | undefined }>} */
+async function readNativeAppServer(root, request, params, pin, codexHome) {
+  const client = request === 'hooks/list' ? 'fabraik-hook-inspection' : 'fabraik-claim-history';
+  const child = spawn(pin.executable, ['app-server', '--listen', 'stdio://'], { cwd: root, env: { ...process.env, CODEX_HOME: codexHome }, stdio: ['pipe', 'pipe', 'ignore'] });
   const closed = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
   const exitCause = ({ code, signal }) => `app-server exited with ${signal ?? `code ${code}`}`;
   const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
   let timer;
   let result;
   let killed;
+  let userAgent;
   try {
     result = await new Promise((resolve, reject) => {
       let method = 'initialize';
@@ -165,12 +147,20 @@ async function readNativeAppServer(root, request, params, executable = 'codex') 
             const reply = message.result;
             if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw new Error(`app-server ${method} returned no result object`);
             if (method === request) {
-              resolve({ reply, identity: readNativeExecutable(child.pid) });
+              let responder;
+              try {
+                requireResponderIdentity({ pid: child.pid, executable: pin.executable, release: pin.release, client, userAgent });
+              } catch (error) {
+                responder = /** @type {Error} */ (error);
+              }
+              resolve({ reply, responder });
               return;
             }
             if (![reply.userAgent, reply.codexHome, reply.platformFamily, reply.platformOs].every((value) => typeof value === 'string' && value)) {
               throw new Error('app-server initialize returned incomplete server information');
             }
+            if (reply.codexHome !== codexHome) throw new Error(`app-server used Codex home ${reply.codexHome}, not ${codexHome}`);
+            userAgent = reply.userAgent;
             method = request;
             id = 2;
             send({ method: 'initialized' });
@@ -180,7 +170,7 @@ async function readNativeAppServer(root, request, params, executable = 'codex') 
           reject(error);
         }
       });
-      send({ id, method, params: { clientInfo: { name: request === 'hooks/list' ? 'fabraik-hook-inspection' : 'fabraik-claim-history', version: '1' }, capabilities: { experimentalApi: true } } });
+      send({ id, method, params: { clientInfo: { name: client, version: '1' }, capabilities: { experimentalApi: true } } });
     });
   } finally {
     clearTimeout(timer);
@@ -208,7 +198,29 @@ async function checkCodexHooks({ root }) {
       if (!entry || 'region' in entry) throw new Error(`${path} has no whole-file entry in ${MANIFEST_PATH}`);
       if (createHash('sha256').update(readFileSync(file)).digest('hex') !== entry.sha256) throw new Error(`${path} differs from ${MANIFEST_PATH}`);
     }
-    const { reply: { data }, identity } = await readNativeAppServer(root, 'hooks/list', { cwds: [root] });
+    const mise = (args) => execFileSync('mise', args, {
+      cwd: root, env: { ...process.env, MISE_OFFLINE: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024,
+    }).trim();
+    const which = () => readMiseCodex((args) => mise(args));
+    const queryPackage = () => {
+      const { files, query } = queryCodexPackage({ run: (file, args, options) => execFileSync(file, args, { ...options, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) });
+      return requirePackagedCodex(files, query);
+    };
+    const selected = selectCodex({ which, findRelease: (release) => mise(['where', `codex@${release}`]), queryPackage });
+    const pin = pinCodexExecutable(selected.executable, selected.release);
+    const accountHome = () => {
+      try {
+        return execFileSync('omarchy-agent-account-home', ['codex'], {
+          encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024,
+        }).trim();
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null;
+        throw error;
+      }
+    };
+    const codexHome = chooseCodexHome(process.env, homedir(), accountHome);
+    const { reply: { data }, responder } = await readNativeAppServer(root, 'hooks/list', { cwds: [root] }, pin, codexHome);
     if (!Array.isArray(data) || data.length !== 1 || data[0]?.cwd !== root) throw new Error('hooks/list did not report exactly the integration root');
     const { hooks, errors } = data[0];
     if (!Array.isArray(hooks) || !Array.isArray(errors)) throw new Error('hooks/list returned an incomplete inventory');
@@ -237,25 +249,22 @@ async function checkCodexHooks({ root }) {
     }
     const prompting = hooks.find((hook) => hook.enabled && ['untrusted', 'modified'].includes(hook.trustStatus));
     if (prompting) throw new Error(`enabled registration ${prompting.key} is ${prompting.trustStatus}`);
-    if (identity instanceof Error) throw identity;
-    requireVersionedCodex(identity.executable, (release) => execFileSync('mise', ['where', `codex@${release}`], {
-      cwd: root, env: { ...process.env, MISE_OFFLINE: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024,
-    }).trim());
-    return { status: 'ready', ...identity };
+    if (responder) throw responder;
+    pin.verifyExecutable();
+    return { status: 'ready', executable: pin.executable, release: pin.release, codexHome, verifyExecutable: pin.verifyExecutable };
   } catch (error) {
     throw new Error(`Codex native hook preflight failed. ${/** @type {Error} */ (error).message}. Inspect /hooks in Codex for the exact definitions.`);
   }
 }
 
-async function readCodexClaimHistory({ root, threadId }, { executable, verifyExecutable }) {
+/** @param {{ root: string, threadId: string }} options
+ * @param {import('./lib/coordinator.mjs').CodexHookPreflight} preflight */
+async function readCodexClaimHistory({ root, threadId }, preflight) {
   const limit = 20;
-  verifyExecutable();
-  const { reply: { data, nextCursor }, identity } = await readNativeAppServer(root, 'thread/items/list', { threadId, limit }, executable);
-  if (identity instanceof Error) throw identity;
-  if (identity.executable !== executable) throw new Error('the claim history server differs from the checked native Codex executable');
-  identity.verifyExecutable();
-  verifyExecutable();
+  preflight.verifyExecutable();
+  const { reply: { data, nextCursor }, responder } = await readNativeAppServer(root, 'thread/items/list', { threadId, limit }, preflight, preflight.codexHome);
+  if (responder) throw responder;
+  preflight.verifyExecutable();
   if (!Array.isArray(data) || data.length > limit || nextCursor !== null) throw new Error('Codex claim history did not return one complete bounded page');
   return data;
 }
@@ -517,7 +526,7 @@ async function main(args) {
     };
     return await startJob({ root, coordinatorRoot, repository: project?.repository, card: options.card, login: options.login, runtimeOverride: options.runtimeOverride, jobChoice, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
       now: Date.now, cap: () => readCap(leadFilePath()),
-      capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, ...tracker });
+      capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker });
   } catch (error) {
     const command = options.command === 'bind-job' ? 'Codex bind read-back' : 'Coordinator command';
     const reason = /** @type {Error} */ (error).message;

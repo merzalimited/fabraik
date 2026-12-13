@@ -175,7 +175,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "0891696d2bd10094d61b32280595f557a2837b64372736f948291c5636b7b74d"
+      "sha256": "ac6ac5333ac4dda93bd8fcbd0f82258dcc3b8b426e512ed90e6e5968f4371253"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -843,7 +843,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "0891696d2bd10094d61b32280595f557a2837b64372736f948291c5636b7b74d"
+      "sha256": "ac6ac5333ac4dda93bd8fcbd0f82258dcc3b8b426e512ed90e6e5968f4371253"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
@@ -1420,7 +1420,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "acb684abd0db998ab15000b5f1d3ceb22a5bb2a5ed225a0899ae33438845eeab",
+      "sha256": "2df3ef98d250fa0735b09a611febfb1903517eae60f194417d95088a7c8d2b1f",
       "executable": true
     },
     {
@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "db371d144f6434dac854b11ddee341a9f16c9ebdd48786443b9acbb07bbca301"
+      "sha256": "adb1f89e853f35d51bb1ff64dbb41a3bbebb28c921c182b7eb3ef0e5ddb1924e"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
@@ -1613,11 +1613,11 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "56303422f47959d8454f7f7b4653aec61d51c3d24a598044a3290bbefa7357e5"
+      "sha256": "026678ff29495e7f6c3dfacfd0f4055ebfa0ded224f576ee5ef44a0cf28f8012"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "fc46a6582ea2c6b779b1335fcc8d16986ded6be3061685b54c5674e5b35efd7a"
+      "sha256": "c4b8beed413db609bee15ac73d9b5844d61cc038460eb4dc9f8b5ff86ba02193"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "5cb9c605ea3581cb47058d4b247accd6c86b9f2bdc26056becff9a52dfc860e8"
+      "sha256": "d25b63d23380867743a3b93b7526c38b1bb7b594090cd6af2e457dad04f99d75"
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
@@ -1633,11 +1633,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "548bb97b877fd26b6162a9626129f4264a40975a0a3837749dc77a40f9296b0b"
+      "sha256": "8c9314ed28465fcf29a25435d830d74c542a01884dcfa8b085a2531aa5ae5d73"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "d1b7dc514f4cccd0c4c770cc4b598460e07d065b029912fab6adc72b7ab2cd4b"
+      "sha256": "0df6e3fa40b3882e2a6039be79d5289284df88fbffa45d534aee64b52600772c"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/process-inspection.mjs",
-      "sha256": "cdeeb65782ff98141d722469965289fc9146ea1eb24e91001fb2a32b00789620"
+      "sha256": "3055881acb32ac255fa7c0f4e8e6dd5ce6a9c2d52278353eea4aa522c9a4ea7a"
     },
     {
       "path": "scripts/lib/process-inspection.test.mjs",
@@ -1949,7 +1949,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "1d0c4a9295e0f78075e1744ad520e055c71cb01316dd54501cf74e97cec89302"
+      "sha256": "0a5d1c177e52893ad8a0857eb4b427ec705336361ac839baff3ec4f2a2163837"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

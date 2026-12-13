@@ -187,19 +187,23 @@ project's unit is enabled; otherwise it names which and the fix.
 #### Trust Codex hooks
 
 Before starting Codex jobs or using Codex question routing, the owner opens standalone Codex from the registered
-project's integration root with the same session flags as the coordinator.
+project's integration root with the executable, Codex home and session flags the coordinator uses.
 
 ```sh
-codex --no-daemon --enable default_mode_request_user_input
+CODEX_HOME="<Codex home>" "<Codex executable>" --no-daemon --enable default_mode_request_user_input
 ```
+
+The Codex executable is the version-addressed installation `mise which codex` selects; where mise selects no Codex, it
+is the native `codex` file that `pacman -Qlq openai-codex` lists, owned by root in folders only root can write. Any
+other Codex, an unversioned mise selection included, holds startup. The Codex home is `CODEX_HOME` when set, otherwise the folder an
+installed `omarchy-agent-account-home codex` prints, otherwise `~/.codex`.
 
 In Codex, open `/hooks`. Review and trust the project's enabled `PreToolUse` registrations in `.codex/hooks.json` for
 the Bash guard (`Bash`, `.codex/hooks/block-unsafe-git.mjs`) and the native question hook
 (`^request_user_input$`, `.codex/hooks/owner-menu.mjs`). Both use the installed scripts at the integration root.
 Native trust persists for unchanged definitions. Review again if Codex reports a changed registration.
 The coordinator verifies the exact trusted definitions before launching a job and reports a cause if preflight
-refuses. Use a versioned Codex installation whose `bin/codex` is the native executable checked at startup. `mise where codex@<version>` must return that
-installation’s directory. An unversioned path holds startup.
+refuses.
 
 ## 5. Optional: configure notifications
 

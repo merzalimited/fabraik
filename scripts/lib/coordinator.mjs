@@ -8,7 +8,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1488,10 +1488,11 @@ function jobSources({ worktrees, git, gh, repository }) {
 // The address of a live terminal running a program for each card of `worktrees` (card → its job worktree): one labelled as
 // the card's job in space `space`, where there is one, or one whose folder is the card's job worktree or inside it. Each is
 // judged by their native activity, with marked Windows launchers also considered for explicit runtime verification.
-// A running holder wins over a stopped job. Throws when a listing or the record of a listed or matched terminal cannot be read.
+// A running holder wins over a stopped job; `hidden` marks one Herdr shows with no foreground. Throws when a listing or the
+// record of a listed or matched terminal cannot be read.
 /** @param {{ hc: HerdrCommand, space: string | undefined, worktrees: Map<number, string | undefined>, except?: string, platform?: NodeJS.Platform, stoppedWindowsLaunchers?: boolean }} options */
 async function runningTerminals({ hc, space, worktrees, except, platform = process.platform, stoppedWindowsLaunchers = false }) {
-  /** @type {Map<number, { address: string, stopped: string | undefined }>} */
+  /** @type {Map<number, { address: string, stopped: string | undefined, hidden: boolean }>} */
   const running = new Map();
   const read = new Map();
   const judge = async (address, card) => {
@@ -1502,7 +1503,8 @@ async function runningTerminals({ hc, space, worktrees, except, platform = proce
         // Classify the marked launcher before checking its foreground so an ambiguous record cannot fall through to replacement.
         const launcher = stoppedWindowsLaunchers && stoppedKind(state) && isLaunchCommand(record.argv, 'launch-job')
           && windowsAbsolutePath(record.argv[0]);
-        return { ...state, running: state.running || Boolean(launcher) };
+        // Only a labelled Codex job in the launch form runs with no foreground (see interpretTerminal).
+        return { ...state, running: state.running || Boolean(launcher), hidden: record.foreground == null };
       }));
     }
     const state = read.get(address);
@@ -1510,7 +1512,7 @@ async function runningTerminals({ hc, space, worktrees, except, platform = proce
     if (!state.running || !worktrees.has(owner)) return;
     const stopped = stoppedKind(state);
     const previous = running.get(owner);
-    if (!previous || (previous.stopped && !stopped)) running.set(owner, { address, stopped });
+    if (!previous || (previous.stopped && !stopped)) running.set(owner, { address, stopped, hidden: state.hidden });
   };
   if (space) {
     for (const { address, state } of await jobTerminals(hc, ['fabraik.role=job', `fabraik.space=${space}`])) {
@@ -1778,6 +1780,8 @@ export async function checkedCodexPlacement(binding, { herdrApp, hc }) {
 
 const RUNTIME_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 const CODEX_JOB_FLAGS = ['--no-daemon', '--enable', 'default_mode_request_user_input'];
+// The launch word that runs a Codex job under its preflight's Codex home, after the job marks and before the executable.
+const CODEX_HOME_WORD = 'CODEX_HOME=';
 const CODEX_LAUNCH_HELD = 'Codex child launch is held pending job binding and guard activation';
 const WORKFLOW_ROOT_MARK = 'FABRAIK_WORKFLOW_ROOT=';
 export const ENVIRONMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -1798,11 +1802,14 @@ function ensureWorkflowSnapshot(root, commit, dir) {
   }
 }
 
-// A home's Codex hooks, ready to launch: the check functions exist and the hooks report ready with a verifiable Codex executable.
+// A home's Codex hooks, ready to launch: the check functions exist and the hooks report ready with a verifiable Codex executable
+// and the absolute Codex home its app-server ran under.
 async function readyCodexHooks({ checkCodexHooks, observeCodexBinding, root }) {
   if (!checkCodexHooks || !observeCodexBinding) throw new Error(CODEX_LAUNCH_HELD);
   const hooks = await checkCodexHooks({ root });
-  if (hooks?.status !== 'ready' || !isCodexExecutablePath(hooks.executable) || typeof hooks.verifyExecutable !== 'function') throw new Error(CODEX_LAUNCH_HELD);
+  if (hooks?.status !== 'ready' || !isCodexExecutablePath(hooks.executable) || !CODEX_RELEASE.test(hooks.release)
+    || typeof hooks.codexHome !== 'string' || !isAbsolute(hooks.codexHome) || resolve(hooks.codexHome) !== hooks.codexHome
+    || typeof hooks.verifyExecutable !== 'function') throw new Error(CODEX_LAUNCH_HELD);
   return hooks;
 }
 
@@ -1846,14 +1853,18 @@ function recordWorkflow({ address, native, labels }) {
   return { commit: label };
 }
 
-/** @typedef {{ status: 'ready', executable: string, verifyExecutable: () => void }} CodexHookPreflight */
+/** @typedef {{ status: 'ready', executable: string, release: string, codexHome: string, verifyExecutable: () => void }} CodexHookPreflight */
 
 const isCodexExecutablePath = (path) => typeof path === 'string' && isAbsolute(path) && resolve(path) === path && basename(path) === 'codex';
 const CODEX_RELEASE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
+// `pacman -Q openai-codex`: the full version, then its pkgver without the epoch and pkgrel.
+const CODEX_PACKAGE_QUERY = /^openai-codex ((?:\d+:)?([^\s/-]+)-[^\s/-]+)$/;
 
 // A versioned install keeps a normal update from replacing the executable that answered hooks/list.
 /** @param {string} executable
- * @param {(release: string) => string} findRelease */
+ * @param {(release: string) => string} findRelease
+ * @returns {string} */
 export function requireVersionedCodex(executable, findRelease) {
   const diagnosis = 'the native executable does not match a version-addressed mise Codex installation';
   if (!isCodexExecutablePath(executable)) throw new Error(diagnosis);
@@ -1863,12 +1874,205 @@ export function requireVersionedCodex(executable, findRelease) {
   try {
     if (lstatSync(executable).isFile() && realpathSync.native(executable) === executable) {
       accessSync(executable, constants.X_OK);
-      if (findRelease(release) === releaseDir) return;
+      if (findRelease(release) === releaseDir) return release;
     }
   } catch (cause) {
     throw new Error(diagnosis, { cause });
   }
   throw new Error(diagnosis);
+}
+
+// The Codex the preflight runs: the one mise selects for the integration root, whose refusal stands, else the packaged one.
+/** @param {{ which: () => string | null, findRelease: (release: string) => string, queryPackage: () => { executable: string, release: string } }} sources
+ * @returns {{ executable: string, release: string }} */
+export function selectCodex({ which, findRelease, queryPackage }) {
+  const executable = which();
+  if (executable !== null) return { executable, release: requireVersionedCodex(executable, findRelease) };
+  try {
+    return queryPackage();
+  } catch (error) {
+    throw new Error(`no Codex installation the preflight can verify: mise selects none for the integration root, and ${/** @type {Error} */ (error).message}`);
+  }
+}
+
+// The stat of `path` once it and every folder above it are root's alone: owned by root, writable by neither group nor
+// others and no symbolic link, with `path` a regular file or a folder as `file` says. Throws `<path> <cause>` otherwise.
+function rootOnlyStat(path, file, lstat) {
+  let leaf;
+  for (let current = path, wantFile = file; ; current = dirname(current), wantFile = false) {
+    let stat;
+    try {
+      stat = lstat(current, { bigint: true });
+    } catch (error) {
+      const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
+      throw new Error(`${current} is unreadable (${code ?? message})`);
+    }
+    if (stat.isSymbolicLink()) throw new Error(`${current} is a symbolic link`);
+    if (wantFile ? !stat.isFile() : !stat.isDirectory()) throw new Error(`${current} is not a ${wantFile ? 'regular file' : 'folder'}`);
+    if (Number(stat.uid) !== 0) throw new Error(`${current} is not owned by root`);
+    if ((Number(stat.mode) & 0o022) !== 0) throw new Error(`${current} is writable by group or others`);
+    leaf ??= stat;
+    if (current === '/') return leaf;
+  }
+}
+
+// Whether the file at `path` that `stat` describes starts with the ELF magic. The open follows no link and never
+// blocks, so a swapped link or a pipe cannot stand in for the file.
+function isNativeFile(path, stat) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) return false;
+    const magic = Buffer.alloc(ELF_MAGIC.length);
+    return readSync(fd, magic, 0, magic.length, 0) === magic.length && magic.equals(ELF_MAGIC);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// The `openai-codex` package's file list and version, read only once pacman, its configuration and its local database
+// are root's alone, so no user can make the query report a file it did not install.
+/** @returns {{ files: string[], query: string }} */
+export function queryCodexPackage({ lstat = lstatSync, run }) {
+  const trusted = (path, file) => {
+    try {
+      rootOnlyStat(path, file, lstat);
+    } catch (error) {
+      throw new Error(`package query is not trustworthy: ${/** @type {Error} */ (error).message}`);
+    }
+  };
+  trusted('/usr/bin/pacman', true);
+  trusted('/etc/pacman.conf', true);
+  trusted('/var/lib/pacman/local', false);
+  // The absolute program and the bare environment keep PATH, LD_PRELOAD and the like out of the query.
+  const pacman = (action) => run('/usr/bin/pacman', ['--root', '/', '--config', '/etc/pacman.conf', '--dbpath', '/var/lib/pacman/', action, 'openai-codex'],
+    { env: { LC_ALL: 'C', PATH: '/usr/bin' }, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 });
+  const files = pacman('-Qlq').split('\n').filter((line) => line !== '');
+  const query = pacman('-Q').trim();
+  const full = CODEX_PACKAGE_QUERY.exec(query)?.[1];
+  if (!full) throw new Error(`package query reported ${query}, not an openai-codex version`);
+  const entry = `/var/lib/pacman/local/openai-codex-${full}`;
+  trusted(entry, false);
+  trusted(`${entry}/files`, true);
+  return { files, query };
+}
+
+// The one native `codex` the package lists, with its release. Every listed `codex` must be root's alone before any
+// byte of one is read, so a pipe or a user's file is refused before it is opened.
+/** @param {string[]} files
+ * @param {string} query
+ * @returns {{ executable: string, release: string }} */
+export function requirePackagedCodex(files, query, { lstat = lstatSync, native = isNativeFile } = {}) {
+  const candidates = files.filter((path) => basename(path) === 'codex' && !path.endsWith('/')).map((path) => {
+    if (!isCodexExecutablePath(path)) throw new Error(`the openai-codex package lists ${path}, which is not a canonical path`);
+    try {
+      return { path, stat: rootOnlyStat(path, true, lstat) };
+    } catch (error) {
+      throw new Error(`the openai-codex package's ${path} is not root's alone: ${/** @type {Error} */ (error).message}`);
+    }
+  });
+  const natives = candidates.filter(({ path, stat }) => native(path, stat));
+  if (natives.length !== 1) throw new Error(`the openai-codex package lists ${natives.length} native codex executables, not one`);
+  const release = CODEX_PACKAGE_QUERY.exec(query)?.[2];
+  if (!release || !CODEX_RELEASE.test(release)) throw new Error(`the openai-codex package version in ${query} is not a Codex release`);
+  return { executable: natives[0].path, release };
+}
+
+// The canonical regular file at `executable`, or undefined where it is not one or cannot be read.
+function canonicalCodexFile(executable, lstat, realpath) {
+  try {
+    if (!isCodexExecutablePath(executable) || realpath(executable) !== executable) return undefined;
+    const stat = lstat(executable, { bigint: true });
+    return stat.isFile() ? stat : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Pins the selected file by device, inode, change time and size before it runs; `verifyExecutable` then requires that
+// same file, unchanged and now native. Known limits: a mise-selected file runs once in the preflight, as its owner,
+// before the native check refuses it; a native file at the pinned path that re-executes a different file in the same
+// process while keeping its arguments and version passes; a replacement put back before the final check, or made after it and before
+// Herdr's process opens the path, is not observed; a same-user PATH can shadow `mise`.
+/** @param {string} executable
+ * @param {string} release
+ * @returns {{ executable: string, release: string, verifyExecutable: () => void }} */
+// eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, self-check that the pinned file is its own physical path
+export function pinCodexExecutable(executable, release, { lstat = lstatSync, realpath = realpathSync.native, native = isNativeFile } = {}) {
+  const pinned = canonicalCodexFile(executable, lstat, realpath);
+  if (!pinned) throw new Error(`native Codex executable ${executable} is not a canonical regular file`);
+  const verifyExecutable = () => {
+    const stat = canonicalCodexFile(executable, lstat, realpath);
+    if (!stat || stat.dev !== pinned.dev || stat.ino !== pinned.ino || stat.ctimeNs !== pinned.ctimeNs || stat.size !== pinned.size) throw new Error(`native Codex executable ${executable} changed since the preflight`);
+    if (!native(executable, stat)) throw new Error(`native Codex executable ${executable} is not a native executable`);
+  };
+  return { executable, release, verifyExecutable };
+}
+
+// The physical path of the Codex home a Codex job runs under: a set `CODEX_HOME`, else the account folder Omarchy's
+// switcher prints, else `~/.codex`. `accountHome` returns the switcher's output, or null where no switcher is installed.
+/** @param {NodeJS.ProcessEnv} env
+ * @param {string} userHome
+ * @param {() => string | null} accountHome
+ * @returns {string} */
+export function chooseCodexHome(env, userHome, accountHome) {
+  let chosen = env.CODEX_HOME ?? '';
+  if (chosen && !isAbsolute(chosen)) throw new Error(`CODEX_HOME ${chosen} is not an absolute path`);
+  if (!chosen) {
+    let output;
+    try {
+      output = accountHome();
+    } catch (error) {
+      throw new Error(`Codex home chooser failed: ${/** @type {Error} */ (error).message}`);
+    }
+    if (output && (!isAbsolute(output) || resolve(output) !== output || !statSync(output, { throwIfNoEntry: false })?.isDirectory())) {
+      throw new Error(`Codex home chooser printed ${output}, not an existing absolute folder`);
+    }
+    chosen = output || join(userHome, '.codex');
+  }
+  let physical;
+  try {
+    physical = realpathSync.native(chosen);
+  } catch {
+    physical = undefined;
+  }
+  if (physical === undefined || !statSync(physical).isDirectory()) throw new Error(`Codex home ${chosen} is not an existing folder`);
+  return physical;
+}
+
+// The executable `mise which codex` selects, or null where mise is absent or selects none. `run` runs mise with its
+// arguments and returns its output; a lookup that did not finish is refused, never read as no selection.
+/** @param {(args: string[]) => string} run
+ * @returns {string | null} */
+export function readMiseCodex(run) {
+  try {
+    return run(['which', 'codex']).trim() || null;
+  } catch (error) {
+    const { code, status, signal, message } = /** @type {NodeJS.ErrnoException & { status?: number | null, signal?: string | null }} */ (error);
+    if (code === 'ENOENT' || typeof status === 'number') return null;
+    throw new Error(`mise which codex failed: ${signal ?? code ?? message}`);
+  }
+}
+
+// Refuses the app-server that answered unless its process is still the pinned file as started: no child processes,
+// the exact start arguments and the pinned release in its user agent.
+/** @param {{ pid: number | undefined, executable: string, release: string, client: string, userAgent: unknown }} responder */
+export function requireResponderIdentity({ pid, executable, release, client, userAgent }, { read = (path) => readFileSync(path, 'utf8'), list = (path) => readdirSync(path) } = {}) {
+  const cause = () => {
+    try {
+      if (list(`/proc/${pid}/task`).some((tid) => read(`/proc/${pid}/task/${tid}/children`).trim() !== '')) return 'it has child processes';
+      const words = read(`/proc/${pid}/cmdline`).split('\0');
+      if (words.at(-1) === '') words.pop();
+      if (!isDeepStrictEqual(words, [executable, 'app-server', '--listen', 'stdio://'])) return 'its command line differs from its start';
+    } catch (error) {
+      const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
+      return `its process evidence is unreadable (${code ?? message})`;
+    }
+    if (typeof userAgent !== 'string' || !userAgent.startsWith(`${client}/${release} `)) return `it reports ${userAgent}, not ${client}/${release}`;
+    return '';
+  };
+  const refused = cause();
+  if (refused) throw new Error(`native Codex app-server is not the pinned executable: ${refused}`);
 }
 
 // A Codex record with a lost label must not fall through to the historic Claude session-label path.
@@ -1920,12 +2124,18 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
   return undefined;
 }
 
-/** @param {{ root: string, card: number, space: string, address: string, herdrApp: HerdrCommand, hc: HerdrCommand, projectRoot?: string, repositoryId?: string, prior?: CodexBinding, parent?: string, argv?: string[], replacement?: boolean, running?: boolean, choice?: { model: string, effort: string } }} options
+/** @param {{ root: string, card: number, space: string, address: string, herdrApp: HerdrCommand, hc: HerdrCommand, codexHome: string, projectRoot?: string, repositoryId?: string, prior?: CodexBinding, parent?: string, argv?: string[], replacement?: boolean, running?: boolean, choice?: { model: string, effort: string }, proveProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options
+ * `codexHome` is the preflight's Codex home, which a `fabraik.codexhome` label or launch word recording one must name,
+ * the label first since a restored shell keeps only its labels; a job recorded before either existed carries none and is
+ * admitted as before, with no agreement claimed.
  * `projectRoot` and `repositoryId` are a home's enrolled project and its verified repository, which the binding must name;
- * `running` proves a stopped job still live on its exact launch; `choice` is the predecessor's recorded model and effort,
- * which a replacement's labels must carry. A retained home job must also hold its bound placement. */
+ * `running` proves a stopped job, and `replacement` a replacement, live on its exact launch and its native Codex process,
+ * which `proveProcess` throws to refuse and which nothing proves without it; `choice` is the predecessor's recorded model and effort,
+ * which a replacement's labels must carry, with its `fabraik.codexhome` label. A retained home job must also hold its bound placement.
+ * Returns the binding and `reverify`, the re-verifier the process proof returned, which throws once the proven process has
+ * changed; undefined on the predecessor path, which proves no process. */
 async function boundCodexJob(native, receipt, options) {
-  const { root, card, space, address, herdrApp, hc, projectRoot, repositoryId, prior, parent, argv, replacement = false, running = false, choice } = options;
+  const { root, card, space, address, herdrApp, hc, codexHome, projectRoot, repositoryId, prior, parent, argv, replacement = false, running = false, choice, proveProcess } = options;
   if (receipt == null) throw new Error(`the Codex binding at ${address} is unavailable`);
   const binding = validateCodexBinding(receipt, root, address);
   const labels = native?.labels;
@@ -1959,18 +2169,41 @@ async function boundCodexJob(native, receipt, options) {
   if (workflowRoot !== undefined && foreign !== undefined) {
     throw new Error(`the Codex job at ${address} carries the workflow root mark ${foreign.slice(WORKFLOW_ROOT_MARK.length)}, not ${workflowRoot}`);
   }
-  const executable = native.argv[marks.length];
-  const expected = argv ?? [...marks, isCodexExecutablePath(executable) ? executable : 'codex', ...CODEX_JOB_FLAGS];
+  const labelledHome = labels['fabraik.codexhome'];
+  if (labelledHome !== undefined && labelledHome !== codexHome) {
+    throw new Error(`the Codex job at ${address} ran under Codex home ${labelledHome}, not the selected ${codexHome}`);
+  }
+  const recordedHome = native.argv[marks.length]?.startsWith(CODEX_HOME_WORD) ? native.argv[marks.length] : undefined;
+  if (recordedHome !== undefined && recordedHome !== `${CODEX_HOME_WORD}${codexHome}`) {
+    throw new Error(`the Codex job at ${address} ran under Codex home ${recordedHome.slice(CODEX_HOME_WORD.length)}, not the selected ${codexHome}`);
+  }
+  const launched = recordedHome === undefined ? marks : [...marks, recordedHome];
+  const executable = native.argv[launched.length];
+  const expected = argv ?? [...launched, isCodexExecutablePath(executable) ? executable : 'codex', ...CODEX_JOB_FLAGS];
   const hasLaunch = (!argv || native.argv.length === argv.length) && expected.every((arg, i) => native.argv[i] === arg);
-  const foreground = native.foreground;
-  const liveLaunch = hasLaunch && native.state === 'live' && foreground?.name === 'codex' && foreground.cwd === root
-    && Number.isInteger(foreground.pid) && foreground.pid >= 1;
+  // Herdr can show a live Codex job with no foreground, so only its proven native process shows it running.
+  let reverify;
+  const unproven = () => {
+    if (!hasLaunch || native.state !== 'live') return 'lacks its expected native Codex launch';
+    if (!proveProcess) return 'lacks its proven native Codex process';
+    try {
+      reverify = proveProcess({ native, codexHome, thread: binding.threadId });
+    } catch (error) {
+      return `lacks its proven native Codex process (${/** @type {Error} */ (error).message})`;
+    }
+    return typeof reverify === 'function' ? undefined : 'lacks its proven native Codex process (the proof returned no re-verifier)';
+  };
   if (running) {
-    if (!liveLaunch) throw new Error(`the stopped Codex job at ${address} lacks its expected native Codex launch and foreground`);
+    const cause = unproven();
+    if (cause) throw new Error(`the stopped Codex job at ${address} ${cause}`);
   } else if (replacement) {
-    if (!liveLaunch) throw new Error(`the replacement at ${address} lacks its expected native Codex launch and foreground`);
+    const cause = unproven();
+    if (cause) throw new Error(`the replacement at ${address} ${cause}`);
     if (labels['fabraik.model'] !== choice?.model || labels['fabraik.effort'] !== choice?.effort) {
       throw new Error(`the replacement at ${address} does not carry its predecessor's fabraik.model and fabraik.effort labels`);
+    }
+    if (labels['fabraik.codexhome'] !== codexHome) {
+      throw new Error(`the replacement at ${address} does not carry the fabraik.codexhome label ${codexHome}`);
     }
   } else {
     // Herdr can restore an idle shell in the same kept terminal, replacing its original argv.
@@ -1981,7 +2214,7 @@ async function boundCodexJob(native, receipt, options) {
     }
   }
   if (binding.version === 2 && !replacement) await checkedCodexPlacement(binding, { herdrApp, hc });
-  return binding;
+  return { binding, reverify };
 }
 
 // The issue repository of the cards on `board`.
@@ -3931,10 +4164,10 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // that job's workflow version: it is pinned in the home's store and launched at the home's root with homeJobPrompt. A fresh
 // Codex job there checks the home's hooks first, and refuses, exit 1, unless the home is checked out at that version with no
 // tracked file changed.
-/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
+/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
 export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
-  platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, readBoard, cardKinds, ...tracker }) {
+  platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess, readBoard, cardKinds, ...tracker }) {
   if (!parent) {
     print(`Card ${card} not started: HC_TERMINAL_ID names no coordinator terminal.`);
     return 1;
@@ -4129,6 +4362,11 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         }
       }
       if (stopped) {
+        // A stopped Codex job Herdr shows with no foreground is not continued in place, and no resume is promised: hc kill closes a Home job's tab.
+        if (holder?.hidden) {
+          print(`Card ${card}'s stopped Codex job ${stopped.address} was not continued in place: Herdr does not show its process; nothing was sent. hc kill ${stopped.address} stops it.`);
+          return 1;
+        }
         if (runtimeOverride !== undefined) {
           const address = stopped.address;
           const native = await readRecord(hc, address, 'verify the stopped job runtime', (record) => record);
@@ -4144,16 +4382,17 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         }
         if (entry && recordedRuntime === 'codex') {
           // A home's stopped Codex job carries on only where it was bound, live on its exact launch, with the home checked out
-          // at its workflow version, before its stop label is cleared.
-          await readyCodexHooks({ checkCodexHooks, observeCodexBinding, root: coordinatorRoot });
+          // at its workflow version, and its process is re-verified just before its stop label is cleared.
+          const { codexHome } = await readyCodexHooks({ checkCodexHooks, observeCodexBinding, root: coordinatorRoot });
           const observe = /** @type {NonNullable<typeof observeCodexBinding>} */ (observeCodexBinding);
           const address = stopped.address;
           let cause;
           try {
             const native = await readRecord(hc, address, 'verify the stopped Codex job binding', (record) => record);
             const receipt = await observe({ root: coordinatorRoot, address, wait: false });
-            const binding = await boundCodexJob(native, receipt, { root: coordinatorRoot, card, space: space.id, address, herdrApp, hc, ...homeProof, running: true });
+            const { binding, reverify } = await boundCodexJob(native, receipt, { root: coordinatorRoot, card, space: space.id, address, herdrApp, hc, codexHome, ...homeProof, running: true, proveProcess: proveCodexProcess });
             cause = homeCodexPinCause({ owner: coordinatorRoot, address, native, binding });
+            if (!cause) reverify();
           } catch (error) {
             cause = /** @type {Error} */ (error).message;
           }
@@ -4215,14 +4454,14 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           const [{ address, native, live }] = records;
           if (prebranchCodex && live !== (native.state === 'live')) throw new Error('the stopped Codex job record has conflicting native states');
           const receipt = await observe({ root: owner, address, wait: false });
-          const proof = { root: owner, card, space: space.id, address, herdrApp, hc, ...homeProof };
+          const proof = { root: owner, card, space: space.id, address, herdrApp, hc, codexHome: hooks.codexHome, ...homeProof };
           const unpinned = (reason) => {
             print(`Card ${card}'s Codex job could not be resumed: ${reason}; nothing was started. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} afresh.`);
             return 1;
           };
           let binding;
           try {
-            binding = await boundCodexJob(native, receipt, proof);
+            ({ binding } = await boundCodexJob(native, receipt, proof));
           } catch (error) {
             if (!entry) throw error;
             return unpinned(/** @type {Error} */ (error).message);
@@ -4345,19 +4584,19 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       };
       const marks = jobLaunchMarks(card, runStart, pin?.dir, verified?.id);
       if (codexPreflight) {
-        const { executable, verifyExecutable } = codexPreflight;
+        const { executable, codexHome, verifyExecutable } = codexPreflight;
         const thread = predecessor?.binding.threadId;
         const resumeText = entry ? resumePrompt(card, { home: owner, name: entry.name }) : `Your session was resumed after a restart. Carry on with card #${card}.`;
         const prompt = thread ? resumeText : entry ? homeJobPrompt(card, entry.name) : jobPrompt(card);
         const deliveryGuidance = 'For delivery follow the Codex Herdr job route in .agents/skills/resume/references/herdr-job.md. Merge only with the pinned merge once the required checks pass; only the show-me-first label waits for the owner.';
         const choice = predecessor ? predecessor.choice : jobChoice;
-        const argv = [...marks, executable, ...CODEX_JOB_FLAGS, ...(thread ? ['resume', thread] : []),
+        const argv = [...marks, `${CODEX_HOME_WORD}${codexHome}`, executable, ...CODEX_JOB_FLAGS, ...(thread ? ['resume', thread] : []),
           ...(choice ? ['-m', choice.model, '-c', `model_reasoning_effort=${choice.effort}`] : []),
           '--', `${bindFirst}${prompt} ${deliveryGuidance}`];
         if (predecessor?.live) {
           const address = predecessor.binding.terminalAddress;
           const native = await readRecord(hc, address, 'recheck the idle Codex predecessor', (record) => record);
-          await boundCodexJob(native, predecessor.binding, { root: owner, card, space: space.id, address, herdrApp, hc, ...homeProof, argv: predecessor.argv });
+          await boundCodexJob(native, predecessor.binding, { root: owner, card, space: space.id, address, herdrApp, hc, codexHome, ...homeProof, argv: predecessor.argv });
           if (native.state === 'live') {
             const killed = await hc(['kill', address]);
             if (killed.code !== 0) throw new Error(`hc kill ${address} failed: ${failed(killed)}`);
@@ -4372,7 +4611,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         verifyExecutable();
         // A home's Codex job is the only one pinned, and carries its repository and workflow version as labels.
         const bound = pin ? [`fabraik.repository=${/** @type {{ id: string }} */ (verified).id}`, `fabraik.workflow=${pin.commit}`] : [];
-        const launched = await launch(['fabraik.runtime=codex', ...(choice ? [`fabraik.model=${choice.model}`, `fabraik.effort=${choice.effort}`] : []), ...bound], argv);
+        const launched = await launch(['fabraik.runtime=codex', `fabraik.codexhome=${codexHome}`, ...(choice ? [`fabraik.model=${choice.model}`, `fabraik.effort=${choice.effort}`] : []), ...bound], argv);
         if (launched.code !== 0) throw new Error(`hc run failed: ${failed(launched)}`);
         if (predecessor) {
           let address;
@@ -4475,9 +4714,10 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       const observation = { root: coordinatorRoot, address };
       const receipt = await observeCodexBinding?.({ ...observation, wait: true })
         ?? await observeCodexBinding?.({ ...observation, wait: false });
-      const proof = { root: coordinatorRoot, card, space: space.id, address, herdrApp, hc, parent, prior, argv, replacement: true, choice: predecessor.choice };
+      const { codexHome } = codexPreflight;
+      const proof = { root: coordinatorRoot, card, space: space.id, address, herdrApp, hc, codexHome, parent, prior, argv, replacement: true, choice: predecessor.choice, proveProcess: proveCodexProcess };
       const replacement = await readRecord(hc, address, 'read the Codex replacement', (record) => record);
-      const binding = await boundCodexJob(replacement, receipt, proof);
+      const { binding } = await boundCodexJob(replacement, receipt, proof);
       await capLock(async () => {
         const worktrees = registeredWorktrees(root, git);
         if (!prebranchReady && worktrees.get(card) !== earlierWorktree) throw new Error('the registered worktree changed during Codex recovery');
@@ -4485,6 +4725,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         if ((current && current.verdict !== 'continue') || (!prebranchReady && (!current || current.detail !== unfinished?.detail))) {
           throw new Error(`the eligible job sources or holders changed during Codex recovery${current ? ` (${current.detail})` : ''}`);
         }
+        let reverify;
         const verifyCleanupRecords = async () => {
           if (prebranchReady) {
             const holders = await runningTerminals({ hc, space: space.id, except: address, worktrees: new Map([[card, worktrees.get(card)]]) });
@@ -4496,8 +4737,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           if (records.length !== 2 || old?.native.state !== 'finished' || old.live || !next?.live || stoppedKind(next)) {
             throw new Error('the Codex predecessor and replacement are no longer the only stopped and running records');
           }
-          await boundCodexJob(old.native, prior, { root: coordinatorRoot, card, space: space.id, address: original, herdrApp, hc, argv: predecessor.argv });
-          await boundCodexJob(next.native, binding, proof);
+          await boundCodexJob(old.native, prior, { root: coordinatorRoot, card, space: space.id, address: original, herdrApp, hc, codexHome, argv: predecessor.argv });
+          ({ reverify } = await boundCodexJob(next.native, binding, proof));
         };
         // The replacement can finish claiming while Herdr reads are in flight.
         await verifyCleanupRecords();
@@ -4523,6 +4764,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
             }
           }
         }
+        // The replacement's process is re-verified after the last tracker read, just before its predecessor is removed.
+        reverify();
         const removed = await hc(['rm', original]);
         if (removed.code !== 0) throw new Error(`hc rm ${original} failed: ${removed.stderr.trim() || `exit ${removed.code}`}`);
       });

@@ -574,3 +574,51 @@ changed key Tier 2, a job never delivers it, and an agent runs the save only aft
 The Antigravity guard answers such a save with `force_ask`, which asks and never approves. `ANTI-REGRESSION` tests in
 `scripts/lib/docs-route.test.mjs`, `scripts/lib/init-docs-route.test.mjs`, `scripts/lib/settings-save.test.mjs` and
 `scripts/lib/workflow-contract.test.mjs` pin it. This grants no other bypass.
+
+Fifty-second, the Codex hook preflight binds the app-server that reports hooks to the executable a Codex job runs by
+evidence a non-dumpable Codex leaves readable, not by the kernel's record of the running file: it starts the pinned
+file itself, requires the answering process to have no child processes, its command line to equal the arguments it was
+started with and its reported version to equal the pinned release, and requires the file's device and inode to be
+unchanged from its selection through the final check before the coordinator asks Herdr to run it. It cannot see a
+native file at the pinned path that re-executes a different file in the same process while keeping those arguments and
+that version, nor a replacement after that final check and before Herdr's process opens the path. Beside a
+version-addressed mise Codex, the preflight also accepts the native `codex` file the system package `openai-codex`
+records, read by running `/usr/bin/pacman` with an empty environment against `/var/lib/pacman/` only after that
+program, `/etc/pacman.conf` and the local database are found owned by root and writable by no one else, when root owns
+that file and every folder above it and none is writable by group or others.
+`307 refuses a launcher wrapper as the native Codex app-server`,
+`307 refuses a changed native Codex executable generation` and
+`307 admits only a native codex the openai-codex package records and only root can write`
+in `scripts/lib/coordinator.test.mjs` pin it. This grants no other executable source.
+
+Fifty-third, a Codex job's hooks and the coordinator's checks of a Home's stopped Codex job and of a replacement Codex job prove its live
+process by evidence a non-dumpable Codex leaves readable, not by the kernel's record of its running file, working
+folder and open files; Herdr reports no foreground for such a process. The Herdr terminal's own process must be named
+`codex`, lead its terminal's foreground process group, belong to the same user, keep the start time first read and run
+exactly the command line its verified launch passed to `/usr/bin/env`; the launch file, an absolute path, must have
+changed no later than the millisecond Herdr created the terminal and not at all during the proof, which assumes the
+system clock was not stepped backward between the two, so a launch file replaced after a backward clock step passes;
+and the process must hold, as `/proc/locks` lists by process and inode, the exclusive `flock` Codex takes on
+`thread-writer-locks/<thread>.lock` under the Codex home the launch's `CODEX_HOME` word names, or the selected home for
+a launch recorded before that word, for the hook's root thread or the binding's thread, a single-link regular file the
+user owns whose change time still equals its birth time; the hook's rollout must stay inside that home throughout. A
+stopped Codex job Herdr shows with no foreground is not continued in place. It cannot see a file a process
+executes in place of the launch file while keeping its name and command line, a change of the process's working folder
+after launch, which rollout file the process writes beyond the path the payload names, a lock on another file system
+with the same inode number, a change to the launch file in the millisecond Herdr created the terminal, a rename or link
+of the lock file within one file system timestamp tick of its creation, a rename of a folder above the launch file after
+Herdr created the terminal, or a moved lock where `statx` is unavailable and Node reports its change time as its birth
+time; and, as before, it accepts a forged payload naming another thread of the same Codex process. A stopped Codex job outside a Home is continued, as before, with no process check.
+`307 binds a non-dumpable Codex job by its process, command line, launch file and held thread writer lock`,
+`307 refuses a Codex bind whose process does not hold its thread writer lock, writing no record`,
+`307 refuses a Codex bind whose process is not the launched native Codex file, writing no record`,
+`307 refuses a Codex bind whose rollout leaves its Codex home during the proof, writing no record`,
+`307 refuses a guarded Codex job command without its held thread writer lock` in
+`scripts/lib/codex-hook-adapters.test.mjs`, and
+`307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process`,
+`307 continues a stopped Home Codex job only on its proven process`,
+`307 refuses to continue in place a stopped Codex job that Herdr shows with no foreground`,
+`307 refuses to continue a stopped Codex job whose proven process changes before its stop label is cleared`,
+`307 refuses a Codex process proof that returns no re-verifier` and
+`307 keeps a Codex predecessor whose replacement's proven process changes before the predecessor is removed` in
+`scripts/lib/coordinator.test.mjs` pin it. This grants no other process or thread evidence.
