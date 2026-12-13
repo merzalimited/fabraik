@@ -130,6 +130,7 @@ builder from the Fabraik commit you pin, and keeps the result as the build outpu
    [Phase 2, step 5](#phase-2-hand-the-workflow-its-token) of the Cloudflare example, unchanged: it follows the run
    named `documentation build`, which is why the calling workflow carries that name.
 
+## Open the site on your computer
 
 1. **Write the site profile.** Create `.agents/docs-site.json`. This starting profile builds a site from your
    `README.md` and a `handbook` folder:
@@ -174,8 +175,10 @@ builder from the Fabraik commit you pin, and keeps the result as the build outpu
 
 ## Preview with `fabraik docs preview`
 
-Use this to preview a product's docs on your computer when the product sits inside a Fabraik Home, a project the Fabraik
-workflow installed. Run it from inside that Home's project, launching the command line as
+Use this to preview a product's docs on your computer when the product's worktree sits inside a Fabraik
+[Home](INSTALL-INIT-REFERENCE.md#set-up-a-home), a repository that holds a release lock and no installed workflow.
+The preview builds the product's pages on your computer with your permissions, and an MDX page runs code as it
+builds, so preview only a product whose pages you trust. Run it from inside the Home, launching the command line as
 [Obtain the fixed distribution](INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution) and the install steps do, with
 `product_root` set to the product's worktree root:
 
