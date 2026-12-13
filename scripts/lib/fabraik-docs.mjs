@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
@@ -7,7 +7,7 @@ import { gitEnvironment, honoursFileModes, indexModes, longRealpath } from './fa
 import { loadRelease, quote, validReleaseTag } from './fabraik-release.mjs';
 import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, lockProblem, parseLock, verifyCache } from './home-release.mjs';
 import { holdsHomeLock } from './home-update.mjs';
-import { isWorkTreeRoot } from './init.mjs';
+import { isWorkTreeRoot, sameDirectory } from './init.mjs';
 import { checkContained, isRecord, kindOf } from './runtimes.mjs';
 
 const PACKAGE = 'package.json';
@@ -205,7 +205,16 @@ async function previewInputs({ target, exec, env, platform, home }) {
   } catch (error) {
     return refusal(`target ${quote(target)} cannot be read (${reasonOf(error)}); name the product's top folder with --target DIR`);
   }
-  if (!isWorkTreeRoot(root, gitEnv)) return refusal('target must be a Git worktree root; name its top folder with --target DIR');
+  const notRoot = refusal('target must be a Git worktree root; name its top folder with --target DIR');
+  const top = spawnSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', env: { ...gitEnv, LC_ALL: 'C' } });
+  if (top.error || top.signal) return refusal(`Git could not be run (${top.error ? reasonOf(top.error) : top.signal}); install Git, then run again`, 4);
+  if (top.status === 0) {
+    if (!sameDirectory(top.stdout.replace(/\n$/, ''), root)) return notRoot;
+  } else if (top.stderr.includes('not a git repository')) {
+    return notRoot;
+  } else {
+    return refusal(`Git cannot read the target ${quote(root)} (${top.stderr.trim().split('\n')[0]}); fix what Git reports, then run again`, 4);
+  }
   let homeRoot = dirname(root);
   while (!holdsHomeLock(homeRoot)) {
     if (dirname(homeRoot) === homeRoot) return refusal(`no Fabraik Home holds the product, as no folder above it holds ${LOCK_PATH}; preview a product inside a Home`);
@@ -315,7 +324,7 @@ export async function runDocsPreview({ target, exec, env, platform, home, log, r
     } finally {
       process.off('SIGINT', stop);
     }
-    if (ended.status === 0 || interrupted) status = 0;
+    if (ended.status === 0 || interrupted || ended.signal === 'SIGINT') status = 0;
     else log('docs preview: the preview build failed; its output is above.');
   } catch (error) {
     log(`docs preview: failed (${quote(/** @type {Error} */ (error).message)}).`);
