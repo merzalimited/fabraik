@@ -2122,7 +2122,7 @@ test('ANTI-REGRESSION: docs preview refuses with its named cause before creating
     },
     {
       what: 'a cached file that was edited',
-      cause: /docs\/home-fixture\.md[^]*fabraik check/,
+      cause: /docs\/home-fixture\.md/,
       // The advice fabraik check itself gives for a cache that does not verify.
       advice: `remove the folder after making it writable, then run fabraik init --home ${V3.tag}`,
       make(st) {
@@ -2175,14 +2175,17 @@ test('ANTI-REGRESSION: docs preview refuses with its named cause before creating
     },
     {
       what: 'an absent cache',
-      cause: /fabraik check/,
+      cause: new RegExp(`absent[^]*run fabraik init --home ${V3.tag.replaceAll('.', '\\.')} to rebuild it`),
+      // The advice fabraik check itself gives for an absent cache, which has nothing to remove.
+      advice: `run fabraik init --home ${V3.tag} to rebuild it`,
+      notAdvice: 'remove the folder after making it writable',
       make(st) {
         const fx = home(st, { locked: V3, cache: false });
         return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
       },
     },
   ];
-  for (const { what, cause, advice, make, absent = false } of cases) {
+  for (const { what, cause, advice, notAdvice, make, absent = false } of cases) {
     await t.test(what, async (st) => {
       const made = make(st);
       if (made === undefined) return;
@@ -2194,6 +2197,7 @@ test('ANTI-REGRESSION: docs preview refuses with its named cause before creating
       assert.equal(status, 1, text);
       assert.match(lines.join('\n'), cause, text);
       if (advice !== undefined) assert.ok(text.includes(advice), text);
+      if (notAdvice !== undefined) assert.ok(!text.includes(notAdvice), text);
       assert.deepEqual(calls, [], 'the builder was never started');
       assert.deepEqual(existsSync(parent) ? readdirSync(parent) : [], [], 'no workspace exists');
       if (absent) assert.equal(existsSync(parent), false, 'the docs-preview folder was not created');
