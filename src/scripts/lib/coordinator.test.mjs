@@ -11091,16 +11091,21 @@ test('1159 a resumed Codex job relaunches on its recorded model and effort, not 
 });
 
 // new behaviour: a resumed Codex job's replacement that Herdr shows with no foreground is accepted on its proven native Codex
-// process, proven again before its predecessor is removed. Oracle: the injected process proof, which passes or throws.
+// process, proven again before its predecessor is removed, and a replacement that already exited is refused. Oracle: the
+// injected process proof, which passes or throws.
 test('307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const recorded = { model: 'gpt-6.1-terra', effort: 'high' };
-  const resume = async (proof) => {
+  const resume = async (proof, state) => {
     const resumed = codexJobFixture(true);
     Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
     resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', recorded));
     resumed.launch('t14h', 't90', KEPT_RUN, (receipt) => {
       delete resumed.job.details.t14h.foreground;
+      if (state !== undefined) {
+        Object.assign(resumed.job.details.t14h, { state });
+        Object.assign(resumed.job.terminals.find(({ address }) => address === 't14h') ?? {}, { state });
+      }
       return receipt;
     }, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
     const code = await resumed.start({ proveCodexProcess: proof.prove });
@@ -11121,6 +11126,11 @@ test('307 resumes a Codex job whose replacement Herdr shows with no foreground o
   assert.equal(changed.code, 1, changed.said);
   assert.ok(!removed(changed.job), 'the predecessor is kept');
   assert.ok(changed.said.includes('lacks its proven native Codex process'), changed.said);
+
+  const exited = await resume(codexProcessProof(), 'finished');
+  assert.equal(exited.code, 1, exited.said);
+  assert.ok(!removed(exited.job), 'the predecessor is kept');
+  assert.ok(exited.said.includes('lacks its expected native Codex launch'), exited.said);
 });
 
 // new behaviour

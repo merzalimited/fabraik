@@ -382,7 +382,7 @@ const heldLock = (pid, lockFile) => () => {
 // the flock held on `lockFile` as it is when read, stay readable. `onRead` runs before each served read, for a fact that
 // changes during the proof. Returns the restore.
 function fakeCodexProcess(t, {
-  pid, command, lockFile, dumpable, rollout, binary, cwd, comm = 'codex', tpgid = pid, uid = process.getuid?.(),
+  pid, command, lockFile, dumpable, rollout, binary, cwd, comm = 'codex', pgrp = pid, tpgid = pid, uid = process.getuid?.(),
   locks = heldLock(pid, lockFile), onRead = () => {},
 }) {
   const real = { readFileSync: fs.readFileSync, readdirSync: fs.readdirSync, readlinkSync: fs.readlinkSync, statSync: fs.statSync };
@@ -393,7 +393,7 @@ function fakeCodexProcess(t, {
   };
   const served = {
     readFileSync: {
-      [`${proc}/stat`]: () => [`${pid} (${comm})`, 'S', 1, pid, 2, 1, tpgid, ...Array(13).fill(0), 123].join(' '),
+      [`${proc}/stat`]: () => [`${pid} (${comm})`, 'S', 1, pgrp, 2, 1, tpgid, ...Array(13).fill(0), 123].join(' '),
       [`${proc}/cmdline`]: () => `${command.join('\0')}\0`,
       '/proc/locks': () => locks(),
     },
@@ -830,6 +830,7 @@ test('307 refuses a Codex bind whose process is not its terminal\'s leading Code
   for (const [row, codex] of /** @type {[string, object][]} */ ([
     ['the process is not named codex', { comm: 'node' }],
     ["the process does not lead its terminal's foreground group", { tpgid: 4242 }],
+    ["the process is in its terminal's foreground group but does not lead it", { pgrp: 4242, tpgid: 4242 }],
     ['another user owns /proc/<pid>', { uid: (process.getuid?.() ?? 0) + 1 }],
   ])) {
     assertRefusedBind(await enrolledCodexBind(t, undefined, () => ({ dumpable: true, ...codex })), row, BIND_UNAVAILABLE);

@@ -1617,7 +1617,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "1044563d990c4584344ddfbab59d6545667fd97e007201c17217cce237ce48a7"
+      "sha256": "f6494ad60ef477f1fd22c446afaaed4baed68d535a114805f4f978a8f00c9e8b"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1637,7 +1637,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "54ed477310a9cd35dc40e34993e8acdcfaa4a5c759cf50e164c59e9813115faf"
+      "sha256": "109574e3e7622c54ca29a463381a9c5b550e45c9ea080a6a460b2f1af13fc129"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
