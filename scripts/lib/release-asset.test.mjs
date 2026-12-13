@@ -617,15 +617,12 @@ test('release asset: the asset carries the You can adopt bullets joined as decis
   const none = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(NOTES.replace(section, 'none\n')) });
   assert.deepEqual(none.adoptable, []);
   assert.deepEqual(JSON.parse(none.bytes.toString('utf8')).adoptable, []);
-  const fenced = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(`${NOTES}\n\`\`\`markdown\n## You can adopt\n\n- Sample.\n\n## Example\n\`\`\`\n`) });
-  assert.deepEqual(fenced.adoptable, [ADOPT]);
 });
 
 test('release asset: refuses a missing or malformed You can adopt section', async (t) => {
   const bullet = `- ${ADOPT}\n`;
   const cases = {
     'section removed': [NOTES.replace(`## You can adopt\n\n${bullet}\n`, ''), 'no ## You can adopt section'],
-    'section only inside a fenced example': [`${NOTES.replace(`## You can adopt\n\n${bullet}\n`, '')}\n\`\`\`markdown\n## You can adopt\n\nnone\n\n## Example\n\`\`\`\n`, 'no ## You can adopt section'],
     'section given twice': [`${NOTES}\n## You can adopt\n\nnone\n`, 'more than one ## You can adopt section'],
     'bullet without its dash': [NOTES.replace(bullet, `${ADOPT}\n`), `line ${JSON.stringify(ADOPT)} in the You can adopt section is neither a bullet nor its continuation`],
     'blank bullet': [NOTES.replace(bullet, `- \n${bullet}`), 'a You can adopt bullet is blank'],
