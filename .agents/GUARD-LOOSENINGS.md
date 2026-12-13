@@ -602,7 +602,7 @@ and the process must hold, as `/proc/locks` lists by process and inode, the excl
 `thread-writer-locks/<thread>.lock` under the Codex home the launch's `CODEX_HOME` word names, or the selected home for
 a launch recorded before that word, for the hook's root thread or the binding's thread, a single-link regular file the
 user owns whose change time still equals its birth time; the hook's rollout must stay inside that home throughout. A
-stopped Codex job Herdr shows with no foreground is not continued in place; stopped, it resumes as a replacement. It cannot see a file a process
+stopped Codex job Herdr shows with no foreground is not continued in place; stopped, one of its card's job records resumes as a replacement. It cannot see a file a process
 executes in place of the launch file while keeping its name and command line, a change of the process's working folder
 after launch, which rollout file the process writes beyond the path the payload names, a lock on another file system
 with the same inode number, a change to the launch file in the millisecond Herdr created the terminal, a rename or link
