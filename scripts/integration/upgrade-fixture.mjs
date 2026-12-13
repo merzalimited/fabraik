@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, REGION_END, REGION_START, gitEnvironment, readManifest } from '../lib/factory-sync.mjs';
-import { CANONICAL } from '../lib/fabraik-release.mjs';
+import { CANONICAL, quote } from '../lib/fabraik-release.mjs';
 import { runCheck } from '../lib/fabraik-check.mjs';
 import { runUpdate } from '../lib/fabraik-update.mjs';
 import { STARTER_MARKER, starterPages } from '../lib/init-documents.mjs';
@@ -334,6 +334,11 @@ export async function assertReleaseUpgrade(t, kase) {
   }));
   assert.equal(update, 0, lines.join('\n'));
   assertPublicRequests(candidatePaths);
+  // A move between repositories crosses no catalog, so the list is unavailable and only the candidate's own list follows.
+  assert.deepEqual(lines.filter((line) => line.startsWith('adopt:')), [
+    `adopt: unavailable (${quote(`the installed release is on ${CANONICAL} and the new one on ${PUBLIC_CANONICAL}`)}); read the notes of each release in between`,
+    `adopt: ${CANDIDATE}: none`,
+  ], lines.join('\n'));
   assert.equal(exec.mock.calls.some(({ arguments: [args] }) => isDeepStrictEqual(args, REPO_VIEW)), kase.herdr);
   const upgraded = readManifest(target);
   assert.deepEqual(upgraded.release, releases.candidateReceipt);

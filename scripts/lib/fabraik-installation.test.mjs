@@ -17,7 +17,7 @@ import { validateAnswers } from './init-answers.mjs';
 import { CARRIED_PATHS } from './init.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { installFakeGh } from './fake-gh.mjs';
-import { releaseFetchPreload } from '../integration/init-fixture.mjs';
+import { releaseFetchPreload, releaseReplies } from '../integration/init-fixture.mjs';
 import { sheetLayout, writeSheetStock } from './fabraik-herdr-sheet-fixture.mjs';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import assert from 'node:assert/strict';
@@ -77,7 +77,7 @@ const DEFAULT_CODEX_CONFIG_MODE = process.platform === 'win32' ? 0o100666 : 0o10
 
 /**
  * @typedef {{ path: string, sha256: string, region?: string, executable?: boolean }} FixtureEntry
- * @typedef {{ format: number, tag: string, renderer: number, decisions: string[], requiredSettings: string[], manifest: { canonical: string, entries: FixtureEntry[] }, files: { path: string, base64: string }[] }} FixturePayload
+ * @typedef {{ format: number, tag: string, renderer: number, decisions: string[], requiredSettings: string[], adoptable?: string[], manifest: { canonical: string, entries: FixtureEntry[] }, files: { path: string, base64: string }[] }} FixturePayload
  * @typedef {{ id: number, url: string, tag_name: string, draft: boolean, prerelease: boolean, immutable: boolean, published_at: string | null, assets: { id: number, url: string, name: string, state: string, size: number, digest: string }[] }} FixtureMetadata
  * @typedef {{ payload: FixturePayload, bytes: string, metadata: FixtureMetadata }} Fixture
  * @typedef {{ version: number, seats: { codex?: { builder?: { model: string } } }, [key: string]: unknown }} FixtureSettings
@@ -480,21 +480,29 @@ const NEW_RENDERED = 'model = "gpt-6-luna"\nmodel_reasoning_effort = "medium"\nd
 const NEW_HOOK = 'console.log("next fixture");\n';
 const SETTINGS_PATH = '.agents/factory-settings.json';
 const MANIFEST_PATH = '.agents/factory-manifest.json';
-/** @param {string} tag @param {Record<string, string | Buffer>} files @param {string[]} [requiredSettings] @returns {Fixture} */
-function versionFixture(tag, files, requiredSettings = []) {
+/**
+ * A given `adoptable` makes the release format 2; `canonical` names the repository of its manifest and metadata URLs.
+ * @param {string} tag @param {Record<string, string | Buffer>} files @param {string[]} [requiredSettings]
+ * @param {{ adoptable?: string[], id?: number, publishedAt?: string, canonical?: string }} [release] @returns {Fixture}
+ */
+function versionFixture(tag, files, requiredSettings = [], { adoptable, id, publishedAt, canonical = CANONICAL } = {}) {
   /** @type {FixturePayload} */
-  const payload = { format: 1, tag, renderer: 1, decisions: ['Review shared hook changes.', 'Keep customer files.'], requiredSettings,
-    manifest: { canonical: CANONICAL, entries: Object.entries(files).map(([path, data]) => ({ path, sha256: hash(data), ...(path === 'AGENTS.md' ? { region: 'factory-shared' } : path.startsWith('.githooks/') ? { executable: true } : {}) })) },
+  const payload = { format: adoptable === undefined ? 1 : 2, tag, renderer: 1, decisions: ['Review shared hook changes.', 'Keep customer files.'], requiredSettings, ...(adoptable === undefined ? {} : { adoptable }),
+    manifest: { canonical, entries: Object.entries(files).map(([path, data]) => ({ path, sha256: hash(data), ...(path === 'AGENTS.md' ? { region: 'factory-shared' } : path.startsWith('.githooks/') ? { executable: true } : {}) })) },
     files: Object.entries(files).map(([path, data]) => ({ path, base64: Buffer.from(data).toString('base64') })) };
   const bytes = JSON.stringify(payload); const newer = tag === NEXT_TAG;
-  const id = newer ? 20 : 10;
-  const assetId = newer ? 200 : 100;
-  const metadata = { id, url: `https://api.github.com/repos/${CANONICAL}/releases/${id}`, tag_name: tag, immutable: true, draft: false, prerelease: true, published_at: newer ? '2026-01-02T00:00:00Z' : '2026-01-01T00:00:00Z',
-    assets: [{ id: assetId, url: `https://api.github.com/repos/${CANONICAL}/releases/assets/${assetId}`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(bytes), digest: `sha256:${hash(bytes)}` }] };
+  const releaseId = id ?? (newer ? 20 : 10);
+  const assetId = releaseId * 10;
+  const metadata = { id: releaseId, url: `https://api.github.com/repos/${canonical}/releases/${releaseId}`, tag_name: tag, immutable: true, draft: false, prerelease: true, published_at: publishedAt ?? (newer ? '2026-01-02T00:00:00Z' : '2026-01-01T00:00:00Z'),
+    assets: [{ id: assetId, url: `https://api.github.com/repos/${canonical}/releases/assets/${assetId}`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(bytes), digest: `sha256:${hash(bytes)}` }] };
   return { payload, bytes, metadata };
 }
+/** The tag and asset replies of each fixture in `fixtures`, and a one-page release catalog of the metadata in `catalog`. @param {{ payload: FixturePayload, bytes: string, metadata: FixtureMetadata }[]} fixtures @param {{ metadata: object }[]} [catalog] */
+function catalogReplies(fixtures, catalog = fixtures) {
+  return Object.fromEntries(fixtures.flatMap((fixture) => [[`repos/${CANONICAL}/releases/tags/${fixture.payload.tag}`, JSON.stringify(fixture.metadata)], [`repos/${CANONICAL}/releases/assets/${fixture.metadata.assets[0].id}`, fixture.bytes]]).concat([[`repos/${CANONICAL}/releases?per_page=100`, JSON.stringify([catalog.map(({ metadata }) => metadata)])]]));
+}
 function updateReplies(previous, next) {
-  return Object.fromEntries([previous, next].flatMap((fixture) => [[`repos/${CANONICAL}/releases/tags/${fixture.payload.tag}`, JSON.stringify(fixture.metadata)], [`repos/${CANONICAL}/releases/assets/${fixture.metadata.assets[0].id}`, fixture.bytes]]).concat([[`repos/${CANONICAL}/releases?per_page=100`, JSON.stringify([[previous.metadata, next.metadata]])]]));
+  return catalogReplies([previous, next]);
 }
 function fixtureExec(replies) {
   return (args) => {
@@ -515,13 +523,13 @@ function gitAt(target, ...args) {
 function commitFixture(target) {
   gitAt(target, 'add', '--all'); gitAt(target, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'fixture');
 }
-/** @param {import('node:test').TestContext} t @param {{ settings?: FixtureSettings | null, requiredSettings?: string[], extra?: Record<string, string | Buffer>, added?: Record<string, string | Buffer> }} [options] */
-function updateInstallation(t, { settings = { version: 1, seats: { codex: { builder: { model: 'gpt-6-luna' } } } }, requiredSettings = [], extra = {}, added = {} } = {}) {
+/** @param {import('node:test').TestContext} t @param {{ settings?: FixtureSettings | null, requiredSettings?: string[], extra?: Record<string, string | Buffer>, added?: Record<string, string | Buffer>, nextRelease?: { adoptable?: string[], id?: number, publishedAt?: string }, canonical?: string }} [options] */
+function updateInstallation(t, { settings = { version: 1, seats: { codex: { builder: { model: 'gpt-6-luna' } } } }, requiredSettings = [], extra = {}, added = {}, nextRelease = {}, canonical = CANONICAL } = {}) {
   const base = installation(t);
   // `extra` reaches both releases and the installation; `added` only the next release.
   const oldFiles = { 'AGENTS.md': REGION, '.githooks/fixture': HOOK, [SEAT_PATH]: OLD_SEAT, 'shared/retired.txt': 'Retired shared bytes.\n', ...extra };
   const newFiles = { 'AGENTS.md': 'Next shared rules.\n', '.githooks/fixture': NEW_HOOK, [SEAT_PATH]: NEW_SEAT, 'shared/new.txt': 'New shared bytes.\n', ...extra, ...added };
-  const previous = versionFixture(TAG, oldFiles); const next = versionFixture(NEXT_TAG, newFiles, requiredSettings);
+  const previous = versionFixture(TAG, oldFiles, [], { canonical }); const next = versionFixture(NEXT_TAG, newFiles, requiredSettings, { ...nextRelease, canonical });
   const receipt = { tag: TAG, id: 10, assetId: 100, digest: previous.metadata.assets[0].digest };
   base.put('AGENTS.md', `# Adopter synthetic fixture\n${REGION_START}\n${REGION}${REGION_END}\nAdopter product tail.\n`);
   base.put('.agents/REPOSITORY.md', '# Adopter synthetic profile\nAdopter calculates fixture metrics.\n');
@@ -3903,6 +3911,118 @@ test('update refuses to turn the Herdr add-on off while an add-on copy differs f
   assert.match(lines.join('\n'), /\.agents\/skills\/herdr-setup\/SKILL\.md: edited shared bytes/); assert.match(lines.join('\n'), /nothing was written/);
   assert.deepEqual(snapshot(f.target), before);
   assert.equal(readFileSync(join(f.target, agents), 'utf8'), '# Customer edited Herdr add-on\n');
+});
+
+const PUBLIC_CANONICAL = 'merzalimited/fabraik';
+const SKIPPED_FILES = { 'AGENTS.md': REGION };
+// The private releases an update from TAG to NEXT_TAG skips, and the catalog rows outside that range, which get no reply.
+const SKIPPED_1 = versionFixture('0.1.0-skipped.1', SKIPPED_FILES, [], { id: 11, publishedAt: '2026-01-01T06:00:00Z' });
+const SKIPPED_2 = versionFixture('0.1.0-skipped.2', SKIPPED_FILES, [], { adoptable: ['Standards rule: skipped two.'], id: 12, publishedAt: '2026-01-01T12:00:00Z' });
+const EARLIER = versionFixture('0.0.9-earlier', SKIPPED_FILES, [], { id: 5, publishedAt: '2025-12-31T00:00:00Z' });
+const LATER = versionFixture('0.1.0-later', SKIPPED_FILES, [], { id: 30, publishedAt: '2026-01-03T00:00:00Z' });
+const ADOPT_NEXT = 'adopt: 0.1.0-fixture.2: "Pack: next one."';
+const predatesList = (tag) => `adopt: ${tag}: none (release predates the list)`;
+const adoptUnavailable = (cause) => `adopt: unavailable ("${cause}"); read the notes of each release in between`;
+const adoptLinesOf = (lines) => lines.filter((line) => line.startsWith('adopt:'));
+/** `count` format 1 releases, 0.1.0-skipped.1 onwards, published an hour apart from 01:00 on TAG's day. @param {number} count */
+const skippedReleases = (count) => Array.from({ length: count }, (_, at) => versionFixture(`0.1.0-skipped.${at + 1}`, SKIPPED_FILES, [], { id: 41 + at, publishedAt: `2026-01-01T${String(at + 1).padStart(2, '0')}:00:00Z` }));
+
+// new behaviour: the oracle is the card's criterion 3, each crossed release's own list in the order releaseReplies publishes them.
+test('ANTI-REGRESSION: update prints the adopt lines of each release it crossed in publication order, before the owed Herdr setup line', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const herdrBytes = '# Synthetic Herdr add-on\n';
+  const f = updateInstallation(t, {
+    settings: { version: 1, seats: {} }, extra: { '.agents/skills/herdr-setup/SKILL.md': herdrBytes, '.claude/skills/herdr-setup/SKILL.md': herdrBytes },
+    canonical: PUBLIC_CANONICAL, nextRelease: { adoptable: ['Pack: next one.', 'Setting: "two"\nlines.'] },
+  });
+  f.put(SETTINGS_PATH, JSON.stringify({ version: 1, seats: {}, herdr: true }));
+  const crossed = [
+    f.previous,
+    versionFixture('0.1.0-skipped.1', SKIPPED_FILES, [], { canonical: PUBLIC_CANONICAL }),
+    versionFixture('0.1.0-skipped.2', SKIPPED_FILES, [], { adoptable: ['Standards rule: skipped two.'], canonical: PUBLIC_CANONICAL }),
+    f.next,
+  ];
+  const { publicFetch, attested } = releaseReplies(crossed.map(({ payload: { tag }, bytes }) => ({ canonical: PUBLIC_CANONICAL, tag, bytes, commit: 'a'.repeat(40) })));
+  const releases = `https://api.github.com/repos/${PUBLIC_CANONICAL}/releases`;
+  const [previous, skipped1, skipped2, next] = crossed.map(({ payload: { tag } }) => JSON.parse(publicFetch[`${releases}/tags/${tag}`].body));
+  const outside = (tag, id, publishedAt) => versionFixture(tag, SKIPPED_FILES, [], { id, publishedAt, canonical: PUBLIC_CANONICAL }).metadata;
+  const rows = [outside('0.1.0-later', 30, '2026-01-05T00:00:00Z'), skipped2, next, outside('0.0.9-earlier', 5, '2025-12-31T00:00:00Z'), previous, skipped1];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = String(input);
+    if (url === `${releases}?per_page=100&page=1`) return new Response(JSON.stringify(rows), { status: 200 });
+    if (Object.hasOwn(publicFetch, url)) return new Response(publicFetch[url].body, { status: 200 });
+    throw new Error(`unexpected fetch invocation: ${url}`);
+  });
+  // A private gh route fails the update: only the public releases' attestations are answered.
+  const exec = (args) => {
+    if (args[0] === 'release') return attestationReply(args, { ...attested[PUBLIC_CANONICAL], '@commits': attested['@commits'][PUBLIC_CANONICAL] }, PUBLIC_CANONICAL);
+    throw new Error(`unexpected gh call: ${args.join(' ')}`);
+  };
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, source: '/opt/fabraik', canonical: PUBLIC_CANONICAL, tag: NEXT_TAG, exec, log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.deepEqual(lines.slice(-5, -1), [
+    'adopt: 0.1.0-skipped.1: none (release predates the list)',
+    'adopt: 0.1.0-skipped.2: "Standards rule: skipped two."',
+    'adopt: 0.1.0-fixture.2: "Pack: next one."',
+    'adopt: 0.1.0-fixture.2: "Setting: \\"two\\"\\nlines."',
+  ], lines.join('\n'));
+  assert.match(lines.at(-1) ?? '', /^This machine still owes Herdr setup/);
+  assert.equal(adoptLinesOf(lines).length, 4, lines.join('\n'));
+});
+
+// new behaviour: the oracle is the card's criterion 3, each release's own list or its predating the list.
+test('update after one release, from --from, or across ten skipped releases prints each release\'s own lines', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const nextRelease = { adoptable: ['Pack: next one.'] };
+  const adopted = async (f, fixtures, from) => {
+    const lines = [];
+    const replies = catalogReplies(fixtures, [LATER, ...fixtures, EARLIER]);
+    assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, from, exec: fixtureExec(replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+    return adoptLinesOf(lines);
+  };
+  let f = updateInstallation(t, { nextRelease });
+  assert.deepEqual(await adopted(f, [f.previous, f.next]), [ADOPT_NEXT], 'with the receipt');
+  f = updateInstallation(t, { nextRelease });
+  const unrecorded = JSON.parse(readFileSync(join(f.target, MANIFEST_PATH), 'utf8'));
+  delete unrecorded.release;
+  f.put(MANIFEST_PATH, JSON.stringify(unrecorded)); commitFixture(f.target);
+  assert.deepEqual(await adopted(f, [f.previous, f.next], TAG), [ADOPT_NEXT], 'from --from');
+  f = updateInstallation(t);
+  assert.deepEqual(await adopted(f, [f.previous, f.next]), [predatesList(NEXT_TAG)], 'a format 1 destination');
+  f = updateInstallation(t, { nextRelease });
+  assert.deepEqual(await adopted(f, [f.previous, ...skippedReleases(10), f.next]),
+    [...Array.from({ length: 10 }, (_, at) => predatesList(`0.1.0-skipped.${at + 1}`)), ADOPT_NEXT], 'ten skipped releases');
+});
+
+// new behaviour: the oracle is the plan's fixed cause for each unreadable step; the update itself still succeeds.
+test('ANTI-REGRESSION: update reports the adopt list unavailable with its cause, prints the new release\'s own lines and still exits 0', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const between = (f) => [f.previous, SKIPPED_1, SKIPPED_2, f.next];
+  const deniedAsset = (exec) => (args) => {
+    if (args[0] === 'release' && args[1] === 'verify-asset' && args[2] === '0.1.0-skipped.1') {
+      throw Object.assign(new Error('Command failed: gh release verify-asset\nopen /home/private/attest: permission denied'), { status: 1, stderr: 'open /home/private/attest: permission denied' });
+    }
+    return exec(args);
+  };
+  const cases = [
+    { cause: 'the release catalog of zaingulel/fabraik could not be read', replies: (f) => catalogReplies([f.previous, f.next], [{ metadata: {} }]) },
+    { cause: 'installed release 0.1.0-fixture.1 is not in the release catalog as verified',
+      replies: (f) => catalogReplies([f.previous, f.next], [{ metadata: { ...f.previous.metadata, id: 13, url: `https://api.github.com/repos/${CANONICAL}/releases/13` } }, f.next]) },
+    { cause: 'release 0.1.0-fixture.2 is not in the release catalog as verified',
+      replies: (f) => catalogReplies([f.previous, f.next], [f.previous, { metadata: { ...f.next.metadata, published_at: '2026-01-02T01:00:00Z' } }]) },
+    { cause: 'release 0.1.0-fixture.2 was published before the installed release 0.1.0-fixture.1', publishedAt: '2025-12-31T00:00:00Z', replies: (f) => catalogReplies([f.previous, f.next]) },
+    { cause: 'release 0.1.0-skipped.1 could not be loaded and verified (status 1)', replies: (f) => catalogReplies(between(f)), exec: deniedAsset },
+    { cause: 'release 0.1.0-skipped.1 differs from its catalog entry',
+      replies: (f) => catalogReplies([f.previous, { ...SKIPPED_1, metadata: { ...SKIPPED_1.metadata, published_at: '2026-01-01T07:00:00Z' } }, SKIPPED_2, f.next], between(f)) },
+    { cause: '11 releases lie between 0.1.0-fixture.1 and 0.1.0-fixture.2, more than the 10 an update loads', replies: (f) => catalogReplies([f.previous, f.next], [f.previous, ...skippedReleases(11), f.next]) },
+  ];
+  for (const { cause, publishedAt, replies, exec = (base) => base } of cases) {
+    const f = updateInstallation(t, { nextRelease: { adoptable: ['Pack: next one.'], ...(publishedAt ? { publishedAt } : {}) } });
+    const lines = [];
+    assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: exec(fixtureExec(replies(f))), log: (line) => lines.push(line) }), 0, `${cause}\n${lines.join('\n')}`);
+    assert.deepEqual(adoptLinesOf(lines), [adoptUnavailable(cause), ADOPT_NEXT], cause);
+    assert.doesNotMatch(lines.join('\n'), /\/home\/private/, cause);
+  }
 });
 
 
