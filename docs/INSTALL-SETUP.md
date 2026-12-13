@@ -121,22 +121,54 @@ prove meaningful instructions or a healthy installation.
 
 ## Add packs to an existing install
 
-To add packs after the install, [update to the release](INSTALL-UPDATE.md) that carries them. Then run init again
-with the answers your repository now holds, as [Add the gate after install](INSTALL-WORKFLOW.md#add-the-gate-after-install)
-says, `"directDocs": false` included where you declined the default gate, and add the `packs` answer from
-[the questions](INSTALL-INIT-REFERENCE.md#the-questions). The second run keeps your documents, writes the selected pack
-pages, `docs/packs/<name>.md`, and names any index rows to add to `docs/README.md`.
+To add a pack, copy only its page from the release; you do not run the installer again. Run the commands in the
+Portable Operating System Interface (POSIX) shell, `sh`, that [Before you start](INSTALL-WORKFLOW.md#before-you-start)
+requires; on native Windows that is Git Bash from Git for Windows, because Windows PowerShell does not pass the
+quotation marks inside the step 3 command through to Node.js.
 
-If init refuses only because a carried lint file differs from the release, and refuses no pack page, copy each chosen
-`scripts/lib/init-packs/<name>.md` from the verified release copy to `docs/packs/<name>.md`, where the page's folder is a
-real folder, not a link, and nothing stands at the page. Then add the rows
-[What it keeps](INSTALL-INIT-REFERENCE.md#what-it-keeps) lists that your index lacks.
+1. Take a copy of the release this repository has installed, as
+   [The installed release baseline](INSTALL-CHECK.md#the-installed-release-baseline) identifies it, obtained as
+   [Obtain the fixed distribution](INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution) says. Where that release does
+   not carry the pack, [update to the release](INSTALL-UPDATE.md) that does first.
+2. Prove the copy is that release. `gh release verify <tag> --repo github.com/<canonical repository>`, with the
+   repository `.agents/factory-manifest.json` names as `canonical`, must exit 0 and resolve the tag to the commit that
+   `git --no-replace-objects -C "<copy>" rev-parse "<tag>^{commit}"` prints. Read the pack page and the gate helper
+   from that commit with replacement objects turned off, as the commands in steps 3 and 5 do, never from the copy's
+   working tree, which a local edit can change.
+3. Copy the page by running this command from the repository root, with `{{FABRAIK_DISTRIBUTION}}` replaced by the
+   copy's path, `{{RELEASE_COMMIT}}` by the commit step 2 printed and `{{PACK}}` by the pack's name. It reads the page
+   first, so a failed read changes nothing. It then requires `docs` and any existing packs folder to be real folders,
+   not links or files, creates the packs folder only where it is absent, and writes the page only where nothing at all
+   stands at `docs/packs/{{PACK}}.md`.
 
-Where you kept the default gate, compare your `scripts/lib/docs-route.mjs` with the release's
-`scripts/lib/init-docs-route.mjs`, which refuses the pack pages on the direct route, and carry that refusal into yours
-through a pull request, keeping any exclusions of your own. The gate reads the helper on `main`, so pack pages leave
-the direct route once that change merges. Init names a differing helper when it finishes; this step applies after a
-refused run too.
+   ```sh title="Terminal"
+   node -e '
+   const fs = require("node:fs");
+   const [copy, commit, name] = process.argv.slice(1);
+   const page = require("node:child_process").execFileSync("git",
+     ["--no-replace-objects", "-C", copy, "show", commit + ":scripts/lib/init-packs/" + name + ".md"]);
+   const packs = fs.lstatSync("docs/packs", { throwIfNoEntry: false });
+   if (fs.lstatSync("docs").isDirectory() === false || (packs && packs.isDirectory() === false)) {
+     throw new Error("docs and its packs folder must each be a real folder");
+   }
+   if (packs === undefined) fs.mkdirSync("docs/packs");
+   fs.writeFileSync("docs/packs/" + name + ".md", page, { flag: "wx" });
+   ' "{{FABRAIK_DISTRIBUTION}}" "{{RELEASE_COMMIT}}" "{{PACK}}"
+   ```
+
+   An error naming `EEXIST` means something already stands where the command meant to create the packs folder or the
+   page: stop and find out what put it there rather than remove it. On any other error, fix the cause it names and
+   run the command again.
+4. Add the pack's row to the table in `docs/README.md`, in the form
+   [What it keeps](INSTALL-INIT-REFERENCE.md#what-it-keeps) gives for that pack.
+5. Keep the page off the direct documentation route. Where you kept the default gate, compare your
+   `scripts/lib/docs-route.mjs` with the release's helper, read with
+   `git --no-replace-objects -C "<copy>" show "<commit>:scripts/lib/init-docs-route.mjs"`, which refuses the pack
+   pages, and carry that refusal into yours, keeping any exclusions of your own. Where your repository keeps a custom
+   gate, review its policy as [The documentation route](INSTALL-DOC-ROUTE.md) says and make it refuse
+   `docs/packs/<name>.md`. The gate reads its policy on `main`, so the page leaves the direct route once that change
+   merges.
+6. Merge these changes through a pull request.
 
 By default setup leaves the pack pages as init wrote them, and it applies no configuration; the
 [setup skill](../.agents/skills/fabraik-setup/SKILL.md#1-explore-the-installed-documents-and-product) says when it

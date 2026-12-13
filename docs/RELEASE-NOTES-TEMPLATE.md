@@ -56,6 +56,19 @@ installs, real adoption and publication read-back. Name each missing observation
 - Update: remain on the current release or choose this explicit tag after reviewing its compatibility and decisions;
   retain the original baseline where `--from` is needed.
 - Migration: name each step an update to this release needs, in order, with the check that confirms it, or write none.
+
+## You can adopt
+
+Write one bullet for each pack, optional setting or standards rule this release adds or strengthens since the
+previous release. Start it with its kind, `Pack`, `Setting` or `Standards rule`, then a colon and its name. Then
+say when it applies in plain repository terms, in a sentence starting `Applies where`, and why it helps, in a
+sentence starting `Helps by`. End with two links. After `Held in`, link the file and heading that hold it at this
+tag's address, `https://github.com/{{CANONICAL_REPOSITORY}}/blob/{{TAG}}/` followed by its path and heading anchor, so
+the link shows the text this release shipped. After `Apply it through`, link the existing route that applies it,
+relative to this file where the documentation site publishes that page, as the Changes section links the install
+guide, and at this tag's address otherwise. Continue a long bullet on lines indented two spaces. Link rule text rather
+than copying it, so each rule keeps one home; quote text only where no file in this tag holds it. Where the release
+adds nothing, write `none` as the section's only line.
 ```
 
 ## Where to go next
