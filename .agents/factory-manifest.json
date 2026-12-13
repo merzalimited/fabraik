@@ -259,7 +259,7 @@
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
-      "sha256": "0fdf97b6ea284fcf01c29e5ffef2c2e337d975789c5e3c81d2998723c929e8a4"
+      "sha256": "00b79b3454930d2d9e997d8fb10ae1584cea5f87355f44e73e8e2f46542723b0"
     },
     {
       "path": ".agents/skills/resume/references/deliver-direct.md",
@@ -927,7 +927,7 @@
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
-      "sha256": "0fdf97b6ea284fcf01c29e5ffef2c2e337d975789c5e3c81d2998723c929e8a4"
+      "sha256": "00b79b3454930d2d9e997d8fb10ae1584cea5f87355f44e73e8e2f46542723b0"
     },
     {
       "path": ".claude/skills/resume/references/deliver-direct.md",

@@ -18,7 +18,7 @@ command directly with `BypassSandbox: true` instead: `hc`, `herdr-app`, `gh`, `n
 command that reaches another repository through the network or folders outside the workspace, such as
 `node scripts/board.mjs --all --project <name>` run from a home's root. These need the Herdr socket, the network or
 folders outside the workspace, which the sandbox withholds. Every other command, a read of a file inside the workspace
-included, runs in the sandbox. The Coordinator keeps `--mode auto` and its safety classifier, which still checks each
-bypassed command. Its `ask_question` waits through the plugin's question hook, reports `working` and appears in the
-Inbox. To answer in the tab instead, the owner presses Esc there, which cancels the turn and clears the Inbox item, and
-types the answer; at the deadline the native menu shows in the tab.
+included, still tries the sandbox first. The Coordinator keeps `--mode auto` and its safety classifier, which still
+checks each bypassed command. Its `ask_question` waits through the plugin's question hook, reports `working` and appears
+in the Inbox. To answer in the tab instead, the owner presses Esc there, which cancels the turn and clears the Inbox
+item, and types the answer; at the deadline the native menu shows in the tab.
