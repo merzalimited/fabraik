@@ -13002,6 +13002,9 @@ const productKinds = (labels, types) => `export const TRACKER = 'github';
 export const KIND_LABELS = ${JSON.stringify(labels)};
 ${types ? `export const KIND_TYPES = ${JSON.stringify(types)};` : ''}`;
 const cardKindsFailures = (said) => said.match(/^FAIL [^.]+(?=\.)/gm);
+// The host's own labels with the task label replaced by one longer than every label it joins, so it is unique and the
+// map differs from the Home's labels whatever the host's board configuration declares.
+const NOT_HOME_KIND_LABELS = { ...KIND_LABELS, task: Object.values(KIND_LABELS).join('-') };
 
 // new behaviour: the entry records the card kinds the product declares, which enrollment prints to record
 test('Home enrollment checks the recorded card kinds against an organization product that declares types', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
@@ -13035,7 +13038,7 @@ test('Home enrollment expects the label product\'s own card kinds', { skip: NO_E
 
 // new behaviour: a clone with no scripts/lib/board-config.mjs takes the Home's own labels
 test('Home enrollment expects the Home\'s labels as card kinds for a script-free clone', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const matching = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: HOME_KIND_LABELS } } })(0);
+  const matching = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: KIND_LABELS } } })(0);
   assert.match(matching, /^PASS Card kinds\b/m, matching);
 });
 
@@ -13087,8 +13090,7 @@ test('Home enrollment prints the whole card-kind value to record after a failed 
 
 // new behaviour: a script-free clone's entry may declare its own labels, and types only where the board is an organization's
 test("Home enrollment accepts a script-free clone's declared card kinds, types only on an organization board", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const custom = { ...HOME_KIND_LABELS, task: 'chore' };
-  const labelsOnly = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: custom } } })(0);
+  const labelsOnly = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: NOT_HOME_KIND_LABELS } } })(0);
   assert.match(labelsOnly, /^PASS Card kinds\b/m, labelsOnly);
 
   const typed = { labels: HOME_KIND_LABELS, types: ORG_KIND_TYPES };
@@ -13101,18 +13103,17 @@ test("Home enrollment accepts a script-free clone's declared card kinds, types o
 
   const none = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: undefined } })(1);
   assert.deepEqual(cardKindsFailures(none), ['FAIL Card kinds'], none);
-  assert.ok(none.includes(`Record "cardKinds": ${JSON.stringify({ labels: HOME_KIND_LABELS })}`), `the Home's labels are recorded; ${none}`);
+  assert.ok(none.includes(`Record "cardKinds": ${JSON.stringify({ labels: KIND_LABELS })}`), `the Home's labels are recorded; ${none}`);
 });
 
 // new behaviour: card #249, review repair F. Oracle: the repair plan's recorded value, the entry's own hand-written labels
 // with its types dropped, never the Home's labels.
 test("Home enrollment records a script-free clone's own labels when it declares types on a personal board", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const custom = { ...HOME_KIND_LABELS, task: 'chore' };
-  const said = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: custom, types: ORG_KIND_TYPES } } })(1);
+  const said = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: NOT_HOME_KIND_LABELS, types: ORG_KIND_TYPES } } })(1);
   assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], said);
   const recorded = said.split('\n').filter((line) => line.startsWith('Record "cardKinds": '));
   assert.equal(recorded.length, 1, said);
-  assert.deepEqual(JSON.parse(recorded[0].slice('Record "cardKinds": '.length)), { labels: custom });
+  assert.deepEqual(JSON.parse(recorded[0].slice('Record "cardKinds": '.length)), { labels: NOT_HOME_KIND_LABELS });
 });
 
 // new behaviour: a recorded value that is not a card-kind declaration is named, with its problem
