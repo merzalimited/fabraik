@@ -12546,6 +12546,25 @@ test('89 resumes a finished Home Codex job whose tab Herdr removed, in the job t
   assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `the predecessor is removed\n${said}`);
 });
 
+// existing behaviour: a finished Home Codex job the placement read lists once in its bound tab is placed by that read alone, as at the job base; the herdr.tab label is read only where the bound tab is gone. Oracle: the job base, which resumed this record, and the fifty-fourth guard loosening, which keeps the exact placement rule where the bound tab is listed.
+test('ANTI-REGRESSION: 89 a finished Home Codex job still listed once in its bound tab resumes there whatever its tab label names', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { job, start } = enrolledCodexJob(t);
+  job.details.t11.labels['herdr.tab'] = 'tbelse';
+  const status = await start();
+  const said = job.lines.join('\n');
+  assert.equal(status, 0, said);
+  const [run, ...more] = job.runs();
+  assert.deepEqual(more, [], said);
+  assert.ok(runLabels(run).includes('herdr.tab=tbprojjob5'), runLabels(run).join(' '));
+  assert.ok(!job.app.some((args) => args[1] === 'tab.new'), said);
+  const launched = run.slice(run.indexOf('--json') + 2);
+  const resumeAt = launched.indexOf('resume');
+  assert.deepEqual(launched.slice(resumeAt, resumeAt + 2), ['resume', '9cfca99b-cf2b-447c-a7c8-bfca98b32db7'], run.join(' '));
+  assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
+  assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `the predecessor is removed\n${said}`);
+});
+
 // new behaviour: the replacement of a Home Codex job whose start opened its tab is confirmed only on that tab, so a replacement
 // bound to any other tab is refused and the predecessor is kept. Oracle: the tab the start opened, tb-job-5, and the binding
 // recorded for t20 naming tbelse.
