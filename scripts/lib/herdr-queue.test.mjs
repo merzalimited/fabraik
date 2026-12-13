@@ -2653,6 +2653,12 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
       start(cx);
       await drain(before);
     };
+    // Presses a drawn control, as Herdr does unless it is off, and settles what the press started.
+    const click = (button) => {
+      const before = pending.length;
+      if (!isDisabled(button)) button.click({}, cx);
+      return settled(before);
+    };
     const render = () => {
       rendering = true;
       let tree;
@@ -2664,10 +2670,10 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
       assert.deepEqual(madeWhileRendering, [], 'the panel makes no InputState while it renders');
       return tree;
     };
-    return { copy, pending, cx, panel, settled, drain, task, render };
+    return { copy, pending, cx, panel, settled, drain, task, click, render };
   };
   const main = copyOf();
-  const { pending, cx, panel, settled, drain, task, render } = main;
+  const { pending, cx, panel, settled, drain, task, click, render } = main;
   if (!lifecycle) panel.init({}, { ...cx, spawn() {} });
   host = {
     panel,
@@ -2708,6 +2714,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
         cx: other.cx,
         render: other.render,
         task: other.task,
+        click: other.click,
         get notified() { return other.copy.notified; },
         started: () => { activeProps = copyProps; return other.task((recording) => other.panel.init({}, recording)); },
       };
@@ -2722,11 +2729,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
       await new Promise((resolve) => { setImmediate(resolve); });
       await drain(before);
     },
-    click: (button) => {
-      const before = pending.length;
-      if (!isDisabled(button)) button.click({}, cx);
-      return settled(before);
-    },
+    click,
     emit: (input, event) => { for (const handler of input.state.handlers[event]) handler({}, cx); },
     type: (input, text) => {
       input.state.text = text;
@@ -3171,8 +3174,8 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
 });
 
 // Card #858, criterion 5: the queue reads its tracker only when opened or refreshed, so no view starts a timer. The panel
-// reads only the waiting menus and runs no `refresh` or `report`; an overlay view runs one `refresh` as it starts and one
-// more at each press of its Refresh control, which is off while a refresh runs.
+// reads only the waiting menus and runs no `refresh` or `report`; an overlay view opened over a saved read it may not reuse
+// runs one `refresh` as it starts.
 const LIFECYCLE_VIEWS = [
   { name: 'Decisions', props: { view: 'decisions' } },
   { name: 'the Floor', props: { view: 'floor' } },
@@ -3196,32 +3199,120 @@ test('no view starts a timer once it has started, and the panel runs no refresh 
   assert.deepEqual(ran(panel), [queueCall('menus', '[]')], 'the panel runs only its read of the waiting menus as it starts');
 });
 
-test('a view runs one refresh per press of its Refresh control, which is off while one runs, and the panel has no such control', async () => {
-  for (const view of LIFECYCLE_VIEWS) {
-    let release = /** @type {(() => void) | null} */ (null);
-    let hold = false;
-    const host = await loadPanel((_program, args) => (hold && args[1] === 'refresh' ? new Promise((resolve) => { release = () => resolve(OK); }) : OK),
-      view.props, { lifecycle: true });
-    host.setCache(panelCache([queueItem('merge', 5)]));
-    await host.started();
-    assert.equal(refreshesOf(host).length, 1, `${view.name}: one refresh after it starts`);
-    assert.ok(!isDisabled(named(host.render(), 'Refresh')), `${view.name}: Refresh is on once the start-up refresh ends`);
+// Card #327: Decisions, the Floor and the Board share one read of the tracker. A read the test holds is one refresh the
+// stub keeps waiting: refresh n resolves `reached(n)` as it arrives and waits until `release(n, cache)` has `write` set
+// `cache`, as queue.mjs writes its read, and succeeds, or until `fail(n, cause)` fails it with `cause` as its last line;
+// every other command succeeds at once. Ending a refresh that has not arrived fails the test.
+function heldReads(write) {
+  const reads = [];
+  const readOf = (n) => {
+    while (reads.length < n) {
+      const read = { arrived: false };
+      read.reached = new Promise((resolve) => { read.arrive = resolve; });
+      read.result = new Promise((resolve) => { read.end = resolve; });
+      reads.push(read);
+    }
+    return reads[n - 1];
+  };
+  const arrived = (n) => {
+    const read = readOf(n);
+    assert.ok(read.arrived, `refresh ${n} has arrived before the test ends it`);
+    return read;
+  };
+  let made = 0;
+  return {
+    exec: (/** @type {string} */ _program, /** @type {string[]} */ args) => {
+      if (args[1] !== 'refresh') return OK;
+      const read = readOf((made += 1));
+      read.arrived = true;
+      read.arrive();
+      return read.result;
+    },
+    reached: (n) => readOf(n).reached,
+    release: (n, cache) => {
+      const read = arrived(n);
+      write(cache);
+      read.end(OK);
+    },
+    fail: (n, cause) => { arrived(n).end({ code: 1, stdout: '', stderr: `${cause}\n` }); },
+  };
+}
+// Waits one turn of the event loop, by which every promise already settling has run on, a held read's included.
+const nextTurn = () => new Promise((resolve) => { setImmediate(resolve); });
+// A read of board a, card 5 in progress, begun `age` ms before now, or giving no start where `age` is null.
+const readOfAge = (age, fields = {}) => ({
+  ...panelCache([]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress')] })],
+  ...(age === null ? {} : { readStartedAt: new Date(Date.now() - age).toISOString() }), ...fields,
+});
+// A view header's Refresh control, found by its icon whatever its label says.
+const REFRESH_ICON = 'mods/fabraik-queue/refresh.svg';
+function refreshControl(tree) {
+  const found = buttonsIn(tree).filter((button) => iconPaths(button).includes(REFRESH_ICON));
+  assert.equal(found.length, 1, `exactly one Refresh control is drawn, found ${found.length}`);
+  return found[0];
+}
+// What a view header draws of the shared read: the texts before Refresh in its row, in order, the row itself, the colour
+// its icon is drawn in (the last one set on the way down from the control to the icon), its label and whether it is off.
+function readHeader(tree) {
+  const button = refreshControl(tree);
+  const row = [...walk(tree)].find(([node]) => node === button)?.[1];
+  const parents = new Map();
+  for (const [node, parent] of walk(button)) parents.set(node, parent);
+  const path = [];
+  for (let node = nodesOf(button, 'svg')[0]; node; node = parents.get(node)) path.unshift(node);
+  return {
+    before: row.kids.slice(0, row.kids.indexOf(button)).map(flatText),
+    row,
+    icon: path.flatMap((node) => called(node, 'text_color')).at(-1)?.[0],
+    label: labelOf(button),
+    off: isDisabled(button),
+  };
+}
 
-    hold = true;
-    const pressing = host.click(named(host.render(), 'Refresh'));
-    assert.equal(refreshesOf(host).length, 2, `${view.name}: a press runs one more refresh`);
-    assert.ok(isDisabled(named(host.render(), 'Refresh')), `${view.name}: Refresh is off while the refresh runs`);
-    assert.ok(release, `${view.name}: the held refresh is waiting`);
-    release();
-    await pressing;
-    assert.equal(refreshesOf(host).length, 2, `${view.name}: the press runs no third refresh`);
-    assert.ok(!isDisabled(named(host.render(), 'Refresh')), `${view.name}: Refresh is on again once it ends`);
+// new behaviour: Refresh is never off for a running read; a press while one runs queues one more, which begins only once
+// the running read ends, and the header says so at once. Expectations from card #327's criterion "joining or queueing one
+// follow-up ... clear active status" and the plan's Header state table; the panel part is carried from card #858.
+test('Refresh stays on during a read, shows it at once, and any number of presses queue exactly one more read, begun after the first ends', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  for (const view of LIFECYCLE_VIEWS) {
+    let holding = false;
+    /** @type {PanelHost} */
+    let host;
+    const reads = heldReads((cache) => host.setCache(cache));
+    host = await loadPanel((program, args) => (holding ? reads.exec(program, args) : OK), view.props, { lifecycle: true });
+    host.setCache(readOfAge(1000));
+    await host.started();
+    const before = refreshesOf(host).length;
+    const begun = () => refreshesOf(host).length - before;
+
+    holding = true;
+    const idle = host.notified;
+    const presses = [host.click(refreshControl(host.render()))];
+    assert.equal(readHeader(host.render()).off, false, `${view.name}: Refresh stays on while the read its press began runs`);
+    assert.ok(host.notified > idle, `${view.name}: the press redraws the view at once`);
+    assert.equal(readHeader(host.render()).before[0], 'Reading', `${view.name}: the header says Reading at once`);
+    await reads.reached(1);
+
+    const running = host.notified;
+    presses.push(host.click(refreshControl(host.render())), host.click(refreshControl(host.render())));
+    assert.ok(host.notified > running, `${view.name}: a press during the read redraws the view`);
+    assert.equal(readHeader(host.render()).before[0], 'Reading, one more queued', `${view.name}: the header says one more read is queued`);
+    assert.equal(begun(), 1, `${view.name}: presses during a read begin no read while it runs`);
+
+    reads.release(1, readOfAge(0));
+    await nextTurn();
+    assert.equal(begun(), 2, `${view.name}: the queued read begins once the first ends`);
+    await reads.reached(2);
+    reads.release(2, readOfAge(0));
+    await Promise.all(presses);
+    assert.equal(begun(), 2, `${view.name}: any number of presses during one read queue exactly one more`);
+    assert.equal(readHeader(host.render()).off, false, `${view.name}: Refresh is on once the reads end`);
     assert.deepEqual(host.timers, [], `${view.name} starts no timer`);
   }
   const panel = await loadPanel(OK, {}, { lifecycle: true });
   panel.setCache(panelCache([queueItem('merge', 5)]));
   await panel.started();
-  assert.ok(!buttonsIn(panel.render()).some((button) => controlName(button) === 'Refresh' || iconPaths(button).includes('mods/fabraik-queue/refresh.svg')),
+  assert.ok(!buttonsIn(panel.render()).some((button) => controlName(button) === 'Refresh' || iconPaths(button).includes(REFRESH_ICON)),
     'the panel draws no Refresh control');
 });
 
@@ -5517,6 +5608,309 @@ test('a Refresh press, a card sheet opening and Read it in Decisions each run a 
   const decisions = inbox.copy(inbox.overlays[0].props);
   await decisions.started();
   assert.deepEqual(refreshes(inbox), ['refresh'], 'the view Read it in Decisions opens runs one refresh');
+});
+
+// new behaviour: a view that opens while a read runs follows that read and any queued one instead of starting its own, a
+// view whose load spans a read's end takes the newer read, and Read it in Decisions asks for a read of its own.
+// Expectations from card #327's criterion 1 and "Read it in Decisions ... the read", and the plan's Header state table.
+test('views opened while a read runs join it and follow it and a queued read to their ends, a view whose load spans a read\'s end takes the newer read, and Read it in Decisions queues a read of its own', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const BOARD_A = { view: 'board', repository: '/repos/a' };
+  const word = (view) => readHeader(view.render()).before[0];
+  const heldScene = async (props) => {
+    const host = await loadPanel((program, args) => reads.exec(program, args), props, { lifecycle: true });
+    const reads = heldReads((cache) => host.setCache(cache));
+    return { host, reads };
+  };
+
+  // (a) Floor and Board open while Decisions' read runs: they take no read of their own, and draw and redraw it.
+  const joined = await heldScene(DECISIONS);
+  joined.host.setCache(readOfAge(null));
+  const openings = [joined.host.started()];
+  await joined.reads.reached(1);
+  const floor = joined.host.copy(FLOOR);
+  const board = joined.host.copy(BOARD_A);
+  openings.push(floor.started(), board.started());
+  await nextTurn();
+  assert.equal(refreshesOf(joined.host).length, 1, '(a) a view opened while a read runs begins no read of its own');
+  const drawn = [['Decisions', joined.host], ['the Floor', floor], ['the Board', board]].map(([name, view]) => {
+    assert.ok(view.notified > 0, `(a) ${name} draws as it opens`);
+    assert.equal(word(view), 'Reading', `(a) ${name} says Reading while the read runs`);
+    return [name, view, view.notified];
+  });
+  joined.reads.release(1, readOfAge(0));
+  await nextTurn();
+  for (const [name, view, before] of drawn) {
+    assert.ok(view.notified > before, `(a) ${name} redraws as the read ends`);
+    assert.notEqual(word(view), 'Reading', `(a) ${name} no longer says Reading once the read ends`);
+  }
+  await Promise.all(openings);
+  assert.equal(refreshesOf(joined.host).length, 1, '(a) the views ran one read between them');
+
+  // (b) A press in Decisions queues one more read; a Floor opened then follows both to their ends.
+  const queued = await heldScene(DECISIONS);
+  queued.host.setCache(readOfAge(null));
+  const queuing = [queued.host.started()];
+  await queued.reads.reached(1);
+  queuing.push(queued.host.click(refreshControl(queued.host.render())));
+  const follower = queued.host.copy(FLOOR);
+  queuing.push(follower.started());
+  await nextTurn();
+  assert.equal(word(follower), 'Reading, one more queued', '(b) the Floor says one more read is queued');
+  const atFirst = follower.notified;
+  queued.reads.release(1, readOfAge(0));
+  await nextTurn();
+  assert.equal(refreshesOf(queued.host).length, 2, '(b) the queued read begins once the first ends');
+  await queued.reads.reached(2);
+  assert.equal(word(follower), 'Reading', '(b) the Floor says Reading for the queued read');
+  assert.ok(follower.notified > atFirst, '(b) the Floor redraws as the first read ends');
+  const atSecond = follower.notified;
+  queued.reads.release(2, readOfAge(0));
+  await nextTurn();
+  assert.notEqual(word(follower), 'Reading', '(b) the Floor is idle once the queued read ends');
+  assert.ok(follower.notified > atSecond, '(b) the Floor redraws as the queued read ends');
+  await Promise.all(queuing);
+
+  // (c) A Floor whose load took snapshot A as Decisions' read wrote snapshot B draws B, and reads nothing more.
+  const titled = (title, age) => readOfAge(age, { boards: [floorBoard('a', { cards: [floorCard(5, title, 'In progress')] })] });
+  const spanned = await heldScene(DECISIONS);
+  spanned.host.setCache(titled('Snapshot A', 1000));
+  const spanning = [spanned.host.started()];
+  await nextTurn();
+  spanning.push(spanned.host.click(refreshControl(spanned.host.render())));
+  await spanned.reads.reached(1);
+  let openLoad = () => {};
+  spanned.host.cacheGate = new Promise((resolve) => { openLoad = () => resolve(undefined); });
+  const late = spanned.host.copy(FLOOR);
+  spanning.push(late.started());
+  await nextTurn();
+  spanned.reads.release(1, titled('Snapshot B', 0));
+  spanned.host.cacheGate = null;
+  await nextTurn();
+  openLoad();
+  await nextTurn();
+  assert.equal(refreshesOf(spanned.host).length, 1, '(c) the Floor whose load spanned the read\'s end begins no read');
+  const shown = strings(late.render());
+  assert.ok(shown.includes('Snapshot B') && !shown.includes('Snapshot A'), `(c) the Floor draws the newer read: ${shown.join(' | ')}`);
+  await Promise.all(spanning);
+
+  // (d) Decisions opened by Read it in Decisions, while a read runs over a young clean read, queues a read of its own.
+  const asked = await heldScene(DECISIONS);
+  asked.host.setCache(readOfAge(1000));
+  const asking = [asked.host.started()];
+  await nextTurn();
+  asking.push(asked.host.click(refreshControl(asked.host.render())));
+  await asked.reads.reached(1);
+  asking.push(asked.host.copy({ view: 'decisions', fresh: true }).started());
+  await nextTurn();
+  asked.reads.release(1, readOfAge(0));
+  await nextTurn();
+  assert.equal(refreshesOf(asked.host).length, 2, '(d) Read it in Decisions queues a read begun after the running one');
+  asked.reads.release(2, readOfAge(0));
+  await Promise.all(asking);
+  assert.equal(refreshesOf(asked.host).length, 2, '(d) two reads ran in all');
+});
+
+// new behaviour: a view reuses a clean read younger than 30 seconds, and a Board so opened still reads its merge reports.
+// Expectations from card #327's "Reuse a clean cached snapshot younger than 30 seconds when opening or switching".
+test('a view opening within 30 seconds of a clean read draws it with its read time and reads nothing, and a Board so opened still reads its merge reports', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const sha = 'a'.repeat(40);
+  const merged = [{ sha, at: localTime(12, 9, 5), subject: 'Merged one (#10)' }];
+  const read = (age) => readOfAge(age, { boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress')], merged })] });
+  for (const view of LIFECYCLE_VIEWS) {
+    const young = await loadPanel(OK, view.props, { lifecycle: true });
+    young.setCache(read(29_999));
+    await young.started();
+    assert.equal(refreshesOf(young).length, 0, `${view.name}: a clean read begun 29 999 ms ago is drawn and nothing is read`);
+    assert.ok([...walk(young.render())].some(([node]) => flatText(node) === 'Read at 12:00'), `${view.name}: the read time is drawn`);
+    if (view.props.view === 'board') {
+      assert.deepEqual(ran(young).filter(({ args }) => args[1] === 'report'), [queueCall('report', `/repos/a@${sha}`)], `${view.name}: its merge's report is read`);
+    }
+    const old = await loadPanel(OK, view.props, { lifecycle: true });
+    old.setCache(read(30_000));
+    await old.started();
+    assert.equal(refreshesOf(old).length, 1, `${view.name}: a clean read begun 30 000 ms ago is read again`);
+  }
+});
+
+// new behaviour: only a read with nothing unread is reused; a Ready order the cache could not read is judged only on a board
+// whose cards take places. Expectations from card #327's "a snapshot with repository problems is not silently treated as
+// clean" and the plan's Clean and young rules.
+test('a read with any problem, unread board, order, card or part, malformed boards, a failed read since, or no trusted start is read again on opening', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const BOARD_A = { view: 'board', repository: '/repos/a' };
+  const ready = (orders) => orders.map((order, index) => boardCard(index + 4, `Work ${index + 1}`, 'Ready', order));
+  const withBoard = (fields) => readOfAge(1000, { boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress')], ...fields })] });
+  const withCard = (fields) => withBoard({ cards: [floorCard(5, 'Ship it', 'In progress', fields)] });
+  const ORDER_UNREAD = 'the order file was not readable';
+  for (const [why, cache, reads] of [
+    ['a problem line', readOfAge(1000, { problems: ['the machine record is unreadable'] }), 1],
+    ['a digest it could not read', readOfAge(1000, { digestUnread: ['/repos/a'] }), 1],
+    ['boards that are not a list', readOfAge(1000, { boards: {} }), 1],
+    ['an unreadable board', withBoard({ unreadable: 'the board read failed' }), 1],
+    ['a repeated card', withBoard({ cards: [floorCard(1, 'Twice', 'Ready'), floorCard(1, 'Twice', 'Ready')] }), 1],
+    ['Ready orders that skip a place where cards take places', withBoard({ cards: ready([1, 3]), places: true }), 1],
+    ['an order it could not read where cards take places', withBoard({ cards: ready([1, 2]), places: true, orderUnread: ORDER_UNREAD }), 1],
+    ['a card outcome it could not read', withCard({ outcome: { unread: 'a code fence is left open' } }), 1],
+    ['a card it could not read', withCard({ unread: 'its labels are not text' }), 1],
+    ['a Show me first marker it could not read', withCard({ showFirst: { unread: 'its labels are not text' } }), 1],
+    ['waits it could not read', withBoard({ waitsOnUnread: ['approvals'] }), 1],
+    ['no read start', readOfAge(null), 1],
+    ['a read start later than now', readOfAge(-1000), 1],
+    ['an order it could not read where cards take no places', withBoard({ cards: ready([1, 2]), places: false, orderUnread: ORDER_UNREAD }), 0],
+  ]) {
+    const host = await loadPanel(OK, BOARD_A, { lifecycle: true });
+    host.setCache(cache);
+    await host.started();
+    assert.equal(refreshesOf(host).length, reads, `a young read with ${why}: ${reads} read as the view opens`);
+  }
+
+  const failing = await loadPanel((_program, args) => (args[1] === 'refresh' ? { code: 1, stdout: '', stderr: 'the tracker could not be reached\n' } : OK),
+    BOARD_A, { lifecycle: true });
+  failing.setCache(readOfAge(null));
+  await failing.started();
+  failing.setCache(readOfAge(1000));
+  const before = refreshesOf(failing).length;
+  await failing.copy(BOARD_A).started();
+  assert.equal(refreshesOf(failing).length - before, 1, 'a young clean read with a failed read since: 1 read as the view opens');
+});
+
+// new behaviour: a card sheet or a Board write in one view is confirmed only by a read begun after it, never by a read held
+// in another view that began first, though both start in the same millisecond. Expectations from card #327's "card sheets
+// and post-write confirmations still require fresh reads" and the plan's Card sheets and Board writes rules.
+test('a sheet or Board write in one view never takes a read held in another: it stays earlier or unconfirmed until its own read lands, even in the same millisecond, and says so if that read fails', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const at = new Date(NOON_12TH).toISOString();
+  const CAUSE = 'the tracker could not be reached';
+  const reading = "Reading this card's current state. Until that read lands, this is the earlier read.";
+  const read = (cards, items = [], fields = {}) => ({ ...panelCache(items), boards: [floorBoard('a', { cards })], ...fields });
+  const earlier = (fields) => read([floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })], [queueItem('merge', 5)], fields);
+  const heldScene = async (cache) => {
+    const host = await loadPanel((program, args) => reads.exec(program, args), DECISIONS, { lifecycle: true });
+    const reads = heldReads((written) => host.setCache(written));
+    host.setCache(cache);
+    const tasks = [host.started()];
+    await reads.reached(1);
+    return { host, reads, tasks };
+  };
+
+  for (const ends of ['succeeds', 'fails']) {
+    // A Floor opened during Decisions' read opens card 5's sheet: the sheet's read is the one after it.
+    const { host, reads, tasks } = await heldScene(earlier());
+    const floor = host.copy(FLOOR);
+    tasks.push(floor.started());
+    await nextTurn();
+    tasks.push(floor.click(sheetTileOf(floor, sheetKey(5))));
+    await nextTurn();
+    assert.equal(refreshesOf(host).length, 1, `sheet, read 2 ${ends}: a sheet opened during another view's read begins no read while it runs`);
+    reads.release(1, earlier({ readStartedAt: at }));
+    await nextTurn();
+    assert.equal(refreshesOf(host).length, 2, `sheet, read 2 ${ends}: the sheet's read begins once the held read ends`);
+    await reads.reached(2);
+    assertLines(sheetLines(floor), [reading, 'Awaiting your yes'], [], `sheet, read 2 ${ends}: the held read, begun the same millisecond, leaves the sheet reading`);
+    if (ends === 'succeeds') {
+      reads.release(2, read([floorCard(5, 'Ship it', 'In progress')], [], { readStartedAt: at }));
+      await nextTurn();
+      assertLines(sheetLines(floor), ['Building'], [reading, 'Awaiting your yes'], 'sheet, read 2 succeeds: the sheet draws the new state');
+    } else {
+      reads.fail(2, CAUSE);
+      await nextTurn();
+      assertLines(sheetLines(floor), [`Current state not read: ${CAUSE}. This is the earlier read.`, 'Awaiting your yes'], [reading], 'sheet, read 2 fails: the sheet says its read failed');
+    }
+    await Promise.all(tasks);
+  }
+
+  const drawn = ['Move card 1 to Ready', 'Move card 4 back to Backlog', 'Move card 6 back to Backlog', 'Move card 6 up to place 1'];
+  for (const ends of ['succeeds', 'fails']) {
+    // A Board opened during Decisions' read moves card 1: the write's receipt waits for the read after it.
+    const { host, reads, tasks } = await heldScene(moveCache());
+    const board = host.copy({ view: 'board', repository: '/repos/a' });
+    tasks.push(board.started());
+    await nextTurn();
+    tasks.push(board.click(named(board.render(), 'Move card 1 to Ready')));
+    await nextTurn();
+    assert.equal(refreshesOf(host).length, 1, `Board, read 2 ${ends}: a write during another view's read begins no read while it runs`);
+    assert.ok(strings(board.render()).includes(MOVED_TO_READY), `Board, read 2 ${ends}: the write's receipt shows`);
+    reads.release(1, { ...moveCache(), readStartedAt: at });
+    await nextTurn();
+    const held = board.render();
+    assert.ok(strings(held).includes(MOVED_TO_READY), `Board, read 2 ${ends}: the held read, begun the write's millisecond, keeps the receipt`);
+    for (const name of drawn) assert.ok(isDisabled(named(held, name)), `Board, read 2 ${ends}: ${name} stays off with the receipt`);
+    assert.equal(refreshesOf(host).length, 2, `Board, read 2 ${ends}: the write's read begins once the held read ends`);
+    await reads.reached(2);
+    assert.ok(strings(board.render()).includes(MOVED_TO_READY), `Board, read 2 ${ends}: the receipt shows while the write's read runs`);
+    if (ends === 'succeeds') {
+      reads.release(2, { ...moveCache(READIED_CARDS), readStartedAt: at });
+      await nextTurn();
+      assert.ok(!strings(board.render()).includes(MOVED_TO_READY), 'Board, read 2 succeeds: the receipt clears');
+    } else {
+      reads.fail(2, CAUSE);
+      await nextTurn();
+      const failed = strings(board.render());
+      assert.ok(!failed.includes(MOVED_TO_READY), 'Board, read 2 fails: the receipt clears');
+      assert.ok(failed.includes(`Refresh failed: ${CAUSE}`), `Board, read 2 fails: the failure shows: ${failed.join(' | ')}`);
+    }
+    await Promise.all(tasks);
+  }
+});
+
+// new behaviour: every view's header shows a running, queued or failed read beside its read time, and a failure stays
+// until a read succeeds. Expectations from the plan's Header state table and Visual direction, drawn on the graphite
+// scene, whose shades are the mockup's.
+test('every view shows a running, queued or failed read beside the read time and keeps Refresh failed until a read succeeds, a retry showing as reading', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const STAMP = 'Read at 12:00';
+  const CAUSE = 'the tracker could not be reached';
+  const shades = MOCKUP_SHADES.graphite;
+  const RUNNING = { icon: shades.working, label: 'Refresh, reading now' };
+  const QUEUED = { icon: shades.working, label: 'Refresh, one more read queued' };
+  const FAILED = { icon: shades.blocked, label: 'Refresh, the last read failed' };
+  const IDLE = { icon: MOCKUP.graphite.muted, label: 'Refresh' };
+  const assertHeader = (view, before, state, failure, why) => {
+    const tree = view.render();
+    const header = readHeader(tree);
+    assert.deepEqual(header.before, before, `${why}: the texts before Refresh`);
+    if (before.length > 0 && before[0] !== STAMP) assert.equal(colourOf(header.row, before[0]), shades.working, `${why}: ${before[0]} is in working's text shade`);
+    assert.deepEqual({ icon: header.icon, label: header.label }, state, `${why}: the Refresh icon's colour and label`);
+    assert.equal(header.off, false, `${why}: Refresh is on`);
+    assert.equal(strings(tree).includes(`Refresh failed: ${CAUSE}`), failure, `${why}: the Refresh failed line is ${failure ? '' : 'not '}drawn`);
+  };
+  for (const view of LIFECYCLE_VIEWS) {
+    const host = await loadPanel((program, args) => reads.exec(program, args), view.props, { lifecycle: true });
+    const reads = heldReads((cache) => host.setCache(cache));
+    Object.assign(host, GRAPHITE_SCENE);
+    host.setCache(readOfAge(null));
+    const tasks = [host.started()];
+    await reads.reached(1);
+    assertHeader(host, ['Reading', STAMP], RUNNING, false, `${view.name}, running`);
+    tasks.push(host.click(refreshControl(host.render())));
+    assertHeader(host, ['Reading, one more queued', STAMP], QUEUED, false, `${view.name}, one more queued`);
+    reads.release(1, readOfAge(0));
+    await nextTurn();
+    await reads.reached(2);
+    assertHeader(host, ['Reading', STAMP], RUNNING, false, `${view.name}, the queued read running`);
+    reads.fail(2, CAUSE);
+    await nextTurn();
+    assertHeader(host, [STAMP], FAILED, true, `${view.name}, failed`);
+
+    // A copy opened after the failure shows it as its load runs, then its retry as reading, the failure kept until it lands.
+    let openLoad = () => {};
+    host.cacheGate = new Promise((resolve) => { openLoad = () => resolve(undefined); });
+    const copy = host.copy(view.props);
+    tasks.push(copy.started());
+    await nextTurn();
+    assertHeader(copy, [], FAILED, true, `${view.name}, a copy opened after the failure`);
+    host.cacheGate = null;
+    openLoad();
+    await nextTurn();
+    await reads.reached(3);
+    assertHeader(copy, ['Reading', STAMP], RUNNING, true, `${view.name}, the copy's retry running`);
+    reads.release(3, readOfAge(0));
+    await nextTurn();
+    assertHeader(copy, [STAMP], IDLE, false, `${view.name}, the retry landed`);
+    await Promise.all(tasks);
+  }
 });
 
 test('a Floor sheet answers through the same command as the queue and names a refusal', async (t) => {
