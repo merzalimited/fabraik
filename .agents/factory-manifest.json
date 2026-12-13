@@ -115,7 +115,7 @@
     },
     {
       "path": ".agents/skills/diagnosing-bugs/SKILL.md",
-      "sha256": "ccd3ce4f9685e43cdfc58cda75e4f55060523eb480d68b3b058394ee6f556a4f"
+      "sha256": "26bb78c5c868c3593f8fa5c96f84037d825ba0ed06576e5098e1a43bc9c1301e"
     },
     {
       "path": ".agents/skills/domain-modeling/ADR-FORMAT.md",
@@ -783,7 +783,7 @@
     },
     {
       "path": ".claude/skills/diagnosing-bugs/SKILL.md",
-      "sha256": "ccd3ce4f9685e43cdfc58cda75e4f55060523eb480d68b3b058394ee6f556a4f"
+      "sha256": "26bb78c5c868c3593f8fa5c96f84037d825ba0ed06576e5098e1a43bc9c1301e"
     },
     {
       "path": ".claude/skills/domain-modeling/ADR-FORMAT.md",
