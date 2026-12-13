@@ -1235,6 +1235,17 @@ test('a failed refresh records its cause in the saved queue for views opened lat
   mkdirSync(shots);
   await refresh({ home, runCollector });
   assert.equal(Object.hasOwn(cache(), 'failedRead'), false, 'the next successful refresh drops the failure');
+
+  // A read whose item title brings the saved queue to 50 bytes below the 1 MiB limit, the title's length found from a
+  // first read's size.
+  const titled = (length) => () => collectorDocument({ items: [{ card: 1, title: 'x'.repeat(length), category: 'question', question: 'Which one?' }] });
+  await refresh({ home, runCollector: titled(1000) });
+  const room = 1024 * 1024 - 50 - statSync(join(state, 'queue.json')).size;
+  await refresh({ home, runCollector: titled(1000 + room) });
+  failShots(state);
+  let nearLimit;
+  await assert.rejects(refresh({ home, runCollector }), (error) => { nearLimit = /** @type {Error} */ (error); return true; });
+  assert.equal(cache().failedRead, nearLimit.message.slice(0, 500), 'a failure is recorded in a saved queue the writer saved near its size limit');
 });
 
 // new behaviour: the recorder never follows a link, never reads past the cache limit, never takes over a lock, and writes
@@ -3332,9 +3343,10 @@ function heldReads(write) {
 }
 // Waits one turn of the event loop, by which every promise already settling has run on, a held read's included.
 const nextTurn = () => new Promise((resolve) => { setImmediate(resolve); });
-// A read of board a, card 5 in progress, begun `age` ms before now, or giving no start where `age` is null.
+// A read of board a, card 5 in progress at the first place of its column, begun `age` ms before now, or giving no start
+// where `age` is null.
 const readOfAge = (age, fields = {}) => ({
-  ...panelCache([]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress')] })],
+  ...panelCache([]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress', { order: 1 })] })],
   ...(age === null ? {} : { readStartedAt: new Date(Date.now() - age).toISOString() }), ...fields,
 });
 // A view header's Refresh control, found by its icon whatever its label says.
@@ -3434,6 +3446,7 @@ test('Refresh stays on during a read, shows it at once, and any number of presse
 // Expectation from the plan's Design, "a closed view starts nothing further".
 test('a view closed while its read\'s result loads never starts the read it queued', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const merged = [{ sha: 'a'.repeat(40), at: localTime(12, 9, 5), subject: 'Merged one (#10)' }];
   for (const view of LIFECYCLE_VIEWS) {
     let holding = false;
     /** @type {PanelHost} */
@@ -3451,7 +3464,12 @@ test('a view closed while its read\'s result loads never starts the read it queu
     let gateReached = false;
     let openLoad = () => {};
     host.cacheGate = { then: (resolve) => { gateReached = true; openLoad = () => resolve(undefined); } };
-    reads.release(1, readOfAge(0));
+    // Read 1 carries a merge, and saves one second after the opening cache, so a Board would read its report once the
+    // result loads.
+    reads.release(1, readOfAge(0, {
+      refreshedAt: new Date(Date.now() + 1000).toISOString(),
+      boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress', { order: 1 })], merged })],
+    }));
     for (let turns = 0; !gateReached; turns += 1) {
       assert.ok(turns < 100, `${view.name}: read 1's result was never loaded`);
       await nextTurn();
@@ -3462,7 +3480,7 @@ test('a view closed while its read\'s result loads never starts the read it queu
     openLoad();
     await Promise.all(presses);
     await nextTurn();
-    assert.deepEqual(ran(host), closed, `${view.name}: the view closed during the load runs nothing more, its queued read included`);
+    assert.deepEqual(ran(host), closed, `${view.name}: the view closed during the load runs nothing more, its queued read and any merge report included`);
   }
 });
 
@@ -5565,7 +5583,7 @@ function assertLines(shown, expected, absent, why) {
 // existing behaviour: a view reads when a press, a card sheet or Read it in Decisions asks, however young and clean the saved read.
 test('a Refresh press, a card sheet opening and Read it in Decisions each run a read even over a young clean snapshot', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  const young = () => ({ ...panelCache([]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress')] })], readStartedAt: new Date(Date.now() - 1000).toISOString() });
+  const young = () => ({ ...panelCache([]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress', { order: 1 })] })], readStartedAt: new Date(Date.now() - 1000).toISOString() });
   const refreshes = (host) => commandsRun(host).filter((command) => command === 'refresh');
 
   const pressed = await floorScene(young());
@@ -5593,7 +5611,7 @@ test('a view opening within 30 seconds of a clean read draws it with its read ti
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const sha = 'a'.repeat(40);
   const merged = [{ sha, at: localTime(12, 9, 5), subject: 'Merged one (#10)' }];
-  const read = (age) => readOfAge(age, { boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress')], merged })] });
+  const read = (age) => readOfAge(age, { boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress', { order: 1 })], merged })] });
   for (const view of LIFECYCLE_VIEWS) {
     const young = await loadPanel(OK, view.props, { lifecycle: true });
     young.setCache(read(29_999));
@@ -5617,9 +5635,9 @@ test('a read with any problem, unread or repeated part, malformed boards, a reco
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const BOARD_A = { view: 'board', repository: '/repos/a' };
   const ready = (orders) => orders.map((order, index) => boardCard(index + 4, `Work ${index + 1}`, 'Ready', order));
-  const building = () => floorCard(5, 'Ship it', 'In progress');
+  const building = () => floorCard(5, 'Ship it', 'In progress', { order: 1 });
   const withBoard = (fields) => readOfAge(1000, { boards: [floorBoard('a', { cards: [building()], ...fields })] });
-  const withCard = (fields) => withBoard({ cards: [floorCard(5, 'Ship it', 'In progress', fields)] });
+  const withCard = (fields) => withBoard({ cards: [floorCard(5, 'Ship it', 'In progress', { order: 1, ...fields })] });
   const ORDER_UNREAD = 'the order file was not readable';
   // The word owner-queue.mjs gives (its NO_ORDER) for a tracker whose board carries no owner-set order, as
   // owner-queue.test.mjs reads it for a markdown board.
@@ -5630,18 +5648,22 @@ test('a read with any problem, unread or repeated part, malformed boards, a reco
     ['a tracker with no owner-set order', withBoard({ moves: false, places: false, orderUnread: NO_ORDER }), 0],
     ['nothing unread', withBoard({}), 0],
     ['a problem line', readOfAge(1000, { problems: ['the machine record is unreadable'] }), 1],
+    ['a machine-wide problem alone', readOfAge(1000, { machineProblems: ['Machine record unreadable'] }), 1],
+    ['a problem entry with no repository', readOfAge(1000, { items: [{ category: 'problem', problem: 'Collector failed' }] }), 1, true],
     ['a digest it could not read', readOfAge(1000, { digestUnread: ['/repos/a'] }), 1],
     ['boards that are not a list', readOfAge(1000, { boards: {} }), 1],
     ['an unreadable board', withBoard({ unreadable: 'the board read failed' }), 1],
-    ['a repeated card', withBoard({ cards: [floorCard(1, 'Twice', 'Ready'), floorCard(1, 'Twice', 'Ready')] }), 1],
+    ['a repeated card', withBoard({ cards: [floorCard(1, 'Twice', 'Ready', { order: 1 }), floorCard(1, 'Twice', 'Ready', { order: 2 })] }), 1],
     ['Ready orders that skip a place where cards take places', withBoard({ cards: ready([1, 3]), places: true }), 1],
+    ['Ready orders that skip a place from a reader that writes no places', withBoard({ cards: ready([1, 3]) }), 1],
+    ['Ready orders that skip a place where cards take no places', withBoard({ cards: ready([1, 3]), places: false }), 1],
     ['an order it could not read where cards take places', withBoard({ cards: ready([1, 2]), places: true, orderUnread: ORDER_UNREAD }), 1],
     ['an order it could not read where cards take no places', withBoard({ cards: ready([1, 2]), places: false, orderUnread: ORDER_UNREAD }), 1],
     ['a card outcome it could not read', withCard({ outcome: { unread: 'a code fence is left open' } }), 1],
     ['a card it could not read', withCard({ unread: 'its labels are not text' }), 1],
     ['a Show me first marker it could not read', withCard({ showFirst: { unread: 'its labels are not text' } }), 1],
     ['a card with no worktree field', withBoard({ cards: [unmatched] }), 1],
-    ['a card in a column the Board does not draw', withBoard({ cards: [floorCard(5, 'Ship it', 'Elsewhere')] }), 1],
+    ['a card in a column the Board does not draw', withBoard({ cards: [floorCard(5, 'Ship it', 'Elsewhere', { order: 1 })] }), 1],
     ['waits it could not read', withBoard({ waitsOnUnread: ['approvals'] }), 1],
     ['a merge entry that is not a merge', withBoard({ merged: [{ sha: 'a'.repeat(40) }] }), 1],
     ['no merges in the read', readOfAge(1000, { boards: [unmerged] }), 1],
@@ -5732,7 +5754,7 @@ test('a sheet opened or a Board write made during or beside a read is confirmed 
   sheetScene.host.setCache(earlier());
   await sheetScene.host.started();
   await sheetScene.host.click(sheetTileOf(sheetScene.host, sheetKey(5)));
-  assert.ok(sheetLines(sheetScene.host).some((line) => line.includes('a read begun before this sheet opened finished last')),
+  assert.ok(sheetLines(sheetScene.host).includes('Current state not confirmed: the read that finished last may have begun before this sheet opened. Reopen the sheet to read again; this is the earlier read.'),
     `(b) Floor: another view's read saved last says so: ${sheetLines(sheetScene.host).join(' | ')}`);
 
   const writeScene = { read: moveCache(), host: /** @type {PanelHost} */ (null) };
@@ -5887,7 +5909,8 @@ test('a load begun before a later one never replaces what the later one drew', a
     await nextTurn();
   }
   host.cacheGate = null;
-  const later = readOfAge(0, { items: [queueItem('merge', 6)] });
+  // A read with no trusted start, which an opening never reuses.
+  const later = readOfAge(null, { items: [queueItem('merge', 6)] });
   host.setCache(later);
   tasks.push(host.click(refreshControl(host.render())));
   await reads.reached(1);
@@ -5896,6 +5919,7 @@ test('a load begun before a later one never replaces what the later one drew', a
   assert.ok(hasCard(host.render(), 6), 'the load after the Refresh draws card 6');
   openLoad();
   await nextTurn();
+  assert.equal(refreshesOf(host).length, 1, "the press's read, ended before the opening load, answers the opening, which starts no read of its own");
   const tree = host.render();
   assert.ok(hasCard(tree, 6) && !hasCard(tree, 5), 'the opening load, ending last, leaves the later load drawn and not the old card 5');
   await Promise.all(tasks);
@@ -6062,7 +6086,7 @@ test('a Floor sheet follows its card to the latest read and names a card that le
   });
   await openCard5(older);
   assertLines(sheetLines(older), [
-    'Current state not read: a read begun before this sheet opened finished last. Reopen the sheet to read again; this is the earlier read.',
+    'Current state not confirmed: the read that finished last may have begun before this sheet opened. Reopen the sheet to read again; this is the earlier read.',
     'Awaiting your yes',
   ], [reading], 'an older read lands last');
   assert.deepEqual(ran(older), [refreshCall], 'an older read lands last: one refresh runs');
