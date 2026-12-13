@@ -4004,6 +4004,12 @@ test('ANTI-REGRESSION: update reports the adopt list unavailable with its cause,
     }
     return exec(args);
   };
+  const unsafeCode = (exec) => (args) => {
+    if (args[0] === 'release' && args[1] === 'verify-asset' && args[2] === '0.1.0-skipped.1') {
+      throw Object.assign(new Error('fixture verify failure'), { code: 'enoent /home/private/attest' });
+    }
+    return exec(args);
+  };
   const cases = [
     { cause: 'the release catalog of zaingulel/fabraik could not be read', replies: (f) => catalogReplies([f.previous, f.next], [{ metadata: {} }]) },
     { cause: 'installed release 0.1.0-fixture.1 is not in the release catalog as verified',
@@ -4014,6 +4020,9 @@ test('ANTI-REGRESSION: update reports the adopt list unavailable with its cause,
     { cause: 'release 0.1.0-skipped.1 could not be loaded and verified (status 1)', replies: (f) => catalogReplies(between(f)), exec: deniedAsset },
     { cause: 'release 0.1.0-skipped.1 differs from its catalog entry',
       replies: (f) => catalogReplies([f.previous, { ...SKIPPED_1, metadata: { ...SKIPPED_1.metadata, published_at: '2026-01-01T07:00:00Z' } }, SKIPPED_2, f.next], between(f)) },
+    { cause: 'release 0.1.0-skipped.1 differs from its catalog entry',
+      replies: (f) => catalogReplies([f.previous, versionFixture('0.1.0-skipped.1', SKIPPED_FILES, [], { id: 14, publishedAt: '2026-01-01T06:00:00Z' }), SKIPPED_2, f.next], between(f)) },
+    { cause: 'release 0.1.0-skipped.1 could not be loaded and verified', replies: (f) => catalogReplies(between(f)), exec: unsafeCode },
     { cause: '11 releases lie between 0.1.0-fixture.1 and 0.1.0-fixture.2, more than the 10 an update loads', replies: (f) => catalogReplies([f.previous, f.next], [f.previous, ...skippedReleases(11), f.next]) },
   ];
   for (const { cause, publishedAt, replies, exec = (base) => base } of cases) {
