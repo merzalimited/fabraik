@@ -1238,7 +1238,6 @@ function cleanRead(cache) {
     && Array.isArray(cache.boards) && new Set(cache.boards.map((board) => board?.repository)).size === cache.boards.length
     && cache.boards.every((board) => isProject(board) && boardCause(board) === null
       && (orderCause(board) === null || (board.places === false && board.orderUnread === NO_ORDER))
-      && (board.orderUnread === undefined || (board.places === false && board.orderUnread === NO_ORDER))
       && board.waitsOnUnread === undefined && (board.problems === undefined || (Array.isArray(board.problems) && board.problems.length === 0))
       && mergesCause(board.merged) === null && coordinatorChoice(board)?.unread === undefined
       && board.cards.every((card) => boardColumn(card) !== null && card.unread === undefined && card.worktree !== undefined
