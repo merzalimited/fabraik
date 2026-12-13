@@ -12478,6 +12478,8 @@ test('coordinator home: an enrolled Codex resume or continue refuses a moved Hom
       }, causes: ['tbprojjob5'] },
     { label: 'a finished job whose tab Herdr removed beside an unreadable tab', options: { jobTab: null, tab: null, unreadableTab: true },
       causes: ['spenrolled'] },
+    { label: 'a finished job another tab lists whose tab Herdr removed', options: { jobTab: null, tab: 'tbmoved' }, causes: ['tbprojjob5'] },
+    { label: 'a finished job whose bound tab is listed without it', options: { tab: null }, causes: ['tbprojjob5'] },
     { label: 'a stopped live job whose tab Herdr removed', options: { ...liveOptions, jobTab: null, tab: null }, causes: ['tbprojjob5'] },
     { label: 'a stopped live job whose launch carries a foreign pin mark', options: liveOptions, change: foreignMark },
     { label: 'a finished job whose pin is not on the reviewed origin/main', change: offReviewedMain },
@@ -12531,6 +12533,29 @@ test('89 resumes a finished Home Codex job whose tab Herdr removed, in the job t
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { job, start } = enrolledCodexJob(t, { jobTab: null, tab: null });
   const status = await start();
+  const said = job.lines.join('\n');
+  assert.equal(status, 0, said);
+  const opened = job.app.filter((args) => args[1] === 'tab.new');
+  assert.equal(opened.length, 1, said);
+  assert.ok(opened[0].join(' ').includes('--mod help'), opened[0].join(' '));
+  const [run, ...more] = job.runs();
+  assert.deepEqual(more, [], said);
+  assert.ok(runLabels(run).includes('herdr.tab=tb-job-5'), runLabels(run).join(' '));
+  const launched = run.slice(run.indexOf('--json') + 2);
+  const resumeAt = launched.indexOf('resume');
+  assert.deepEqual(launched.slice(resumeAt, resumeAt + 2), ['resume', '9cfca99b-cf2b-447c-a7c8-bfca98b32db7'], run.join(' '));
+  assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
+  assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `the predecessor is removed\n${said}`);
+});
+
+// new behaviour: the start chooses the resumed job's tab from the placement read, so a bound job tab the first roster read listed and Herdr then removed is not reused; a fresh job tab opens. Oracle: card #89's live run, where Herdr removed the finished job's tab, and the placement read, which lists no tbprojjob5.
+test('ANTI-REGRESSION: 89 a Home Codex resume whose bound tab Herdr removes between roster reads opens its job tab from the placement read', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { job, project, start } = enrolledCodexJob(t, { tab: null });
+  const status = await start({ checkCodexHooks: async () => {
+    project.tabs.splice(0, project.tabs.length, ...project.tabs.filter(({ id }) => id !== 'tbprojjob5'));
+    return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} };
+  } });
   const said = job.lines.join('\n');
   assert.equal(status, 0, said);
   const opened = job.app.filter((args) => args[1] === 'tab.new');
