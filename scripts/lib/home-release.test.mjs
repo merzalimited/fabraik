@@ -23,13 +23,19 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { lockLeadFile } from './cap-lock.mjs';
 import { DELIVERY_ID, DELIVERY_LOCK_LEAF, DELIVERY_ORIGIN, DELIVERY_REPO, deliveryWorld } from './coordinator-fixtures.mjs';
 import { runCheck } from './fabraik-check.mjs';
+import * as docsModule from './fabraik-docs.mjs';
 import { runUpdate } from './fabraik-update.mjs';
 import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
 import { runHomeInit } from './home-init.mjs';
 import { localReadEnv, unbornHead } from './home-release.mjs';
+
+// The namespace import, never a named one, so this file loads and its tests register before runDocsPreview exists; `docs`
+// is the module typed as the preview's callers use it.
+const docs = /** @type {{ runDocsPreview: (options: Record<string, unknown>) => Promise<number> }} */ (/** @type {unknown} */ (docsModule));
 
 const TAG = 'v1.4.0';
 const CANONICAL = 'merzalimited/fabraik';
@@ -90,6 +96,23 @@ const COORDINATOR_ONLY = holdRelease('v2.2.0', 52, '2026-04-03T00:00:00Z', { coo
 const NEITHER = holdRelease('v2.3.0', 53, '2026-04-04T00:00:00Z', { docs: '# Home fixture, contracts, edited\n' });
 const { payload, digest: DIGEST, metadata: METADATA, folderName: FOLDER_NAME, folders: FOLDERS } = T1;
 const OTHER_DIGEST = `sha256:${'1'.repeat(64)}`;
+
+// The builder package of a standalone docs release, by hand: its package manifest declares `version` and a docs:open
+// script, and every other file is one line naming itself. V3 and V2 share T1's tag, ids and commit, so `serve` serves
+// them in T1's place and each Home locked to one holds that release's cache.
+const DOCS_PACKAGE_PATHS = ['.gitignore', 'build-facts.mjs', 'build.mjs', 'docusaurus.config.mjs', 'open.mjs', 'package-lock.json', 'page-checks.mjs', 'preview.mjs', 'releases.mjs', 'rule-source.mjs', 'search.mjs', 'serve.mjs', 'sidebar-places.mjs', 'sidebars.mjs', 'site-profile.mjs', 'src/components/ReleaseNotice.js', 'src/css/custom.css', 'src/theme/DocItem/Content/index.js', 'src/theme/Footer/index.js', 'src/theme/MDXComponents.js', 'src/theme/Mermaid/index.js', 'src/theme/SearchBar/index.js'];
+const DOCS_NOTICE_PATHS = ['LICENSE', 'COPYRIGHT', 'prism-react-renderer-2.4.1.LICENSE', '.gitattributes'];
+const docsRelease = (version) => release({
+  tag: TAG, id: ID, assetId: ASSET_ID, commit: COMMIT, publishedAt: '2026-01-01T00:00:00Z',
+  files: [
+    ...FILES,
+    ...DOCS_PACKAGE_PATHS.map((path) => ({ path: `docs-site/${path}`, bytes: `// ${path}\n` })),
+    { path: 'docs-site/package.json', bytes: `{"name":"fixture-builder","fabraikProductDocs":${version},"scripts":{"docs:open":"node open.mjs"}}\n` },
+    ...DOCS_NOTICE_PATHS.map((name) => ({ path: `.agents/licenses/fabraik/${name}`, bytes: `notice ${name}\n` })),
+  ],
+});
+const V3 = docsRelease(3);
+const V2 = docsRelease(2);
 
 // The lock bytes a Home locked to the release holds, written out by hand; `fields` replace or add raw JSON values.
 function lockText(fields = {}) {
@@ -2019,4 +2042,241 @@ test('ANTI-REGRESSION: home update holds an incompatible activation while a job 
   await t.test('a corrupt committed project list exits 4', async (st) => {
     await refused(coordinatedHome(st, { locked: HOLD_BASE, job: 'live', list: '{ "projects": [\n' }), LANE_ONLY, 4);
   });
+});
+
+// docs preview: the product is a Git repository inside the Home, and the preview folder sits beside the release cache.
+const previewParentOf = (fx) => join(dirname(dirname(fx.folder)), 'docs-preview');
+function productIn(fx) {
+  const product = join(fx.target, 'projects', 'widgets');
+  mkdirSync(product, { recursive: true });
+  const init = spawnSync('git', ['init', '--quiet', product], { encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(init.status, 0, init.stderr);
+  return product;
+}
+
+// The environment and home folder that put the cache base under `root`, and that base.
+function cachePlace(root) {
+  const user = join(root, 'user');
+  const base = process.platform === 'darwin' ? join(user, 'Library', 'Caches') : join(root, 'cache');
+  return { user, base, env: { XDG_CACHE_HOME: base, LOCALAPPDATA: base } };
+}
+
+// A healthy cache of `cached` under a cache base inside `product`, a Home's project: the folder it sits in is long
+// enough to have a Windows short name.
+function cacheInsideProduct(product, cached) {
+  const place = cachePlace(join(product, 'inside-the-product'));
+  writeCache(join(place.base, 'fabraik', 'releases'), cached);
+  return place;
+}
+
+const served = (t, cached = V3) => serve(t, { metadata: cached.metadata, asset: cached.payload });
+const fixtureRun = (calls = []) => async (...args) => {
+  calls.push(args);
+  return { status: 0, signal: null };
+};
+
+test('ANTI-REGRESSION: docs preview refuses with its named cause before creating a workspace', async (t) => {
+  assert.equal(typeof docs.runDocsPreview, 'function', 'fabraik-docs.mjs exports runDocsPreview');
+  const linkOrSkip = (st, outside, link) => {
+    try {
+      symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (error) {
+      if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+      st.skip('Windows denied link creation');
+      return false;
+    }
+    return true;
+  };
+  // Each case makes its fixture and returns the preview's inputs, the folder a workspace would sit in, and what it
+  // must refuse with.
+  const cases = [
+    {
+      what: 'no Home above the product',
+      cause: /Home/,
+      make(st) {
+        const root = mkdtempSync(join(tmpdir(), 'fabraik-no-home-'));
+        st.after(() => rmSync(root, { recursive: true, force: true }));
+        const target = join(root, 'product');
+        const init = spawnSync('git', ['init', '--quiet', target], { encoding: 'utf8', env: gitEnvironment() });
+        assert.equal(init.status, 0, init.stderr);
+        const place = cachePlace(root);
+        return { exec: served(st), target, ...place, parent: join(place.base, 'fabraik', 'docs-preview') };
+      },
+    },
+    {
+      what: 'a target that is not a worktree root',
+      cause: /worktree root/,
+      make(st) {
+        const fx = home(st, { locked: V3 });
+        const target = join(productIn(fx), 'docs');
+        mkdirSync(target);
+        return { exec: served(st), target, env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    {
+      what: 'a working lock that differs from the lock committed at HEAD',
+      cause: /lock differs from the lock committed at HEAD/,
+      make(st) {
+        const fx = home(st, { locked: V3, committed: lockFor(T2) });
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    {
+      what: 'a cached file that was edited',
+      cause: /docs\/home-fixture\.md[^]*fabraik check/,
+      make(st) {
+        const fx = home(st, { locked: V3 });
+        fx.edit(() => writeFileSync(join(fx.folder, 'docs/home-fixture.md'), '# edited\n'));
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    {
+      what: 'a version 2 release',
+      cause: /fabraikProductDocs[^]*update/i,
+      make(st) {
+        const fx = home(st, { locked: V2 });
+        return { exec: served(st, V2), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    {
+      what: 'a releases folder that is a link to a relocated copy',
+      cause: /is a symlink, not a folder/,
+      make(st) {
+        const fx = home(st, { locked: V3 });
+        const releases = dirname(fx.folder);
+        const outside = join(fx.base, 'outside-releases');
+        renameSync(releases, outside);
+        if (!linkOrSkip(st, outside, releases)) return undefined;
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+    {
+      what: 'a docs-preview folder that is a link',
+      cause: /docs-preview[^]*is a symlink, not a folder/,
+      make(st) {
+        const fx = home(st, { locked: V3 });
+        const outside = join(fx.base, 'outside-previews');
+        mkdirSync(outside);
+        if (!linkOrSkip(st, outside, previewParentOf(fx))) return undefined;
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: outside };
+      },
+    },
+    {
+      what: 'a cache base inside the product, with no docs-preview folder yet',
+      cause: /inside the product/i,
+      absent: true,
+      make(st) {
+        const fx = home(st, { locked: V3, cache: false });
+        const target = productIn(fx);
+        const place = cacheInsideProduct(target, V3);
+        // The cache is read-only, so it is made writable before the scratch folder is removed, which this test's own cleanup follows.
+        st.after(() => makeWritable(join(target, 'inside-the-product')));
+        return { exec: served(st), target, ...place, parent: join(place.base, 'fabraik', 'docs-preview') };
+      },
+    },
+    {
+      what: 'an absent cache',
+      cause: /fabraik check/,
+      make(st) {
+        const fx = home(st, { locked: V3, cache: false });
+        return { exec: served(st), target: productIn(fx), env: fx.env, user: fx.user, parent: previewParentOf(fx) };
+      },
+    },
+  ];
+  for (const { what, cause, make, absent = false } of cases) {
+    await t.test(what, async (st) => {
+      const made = make(st);
+      if (made === undefined) return;
+      const { exec, target, env, user, parent } = made;
+      const calls = [];
+      const lines = [];
+      const status = await docs.runDocsPreview({ target, exec, env, platform: process.platform, home: user, log: (line) => lines.push(line), run: fixtureRun(calls) });
+      const text = `exit ${status}\n${lines.join('\n')}`;
+      assert.equal(status, 1, text);
+      assert.match(lines.join('\n'), cause, text);
+      assert.deepEqual(calls, [], 'the builder was never started');
+      assert.deepEqual(existsSync(parent) ? readdirSync(parent) : [], [], 'no workspace exists');
+      if (absent) assert.equal(existsSync(parent), false, 'the docs-preview folder was not created');
+    });
+  }
+});
+
+test('docs preview gives each invocation its own workspace and removes only its own', async (t) => {
+  assert.equal(typeof docs.runDocsPreview, 'function', 'fabraik-docs.mjs exports runDocsPreview');
+  const exec = served(t);
+  const fx = home(t, { locked: V3 });
+  const target = productIn(fx);
+  const parent = previewParentOf(fx);
+  mkdirSync(join(parent, 'planted'), { recursive: true });
+  writeFileSync(join(parent, 'planted', 'keep.txt'), 'a sibling folder of the workspaces\n');
+  const preview = (run) => docs.runDocsPreview({ target, exec, env: fx.env, platform: process.platform, home: fx.user, log: () => {}, run });
+
+  // Observations are recorded in the runs and asserted after them, because a throw inside a run reads as a failed build.
+  const seen = [];
+  let second;
+  const outer = async (command, args, { cwd, env }) => {
+    const entry = { command, args, cwd, root: env.FABRAIK_DOCS_PRODUCT_ROOT, firstIntactDuringSecond: /** @type {boolean | undefined} */ (undefined), secondAbsentAfter: /** @type {boolean | undefined} */ (undefined) };
+    seen.push(entry);
+    second = await preview(async (innerCommand, innerArgs, inner) => {
+      seen.push({ command: innerCommand, args: innerArgs, cwd: inner.cwd, root: inner.env.FABRAIK_DOCS_PRODUCT_ROOT });
+      entry.firstIntactDuringSecond = existsSync(join(cwd, 'open.mjs')) && existsSync(join(cwd, 'package.json'));
+      return { status: 0, signal: null };
+    });
+    entry.secondAbsentAfter = !existsSync(dirname(seen[1].cwd));
+    return { status: 0, signal: null };
+  };
+  assert.equal(await preview(outer), 0);
+  assert.equal(second, 0);
+  assert.equal(seen.length, 2);
+  const [first, next] = seen;
+  assert.notEqual(first.cwd, next.cwd, 'each invocation has its own workspace');
+  for (const { command, args, cwd, root } of seen) {
+    assert.equal(command, 'npm');
+    assert.deepEqual(args, ['run', 'docs:open']);
+    assert.equal(dirname(dirname(cwd)), parent, 'the workspace sits in the docs-preview folder');
+    assert.equal(root, target);
+  }
+  assert.equal(first.firstIntactDuringSecond, true, 'the first workspace was intact while the second ran');
+  assert.equal(first.secondAbsentAfter, true, 'the second workspace was removed as its own run ended');
+  assert.equal(existsSync(dirname(first.cwd)), false, 'the first workspace was removed after its own run');
+  assert.equal(readFileSync(join(parent, 'planted', 'keep.txt'), 'utf8'), 'a sibling folder of the workspaces\n');
+  assert.deepEqual(readdirSync(parent), ['planted']);
+
+  let failedCwd;
+  const failed = await preview(async (command, args, { cwd }) => {
+    failedCwd = cwd;
+    return { status: 1, signal: null };
+  });
+  assert.equal(failed, 1, 'a build that ends with status 1 exits 1');
+  assert.equal(existsSync(dirname(failedCwd)), false, 'its workspace is removed');
+  assert.deepEqual(readdirSync(parent), ['planted']);
+});
+
+// new behaviour: the containment check reads a Windows 8.3 short name on either side as the folder it names, so a
+// preview folder inside the product is refused whichever side is spelt short.
+const ONLY_WINDOWS = { skip: process.platform !== 'win32' && 'only Windows gives a folder an 8.3 short name' };
+test('short name: docs preview refuses a preview folder inside the product whichever side names it by its Windows short name', ONLY_WINDOWS, async (t) => {
+  const fx = home(t, { locked: V3, cache: false });
+  const product = productIn(fx);
+  const place = cacheInsideProduct(product, V3);
+  try {
+    const productAlias = shortAlias(t, product);
+    if (productAlias === undefined) return;
+    const exec = served(t);
+    const sides = [
+      { what: 'the cache base', target: product, base: shortNameOf(place.base) },
+      { what: 'the target', target: productAlias, base: place.base },
+    ];
+    for (const { what, target, base } of sides) {
+      const calls = [];
+      const lines = [];
+      const status = await docs.runDocsPreview({ target, exec, env: { XDG_CACHE_HOME: base, LOCALAPPDATA: base }, platform: process.platform, home: place.user, log: (line) => lines.push(line), run: fixtureRun(calls) });
+      assert.equal(status, 1, `${what}: ${lines.join('\n')}`);
+      assert.match(lines.join('\n'), /inside the product/i, what);
+      assert.deepEqual(calls, [], what);
+      assert.equal(existsSync(join(place.base, 'fabraik', 'docs-preview')), false, `${what}: the docs-preview folder was not created`);
+    }
+  } finally {
+    makeWritable(join(product, 'inside-the-product'));
+  }
 });
