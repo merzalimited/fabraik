@@ -2,13 +2,13 @@
 
 ## Summary
 
-<!-- Open with a few plain sentences saying what changes for the owner, naming anything the job carried along beyond its card; they are the card's first block. Then the problem, the cause and the fix, only where the opening has not already said them. Add a picture, a diagram, a tree or a diff sketch chosen as the `pr` skill says, only where it shows something the sentences cannot; the screenshots a visual change needs go under Evidence either way. -->
+<!-- Open with a few plain sentences saying what changes for the owner, naming anything the job carried along beyond its card; they are the card's first block. Then any `**Taste calls I made**` list the resume skill asks for under "4. Plan". Then the problem, the cause and the fix, only where the opening has not already said them. Add a picture, a diagram, a tree or a diff sketch chosen as the `pr` skill says, only where it shows something the sentences cannot; the screenshots a visual change needs go under Evidence either way. -->
 
 Closes #
 
 ## Not done
 
-<!-- The material limitations and unresolved risks a yes accepts: anything skipped, deferred, or uncertain. One bullet each, opening on one sentence that stands alone and says what a yes accepts, because the card copies it. A reason follows only where the item is the owner's call or changes what the owner would do. The owner's own calls come first. "Nothing" is a valid answer only when it is true. When a run built the card, this section opens with, only where they apply, a `**Taste calls I made**` list and a `**Needs your ears**` list saying what to listen for, as the resume skill says under "2. Work-pick". -->
+<!-- The material limitations and unresolved risks a yes accepts: anything skipped, deferred, or uncertain. One bullet each, opening on one sentence that stands alone and says what a yes accepts, because the card copies it. A reason follows only where the item is the owner's call or changes what the owner would do. The owner's own calls come first. "Nothing" is a valid answer only when it is true. When a run built the card, this section opens with any `**Needs your ears**` list, saying what to listen for, as the resume skill says under "2. Work-pick". -->
 
 ## Merge Danger
 

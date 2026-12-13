@@ -296,8 +296,9 @@ under Required capabilities or anywhere else.
 
 ## Acceptance criteria
 
-- [ ] Criterion 1
-- [ ] Criterion 2
+- [ ] A testable outcome, invariant or explicit limit. A reproduction observation, such as a version, machine, count
+  or setup, stays under **Problem**; a detail binds here only where changing it would break the agreed outcome, a
+  constraint or the proof.
 
 ## Required capabilities
 

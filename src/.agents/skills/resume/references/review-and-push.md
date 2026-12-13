@@ -206,14 +206,14 @@ that block as saved, with any screenshot inline, then blocks 6 and 7.
 1. **What changes for you:** the Summary's opening sentences.
 2. **Screenshot:** each screenshot the Evidence shows, or the line `no visual change`. In the saved block it reads
    `screenshots under Evidence` or `no visual change`.
-3. **What a yes accepts:** any `**Taste calls I made**` and `**Needs your ears**` lists whole, then the opening sentence
-   of every other Not done item in the body's order, then how the review ran where Review carries a declaration.
-   Copy ordinary declarations whole. For a [Codex](review-routes.md#codex-primary-fallback),
+3. **What a yes accepts:** any Summary `**Taste calls I made**` and Not done `**Needs your ears**` lists whole, then
+   the opening sentence of every other Not done item in the body's order, then how the review ran where Review
+   carries a declaration. Copy ordinary declarations whole. For a [Codex](review-routes.md#codex-primary-fallback),
    [Claude Code](review-routes.md#claude-code-primary-fallback) or
    [Antigravity](review-routes.md#antigravity-claude-fallback) primary fallback, write a standalone sentence in Review
    findings identifying who completed the review and which family was unavailable and why.
    Copy that sentence verbatim into this block. Keep the structured fallback line only in its declaration slot.
-   Where Not done says `Nothing` and Review carries no declaration, write `Nothing`.
+   Where nothing else fills this block, write `Nothing`.
 4. **Risk:** the `Undo:` and `Reach:` lines whole, with any sentence that follows them.
 5. **Checks:** the Evidence's `Passed:`, `Failed:` and `Untested:` lines whole. `Untested:` names only the checks that
    will not have run when the pull request merges, as the `check` contract in
