@@ -165,10 +165,13 @@ test('parseAnswers refuses create under an organisation and names the fields a b
   assert.equal(parseAnswers(board({ ownerType: 'organization' }), LABEL).board.ownerType, 'organization');
 });
 
-// The board takes no tracker key: a retired tracker is refused by name (the retired-tracker test below), any other value
-// as a key the board does not hold.
-test('parseAnswers refuses a board tracker key that names no retired tracker', () => {
-  for (const tracker of ['github', 'gitlab', 'Markdown', 'Linear', '', null, true, 7]) {
+// A board's `tracker: "github"` is accepted and dropped; a retired tracker is refused by name (the retired-tracker test
+// below), and any other value as a key the board does not hold.
+test('parseAnswers accepts and drops a board tracker of "github" and refuses any other tracker value', () => {
+  const parsed = parseAnswers(board({ tracker: 'github' }), LABEL).board;
+  assert.deepEqual(parsed, parseAnswers(board(), LABEL).board);
+  assert.equal('tracker' in parsed, false);
+  for (const tracker of ['gitlab', 'Markdown', 'Linear', '', null, true, 7]) {
     assert.throws(() => parseAnswers(board({ tracker }), LABEL), /answers\.json: board: holds a key besides owner, ownerType, repository, project and create; found "tracker"/, `tracker ${JSON.stringify(tracker)}`);
   }
 });

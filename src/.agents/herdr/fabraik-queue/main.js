@@ -1228,14 +1228,19 @@ function openView(view, repository, fields = {}) {
   openOverlay({ mod: PANEL_MOD, props: { view, repository, ...fields }, kind: "window", key: "fabraik-queue-view", width: 0.94, height: 0.9 });
 }
 
+// A word an older repository's collector still sends for a board with no owner-set order (owner-queue.mjs no longer emits
+// it): the one order not read that is no problem, since there is none to read. The exception stays while registered
+// repositories may run older collectors.
+const NO_ORDER = "this tracker's board carries no owner-set order";
+
 // Whether a loaded cache may be drawn instead of reading again: nothing in it is a problem, unread, repeated, failed or
-// not drawn.
+// not drawn. Only a board whose cards take no places may leave its order unread, and only for want of one.
 function cleanRead(cache) {
   return problemTexts(cache).length === 0 && cache.digestUnread.length === 0 && cache.failedRead === undefined
     && (cache.machineProblems === undefined || (Array.isArray(cache.machineProblems) && cache.machineProblems.length === 0))
     && Array.isArray(cache.boards) && new Set(cache.boards.map((board) => board?.repository)).size === cache.boards.length
     && cache.boards.every((board) => isProject(board) && boardCause(board) === null
-      && orderCause(board) === null
+      && (orderCause(board) === null || (board.places === false && board.orderUnread === NO_ORDER))
       && board.waitsOnUnread === undefined && (board.problems === undefined || (Array.isArray(board.problems) && board.problems.length === 0))
       && mergesCause(board.merged) === null && coordinatorChoice(board)?.unread === undefined
       && board.cards.every((card) => boardColumn(card) !== null && card.unread === undefined && card.worktree !== undefined

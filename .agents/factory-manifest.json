@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "0cd93bffdc9a714fd0f4277d6b691968552c7215d49c18e2d70eecf0054a76bf"
+      "sha256": "f057c48146989b8747c405eac33add1c1d92c6935f61a7bbd4ac36b6ae080a0b"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -107,7 +107,7 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "acfbf23dec6db708a60c19a328a493880b47d5ccdbdee5ea5e4b77576c2acab5"
+      "sha256": "4c939cf0b712768885f2bc8cad0f6cdc55223297314e3e27a4a1c34d5ebff004"
     },
     {
       "path": ".agents/skills/cross-review/references/run-plan-review.md",
@@ -235,7 +235,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "979b297c6d456eb18644f5c0d6910e351641e84a37f0331685ecc1c6f1b815ad"
+      "sha256": "936f60a93bbf96adbe5cb9328ed3e34c810a9ced1eaf311b78ee6f561d38ecef"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -427,7 +427,7 @@
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
-      "sha256": "4a5ed88295390663e5eb1962197e8cd077b0e5dabb592ec5d1bde8e06648329f"
+      "sha256": "b2aae6b77bfd69bc352d652e9ba83dd916f63842da461045dd1fb27ca1f0fa00"
     },
     {
       "path": ".agents/skills/to-tickets/references/wide-refactors.md",
@@ -775,7 +775,7 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "acfbf23dec6db708a60c19a328a493880b47d5ccdbdee5ea5e4b77576c2acab5"
+      "sha256": "4c939cf0b712768885f2bc8cad0f6cdc55223297314e3e27a4a1c34d5ebff004"
     },
     {
       "path": ".claude/skills/cross-review/references/run-plan-review.md",
@@ -903,7 +903,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "979b297c6d456eb18644f5c0d6910e351641e84a37f0331685ecc1c6f1b815ad"
+      "sha256": "936f60a93bbf96adbe5cb9328ed3e34c810a9ced1eaf311b78ee6f561d38ecef"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
@@ -1095,7 +1095,7 @@
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
-      "sha256": "4a5ed88295390663e5eb1962197e8cd077b0e5dabb592ec5d1bde8e06648329f"
+      "sha256": "b2aae6b77bfd69bc352d652e9ba83dd916f63842da461045dd1fb27ca1f0fa00"
     },
     {
       "path": ".claude/skills/to-tickets/references/wide-refactors.md",
@@ -1629,7 +1629,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "b95a95c863ede1a6bceadd02de7075476c2c2116207961408e926d9f8fd606c1"
+      "sha256": "480137ac4b0f9ab67135235c3d3a206c8abfe17e9a5594f8c35617bbe904b505"
     },
     {
       "path": "scripts/lib/home-project.mjs",

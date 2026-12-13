@@ -162,7 +162,7 @@ section.
 
 ### Move markdown cards to a GitHub board
 
-GitHub Projects is the only supported tracker. Move a markdown install's cards before updating to a release without the markdown tracker, with the `move-cards` command of the release the repository is installed at; that release's `docs/INSTALL-MOVE-CARDS.md` holds the steps. Its last version is `docs/INSTALL-MOVE-CARDS.md` (git history) at the tag `archive/multi-tracker-2026-12`.
+GitHub Projects is the only supported tracker. Move a markdown install's cards before updating to a release without the markdown tracker, with the `move-cards` command of the release the repository is installed at; that release's `docs/INSTALL-MOVE-CARDS.md` holds the steps. Its last version is `docs/INSTALL-MOVE-CARDS.md` (git history) at the tag `archive/multi-tracker-2026-12`. Before updating, an installation on any retired tracker also removes the row its starter added to `docs/README.md` for that tracker's card guide, and any other link to that guide, because the update deletes the guide.
 
 #### Where to run it
 

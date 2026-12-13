@@ -179,11 +179,6 @@ missing. Step 8 checks only that a Status is set, so compare each reconciled car
 `node scripts/board.mjs --all --json` read with its recorded Status. For a fold target or an existing card, the expected
 blockers are those recorded before its first write plus the approved ones.
 
-On Linear, Jira and Azure Boards, record each identifier `create` reports created, on success or in a partial-failure
-message, and finish that card with its card document's `view --board`, `text`, `block` and `board-move.mjs` forms.
-Their reads show no creator or creation time, so a marked card with no recorded identifier goes to the owner, never to
-a title match or an identifier a duplicate-title refusal names.
-
 **a. Create:**
 
 ```bash
@@ -325,8 +320,7 @@ correct that issue's labels with `gh issue edit <N> --add-label` or `--remove-la
 type` or `does not name` means set it with `gh issue edit <N> --type <type>`, and `also carries kind label` means remove
 it with `gh issue edit <N> --remove-label <label>`, then re-run; `is archived on the board while still open` means
 unarchive that open card, never add a second; `is not on this board read` means the read returned cards it could not
-resolve, and on Linear `is not in this board read` means the read lagged: re-run the verifier, never add again; `could
-not confirm whether` and `could not be read` mean fix the named cause. A silent skip here is the exact failure this
+resolve: re-run the verifier, never add again; `could not confirm whether` and `could not be read` mean fix the named cause. A silent skip here is the exact failure this
 skill already made once.
 
 Read each folded target's updated title and body back and compare them with the owner-approved combined changes

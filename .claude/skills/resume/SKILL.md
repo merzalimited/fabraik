@@ -179,13 +179,10 @@ For a local GitHub Projects session, a startable card the owner names or picks f
 claim in "3. Start the job" with the original intake. If the named card is already shown occupied, read
 [references/exceptions.md](references/exceptions.md) before any claim. Keep the owner's explicit pick in this session's
 context for the delivery eligibility check in [references/merge-on-evidence.md](references/merge-on-evidence.md).
-On another tracker, a named or table-picked card moves to the top of `Ready` as its card guide says, after the free
-check of [references/claim-reads.md](references/claim-reads.md). The claim then refreshes the intake as "3. Start the
-job" says; a changed assignee or latest claim makes the card Not free. A failed move is told to the owner and starts
-nothing. The card taken, named or picked is owner gate one, which "Owner gates" in `AGENTS.md` defines; planning
-proceeds autonomously after it. One issue per branch. Where a person or the coordinator picks the cards, two issues may run in parallel only when
-their files are disjoint: a card whose files overlap a running job's waits until that job merges, and the other
-startable cards build meanwhile.
+The card taken, named or picked is owner gate one, which "Owner gates" in `AGENTS.md` defines; planning proceeds
+autonomously after it. One issue per branch. Where a person or the coordinator picks the cards, two issues may run in
+parallel only when their files are disjoint: a card whose files overlap a running job's waits until that job merges, and
+the other startable cards build meanwhile.
 
 **Pre-approved run.** Its rules are in [references/pre-approved-run.md](references/pre-approved-run.md), read as **Run triggers** under "Before intake" says.
 

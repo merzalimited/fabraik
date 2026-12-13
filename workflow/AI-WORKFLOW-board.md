@@ -218,7 +218,6 @@ what it reads, how it ranks and files proposals, and its card check.
 | Auto-add is off | A filed issue never reaches the board; a board copied from another starts with it off | Every issue joins through the add script, as the head of `scripts/board-add.mjs` says |
 | A batch move or a field write stops partway | The report names what completed, what it observed and what is unknown | The named recovery runs; nothing assumes the writes happened together |
 | The publication check finds a card missing | It names a card it could not find, an archived card or an unresolved read | The session unarchives an open archived card rather than adding it again, adds a confirmed absence and repeats an unresolved read |
-| A tracker other than GitHub cannot be read | The cause names the setting, page or tracker rule that refused | The session corrects it as the tracker's page says; a failed read is never an empty board |
 
 A board read shows the cards as the tracker reports them. It is not a full audit of the tracker's consistency, and
 its drift rules cover the known cases only. The automation table records the settings the workflow expects on a

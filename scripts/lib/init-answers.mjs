@@ -51,7 +51,7 @@ export function validateBoard(board, label) {
   // Refused before any key check, so a retired board's own settings never pre-empt the cause.
   if (RETIRED_TRACKERS.includes(board.tracker)) throw refusal(label, 'board.tracker', RETIRED_TRACKER_CAUSE, board.tracker);
   for (const key of Object.keys(board)) {
-    if (!BOARD_KEYS.includes(key)) throw refusal(label, 'board', 'holds a key besides owner, ownerType, repository, project and create', key);
+    if (!BOARD_KEYS.includes(key) && !(key === 'tracker' && board.tracker === 'github')) throw refusal(label, 'board', 'holds a key besides owner, ownerType, repository, project and create', key);
   }
   const { owner, ownerType, repository, project, create } = board;
   if (typeof owner !== 'string' || owner.length > 39 || !OWNER_NAME.test(owner)) {
