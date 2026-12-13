@@ -42,6 +42,14 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   makes controls inert immediately and returns focus to the line. Reopen during exit and check that the transition
   reverses without losing the new content or focus.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
+- Paste, on the stand-in scene in [board.md](board.md), as [SKILL.md](../SKILL.md) says under Paste: select the 901
+  card in the rail and press its answer box. Put `Ship it` on the clipboard and send Ctrl+Shift+V: the box reads
+  `Ship it` and the Send control turns on. Capture with
+  `node scripts/run-log.mjs <slice>-decisions-paste -- herdr-app shot $R/decisions/paste.png`. Do not press Send.
+- Toggle, with the live session from [inbox.md](inbox.md) still waiting: select its card in the rail, press Red, press
+  the Colour question's answer box, put `Green` on the clipboard and send Ctrl+Shift+V: the box reads `Green` and Red
+  is no longer pressed. Capture with `node scripts/run-log.mjs <slice>-decisions-toggle -- herdr-app shot
+  $R/decisions/toggle.png`. Do not press Send answers.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 

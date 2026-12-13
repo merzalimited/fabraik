@@ -36,6 +36,14 @@ this page was proved.
   scene in [board.md](board.md) shows both.
 - Failed read: a fresh "Read at" with a `Problem:` line, or a `<folder>` row whose stage cell is a problem line such as
   "Board unreadable: ...". That fails the proof even with the grid drawn.
+- Paste, on the stand-in scene in [board.md](board.md), as [SKILL.md](../SKILL.md) says under Paste: open the 901
+  tile's sheet and press its answer box. Put `Ship it` on the clipboard and send Ctrl+Shift+V: the box reads
+  `Ship it` and its Send control turns on. Select the box's text and send Shift+Insert: the box still reads `Ship it`,
+  once. Empty the clipboard and send Ctrl+Shift+V: the box still reads `Ship it`. Capture with
+  `node scripts/run-log.mjs <slice>-floor-paste -- herdr-app shot $R/floor/paste.png`. Do not press Send.
+- Line breaks: select and delete the box's text, put the two lines on the clipboard, send Ctrl+V and capture
+  `$R/floor/paste-ctrl-v.png`; select and delete again, send Ctrl+Shift+V and capture
+  `$R/floor/paste-ctrl-shift-v.png`. Both boxes show the same text.
 
 ## Gotchas
 

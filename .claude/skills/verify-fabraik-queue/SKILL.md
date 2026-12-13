@@ -82,6 +82,12 @@ Never use `ydotool` or anything else that writes kernel input (uinput): it reach
   `swaymsg -s $SWAYSOCK seat - cursor release button1`. Press and release at one position; a move between them on a
   Board card starts a drag.
 - **Esc:** `wtype -k Escape` with the private environment. It lands while the probe's keyboard is held.
+- **Paste:** a paste check needs `wl-copy` on the path, which the doctor does not require. With the private
+  environment, put text on the private display's clipboard with `wl-copy '<text>'`, two lines with
+  `printf 'first\nsecond' | wl-copy`, or empty it with `wl-copy --clear`, then press an answer box. Send Ctrl+V with
+  `wtype -M ctrl v -m ctrl`, Ctrl+Shift+V with `wtype -M ctrl -M shift v -m shift -m ctrl` and Shift+Insert with
+  `wtype -M shift -k Insert -m shift`. Select a box's text with `wtype -M ctrl a -m ctrl` and delete it with
+  `wtype -k BackSpace`.
 - **Read state:** private `herdr-app status` lists open overlays: the Decisions, Floor and Board views are the
   overlay `fabraik-queue`.
 - Wait for a view's read before judging it. An overlay draws its saved read at once and reads the board again as it
