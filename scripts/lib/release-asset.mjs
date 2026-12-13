@@ -10,6 +10,8 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const DECISIONS_HEADING = '## You must decide';
 const DECLARATION = /^Required settings: `(.*)`$/;
 const HEADING = /^#{1,6}(?: |$)/;
+// The section readers read lines, not Markdown, so release notes hold no fenced example or comment that could stand for a section or the Required settings line.
+const FENCE_OR_COMMENT = /^\s*(`{3,}|~{3,})|<!--/;
 // The per-object bound; readBlobs reads any one blob whole, so sizes are checked first.
 const MAX_OBJECT = 64 * 1024 * 1024;
 
@@ -172,6 +174,8 @@ export function buildReleaseAsset({ root, tag, revision }) {
   } catch (error) {
     throw malformed(/** @type {Error} */ (error).message);
   }
+  const fenceIndex = notes.split('\n').findIndex((line) => FENCE_OR_COMMENT.test(line));
+  if (fenceIndex !== -1) throw malformed(`line ${fenceIndex + 1} holds a code fence or an HTML comment, which release notes may not contain`);
   const decisions = bulletsOf(notes, DECISIONS_HEADING, 'decision', malformed);
   const requiredSettings = requiredSettingsOf(notes, notesPath);
   const adoptable = bulletsOf(notes, '## You can adopt', 'You can adopt', malformed, true);

@@ -9,7 +9,7 @@ replace `{{CANONICAL_REPOSITORY}}` with the repository that publishes the tag. R
 `none` when an update must ask for no setting. Otherwise, name the required settings from `runtimes`, `greptile`,
 `docSweep` and `planApproval`, joined by a comma and a space.
 
-Use a real preparation date in `YYYY-MM-DD` form. Record unavailable evidence and its next action explicitly.
+Use a real preparation date in `YYYY-MM-DD` form. Record unavailable evidence and its next action explicitly. Write commands as inline code: the release build refuses notes holding a code fence or an HTML comment.
 The file in the tagged checkout is the fixed notes record. See
 [version and release meaning](INSTALL.md#versions-and-release-records) for the facts GitHub supplies after publication.
 
