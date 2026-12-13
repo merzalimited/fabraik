@@ -1728,12 +1728,20 @@
       "sha256": "284d406b34fd6b4c3a901ca8ceea0b7e9a6a326f578b759de12006faec4dad12"
     },
     {
+      "path": "scripts/lib/lane-instructions.test.mjs",
+      "sha256": "de3a522950c860defdeedd95c9be7d423b1afde2affccdf6b12b4aca68544f0f"
+    },
+    {
       "path": "scripts/lib/lane/classify.mjs",
       "sha256": "e9bd4a79e737260ce018b28797fadccc9d980a28d80a06d1724690d5e2c0e623"
     },
     {
       "path": "scripts/lib/lane/content.mjs",
       "sha256": "d5bbdffa1ddcc80193287628ab8cc634a0122aea24c7a3bd9bcd10207b8f9931"
+    },
+    {
+      "path": "scripts/lib/lane/instructions.mjs",
+      "sha256": "765011ea17c7bbbe1f61d3642464f0e9ce965ebfefb5ee08917a72a7e9fa7aac"
     },
     {
       "path": "scripts/lib/lane/policy.mjs",
