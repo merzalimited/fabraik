@@ -19,7 +19,6 @@ section that hold it.
 | [Record kind as an issue type](INSTALL-ISSUE-TYPES.md) | How-to | Move each card's kind from a label to a GitHub issue type |
 | [Check an install](INSTALL-CHECK.md) | How-to | See which starter pages, shared files, releases and manual size need attention |
 | [Update to a named release](INSTALL-UPDATE.md) | How-to | Update an installed copy to a named release, including changing a setting chosen at install |
-| [Move cards to a GitHub board](INSTALL-MOVE-CARDS.md) | How-to | Move a markdown install's cards onto a GitHub Project board |
 | [Install the queue panel](INSTALL-QUEUE-PANEL.md) | How-to | Install the Herdr add-on's queue panel on a machine, from a named release |
 | [Open or publish your docs site](INSTALL-DOCS-SITE.md) | How-to | Open the docs site on your computer, or publish it on a host you choose, with Cloudflare Pages as a worked example |
 | [Init command reference](INSTALL-INIT-REFERENCE.md) | Reference | The `init` command's options, questions, files, refusals and exit codes |
@@ -163,31 +162,31 @@ section.
 
 ### Move markdown cards to a GitHub board
 
-[Move cards to a GitHub board](INSTALL-MOVE-CARDS.md) holds this section.
+GitHub Projects is the only supported tracker. Move a markdown install's cards before updating to a release without the markdown tracker, with the `move-cards` command of the release the repository is installed at; that release's `docs/INSTALL-MOVE-CARDS.md` holds the steps. Its last version is `docs/INSTALL-MOVE-CARDS.md` (git history) at the tag `archive/multi-tracker-2026-12`.
 
 #### Where to run it
 
-[Where to run it](INSTALL-MOVE-CARDS.md#where-to-run-it) holds this section.
+`docs/INSTALL-MOVE-CARDS.md` (git history) at the tag `archive/multi-tracker-2026-12` holds this section.
 
 #### The answers file
 
-[The answers file](INSTALL-MOVE-CARDS.md#the-answers-file) holds this section.
+`docs/INSTALL-MOVE-CARDS.md` (git history) at the tag `archive/multi-tracker-2026-12` holds this section.
 
 #### What it refuses
 
-[What it refuses](INSTALL-MOVE-CARDS.md#what-it-refuses) holds this section.
+`docs/INSTALL-MOVE-CARDS.md` (git history) at the tag `archive/multi-tracker-2026-12` holds this section.
 
 #### Exit codes and recovery
 
-[Exit codes and recovery](INSTALL-MOVE-CARDS.md#exit-codes-and-recovery) holds this section.
+`docs/INSTALL-MOVE-CARDS.md` (git history) at the tag `archive/multi-tracker-2026-12` holds this section.
 
 #### Rate limits
 
-[Rate limits](INSTALL-MOVE-CARDS.md#rate-limits) holds this section.
+`docs/INSTALL-MOVE-CARDS.md` (git history) at the tag `archive/multi-tracker-2026-12` holds this section.
 
 #### After exit 0
 
-[After exit 0](INSTALL-MOVE-CARDS.md#after-exit-0) holds this section.
+`docs/INSTALL-MOVE-CARDS.md` (git history) at the tag `archive/multi-tracker-2026-12` holds this section.
 
 ### Install the queue panel on a machine
 

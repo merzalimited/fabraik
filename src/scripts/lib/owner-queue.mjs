@@ -7,16 +7,14 @@
 // wait unless given) before each retry, `run(args)` runs git with
 // the repository root as its working folder, `readFile`, `listFolder` and `fileTime` (a file's modified time as an ISO
 // string) read the files a job saved, `hostname` is what `hostname` prints on this machine, and `login` is the GitHub
-// account `gh api user --jq .login` names (null where it cannot be read or the tracker is not GitHub; on GitHub `collect`
-// reads it itself where it is not given, and `start` starts its reads ahead as `ghStart` does). `collect` reads
+// account `gh api user --jq .login` names (null where it cannot be read; `collect` reads it itself where it is not given, and `start` starts its reads ahead as `ghStart` does). `collect` reads
 // the configured board and repository unless given `board`, a Home's enrolled project's board identity, and
 // `repositoryName`, its `<owner>/<name>`, which it reads in their place; the write routes write to them too, and take
 // `project`, the enrolled project's name, which the relay line names. Imports are Node
 // built-ins, the board toolkit's own modules, the run's card read and state-line writer and the settings validator.
 //
 // A merge item is an `Awaiting push` card the owner can be shown now, under the facts of the `resume` skill's batch
-// review (section 7, "Batch review", step 1): its newest claim names this machine and not `Claude Code cloud`, on a
-// Markdown board the intake's claim reads `branch job/<card> (local)` instead, its
+// review (section 7, "Batch review", step 1): its newest claim names this machine and not `Claude Code cloud`, its
 // `job/<card>` worktree is here and clean, `job_<card>-review-<head>/body.md` exists in its worklog for that head, a home
 // job's in its home, a body whose Evidence has no line reading "no visual change" has a screenshot beside it, and, where the card
 // body's last line is a `Waiting version:` line, that line names that head and the saved files' identities. A card
@@ -48,15 +46,14 @@
 // `machine` and `runtime`, or null) and `waitsOn` (the category of the card's first queue item, or null), its
 // `outcome` (the first paragraph of its What to build section as `text`, with `more` true where lines follow it; null
 // where the section is empty, `{ unread }` where it could not be read), its `worktree` (the path the worktree list
-// gives for the card's `job/<card>` branch, or null; absent where the worktree list could not be read), on a GitHub
-// board its `showFirst` (whether the card carries the show-me-first marker, or `{ unread }` with the cause where its
+// gives for the card's `job/<card>` branch, or null; absent where the worktree list could not be read), its `showFirst` (whether the card carries the show-me-first marker, or `{ unread }` with the cause where its
 // labels are not text, so an unread marker is never shown off; present where the details were not read), and its
-// `order`, 1-based within its column, only from a GitHub read that left no card out. A card whose details were not read
+// `order`, 1-based within its column, only from a read that left no card out. A card whose details were not read
 // has `unread`, the cause, in place of `claim`, `waitsOn` and `outcome`. Without an `order` the board says
 // why in `orderUnread`, and `waitsOnUnread` names the unread worktree list, so a
 // card's wait is never shown where its source failed. A board that cannot be read is null, never an empty list; its
-// cause is in `sources`. The board's `moves` and `places` are true only on a GitHub tracker, the only one
-// `moveOnBoard` writes to, and there each card whose details were read carries a `version`, the sha256 of its number,
+// cause is in `sources`. The board's `moves` and `places` are true, as `moveOnBoard` writes to it, and each card whose
+// details were read carries a `version`, the sha256 of its number,
 // title, column, `order` and body, which a move must name so that it writes only for the card the panel drew.
 //
 // The weekly local retro's pieces close the file: `draftFault`, the one check of a retro card draft; the body
@@ -105,9 +102,6 @@ export const SHOW_FIRST_STATES = ['on', 'off'];
 const SHOW_FIRST_COLUMNS = ['Ready', 'In progress', 'In review', 'Awaiting push'];
 const TAKEN = { park: 'put aside', keep: 'accepted', drop: 'rejected' };
 const PARKED_LINE = 'Parked: from the queue panel';
-const GITHUB_ONLY = 'the queue panel writes only to a GitHub board: answer in chat';
-const MOVES_GITHUB_ONLY = 'the panel moves cards only on a GitHub board: move them in your tracker';
-const SHOW_FIRST_GITHUB_ONLY = 'the panel changes Show me first only on a GitHub board: change it in your tracker';
 const UNREAD_LOGIN = 'the gh login cannot be read';
 const NO_LOGIN = `${UNREAD_LOGIN}: sign in with gh auth login, then refresh the queue`;
 const NOT_WRITTEN = 'the undo record is not one the queue panel wrote';
@@ -115,7 +109,6 @@ const RECORD_KEYS = 'body,column,comments,open,title';
 const DIGEST = /^[0-9a-f]{64}$/;
 const MERGE_ANSWER = 'a merge answer goes to the coordinator: refresh the panel';
 const CREDENTIAL_REPLY = 'it looks like it holds a credential: answer in chat and describe it instead';
-const NO_ORDER = 'this tracker\'s board carries no owner-set order';
 // The card detail batches a collection keeps in flight at once.
 const DETAIL_READS_IN_FLIGHT = 4;
 
@@ -189,18 +182,13 @@ function recordedVersion(number, cardBody) {
 // proof it was judged on: the job worktree's head and, once the saved write-up passed, the `git hash-object
 // --no-filters` identities of its body.md and then each screenshot in numeric order, comma-separated as a waiting line
 // names them. A complete item carries that proof as its `head` and `identity`.
-function mergeItem({ number, title, labels }, { comments, body: cardBody, claim }, { tracker, worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings }) {
+function mergeItem({ number, title, labels }, { comments, body: cardBody }, { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings }) {
   const item = { card: number, title, category: 'merge' };
   const proof = {};
   const missing = (fact, next) => ({ item: { ...item, missing: { fact, next } }, proof });
-  if (tracker === 'markdown') {
-    // A Markdown claim names no machine: a waiting job's branch is unpushed, and one also on origin may be newer here.
-    if (claim !== `branch job/${number} (local)`) return missing(`its claim is not branch job/${number} (local)`, 'Review it on the machine that built it.');
-  } else {
-    const { machine, runtime } = newestClaim(comments);
-    if (runtime === CLOUD_RUNTIME) return missing('it is claimed for a cloud build', 'Open its pull request.');
-    if (machine !== hostname) return missing('its newest claim does not name this machine', 'Review it on the machine that built it.');
-  }
+  const { machine, runtime } = newestClaim(comments);
+  if (runtime === CLOUD_RUNTIME) return missing('it is claimed for a cloud build', 'Open its pull request.');
+  if (machine !== hostname) return missing('its newest claim does not name this machine', 'Review it on the machine that built it.');
   const worktree = worktrees.get(`job/${number}`);
   if (worktree === undefined) return missing('no job worktree for it on this machine', REOPEN);
   const head = run(['-C', worktree, 'rev-parse', 'HEAD']).trim();
@@ -357,18 +345,18 @@ function showFirstOf({ number, labels }) {
 // item and its outcome, or null where the board could not be read. `details` is undefined where the details read failed
 // whole, `worktrees` where the worktree list could not be read, and `omission` is what a GitHub read that recovered
 // omitted cards said.
-function boardSection({ tracker, cards, details, unread, items, worktrees, sources, omission }) {
+function boardSection({ cards, details, unread, items, worktrees, sources, omission }) {
   const detailsError = sources.find((source) => source.name === 'details' && !source.ok)?.error;
-  const ordered = tracker === 'github' && omission === undefined;
+  const ordered = omission === undefined;
   const placed = new Map();
   const section = {
-    moves: tracker === 'github',
-    places: tracker === 'github',
+    moves: true,
+    places: true,
     cards: cards.map((card) => {
       const place = (placed.get(card.status) ?? 0) + 1;
       placed.set(card.status, place);
       const entry = { card: card.number, title: card.title, column: card.status, ...(ordered ? { order: place } : {}), blockers: card.openBlockers,
-        ...(tracker === 'github' ? { showFirst: showFirstOf(card) } : {}),
+        showFirst: showFirstOf(card),
         ...(worktrees === undefined ? {} : { worktree: worktrees.get(`job/${card.number}`) ?? null }) };
       if (details === undefined) return { ...entry, unread: detailsError };
       if (unread.includes(card)) return { ...entry, unread: unreadCause(details.get(card.number)) };
@@ -377,22 +365,21 @@ function boardSection({ tracker, cards, details, unread, items, worktrees, sourc
       const first = items.find((item) => item.card === card.number);
       return { ...entry, claim: machine === undefined ? null : { machine, runtime }, waitsOn: first?.category ?? null,
         outcome: outcomeOf(details.get(card.number)),
-        ...(tracker === 'github' ? { version: sha256(canonicalJson({ card: card.number, title: card.title, column: card.status, order: entry.order, body })) } : {}) };
+        version: sha256(canonicalJson({ card: card.number, title: card.title, column: card.status, order: entry.order, body })) };
     }),
   };
-  if (!ordered) section.orderUnread = omission ?? NO_ORDER;
+  if (!ordered) section.orderUnread = omission;
   const unreadWaits = sources.filter((source) => !source.ok && source.name === 'worktrees').map((source) => source.name);
   if (unreadWaits.length > 0) section.waitsOnUnread = unreadWaits;
   return section;
 }
 
-function notificationEvidence({ tracker, login, hostname, items, shown, executor, repository, sources }) {
+function notificationEvidence({ login, hostname, items, shown, executor, repository, sources }) {
   const unavailable = new Set();
   const waits = [];
-  if (tracker !== 'github') unavailable.add('unsupported-tracker');
   if (!isGitHubLogin(login)) unavailable.add('login-unavailable');
   if (sources.some((source) => !source.ok)) unavailable.add('source-unavailable');
-  if (tracker === 'github' && isGitHubLogin(login)) {
+  if (isGitHubLogin(login)) {
     for (const item of items.filter((item) => item.category === 'question' || (item.category === 'merge' && shown.has(item.card)))) {
       let metadata;
       let viewerRead = false;
@@ -439,13 +426,13 @@ function notificationEvidence({ tracker, login, hostname, items, shown, executor
       }
     }
   }
-  const code = ['unsupported-tracker', 'login-unavailable', 'source-unavailable', 'ownership-unavailable'].find((code) => unavailable.has(code)) ?? null;
+  const code = ['login-unavailable', 'source-unavailable', 'ownership-unavailable'].find((code) => unavailable.has(code)) ?? null;
   return { login, waits: code === null ? waits : [], unavailable: code };
 }
 
 /**
  * @typedef {{
- *   root: string, tracker: keyof import('./board-read.mjs').IdentifierByTracker, executor: import('./board-read.mjs').GhExecutor,
+ *   root: string, executor: import('./board-read.mjs').GhExecutor,
  *   pause?: (ms: number) => void,
  *   run: (args: string[]) => string, readFile: (path: string) => string | Buffer, listFolder: (path: string) => string[],
  *   fileTime: (path: string) => string, hostname: string, login?: string | null,
@@ -460,10 +447,10 @@ function notificationEvidence({ tracker, login, hostname, items, shown, executor
 // the write routes alike, so a Done card's omission or unresolved content changes neither what the panel drew nor what
 // a write checks it against. `opening` and `budget` reach fetchBoard as `collect` started its opening reads.
 /** @param {QueueReaders} readers @param {{ opening?: import('./board-read.mjs').FetchOptions['opening'], budget?: import('./board-read.mjs').FetchOptions['budget'] }} [started] */
-function readQueueBoard({ tracker, executor, pause, board: identity }, { opening, budget } = {}) {
+function readQueueBoard({ executor, pause, board: identity }, { opening, budget } = {}) {
   const sources = [];
   let omission;
-  const board = attempt(sources, 'board', () => readBoard(tracker, { executor, pause, opening, budget, withoutDone: true, board: identity, onOmission: (text) => { omission = text; } }));
+  const board = attempt(sources, 'board', () => readBoard({ executor, pause, opening, budget, withoutDone: true, board: identity, onOmission: (text) => { omission = text; } }));
   const problem = board === undefined ? null : boardProblem(board.items);
   if (board !== undefined) sources.push(problem === null ? { name: 'board', ok: true } : { name: 'board', ok: false, error: problem });
   const cards = (board?.items ?? []).map(normalizeItem).filter((card) => card.number != null && !TERMINAL_STATUSES.includes(card.status));
@@ -474,9 +461,9 @@ function readQueueBoard({ tracker, executor, pause, board: identity }, { opening
 // each item was drawn from, including its title and whether it is open, from the board phase `boarded` and the
 // `login` read; `started` holds the outcomes of the card detail batches a caller started, as fetchCardDetails takes them.
 /** @param {QueueReaders} readers @param {ReturnType<typeof readQueueBoard>} boarded @param {{ login: string | null, started?: import('./board-read.mjs').StartedDetails }} read */
-function finishQueue({ root, tracker, executor, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started }) {
+function finishQueue({ root, executor, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started }) {
   const details = board === undefined ? undefined
-    : attempt(sources, 'details', () => readDetails(tracker, { executor, markdown: board.markdown, started, board: identity }, cards.map((card) => card.number)));
+    : attempt(sources, 'details', () => readDetails({ executor, started, board: identity }, cards.map((card) => card.number)));
   const unread = details === undefined ? [] : cards.filter((card) => detailUnread(details.get(card.number)));
   if (details !== undefined) {
     const error = unread.map(({ number }) => `card ${number}: ${unreadCause(details.get(number))}`).join('; ');
@@ -513,8 +500,7 @@ function finishQueue({ root, tracker, executor, run, readFile, listFolder, fileT
     }
     return settings;
   };
-  const context = { tracker, worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings };
-  const githubWithLogin = tracker === 'github' && login !== null;
+  const context = { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings };
   let repository;
   const repositoryOf = () => (repository ??= queueRepository(executor, repositoryName));
   const items = [];
@@ -538,7 +524,7 @@ function finishQueue({ root, tracker, executor, run, readFile, listFolder, fileT
         items.push(merge.item);
       }
     } else if (proposed) {
-      const retro = githubWithLogin ? retroFields(body, comments, details.get(card.number).commentSources, login) : null;
+      const retro = login !== null ? retroFields(body, comments, details.get(card.number).commentSources, login) : null;
       const scope = retro === null ? scopeOf(body) : undefined;
       items.push({ ...item, category: 'suggested', ...retro, ...(scope === undefined ? {} : { scope }) });
     }
@@ -555,9 +541,9 @@ function finishQueue({ root, tracker, executor, run, readFile, listFolder, fileT
     fetchedAt: merges?.fetchedAt ?? null,
     sources,
     items: items.map((item) => ({ ...item, version: itemVersion(item, { ...facts.get(item.card), login }) })),
-    board: board === undefined || problem !== null ? null : boardSection({ tracker, cards, details, unread, items, worktrees, sources, omission }),
+    board: board === undefined || problem !== null ? null : boardSection({ cards, details, unread, items, worktrees, sources, omission }),
     digest: merges?.digest ?? null,
-    ...(notifications && { notifications: notificationEvidence({ tracker, login, hostname, items, shown, executor,
+    ...(notifications && { notifications: notificationEvidence({ login, hostname, items, shown, executor,
       repository: repositoryOf, sources }) }),
   };
   return { document, shown, facts };
@@ -604,7 +590,6 @@ async function startAtMost(start, requests, limit) {
  * @param {QueueReaders & { start?: (request: string[]) => Promise<() => string> }} readers
  */
 export async function collect(readers) {
-  if (readers.tracker !== 'github') return readQueue(readers).document;
   const { executor, start = (request) => settledRead(() => executor(request)), board: identity } = readers;
   const budget = retryBudget();
   // Each opening board read's outcome, carrying when it settled on the budget's clock, so a failed read's retry is
@@ -736,13 +721,12 @@ function drawnItem(card, version, readers) {
  * other action refuses. Comment text goes through a file in a fresh temporary folder. Takes the readers `collect` takes and `output`, which
  * board-move reports to; after park, keep or drop it logs `owner-queue: undo record <json>` last, the record `undo`
  * takes, built from that version-checked read and never from one after the writes. Throws one line, writing nothing,
- * for any other tracker, card, action, login, reply, version, item or unreadable board repository, and for `pick` on an
+ * for any other card, action, login, reply, version, item or unreadable board repository, and for `pick` on an
  * enrolled project, before any read, since filing its card needs that project's own card kinds; a write that fails
  * throws its cause, the earlier writes of the action standing.
  * @param {{ card: number, action: string | undefined, version: string | undefined, reply?: string, proposal?: number, output: QueueOutput } & QueueReaders} request
  */
 export function act({ card, action, version, reply, proposal, output, ...readers }) {
-  if (readers.tracker !== 'github') throw new Error(GITHUB_ONLY);
   if (!Number.isSafeInteger(card) || card <= 0) throw new Error(`${JSON.stringify(card)} is not a card number`);
   if (action === undefined || !ACTIONS.includes(action)) throw new Error(`${JSON.stringify(action)} is not a queue panel action: answer in chat`);
   if (typeof readers.login !== 'string') throw new Error(NO_LOGIN);
@@ -779,7 +763,7 @@ const panelAnswerLine = (card, head, identity, words, project) =>
 /**
  * Sends the owner's `reply` to card `card`'s waiting merge to the coordinator as `panelAnswerLine`, at the head and
  * identity the queue read again with the readers `collect` takes drew it from, only where that read holds the card at
- * `version` as a complete merge item, on any tracker and with or without a login. `relay(line)` resolves the relay's
+ * `version` as a complete merge item, with or without a login. `relay(line)` resolves the relay's
  * `{ code, message }`. Writes nothing to the card, logs `owner-queue: card <ref>: answer sent to the coordinator` to
  * `output`, and throws one line, sending nothing, for any other card, reply, version or item, and the relay's message
  * where it sent nothing.
@@ -809,12 +793,11 @@ export async function relayAnswer({ card, version, reply, relay, output, ...read
  * the card where the record holds it open, then moves it to the recorded column or, where the record holds none, clears
  * its Status, refusing before any write where the board no longer offers the recorded column. Takes the readers `act`
  * takes and `output`, which board-move reports to, and logs `owner-queue: card <n>: <action> taken back`. Throws one
- * line, before any read, for any other tracker, card, action, login or record; a write that fails throws its cause, the
+ * line, before any read, for any other card, action, login or record; a write that fails throws its cause, the
  * earlier writes standing.
  * @param {{ card: number, action: string, record: string, output: QueueOutput } & QueueReaders} request
  */
-export function undo({ card, action, record, output, tracker, executor, hostname, login, board, repositoryName }) {
-  if (tracker !== 'github') throw new Error(GITHUB_ONLY);
+export function undo({ card, action, record, output, executor, hostname, login, board, repositoryName }) {
   if (!Number.isSafeInteger(card) || card <= 0) throw new Error(`${JSON.stringify(card)} is not a card number`);
   if (!UNDOABLE.includes(action)) throw new Error(`${JSON.stringify(action)} has no Undo: correct it in chat`);
   if (typeof login !== 'string') throw new Error(NO_LOGIN);
@@ -878,13 +861,12 @@ export function undo({ card, action, record, output, tracker, executor, hostname
  * the card two ranks above it, or first from rank 2. `place` takes the 1-based place `to` and places the card after the
  * card that is then at the place above it, or first for place 1. Takes the readers `collect` takes and `output`, which
  * board-move reports to, and logs `owner-queue: card <n>: <move> written`. Throws one line, writing nothing, for any
- * other tracker, card, move, place or version, a board or card whose details were not read, a column the move does not
+ * other card, move, place or version, a board or card whose details were not read, a column the move does not
  * start from, a suggestion for `ready`, `up` or `place`, an unread build order, `up` from rank 1, or `place` at the
  * card's own place or past the last; a Status or position write that fails throws its cause.
  * @param {{ card: number, move: string | undefined, version: string | undefined, to?: number, output: QueueOutput } & QueueReaders} request
  */
 export function moveOnBoard({ card, move, version, to, output, ...readers }) {
-  if (readers.tracker !== 'github') throw new Error(MOVES_GITHUB_ONLY);
   if (!Number.isSafeInteger(card) || card <= 0) throw new Error(`${JSON.stringify(card)} is not a card number`);
   if (!MOVES.includes(move ?? '')) throw new Error(`${JSON.stringify(move)} is not a board move`);
   const target = typeof to === 'number' && Number.isSafeInteger(to) && to > 0 ? to : 0;
@@ -930,17 +912,16 @@ export function moveOnBoard({ card, move, version, to, output, ...readers }) {
 }
 
 /**
- * Sets (`on`) or removes (`off`) the show-me-first marker of card `card`, only on a GitHub board and where the queue
+ * Sets (`on`) or removes (`off`) the show-me-first marker of card `card`, only where the queue
  * read now holds the card, not a `Proposed: ` suggestion, in Ready, In progress, In review or Awaiting push with its
  * labels read, and writes only where the marker is not in that state already, by `gh issue edit --add-label` or
  * `--remove-label` on the configured board repository, or `repositoryName` where given. Needs no login. Takes the readers `collect` takes and `output`,
  * and logs `owner-queue: card <n>: show-me-first <state> written`, or `already <state>` where it wrote nothing. Throws one
- * line, writing nothing, for any other tracker, card or state, a board that was not read, a card that is not on it, a
+ * line, writing nothing, for any other card or state, a board that was not read, a card that is not on it, a
  * suggestion, any other column, or labels that were not read; a write that fails throws its cause.
  * @param {{ card: number, state: string | undefined, output: QueueOutput } & QueueReaders} request
  */
 export function markShowFirst({ card, state, output, ...readers }) {
-  if (readers.tracker !== 'github') throw new Error(SHOW_FIRST_GITHUB_ONLY);
   if (!Number.isSafeInteger(card) || card <= 0) throw new Error(`${JSON.stringify(card)} is not a card number`);
   if (!SHOW_FIRST_STATES.includes(state ?? '')) throw new Error(`${JSON.stringify(state)} is not a Show me first state`);
   const { document } = readQueue(readers);
@@ -1043,7 +1024,6 @@ const LABEL_EVENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!
     }
   }
 }`;
-const NOT_GITHUB_CARDS = 'this project\'s cards are not GitHub issues';
 const WAITING = 'Waiting for you:';
 // A paragraph opening a Decision card block after the first: a whole block label ended by a colon or `**`, or a bare screenshot-status line.
 const LATER_BLOCK = /^(?:\*\*)?(?:screenshots?|what a yes accepts|risk|checks|undo|reach|passed|failed|untested)(?::|\*\*)|^(?:no visual change|screenshots under evidence)[ \t]*(?:\r?\n|$)/i;
@@ -1090,10 +1070,9 @@ function mergedPull(sha, executor, repository) {
 }
 
 // The pull request's card, `{ number, title }`, with its read `issue`, or `{ unread }` with the `cause` that leaves the
-// outcome unread: a tracker that is not GitHub, a pull request closing no card or more than one, or a failed read. The
-// first two are `lasting`: no later read changes them, as one can a failed read.
-function mergedCard(pull, { tracker, executor, repository }) {
-  if (tracker !== 'github') return { card: { unread: NOT_GITHUB_CARDS }, cause: `${NOT_GITHUB_CARDS}, so its waiting record cannot be read`, lasting: true };
+// outcome unread: a pull request closing no card or more than one, or a failed read. The first is `lasting`: no later
+// read changes it, as one can a failed read.
+function mergedCard(pull, { executor, repository }) {
   const closes = pull.closingIssuesReferences.nodes;
   if (closes.length !== 1) {
     const why = `pull request #${pull.number} closes ${closes.length === 0 ? 'no card' : 'more than one card'}`;
@@ -1304,12 +1283,12 @@ async function screenshotOf(alt, src, fetch) {
  * The report of merge commit `sha` (40 or 64 lowercase hex): `{ format, sha, direct: true }` where no pull request
  * merged into the default branch as `sha`, else `{ format, sha, pull, card, changed, checks, noScreen, outcome, level?,
  * waiting?, holds?, cause?, screenshots }`. Writes nothing. Reads the pull request through GitHub GraphQL in the board
- * repository, or `repositoryName` where a Home gives an enrolled project's, with `executor`, its card through readCard only where `tracker` is GitHub, the settings file at the merge's
+ * repository, or `repositoryName` where a Home gives an enrolled project's, with `executor`, its card through readCard, the settings file at the merge's
  * first parent through `run(args)` (git) and the card's label history through `executor` only where no waiting record
  * answers, and each screenshot through `fetch`. A pull request read that fails rejects with its cause; every other part
  * it cannot read names its cause in place. No output holds a screenshot's signed address.
  */
-export async function report({ sha, executor, run, fetch, tracker, repositoryName }) {
+export async function report({ sha, executor, run, fetch, repositoryName }) {
   if (typeof sha !== 'string' || !COMMIT.test(sha)) throw new Error(`${JSON.stringify(sha)} is not a commit`);
   const repository = queueRepository(executor, repositoryName);
   const pull = mergedPull(sha, executor, repository);
@@ -1320,7 +1299,7 @@ export async function report({ sha, executor, run, fetch, tracker, repositoryNam
   const noScreen = saysNoVisualChange(text);
   // One upload is one screenshot: a body repeating an image counts it once, as the deliver step counted its files.
   const alts = [...new Set([...text.matchAll(UPLOADED_SCREENSHOT)].map((image) => image[1]))];
-  const read = mergedCard(pull, { tracker, executor, repository });
+  const read = mergedCard(pull, { executor, repository });
   const sources = imageSources(pull.bodyHTML);
   const noCard = { unread: `pull request #${pull.number} has no decision card` };
   return {

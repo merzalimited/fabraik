@@ -10,8 +10,7 @@ no further ask. Establish state and ownership from the direct observations each 
 either from chat alone.
 
 Where `scripts/lib/board-config.mjs` exports no `TRACKER`, cards are issues on a GitHub board and this skill applies
-as written. Where it exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes.
+as written.
 
 1. **Confirm the merge.** When the job took the direct route there is no pull request: read
    [references/direct-route.md](references/direct-route.md) whole and confirm the merge as it says instead.

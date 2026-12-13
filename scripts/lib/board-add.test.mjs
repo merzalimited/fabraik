@@ -457,7 +457,7 @@ const ADD_HELP_TEXT = `${ADD_USAGE_TEXT}
   <issue#> <Status> <Workstream>   put the issue on the board with its Status and Workstream set
   --help                           this text, with no board read
 
-It files cards on a GitHub board only; the markdown tracker refuses it.`;
+It files cards on a GitHub board.`;
 
 test('board-add --help prints the help on stdout and returns 0 before any gh call', () => {
   let called = 0;

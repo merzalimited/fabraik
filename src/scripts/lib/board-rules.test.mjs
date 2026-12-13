@@ -363,15 +363,6 @@ test('rule 5 — a parked claim with no closing pull request is not stalled; the
   });
 });
 
-test('unassignedClaimDrift skips a card whose claim is a branch', () => {
-  // A markdown card is claimed by its job branch and never has an assignee; the same item without a branch is reported.
-  const [raw] = parsedLeanItems([issueNode({ number: 1, status: 'In progress', assignees: [], closingPullRequests: [{ number: 9 }] })]);
-  const claimedByBranch = scanBoard([{ ...raw, jobBranch: { local: true, remote: false } }], CONFIGURED_KINDS);
-  assert.deepEqual(claimedByBranch.drifted, []);
-  assert.equal(normalizeItem({ ...raw, jobBranch: { local: false, remote: true } }).jobBranch.remote, true);
-  assert.deepEqual(scanBoard([raw], CONFIGURED_KINDS).drifted.map((d) => d.number), [1]);
-});
-
 test('a parked claim is still reported by rule 4 when unassigned and by rule 3 when an open blocker holds it', () => {
   const unassigned = { ...normalizedCard({ number: 1, status: 'In progress', assignees: [] }), parked: true };
   assert.deepEqual(unassignedClaimDrift(unassigned), {

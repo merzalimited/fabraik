@@ -48,9 +48,8 @@ flowchart LR
 ```
 
 The preceding diagram follows one card across the board. The owner can queue a card in Ready, and the session takes the
-top startable card there. A manual GitHub pick can claim a startable Backlog card directly; other trackers follow their
-own pick procedure. A markdown card, whose column changes only through a merged change, starts from its own column. It moves to In progress when its job starts. It reaches Awaiting push once local review passes, and In review
-once the draft opens. It ends in Done after the merge closes its issue. The dotted arrow is the direct route. A change
+top startable card there. A manual GitHub pick can claim a startable Backlog card directly. The card moves to In
+progress when its job starts. It reaches Awaiting push once local review passes, and In review once the draft opens. It ends in Done after the merge closes its issue. The dotted arrow is the direct route. A change
 pushed straight to `main` opens no pull request, so closeout moves its card from Awaiting push to Done. [The life of one
 change](AI-WORKFLOW-job.md) explains each stage of the job behind these moves.
 
@@ -92,15 +91,6 @@ the empty value its row names.
 | `foreignBlockers` | Each open blocker in another repository as an object with `repository` and `number`, its number also in `openBlockers`; present only on a card with one |
 | `closingPullRequests` | One object with a `number` for each closing pull request, an empty array when none |
 | `subIssues` | The sub-issue summary with its `total` and `completed` counts, or null; it is not a verified child set |
-| `jobBranch` | An object `{ local, remote }` of booleans for the job branch locally and on origin; present only on a Markdown card with one |
-
-On a Markdown card, the fields differ in these ways:
-
-- `status` is the derived column, not the stored one.
-- `labels` holds the one kind label.
-- `state` is CLOSED exactly when the published status is Done.
-- `assignees` is always empty, because the job branch records the claim.
-- `closingPullRequests` lists open pull requests from `job/{{NUMBER}}`, only while the published status is Backlog or Ready.
 
 A null or an empty array is the normalised form, not evidence that the thing is absent. Intake details are not fields of
 this output. They are the body, the parent, the comments and the most recent claim, and they come from separate detail reads.
@@ -166,20 +156,8 @@ value does.
 
 ### Other trackers
 
-A repository chooses where its cards live at install, with the `TRACKER` line in `board-config.mjs`. The same scripts
-read and move cards on every tracker, and the board shows the same six columns. The Jira, Linear and Azure Boards
-trackers are retired: they are kept at Fabraik's Git tag `archive/multi-tracker-2026-12`, and the board tools refuse
-them by that name.
-
-| Tracker | Where the cards live | What differs | Its page |
-|---|---|---|---|
-| GitHub Project | A GitHub Project beside the repository's issues | The default; the board's own automation moves some cards | This page |
-| Markdown cards | One file per card, `.agents/cards/{{NUMBER}}.md` | The files store only Backlog, Ready and Done. The job branch and its pull request show the other three columns, so the branch is the claim. Suits one person working alone, since another machine sees a claim only after a push; a team chooses a GitHub board | [Markdown cards](../docs/MARKDOWN-CARDS.md) |
-
-On Markdown cards, the add script refuses and names how to file a card there. A
-repository that outgrows Markdown cards moves them onto a GitHub board with one installer command, as [Moving to a
-GitHub board](../docs/MARKDOWN-CARDS.md#moving-to-a-github-board) describes. Each tracker's page owns its setup, its claim and
-what each card step becomes.
+GitHub Projects is the only supported tracker. The Jira, Linear, Azure Boards and Local Markdown trackers are retired:
+they are kept at Fabraik's Git tag `archive/multi-tracker-2026-12`, and the board tools refuse them by that name.
 
 ### The board's own automation
 
@@ -221,7 +199,6 @@ what it reads, how it ranks and files proposals, and its card check.
   `scripts/verify-issue-publish.mjs`: each command's modes, argument forms, output streams and exit codes.
 - `scripts/lib/board-rules.mjs`: each drift rule, and which rows are advisory.
 - `scripts/lib/gh-exec.mjs`: the `BOARD_TOOLKIT_GH` contract.
-- [Markdown cards](../docs/MARKDOWN-CARDS.md): the Markdown tracker's setup, claim and card steps.
 - [The `resume` skill](../.agents/skills/resume/SKILL.md): when a session moves a card, what Ready means, which `Ready`
   card a session takes and the candidates the owner picks from.
 - [The `closeout` skill](../.agents/skills/closeout/SKILL.md): the move to Done and the strict board check after a
@@ -254,7 +231,6 @@ GitHub Project, not the settings a given board holds. Only a fresh read of that 
 - `scripts/verify-issue-publish.mjs`: checks a published issue and its children.
 - `scripts/lib/board-config.mjs`: the one file that differs between repositories.
 - `scripts/lib/board-rules.mjs`: the drift rules.
-- `scripts/lib/board-markdown.mjs`: the reader and mover for cards kept as files.
 - `scripts/lib/board-toolkit-copy.mjs`: test support that loads the toolkit from a copy with a fixed configuration, so
   no shipped board test reads a repository's own `board-config.mjs`.
 - `scripts/lib/gh-exec.mjs`: the one route every `gh` call takes.

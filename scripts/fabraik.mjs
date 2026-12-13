@@ -8,7 +8,6 @@
 //   update <tag> [--target <dir>] [--from <tag>] [--answers <file>]
 //   update [<tag>] [--target <dir>]          in a Home; with no tag, the newest release by publish time
 //   docs <tag> [--target <dir>]
-//   move-cards --answers <file> [--target <dir>]
 //   herdr <tag> [--repository <dir>]...
 //   herdr-setup [--target <dir>]
 //   herdr-check [--target <dir>]
@@ -24,7 +23,6 @@
 // the hold undecided, 7 held. It takes no --from or --answers.
 // Check: 0 healthy, 1 actionable findings, 2 usage, 4 any category unavailable.
 // Docs: 0 installed, 1 refused without writes, 2 usage, 3 verified no-op, 4 incomplete.
-// Move-cards: 0 moved, 1 refused without writes, 2 usage/answers, 4 incomplete. Its answers file holds one `board` object.
 // Herdr: 0 installed, 1 refused without writes, 2 usage, 4 incomplete.
 // Herdr-setup: 0 set up, 1 refused or rolled back, 2 usage, 3 already set up and nothing changed, 4 incomplete.
 // Herdr-check: 0 every step done, 1 a step not done, 2 usage, 4 a step unavailable.
@@ -44,17 +42,16 @@ import { holdsHomeLock } from './lib/home-update.mjs';
 import { runUpdate, validUpdateTags } from './lib/fabraik-update.mjs';
 import { runCheck } from './lib/fabraik-check.mjs';
 import { runDocs } from './lib/fabraik-docs.mjs';
-import { runMove } from './lib/fabraik-move.mjs';
 import { runHerdr } from './lib/fabraik-herdr.mjs';
-import { askAtTerminal, confirmAtTerminal, parseAnswers, validateBoard } from './lib/init-answers.mjs';
+import { askAtTerminal, confirmAtTerminal, parseAnswers } from './lib/init-answers.mjs';
 import { installedTools } from './lib/init-paths.mjs';
-import { SETTINGS_PATH, checkContained, isRecord, kindOf, readSettingsHeader, refusal } from './lib/runtimes.mjs';
+import { SETTINGS_PATH, checkContained, kindOf, readSettingsHeader } from './lib/runtimes.mjs';
 import { MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
 import { CANONICAL, quote, requireReleaseRepository, validReleaseTag } from './lib/fabraik-release.mjs';
 
 const distribution = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const USAGE = 'usage: node scripts/fabraik.mjs init [--target <dir>] [--answers <file>] [--yes] | init --home <tag> [--target <dir>] | check [--target <dir>] [--from <tag>] | update <tag> [--target <dir>] [--from <tag>] [--answers <file>] | update [<tag>] [--target <dir>] (in a Home) | docs <tag> [--target <dir>] | move-cards --answers <file> [--target <dir>] | herdr <tag> [--repository <dir>]... | herdr-setup [--target <dir>] | herdr-check [--target <dir>] | herdr-login --target <dir> --login <login>';
+const USAGE = 'usage: node scripts/fabraik.mjs init [--target <dir>] [--answers <file>] [--yes] | init --home <tag> [--target <dir>] | check [--target <dir>] [--from <tag>] | update <tag> [--target <dir>] [--from <tag>] [--answers <file>] | update [<tag>] [--target <dir>] (in a Home) | docs <tag> [--target <dir>] | herdr <tag> [--repository <dir>]... | herdr-setup [--target <dir>] | herdr-check [--target <dir>] | herdr-login --target <dir> --login <login>';
 
 function report(line) {
   if (line.startsWith('usage:')) console.error(line);
@@ -73,7 +70,7 @@ function readArguments(argv) {
     const [command, tag] = positionals;
     const named = tokens.flatMap((token) => token.kind === 'option' && token.name !== 'repository' ? [token.name] : []);
     // The tag is optional to update only in a Home, which releaseCommand decides once the target is known.
-    if (!(command === 'update' ? [1, 2] : [['docs', 'herdr'].includes(command) ? 2 : 1]).includes(positionals.length) || !['init', 'check', 'update', 'docs', 'move-cards', 'herdr', 'herdr-setup', 'herdr-check', 'herdr-login'].includes(command) || new Set(named).size !== named.length || Object.values(values).flat().some((value) => value === '' || String(value).startsWith('--'))) return undefined;
+    if (!(command === 'update' ? [1, 2] : [['docs', 'herdr'].includes(command) ? 2 : 1]).includes(positionals.length) || !['init', 'check', 'update', 'docs', 'herdr', 'herdr-setup', 'herdr-check', 'herdr-login'].includes(command) || new Set(named).size !== named.length || Object.values(values).flat().some((value) => value === '' || String(value).startsWith('--'))) return undefined;
     if (command === 'herdr' ? values.target !== undefined || values.from !== undefined || values.answers !== undefined : values.repository !== undefined) return undefined;
     if (['docs', 'herdr-setup', 'herdr-check', 'herdr-login'].includes(command) && (values.from !== undefined || values.answers !== undefined)) return undefined;
     if (command === 'herdr-login' ? values.target === undefined || !isGitHubLogin(values.login) : values.login !== undefined) return undefined;
@@ -81,7 +78,6 @@ function readArguments(argv) {
     if (command !== 'init' && values.yes !== undefined) return undefined;
     if (values.home !== undefined && (command !== 'init' || values.answers !== undefined || values.yes !== undefined || !validReleaseTag(values.home))) return undefined;
     if (command === 'check' && values.answers !== undefined) return undefined;
-    if (command === 'move-cards' && (values.answers === undefined || values.from !== undefined)) return undefined;
     return { ...values, command, tag };
   } catch {
     return undefined;
@@ -116,24 +112,6 @@ function answersTools(settingsBytes) {
 /** @param {Buffer | null | undefined} settingsBytes */
 function readAnswersFile(path, settingsBytes) {
   return parseAnswers(readAnswersText(path), path, answersTools(settingsBytes));
-}
-
-// The board a move-cards run is answered with: a file of one `board` object that names no tracker, because the command
-// moves cards onto GitHub and the tracker is what it switches.
-function readMoveBoard(path) {
-  const text = readAnswersText(path);
-  let raw;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    throw new Error(`${path}: is not valid JSON`);
-  }
-  if (!isRecord(raw)) throw refusal(path, 'file', 'must hold one JSON object', raw);
-  for (const key of Object.keys(raw)) {
-    if (key !== 'board') throw refusal(path, 'file', 'holds a key besides board', key);
-  }
-  if (isRecord(raw.board) && raw.board.tracker !== undefined) throw refusal(path, 'board.tracker', 'is refused, because move-cards moves onto GitHub and sets the tracker itself', raw.board.tracker);
-  return validateBoard(raw.board, path);
 }
 
 /** @param {string[]} missing */
@@ -195,14 +173,6 @@ const options = readArguments(process.argv.slice(2));
 if (!options || (options.command === 'init' && options.home === undefined && options.answers === undefined && !process.stdin.isTTY)) {
   console.error(USAGE);
   process.exitCode = 2;
-} else if (options.command === 'move-cards') {
-  let board;
-  try {
-    board = readMoveBoard(options.answers);
-  } catch (error) {
-    report(/** @type {Error} */ (error).message);
-  }
-  process.exitCode = board === undefined ? 2 : runMove({ target: options.target ?? process.cwd(), board, exec: ghExec, log: report });
 } else if (['update', 'docs', 'herdr'].includes(options.command)) {
   process.exitCode = await releaseCommand(options);
 } else if (options.command === 'herdr-setup') {

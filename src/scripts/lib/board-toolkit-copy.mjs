@@ -39,7 +39,6 @@ export const TOOLKIT_LIB = [
   'board.mjs',
   'board-read.mjs',
   'board-rules.mjs',
-  'board-markdown.mjs',
   'board-config.mjs',
   'board-add.mjs',
   'board-move.mjs',
@@ -48,7 +47,6 @@ export const TOOLKIT_LIB = [
   'gh-exec.mjs',
   'cli-flags.mjs',
   'tracker.mjs',
-  // The markdown reader's route to the repository and the cards folder.
   'posix-shell.mjs',
   'merge-evidence.mjs',
   'run-receipt.mjs',
@@ -106,15 +104,6 @@ export const BOARD_OWNER_TYPE = 'organization';
 export const BOARD_PROJECT_NUMBER = 7;
 export const BOARD_REPOSITORY = 'widgets';
 ${CONFIG_TAIL}export const KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
-`;
-
-// The configuration of a markdown-tracked install: the same repository and vocabulary, no project
-// (a markdown install has none) and the tracker switch the GitHub configurations leave out.
-export const MARKDOWN_TEST_CONFIG = `export const BOARD_OWNER = 'example-owner';
-export const BOARD_OWNER_TYPE = 'user';
-export const BOARD_PROJECT_NUMBER = null;
-export const BOARD_REPOSITORY = 'example-repo';
-${CONFIG_TAIL}export const TRACKER = 'markdown';
 `;
 
 // `root` is canonical: the CLI runs main() only when argv[1] resolves to its own module URL, and

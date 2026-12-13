@@ -137,7 +137,6 @@ function fixture(t, extraShared = {}, sharedFiles = SHARED_FILES) {
 }
 
 const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 };
-const MARKDOWN = { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' };
 const WEB = { runtimes: ['claude', 'codex'], crossFamilyReview: false, userInterface: true, webInterface: true, designSystem: 'starter' };
 
 // Claude Code alone, no add-on, no user interface and two starter documents, unless `changes` says otherwise.
@@ -355,56 +354,6 @@ test('readConfiguredBoard reads the default generated profile without running it
 
   write(target, BOARD_CONFIG, numbered('9007199254740991'));
   assert.deepEqual(read(), { ...board, project: 9007199254740991 });
-});
-
-test('ANTI-REGRESSION: a board-config this command did not write is refused for a markdown install', (t) => {
-  const fx = fixture(t);
-  const { base, target } = fx;
-  const github = { owner: 'octocat', ownerType: 'user', repository: 'widgets' };
-  const starter = starterBoardConfig(MARKDOWN);
-  const read = () => readConfiguredBoard(target, MARKDOWN);
-  const refuses = (text, what) => {
-    write(target, BOARD_CONFIG, text);
-    assert.throws(
-      read,
-      (err) => /** @type {Error} */ (err).message === `${BOARD_CONFIG}: the repository already holds a board configuration this command did not write for octocat/widgets as a personal account on the markdown tracker. Nothing was run and nothing was written. Move the file aside and run again.`,
-      what,
-    );
-  };
-
-  assert.equal(read(), undefined);
-  write(target, BOARD_CONFIG, starter);
-  assert.deepEqual(read(), MARKDOWN);
-
-  // The preflight holds a markdown answer to the file it wrote, and refuses a GitHub board written for the same repository.
-  assert.deepEqual(check(fx, answersFor({ board: MARKDOWN })).refusals, []);
-  assert.deepEqual(check(fx, answersFor({ board: MARKDOWN })).state.configuredBoard, MARKDOWN);
-  write(target, BOARD_CONFIG, starterBoardConfig({ ...github, project: 7 }));
-  assert.equal(check(fx, answersFor({ board: MARKDOWN })).refusals.length, 1);
-  assert.throws(read, /did not write for octocat\/widgets as a personal account on the markdown tracker/);
-
-  refuses(starterBoardConfig({ ...github, project: 7 }), 'a GitHub board configuration');
-  refuses(starterBoardConfig({ ...github, project: null }), 'the markdown text without its two tracker lines');
-  refuses(starter.replace('\nexport const BOARD_OWNER =', '\n// Ours.\nexport const BOARD_OWNER ='), 'one comment line added');
-  refuses(`${starter}// Ours.\n`, 'one comment line added at the end');
-  refuses(starter.replace('"markdown"', '"github"'), 'another tracker');
-  refuses(starter.replace('= null;', '= 7;'), 'a project number');
-  refuses(starterBoardConfig({ ...MARKDOWN, owner: 'hubot' }), 'written for another owner');
-  refuses(starterBoardConfig({ ...MARKDOWN, ownerType: 'organization' }), 'written for the same login as an organisation');
-  refuses(
-    'export const BOARD_OWNER = "octocat";\nexport const BOARD_OWNER_TYPE = "user";\nexport const BOARD_PROJECT_NUMBER = null;\nexport const BOARD_REPOSITORY = "widgets";\nexport const TRACKER = "markdown";\n',
-    'only the identity values and the tracker line',
-  );
-  const marker = join(base, 'marker');
-  refuses(`import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'ran');\n${starter}`, 'a module with a side effect');
-  assert.equal(existsSync(marker), false, 'the module was run');
-
-  // A GitHub answer meets a markdown file with the message of today: it asks for a project number.
-  write(target, BOARD_CONFIG, starter);
-  assert.throws(
-    () => readConfiguredBoard(target, github),
-    (err) => /** @type {Error} */ (err).message.includes('octocat/widgets as a personal account') && /Move the file aside and run again naming its project number\.$/.test(/** @type {Error} */ (err).message),
-  );
 });
 
 // new behaviour: the oracle is card 348's third criterion and the plan's message for this reader. The bytes are the
@@ -1391,21 +1340,6 @@ test("init plans with a held settings file's own values where the answers leave 
   const baseline = planned(answersFor({ docSweep: false }));
   assert.deepEqual(pathsOf(writes), pathsOf(baseline));
   assert.equal(writes.find(({ path }) => path === 'package.json').data, baseline.find(({ path }) => path === 'package.json').data);
-});
-
-// existing behaviour, restored: the oracle is the refusal the base gave this combination, written by hand.
-test('init refuses a held documentation sweep that is on, set or by omission, where the answers put the cards off GitHub and leave the sweep out, and accepts one the file turns off', (t) => {
-  const answers = answersFor({ board: MARKDOWN, docSweep: undefined });
-  assert.equal(answers.docSweep, false);
-  const judged = (held) => {
-    const fx = fixture(t);
-    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, ...held })}\n`);
-    return check(fx, answers).refusals;
-  };
-  const refusal = `${SETTINGS}: it turns the documentation sweep on, and the answers turn it off. ${RECORD}`;
-  assert.deepEqual(judged({ docSweep: true }), [refusal], 'a sweep the file turns on');
-  assert.deepEqual(judged({}), [refusal], 'a sweep the file leaves on by omission');
-  assert.deepEqual(judged({ docSweep: false }), [], 'a sweep the file turns off');
 });
 
 test("init writes the sweep's shared files only where the answers turn the sweep on", (t) => {
@@ -2890,41 +2824,6 @@ test('init creates a board only where the answers say so, and never where the ta
   assert.deepEqual(third.lines.filter((line) => line.startsWith('created GitHub Project')), []);
 });
 
-test('a markdown install creates and verifies no board, writes the markdown configuration and cards pointer, leaves out the labels step, and is recognised on a second run', async (t) => {
-  const fresh = fixture(t);
-  const first = await command(fresh, answersFor({ board: MARKDOWN }), []);
-  assert.equal(first.code, 0, JSON.stringify(first.lines));
-  assert.deepEqual(first.calls, [], 'no GitHub call: a markdown install has no board to create or verify');
-  assert.equal(read(fresh.target, BOARD_CONFIG), starterBoardConfig(MARKDOWN));
-  assert.match(read(fresh.target, 'docs/ISSUE-TRACKER.md'), /Cards are Markdown files, one per card at `\.agents\/cards\/<N>\.md`/);
-  assert.ok(read(fresh.target, 'docs/README.md').includes('| [MARKDOWN-CARDS.md](MARKDOWN-CARDS.md) |'));
-  assert.deepEqual(closingSteps(first.lines), [
-    '1. Run `npm install` and commit `package-lock.json`, which the `tests` workflow needs.',
-    '2. Commit the install on a branch without `.github/workflows/tests.yml` and push it, then commit that workflow alone and push again, and open the pull request: a repository that has never run a workflow can miss one that first arrives in a push of more than 300 files, the pre-push hook refuses a push that creates `main`, and direct pushes require a qualifying gate already on remote `main`.',
-    '3. Mark the pull request ready and see the `tests` workflow report the check named `test`.',
-    '4. Only then set up the two branch rulesets and require `test`, as the `shared-files` skill says under "What a repository needs".',
-    '5. Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.',
-    '6. Have each runtime trust the hooks.',
-    '7. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md.',
-  ]);
-  assert.ok(first.lines.includes('- Documentation sweep (`docSweep`): off. Unavailable: the sweep files a GitHub issue, so it needs cards on a GitHub Project.'), JSON.stringify(first.lines));
-
-  // The file this run wrote is the one a second run recognises, and still no board is asked for.
-  const installed = treeDigest(fresh.target);
-  const second = await command(fresh, answersFor({ board: MARKDOWN }), []);
-  assert.equal(second.code, 3, JSON.stringify(second.lines));
-  assert.deepEqual(second.calls, []);
-  assert.equal(second.lines.at(-1), 'already installed: nothing written');
-  assert.deepEqual(treeDigest(fresh.target), installed);
-
-  // GitHub answers over that file are refused before any call, naming the file.
-  const github = await command(fresh, answersFor(), [projectReply(BOARD.project)]);
-  assert.equal(github.code, 1);
-  assert.deepEqual(github.calls, []);
-  assert.ok(github.lines.some((line) => line.startsWith(`${BOARD_CONFIG}: the repository already holds a board configuration this command did not write`)), JSON.stringify(github.lines));
-  assert.deepEqual(treeDigest(fresh.target), installed);
-});
-
 test('every local refusal comes before a board is created', async (t) => {
   const linked = /** @type {[string, string, (fx: Fixture) => void]} */ (['docs linked to an empty folder', 'docs/', (fx) => {
     const outside = join(fx.base, 'outside');
@@ -3338,14 +3237,12 @@ test('the next steps name exactly the starter pages check reports blank after th
   assert.deepEqual(filled(run.lines), [SEVEN], 'the fill list names the kept page in its usual position');
   assert.deepEqual(await blanksOf(kept.target), SEVEN, 'check reports the same pages');
 
-  // The step after the rulesets is the auto-merge step for every tracker.
-  for (const [board, replies] of /** @type {[{ tracker?: string }, unknown[]][]} */ ([[BOARD, [projectReply(BOARD.project)]], [MARKDOWN, []]])) {
-    const { code, lines } = await command(fixture(t), answersFor({ board }), replies);
-    assert.equal(code, 0, JSON.stringify(lines));
-    const at = lines.findIndex((line) => line.endsWith(`. ${RULESETS}`));
-    assert.notEqual(at, -1, JSON.stringify(lines));
-    assert.equal(lines[at + 1].replace(/^\d+\. /, ''), AUTO_MERGE, `the ${board.tracker ?? 'github'} tracker`);
-  }
+  // The step after the rulesets is the auto-merge step.
+  const { code, lines } = await command(fixture(t), answersFor(), [projectReply(BOARD.project)]);
+  assert.equal(code, 0, JSON.stringify(lines));
+  const at = lines.findIndex((line) => line.endsWith(`. ${RULESETS}`));
+  assert.notEqual(at, -1, JSON.stringify(lines));
+  assert.equal(lines[at + 1].replace(/^\d+\. /, ''), AUTO_MERGE);
 });
 
 test('a fresh install from a copy at no release tag records no release and says check and update need --from', async (t) => {

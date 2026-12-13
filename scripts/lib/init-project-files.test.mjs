@@ -184,40 +184,6 @@ test('starterBoardConfig renders a supported explicit board profile', async () =
   }
 });
 
-test('starterBoardConfig writes the markdown install as the GitHub starter with no project, plus the two tracker lines, and the module imports with a null project and the markdown tracker', async () => {
-  const text = starterBoardConfig({ owner: 'octocat', ownerType: 'user', repository: 'widgets', tracker: 'markdown' });
-  assert.equal(text, `// board-config.mjs: the one home for every board value the board reader and writers use. Written by fabraik init.
-
-export const BOARD_OWNER = "octocat";
-export const BOARD_OWNER_TYPE = "user";
-export const BOARD_PROJECT_NUMBER = null;
-export const BOARD_REPOSITORY = "widgets";
-
-export const STATUS_OPTIONS = ["Backlog","Ready","In progress","Awaiting push","In review","Done"];
-export const PICKABLE_STATUSES = ["Backlog","Ready"];
-export const WAIT_STATUSES = ["Awaiting push"];
-export const TERMINAL_STATUSES = ["Done"];
-
-export const ROUTING_FIELD = "Workstream";
-export const ROUTING_OPTIONS = ["Go-to-market","Product","Platform"];
-export const PARKED_LANE = null;
-export const KIND_LABELS = {"epic":"epic","feature":"enhancement","task":"task","bug":"bug","docs":"documentation"};
-// Cards are markdown files under .agents/cards; docs/MARKDOWN-CARDS.md says how each card step works.
-export const TRACKER = "markdown";
-`);
-  const scratch = mkdtempSync(join(tmpdir(), 'init-project-files-'));
-  try {
-    const file = join(scratch, 'markdown.mjs');
-    writeFileSync(file, text);
-    const written = await import(pathToFileURL(file).href);
-    assert.equal(written.BOARD_PROJECT_NUMBER, null);
-    assert.equal(written.TRACKER, 'markdown');
-    assert.deepEqual(Object.keys(written).sort(), [...Object.keys(fabraikBoard), 'TRACKER'].sort());
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-});
-
 test('mergePackage adds only what is missing, keeps the indent and the order of the file, and returns a complete file unchanged', () => {
   const customer = JSON.stringify({
     name: 'mine',

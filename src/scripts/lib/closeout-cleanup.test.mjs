@@ -21,7 +21,6 @@ import { basename, delimiter, dirname, join, parse, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
-import * as boardConfig from './board-config.mjs';
 import { runCommand } from './closeout-cleanup.mjs';
 import { dockerSnapshot } from './closeout-docker.mjs';
 import { installFakeGh } from './fake-gh.mjs';
@@ -30,7 +29,6 @@ import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { main } from '../closeout-cleanup.mjs';
 import { runFolderPrefix } from './run-folder.mjs';
-import { trackerOf } from './tracker.mjs';
 
 const USAGE = 'usage: node scripts/closeout-cleanup.mjs <issue> [--scratch <absolute path>]...';
 const GIT = { command: 'git', env: { GIT_TERMINAL_PROMPT: '0' } };
@@ -535,7 +533,7 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
   const kill = (pid, signal) => { throw new Error(`unexpected signal ${signal} to pid ${pid}`); };
   const dependencies = {
     run, platform: 'linux', cwd: mainDir, home: root, codexHome: '', pid: process.pid,
-    scriptPath: join(mainDir, 'scripts', 'closeout-cleanup.mjs'), git: GIT, tmpdir: fixtureTmpdir, kill, tracker: 'github',
+    scriptPath: join(mainDir, 'scripts', 'closeout-cleanup.mjs'), git: GIT, tmpdir: fixtureTmpdir, kill,
     watchStateDir,
     processTable: () => {
       state.tableReads += 1;
@@ -688,16 +686,14 @@ test('each invalid argument exits 2 with usage and no external call', async (t) 
   })), observed.map((result) => JSON.stringify(result)).join('\n'));
 });
 
-// Owner decision 1: the sweep reads only GitHub cards, so another tracker's issue removes nothing.
-test('an issue ID that is not a number, or any issue on another tracker, is accepted and the sweep says it does not apply', async (t) => {
+// Owner decision 1: the sweep reads only GitHub issue numbers, so an issue ID that is not one removes nothing.
+test('an issue ID that is not a number is accepted and the sweep says it does not apply', async (t) => {
   const s = scenario(t);
-  for (const [issue, tracker] of [['ENG-1', 'github'], ['ENG-1', 'markdown'], ['23', 'markdown']]) {
-    assert.deepEqual(await s.cleanup([issue], { tracker }), {
-      exitCode: 3,
-      out: [`cleanup sweep: not applicable, the ${tracker} tracker's cards are not read by the sweep`],
-      err: [],
-    });
-  }
+  assert.deepEqual(await s.cleanup(['ENG-1']), {
+    exitCode: 3,
+    out: ['cleanup sweep: not applicable, the github tracker\'s cards are not read by the sweep'],
+    err: [],
+  });
   assert.deepEqual(s.calls, []);
 });
 
@@ -3025,10 +3021,6 @@ test('a check of several paths reports each on its own line and exits 4 when one
 });
 
 const CLI = fileURLToPath(new URL('../closeout-cleanup.mjs', import.meta.url));
-// The fixture's origin and card responses are GitHub's, whatever tracker the installation uses.
-const GITHUB_CLI = trackerOf(boardConfig) === 'github' ? [CLI] : ['--input-type=module', '-e', `
-  import { main } from ${JSON.stringify(pathToFileURL(CLI).href)};
-  process.exitCode = await main(process.argv.slice(1), { tracker: 'github' });`, '--'];
 const DAEMON_DOWN = 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?';
 const DOCKER_LOCAL = `
 if [ "$*" = 'context inspect --format {{json .Endpoints.docker}}' ]; then
@@ -3122,7 +3114,7 @@ function cliFixture(t, docker, overrides = {}, worktreeParts = ['job-23'], isola
       FIXTURE_DOCKER_LOG: dockerLog, DOCKER_HOST: '', DOCKER_CONTEXT: '', DOCKER_CONFIG: join(root, 'docker-config'),
       CODEX_HOME: join(root, 'codex-home'), XDG_STATE_HOME: join(root, 'state'), ...overrides, ...extraEnv },
   });
-  const command = (args, extraEnv = {}) => spawnSync(process.execPath, [...GITHUB_CLI, ...args], { ...commandOptions(extraEnv), encoding: 'utf8' });
+  const command = (args, extraEnv = {}) => spawnSync(process.execPath, [CLI, ...args], { ...commandOptions(extraEnv), encoding: 'utf8' });
   const cleanup = (extraEnv = {}, extraArgs = []) => command(['23', '--scratch', scratch, ...extraArgs], extraEnv);
   const branchStatus = () => git(['-C', repository, 'rev-parse', '--verify', '--quiet', 'refs/heads/job/23']).status;
   const worktreeIdentity = longRealpath(worktree);
@@ -6631,7 +6623,6 @@ const replaceWatch = () => {
 };
 process.kill = (pid) => { throw new Error('fixture refuses an unobserved process signal: ' + pid); };
 process.exitCode = await main(${JSON.stringify(args)}, {
-  tracker: 'github',
   run: (command, args, environment) => {
     if (${scratchDuringDocker} && command === 'docker' && !scratchChanged) {
       const observed = snapshot();

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { installFakeGh } from './fake-gh.mjs';
-import { GITHUB_TEST_CONFIG, MARKDOWN_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals } from './board-toolkit-copy.mjs';
+import { GITHUB_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals } from './board-toolkit-copy.mjs';
 
 const toolkit = copyToolkit(GITHUB_TEST_CONFIG);
 after(() => toolkit.cleanup());
@@ -486,7 +486,7 @@ const USAGE_TEXT = 'usage: node scripts/board-move.mjs <issue#> <Status>   e.g. 
 const HELP_TEXT = `${USAGE_TEXT}
 
   <issue#> <Status>                 move one card; a several-word Status may be unquoted
-  --top <issue#> <Status>           move one card, then put it first in the board's order; GitHub Projects only
+  --top <issue#> <Status>           move one card, then put it first in the board's order
   --batch <issue#>:<Status>...      move each card to its Status
   --lane <issue#>:<option|none>...  put each card in a parked-lane option; none clears it
   --help                            this text, with no board read`;
@@ -696,7 +696,6 @@ function enrolledHome(configSource, marking = { coordinated: true }) {
   return home;
 }
 const githubHome = enrolledHome(GITHUB_TEST_CONFIG);
-const markdownHome = enrolledHome(MARKDOWN_TEST_CONFIG);
 const listedHome = enrolledHome(GITHUB_TEST_CONFIG, {});
 
 // Answers the owner's account type, the Status field query, the issue's item probe, the item edit and the
@@ -777,13 +776,12 @@ test("board-move: --project moves and places a card first in Ready on the enroll
   }
 });
 
-// Each refusal comes before any `gh` call. Its cause is the text before any usage line, so a usage that merely
+// The refusal comes before any `gh` call. Its cause is the text before any usage line, so a usage that merely
 // mentions both flags is no reason.
-test('board-move: --project is refused with --lane and on a home tracker other than GitHub', () => {
+test('board-move: --project is refused with --lane', () => {
   /** @type {[typeof githubHome, string[], RegExp[]][]} */
   const refused = [
     [githubHome, ['--project', 'enrolled', '--lane', '5:none'], [/--project/, /--lane/]],
-    [markdownHome, ['--project', 'enrolled', '5', 'Ready'], [/--project/, /GitHub/, /markdown/]],
   ];
   for (const [home, args, reasons] of refused) {
     const run = runMoveFromHome(home, args);

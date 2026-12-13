@@ -3,8 +3,7 @@
 // starterSettings: the seat settings file records the settings answers: the sweep, the add-ons, the owner gates, the Herdr
 // coordinator's runtime, a yes to cross-family review and, only with both runtimes cross-checking, the Antigravity reviewer.
 // boardConfigParts / starterBoardConfig: the board configuration module. The two parts surround the project number, so the
-// preflight can recognise a file this command wrote and read its number without running it; a markdown install writes
-// them around `null` and ends on MARKDOWN_TRACKER_LINES.
+// preflight can recognise a file this command wrote and read its number without running it.
 // lintScript / activatesHooks / starterPackage / mergePackage: the package.json, new or merged into the customer's.
 // IGNORE_LINES / starterIgnore / mergeIgnore: the ignore block. ATTRIBUTES_LINE: the one line a root attributes file holds.
 // BROWSER_RULES / starterBrowserRule: the Codex rule file for a browser launch; it only ever prompts.
@@ -99,15 +98,9 @@ export const KIND_LABELS = ${literal(kindLabels)};
   };
 }
 
-// A markdown install has no project, so its project number is null, and two lines after the GitHub starter's name the tracker.
-const MARKDOWN_TRACKER_LINES = `// Cards are markdown files under .agents/cards; docs/MARKDOWN-CARDS.md says how each card step works.
-export const TRACKER = "markdown";
-`;
-
-/** @param {{ owner: string, ownerType: string, repository: string, project?: unknown, tracker?: string }} board */
-export function starterBoardConfig({ owner, ownerType, repository, project, tracker }, configuration = {}) {
-  const { before, after } = boardConfigParts({ owner, ownerType, repository }, tracker === 'markdown' ? {} : configuration);
-  if (tracker === 'markdown') return `${before}null${after}${MARKDOWN_TRACKER_LINES}`;
+/** @param {{ owner: string, ownerType: string, repository: string, project?: unknown }} board */
+export function starterBoardConfig({ owner, ownerType, repository, project }, configuration = {}) {
+  const { before, after } = boardConfigParts({ owner, ownerType, repository }, configuration);
   return `${before}${String(project)}${after}`;
 }
 

@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 // board-move.mjs — move a GitHub Projects card (or a batch of cards) to a Status column,
-// or park cards in (and release them from) the parked lane board-config.mjs names. Where
-// board-config.mjs sets TRACKER = 'markdown', the card is a file: Backlog, Ready and Done rewrite
-// its Status line and the other columns are checks (lib/board-markdown.mjs).
+// or park cards in (and release them from) the parked lane board-config.mjs names.
 //
 //   node scripts/board-move.mjs <issue#> <Status>
 //   node scripts/board-move.mjs 272 Done
@@ -13,7 +11,7 @@
 //   node scripts/board-move.mjs --project <name> [--top] 754 Ready
 //   node scripts/board-move.mjs --help
 //
-// --project <name>, on a home whose own tracker is GitHub, moves the card on the board of the home's enrolled project
+// --project <name>, on a home, moves the card on the board of the home's enrolled project
 // <name>, resolved from the home's `.agents/home-projects.json` (homeProject, scripts/lib/home-project.mjs); the
 // parked lane is this repository's own, so --lane does not go with it.
 //
@@ -32,9 +30,9 @@
 // each, measured) and resolves the shared Status-field id ONCE per invocation, so a
 // batch move costs ~3 points per card instead of 308.
 
+import { configuredTracker } from './lib/board.mjs';
 import { isReady, moveCards, moveLanes, parseBatchArgs, placeCardAfter, wakeCoordinator } from './lib/board-move.mjs';
 import { PARKED_LANE } from './lib/board-config.mjs';
-import { configuredTracker, gitRunner, moveMarkdownCards } from './lib/board-markdown.mjs';
 import { ghExec } from './lib/gh-exec.mjs';
 import { workingHomeProject } from './lib/home-project.mjs';
 import { cardRef } from './lib/tracker.mjs';
@@ -52,7 +50,7 @@ export const BOARD_MOVE_HELP = [
   BOARD_MOVE_USAGE,
   '',
   '  <issue#> <Status>                 move one card; a several-word Status may be unquoted',
-  '  --top <issue#> <Status>           move one card, then put it first in the board\'s order; GitHub Projects only',
+  '  --top <issue#> <Status>           move one card, then put it first in the board\'s order',
   '  --batch <issue#>:<Status>...      move each card to its Status',
   '  --lane <issue#>:<option|none>...  put each card in a parked-lane option; none clears it',
   '  --help                            this text, with no board read',
@@ -78,15 +76,9 @@ function reportLine({ issueNumber, statusName, skipped, cleared, checked, movedB
     : `board-move: ${cardRef(issueNumber)} → ${laneField}: ${statusName}`;
 }
 
-// Moves on the configured tracker, on GitHub on `board` where a home names an enrolled project's. Markdown has no
-// lane, so a lane given by hand is refused (with PARKED_LANE = null, moveLanes refuses first).
-function moveAll(pairs, lane, executor, tracker, board) {
-  const markdown = tracker === 'markdown';
-  if (lane) {
-    if (markdown && PARKED_LANE) throw new Error('the markdown tracker has no parked lane');
-    return moveLanes(pairs, executor);
-  }
-  return markdown ? moveMarkdownCards(pairs, gitRunner(), executor) : moveCards(pairs, executor, 'Status', board);
+// Moves on the configured board, or on `board` where a home names an enrolled project's.
+function moveAll(pairs, lane, executor, board) {
+  return lane ? moveLanes(pairs, executor) : moveCards(pairs, executor, 'Status', board);
 }
 
 // Wakes the coordinator once when a Status move to Ready is among `pairs`; a failed wake is an advisory and
@@ -116,19 +108,10 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
     output.error("board-move: --project does not go with --lane, since the parked lane belongs to this repository's own board");
     return 2;
   }
-  let tracker;
   try {
-    tracker = configuredTracker();
+    configuredTracker();
   } catch (err) {
     output.error(`board-move: ${/** @type {Error} */ (err).message}`);
-    return 1;
-  }
-  if (top && tracker !== 'github') {
-    output.error(`board-move: --top needs the GitHub Projects tracker; this repository's tracker is ${tracker}`);
-    return 1;
-  }
-  if (project !== null && tracker !== 'github') {
-    output.error(`board-move: --project needs the GitHub Projects tracker; this repository's tracker is ${tracker}`);
     return 1;
   }
   let pairs;
@@ -136,7 +119,7 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   if (project === null && (args[0] === '--batch' || lane)) {
     if (args.length < 2) return usageError(output);
     try {
-      pairs = parseBatchArgs(args.slice(1), lane ? /** @type {{ field: string } | null} */ (PARKED_LANE)?.field ?? 'Lane' : 'Status', tracker);
+      pairs = parseBatchArgs(args.slice(1), lane ? /** @type {{ field: string } | null} */ (PARKED_LANE)?.field ?? 'Lane' : 'Status');
     } catch (err) {
       output.error(`board-move: ${/** @type {Error} */ (err).message}`);
       return 1;
@@ -159,7 +142,7 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   }
   let completed;
   try {
-    completed = moveAll(pairs, lane, executor, tracker, board);
+    completed = moveAll(pairs, lane, executor, board);
   } catch (err) {
     output.error(`board-move: ${/** @type {Error} */ (err).message}`);
     // A batch that failed part-way may have committed its Ready moves, so any requested Ready pair wakes.

@@ -33,7 +33,7 @@ const isJobVariable = (name) =>
 
 // The same plumbing for any external command reached through an argv-override variable: `variable`
 // names the override and `file` the shim, a `.cjs` name whose stem also names the calls files.
-export function installFakeTransport(prefix, script, { variable, file }) {
+function installFakeTransport(prefix, script, { variable, file }) {
   const root = mkdtempSync(join(tmpdir(), prefix));
   // .cjs so the script source may `require`, whatever the nearest package.json declares.
   const shim = join(root, file);

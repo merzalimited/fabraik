@@ -9,16 +9,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LINEAR_IDENTIFIER, cardRef, compareCardIds, isAzureIdentifier, kindTypesOf, trackerOf } from './tracker.mjs';
 
-test('trackerOf reads a configuration without TRACKER as github and accepts github and markdown', () => {
+test('trackerOf reads a configuration without TRACKER as github and accepts github', () => {
   assert.equal(trackerOf({}), 'github');
   assert.equal(trackerOf({ TRACKER: 'github' }), 'github');
-  assert.equal(trackerOf({ TRACKER: 'markdown' }), 'markdown');
 });
 
-test('trackerOf refuses a value other than github or markdown', () => {
+test('trackerOf refuses a value other than github', () => {
   assert.throws(
     () => trackerOf({ TRACKER: 'Markdown' }),
-    { message: 'scripts/lib/board-config.mjs: TRACKER must be "github" or "markdown"; found "Markdown"' },
+    { message: 'scripts/lib/board-config.mjs: TRACKER must be "github"; found "Markdown"' },
   );
   assert.throws(() => trackerOf({ TRACKER: 'Linear' }), { message: /; found "Linear"$/ });
   assert.throws(() => trackerOf({ TRACKER: null }), { message: /; found null$/ });
@@ -92,11 +91,7 @@ test('kindTypesOf returns the map of a configuration owned by an organisation', 
   assert.deepEqual(kindTypesOf({ TRACKER: 'github', BOARD_OWNER_TYPE: 'organization', KIND_TYPES }), KIND_TYPES);
 });
 
-test('kindTypesOf refuses another tracker, a personal account and a malformed map', () => {
-  const trackerRefusal = (tracker) => `scripts/lib/board-config.mjs: KIND_TYPES chooses GitHub native issue types, which apply only to the GitHub tracker, but TRACKER is "${tracker}"; remove KIND_TYPES`;
-  assert.throws(() => kindTypesOf({ TRACKER: 'markdown', BOARD_OWNER_TYPE: 'organization', KIND_TYPES }), { message: trackerRefusal('markdown') });
-  assert.throws(() => kindTypesOf({ TRACKER: 'markdown', BOARD_OWNER_TYPE: 'user', KIND_TYPES: null }), { message: trackerRefusal('markdown') });
-
+test('kindTypesOf refuses a personal account and a malformed map', () => {
   assert.throws(
     () => kindTypesOf({ BOARD_OWNER_TYPE: 'user', KIND_TYPES }),
     { message: 'scripts/lib/board-config.mjs: KIND_TYPES chooses GitHub native issue types, which only an organisation\'s repositories have, but BOARD_OWNER_TYPE is "user"; remove KIND_TYPES' },

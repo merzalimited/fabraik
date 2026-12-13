@@ -8,9 +8,6 @@ effort: medium
 
 Git is the state. A branch is a job; a draft pull request is its handoff; the board says what is planned.
 
-Where `scripts/lib/board-config.mjs` exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes.
-
 ## Before intake
 
 **Run triggers.** A session reads [references/runs.md](references/runs.md) and [references/pre-approved-run.md](references/pre-approved-run.md) whole, as **Reference files** says, before it acts on any of these messages, and, where the message is its first, once the target is recorded and before the intake reads: the owner's instruction `Start a pre-approved run.` or `Start a product manager run.`; or a first message that begins `End the pre-approved run: `.

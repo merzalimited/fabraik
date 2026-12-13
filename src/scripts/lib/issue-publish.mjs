@@ -14,10 +14,8 @@
 // when a forgotten child is offset by a stray one. Given a single number, the count is reported
 // rather than asserted, because a lone number cannot distinguish a standalone issue from an Epic
 // whose children were forgotten: showing the count resolves that ambiguity visibly.
-// verifyMarkdownPublication applies the same checks to a markdown-tracked board's card files.
 
 import { BOARD_OWNER, BOARD_REPOSITORY, KIND_LABELS, ROUTING_FIELD } from './board-config.mjs';
-import { CARDS_DIR } from './board-markdown.mjs';
 import { lookupIssueBoardItem } from './board-move.mjs';
 import { KIND_TYPES, isContentUnresolved, normalizeItem, parseNode } from './board.mjs';
 import { cardRef, compareCardIds } from './tracker.mjs';
@@ -303,36 +301,5 @@ export function verifyIssuePublication(args, { fetchBoard, ghExec }) {
   return [
     ...verified,
     `issue-publish: native child set verified: #${subjectNumber} has exactly the ${childNumbers.length} supplied child issues.`,
-  ];
-}
-
-// The pure card-file counterpart of verifyIssuePublication: the requested cards must each have a card file
-// in the checkout (the reader already refused any file that lacks a real Status, kind or routing value),
-// and an Epic's children, read from the Parent lines, must be exactly the supplied set.
-export function verifyMarkdownPublication(args, cards) {
-  const { subjectNumber, childNumbers } = parseIssuePublishArgs(args);
-  const requestedNumbers = [subjectNumber, ...childNumbers];
-  for (const number of requestedNumbers) {
-    if (!cards.has(number)) throw new Error(`#${number} has no card file ${CARDS_DIR}/${number}.md in this checkout`);
-  }
-  const requested = formatNumbers(requestedNumbers);
-  const verified = [
-    `issue-publish: card files verified for ${requested}.`,
-    `issue-publish: ${FIELDS_VERIFIED} verified for ${requested}.`,
-    `issue-publish: exactly one kind verified for ${requested}.`,
-  ];
-  const children = [...cards.values()].filter((card) => card.parent === subjectNumber).map((card) => card.number);
-
-  if (childNumbers.length === 0) {
-    return [
-      ...verified,
-      `issue-publish: #${subjectNumber} verified as a standalone card; it has ${children.length} child cards (none supplied; pass them as arguments to verify an Epic).`,
-    ];
-  }
-
-  assertChildSet(subjectNumber, childNumbers, children);
-  return [
-    ...verified,
-    `issue-publish: child card set verified: #${subjectNumber} has exactly the ${childNumbers.length} supplied child cards.`,
   ];
 }

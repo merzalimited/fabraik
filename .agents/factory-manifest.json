@@ -51,7 +51,7 @@
     },
     {
       "path": ".agents/skills/closeout/SKILL.md",
-      "sha256": "6b0a8a5d88ea96ea4e0f5d2e35c2bd89ec4cc3d50a23291734075c6d09764ebc"
+      "sha256": "91a6b70f04c2d8842ce933ed3e343c42e85e300aa038ed5ad3618181aee53056"
     },
     {
       "path": ".agents/skills/closeout/references/deferred-cleanup.md",
@@ -107,7 +107,7 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "5c854f05be6dc33e2ef5bdd1c3ae7c5385e3ee53a53ac5ce058ebb6aa4a61167"
+      "sha256": "acfbf23dec6db708a60c19a328a493880b47d5ccdbdee5ea5e4b77576c2acab5"
     },
     {
       "path": ".agents/skills/cross-review/references/run-plan-review.md",
@@ -171,7 +171,7 @@
     },
     {
       "path": ".agents/skills/handoff/SKILL.md",
-      "sha256": "55cf656164294b779d1f181e89951f497f454e46e3f689fd5756ae05b20461bd"
+      "sha256": "a5f37acd9cbf4d730345c2ce61c3b7e61d50d5f2a2da0af7b7953233d249267d"
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
@@ -235,7 +235,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "30478b83542d395d7c6708978bcf14069b24e34717f3044eeff6def1f11a4585"
+      "sha256": "979b297c6d456eb18644f5c0d6910e351641e84a37f0331685ecc1c6f1b815ad"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -427,7 +427,7 @@
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
-      "sha256": "3b90bff9528a44b83bc1080063446ad04575b0c92b0601591ce7c53ef89a1f40"
+      "sha256": "4a5ed88295390663e5eb1962197e8cd077b0e5dabb592ec5d1bde8e06648329f"
     },
     {
       "path": ".agents/skills/to-tickets/references/wide-refactors.md",
@@ -635,7 +635,7 @@
     },
     {
       "path": ".claude/agents/architect.md",
-      "sha256": "d9ccd18ae5d3305a4181b23dfed8e12d60c92267386c9303591b8f12ce9f57b1"
+      "sha256": "33c9dcb98fe8c9997a5777d738ffba054d7fa1fad615c6807f7a67b284061e02"
     },
     {
       "path": ".claude/agents/builder-lite.md",
@@ -719,7 +719,7 @@
     },
     {
       "path": ".claude/skills/closeout/SKILL.md",
-      "sha256": "6b0a8a5d88ea96ea4e0f5d2e35c2bd89ec4cc3d50a23291734075c6d09764ebc"
+      "sha256": "91a6b70f04c2d8842ce933ed3e343c42e85e300aa038ed5ad3618181aee53056"
     },
     {
       "path": ".claude/skills/closeout/references/deferred-cleanup.md",
@@ -775,7 +775,7 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "5c854f05be6dc33e2ef5bdd1c3ae7c5385e3ee53a53ac5ce058ebb6aa4a61167"
+      "sha256": "acfbf23dec6db708a60c19a328a493880b47d5ccdbdee5ea5e4b77576c2acab5"
     },
     {
       "path": ".claude/skills/cross-review/references/run-plan-review.md",
@@ -839,7 +839,7 @@
     },
     {
       "path": ".claude/skills/handoff/SKILL.md",
-      "sha256": "55cf656164294b779d1f181e89951f497f454e46e3f689fd5756ae05b20461bd"
+      "sha256": "a5f37acd9cbf4d730345c2ce61c3b7e61d50d5f2a2da0af7b7953233d249267d"
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
@@ -903,7 +903,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "30478b83542d395d7c6708978bcf14069b24e34717f3044eeff6def1f11a4585"
+      "sha256": "979b297c6d456eb18644f5c0d6910e351641e84a37f0331685ecc1c6f1b815ad"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
@@ -1095,7 +1095,7 @@
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
-      "sha256": "3b90bff9528a44b83bc1080063446ad04575b0c92b0601591ce7c53ef89a1f40"
+      "sha256": "4a5ed88295390663e5eb1962197e8cd077b0e5dabb592ec5d1bde8e06648329f"
     },
     {
       "path": ".claude/skills/to-tickets/references/wide-refactors.md",
@@ -1131,7 +1131,7 @@
     },
     {
       "path": ".codex/agents/architect.toml",
-      "sha256": "4bd4c8ca021222266d3c43390d4a0379330c031f561629cac8185791e1cefb50"
+      "sha256": "fc34b0fb5eb9df79ee41449015bfb578fbd9708a4fd02c974041839ccd0b89c6"
     },
     {
       "path": ".codex/agents/builder-lite.toml",
@@ -1362,10 +1362,6 @@
       "sha256": "d3c1f386dbcfe08cbac2390b10bdc13297e64c2e1b8874a041dbad34c3d6b83d"
     },
     {
-      "path": "docs/MARKDOWN-CARDS.md",
-      "sha256": "dd6f7153f628fa973c0b08bfd2f7fe4043424023cea42305b4c0c756a163aca7"
-    },
-    {
       "path": "docs/WEEKLY-RETRO.md",
       "sha256": "6ee285c764d09d36965cb311376efc8b33ff68d02c05a51ba0282015e63ba1b0"
     },
@@ -1379,7 +1375,7 @@
     },
     {
       "path": "scripts/board-add.mjs",
-      "sha256": "962ea80688631e976943cd05b8e84d8c6edc3231f9a069fc4d98679cbd281a02"
+      "sha256": "aefa8cd4c35bc791f6da07ef0a9b9641caf0715a3a5bf0f055ee843e1d1549fb"
     },
     {
       "path": "scripts/board-claim.mjs",
@@ -1387,11 +1383,11 @@
     },
     {
       "path": "scripts/board-move.mjs",
-      "sha256": "1a0049c212fc90db7f050a2c609ea84eec96f0642dea23f7567dbd86546ffabd"
+      "sha256": "73d2afc14ed347719722aaecdb2f3a8e9638af399dd6af57fdd162dbcbe700a3"
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "e95893e1d51daf5ae7f3dd05f8370835e56dab4c743c030c570e0525412e22b5",
+      "sha256": "3e0dd5c71126b06793c6034beaaa7c8945e24dbb16edfedc0a12a75dec811ed0",
       "executable": true
     },
     {
@@ -1400,7 +1396,7 @@
     },
     {
       "path": "scripts/closeout-cleanup.mjs",
-      "sha256": "db21b6080931a1f015aef67b5a9b3f396011841f544de4a40450b64634f48e0e"
+      "sha256": "5981758b7bc90a2c1a20c19925cc0dd5084e8c15d48dcd3b803db0292f6cb749"
     },
     {
       "path": "scripts/factory-sync.mjs",
@@ -1408,7 +1404,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "54c25ced35c8e372e57ccbc866e66cf0f4c9a33c306c83aa094819d9be618897",
+      "sha256": "555860e2920b683024a3c353bc8a8753a9dc3bf30818fe6dcdc84bad2e82dbac",
       "executable": true
     },
     {
@@ -1449,15 +1445,15 @@
     },
     {
       "path": "scripts/lib/board-add.test.mjs",
-      "sha256": "e62c0d5cd937b0d72ca32891d604653cd0a8fcd3093005928aa2f5f25791fc8e"
+      "sha256": "2767e0b70fd1dca8a73195b4db8c5dc51cd307dd65ed0cb83db1ea07adedb08e"
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "adb1f89e853f35d51bb1ff64dbb41a3bbebb28c921c182b7eb3ef0e5ddb1924e"
+      "sha256": "0f1658453c3ba0b3425d66d1baf3db464c2e84e1f6cc9fbd93fb867bedb2c02d"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "7fbbd45a10b7fa5bec403fc31e0d7728babc2a5b8a23ad638f6afa9ddd34ba54"
+      "sha256": "0b0f60c63ea929e9728d9aafeebcb9c46dea3d0cfc4ada627027dbdb319bfd1d"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
@@ -1468,48 +1464,40 @@
       "sha256": "89a4dc568636a8aa5a414bacb63f33f03290a510e4515ad1cd3ae986eb29b184"
     },
     {
-      "path": "scripts/lib/board-markdown.mjs",
-      "sha256": "9a4b0d3ea2ce6cdc76df4a48651b355377c07c0cbdf6840fe251b4a67ff95af9"
-    },
-    {
-      "path": "scripts/lib/board-markdown.test.mjs",
-      "sha256": "2d85ed00600cfe3c0b7195cbe825ec5e6c40b2d2e09777f0f1e12c736be586b0"
-    },
-    {
       "path": "scripts/lib/board-move.mjs",
-      "sha256": "e36f38c25046cc78667c282b77e030e29dfff28f570745743ee49d2fd00b0be8"
+      "sha256": "82b655f796f7887a7eb8b935c0f671c360289ac90dd34129cdae67ce7afedd79"
     },
     {
       "path": "scripts/lib/board-move.test.mjs",
-      "sha256": "86f2a1480f30bdf425276934e8e2be073f75fa910803c10469c1916f7c04741b"
+      "sha256": "64e57da82b9795eeefbfca078a7df0847d80bf0c37a95f53a0014e1e15ab2356"
     },
     {
       "path": "scripts/lib/board-portability.test.mjs",
-      "sha256": "c31cda4d4941999ee3bc733e98f40681adb820324b843ae3476bab2f45fcb4d6"
+      "sha256": "a1d6fae4cd4d4c0898e9bea70e6968d044c6de470dc4010b5689d24a2efdb908"
     },
     {
       "path": "scripts/lib/board-read.mjs",
-      "sha256": "f37c2a9f797e4405e2fbc99cea039b5488530d371b51b126062b5e162d7f31a2"
+      "sha256": "d8b9571220e24f442d9685d8ec32b0a0dc89e318c0191aa3152f7877da04b5d1"
     },
     {
       "path": "scripts/lib/board-rules.mjs",
-      "sha256": "3ff3fec7dabd153a51880829b0c109a9cba1bb58ef69b4d43a3ac2fa974e6404"
+      "sha256": "f64cb7a8c208fe682d8709bc68e6a46023dd855950bb9db7c620c7a51a2e6f04"
     },
     {
       "path": "scripts/lib/board-rules.test.mjs",
-      "sha256": "6fb41195cf411e0110b3a70db1b858bde87cd5a52a39f91d03f2bea1b12fb14d"
+      "sha256": "96f79ee5a53a0f4fefeffbb2dc98207a2b9b54a5b33a7740a0c69532ad76adb9"
     },
     {
       "path": "scripts/lib/board-toolkit-copy.mjs",
-      "sha256": "9d5e87704759debef8d1b7044e3631acd5dfa35c6eb016e3e893090f8ba818dc"
+      "sha256": "e502bd148e92f5b7d425de4fb766734cffbd413c68938d7f82b292996c70cce8"
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "7a1cc5e9b563998d1f7d1e037141dc1923b6a4194c6b15660bd79139ae6124d9"
+      "sha256": "11283b07b2e5eaaa639bc490731ebf651237cc5f2743c65d1c01f3bf1eca4555"
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "43e435e50e6c99fd00370417927229e9e233aa34ee75fa850d0f002dfde1b466"
+      "sha256": "c9372d993be61c081225f4d0a36ce49519ebd46cc96520b72a6aea4a79167eff"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1541,7 +1529,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "f5ad4cd80fb10e9a22b7a99bfe1259138663884fdcfbd06fec7a34f559ff6e93"
+      "sha256": "64e3f376b6c44ab5b85855ae56af2361448f16584f2c985a699e53ca4895ac77"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",
@@ -1577,7 +1565,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "2a69eb34c2db158808b17087032bf8954fc23ec40ab6bf29801039caf25ffc2c"
+      "sha256": "7c12987f38835bea4949934038e5a5c8d3a1e7cf786b786ea8a25e890e63f58a"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1617,7 +1605,7 @@
     },
     {
       "path": "scripts/lib/fake-gh.mjs",
-      "sha256": "5e661ab6bee41aff6a7b0423c2a10ff2172018d440f10961aa2babab7fb5e739"
+      "sha256": "8b490c537216607f0c5346ab3556b331fed61786fd6b94a7cf1754ccb22ab4eb"
     },
     {
       "path": "scripts/lib/gh-exec.mjs",
@@ -1653,7 +1641,7 @@
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
-      "sha256": "be41c80cc79fdff1e667e19a4fc7a38b13d14b3976aff162f7ccc61f8b57aceb"
+      "sha256": "2aecc893b7aef2adf3d552516b9dd37adae9cb90e4fb5c540016f22d7b6c4eab"
     },
     {
       "path": "scripts/lib/issue-publish.test.mjs",
@@ -1681,11 +1669,11 @@
     },
     {
       "path": "scripts/lib/local-retro.mjs",
-      "sha256": "70d182a3c313bdc89d7a52bf0d0ce177b962d362640182c74c971f82fd95feba"
+      "sha256": "48e54d37ef4a13c2955eda4e30018a518cd008f82f80d2dcf1eb41430c1c0593"
     },
     {
       "path": "scripts/lib/local-retro.test.mjs",
-      "sha256": "e2b8ae3b7f74ce29be7144e79b4e38d70da72f31aab665737ebd7eb49a4557fe"
+      "sha256": "8a36d5792e943f522f849a74e3a496c152ec24cdfac57c82211af560773c87cd"
     },
     {
       "path": "scripts/lib/merge-watch.mjs",
@@ -1705,11 +1693,11 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "1a2cc3ebc2e35d1286ccc05ea55695405d478f33a0f7a8b067e164c9310de8a7"
+      "sha256": "0a954eafe634e9d5dab87d8b5fe0a2658c36525001113e5c19c51b98b6e9c23a"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "de1a098a24100b9f652feee944d03b45b16303b3554c7e4935fefab644344eca"
+      "sha256": "a04cf12cf6b9ab6213e98bcbbca8e1c57fa26ca3b5d14abd3749a229de3d56b0"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1749,11 +1737,11 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "bfdcd3f138ac62eb73054dedce13647777e1cf4b7dfa91664174eeaa78bc2d7c"
+      "sha256": "c6faf7aa944337ebcc8b5a78d4846016ea1c5f7d5e8db2761dd479c940b0275c"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
-      "sha256": "e9e972acee1f0620fa98111d95dc5f384b0a0d0554e5c60eb3a8427f1ab777d2"
+      "sha256": "6ba1f12cad089a6bb0b1ca70f3f479c31479b1c6acf2d84c3ada4dd903f5315e"
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",
@@ -1853,11 +1841,11 @@
     },
     {
       "path": "scripts/lib/tracker.mjs",
-      "sha256": "5b65b27ea669a8274dd148c4486142315afb93577d0b12abd55a53281156057a"
+      "sha256": "f405323631526260dc3ab888cf7b2e773506d18678e6b42a5b7697bd19a6f4a0"
     },
     {
       "path": "scripts/lib/tracker.test.mjs",
-      "sha256": "a9a14addf4325d3a3f2629fc6a60d1c39fab18127ee15c288d60872bfc7137ac"
+      "sha256": "45227569aac9635c855dadf07bee90cb8af8f318a70e487e649ccd4f425250b3"
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
@@ -1898,7 +1886,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "aede6c4090c66690b1ad4082f820f6bea9001e32907dbdda8daff7610825b28c",
+      "sha256": "3c84823386edd6eb8b33eb2aa12fe4b1c05dc1c0b11b5dd096c3c2cc515bf773",
       "executable": true
     },
     {
@@ -1927,7 +1915,7 @@
     },
     {
       "path": "scripts/verify-issue-publish.mjs",
-      "sha256": "fd43b7250a2eae17d4024249dfffdab715f7d25c09b6ea624ce19e0fc71cb3ca"
+      "sha256": "0d4ffba7c77c011f9c5b19730baf75a76f1b3cf77ee39ca697a243bde9936ba3"
     },
     {
       "path": ".agents/upstream/squirrelchat-smol-toml/LICENSE",

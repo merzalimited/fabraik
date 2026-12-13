@@ -107,10 +107,9 @@ function strandedReadyDrift(cards) {
 
 // 4. An active card with no assignee names no one accountable: the board shows work in
 // progress that no session has actually taken. Advisory for the same reason as above —
-// a card is claimed at pick time, before the assignment is necessarily made. A markdown
-// card's claim is its job branch, which carries no assignee, so a card with one is exempt.
+// a card is claimed at pick time, before the assignment is necessarily made.
 export function unassignedClaimDrift(card) {
-  if (card.state !== 'OPEN' || !isInFlight(card.status) || card.assignees.length > 0 || card.jobBranch) return null;
+  if (card.state !== 'OPEN' || !isInFlight(card.status) || card.assignees.length > 0) return null;
   return advisory(card, `claimed in "${card.status}" with no assignee — assign the session's owner (gh issue edit ${card.number} --add-assignee @me) or return it to ${PICKABLE_PHRASE}`);
 }
 

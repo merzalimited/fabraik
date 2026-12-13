@@ -69,7 +69,7 @@ import { createInterface } from 'node:readline';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
-import { configuredTracker } from './lib/board-markdown.mjs';
+import { configuredTracker } from './lib/board.mjs';
 import { classifyCard, runCommand } from './lib/closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath, MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
 import { isGitHubLogin, readGitHubLogin, runGh } from './lib/gh-exec.mjs';
@@ -446,7 +446,8 @@ async function main(args) {
         capLock: lockMachineCap, git, gh: runGh, print, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) }) });
     }
     if (options.command === 'open') {
-      if (chooser && configuredTracker() !== 'github') throw new Error('opening from the Herdr chooser requires a GitHub tracker');
+      // Opening from the Herdr chooser reads the configured tracker first, so a retired one is refused.
+      if (chooser) configuredTracker();
       const login = options.login ?? readGitHubLogin(runGh);
       if (login === null) throw new Error('gh gave no GitHub login');
       return await openCoordinator({ root, login, runtimeOverride: options.runtimeOverride, git, herdrApp, hc: herdrCommand('hc'),

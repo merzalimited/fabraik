@@ -810,7 +810,7 @@ test('the weekly retro offers no card for a project whose cards are not GitHub i
     [w.folder('mirror')]: 'https://gitlab.com/example-owner/mirror-repo.git',
   });
   Object.assign(w.configs, {
-    [w.folder('tracked')]: { ...OTHER_CONFIG, BOARD_REPOSITORY: 'tracked-repo', TRACKER: 'markdown' },
+    [w.folder('tracked')]: { ...OTHER_CONFIG, BOARD_REPOSITORY: 'tracked-repo', TRACKER: 'jira' },
     [w.folder('typed')]: {
       BOARD_OWNER: 'example-owner', BOARD_OWNER_TYPE: 'organization', BOARD_REPOSITORY: 'typed-repo', KIND_LABELS: OTHER_CONFIG.KIND_LABELS,
       KIND_TYPES: { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' }, ROUTING_FIELD: null, ROUTING_OPTIONS: [],

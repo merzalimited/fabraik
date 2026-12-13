@@ -40,15 +40,7 @@ Use GitHub on `github.com`, which the board, checks and release commands depend 
   no sign-in, but verifying its attestation needs `gh` signed in. Board access is separate and depends on your tracker
   and board permissions.
 
-The GitHub board suits one person or a team. Each answer to the cards question needs its own tracker:
-
-| Cards answer | Suits | What it needs |
-|---|---|---|
-| `github` | One person or a team | The GitHub Project this list names |
-| `markdown` | One person working alone | No project. Markdown cards are for one person: nothing coordinates two people or machines on one markdown install until push, which refuses the second claim |
-
-GitHub Projects and markdown cards are the supported trackers; the Jira, Linear and Azure Boards trackers are kept
-at Fabraik's Git tag `archive/multi-tracker-2026-12`, and init refuses them by that name.
+GitHub Projects is the only supported tracker; the Jira, Linear, Azure Boards and Local Markdown trackers are kept at Fabraik's Git tag `archive/multi-tracker-2026-12`, and init and the board tools refuse them by that name.
 
 Pull requests, checks and merges still run on GitHub in every case.
 
@@ -220,9 +212,6 @@ With the documentation sweep on, the list also names the three format pages, and
 auto-merge step. That step says to require the check named `sweep-scope` and create the two routines, as
 [the sweep add-on](INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on) says. The command numbers the steps
 after it one higher. Where the answer is no, the sweep step and the three format pages are absent.
-
-With markdown cards, the command leaves out the step that creates the labels, since a card holds its kind in a file.
-The starter `docs/ISSUE-TRACKER.md` and the document index point to the [card manual](MARKDOWN-CARDS.md).
 
 Two steps depend on what init kept. Where init kept your workflow file, it prints this step in place of the one that
 marks the pull request ready:

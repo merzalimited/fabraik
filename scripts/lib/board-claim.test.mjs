@@ -39,12 +39,11 @@ function recordingExec() {
 }
 
 const GOOD = ['616', '--intake', 'intake.txt', '--runtime', 'Codex'];
-const GOOD_CHECK = ['616', '--intake', 'intake.txt', '--check'];
 
 function run(args, deps = {}) {
   const sink = outputSink();
   const { exec, calls } = recordingExec();
-  const status = main(args, { ghExec: exec, output: sink, tracker: 'github', hostname: 'runner-1.local', ...deps });
+  const status = main(args, { ghExec: exec, output: sink, hostname: 'runner-1.local', ...deps });
   return { status, calls, stdout: sink.stdout, stderr: sink.stderr };
 }
 
@@ -94,17 +93,6 @@ for (const hostname of ['', '-host', '.host', 'host name', 'host;touch x', 'a_b'
     assert.equal(status, 1);
     assert.match(stderr, /cannot go into a claim comment/);
     assert.deepEqual(calls, []);
-  });
-}
-
-for (const tracker of ['markdown']) {
-  test(`board-claim refuses the ${tracker} tracker with exit 1, naming claim-reads.md, and no gh call`, () => {
-    for (const args of [GOOD, GOOD_CHECK]) {
-      const { status, calls, stderr } = run(args, { tracker });
-      assert.equal(status, 1);
-      assert.match(stderr, new RegExp(`"${tracker}".*references/claim-reads\\.md`));
-      assert.deepEqual(calls, []);
-    }
   });
 }
 
@@ -352,7 +340,7 @@ function judge(scenario, mode, deps = {}) {
   const { exec, calls } = boardExec(scenario);
   const intake = scenario.intake ?? intakeFile();
   const args = [String(ISSUE), '--intake', intake, ...(mode === '--check' ? ['--check'] : ['--runtime', mode])];
-  const status = main(args, { ghExec: exec, output: sink, tracker: 'github', hostname: 'omarchy', now: CLOCK, ...deps });
+  const status = main(args, { ghExec: exec, output: sink, hostname: 'omarchy', now: CLOCK, ...deps });
   return { status, calls, stdout: sink.stdout, stderr: sink.stderr };
 }
 
@@ -383,7 +371,7 @@ test('board-claim judges a card with no claim Free: --check exits 0 and claim mo
 test('board-claim --check needs no hostname: a free card exits 0 whatever the hostname', () => {
   const sink = outputSink();
   const { exec } = boardExec({});
-  const status = main([String(ISSUE), '--intake', intakeFile(), '--check'], { ghExec: exec, output: sink, tracker: 'github', hostname: 'bad host' });
+  const status = main([String(ISSUE), '--intake', intakeFile(), '--check'], { ghExec: exec, output: sink, hostname: 'bad host' });
   assert.equal(status, 0, sink.stdout + sink.stderr);
 });
 
@@ -596,7 +584,7 @@ test('board-claim elects one of two same-runtime contenders', () => {
     }
     return fallback(args);
   };
-  const deps = { tracker: 'github', hostname: 'omarchy', now: CLOCK };
+  const deps = { hostname: 'omarchy', now: CLOCK };
   const manualExec = (call) => {
     if (callKind(call) === 'status field') {
       herdr = main(args, { ...deps, ghExec: exec, output: herdrOutput });
@@ -866,7 +854,7 @@ function claimFromHome(home, project, deps = {}) {
   process.chdir(home);
   let status;
   try {
-    status = main(args, { ghExec: exec, output: sink, tracker: 'github', hostname: 'omarchy', now: CLOCK, ...deps });
+    status = main(args, { ghExec: exec, output: sink, hostname: 'omarchy', now: CLOCK, ...deps });
   } finally {
     process.chdir(cwd);
     Object.assign(process.env, saved);

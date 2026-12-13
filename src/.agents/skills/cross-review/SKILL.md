@@ -13,9 +13,6 @@ runtime-specific job-directory invocation in `resume` section 3; keep review com
 Section 4 carries the other review this skill reaches: the plan review the `resume` skill's Plan step names, run
 on the other family's `plan-reviewer` seat before any build, with declared exceptions.
 
-Where `scripts/lib/board-config.mjs` exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes.
-
 For Jira or Azure card captures in every route below, use the selected guide's "Review snapshots" substitution, retaining the
 route's existing output file and redirection.
 

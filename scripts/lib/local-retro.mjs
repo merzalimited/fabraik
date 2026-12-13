@@ -385,7 +385,7 @@ async function targetOf(repository, folder, { loadConfig, homeRoot, folders }) {
       return { fault: null, key: types ? 'type' : 'label', names: { ...(types ?? cardKinds.labels) }, options: board.ROUTING_FIELD ? [...board.ROUTING_OPTIONS] : null };
     }
     const board = /** @type {any} */ (repository.toLowerCase() === OWN.toLowerCase() ? config : await loadConfig(folder)); // any because the config is parsed JSON that trackerOf reads
-    if (trackerOf(board) !== 'github') return { fault: 'that project does not keep its cards as GitHub issues' };
+    trackerOf(board);
     const types = kindTypesOf(board);
     return { fault: null, key: types ? 'type' : 'label', names: { ...(types ?? board.KIND_LABELS) }, options: board.ROUTING_FIELD ? [...board.ROUTING_OPTIONS] : null };
   } catch {
@@ -535,7 +535,7 @@ async function writeUp({ turns, projects, unread, broken, week }, { run, loadCon
 
 // Files the week's retro unless it is filed, and returns the line to print.
 async function retro({ home, workstream }, { run, now, env, userHome, files, loadConfig, homeRoot }) {
-  if (trackerOf(config) !== 'github') throw new Error('the weekly retro is filed as a GitHub issue, and this repository does not keep its cards as GitHub issues');
+  trackerOf(config);
   const exec = (args) => run('gh', args);
   const login = exec(['api', 'user', '--jq', '.login']).trim();
   if (!isGitHubLogin(login)) throw new Error('gh is not signed in as one GitHub account');

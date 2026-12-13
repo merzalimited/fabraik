@@ -9,9 +9,6 @@ Two shapes, one publish pipeline: **decompose** a plan/spec/Epic into ordered, b
 (tracer bullets), or **capture** a single bug, feature idea, or suggestion as one issue (slicing collapses to one;
 routing, body shape, publish, and verify are identical).
 
-Where `scripts/lib/board-config.mjs` exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes.
-
 Claude may invoke this skill, but Step 4 (owner approval) is a HARD gate on every ordinary model-invoked proposal:
 create or update NOTHING on the board until the owner approves. Exceptions, none owned or gated by `/to-tickets`: a
 follow-up card, in `Backlog`, for work an approved job surfaces and genuinely cannot finish, filed under the "Owner
@@ -185,10 +182,7 @@ blockers are those recorded before its first write plus the approved ones.
 On Linear, Jira and Azure Boards, record each identifier `create` reports created, on success or in a partial-failure
 message, and finish that card with its card document's `view --board`, `text`, `block` and `board-move.mjs` forms.
 Their reads show no creator or creation time, so a marked card with no recorded identifier goes to the owner, never to
-a title match or an identifier a duplicate-title refusal names. On Markdown, record each card's file path before
-writing it: a marked card whose file is absent from the job worktree, committed or not, was never written and is
-written now, and any other card's `Status:` and `Blocked by:` lines are read and edited as `docs/MARKDOWN-CARDS.md`
-says.
+a title match or an identifier a duplicate-title refusal names.
 
 **a. Create:**
 

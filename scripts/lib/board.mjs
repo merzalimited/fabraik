@@ -30,10 +30,14 @@ import {
 import { rejectUnknownArgs } from './cli-flags.mjs';
 import { GhOutputTooLargeError, retryBudget, retryTransient, sleepSync } from './gh-exec.mjs';
 import { showFirstAmong } from './merge-evidence.mjs';
-import { LINEAR_IDENTIFIER, cardKindsOf, cardRef, compareCardIds } from './tracker.mjs';
+import { LINEAR_IDENTIFIER, cardKindsOf, cardRef, compareCardIds, trackerOf } from './tracker.mjs';
 // A namespace import, because board-config.mjs is the adopter's file and an update never touches
 // it: a named import of KIND_TYPES would stop every board tool at link time where it is absent.
 import * as boardConfig from './board-config.mjs';
+
+// The tracker board-config.mjs names, read when a tool calls it, so a retired or unknown value is refused as that
+// tool's own handled failure rather than at module load.
+export const configuredTracker = () => trackerOf(boardConfig);
 
 /** @typedef {{ field: string, option: string }} ParkedLane */
 
@@ -1280,8 +1284,6 @@ function cardFacts(card) {
 
 const parentLine = (detail) => `parent: ${detail.parent === null ? 'none' : cardRef(detail.parent)}`;
 
-const claimSection = (detail) => (detail.claim === undefined ? claimLines(detail) : [`claim: ${detail.claim}`]);
-
 // One card's section. A card whose details were not read prints its board lines and the
 // reason and nothing else, so a missing detail never reads as present or empty.
 function cardSection(card, detail) {
@@ -1292,7 +1294,7 @@ function cardSection(card, detail) {
     parentLine(detail),
     blockers,
     assignees,
-    ...claimSection(detail),
+    ...claimLines(detail),
     ...bodyLines(detail.body),
     ...commentLines(detail),
   ];
@@ -1460,7 +1462,7 @@ function summarySection(card, detail, file, directory) {
     blockers,
     assignees,
     `proposal: ${typeof card.title === 'string' && card.title.trimStart().startsWith('Proposed: ') ? 'yes' : 'no'}`,
-    ...claimSection(detail),
+    ...claimLines(detail),
     ...heldCommentLines(detail),
     ...whatToBuildLines(detail),
     `card text: ${join(directory, file.name)}, ${file.lines.length} line(s)`,
@@ -1560,8 +1562,6 @@ export function normalizeItem(i) {
     ...(foreign.length > 0 ? { foreignBlockers: foreign.map((b) => ({ repository: b.repository, number: b.number })) } : {}),
     closingPullRequests: list(i.closingPullRequests),
     subIssues: i.content?.subIssuesSummary ?? null,
-    // A markdown card's claim is a job branch, not an assignee; only that tracker's items carry it.
-    ...(i.jobBranch ? { jobBranch: i.jobBranch } : {}),
   };
 }
 

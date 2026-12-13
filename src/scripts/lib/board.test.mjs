@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GITHUB_KIND_TYPES_TEST_CONFIG, GITHUB_TEST_CONFIG, MARKDOWN_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals, shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
+import { GITHUB_KIND_TYPES_TEST_CONFIG, GITHUB_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals, shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 
 const toolkit = copyToolkit(GITHUB_TEST_CONFIG);
 after(() => toolkit.cleanup());
@@ -2934,7 +2934,6 @@ function enrolledHome(configSource, { kinds = /** @type {object | false} */ (ENR
   return home;
 }
 const githubHome = enrolledHome(GITHUB_TEST_CONFIG);
-const markdownHome = enrolledHome(MARKDOWN_TEST_CONFIG);
 
 // Answers the owner's account type, the slurped board walk and the issue walks, and, where a test sets
 // FAKE_ENTRY_DETAILS, each card detail read: from FAKE_ENTRY_DETAILS where the query names the listed project's
@@ -2995,13 +2994,12 @@ test("board: --project lists the enrolled project's board from the home", () => 
 
 // Each refusal comes before anything is read: no `gh` call, and no read of the home's project list. Its cause is
 // the text before the usage line, so a usage that merely mentions both flags is no reason.
-test('board: --project is refused as a bare flag and with a home tracker other than GitHub, and --worktree goes only with --waits --project', () => {
+test('board: --project is refused as a bare flag, and --worktree goes only with --waits --project', () => {
   /** @type {[typeof githubHome, string[], RegExp[]][]} */
   const refused = [
     [githubHome, ['--worktree', 'folder'], [/--worktree goes only with --waits --project/]],
     [githubHome, ['--project'], [/--project/, /\bname\b/]],
     [githubHome, ['--project', '--all'], [/--project/, /\bname\b/]],
-    [markdownHome, ['--project', 'enrolled'], [/--project/, /GitHub/, /markdown/]],
     [listed.home, ['--waits', '5', '--project', 'listed'], [/--waits with --project takes one --worktree/]],
     [listed.home, ['--project', 'listed', '--worktree', 'folder'], [/--waits with --project takes one --worktree/]],
   ];

@@ -12,7 +12,7 @@
 // again. Of the claims that read shows and the read before did not, the first in GitHub's comment
 // order holds the card.
 //
-// `main(args, deps)` takes its `gh` executor, tracker, hostname, clock and output from `deps`, so a
+// `main(args, deps)` takes its `gh` executor, hostname, clock and output from `deps`, so a
 // test needs no process and no `gh`.
 
 import { execFile } from 'node:child_process';
@@ -343,14 +343,10 @@ export function main(args = process.argv.slice(2), deps = {}) {
   if (!call.check && !HOSTNAME.test(hostname)) {
     return refuse(`the hostname ${JSON.stringify(hostname)} cannot go into a claim comment`);
   }
-  let tracker;
   try {
-    tracker = deps.tracker ?? trackerOf(boardConfig);
+    trackerOf(boardConfig);
   } catch (err) {
     return refuse(/** @type {Error} */ (err).message);
-  }
-  if (tracker !== 'github') {
-    return refuse(`this command serves only the GitHub Projects tracker, not "${tracker}"; claim by hand as references/claim-reads.md of the resume skill says`);
   }
   const exec = deps.ghExec ?? ghExec;
   // The board and repository every read and write uses: the configured ones, or with --project the listed entry's,
@@ -482,8 +478,6 @@ export const readTerminal = (hc, address, live) => readRecord(hc, address, 'tell
 /** @returns {{ cause: string, claimedAt?: undefined } | { cause?: undefined, claimedAt: Date }} */
 function claimCheck(detail, hostname) {
   if (detail.unavailable !== undefined) return { cause: `comments not read: ${detail.unavailable}` };
-  // A markdown install claims a card by its job branch, which names no machine.
-  if (detail.claim !== undefined) return { cause: 'no claim names a machine' };
   const { machine, runtime, time } = newestClaim(detail.comments);
   if (machine === undefined) {
     return { cause: detail.commentsUnavailable === null ? 'no claim names a machine' : `comments not read: ${detail.commentsUnavailable}` };

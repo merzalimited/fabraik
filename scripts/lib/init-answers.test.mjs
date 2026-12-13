@@ -165,41 +165,12 @@ test('parseAnswers refuses create under an organisation and names the fields a b
   assert.equal(parseAnswers(board({ ownerType: 'organization' }), LABEL).board.ownerType, 'organization');
 });
 
-// The board of a markdown install: the GitHub repository its pull requests live in, and no project.
-const MARKDOWN_BOARD = { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' };
-const markdownFile = (changes = {}) => file({ board: MARKDOWN_BOARD, docSweep: false, ...changes });
-
-test('parseAnswers reads a markdown board as the owner, kind of owner and repository with no project, validated as for GitHub, and a github or absent tracker as before', () => {
-  const answers = parseAnswers(markdownFile(), LABEL);
-  assert.deepEqual(answers.board, MARKDOWN_BOARD);
-  assert.ok(Object.isFrozen(answers.board), 'answers that can be edited are not validated');
-  assert.equal(parseAnswers(markdownFile({ docSweep: undefined }), LABEL).docSweep, false);
-  assert.deepEqual(parseAnswers(markdownFile({ board: { ...MARKDOWN_BOARD, ownerType: 'organization' } }), LABEL).board.ownerType, 'organization');
-  assert.deepEqual(parseAnswers(board({ tracker: 'github' }), LABEL).board, COMPLETE.board, 'a github tracker answer is the board answer of today');
-  assert.deepEqual(parseAnswers(board({ tracker: 'github', project: undefined, create: true }), LABEL).board, { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true });
-  for (const owner of ['-octo', 'o'.repeat(40), 7]) {
-    assert.throws(() => parseAnswers(markdownFile({ board: { ...MARKDOWN_BOARD, owner } }), LABEL), /answers\.json: board\.owner: must be 1 to 39 letters, digits or hyphens/, `owner ${JSON.stringify(owner)}`);
+// The board takes no tracker key: a retired tracker is refused by name (the retired-tracker test below), any other value
+// as a key the board does not hold.
+test('parseAnswers refuses a board tracker key that names no retired tracker', () => {
+  for (const tracker of ['github', 'gitlab', 'Markdown', 'Linear', '', null, true, 7]) {
+    assert.throws(() => parseAnswers(board({ tracker }), LABEL), /answers\.json: board: holds a key besides owner, ownerType, repository, project and create; found "tracker"/, `tracker ${JSON.stringify(tracker)}`);
   }
-  assert.throws(() => parseAnswers(markdownFile({ board: { ...MARKDOWN_BOARD, ownerType: 'team' } }), LABEL), /answers\.json: board\.ownerType: must be "user" or "organization"; found "team"/);
-  assert.throws(() => parseAnswers(markdownFile({ board: { ...MARKDOWN_BOARD, repository: 'wid gets' } }), LABEL), /answers\.json: board\.repository: must be 1 to 100 letters, digits, dots, hyphens or underscores/);
-});
-
-test('parseAnswers refuses a board tracker other than github or markdown', () => {
-  for (const tracker of ['gitlab', 'Markdown', 'Linear', '', null, true, 7]) {
-    assert.throws(() => parseAnswers(board({ tracker }), LABEL), /answers\.json: board\.tracker: must be "github" or "markdown"/, `tracker ${JSON.stringify(tracker)}`);
-  }
-});
-
-test('ANTI-REGRESSION: a markdown board answer holding project or create is refused', () => {
-  const refused = /answers\.json: board: must hold neither project nor create under the markdown tracker, which has no GitHub Project; found /;
-  for (const held of [{ project: 7 }, { create: true }, { create: false }, { project: 7, create: true }, { project: null }]) {
-    assert.throws(() => parseAnswers(markdownFile({ board: { ...MARKDOWN_BOARD, ...held } }), LABEL), refused, JSON.stringify(held));
-  }
-});
-
-test('a markdown board answer with docSweep true is refused', () => {
-  assert.throws(() => parseAnswers(markdownFile({ docSweep: true }), LABEL), /answers\.json: docSweep: is refused under the markdown tracker, because the documentation sweep files a GitHub issue; found true/);
-  assert.equal(parseAnswers(file({ docSweep: true }), LABEL).docSweep, true, 'the sweep stays available to a GitHub board');
 });
 
 test('parseAnswers refuses a web interface without a user interface, and a design system answer without one', () => {
@@ -265,7 +236,6 @@ function scripted(script) {
   return { ask, asked, finished: () => remaining.length === 0 };
 }
 
-const TRACKER_Q = 'Where should cards live: a GitHub Project board (teams) or Markdown files in this repository (one person)? (github/markdown)';
 const OWNER_Q = 'GitHub login that owns the board, a personal account or an organisation:';
 const REPOSITORY_Q = 'The name of this repository on GitHub:';
 const DIRECT_DOCS_Q = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required. Install the default documentation gate? (yes/no)';
@@ -290,8 +260,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     { question: 'Which runtime should run the Herdr coordinator? (claude/codex, Enter for claude)', reply: '' },
     { question: WAIT_Q, reply: '' },
     { question: PLAN_Q, reply: '' },
-    { question: TRACKER_Q, reply: 'unsupported' },
-    { question: notTaken('unsupported', 'github/markdown', TRACKER_Q), reply: ' GitHub ' },
     { question: OWNER_Q, reply: 'octocat' },
     { question: PERSONAL_Q, reply: 'person' },
     { question: notTaken('person', 'personal/organisation/organization', PERSONAL_Q), reply: 'personal' },
@@ -314,7 +282,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 
   const organisation = scripted([
     ...frontSteps('claude'),
-    { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: 'acme' },
     { question: 'Is acme a personal account or an organisation? (personal/organisation)', reply: 'Organisation' },
     { question: REPOSITORY_Q, reply: 'tools' },
@@ -350,7 +317,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 
   const created = scripted([
     ...frontSteps('codex'),
-    { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: 'octocat' },
     { question: PERSONAL_Q, reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
@@ -366,7 +332,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 
   const malformed = scripted([
     ...frontSteps('codex'),
-    { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: '-octocat' },
     { question: 'Is -octocat a personal account or an organisation? (personal/organisation)', reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
@@ -386,7 +351,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 
   const organisationCreate = scripted([
     ...frontSteps('codex'),
-    { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: 'acme' },
     { question: 'Is acme a personal account or an organisation? (personal/organisation)', reply: 'organization' },
     { question: REPOSITORY_Q, reply: 'tools' },
@@ -409,7 +373,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 test('askAnswers asks the cross-family question only where both runtimes run and records a yes as true and a no as false', async () => {
   // Everything after the settings questions, for a project with no user interface.
   const rest = (owner) => [
-    { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: owner },
     { question: `Is ${owner} a personal account or an organisation? (personal/organisation)`, reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
@@ -442,54 +405,6 @@ test('askAnswers asks the cross-family question only where both runtimes run and
     assert.equal('crossFamilyReview' in await askAnswers(single.ask), false, runtime);
     assert.ok(single.finished(), runtime);
   }
-});
-
-test('askAnswers asks where cards live first among the board questions, naming each choice and who it is for', async () => {
-  const asked = [];
-  const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', 'yes', 'no', 'starter', 'starter', ''];
-  await askAnswers(async (question) => {
-    asked.push(question);
-    return replies.shift();
-  });
-  assert.equal(asked[4], TRACKER_Q);
-  assert.equal(asked[5], OWNER_Q);
-});
-
-test('askAnswers on markdown asks the owner, kind of owner and repository, never the project or the sweep, and records the sweep as off', async () => {
-  const markdown = scripted([
-    ...frontSteps('claude', 'yes'),
-    { question: TRACKER_Q, reply: ' Markdown ' },
-    { question: OWNER_Q, reply: 'octocat' },
-    { question: PERSONAL_Q, reply: 'personal' },
-    { question: REPOSITORY_Q, reply: 'widgets' },
-    { question: SITE_Q, reply: '' },
-    { question: GREPTILE_DEFAULT_Q, reply: 'no' },
-    { question: DIRECT_DOCS_Q, reply: 'yes' },
-    { question: INTERFACE_Q, reply: 'no' },
-    { question: document('Coding standards'), reply: 'starter' },
-    { question: document('Testing strategy'), reply: 'starter' },
-    { question: PACKS_Q('none'), reply: '' },
-  ]);
-  assert.deepEqual(await askAnswers(markdown.ask), {
-    version: 1,
-    runtimes: ['claude'],
-    board: MARKDOWN_BOARD,
-    greptile: false,
-    directDocs: true,
-    docSweep: false,
-    herdr: true,
-    docsSite: 'local',
-    coordinator: 'claude',
-    gemini: false,
-    waitForOwner: 'on-screen',
-    planApproval: false,
-    given: ['runtimes', 'gemini', 'greptile', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'],
-    userInterface: false,
-    webInterface: false,
-    codingStandards: 'starter',
-    testingStrategy: 'starter',
-  });
-  assert.ok(markdown.finished());
 });
 
 // The onboarding questions, written out by hand from the settled flow. `detected` is passed to askAnswers as its second
@@ -534,7 +449,6 @@ const extraSteps = (greptile = 'no') => [
 
 // The board questions and the rest, answered with literal replies.
 const boardSteps = [
-  { question: TRACKER_Q, reply: 'github' },
   { question: OWNER_Q, reply: 'octocat' },
   { question: PERSONAL_Q, reply: 'personal' },
   { question: REPOSITORY_Q, reply: 'widgets' },
@@ -801,7 +715,7 @@ function terminalStreams(replies) {
 test('askAtTerminal returns the answers of a full set of typed lines and rejects, as an ordinary error, when the input ends before every question is answered', async (t) => {
   const target = mkdtempSync(join(tmpdir(), 'init-answers-target-'));
   t.after(() => rmSync(target, { recursive: true, force: true }));
-  const typed = ['claude, codex', 'yes', 'yes', '', '', '', 'github', 'octocat', 'personal', 'widgets', '7', 'yes', 'yes', 'no', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter', 'none'];
+  const typed = ['claude, codex', 'yes', 'yes', '', '', '', 'octocat', 'personal', 'widgets', '7', 'yes', 'yes', 'no', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter', 'none'];
   assert.deepEqual(await askAtTerminal(terminalStreams(typed), target), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
 
   await assert.rejects(askAtTerminal(terminalStreams(typed.slice(0, 1)), target), (error) => {
@@ -880,8 +794,8 @@ test("askAtTerminal suggests in its first question what this machine's PATH can 
 test("askAtTerminal offers the packs its target's root files show as the Enter default: typescript for a tsconfig.json, python for a Python project file, and none for a folder at those names or a marker below the root", async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'init-answers-packs-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  // A markdown board and no user interface, the packs question last and answered with Enter.
-  const typed = ['claude', 'no', '', '', 'markdown', 'octocat', 'personal', 'widgets', '', 'no', 'yes', 'no', 'starter', 'starter', ''];
+  // A GitHub board and no user interface, the packs question last and answered with Enter.
+  const typed = ['claude', 'no', '', '', 'octocat', 'personal', 'widgets', '7', '', '', 'no', 'yes', 'no', 'starter', 'starter', ''];
   const offered = async (name, files, folders = [], links = []) => {
     const target = join(root, name);
     mkdirSync(target);

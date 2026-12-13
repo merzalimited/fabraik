@@ -5,8 +5,7 @@
 // records. A copy that differs from its own manifest installs nothing.
 // readConfiguredBoard(target, board): the board a target is already configured for, or undefined where it holds no
 // board configuration. The file is read as text and never imported or run: a file of the target is the customer's, and
-// no code of the target runs here. For a non-GitHub tracker, only the exact text this command
-// writes for it is recognised. A file holding the TRACKER line the generator wrote for a retired tracker is refused
+// no code of the target runs here. A file holding the TRACKER line the generator wrote for a retired tracker is refused
 // with the archive tag that keeps it, before any other judgement of the file.
 // preflight({ source, manifest, target, answers, env, read }): { refusals, state }. `read(path)` returns the bytes of a file
 // of the copy being installed from; it defaults to reading `source` on disk. It reads and never writes, loads no file
@@ -45,8 +44,7 @@
 // written: the target and the copy are judged, `readAnswers` is awaited, with the settings bytes read once (`undefined` where none, `null` where no regular file), for the validated answers, the preflight runs and must have read the same bytes,
 // for a copy at a release tag that release is proven, the settings the install records are logged and confirmed (`yes`
 // is the confirmation of a run with no terminal, `ask(question)` puts the question to a terminal, and a run with neither
-// is refused with nothing written; a no exits 1 and an `ask` that rejects exits 2), the board is verified or created (other trackers have no
-// GitHub Project), and only then is anything written: the reads the next steps need are made first, so a failed one
+// is refused with nothing written; a no exits 1 and an `ask` that rejects exits 2), the board is verified or created, and only then is anything written: the reads the next steps need are made first, so a failed one
 // writes nothing. A copy at one release tag must load as that published release
 // with the same manifest entries, on a rerun as on a fresh install, and the commit its tag names must be the one the release
 // attests. Every file installed from it is then read from that commit, with replacement objects disabled, never from the
@@ -165,12 +163,6 @@ export function readConfiguredBoard(target, board) {
   const lines = text.split('\n');
   const retired = RETIRED_TRACKERS.find((tracker) => lines.includes(`export const TRACKER = "${tracker}";`));
   if (retired !== undefined) throw new Error(`${BOARD_CONFIG_PATH}: TRACKER "${retired}" ${RETIRED_TRACKER_CAUSE}. Nothing was run and nothing was written.`);
-  if (board.tracker !== undefined) {
-    if (text !== starterBoardConfig(board)) {
-      throw new Error(`${BOARD_CONFIG_PATH}: the repository already holds a board configuration this command did not write for ${owner}/${repository} as ${OWNER_KINDS[ownerType]} on the markdown tracker. Nothing was run and nothing was written. Move the file aside and run again.`);
-    }
-    return { ...board };
-  }
   const { before, after } = boardConfigParts({ owner, ownerType, repository });
   const digits = text.startsWith(before) && text.endsWith(after) ? text.slice(before.length, text.length - after.length) : '';
   const project = Number(digits);
@@ -340,8 +332,7 @@ function judgeSettings(text, unread, answers, installed, blocked, refusals) {
     if (gives('crossFamilyReview') && crossFamilyReview !== given) {
       refusals.push(`${SETTINGS_PATH}: it ${crossFamilyReview ? 'records' : 'does not record'} the authorization of cross-family review, and the answers ${given ? 'give' : 'do not give'} it. ${way}`);
     }
-    // A tracker other than GitHub runs no sweep, so answers that put the cards there turn it off whether or not they give it.
-    if ((gives('docSweep') || answers.board.tracker !== undefined) && docSweep !== answers.docSweep) {
+    if (gives('docSweep') && docSweep !== answers.docSweep) {
       refusals.push(`${SETTINGS_PATH}: it turns the documentation sweep ${docSweep ? 'on' : 'off'}, and the answers turn it ${answers.docSweep ? 'on' : 'off'}. ${way}`);
     }
     if (gives('docsSite') && docsSite !== answers.docsSite) {
@@ -864,8 +855,6 @@ export function herdrSetupLine({ source, target, env }) {
 // the last commit does not yet hold. What was kept is read from `kept` as the whole notice renderInstall gives for it.
 // `pages` are the starter pages the target still holds blank, the ones `fabraik check` reports.
 function nextSteps({ pages, kept, manifest, answers, workflowCommitted, herdrLine }) {
-  // Markdown has no label setup.
-  const trackerSteps = answers.board.tracker === 'markdown' ? [] : [NEXT.labels];
   const workflowKept = kept.includes(`${WORKFLOW_PATH}: ${WORKFLOW_NOTICE}`);
   const steps = [
     NEXT.install,
@@ -876,7 +865,7 @@ function nextSteps({ pages, kept, manifest, answers, workflowCommitted, herdrLin
     NEXT.autoMerge,
     ...(answers.docSweep ? [NEXT.sweep] : []),
     NEXT.hooks,
-    ...trackerSteps,
+    NEXT.labels,
     ...(pages.length > 0 ? [`Fill the starter pages: ${pages.join(', ')}.`] : []),
     ...(answers.herdr ? [herdrLine] : []),
   ];
@@ -1137,13 +1126,11 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   }
 
   const { owner, ownerType, repository } = answers.board;
-  // A Markdown install has no GitHub Project to create or verify.
-  const projectless = answers.board.tracker !== undefined;
   let project = state.configuredBoard?.project ?? answers.board.project;
-  const created = !projectless && project === undefined;
+  const created = project === undefined;
   try {
     if (created) project = createBoard(exec, { owner, ownerType, title: repository });
-    else if (!projectless) verifyBoard(exec, { owner, ownerType, project }, state.configuredBoard?.configuration);
+    else verifyBoard(exec, { owner, ownerType, project }, state.configuredBoard?.configuration);
   } catch (error) {
     log(/** @type {Error} */ (error).message);
     // A creation that failed may have left a project on GitHub; a failed check of a board found there left nothing.
@@ -1156,7 +1143,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   let problem;
   try {
     try {
-      installed = renderInstall({ source, read, manifest, target, answers, board: projectless ? answers.board : { owner, ownerType, repository, project }, state, release });
+      installed = renderInstall({ source, read, manifest, target, answers, board: { owner, ownerType, repository, project }, state, release });
     } catch (error) {
       // A target that changed since the preflight fails a read or containment check here, before any live change, so
       // it is refused; a programming error is not, and still escapes.
@@ -1208,7 +1195,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     const blank = (path) => capture(target, path)?.data.toString('utf8').includes(STARTER_MARKER) === true;
     const pages = starterPages(target, answers.docSweep).filter(blank);
     nextSteps({ ...installed, pages, manifest, answers, workflowCommitted: committed.status === 0, herdrLine }).forEach((step) => log(step));
-    featureSummary({ settings: treeSettings(target), github: !projectless, gate: gateWritten ? 'written' : holdsFile(target, DIRECT_DOCS_GATE) ? 'kept' : 'absent' }).forEach((line) => log(line));
+    featureSummary({ settings: treeSettings(target), github: true, gate: gateWritten ? 'written' : holdsFile(target, DIRECT_DOCS_GATE) ? 'kept' : 'absent' }).forEach((line) => log(line));
   } catch (error) {
     log(`installed and verified, but the next steps could not be listed (${/** @type {Error} */ (error).message})`);
     return 4;

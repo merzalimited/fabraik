@@ -13,7 +13,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { hostname, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GITHUB_TEST_CONFIG, MARKDOWN_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
+import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { jobWorklogDir, readJobPolicy } from './home-project.mjs';
@@ -146,7 +146,7 @@ const read = async ({
 }) => {
   const { exec, calls } = boardReadExec({ board: [page], other, issues, items });
   const document = await collect({
-    root: ROOT, tracker: 'github', executor: exec, run, hostname: HOST, login: 'owner', fileTime, ...folder(files),
+    root: ROOT, executor: exec, run, hostname: HOST, login: 'owner', fileTime, ...folder(files),
   });
   return { document, calls };
 };
@@ -165,10 +165,10 @@ const shown = (items) => items.map(({ version, ...item }) => {
 });
 
 // The board with each card's `version` checked and taken off, so an expected board names what the panel shows: 64
-// lowercase hex on each read card of a GitHub board, and absent on an unread card and on every card of another tracker.
-const unversioned = (board, { github = true } = {}) => ({ ...board, cards: board.cards.map((entry) => {
+// lowercase hex on each read card, and absent on an unread card.
+const unversioned = (board) => ({ ...board, cards: board.cards.map((entry) => {
   const { version, ...shownCard } = entry;
-  if (github && entry.unread === undefined) assert.ok(typeof version === 'string' && /^[0-9a-f]{64}$/.test(version), `no version on ${JSON.stringify(entry)}`);
+  if (entry.unread === undefined) assert.ok(typeof version === 'string' && /^[0-9a-f]{64}$/.test(version), `no version on ${JSON.stringify(entry)}`);
   else assert.ok(!('version' in entry), `a version on ${JSON.stringify(entry)}`);
   return shownCard;
 }) });
@@ -730,7 +730,7 @@ test('every open card of a fixed board carries its column, place, open blockers,
 
 test('a board that cannot be read is null, never empty', async () => {
   const offline = await collect({
-    root: ROOT, tracker: 'github', executor: () => { throw new Error('gh: offline'); }, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+    root: ROOT, executor: () => { throw new Error('gh: offline'); }, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
   // A GitHub board that exists and lists nothing is an empty board: available, with no cards.
   const { document: empty } = await read({ page: leanBoardPage([]), details: {}, jobs: {} });
@@ -748,7 +748,7 @@ test('a board that stays unavailable is reported in plain words with no raw comm
   const unavailable = () => Object.assign(new Error('Command failed: gh api graphql --paginate --slurp -f query=...\ngh: HTTP 503\n'), { status: 1, stderr: 'gh: HTTP 503\n' });
 
   const document = await collect({
-    root: ROOT, tracker: 'github', executor: () => { throw unavailable(); }, pause: (ms) => pauses.push(ms), run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+    root: ROOT, executor: () => { throw unavailable(); }, pause: (ms) => pauses.push(ms), run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
 
   const board = document.sources.find((source) => source.name === 'board');
@@ -761,7 +761,7 @@ test('a board read refused for an expired sign-in is reported in plain words, wi
   const refused = Object.assign(new Error('Command failed: gh api graphql -f query=q\ngh: Bad credentials (HTTP 401)\n'), { status: 1, stderr: 'gh: Bad credentials (HTTP 401)\n' });
 
   const document = await collect({
-    root: ROOT, tracker: 'github', executor: () => { throw refused; }, pause: () => {}, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+    root: ROOT, executor: () => { throw refused; }, pause: () => {}, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
 
   assert.deepEqual(document.sources.find((source) => source.name === 'board'), {
@@ -829,7 +829,7 @@ test('collect starts the identity, the Done-filtered listing and the open issue 
   const reads = heldStart(answers.exec, () => holding);
 
   const collecting = collect({
-    root: ROOT, tracker: 'github', executor: exec, start: reads.start, run: scriptedGit({}), hostname: HOST, fileTime: notFound, ...folder({}),
+    root: ROOT, executor: exec, start: reads.start, run: scriptedGit({}), hostname: HOST, fileTime: notFound, ...folder({}),
   });
   await turn();
 
@@ -867,7 +867,7 @@ test('collect reads card details at most four batches at a time and attributes e
   const detailsStarted = () => reads.started.filter(isDetailRead);
 
   const collecting = collect({
-    root: ROOT, tracker: 'github', executor: exec, start: reads.start, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+    root: ROOT, executor: exec, start: reads.start, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
   await turn();
 
@@ -909,7 +909,7 @@ test('a card number that cannot build its detail request fails only its own batc
   let document;
   await assert.doesNotReject(async () => {
     document = await collect({
-      root: ROOT, tracker: 'github', executor: exec, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+      root: ROOT, executor: exec, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
     });
   });
 
@@ -941,7 +941,7 @@ test('an opening read that failed quickly keeps its own retry room while a sibli
   };
 
   const collecting = collect({
-    root: ROOT, tracker: 'github', executor: exec, start: reads.start, pause: (ms) => pauses.push(ms), run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+    root: ROOT, executor: exec, start: reads.start, pause: (ms) => pauses.push(ms), run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
   await turn();
   t.mock.timers.setTime(100);
@@ -958,10 +958,9 @@ test('an opening read that failed quickly keeps its own retry room while a sibli
   }, { pauses: [1000], retries: 1, board: { name: 'board', ok: true } });
 });
 
-// A board read that is whole on GitHub keeps the board's own order, and every other read has none to keep: a card
-// GitHub's listing left out is read back after the listed ones, and the other trackers list their cards by id or key.
-// A GitHub board still moves and places cards and versions each one it read; another tracker's board does none of them.
-test('a board read that recovered omitted cards, or another tracker\'s, carries no order and says why', async (t) => {
+// A board read that is whole keeps the board's own order, and a recovered read has none to keep: a card GitHub's
+// listing left out is read back after the listed ones. The board still moves and places cards.
+test('a board read that recovered omitted cards carries no order and says why', async () => {
   const omitted = { id: 'PVTI_12', content: { __typename: 'Issue', number: 12, title: 'An omitted card' }, status: 'Ready', routing: 'Platform' };
   const recovered = await read({
     page: leanBoardPage([card(10, 'A listed card', 'Ready')]),
@@ -980,43 +979,6 @@ test('a board read that recovered omitted cards, or another tracker\'s, carries 
     ],
     orderUnread: 'GitHub\'s project listing left out 1 card(s) that are on the board, read from their issues instead: #12 (PVTI_12). They are already on the board, so do not add them again.',
   });
-
-  // A markdown install is a real repository of its own, started clean here whatever an earlier test left in the copy.
-  const clean = () => {
-    rmSync(join(toolkit.root, '.git'), { recursive: true, force: true });
-    rmSync(join(toolkit.root, '.agents', 'cards'), { recursive: true, force: true });
-  };
-  const origin = mkdtempSync(join(tmpdir(), 'owner-queue-origin-'));
-  t.after(() => rmSync(origin, { recursive: true, force: true }));
-  clean();
-  t.after(clean);
-  realGit(origin, 'init', '--bare', '-b', 'main');
-  realGit(toolkit.root, 'init', '-b', 'main');
-  mkdirSync(join(toolkit.root, '.agents', 'cards'), { recursive: true });
-  for (const [number, status] of [[8, 'Ready'], [9, 'Backlog']]) {
-    writeFileSync(join(toolkit.root, '.agents', 'cards', `${number}.md`), [`# Card ${number}`, '', `Status: ${status}`, 'Kind: task', 'Workstream: Product', '', 'Body of the card.', ''].join('\n'));
-  }
-  realGit(toolkit.root, 'add', '.agents/cards');
-  realGit(toolkit.root, 'commit', '-m', 'file the cards');
-  realGit(toolkit.root, 'remote', 'add', 'origin', origin);
-  realGit(toolkit.root, 'push', 'origin', 'main');
-  const never = () => {
-    throw new Error('neither a pull request nor an approval is asked on a markdown board');
-  };
-  const markdown = await collect({
-    root: ROOT, tracker: 'markdown', executor: never, run: scriptedGit({}), hostname: HOST, login: null, fileTime: notFound, ...folder({}),
-  });
-
-  assert.deepEqual(failedSources(markdown), []);
-  assert.deepEqual(unversioned(markdown.board, { github: false }), {
-    moves: false,
-    places: false,
-    cards: [
-      { card: 8, title: 'Card 8', column: 'Ready', blockers: [], claim: null, waitsOn: null, outcome: null, worktree: null },
-      { card: 9, title: 'Card 9', column: 'Backlog', blockers: [], claim: null, waitsOn: null, outcome: null, worktree: null },
-    ],
-    orderUnread: 'this tracker\'s board carries no owner-set order',
-  });
 });
 
 test('a board whose worktrees could not be read explains why its waits are unreadable', async () => {
@@ -1026,7 +988,7 @@ test('a board whose worktrees could not be read explains why its waits are unrea
     return scriptedGit({})(args);
   };
   const document = await collect({
-    root: ROOT, tracker: 'github', executor: exec, run, hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+    root: ROOT, executor: exec, run, hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
 
   assert.deepEqual(failedSources(document).map((source) => source.name), ['worktrees']);
@@ -1137,7 +1099,7 @@ const SCOPED = ['## Why', '', 'The panel needs it.', '', '## What to build', '',
  *   positionReply?: unknown, removedColumn?: string, settingText?: string, settingOid?: string, duringAct?: (args: string[]) => void,
  *   foreignLaterPage?: boolean, boardFails?: string }} Model
  * @typedef {(model: Model) => void} Edit
- * @typedef {[string, { card: number | string, action: string, reply?: string, item?: number }, (Edit | null)?, (Edit | null)?, (string | null)?, string?]} ActRow
+ * @typedef {[string, { card: number | string, action: string, reply?: string, item?: number }, (Edit | null)?, (Edit | null)?, (string | null)?]} ActRow
  */
 
 /** @returns {Model} */
@@ -1421,7 +1383,7 @@ const modelReaders = (model) => {
  */
 async function collectModel(model, { login = 'owner', host = HOST } = {}) {
   const { exec, calls } = actExec(model);
-  return { document: await collect({ ...modelReaders(model), hostname: host, tracker: 'github', executor: exec, login }), calls };
+  return { document: await collect({ ...modelReaders(model), hostname: host, executor: exec, login }), calls };
 }
 
 const versionsOf = async (model, options) => new Map((await collectModel(model, options)).document.items.map((item) => [item.card, item.version]));
@@ -1429,12 +1391,12 @@ const versionsOf = async (model, options) => new Map((await collectModel(model, 
 // `act` over the model: the writes it made, the body files it named, the lines it logged, and the line it refused with
 // where it refused. The login it is given is what the model's login read prints, or null where that read cannot be
 // used, as the entry point gives it.
-async function acting(model, request, { tracker = 'github' } = {}) {
+async function acting(model, request) {
   const { exec, calls, writes, bodyFiles } = actExec(model);
   const logged = [];
   const login = typeof model.login === 'string' ? model.login : null;
   try {
-    await act({ ...modelReaders(model), tracker, executor: exec, login, output: { log: (line) => logged.push(line), error: () => {} }, ...request });
+    await act({ ...modelReaders(model), executor: exec, login, output: { log: (line) => logged.push(line), error: () => {} }, ...request });
     return { calls, writes, bodyFiles, logged };
   } catch (error) {
     return { calls, writes, bodyFiles, logged, refused: /** @type {Error} */ (error).message };
@@ -1443,12 +1405,12 @@ async function acting(model, request, { tracker = 'github' } = {}) {
 
 // `undo` over the model as `acting` runs `act`, on a fresh executor: its calls, its writes, the lines it logged, and the
 // line it refused with where it refused.
-async function undoing(model, request, { tracker = 'github' } = {}) {
+async function undoing(model, request) {
   const { exec, calls, writes } = actExec(model);
   const logged = [];
   const login = typeof model.login === 'string' ? model.login : null;
   try {
-    await undo({ ...modelReaders(model), tracker, executor: exec, login, output: { log: (line) => logged.push(line), error: () => {} }, ...request });
+    await undo({ ...modelReaders(model), executor: exec, login, output: { log: (line) => logged.push(line), error: () => {} }, ...request });
     return { calls, writes, logged };
   } catch (error) {
     return { calls, writes, logged, refused: /** @type {Error} */ (error).message };
@@ -1671,7 +1633,7 @@ function homeJobQueue(t) {
       other: { data: { repository: { i7: detail(7, 'Scope of card 7.', ['Claim: machine-a, Claude Code, 2026-11-02T09:00Z']), ...details } } },
     });
     return collect({
-      root: clone, tracker: 'github', executor: exec, run: (args) => realGit(clone, ...args), hostname: HOST, login: 'owner',
+      root: clone, executor: exec, run: (args) => realGit(clone, ...args), hostname: HOST, login: 'owner',
       fileTime: notFound, readFile: (path) => readFileSync(path), listFolder: (path) => readdirSync(path),
     });
   };
@@ -1855,7 +1817,7 @@ test('ANTI-REGRESSION: a waiting merge item carries no answer read from its card
       if (failing && cardRead(args)) throw new Error('gh: comments unreadable');
       return exec(args);
     };
-    const document = await collect({ ...modelReaders(model), hostname: HOST, tracker: 'github', executor, login: 'owner' });
+    const document = await collect({ ...modelReaders(model), hostname: HOST, executor, login: 'owner' });
     return { row, item: unversioned(document), commentSource: document.sources.some((source) => source.name === 'card 7 comments') };
   }));
   assert.deepEqual(observed, rows.map(([row]) => ({ row, item: expected, commentSource: false })));
@@ -1892,7 +1854,7 @@ test('ANTI-REGRESSION: a board card never carries answered whatever its card com
       if (cardRead(args)) throw new Error('gh: comments unreadable');
       return exec(args);
     };
-    return collect({ ...modelReaders(model), hostname: HOST, tracker: 'github', executor, login: 'owner' });
+    return collect({ ...modelReaders(model), hostname: HOST, executor, login: 'owner' });
   };
   const of = async (model) => (await collectModel(model)).document;
 
@@ -1929,8 +1891,7 @@ const CREDENTIAL_REPLY = 'it looks like it holds a credential: answer in chat an
 test('ANTI-REGRESSION: a panel answer on a changed, foreign or impersonated item writes nothing', async () => {
   const answer = { card: 7, action: 'answer', reply: 'Shorter.' };
   // Each row: the request (`item` names the card whose version it carries, where that is not its own), a change made
-  // before the panel draws the item, a change made after, the line it must refuse with where that line is fixed, and
-  // the tracker.
+  // before the panel draws the item, a change made after, and the line it must refuse with where that line is fixed.
   /** @type {ActRow[]} */
   const rows = [
     ['a new comment', answer, null, (model) => { model.cards[7].comments.push(comment(7, 3024, 'A later note.')); }],
@@ -1949,7 +1910,6 @@ test('ANTI-REGRESSION: a panel answer on a changed, foreign or impersonated item
     ['a reply holding a token', { ...answer, reply: `Use ${TOKEN} for it.` }, null, null, CREDENTIAL_REPLY],
     ['an empty reply', { ...answer, reply: '' }],
     ['a reply of 501 characters', { ...answer, reply: 'x'.repeat(501) }],
-    ['a non-GitHub tracker', answer, null, null, null, 'markdown'],
     ['an answer to the current merge', answer, null, null, 'a merge answer goes to the coordinator: refresh the panel'],
     ...[0, -21, 21.5, '21'].map((number) => /** @type {ActRow} */ ([`card ${JSON.stringify(number)}`, { ...answer, card: number, item: 21 }])),
   ];
@@ -1963,12 +1923,12 @@ test('ANTI-REGRESSION: a panel answer on a changed, foreign or impersonated item
   const control = actModel();
   const controlled = await acting(control, { card: 7, action: 'park', version: (await versionsOf(control)).get(7) });
   const observed = [{ row: 'the current put-aside', writes: controlled.writes.length, refused: controlled.refused }];
-  for (const [row, { item, ...request }, before, after, fixed, tracker] of rows) {
+  for (const [row, { item, ...request }, before, after, fixed] of rows) {
     const model = actModel();
     before?.(model);
     const version = (await versionsOf(model)).get(item ?? request.card);
     after?.(model);
-    const { writes, refused } = await acting(model, { ...request, version }, { tracker });
+    const { writes, refused } = await acting(model, { ...request, version });
     observed.push({ row, writes: writes.length, refused: refusal(refused, fixed) });
   }
   assert.deepEqual(observed, [
@@ -2020,39 +1980,7 @@ const relayer = (code = 0, message = '') => {
 };
 const QUIET = { log: () => {}, error: () => {} };
 const panelLine = (ref, key, head, identity, words) => `Queue panel answer for card ${ref}: job/${key} at ${head} ${identity}: ${words}`;
-// Card 7 as a Markdown repository of its own, started clean whatever an earlier test left: `main` holds it Ready and the
-// local job/7 branch holds it Done, so its merge is Awaiting push and claimed by `branch job/7 (local)`.
-function markdownCardRepository(t) {
-  const origin = mkdtempSync(join(tmpdir(), 'owner-queue-origin-'));
-  t.after(() => rmSync(origin, { recursive: true, force: true }));
-  const clean = () => {
-    rmSync(join(toolkit.root, '.git'), { recursive: true, force: true });
-    rmSync(join(toolkit.root, '.agents', 'cards'), { recursive: true, force: true });
-  };
-  clean();
-  t.after(clean);
-  const cardText = (status) => ['# Card 7', '', `Status: ${status}`, 'Kind: task', 'Workstream: Product', '', 'Scope of card 7.', ''].join('\n');
-  const cardFile = join(toolkit.root, '.agents', 'cards', '7.md');
-  realGit(origin, 'init', '--bare', '-b', 'main');
-  realGit(toolkit.root, 'init', '-b', 'main');
-  mkdirSync(dirname(cardFile), { recursive: true });
-  writeFileSync(cardFile, cardText('Ready'));
-  realGit(toolkit.root, 'add', '.agents/cards');
-  realGit(toolkit.root, 'commit', '-m', 'file the card');
-  realGit(toolkit.root, 'remote', 'add', 'origin', origin);
-  realGit(toolkit.root, 'push', 'origin', 'main');
-  realGit(toolkit.root, 'checkout', '-b', 'job/7');
-  writeFileSync(cardFile, cardText('Done'));
-  realGit(toolkit.root, 'commit', '-am', 'card 7 done');
-  realGit(toolkit.root, 'checkout', 'main');
-  const readers = (executor) => ({
-    root: ROOT, tracker: 'markdown', executor, run: scriptedGit({ 7: H7 }),
-    hostname: HOST, login: null, fileTime: notFound, ...folder({ [join(reviewFolder(7, H7), 'body.md')]: writeUp('Card 7 ships the panel.', 'No visual change.') }),
-  });
-  return { cardFile, readers };
-}
-
-test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub and Markdown and writes nothing to the card', async (t) => {
+test('ANTI-REGRESSION: a merge answer relays the panel line and writes nothing to the card', async () => {
   const reply = 'shorten the title, then merge it';
   const observed = [];
 
@@ -2061,19 +1989,9 @@ test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub and Markdo
   const version = (await versionsOf(model)).get(7);
   const github = actExec(model);
   const toGitHub = relayer();
-  await relayAnswer({ ...modelReaders(model), tracker: 'github', executor: github.exec, login: 'owner', card: 7, version, reply, relay: toGitHub.relay, output: QUIET });
+  await relayAnswer({ ...modelReaders(model), executor: github.exec, login: 'owner', card: 7, version, reply, relay: toGitHub.relay, output: QUIET });
   observed.push({ row: 'GitHub', sends: toGitHub.sends, writes: github.writes.length });
 
-  const markdown = markdownCardRepository(t);
-  const markdownGh = [];
-  const markdownReaders = markdown.readers((args) => { markdownGh.push(args); throw new Error('unexpected gh on a Markdown board'); });
-  const markdownState = () => [realGit(toolkit.root, 'for-each-ref'), realGit(toolkit.root, 'status', '--porcelain'), readFileSync(markdown.cardFile, 'utf8')];
-  const markdownVersion = (await collect(markdownReaders)).items.find((item) => item.card === 7)?.version;
-  const before = markdownState();
-  const toMarkdown = relayer();
-  await relayAnswer({ ...markdownReaders, card: 7, version: markdownVersion, reply: 'yes', relay: toMarkdown.relay, output: QUIET });
-  const markdownChanged = JSON.stringify(markdownState()) === JSON.stringify(before) ? 0 : 1;
-  observed.push({ row: 'Markdown', sends: toMarkdown.sends, writes: markdownGh.length + markdownChanged });
 
   // Each refusal, on the GitHub act model: the request, a change made after the panel drew the item, the relay, and the
   // line it refuses with where that line is fixed, otherwise any one line naming no fixture failure.
@@ -2098,7 +2016,7 @@ test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub and Markdo
     const { exec, writes } = actExec(refusing);
     let refused;
     try {
-      await relayAnswer({ ...modelReaders(refusing), tracker: 'github', executor: exec, login: 'owner', ...request, version: shownVersion, relay: sent.relay, output: QUIET });
+      await relayAnswer({ ...modelReaders(refusing), executor: exec, login: 'owner', ...request, version: shownVersion, relay: sent.relay, output: QUIET });
     } catch (error) {
       refused = /** @type {Error} */ (error).message;
     }
@@ -2107,35 +2025,8 @@ test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub and Markdo
 
   assert.deepEqual(observed, [
     { row: 'GitHub', sends: [panelLine('#7', 7, H7, ids(7, H7, ['body.md', 'screenshot-1.png']), reply)], writes: 0 },
-    { row: 'Markdown', sends: [panelLine('#7', 7, H7, ids(7, H7, ['body.md']), 'yes')], writes: 0 },
     ...rows.map(([row, , , , fixed]) => ({ row, sends: [], writes: 0, refused: fixed ?? 'one line' })),
   ]);
-});
-
-test('a Markdown merge is relayable only on the claim branch job/<card> (local), not once it is also on origin', async (t) => {
-  const repository = markdownCardRepository(t);
-  // A branch origin lists is asked for its pull requests, of which this repository has none.
-  const executor = (args) => {
-    if (args[0] === 'pr' && args[1] === 'list') return '[]';
-    throw new Error('unexpected gh on a Markdown board');
-  };
-  const readers = repository.readers(executor);
-  const observe = async () => {
-    const item = (await collect(readers)).items.find((found) => found.card === 7);
-    const sent = relayer();
-    let refused;
-    try {
-      await relayAnswer({ ...readers, card: 7, version: item.version, reply: 'yes', relay: sent.relay, output: QUIET });
-    } catch (error) {
-      refused = /** @type {Error} */ (error).message;
-    }
-    return { fact: item.missing?.fact, sends: sent.sends.length, refused: typeof refused };
-  };
-  const incomplete = { fact: 'its claim is not branch job/7 (local)', sends: 0, refused: 'string' };
-
-  assert.deepEqual(await observe(), { fact: undefined, sends: 1, refused: 'undefined' }, 'local only');
-  realGit(toolkit.root, 'push', 'origin', 'job/7');
-  assert.deepEqual(await observe(), incomplete, 'local and origin');
 });
 
 test('ANTI-REGRESSION: Undo takes back park, keep and drop while the card is as the action left it, and names what moved', async () => {
@@ -2250,39 +2141,38 @@ test('ANTI-REGRESSION: Undo refuses a record the panel did not write and any oth
   const noComments = { ...park };
   delete noComments.comments;
   const notWritten = 'the undo record is not one the queue panel wrote';
-  // Each row: the request, the tracker, a change to the model, and the line Undo refuses with.
-  /** @type {[string, { card: number | string, action: string, record: string }, string, (Edit | null)?, (string | undefined)?][]} */
+  // Each row: the request, a change to the model, and the line Undo refuses with.
+  /** @type {[string, { card: number | string, action: string, record: string }, (Edit | null)?, (string | undefined)?][]} */
   const rows = [
-    ['record {', { card: 7, action: 'park', record: '{' }, 'github', null, notWritten],
-    ['record []', { card: 7, action: 'park', record: '[]' }, 'github', null, notWritten],
-    ['record null', { card: 7, action: 'park', record: 'null' }, 'github', null, notWritten],
-    ['a record missing comments', { card: 7, action: 'park', record: JSON.stringify(noComments) }, 'github', null, notWritten],
-    ['a record with an extra from', { card: 7, action: 'park', record: JSON.stringify({ ...park, from: 'elsewhere' }) }, 'github', null, notWritten],
-    ['open yes', { card: 7, action: 'park', record: JSON.stringify({ ...park, open: 'yes' }) }, 'github', null, notWritten],
-    ['a park record in Backlog', { card: 7, action: 'park', record: JSON.stringify({ ...park, column: 'Backlog' }) }, 'github', null, notWritten],
-    ['a keep record without Proposed', { card: 54, action: 'keep', record: JSON.stringify({ ...keep, title: 'A scoped suggestion' }) }, 'github', null, notWritten],
-    ['a drop record in Done', { card: 55, action: 'drop', record: JSON.stringify({ ...drop, column: 'Done' }) }, 'github', null, notWritten],
-    ['a drop record without Proposed', { card: 55, action: 'drop', record: JSON.stringify({ ...drop, title: 'An unscoped suggestion' }) }, 'github', null, notWritten],
-    ['a body of 64 X', { card: 7, action: 'park', record: JSON.stringify({ ...park, body: 'X'.repeat(64) }) }, 'github', null, notWritten],
-    ['action answer', { card: 7, action: 'answer', record: JSON.stringify(park) }, 'github', null, '"answer" has no Undo: correct it in chat'],
-    ['tracker markdown', { card: 7, action: 'park', record: JSON.stringify(park) }, 'markdown', null, 'the queue panel writes only to a GitHub board: answer in chat'],
-    ['card 0', { card: 0, action: 'park', record: JSON.stringify(park) }, 'github', null, '0 is not a card number'],
-    ['card "7"', { card: '7', action: 'park', record: JSON.stringify(park) }, 'github', null, '"7" is not a card number'],
+    ['record {', { card: 7, action: 'park', record: '{' }, null, notWritten],
+    ['record []', { card: 7, action: 'park', record: '[]' }, null, notWritten],
+    ['record null', { card: 7, action: 'park', record: 'null' }, null, notWritten],
+    ['a record missing comments', { card: 7, action: 'park', record: JSON.stringify(noComments) }, null, notWritten],
+    ['a record with an extra from', { card: 7, action: 'park', record: JSON.stringify({ ...park, from: 'elsewhere' }) }, null, notWritten],
+    ['open yes', { card: 7, action: 'park', record: JSON.stringify({ ...park, open: 'yes' }) }, null, notWritten],
+    ['a park record in Backlog', { card: 7, action: 'park', record: JSON.stringify({ ...park, column: 'Backlog' }) }, null, notWritten],
+    ['a keep record without Proposed', { card: 54, action: 'keep', record: JSON.stringify({ ...keep, title: 'A scoped suggestion' }) }, null, notWritten],
+    ['a drop record in Done', { card: 55, action: 'drop', record: JSON.stringify({ ...drop, column: 'Done' }) }, null, notWritten],
+    ['a drop record without Proposed', { card: 55, action: 'drop', record: JSON.stringify({ ...drop, title: 'An unscoped suggestion' }) }, null, notWritten],
+    ['a body of 64 X', { card: 7, action: 'park', record: JSON.stringify({ ...park, body: 'X'.repeat(64) }) }, null, notWritten],
+    ['action answer', { card: 7, action: 'answer', record: JSON.stringify(park) }, null, '"answer" has no Undo: correct it in chat'],
+    ['card 0', { card: 0, action: 'park', record: JSON.stringify(park) }, null, '0 is not a card number'],
+    ['card "7"', { card: '7', action: 'park', record: JSON.stringify(park) }, null, '"7" is not a card number'],
   ];
   // The login row's line is the one `act` refuses an unreadable login with.
   const unread = actModel();
   unread.login = null;
   const actRefusal = (await acting(unread, { card: 7, action: 'park', version: hex('c') })).refused;
   assert.match(String(actRefusal), new RegExp(`^${UNREAD_LOGIN}`));
-  rows.push(['login unreadable', { card: 7, action: 'park', record: JSON.stringify(park) }, 'github', (model) => { model.login = null; }, actRefusal]);
+  rows.push(['login unreadable', { card: 7, action: 'park', record: JSON.stringify(park) }, (model) => { model.login = null; }, actRefusal]);
   const observed = [];
-  for (const [row, request, tracker, change] of rows) {
+  for (const [row, request, change] of rows) {
     const model = actModel();
     change?.(model);
-    const { calls, refused } = await undoing(model, request, { tracker });
+    const { calls, refused } = await undoing(model, request);
     observed.push({ row, calls: calls.length, refused });
   }
-  assert.deepEqual(observed, rows.map(([row, , , , refused]) => ({ row, calls: 0, refused })));
+  assert.deepEqual(observed, rows.map(([row, , , refused]) => ({ row, calls: 0, refused })));
 
   // The entry refuses any other argument shape with its usage, before any read.
   const shapes = [
@@ -2351,15 +2241,15 @@ const positionWrite = (number, after) => ({ position: { item: `PVTI_${number}`, 
 /**
  * @param {Model} model
  * @param {{ card: number | string, move: string, version?: string, to?: number }} request
- * @param {{ tracker?: string, change?: Edit }} [options]
+ * @param {{ change?: Edit }} [options]
  */
-async function moving(model, request, { tracker = 'github', change } = {}) {
+async function moving(model, request, { change } = {}) {
   const version = 'version' in request ? request.version : (await boardCard(model, request.card))?.version;
   change?.(model);
   const { exec, writes } = actExec(model);
   const logged = [];
   try {
-    await moveOnBoard({ ...modelReaders(model), tracker, executor: exec, login: model.login, output: { log: (line) => logged.push(line), error: () => {} }, ...request, version });
+    await moveOnBoard({ ...modelReaders(model), executor: exec, login: model.login, output: { log: (line) => logged.push(line), error: () => {} }, ...request, version });
     return { writes, logged };
   } catch (error) {
     if (error instanceof TypeError) throw error;
@@ -2453,7 +2343,7 @@ test('the build order ranks only cards whose titles are not proposals', async ()
   assert.deepEqual(observed, rows.map(([row, , writes, words]) => ({ row, writes, refused: words })));
 });
 
-test('ANTI-REGRESSION: a board move writes nothing where the tracker, card, details, version, column, proposal, order or rank refuses it', async () => {
+test('ANTI-REGRESSION: a board move writes nothing where the card, details, version, column, proposal, order or rank refuses it', async () => {
   const hex = 'a'.repeat(64);
   const { orderUnread } = (await collectModel(omittedModel())).document.board;
   assert.match(String(orderUnread), /^GitHub's project listing left out 1 card/);
@@ -2463,11 +2353,9 @@ test('ANTI-REGRESSION: a board move writes nothing where the tracker, card, deta
   const refusedAs = (message, expected) => (typeof expected === 'string' || typeof message !== 'string' || message === ''
     || /[\r\n]/.test(message) || /^unexpected /.test(message) || !message.includes(expected.includes) ? message : expected);
   const unreadOrder = { includes: `the build order was not read: ${orderUnread}` };
-  // Each row: the request, the model it runs on, the tracker, a change made after the panel drew the board, and the
-  // line it refuses with.
+  // Each row: the request, the model it runs on, a change made after the panel drew the board, and the line it
+  // refuses with.
   const rows = [
-    { row: 'a tracker other than GitHub', request: { card: 31, move: 'ready' }, tracker: 'markdown',
-      refused: 'the panel moves cards only on a GitHub board: move them in your tracker' },
     { row: 'card 0', request: { card: 0, move: 'ready', version: hex }, refused: ONE_LINE },
     { row: 'move down', request: { card: 31, move: 'down' }, refused: ONE_LINE },
     { row: 'an empty board', request: { card: 31, move: 'ready' }, change: (model) => { model.cards = {}; model.order = []; }, refused: 'card 31 is not on the board now: refresh the queue' },
@@ -2493,8 +2381,8 @@ test('ANTI-REGRESSION: a board move writes nothing where the tracker, card, deta
     { row: 'place 0', request: { card: 32, move: 'place', to: 0 }, refused: '0 is not a place in the build order' },
   ];
   const observed = [];
-  for (const { row, request, model = moveModel, tracker, change, refused: expected } of rows) {
-    const { writes, refused } = await moving(model(), request, { tracker, change });
+  for (const { row, request, model = moveModel, change, refused: expected } of rows) {
+    const { writes, refused } = await moving(model(), request, { change });
     observed.push({ row, writes, refused: refusedAs(refused, expected) });
   }
   assert.deepEqual(observed, rows.map(({ row, refused }) => ({ row, writes: [], refused })));
@@ -2550,7 +2438,7 @@ test('a write route reads the same Done-filtered board the collection drew, so a
       38: entry('Proposed: A suggestion in Backlog', 'Backlog'),
       99: { ...entry('A finished card', 'Done'), closed: true },
     } };
-    const readers = (executor) => ({ ...modelReaders(model), tracker: 'github', executor, login: 'owner', hostname: HOST, output: QUIET });
+    const readers = (executor) => ({ ...modelReaders(model), executor, login: 'owner', hostname: HOST, output: QUIET });
     const drawn = await collect(readers(sceneExec(model, done).executor));
     const cardVersion = drawn.board?.cards.find((shownCard) => shownCard.card === 31)?.version;
     const itemVersion = drawn.items.find((item) => item.card === 38)?.version;
@@ -2621,9 +2509,9 @@ const labelWrite = (number, flag) => ({ args: ['issue', 'edit', String(number), 
 /**
  * @param {Model} model
  * @param {{ card: number | string, state: string }} request
- * @param {{ tracker?: string, change?: Edit, failing?: string }} [options]
+ * @param {{ change?: Edit, failing?: string }} [options]
  */
-function marking(model, request, { tracker = 'github', change, failing } = {}) {
+function marking(model, request, { change, failing } = {}) {
   change?.(model);
   const { exec, writes } = actExec(model);
   const executor = failing === undefined ? exec : (args) => {
@@ -2632,7 +2520,7 @@ function marking(model, request, { tracker = 'github', change, failing } = {}) {
   };
   const logged = [];
   try {
-    markShowFirst({ ...modelReaders(model), tracker, executor, login: model.login, output: { log: (line) => logged.push(line), error: () => {} }, ...request });
+    markShowFirst({ ...modelReaders(model), executor, login: model.login, output: { log: (line) => logged.push(line), error: () => {} }, ...request });
     return { writes, logged };
   } catch (error) {
     if (error instanceof TypeError) throw error;
@@ -2640,12 +2528,12 @@ function marking(model, request, { tracker = 'github', change, failing } = {}) {
   }
 }
 
-test('ANTI-REGRESSION: show-first writes the marker only where the card is in Ready or In progress and its state differs, and writes nothing where the tracker, card, state, board, column, suggestion or labels refuse it', () => {
+test('ANTI-REGRESSION: show-first writes the marker only where the card is in Ready or In progress and its state differs, and writes nothing where the card, state, board, column, suggestion or labels refuse it', () => {
   const ADD = '--add-label';
   const REMOVE = '--remove-label';
   const MARKER = 'show-me-first';
-  // Each row: the request, the labels its card holds first, the tracker, a change made to the model, the writes it
-  // makes, the last line it logs or the line it refuses with, and the labels the card holds after.
+  // Each row: the request, the labels its card holds first, a change made to the model, the writes it makes, the last
+  // line it logs or the line it refuses with, and the labels the card holds after.
   const rows = [
     { row: 'on in Ready', request: { card: 32, state: 'on' }, writes: [labelWrite(32, ADD)], last: 'owner-queue: card 32: show-me-first on written', after: [MARKER] },
     { row: 'on in In progress', request: { card: 36, state: 'on' }, writes: [labelWrite(36, ADD)], last: 'owner-queue: card 36: show-me-first on written', after: [MARKER] },
@@ -2657,7 +2545,6 @@ test('ANTI-REGRESSION: show-first writes the marker only where the card is in Re
     { row: 'on where it is on already', request: { card: 34, state: 'on' }, labels: [MARKER], last: 'owner-queue: card 34: show-me-first already on', after: [MARKER] },
     { row: 'on where a case variant with spaces is on already', request: { card: 34, state: 'on' }, labels: [' Show-Me-First '], last: 'owner-queue: card 34: show-me-first already on', after: [' Show-Me-First '] },
     { row: 'off where it is off already', request: { card: 32, state: 'off' }, last: 'owner-queue: card 32: show-me-first already off', after: [] },
-    { row: 'a tracker other than GitHub', request: { card: 32, state: 'on' }, tracker: 'markdown', refused: 'the panel changes Show me first only on a GitHub board: change it in your tracker' },
     { row: 'card 0', request: { card: 0, state: 'on' }, refused: '0 is not a card number' },
     { row: 'card "32"', request: { card: '32', state: 'on' }, refused: '"32" is not a card number' },
     { row: 'state toggle', request: { card: 32, state: 'toggle' }, refused: '"toggle" is not a Show me first state' },
@@ -2672,10 +2559,10 @@ test('ANTI-REGRESSION: show-first writes the marker only where the card is in Re
     { row: 'Backlog with labels that are not text', request: { card: 31, state: 'off' }, labels: [7], refused: 'card 31 is in Backlog, not Ready or In progress' },
   ];
   const observed = [];
-  for (const { row, request, labels = [], tracker, change } of rows) {
+  for (const { row, request, labels = [], change } of rows) {
     const model = showFirstModel();
     if (model.cards[request.card]) model.cards[request.card].labels = labels;
-    const { writes, logged, refused } = marking(model, request, { tracker, change });
+    const { writes, logged, refused } = marking(model, request, { change });
     observed.push({ row, writes, refused, last: logged.at(-1), labels: model.cards[request.card]?.labels ?? [] });
   }
   assert.deepEqual(observed, rows.map(({ row, writes = [], refused, last, labels = [], after = labels }) => ({
@@ -3512,7 +3399,7 @@ test('picking a retro proposal works on a board with no routing field', async (t
   const plain = Object.fromEntries(Object.entries(own).filter(([name]) => name !== 'workstream'));
   const pick = async (draft) => {
     const model = retroModel([draft]);
-    const readers = { ...modelReaders(model), tracker: 'github', login: 'owner' };
+    const readers = { ...modelReaders(model), login: 'owner' };
     const version = (await reader.collect({ ...readers, hostname: HOST, executor: actExec(model).exec })).items.find((item) => item.card === RETRO).version;
     const { exec, writes } = actExec(model);
     try {
@@ -3726,10 +3613,10 @@ const WHEN_NEEDED_AT_PARENT = mergeGit({ parentText: levelText('when-needed'), f
 /**
  * @typedef {[string, (repository: Record<string, any>) => void]} Alter any because a typed repository fails tsc where `nodes.at(-1)` is read (TS2532 'possibly undefined' at the closing-card edit, TS2345 at `lastEvent`) and `timelineItems.nodes` is both set to null and read (TS18047), without changing the assertions
  * @typedef {{ nodes: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string, shots?: Record<string, () => unknown>,
- *   tracker?: string, git?: (args: string[]) => string, alter?: Alter }} ReportOptions
+ *   git?: (args: string[]) => string, alter?: Alter }} ReportOptions
  * @param {ReportOptions} options
  */
-async function reporting({ nodes, comments = [CLAIM], labels = [], events, fail, shots = {}, tracker = 'github', git = WHEN_NEEDED_AT_PARENT, alter }) {
+async function reporting({ nodes, comments = [CLAIM], labels = [], events, fail, shots = {}, git = WHEN_NEEDED_AT_PARENT, alter }) {
   const { exec: read, calls } = reportExec({ nodes, comments, labels, events, fail });
   const exec = alter === undefined ? read : (args) => {
     const reply = read(args);
@@ -3747,7 +3634,7 @@ async function reporting({ nodes, comments = [CLAIM], labels = [], events, fail,
     if (reply === undefined) throw new Error('unexpected download');
     return reply();
   };
-  const document = await report({ sha: MERGE, executor: exec, run: git, fetch, tracker });
+  const document = await report({ sha: MERGE, executor: exec, run: git, fetch });
   return { document, calls, fetched, settings };
 }
 
@@ -3936,34 +3823,28 @@ test('a report it cannot read says why, and a screenshot it cannot fetch names i
   const noDownload = async () => {
     throw new Error('unexpected download');
   };
-  await assert.rejects(report({ sha: MERGE, executor: exec, run: WHEN_NEEDED_AT_PARENT, fetch: noDownload, tracker: 'github' }), (error) => {
+  await assert.rejects(report({ sha: MERGE, executor: exec, run: WHEN_NEEDED_AT_PARENT, fetch: noDownload }), (error) => {
     printed.push(/** @type {Error} */ (error).message);
     return /** @type {Error} */ (error).message.includes(PULL_FAILURE);
   });
 
-  // A card read that fails, a write-up the judge refuses and a tracker that is not GitHub each leave the outcome unread;
-  // only the last, which no later read changes, is `lasting`.
+  // A card read that fails and a write-up the judge refuses each leave the outcome unread.
   const noUndo = pullBody({ decision: unlabelledCard().replace(`${RISK_LINES[0]}\n`, ''), undo: false });
   const unread = [];
   for (const given of [
     { nodes: associated(ON_SCREEN_BODY, ON_SCREEN_HTML), shots: ON_SCREEN_SHOTS, fail: 'card' },
     { nodes: associated(noUndo) },
-    { nodes: associated(ON_SCREEN_BODY, ON_SCREEN_HTML), shots: ON_SCREEN_SHOTS, tracker: 'markdown' },
   ]) {
-    const { document, calls } = await reporting(given);
+    const { document } = await reporting(given);
     printed.push(JSON.stringify(document));
-    unread.push({ document, cardRead: calls.some((args) => args.some((arg) => arg.includes('comments(first: 100)'))) });
+    unread.push({ document });
   }
-  const [cardFails, refused, markdown] = unread;
+  const [cardFails, refused] = unread;
   assert.ok(String(cardFails.document.card?.unread).includes(CARD_FAILURE), JSON.stringify(cardFails.document.card));
   assert.deepEqual(Object.keys(outcomeFields(cardFails.document)).sort(), ['cause', 'outcome']);
   assert.equal(cardFails.document.outcome, 'unread');
   assert.ok(String(cardFails.document.cause).includes(CARD_FAILURE), cardFails.document.cause);
   assert.deepEqual(outcomeFields(refused.document), { outcome: 'unread', cause: `pull request #${PULL} has no Undo: line` });
-  assert.ok(typeof markdown.document.card?.unread === 'string' && markdown.document.card.unread !== '', JSON.stringify(markdown.document.card));
-  assert.deepEqual(outcomeFields(markdown.document),
-    { outcome: 'unread', cause: 'this project\'s cards are not GitHub issues, so its waiting record cannot be read', lasting: true });
-  assert.equal(markdown.cardRead, false, 'no card is read on a tracker that is not GitHub');
 
   // Screenshot 1 downloads; 2 is on a host off the list, 3 is 9 MiB, 4 is a web page and 5's download fails naming its
   // address.
@@ -4367,9 +4248,9 @@ const heldReview = () => {
 const reviewAnswer = (head = H7, names = ['body.md', 'screenshot-1.png']) => `Owner answer: job/7 at ${head} ${ids(7, head, names)}: yes`;
 /**
  * @param {Model} model
- * @param {{ login?: string | null, tracker?: string, change?: (reply: { data?: { viewer?: { login: unknown } } }, args: string[]) => void, fail?: (args: string[]) => boolean }} [options]
+ * @param {{ login?: string | null, change?: (reply: { data?: { viewer?: { login: unknown } } }, args: string[]) => void, fail?: (args: string[]) => boolean }} [options]
  */
-const readNotifications = (model, { login = 'owner', tracker = 'github', change, fail } = {}) => {
+const readNotifications = (model, { login = 'owner', change, fail } = {}) => {
   const { exec } = actExec(model);
   const executor = (args) => {
     if (fail?.(args)) throw new Error('PRIVATE_SOURCE_ERROR_583');
@@ -4379,7 +4260,7 @@ const readNotifications = (model, { login = 'owner', tracker = 'github', change,
     change(parsed, args);
     return JSON.stringify(parsed);
   };
-  return collect({ ...modelReaders(model), tracker, login, hostname: HOST, executor });
+  return collect({ ...modelReaders(model), login, hostname: HOST, executor });
 };
 
 // new behaviour: a merge answer goes to the coordinator chat, so no card comment stops a held merge waiting on the phone.
@@ -4473,7 +4354,6 @@ test('phone notifications classify only unanswered owner waits', async (t) => {
     ['attribution unreadable', { fail: cardQuery }, 'source-unavailable'],
     ['board unreadable', { fail: (args) => args.some((arg) => arg.includes('projectV2(')) }, 'source-unavailable'],
     ['details unreadable', { fail: (args) => args.some((arg) => arg.includes('CardDetails')) }, 'source-unavailable'],
-    ['unsupported tracker has first priority', { tracker: 'unsupported', login: null, fail: () => true }, 'unsupported-tracker', null],
     ['login has priority over source', { login: null, fail: () => true }, 'login-unavailable', null],
     ['source has priority over ownership', { login: 'someone', fail: (args) => args.some((arg) => arg.includes('CardDetails')) }, 'source-unavailable', 'someone'],
   ];
@@ -4984,10 +4864,10 @@ test("home owner queue: each write verb given --project with --clone writes only
 });
 
 // new behaviour: card #296 review repair R3. Oracle: the repair plan's R3, a Home whose own tracker is not GitHub (its
-// toolkit copy configured for markdown) writing to an enrolled GitHub board: Park's Backlog move and Move to Backlog both
+// toolkit copy configured for a retired tracker) writing to an enrolled GitHub board: Park's Backlog move and Move to Backlog both
 // exit 0 and every Status item-edit names the enrolled board's project id and Status field, none another board.
 test('home owner queue: an enrolled park and status move land on the board the write validated whatever the home\'s own tracker', (t) => {
-  const copied = copyOwnerQueueToolkit(MARKDOWN_TEST_CONFIG);
+  const copied = copyOwnerQueueToolkit(`${GITHUB_TEST_CONFIG}export const TRACKER = 'jira';\n`);
   t.after(() => copied.cleanup());
   const { clone, wire } = enrolledHome(t, copied.root);
   const project = ['--project=enrolled', `--clone=${clone}`];
@@ -5093,7 +4973,7 @@ test('a collection asked to omit notifications reads no ownership evidence and c
       requests.push(args);
       return exec(args);
     };
-    const document = await collect({ ...modelReaders(model), tracker: 'github', login: 'owner', hostname: HOST, executor, ...extra });
+    const document = await collect({ ...modelReaders(model), login: 'owner', hostname: HOST, executor, ...extra });
     return { document, requests };
   };
 

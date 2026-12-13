@@ -2,14 +2,13 @@
 // board-add.mjs — put an issue on the board with its Status AND routing field set in one step.
 // Run: node scripts/board-add.mjs <issue#> <Status> <ROUTING_FIELD value>
 //      node scripts/board-add.mjs --help
-// A board configured with no routing field takes <issue#> <Status> only. A markdown-tracked board
-// (TRACKER = 'markdown' in board-config.mjs) files no card this way and refuses.
+// A board configured with no routing field takes <issue#> <Status> only.
 
 import { ghExec } from './lib/gh-exec.mjs';
+import { configuredTracker } from './lib/board.mjs';
 import { addIssueToBoard } from './lib/board-add.mjs';
 import { isReady, wakeCoordinator } from './lib/board-move.mjs';
 import { ROUTING_FIELD } from './lib/board-config.mjs';
-import { CARDS_DIR, configuredTracker } from './lib/board-markdown.mjs';
 
 const FORM = ROUTING_FIELD ? `<issue#> <Status> <${ROUTING_FIELD}>` : '<issue#> <Status>';
 
@@ -24,7 +23,7 @@ export const BOARD_ADD_HELP = [
   `  ${FORM}   put the issue on the board with its Status${ROUTING_FIELD ? ` and ${ROUTING_FIELD}` : ''} set`,
   `  ${'--help'.padEnd(FORM.length)}   this text, with no board read`,
   '',
-  'It files cards on a GitHub board only; the markdown tracker refuses it.',
+  'It files cards on a GitHub board.',
 ].join('\n');
 
 export function main(args = process.argv.slice(2), dependencies = {}) {
@@ -44,13 +43,11 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
 
   let askedReady = false;
   try {
-    // A markdown card is a file, so no argument shape files one.
-    if (configuredTracker() === 'markdown') {
-      throw new Error(`the markdown tracker files a card by writing ${CARDS_DIR}/<N>.md; see docs/MARKDOWN-CARDS.md`);
-    }
+    // A configuration naming a retired or unknown tracker is refused before any argument is read.
+    configuredTracker();
     if (args.length !== (ROUTING_FIELD ? 3 : 2)) throw new Error(BOARD_ADD_USAGE);
     const [numRaw, statusName, workstreamName] = args;
-    askedReady = configuredTracker() === 'github' && isReady(statusName);
+    askedReady = isReady(statusName);
     const result = addIssueToBoard(
       { issueNumber: Number(numRaw), statusName, workstreamName },
       executor,

@@ -49,7 +49,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
-import { configuredTracker } from './lib/board-markdown.mjs';
+import { configuredTracker } from './lib/board.mjs';
 import { longRealpath } from './lib/factory-sync.mjs';
 import { ghExec, ghStart, readGitHubLogin } from './lib/gh-exec.mjs';
 import { herdrCommand } from './lib/board-claim.mjs';
@@ -228,7 +228,6 @@ export function main(args = process.argv.slice(2), output = console, relay = und
   else if (verb.startsWith('--')) request = readHomeRead(args);
   else if (verb === 'act') request = readAct(args.slice(1));
   else if (verb === 'relay') {
-    // The configured tracker, read unless the request names an enrolled project, decides which card keys the shape takes.
     try {
       request = readRelay(args.slice(1));
     } catch (error) {
@@ -260,14 +259,15 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     // An enrolled project is read from its clone, and read and written on the GitHub board its Home lists.
     const { project, clone, ...fields } = /** @type {{ project?: string, clone?: string }} */ (request);
     const enrolled = project === undefined ? null : enrolledProject({ project, clone: /** @type {string} */ (clone) });
-    const tracker = enrolled === null ? configuredTracker() : 'github';
+    // The configured tracker is read unless the request names an enrolled project, so a retired one is refused.
+    if (enrolled === null) configuredTracker();
     const folder = enrolled?.root ?? root;
     const git = gitExecutable();
     if (git === null) throw new Error('found no git.exe in an absolute PATH entry');
     const run = (gitArgs) => execFileSync(git, gitArgs, { cwd: folder, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     if (verb === 'report') {
       const { sha } = /** @type {NonNullable<ReturnType<typeof readReport>>} */ (fields);
-      return report({ sha, executor: ghExec, run, fetch, tracker, repositoryName: enrolled?.repository }).then((document) => {
+      return report({ sha, executor: ghExec, run, fetch, repositoryName: enrolled?.repository }).then((document) => {
         output.log(JSON.stringify(document, null, 2));
         return 0;
       }, refuse);
@@ -279,7 +279,6 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     // The read verb on GitHub reads the login with the board's opening reads, started together through `ghStart`.
     const readers = {
       root: folder,
-      tracker,
       executor: ghExec,
       run,
       readFile: (path) => readFileSync(path),
@@ -287,7 +286,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       fileTime: (path) => statSync(path).mtime.toISOString(),
       hostname: hostname(),
       notifications: !reading || setting === undefined,
-      ...(tracker !== 'github' ? { login: null } : !reading ? { login: readGitHubLogin() } : { start: ghStart }),
+      ...(!reading ? { login: readGitHubLogin() } : { start: ghStart }),
       ...(enrolled !== null && { board: enrolled.readBoard(ghExec), repositoryName: enrolled.repository, project }),
     };
     if (verb === 'relay') {
@@ -299,7 +298,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
         // instead of a saved default.
         if (enrolled !== null && document.board !== null) {
           document.board.coordinator = { unread: 'this project is enrolled in a Home, which runs its coordinator' };
-        } else if (tracker === 'github' && document.board !== null) {
+        } else if (document.board !== null) {
           try {
             const coordinator = readCoordinator({ git: run, herdr: true, includeInstalled: true });
             document.board.coordinator = { runtime: coordinator.runtime, installed: coordinatorRuntimesOf(coordinator, coordinator.installed) };

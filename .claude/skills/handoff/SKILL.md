@@ -8,9 +8,6 @@ disable-model-invocation: true
 
 Owner-invoked to park unfinished work. Completed work uses `closeout`.
 
-Where `scripts/lib/board-config.mjs` exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes.
-
 1. **Commit what exists** on the job branch with a message that says it is work in progress. Regenerate any
    artifact the `generated artifacts` row of the Conventions table in `.agents/REPOSITORY.md` names and commit it with its
    source; the Stop and pre-commit hooks enforce it.
