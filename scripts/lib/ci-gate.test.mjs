@@ -1722,8 +1722,6 @@ test('the installed factory matrix covers all platforms and sample shapes', () =
   assert.deepEqual(claudeOnly.runtimes, ['claude']);
   assert.deepEqual(codexOnly.runtimes, ['codex']);
   assert.equal(existingManual.tracker, undefined, 'existing-manual uses the default GitHub Projects tracker');
-  assert.equal(claudeOnly.tracker, 'markdown');
-  assert.equal(codexOnly.tracker, 'azure');
   for (const sample of [empty, existingManual, claudeOnly, codexOnly]) {
     assert.equal(sample.greptile, false, sample.name);
     assert.equal(sample.herdr, false, sample.name);

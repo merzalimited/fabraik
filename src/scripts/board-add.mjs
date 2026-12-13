@@ -3,8 +3,7 @@
 // Run: node scripts/board-add.mjs <issue#> <Status> <ROUTING_FIELD value>
 //      node scripts/board-add.mjs --help
 // A board configured with no routing field takes <issue#> <Status> only. A markdown-tracked board
-// (TRACKER = 'markdown' in board-config.mjs), Linear, Jira or Azure board files no card this
-// way and refuses.
+// (TRACKER = 'markdown' in board-config.mjs) files no card this way and refuses.
 
 import { ghExec } from './lib/gh-exec.mjs';
 import { addIssueToBoard } from './lib/board-add.mjs';
@@ -25,7 +24,7 @@ export const BOARD_ADD_HELP = [
   `  ${FORM}   put the issue on the board with its Status${ROUTING_FIELD ? ` and ${ROUTING_FIELD}` : ''} set`,
   `  ${'--help'.padEnd(FORM.length)}   this text, with no board read`,
   '',
-  'It files cards on a GitHub board only; the markdown, Linear, Jira and Azure trackers refuse it.',
+  'It files cards on a GitHub board only; the markdown tracker refuses it.',
 ].join('\n');
 
 export function main(args = process.argv.slice(2), dependencies = {}) {
@@ -48,15 +47,6 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
     // A markdown card is a file, so no argument shape files one.
     if (configuredTracker() === 'markdown') {
       throw new Error(`the markdown tracker files a card by writing ${CARDS_DIR}/<N>.md; see docs/MARKDOWN-CARDS.md`);
-    }
-    if (configuredTracker() === 'linear') {
-      throw new Error('the linear tracker files a card with node scripts/linear-card.mjs create; see docs/LINEAR-CARDS.md');
-    }
-    if (configuredTracker() === 'jira') {
-      throw new Error('the Jira tracker files a card with node scripts/jira-card.mjs create');
-    }
-    if (configuredTracker() === 'azure') {
-      throw new Error('the Azure tracker files a card with node scripts/azure-card.mjs create');
     }
     if (args.length !== (ROUTING_FIELD ? 3 : 2)) throw new Error(BOARD_ADD_USAGE);
     const [numRaw, statusName, workstreamName] = args;

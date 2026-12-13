@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { GITHUB_TEST_CONFIG, LINEAR_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
+import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { diskFiles } from './local-retro.mjs';
@@ -56,7 +56,6 @@ async function retroKit(config) {
 
 const routed = await retroKit(GITHUB_TEST_CONFIG);
 const unrouted = await retroKit(UNROUTED_CONFIG);
-const linear = await retroKit(LINEAR_TEST_CONFIG);
 
 let serial = 0;
 // One line of a Claude Code history file: a turn the owner typed, and the agent's text.
@@ -801,15 +800,6 @@ test('the weekly retro stops on a missing or malformed machine record', async (t
   }
 });
 
-test('the weekly retro refuses a repository whose cards are not GitHub issues', async (t) => {
-  const w = world(t, { kit: linear });
-  w.claude('own/a.jsonl', [said(w.folder('own'), 'Something to read')]);
-  const { code, out, err } = await w.retro(['--home', w.home]);
-  assert.deepEqual([code, out, err.length], [1, [], 1]);
-  assert.match(err[0], /^local-retro: .*GitHub/);
-  assert.deepEqual([w.calls, w.reads], [[], []]);
-});
-
 test('the weekly retro offers no card for a project whose cards are not GitHub issues', async (t) => {
   const w = world(t, { registered: ['own', 'other', 'tracked', 'unread', 'typed', 'mirror'] });
   const slug = (name) => `example-owner/${name}-repo`;
@@ -820,7 +810,7 @@ test('the weekly retro offers no card for a project whose cards are not GitHub i
     [w.folder('mirror')]: 'https://gitlab.com/example-owner/mirror-repo.git',
   });
   Object.assign(w.configs, {
-    [w.folder('tracked')]: { ...OTHER_CONFIG, BOARD_REPOSITORY: 'tracked-repo', TRACKER: 'linear' },
+    [w.folder('tracked')]: { ...OTHER_CONFIG, BOARD_REPOSITORY: 'tracked-repo', TRACKER: 'markdown' },
     [w.folder('typed')]: {
       BOARD_OWNER: 'example-owner', BOARD_OWNER_TYPE: 'organization', BOARD_REPOSITORY: 'typed-repo', KIND_LABELS: OTHER_CONFIG.KIND_LABELS,
       KIND_TYPES: { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' }, ROUTING_FIELD: null, ROUTING_OPTIONS: [],

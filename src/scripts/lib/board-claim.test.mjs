@@ -97,7 +97,7 @@ for (const hostname of ['', '-host', '.host', 'host name', 'host;touch x', 'a_b'
   });
 }
 
-for (const tracker of ['markdown', 'linear', 'jira', 'azure']) {
+for (const tracker of ['markdown']) {
   test(`board-claim refuses the ${tracker} tracker with exit 1, naming claim-reads.md, and no gh call`, () => {
     for (const args of [GOOD, GOOD_CHECK]) {
       const { status, calls, stderr } = run(args, { tracker });

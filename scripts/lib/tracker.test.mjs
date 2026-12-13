@@ -9,27 +9,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LINEAR_IDENTIFIER, cardRef, compareCardIds, isAzureIdentifier, kindTypesOf, trackerOf } from './tracker.mjs';
 
-test('trackerOf reads a configuration without TRACKER as github and accepts github, markdown and linear', () => {
+test('trackerOf reads a configuration without TRACKER as github and accepts github and markdown', () => {
   assert.equal(trackerOf({}), 'github');
   assert.equal(trackerOf({ TRACKER: 'github' }), 'github');
   assert.equal(trackerOf({ TRACKER: 'markdown' }), 'markdown');
-  assert.equal(trackerOf({ TRACKER: 'linear' }), 'linear');
 });
 
-test('Jira is accepted without changing existing identities', () => {
-  assert.equal(trackerOf({}), 'github');
-  assert.equal(trackerOf({ TRACKER: 'github' }), 'github');
-  assert.equal(trackerOf({ TRACKER: 'markdown' }), 'markdown');
-  assert.equal(trackerOf({ TRACKER: 'linear' }), 'linear');
-  assert.equal(cardRef('ENG-2'), 'ENG-2');
-  assert.deepEqual(['ENG-10', 'ENG-2'].sort(compareCardIds), ['ENG-2', 'ENG-10']);
-  assert.equal(trackerOf({ TRACKER: 'jira' }), 'jira');
-});
-
-test('trackerOf refuses a value other than github, markdown, linear, jira or azure', () => {
+test('trackerOf refuses a value other than github or markdown', () => {
   assert.throws(
     () => trackerOf({ TRACKER: 'Markdown' }),
-    { message: 'scripts/lib/board-config.mjs: TRACKER must be "github", "markdown", "linear", "jira" or "azure"; found "Markdown"' },
+    { message: 'scripts/lib/board-config.mjs: TRACKER must be "github" or "markdown"; found "Markdown"' },
   );
   assert.throws(() => trackerOf({ TRACKER: 'Linear' }), { message: /; found "Linear"$/ });
   assert.throws(() => trackerOf({ TRACKER: null }), { message: /; found null$/ });
@@ -47,7 +36,6 @@ test('trackerOf refuses each retired tracker, naming the archive tag archive/mul
 });
 
 test('Azure accepts exactly AB identifiers in the positive int32 range', () => {
-  assert.equal(trackerOf({ TRACKER: 'azure' }), 'azure');
   for (const id of ['AB-1', 'AB-299', 'AB-2147483647']) {
     assert.equal(isAzureIdentifier(id), true, id);
     assert.equal(cardRef(id), id);
@@ -91,7 +79,7 @@ const KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug',
 const KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' };
 
 test('kindTypesOf reads a configuration without KIND_TYPES as labels on every tracker and owner', () => {
-  for (const TRACKER of [undefined, 'github', 'markdown', 'linear', 'jira', 'azure', 'jra']) {
+  for (const TRACKER of [undefined, 'github', 'markdown', 'jra']) {
     for (const BOARD_OWNER_TYPE of ['user', 'organization']) {
       assert.equal(kindTypesOf({ TRACKER, BOARD_OWNER_TYPE, KIND_LABELS }), null, `${TRACKER} ${BOARD_OWNER_TYPE}`);
     }
@@ -106,10 +94,8 @@ test('kindTypesOf returns the map of a configuration owned by an organisation', 
 
 test('kindTypesOf refuses another tracker, a personal account and a malformed map', () => {
   const trackerRefusal = (tracker) => `scripts/lib/board-config.mjs: KIND_TYPES chooses GitHub native issue types, which apply only to the GitHub tracker, but TRACKER is "${tracker}"; remove KIND_TYPES`;
-  for (const TRACKER of ['markdown', 'linear', 'jira', 'azure']) {
-    assert.throws(() => kindTypesOf({ TRACKER, BOARD_OWNER_TYPE: 'organization', KIND_TYPES }), { message: trackerRefusal(TRACKER) });
-  }
-  assert.throws(() => kindTypesOf({ TRACKER: 'jira', BOARD_OWNER_TYPE: 'user', KIND_TYPES: null }), { message: trackerRefusal('jira') });
+  assert.throws(() => kindTypesOf({ TRACKER: 'markdown', BOARD_OWNER_TYPE: 'organization', KIND_TYPES }), { message: trackerRefusal('markdown') });
+  assert.throws(() => kindTypesOf({ TRACKER: 'markdown', BOARD_OWNER_TYPE: 'user', KIND_TYPES: null }), { message: trackerRefusal('markdown') });
 
   assert.throws(
     () => kindTypesOf({ BOARD_OWNER_TYPE: 'user', KIND_TYPES }),

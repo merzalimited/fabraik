@@ -153,20 +153,6 @@ test('parseBatchArgs throws on a malformed pair', () => {
   assert.throws(() => parseBatchArgs([':Done'])); // missing issue number
 });
 
-test('parseBatchArgs under linear takes "<ID>:<Status>" pairs and refuses a numeric or lowercase issue', () => {
-  assert.deepEqual(parseBatchArgs(['ENG-12:Done', 'FAB-3:In review'], 'Status', 'linear'), [
-    { issueNumber: 'ENG-12', statusName: 'Done' },
-    { issueNumber: 'FAB-3', statusName: 'In review' },
-  ]);
-  for (const arg of ['453:Done', 'eng-12:Done', 'ENG-0:Done', 'ENG-12x:Done', 'ENG:Done']) {
-    assert.throws(() => parseBatchArgs([arg], 'Status', 'linear'), {
-      message: `malformed batch pair "${arg}" — issue must be a Linear issue ID such as ENG-123`,
-    }, arg);
-  }
-  assert.throws(() => parseBatchArgs(['ENG-12:'], 'Status', 'linear'), { message: 'malformed batch pair "ENG-12:" — status must not be empty' });
-  assert.throws(() => parseBatchArgs(['ENG-12:Done']), { message: 'malformed batch pair "ENG-12:Done" — issue number must be a positive integer' });
-});
-
 // A `--lane` typo must be described as a Lane, not sent to the reader as a Status.
 test('parseBatchArgs names the value label it is given in its errors, not Status', () => {
   assert.throws(() => parseBatchArgs(['12'], 'Lane'), {
@@ -494,9 +480,7 @@ const USAGE_TEXT = 'usage: node scripts/board-move.mjs <issue#> <Status>   e.g. 
   '       node scripts/board-move.mjs --batch <issue#>:<Status> [...]   e.g. board-move.mjs --batch 453:Done 454:"In review"\n' +
   '       node scripts/board-move.mjs --lane <issue#>:<option|none> [...]   e.g. board-move.mjs --lane 12:none\n' +
   '       node scripts/board-move.mjs --project <name> [--top] <issue#> <Status>   from a home, on the board of the project <name> the home lists\n' +
-  '       node scripts/board-move.mjs --help   prints the modes, with no board read\n' +
-  '       on a Linear or Jira board <issue#> is the issue ID   e.g. board-move.mjs ENG-12 Ready\n' +
-  '       on an Azure board use AB-<positive int32>   e.g. board-move.mjs AB-299 Ready';
+  '       node scripts/board-move.mjs --help   prints the modes, with no board read';
 
 // Literal, like USAGE_TEXT: the printed help is the oracle for what an agent reads.
 const HELP_TEXT = `${USAGE_TEXT}

@@ -27,11 +27,10 @@ const GATE_KEPT = '- Documentation gate (no settings key): kept at `scripts/gate
 const GATE_OFF = '- Documentation gate (no settings key): not installed. ';
 const GATE_HOW = 'Turn on: run the `init` command again with an answers file, from a copy of the workflow whose manifest matches the installed one, such as the release or commit this repository was installed from, as "Add the gate after install" in the distribution\'s `docs/INSTALL-DOC-ROUTE.md` says.';
 const GATE_REVIEW = 'Review its policy before anyone relies on it, as the distribution\'s `docs/INSTALL-DOC-ROUTE.md` says.';
-const GATE_AZURE = 'Azure Boards setup does not install the default gate.';
 const WARNING_GITHUB = 'Warning: the docs site is on and the documentation sweep is off, so no sweep keeps the documents in its scope current. Turn the sweep on as its line above says.';
 const WARNING_OTHER = 'Warning: the docs site is on and the documentation sweep is off, so no sweep keeps the documents in its scope current; the sweep needs cards on a GitHub Project.';
 
-const summaryOf = (text, github = true) => featureSummary({ settings: readSettingsHeader(text, 'settings'), github, azure: false, gate: 'absent' });
+const summaryOf = (text, github = true) => featureSummary({ settings: readSettingsHeader(text, 'settings'), github, gate: 'absent' });
 const withKeys = (keys) => JSON.stringify({ version: 1, seats: {}, ...keys });
 // Each feature line's state, read back from the summary's own text; every other line (heading, gate, warning) is ignored.
 const stateByKey = (lines) => Object.fromEntries(lines.flatMap((line) => {
@@ -47,14 +46,12 @@ test('the closing summary has a line for every settings key that is an optional 
   assert.ok(last.startsWith('- Documentation gate (no settings key): '), last);
 });
 
-test('the closing summary gives the documentation gate\'s state as this run left it, and how to add it except under Azure', () => {
-  const of = (github, azure, gate) => featureSummary({ settings: readSettingsHeader(withKeys({}), 'settings'), github, azure, gate }).filter((line) => line.startsWith('- Documentation gate'));
-  assert.deepEqual(of(true, false, 'written'), [`${GATE_ON}${GATE_HOW}`]);
-  assert.deepEqual(of(true, false, 'kept'), [`${GATE_KEPT}${GATE_REVIEW}`]);
-  assert.deepEqual(of(true, false, 'absent'), [`${GATE_OFF}${GATE_HOW}`]);
-  assert.deepEqual(of(false, false, 'absent'), [`${GATE_OFF}${GATE_HOW}`]);
-  assert.deepEqual(of(false, true, 'absent'), [`${GATE_OFF}${GATE_AZURE}`]);
-  assert.deepEqual(of(false, true, 'kept'), [`${GATE_KEPT}${GATE_AZURE}`]);
+test('the closing summary gives the documentation gate\'s state as this run left it, and how to add it', () => {
+  const of = (github, gate) => featureSummary({ settings: readSettingsHeader(withKeys({}), 'settings'), github, gate }).filter((line) => line.startsWith('- Documentation gate'));
+  assert.deepEqual(of(true, 'written'), [`${GATE_ON}${GATE_HOW}`]);
+  assert.deepEqual(of(true, 'kept'), [`${GATE_KEPT}${GATE_REVIEW}`]);
+  assert.deepEqual(of(true, 'absent'), [`${GATE_OFF}${GATE_HOW}`]);
+  assert.deepEqual(of(false, 'absent'), [`${GATE_OFF}${GATE_HOW}`]);
 });
 
 test('the closing summary gives each feature\'s state as the settings file reads', () => {

@@ -9,11 +9,7 @@ effort: medium
 Git is the state. A branch is a job; a draft pull request is its handoff; the board says what is planned.
 
 Where `scripts/lib/board-config.mjs` exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes. Where it exports `TRACKER = "linear"`, cards are issues in a Linear team, and
-`docs/LINEAR-CARDS.md` says what each card step here becomes. Where it exports `TRACKER = "jira"`, read
-`docs/JIRA-CARDS.md` before any card action and apply its Jira substitutions throughout this skill. Where it exports
-`TRACKER = "azure"`, read `docs/AZURE-CARDS.md` before any card action and apply its Azure substitutions
-throughout this skill, including complete native-comment review before claiming.
+what each card step here becomes.
 
 ## Before intake
 

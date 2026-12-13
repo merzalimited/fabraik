@@ -26,10 +26,8 @@ code located by the completed findings. Never propose against a seam you have no
 For Codex, use the dispatch's authoritative frozen tracker snapshot in place of live tracker reads.
 On Claude Code, read the issue via Bash with
 `gh issue view <N> --json title,body,comments --jq '.title, .body, (.comments[] | "--- comment by " + .author.login + " (" + .authorAssociation + ") ---", .body)'`.
-Where `scripts/lib/board-config.mjs` exports `TRACKER = "jira"`, use the "Review snapshots" substitution in
-`docs/JIRA-CARDS.md`. For `TRACKER = "azure"` use the substitution and native comments in `docs/AZURE-CARDS.md`.
-For `TRACKER = "markdown"` or `TRACKER = "linear"`, use `docs/MARKDOWN-CARDS.md` or `docs/LINEAR-CARDS.md` for
-the corresponding card steps. The Claude Code seat may use Bash for those reads and writes the plan file with its Write
+Where `scripts/lib/board-config.mjs` exports `TRACKER = "markdown"`, use `docs/MARKDOWN-CARDS.md` for the
+corresponding card steps. The Claude Code seat may use Bash for those reads and writes the plan file with its Write
 tool, never through the shell. You produce plans without editing code.
 
 For a mockup-led card, follow [Plan from a mockup](../../.agents/skills/resume/references/visual.md#plan-from-a-mockup).

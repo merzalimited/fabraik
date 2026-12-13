@@ -10,8 +10,7 @@
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { GITHUB_TEST_CONFIG, LINEAR_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
+import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 
 const toolkit = copyToolkit(GITHUB_TEST_CONFIG);
 after(() => toolkit.cleanup());
@@ -26,7 +25,7 @@ const {
   WAIT_STATUSES,
 } = await toolkit.load('lib/board-config.mjs');
 const { leanBoardPage, leanNode } = await toolkit.load('lib/board-fixtures.mjs');
-const { CONFIGURED_KINDS, formatList, intakeCardFiles, intakeSummary, normalizeItem, parseBoardPage } = await toolkit.load('lib/board.mjs');
+const { CONFIGURED_KINDS, normalizeItem, parseBoardPage } = await toolkit.load('lib/board.mjs');
 const {
   blockedClaimDrift,
   formatDrift,
@@ -241,35 +240,6 @@ test('rule 4 — active work with no assignee is an advisory; an assigned card a
   assert.deepEqual(rowsFor(drifted, 2), []);
   assert.deepEqual(rowsFor(drifted, 3), []);
   assert.equal(closeoutExit(drifted), 0);
-});
-
-// A Linear card as the Linear board read hands it to the rules: its identifier is its number.
-test('an unassigned Linear claim names linear-card.mjs assign as the remedy', async (t) => {
-  const linearToolkit = copyToolkit(LINEAR_TEST_CONFIG);
-  t.after(linearToolkit.cleanup);
-  const { scanBoard: scanLinearBoard } = await linearToolkit.load('lib/board-rules.mjs');
-  const { CONFIGURED_KINDS: linearKinds } = await linearToolkit.load('lib/board.mjs');
-  const linearItem = (identifier, assignees) => ({
-    id: `id-${identifier}`,
-    status: 'In progress',
-    title: `card ${identifier}`,
-    routing: null,
-    labels: [KIND_LABELS.task],
-    assignees,
-    blockers: [],
-    closingPullRequests: [{ number: 9 }],
-    content: { __typename: 'Issue', number: identifier, state: 'OPEN', subIssuesSummary: { total: 0, completed: 0 } },
-  });
-
-  const { drifted } = scanLinearBoard([linearItem('ENG-12', []), linearItem('ENG-13', ['alice'])], linearKinds);
-
-  assert.deepEqual(drifted, [{
-    number: 'ENG-12',
-    status: 'In progress',
-    title: 'card ENG-12',
-    reason: 'claimed in "In progress" with no assignee — assign the session\'s owner (node scripts/linear-card.mjs assign ENG-12) or return it to Backlog or Ready',
-    advisory: true,
-  }]);
 });
 
 // GitHub closes an issue when its closing pull request merges into the default branch,
@@ -852,61 +822,6 @@ test('intakeCards orders Ready by board place, then the unplaced Ready cards by 
 
   assert.deepEqual(candidates.map((c) => c.number), [30, 10, 11, 12, 5, 20]);
   assert.deepEqual(unplaced, [11, 12]);
-});
-
-// A Linear card's number is its identifier string. The board read of the GitHub fixtures cannot carry one,
-// so these are raw items as the Linear reader will hand them over. Every expected line is written by hand
-// from the identifier forms and the team-then-number order.
-test('a Linear card prints by its identifier in rows, drift lines, blockers and the intake summary and files, ordered by team then number', () => {
-  const raw = (number, status, extra = {}) => ({
-    content: { number, state: 'OPEN' }, status, title: `t ${number}`, routing: null, labels: [], assignees: [], blockers: [], closingPullRequests: [], ...extra,
-  });
-  const open = (number) => ({ number, state: 'OPEN' });
-  const items = [
-    raw('ENG-10', 'Ready'),
-    raw('ENG-9', 'Ready', { blockers: [open('FAB-3'), open('ENG-12'), { number: 'ENG-2', state: 'CLOSED' }] }),
-    raw('FAB-1', 'Ready'),
-    raw('ENG-2', 'Backlog'),
-    raw('ENG-30', 'In progress'),
-    raw('ENG-4', 'In progress', { blockers: [open('ENG-11'), open('ENG-5')] }),
-  ];
-
-  const row = (id, status) => `${id} [${status}] t ${id}\n    —`;
-  assert.equal(formatList(items.slice(0, 4)), [row('ENG-9', 'Ready'), row('ENG-10', 'Ready'), row('FAB-1', 'Ready'), row('ENG-2', 'Backlog')].join('\n'));
-
-  const blocked = blockedClaimDrift(normalizeItem(items[5]));
-  assert.equal(formatDrift(blocked), 'ENG-4 [In progress] t ENG-4 — in "In progress" but blocked by open ENG-11, ENG-5 — move it to Backlog until the blockers close');
-
-  const many = Array.from({ length: 26 }, (_, i) => ({ number: `ENG-${26 - i}`, status: 'Ready', routing: null, title: `t ${i}` }));
-  const [summary] = unfieldedDrift(many);
-  const listed = Array.from({ length: 20 }, (_, i) => `ENG-${i + 1}`).join(', ');
-  assert.ok(summary.reason.endsWith(`Affected cards: ${listed} (+6 more not listed)`), summary.reason);
-
-  const { candidates, claims, numberless } = intakeCards(items);
-  assert.deepEqual(candidates.map((c) => c.number), ['ENG-9', 'ENG-10', 'FAB-1', 'ENG-2']);
-  assert.deepEqual(claims.map((c) => c.number), ['ENG-4', 'ENG-30']);
-  assert.equal(numberless, 0);
-
-  const read = { body: 'b', parent: null, comments: [], commentCount: 0, commentsUnavailable: null };
-  /** @type {Map<string, Record<string, unknown>>} */
-  const details = new Map([...candidates, ...claims].map(({ number }) => [number, { ...read, number, ...(number === 'ENG-9' ? { parent: 'ENG-1' } : {}) }]));
-  const files = new Map(intakeCardFiles({ candidates, claims, details }).map((file) => [file.number, file]));
-  assert.deepEqual([...files.values()].map(({ name }) => name), ['ENG-9.txt', 'ENG-10.txt', 'FAB-1.txt', 'ENG-2.txt', 'ENG-4.txt', 'ENG-30.txt']);
-  const document = intakeSummary({ listing: 'listing', candidates, claims, numberless, details, directory: 'out', files, readyOrder: null });
-  assert.deepEqual(document.filter((line) => line.startsWith('===')), [
-    '=== ENG-9 [Ready] t ENG-9 ===', '=== ENG-10 [Ready] t ENG-10 ===', '=== FAB-1 [Ready] t FAB-1 ===',
-    '=== ENG-2 [Backlog] t ENG-2 ===', '=== ENG-4 [In progress] t ENG-4 ===', '=== ENG-30 [In progress] t ENG-30 ===',
-  ]);
-  assert.ok(document.includes('open blockers: FAB-3, ENG-12'));
-  assert.ok(document.includes('parent: ENG-1'));
-  assert.ok(document.includes(`card text: ${join('out', 'ENG-9.txt')}, ${files.get('ENG-9').lines.length} line(s)`));
-  assert.ok(files.get('ENG-9').lines.includes('open blockers: FAB-3, ENG-12'));
-
-  details.set('ENG-10', { number: 'ENG-10', unavailable: 'gh: timed out' });
-  assert.equal(
-    intakeOutcome({ drifted: [], unreadable: [], details }).lines.at(-1),
-    'board intake: details UNAVAILABLE in whole or part for 1 of 6 card(s): ENG-10.',
-  );
 });
 
 // The exit codes are read off the intake exit table: 0 whole and clean, 3 drift with every

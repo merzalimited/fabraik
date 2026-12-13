@@ -1,10 +1,9 @@
 // init-features.mjs — the list of optional features an install closes with.
 //
-// featureSummary({ settings, github, azure, gate }): the lines that name every optional settings key with its state and
+// featureSummary({ settings, github, gate }): the lines that name every optional settings key with its state and
 // the change that turns it on, then the documentation gate's line, which has no key, then the warning where the docs site
 // is on and the documentation sweep is off. `settings` is what readSettingsHeader (runtimes.mjs) returns; `github` is
-// whether the repository's cards are on a GitHub Project, the one tracker the sweep files its issues on; `azure` is
-// whether they are on Azure Boards, where setup does not install the default gate; `gate` is 'written' where this run wrote the gate, 'kept' where a regular file already held it, else 'absent'.
+// whether the repository's cards are on a GitHub Project, the one tracker the sweep files its issues on; `gate` is 'written' where this run wrote the gate, 'kept' where a regular file already held it, else 'absent'.
 //
 // settingsSummary({ text, held, gemini }): the lines that show the settings an install records, before it creates a board or
 // writes a file. `text` is the settings file's text, the held file's or the one the install would write; `held` is whether
@@ -18,7 +17,6 @@ const HEADING = 'Optional features. Each one with a key is set in `.agents/facto
 const GATE_PATH = 'scripts/gates/pre-push-main';
 const GATE_STATES = { written: `installed at \`${GATE_PATH}\``, kept: `kept at \`${GATE_PATH}\`; this run did not write it, so its behavior is unverified`, absent: 'not installed' };
 const GATE_TURN_ON = 'Turn on: run the `init` command again with an answers file, from a copy of the workflow whose manifest matches the installed one, such as the release or commit this repository was installed from, as "Add the gate after install" in the distribution\'s `docs/INSTALL-DOC-ROUTE.md` says.';
-const GATE_AZURE = 'Azure Boards setup does not install the default gate.';
 const GATE_REVIEW = 'Review its policy before anyone relies on it, as the distribution\'s `docs/INSTALL-DOC-ROUTE.md` says.';
 const SWEEP_UNAVAILABLE = 'Unavailable: the sweep files a GitHub issue, so it needs cards on a GitHub Project.';
 const DOCS_SITE_SWEEP_CLAUSE = '. Turn the documentation sweep on too, so it keeps the documents in its scope current';
@@ -73,17 +71,17 @@ const FEATURES = /** @type {Record<string, { name: string, state: (settings: Set
 /**
  * The heading, one line per optional feature in settings-key order, the documentation gate's line and, last, the warning
  * where the docs site is on and the sweep is off. Where cards are not on GitHub the sweep line says it is unavailable
- * instead of how to turn it on; under Azure Boards the gate's line says that setup does not install the default gate, and elsewhere a kept gate's line says to review its policy.
- * @param {{ settings: Settings, github: boolean, azure: boolean, gate: 'written' | 'kept' | 'absent' }} input
+ * instead of how to turn it on; a kept gate's line says to review its policy.
+ * @param {{ settings: Settings, github: boolean, gate: 'written' | 'kept' | 'absent' }} input
  * @returns {string[]}
  */
-export function featureSummary({ settings, github, azure, gate }) {
+export function featureSummary({ settings, github, gate }) {
   const lines = SETTINGS_KEYS.filter((key) => Object.hasOwn(FEATURES, key)).map((key) => {
     const { name, state, how } = FEATURES[key];
     const turnOn = key === 'docSweep' && !github ? SWEEP_UNAVAILABLE : `Turn on: ${how(github)}.`;
     return `- ${name} (\`${key}\`): ${state(settings)}. ${turnOn}`;
   });
-  const gateLine = `- Documentation gate (no settings key): ${GATE_STATES[gate]}. ${azure ? GATE_AZURE : gate === 'kept' ? GATE_REVIEW : GATE_TURN_ON}`;
+  const gateLine = `- Documentation gate (no settings key): ${GATE_STATES[gate]}. ${gate === 'kept' ? GATE_REVIEW : GATE_TURN_ON}`;
   const warning = settings.docsSite !== 'off' && !settings.docSweep ? [github ? `${WARNING}. Turn the sweep on as its line above says.` : `${WARNING}; the sweep needs cards on a GitHub Project.`] : [];
   return [HEADING, ...lines, gateLine, ...warning];
 }

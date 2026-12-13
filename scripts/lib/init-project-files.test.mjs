@@ -218,46 +218,6 @@ export const TRACKER = "markdown";
   }
 });
 
-test('starterBoardConfig under linear writes the tracker, the team, the starter state mapping and no routing', async () => {
-  const text = starterBoardConfig({ owner: 'octocat', ownerType: 'user', repository: 'widgets', tracker: 'linear', team: 'ENG' });
-  assert.equal(text, `// board-config.mjs: the one home for every board value the board reader and writers use. Written by fabraik init.
-
-export const BOARD_OWNER = "octocat";
-export const BOARD_OWNER_TYPE = "user";
-export const BOARD_PROJECT_NUMBER = null;
-export const BOARD_REPOSITORY = "widgets";
-
-export const STATUS_OPTIONS = ["Backlog","Ready","In progress","Awaiting push","In review","Done"];
-export const PICKABLE_STATUSES = ["Backlog","Ready"];
-export const WAIT_STATUSES = ["Awaiting push"];
-export const TERMINAL_STATUSES = ["Done"];
-
-export const ROUTING_FIELD = null;
-export const ROUTING_OPTIONS = [];
-export const PARKED_LANE = null;
-export const KIND_LABELS = {"epic":"epic","feature":"enhancement","task":"task","bug":"bug","docs":"documentation"};
-// Cards are Linear issues of one team; docs/LINEAR-CARDS.md says how each card step works.
-export const TRACKER = "linear";
-export const LINEAR_TEAM = "ENG";
-export const LINEAR_STATES = {"Backlog":"Backlog","Ready":"Todo","In progress":"In Progress","Awaiting push":"Awaiting Push","In review":"In Review","Done":"Done"};
-`);
-  const scratch = mkdtempSync(join(tmpdir(), 'init-project-files-'));
-  try {
-    const file = join(scratch, 'linear.mjs');
-    writeFileSync(file, text);
-    const written = await import(pathToFileURL(file).href);
-    assert.equal(written.BOARD_PROJECT_NUMBER, null);
-    assert.equal(written.ROUTING_FIELD, null);
-    assert.deepEqual(written.ROUTING_OPTIONS, []);
-    assert.equal(written.TRACKER, 'linear');
-    assert.equal(written.LINEAR_TEAM, 'ENG');
-    assert.deepEqual(Object.keys(written.LINEAR_STATES), written.STATUS_OPTIONS, 'one Linear state for each Status column');
-    assert.deepEqual(Object.keys(written).sort(), [...Object.keys(fabraikBoard), 'TRACKER', 'LINEAR_TEAM', 'LINEAR_STATES'].sort());
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-});
-
 test('mergePackage adds only what is missing, keeps the indent and the order of the file, and returns a complete file unchanged', () => {
   const customer = JSON.stringify({
     name: 'mine',

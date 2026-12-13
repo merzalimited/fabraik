@@ -532,16 +532,6 @@ test('Herdr job wait, coordinator alarm and loss watch carry no window label', (
   ].sort());
 });
 
-// The Linear key is the one secret the Linear tracker adds, so its custody sentence stays in the manual an adopter reads.
-// Mutation: delete or reword the key's custody sentence in the Linear manual source and this goes red.
-test('ANTI-REGRESSION: LINEAR-CARDS.md keeps the Linear key in its private file and out of every repository, log, URL and cloud environment', () => {
-  const manual = readFileSync('src/docs/LINEAR-CARDS.md', 'utf8').replace(/\s+/g, ' ');
-  assert.ok(
-    manual.includes('The Linear key lives only in the private file `~/.config/fabraik/linear-api-key` on the machine that runs the session, and the board tools send it only in the Authorization header of a request to api.linear.app: never put it in a repository, a commit, a pull request, a log, a URL, an environment variable or a cloud environment.'),
-    'the Linear manual must keep the key in its private file and out of every repository, commit, pull request, log, URL, environment variable and cloud environment',
-  );
-});
-
 // The local session's authority over cloud sessions lives in the resume skill alone, disclosed, bounded and answering no runtime prompt.
 // Mutation: delete or reword any pinned sentence in the resume skill's cloud-build reference or the runtimes guide source (the archive-and-verify wording, the confirmation before
 // the claim is released, the recorded start commit, the kept-head check, the delivery body's review record, the delivery body's correction naming, the revalidation before a body edit, the sign-in disclosure, the list check's cut, reach-back, count, single-repository rule, read scope, read route, privacy bound and fail-closed fallback, the single-repository start, the guide's list-read disclosure, the environment check before each start, organization rule, read route, read scope, no-page-text bound, evidence rule, not-closed stop, pass, refusal and fallback, the guide's environment read and outcome disclosures), or restore the paragraph to either AGENTS.md copy, and this goes red.

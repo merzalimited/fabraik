@@ -11,11 +11,7 @@ either from chat alone.
 
 Where `scripts/lib/board-config.mjs` exports no `TRACKER`, cards are issues on a GitHub board and this skill applies
 as written. Where it exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes. Where it exports `TRACKER = "linear"`, cards are issues in a Linear team, and
-`docs/LINEAR-CARDS.md` says what each card step here becomes. Where it exports `TRACKER = "jira"`, read
-`docs/JIRA-CARDS.md` before any card action and apply its Jira substitutions throughout this skill. Where it exports
-`TRACKER = "azure"`, read `docs/AZURE-CARDS.md` before any card action and apply its Azure substitutions
-throughout this skill, including complete native-comment review before claiming.
+what each card step here becomes.
 
 1. **Confirm the merge.** When the job took the direct route there is no pull request: read
    [references/direct-route.md](references/direct-route.md) whole and confirm the merge as it says instead.

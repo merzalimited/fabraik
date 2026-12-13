@@ -689,9 +689,9 @@ test('each invalid argument exits 2 with usage and no external call', async (t) 
 });
 
 // Owner decision 1: the sweep reads only GitHub cards, so another tracker's issue removes nothing.
-test('a Linear issue ID, or any issue on another tracker, is accepted and the sweep says it does not apply', async (t) => {
+test('an issue ID that is not a number, or any issue on another tracker, is accepted and the sweep says it does not apply', async (t) => {
   const s = scenario(t);
-  for (const [issue, tracker] of [['ENG-1', 'github'], ['ENG-1', 'linear'], ['23', 'linear']]) {
+  for (const [issue, tracker] of [['ENG-1', 'github'], ['ENG-1', 'markdown'], ['23', 'markdown']]) {
     assert.deepEqual(await s.cleanup([issue], { tracker }), {
       exitCode: 3,
       out: [`cleanup sweep: not applicable, the ${tracker} tracker's cards are not read by the sweep`],

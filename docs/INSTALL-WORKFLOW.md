@@ -46,9 +46,9 @@ The GitHub board suits one person or a team. Each answer to the cards question n
 |---|---|---|
 | `github` | One person or a team | The GitHub Project this list names |
 | `markdown` | One person working alone | No project. Markdown cards are for one person: nothing coordinates two people or machines on one markdown install until push, which refuses the second claim |
-| `linear` | A team that plans in Linear | No project. A Linear team and a personal Linear application programming interface (API) key, set up after the install as [the Linear manual](LINEAR-CARDS.md#team-setup) says |
-| `jira` | A team using Jira Cloud | An existing project and nonsecret mappings. [The Jira manual](JIRA-CARDS.md#setup) owns metadata setup and the private classic personal API-token file. Init makes no Jira request and creates no Jira configuration in the service |
-| `azure` | A team using Azure Boards | An existing project and nonsecret type/state mappings. [The Azure manual](AZURE-CARDS.md#setup) owns project setup and private Entra or personal access-token credentials. Init contacts no Azure service and offers no direct documentation route or documentation sweep for Azure |
+
+GitHub Projects and markdown cards are the supported trackers; the Jira, Linear and Azure Boards trackers are kept
+at Fabraik's Git tag `archive/multi-tracker-2026-12`, and init refuses them by that name.
 
 Pull requests, checks and merges still run on GitHub in every case.
 
@@ -224,36 +224,6 @@ after it one higher. Where the answer is no, the sweep step and the three format
 With markdown cards, the command leaves out the step that creates the labels, since a card holds its kind in a file.
 The starter `docs/ISSUE-TRACKER.md` and the document index point to the [card manual](MARKDOWN-CARDS.md).
 
-With a Linear team, the command prints this step in place of the step that creates the labels:
-
-> Set up the Linear team and the key file as the "Team setup" section of `docs/LINEAR-CARDS.md` says, then run
-> `node scripts/board.mjs` to check them.
-
-The starter `docs/ISSUE-TRACKER.md` and the document index point to [the Linear manual](LINEAR-CARDS.md). Init makes no Linear
-request, never asks for the key and writes none. You set up the team's states, kind labels, pull request automation
-and parent setting. You also set up the Linear GitHub app on the repository and the private key file
-`~/.config/fabraik/linear-api-key`. `node scripts/board.mjs` lists every mismatch it finds. A second run on a Linear
-install accepts only the exact configuration this command writes for the team. It refuses a hand edit of
-`LINEAR_STATES` until you move the file aside.
-
-With Jira, the command prints this step in place of the label-creation step:
-
-> Validate the Jira project mappings and set up the private credential file as `docs/JIRA-CARDS.md` says, then run
-> `node scripts/board.mjs` to check them.
-
-The starter issue-tracker page and document index point to [the Jira manual](JIRA-CARDS.md). Init asks only for nonsecret
-configuration, makes no Jira request and creates no Jira administrative objects. Keep the classic personal API token
-in the private file the manual names. Repeated init accepts the exact generated Jira profile and refuses changed
-project mappings without overwriting the installation.
-
-With Azure Boards, a step that follows [the Azure manual](AZURE-CARDS.md#setup) replaces the label-creation step.
-It says to validate the existing project mappings, set up the private credential file, then run
-`node scripts/board.mjs`. The starter issue-tracker page and document index point to that manual. Init asks only for
-nonsecret organization, project universally unique identifier (UUID) and type/state mappings; native validation
-happens at runtime. It creates no Azure resource and stores no token. Repeated init requires the exact generated
-profile. Cloud card builds, direct-main documentation delivery and documentation sweep are unavailable for Azure.
-Use the local pull request workflow with the manual's two standalone body lines and explicit In review and Done moves.
-
 Two steps depend on what init kept. Where init kept your workflow file, it prints this step in place of the one that
 marks the pull request ready:
 
@@ -374,7 +344,7 @@ While an install or update runs, do not stage the files it writes with Git. A ro
 
 ## Add the gate after install
 
-A repository installed without the gate gets it from a second run of init. That run passes the ordinary init checks first. Azure Boards has no direct documentation route, so init refuses `"directDocs": true` for a repository on Azure Boards.
+A repository installed without the gate gets it from a second run of init. That run passes the ordinary init checks first.
 
 1. Take a copy of the workflow whose manifest matches the installed one, such as the release or commit this repository was installed from. Init refuses any other copy.
 2. Write an answers file, as [The questions](INSTALL-INIT-REFERENCE.md#the-questions) describes, with `"directDocs": true`.

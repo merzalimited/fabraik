@@ -14,11 +14,7 @@ Section 4 carries the other review this skill reaches: the plan review the `resu
 on the other family's `plan-reviewer` seat before any build, with declared exceptions.
 
 Where `scripts/lib/board-config.mjs` exports `TRACKER = "markdown"`, cards are files, and `docs/MARKDOWN-CARDS.md` says
-what each card step here becomes. Where it exports `TRACKER = "linear"`, cards are issues in a Linear team, and
-`docs/LINEAR-CARDS.md` says what each card step here becomes. Where it exports `TRACKER = "jira"`, read
-`docs/JIRA-CARDS.md` before any card action and apply its Jira substitutions throughout this skill. Where it exports
-`TRACKER = "azure"`, read `docs/AZURE-CARDS.md` before any card action and apply its Azure substitutions
-throughout this skill, including complete native-comment review before claiming.
+what each card step here becomes.
 
 For Jira or Azure card captures in every route below, use the selected guide's "Review snapshots" substitution, retaining the
 route's existing output file and redirection.

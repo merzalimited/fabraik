@@ -6,7 +6,8 @@
 // readConfiguredBoard(target, board): the board a target is already configured for, or undefined where it holds no
 // board configuration. The file is read as text and never imported or run: a file of the target is the customer's, and
 // no code of the target runs here. For a non-GitHub tracker, only the exact text this command
-// writes for it is recognised.
+// writes for it is recognised. A file holding the TRACKER line the generator wrote for a retired tracker is refused
+// with the archive tag that keeps it, before any other judgement of the file.
 // preflight({ source, manifest, target, answers, env, read }): { refusals, state }. `read(path)` returns the bytes of a file
 // of the copy being installed from; it defaults to reading `source` on disk. It reads and never writes, loads no file
 // of the target as code and invokes none of its hooks (git reads the target's own configuration, as any git command
@@ -79,6 +80,7 @@ import { createBoard, verifyBoard } from './init-board.mjs';
 import { loadRelease, quote, requireReleaseRepository, validReleaseTag } from './fabraik-release.mjs';
 import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS } from './board-config.mjs';
 import { askChoice, DIRECT_DOCS_DISCLOSURE, YES_NO } from './init-answers.mjs';
+import { RETIRED_TRACKER_CAUSE, RETIRED_TRACKERS } from './tracker.mjs';
 import { sameWindowsDirectory } from './init-paths.mjs';
 import { insertSharedRegion, manualTailProblem } from './init-manual.mjs';
 import { MANUAL_LIMIT, profileShapeProblem } from './repository-shape.mjs';
@@ -160,10 +162,12 @@ export function readConfiguredBoard(target, board) {
   const full = join(target, BOARD_CONFIG_PATH);
   if (!existsSync(full)) return undefined;
   const text = readFileSync(full, 'utf8');
+  const lines = text.split('\n');
+  const retired = RETIRED_TRACKERS.find((tracker) => lines.includes(`export const TRACKER = "${tracker}";`));
+  if (retired !== undefined) throw new Error(`${BOARD_CONFIG_PATH}: TRACKER "${retired}" ${RETIRED_TRACKER_CAUSE}. Nothing was run and nothing was written.`);
   if (board.tracker !== undefined) {
     if (text !== starterBoardConfig(board)) {
-      const tracker = board.tracker === 'linear' ? `the linear tracker for the team ${board.team}` : board.tracker === 'jira' ? `the Jira tracker for project ${board.jira.project} at ${board.jira.site}` : board.tracker === 'azure' ? `the Azure tracker for project ${board.azure.project} in ${board.azure.organization}` : 'the markdown tracker';
-      throw new Error(`${BOARD_CONFIG_PATH}: the repository already holds a board configuration this command did not write for ${owner}/${repository} as ${OWNER_KINDS[ownerType]} on ${tracker}. Nothing was run and nothing was written. Move the file aside and run again.`);
+      throw new Error(`${BOARD_CONFIG_PATH}: the repository already holds a board configuration this command did not write for ${owner}/${repository} as ${OWNER_KINDS[ownerType]} on the markdown tracker. Nothing was run and nothing was written. Move the file aside and run again.`);
     }
     return { ...board };
   }
@@ -179,7 +183,6 @@ export function readConfiguredBoard(target, board) {
       throw new Error('the file does not match the supported generated header, identity and project-number format');
     }
     const exports = { routingField: 'ROUTING_FIELD', routingOptions: 'ROUTING_OPTIONS', parkedLane: 'PARKED_LANE', kindLabels: 'KIND_LABELS' };
-    const lines = text.split('\n');
     const configuration = Object.fromEntries(Object.entries(exports).map(([key, name]) => {
       const prefix = `export const ${name} = `;
       const matches = lines.filter((line) => line.startsWith(prefix));
@@ -843,9 +846,6 @@ const NEXT = {
   sweep: 'Require the check named `sweep-scope` beside `test`, then create the documentation sweep and its day-after triage as weekly cloud routines on your Claude account, each as its manual says under "Routine configuration", and record their schedule in the documentation routines row of `.agents/REPOSITORY.md`.',
   hooks: 'Have each runtime trust the hooks.',
   labels: 'Create any missing GitHub issue-kind labels named by `KIND_LABELS` in `scripts/lib/board-config.mjs`.',
-  linear: 'Set up the Linear team and the key file as the "Team setup" section of `docs/LINEAR-CARDS.md` says, then run `node scripts/board.mjs` to check them.',
-  jira: 'Validate the Jira project mappings and set up the private credential file as `docs/JIRA-CARDS.md` says, then run `node scripts/board.mjs` to check them.',
-  azure: 'Validate the existing Azure Boards project mappings and set up the private credential file as `docs/AZURE-CARDS.md` says, then run `node scripts/board.mjs` to check them.',
 };
 
 const posixQuoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
@@ -864,8 +864,8 @@ export function herdrSetupLine({ source, target, env }) {
 // the last commit does not yet hold. What was kept is read from `kept` as the whole notice renderInstall gives for it.
 // `pages` are the starter pages the target still holds blank, the ones `fabraik check` reports.
 function nextSteps({ pages, kept, manifest, answers, workflowCommitted, herdrLine }) {
-  // Markdown has no label setup; Linear, Jira and Azure have provider mappings and a private credential file to set up.
-  const trackerSteps = { markdown: [], linear: [NEXT.linear], jira: [NEXT.jira], azure: [NEXT.azure] }[answers.board.tracker] ?? [NEXT.labels];
+  // Markdown has no label setup.
+  const trackerSteps = answers.board.tracker === 'markdown' ? [] : [NEXT.labels];
   const workflowKept = kept.includes(`${WORKFLOW_PATH}: ${WORKFLOW_NOTICE}`);
   const steps = [
     NEXT.install,
@@ -1137,7 +1137,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   }
 
   const { owner, ownerType, repository } = answers.board;
-  // A Markdown, Linear, Jira or Azure install has no GitHub Project to create or verify.
+  // A Markdown install has no GitHub Project to create or verify.
   const projectless = answers.board.tracker !== undefined;
   let project = state.configuredBoard?.project ?? answers.board.project;
   const created = !projectless && project === undefined;
@@ -1192,8 +1192,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   }
   const gateWritten = installed.writes.some(({ path }) => path === DIRECT_DOCS_GATE);
   log(DIRECT_DOCS_DISCLOSURE);
-  if (answers.board.tracker === 'azure') log('Local documentation gate: Azure setup does not install this gate. Existing gates are preserved.');
-  else if (answers.directDocs === false) log('Local documentation gate: default installation declined. Declining does not disable an existing gate.');
+  if (answers.directDocs === false) log('Local documentation gate: default installation declined. Declining does not disable an existing gate.');
   else if (gateWritten) log('Local documentation gate: installed.');
   else log('Local documentation gate: existing gate preserved; behavior is unverified.');
   log('GitHub bypass readiness: unverified.');
@@ -1209,7 +1208,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     const blank = (path) => capture(target, path)?.data.toString('utf8').includes(STARTER_MARKER) === true;
     const pages = starterPages(target, answers.docSweep).filter(blank);
     nextSteps({ ...installed, pages, manifest, answers, workflowCommitted: committed.status === 0, herdrLine }).forEach((step) => log(step));
-    featureSummary({ settings: treeSettings(target), github: !projectless, azure: answers.board.tracker === 'azure', gate: gateWritten ? 'written' : holdsFile(target, DIRECT_DOCS_GATE) ? 'kept' : 'absent' }).forEach((line) => log(line));
+    featureSummary({ settings: treeSettings(target), github: !projectless, gate: gateWritten ? 'written' : holdsFile(target, DIRECT_DOCS_GATE) ? 'kept' : 'absent' }).forEach((line) => log(line));
   } catch (error) {
     log(`installed and verified, but the next steps could not be listed (${/** @type {Error} */ (error).message})`);
     return 4;

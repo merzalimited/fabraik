@@ -4173,62 +4173,6 @@ test('update refuses invalid UTF-8 customer manual bytes with zero writes', asyn
   }
 });
 
-// New membership uses the existing integrity boundary; the other release tests own its full refusal corpus.
-test('Azure release additions preserve customer mappings and integrity refusals', async (t) => {
-  const { runUpdate } = await import('./fabraik-update.mjs');
-  const { runCheck } = await import('./fabraik-check.mjs');
-  const destinations = [
-    'scripts/azure-card.mjs', 'scripts/lib/azure-config.mjs', 'scripts/lib/azure-api.mjs',
-    'scripts/lib/board-azure.mjs', 'scripts/lib/azure-card.mjs',
-    'scripts/lib/azure-config.test.mjs', 'scripts/lib/azure-api.test.mjs', 'scripts/lib/board-azure.test.mjs',
-    'scripts/lib/azure-card.test.mjs', 'scripts/lib/azure-workflow.test.mjs', 'docs/AZURE-CARDS.md',
-  ];
-  const additions = Object.fromEntries(destinations.map((path) => [path, readFileSync(join(REPOSITORY, path))]));
-  const f = updateInstallation(t, { added: additions });
-  const mapping = Buffer.from("export const TRACKER = 'azure';\nexport const AZURE_CONFIG = { organization: 'customer-org', project: '33333333-3333-4333-8333-333333333333', workItemTypes: { task: 'Customer Task' }, states: { 'Customer Task': { Ready: 'Customer Ready' } } };\n");
-  const tracker = Buffer.from('# Customer tracker\n\nUse the customer project and its existing native mappings.\n');
-  f.put('scripts/lib/board-config.mjs', mapping);
-  f.put('docs/ISSUE-TRACKER.md', tracker);
-  commitFixture(f.target);
-  assert.deepEqual(destinations.filter((path) => f.previous.payload.manifest.entries.some((entry) => entry.path === path)), []);
-  assert.deepEqual(f.next.payload.manifest.entries.filter(({ path }) => destinations.includes(path)).map(({ path }) => path), destinations);
-  const customerBytes = () => {
-    assert.deepEqual(readFileSync(join(f.target, 'scripts/lib/board-config.mjs')), mapping);
-    assert.deepEqual(readFileSync(join(f.target, 'docs/ISSUE-TRACKER.md')), tracker);
-  };
-  const refuse = async (replies, cause) => {
-    const before = snapshot(f.target);
-    const lines = [];
-    assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(replies), log: (line) => lines.push(line) }), 1, lines.join('\n'));
-    assert.match(lines.join('\n'), cause);
-    assert.match(lines.join('\n'), /nothing was written/);
-    assert.deepEqual(snapshot(f.target), before);
-    customerBytes();
-  };
-  f.put('docs/AZURE-CARDS.md', 'Customer occupied path.\n');
-  commitFixture(f.target);
-  await refuse(f.replies, /AZURE-CARDS\.md.*new path is occupied/);
-  rmSync(join(f.target, 'docs/AZURE-CARDS.md'));
-  commitFixture(f.target);
-  const asset = `repos/${CANONICAL}/releases/assets/200`;
-  const forged = { ...f.replies, [asset]: f.replies[asset] + ' ' };
-  await refuse(forged, /digest|hash|size/i);
-  const lines = [];
-  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
-  customerBytes();
-  for (const path of destinations) assert.deepEqual(readFileSync(join(f.target, path)), additions[path], path);
-  const installed = JSON.parse(readFileSync(join(f.target, MANIFEST_PATH), 'utf8'));
-  assert.deepEqual(installed.entries.filter(({ path }) => destinations.includes(path)).map(({ path }) => path), destinations);
-  assert.deepEqual(installed.release, { tag: NEXT_TAG, id: 20, assetId: 200, digest: f.next.metadata.assets[0].digest });
-  commitFixture(f.target);
-  const checked = [];
-  assert.equal(await runCheck({ target: f.target, exec: fixtureExec(f.replies), log: (line) => checked.push(line) }), 0, checked.join('\n'));
-  customerBytes();
-  f.put('scripts/lib/azure-config.mjs', '// Customer changed shared bytes.\n');
-  commitFixture(f.target);
-  await refuse(f.replies, /azure-config\.mjs.*edited shared bytes/);
-});
-
 const PANEL = '.agents/herdr/fabraik-queue';
 const PANEL_FILES = { 'main.js': 'export default class FabraikQueue {}\n', 'mod.json': '{"place":"right"}\n', 'queue.mjs': 'export const COLLECTOR_FORMAT = 1;\n' };
 // A release carrying the panel beside a file that is not the panel's, so the install proves it takes only the panel.

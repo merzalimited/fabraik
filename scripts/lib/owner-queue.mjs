@@ -446,8 +446,7 @@ function notificationEvidence({ tracker, login, hostname, items, shown, executor
 /**
  * @typedef {{
  *   root: string, tracker: keyof import('./board-read.mjs').IdentifierByTracker, executor: import('./board-read.mjs').GhExecutor,
- *   linear?: import('./board-read.mjs').LinearExecutor, jira?: import('./board-read.mjs').RequestExecutor,
- *   azure?: import('./board-read.mjs').RequestExecutor, pause?: (ms: number) => void,
+ *   pause?: (ms: number) => void,
  *   run: (args: string[]) => string, readFile: (path: string) => string | Buffer, listFolder: (path: string) => string[],
  *   fileTime: (path: string) => string, hostname: string, login?: string | null,
  *   board?: import('./board.mjs').BoardIdentity, repositoryName?: string, project?: string, notifications?: boolean,
@@ -461,10 +460,10 @@ function notificationEvidence({ tracker, login, hostname, items, shown, executor
 // the write routes alike, so a Done card's omission or unresolved content changes neither what the panel drew nor what
 // a write checks it against. `opening` and `budget` reach fetchBoard as `collect` started its opening reads.
 /** @param {QueueReaders} readers @param {{ opening?: import('./board-read.mjs').FetchOptions['opening'], budget?: import('./board-read.mjs').FetchOptions['budget'] }} [started] */
-function readQueueBoard({ tracker, executor, linear, jira, azure, pause, board: identity }, { opening, budget } = {}) {
+function readQueueBoard({ tracker, executor, pause, board: identity }, { opening, budget } = {}) {
   const sources = [];
   let omission;
-  const board = attempt(sources, 'board', () => readBoard(tracker, { executor, linear, jira, azure, pause, opening, budget, withoutDone: true, board: identity, onOmission: (text) => { omission = text; } }));
+  const board = attempt(sources, 'board', () => readBoard(tracker, { executor, pause, opening, budget, withoutDone: true, board: identity, onOmission: (text) => { omission = text; } }));
   const problem = board === undefined ? null : boardProblem(board.items);
   if (board !== undefined) sources.push(problem === null ? { name: 'board', ok: true } : { name: 'board', ok: false, error: problem });
   const cards = (board?.items ?? []).map(normalizeItem).filter((card) => card.number != null && !TERMINAL_STATUSES.includes(card.status));
@@ -475,9 +474,9 @@ function readQueueBoard({ tracker, executor, linear, jira, azure, pause, board: 
 // each item was drawn from, including its title and whether it is open, from the board phase `boarded` and the
 // `login` read; `started` holds the outcomes of the card detail batches a caller started, as fetchCardDetails takes them.
 /** @param {QueueReaders} readers @param {ReturnType<typeof readQueueBoard>} boarded @param {{ login: string | null, started?: import('./board-read.mjs').StartedDetails }} read */
-function finishQueue({ root, tracker, executor, linear, jira, azure, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started }) {
+function finishQueue({ root, tracker, executor, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started }) {
   const details = board === undefined ? undefined
-    : attempt(sources, 'details', () => readDetails(tracker, { executor, linear, jira, azure, markdown: board.markdown, started, board: identity }, cards.map((card) => card.number)));
+    : attempt(sources, 'details', () => readDetails(tracker, { executor, markdown: board.markdown, started, board: identity }, cards.map((card) => card.number)));
   const unread = details === undefined ? [] : cards.filter((card) => detailUnread(details.get(card.number)));
   if (details !== undefined) {
     const error = unread.map(({ number }) => `card ${number}: ${unreadCause(details.get(number))}`).join('; ');

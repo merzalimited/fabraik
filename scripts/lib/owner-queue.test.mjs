@@ -13,7 +13,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { hostname, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GITHUB_TEST_CONFIG, LINEAR_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
+import { GITHUB_TEST_CONFIG, MARKDOWN_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { jobWorklogDir, readJobPolicy } from './home-project.mjs';
@@ -38,7 +38,7 @@ after(() => toolkit.cleanup());
 const { act, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } = await toolkit.load('lib/owner-queue.mjs');
 const { main: readerMain } = await toolkit.load('owner-queue.mjs');
 const {
-  LINEAR_AWAITING, boardReadExec, boardRequestKind, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, linearBoard, linearIssue, membership, walkedIssue,
+  boardReadExec, boardRequestKind, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, membership, walkedIssue,
 } = await toolkit.load('lib/board-fixtures.mjs');
 const { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } = await toolkit.load('lib/board-config.mjs');
 const { DETAIL_BATCH_SIZE } = await toolkit.load('lib/board.mjs');
@@ -2052,7 +2052,7 @@ function markdownCardRepository(t) {
   return { cardFile, readers };
 }
 
-test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub, Linear and Markdown and writes nothing to the card', async (t) => {
+test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub and Markdown and writes nothing to the card', async (t) => {
   const reply = 'shorten the title, then merge it';
   const observed = [];
 
@@ -2063,40 +2063,6 @@ test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub, Linear an
   const toGitHub = relayer();
   await relayAnswer({ ...modelReaders(model), tracker: 'github', executor: github.exec, login: 'owner', card: 7, version, reply, relay: toGitHub.relay, output: QUIET });
   observed.push({ row: 'GitHub', sends: toGitHub.sends, writes: github.writes.length });
-
-  // Linear: ENG-7 Awaiting Push, claimed for this machine, in a copy wired to LINEAR_TEST_CONFIG.
-  const linearCopy = copyOwnerQueueToolkit(LINEAR_TEST_CONFIG);
-  t.after(() => linearCopy.cleanup());
-  const linearQueue = await linearCopy.load('lib/owner-queue.mjs');
-  const LINEAR_HEAD = 'e'.repeat(40);
-  const linearReaders = (description = 'Scope of ENG-7.') => {
-    const board = linearBoard({ issues: [linearIssue('ENG-7', 'A Linear merge', LINEAR_AWAITING)], cards: { 'ENG-7': { description,
-      comments: [{ id: 'c1', createdAt: '2026-11-02T09:00:00.000Z', body: 'Claim: machine-a, Claude Code, 2026-11-02T09:00Z' }] } } });
-    const readers = {
-      root: ROOT, tracker: 'linear', linear: board.exec, executor: () => { throw new Error('unexpected gh on a Linear board'); }, run: scriptedGit({ 'ENG-7': LINEAR_HEAD }),
-      hostname: HOST, login: null, fileTime: notFound, ...folder({ [join(reviewFolder('ENG-7', LINEAR_HEAD), 'body.md')]: writeUp('ENG-7 ships the panel.', 'No visual change.') }),
-    };
-    return { readers, calls: board.calls };
-  };
-  const linearVersion = (await linearQueue.collect(linearReaders().readers)).items.find((item) => item.card === 'ENG-7').version;
-  const linear = linearReaders();
-  const toLinear = relayer();
-  await linearQueue.relayAnswer({ ...linear.readers, card: 'ENG-7', version: linearVersion, reply: 'yes', relay: toLinear.relay, output: QUIET });
-  observed.push({ row: 'Linear', sends: toLinear.sends, writes: linear.calls.filter(({ query }) => /^\s*mutation\b/.test(query)).length });
-
-  // Linear with a waiting line on the card body: the line naming ENG-7 relays like the plain row; a line naming a longer
-  // key (ENG-70) or the same key in another case (eng-7) is not this card's waiting version, so the answer is missing.
-  const linearIdentity = ids('ENG-7', LINEAR_HEAD, ['body.md']);
-  const waitingLine = (key) => `Scope of ENG-7.\n\nWaiting version: job/${key} ${LINEAR_HEAD} ${linearIdentity} run r1`;
-  for (const [row, key] of [['Linear waiting line', 'ENG-7'], ['Linear waiting line of a longer key', 'ENG-70'], ['Linear waiting line in another case', 'eng-7']]) {
-    const waiting = linearReaders(waitingLine(key));
-    const shown = (await linearQueue.collect(waiting.readers)).items.find((item) => item.card === 'ENG-7')?.version;
-    const toWaiting = relayer();
-    try {
-      await linearQueue.relayAnswer({ ...waiting.readers, card: 'ENG-7', version: shown, reply: 'yes', relay: toWaiting.relay, output: QUIET });
-    } catch { /* a missing merge refuses; the sends and writes below are what is observed */ }
-    observed.push({ row, sends: toWaiting.sends, writes: waiting.calls.filter(({ query }) => /^\s*mutation\b/.test(query)).length });
-  }
 
   const markdown = markdownCardRepository(t);
   const markdownGh = [];
@@ -2141,10 +2107,6 @@ test('ANTI-REGRESSION: a merge answer relays the panel line on GitHub, Linear an
 
   assert.deepEqual(observed, [
     { row: 'GitHub', sends: [panelLine('#7', 7, H7, ids(7, H7, ['body.md', 'screenshot-1.png']), reply)], writes: 0 },
-    { row: 'Linear', sends: [panelLine('ENG-7', 'ENG-7', LINEAR_HEAD, ids('ENG-7', LINEAR_HEAD, ['body.md']), 'yes')], writes: 0 },
-    { row: 'Linear waiting line', sends: [panelLine('ENG-7', 'ENG-7', LINEAR_HEAD, linearIdentity, 'yes')], writes: 0 },
-    { row: 'Linear waiting line of a longer key', sends: [], writes: 0 },
-    { row: 'Linear waiting line in another case', sends: [], writes: 0 },
     { row: 'Markdown', sends: [panelLine('#7', 7, H7, ids(7, H7, ['body.md']), 'yes')], writes: 0 },
     ...rows.map(([row, , , , fixed]) => ({ row, sends: [], writes: 0, refused: fixed ?? 'one line' })),
   ]);
@@ -2303,7 +2265,7 @@ test('ANTI-REGRESSION: Undo refuses a record the panel did not write and any oth
     ['a drop record without Proposed', { card: 55, action: 'drop', record: JSON.stringify({ ...drop, title: 'An unscoped suggestion' }) }, 'github', null, notWritten],
     ['a body of 64 X', { card: 7, action: 'park', record: JSON.stringify({ ...park, body: 'X'.repeat(64) }) }, 'github', null, notWritten],
     ['action answer', { card: 7, action: 'answer', record: JSON.stringify(park) }, 'github', null, '"answer" has no Undo: correct it in chat'],
-    ['tracker linear', { card: 7, action: 'park', record: JSON.stringify(park) }, 'linear', null, 'the queue panel writes only to a GitHub board: answer in chat'],
+    ['tracker markdown', { card: 7, action: 'park', record: JSON.stringify(park) }, 'markdown', null, 'the queue panel writes only to a GitHub board: answer in chat'],
     ['card 0', { card: 0, action: 'park', record: JSON.stringify(park) }, 'github', null, '0 is not a card number'],
     ['card "7"', { card: '7', action: 'park', record: JSON.stringify(park) }, 'github', null, '"7" is not a card number'],
   ];
@@ -2504,7 +2466,7 @@ test('ANTI-REGRESSION: a board move writes nothing where the tracker, card, deta
   // Each row: the request, the model it runs on, the tracker, a change made after the panel drew the board, and the
   // line it refuses with.
   const rows = [
-    { row: 'a tracker other than GitHub', request: { card: 31, move: 'ready' }, tracker: 'linear',
+    { row: 'a tracker other than GitHub', request: { card: 31, move: 'ready' }, tracker: 'markdown',
       refused: 'the panel moves cards only on a GitHub board: move them in your tracker' },
     { row: 'card 0', request: { card: 0, move: 'ready', version: hex }, refused: ONE_LINE },
     { row: 'move down', request: { card: 31, move: 'down' }, refused: ONE_LINE },
@@ -2695,7 +2657,7 @@ test('ANTI-REGRESSION: show-first writes the marker only where the card is in Re
     { row: 'on where it is on already', request: { card: 34, state: 'on' }, labels: [MARKER], last: 'owner-queue: card 34: show-me-first already on', after: [MARKER] },
     { row: 'on where a case variant with spaces is on already', request: { card: 34, state: 'on' }, labels: [' Show-Me-First '], last: 'owner-queue: card 34: show-me-first already on', after: [' Show-Me-First '] },
     { row: 'off where it is off already', request: { card: 32, state: 'off' }, last: 'owner-queue: card 32: show-me-first already off', after: [] },
-    { row: 'a tracker other than GitHub', request: { card: 32, state: 'on' }, tracker: 'linear', refused: 'the panel changes Show me first only on a GitHub board: change it in your tracker' },
+    { row: 'a tracker other than GitHub', request: { card: 32, state: 'on' }, tracker: 'markdown', refused: 'the panel changes Show me first only on a GitHub board: change it in your tracker' },
     { row: 'card 0', request: { card: 0, state: 'on' }, refused: '0 is not a card number' },
     { row: 'card "32"', request: { card: '32', state: 'on' }, refused: '"32" is not a card number' },
     { row: 'state toggle', request: { card: 32, state: 'toggle' }, refused: '"toggle" is not a Show me first state' },
@@ -3986,22 +3948,22 @@ test('a report it cannot read says why, and a screenshot it cannot fetch names i
   for (const given of [
     { nodes: associated(ON_SCREEN_BODY, ON_SCREEN_HTML), shots: ON_SCREEN_SHOTS, fail: 'card' },
     { nodes: associated(noUndo) },
-    { nodes: associated(ON_SCREEN_BODY, ON_SCREEN_HTML), shots: ON_SCREEN_SHOTS, tracker: 'linear' },
+    { nodes: associated(ON_SCREEN_BODY, ON_SCREEN_HTML), shots: ON_SCREEN_SHOTS, tracker: 'markdown' },
   ]) {
     const { document, calls } = await reporting(given);
     printed.push(JSON.stringify(document));
     unread.push({ document, cardRead: calls.some((args) => args.some((arg) => arg.includes('comments(first: 100)'))) });
   }
-  const [cardFails, refused, linear] = unread;
+  const [cardFails, refused, markdown] = unread;
   assert.ok(String(cardFails.document.card?.unread).includes(CARD_FAILURE), JSON.stringify(cardFails.document.card));
   assert.deepEqual(Object.keys(outcomeFields(cardFails.document)).sort(), ['cause', 'outcome']);
   assert.equal(cardFails.document.outcome, 'unread');
   assert.ok(String(cardFails.document.cause).includes(CARD_FAILURE), cardFails.document.cause);
   assert.deepEqual(outcomeFields(refused.document), { outcome: 'unread', cause: `pull request #${PULL} has no Undo: line` });
-  assert.ok(typeof linear.document.card?.unread === 'string' && linear.document.card.unread !== '', JSON.stringify(linear.document.card));
-  assert.deepEqual(outcomeFields(linear.document),
+  assert.ok(typeof markdown.document.card?.unread === 'string' && markdown.document.card.unread !== '', JSON.stringify(markdown.document.card));
+  assert.deepEqual(outcomeFields(markdown.document),
     { outcome: 'unread', cause: 'this project\'s cards are not GitHub issues, so its waiting record cannot be read', lasting: true });
-  assert.equal(linear.cardRead, false, 'no card is read on a tracker that is not GitHub');
+  assert.equal(markdown.cardRead, false, 'no card is read on a tracker that is not GitHub');
 
   // Screenshot 1 downloads; 2 is on a host off the list, 3 is 9 MiB, 4 is a web page and 5's download fails naming its
   // address.
@@ -5022,10 +4984,10 @@ test("home owner queue: each write verb given --project with --clone writes only
 });
 
 // new behaviour: card #296 review repair R3. Oracle: the repair plan's R3, a Home whose own tracker is not GitHub (its
-// toolkit copy configured for Linear) writing to an enrolled GitHub board: Park's Backlog move and Move to Backlog both
+// toolkit copy configured for markdown) writing to an enrolled GitHub board: Park's Backlog move and Move to Backlog both
 // exit 0 and every Status item-edit names the enrolled board's project id and Status field, none another board.
 test('home owner queue: an enrolled park and status move land on the board the write validated whatever the home\'s own tracker', (t) => {
-  const copied = copyOwnerQueueToolkit(LINEAR_TEST_CONFIG);
+  const copied = copyOwnerQueueToolkit(MARKDOWN_TEST_CONFIG);
   t.after(() => copied.cleanup());
   const { clone, wire } = enrolledHome(t, copied.root);
   const project = ['--project=enrolled', `--clone=${clone}`];
