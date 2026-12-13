@@ -5659,8 +5659,7 @@ test('a view opening within 30 seconds of a clean read draws it with its read ti
   }
 });
 
-// new behaviour: only a read with nothing unread, repeated or failed since is reused; an order is judged unread unless the
-// tracker carries no owner-set order. Expectations from card #327's narrowed criterion 2, "a snapshot with any problem is
+// new behaviour: only a read with nothing unread, repeated or failed since is reused; an order is judged unread. Expectations from card #327's narrowed criterion 2, "a snapshot with any problem is
 // never treated as clean", and the plan's clean-read rules.
 test('a read with any problem, unread or repeated part, malformed boards, a recorded failure, or no trusted start is read again on opening', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
@@ -5670,13 +5669,9 @@ test('a read with any problem, unread or repeated part, malformed boards, a reco
   const withBoard = (fields) => readOfAge(1000, { boards: [floorBoard('a', { cards: [building()], ...fields })] });
   const withCard = (fields) => withBoard({ cards: [floorCard(5, 'Ship it', 'In progress', { order: 1, ...fields })] });
   const ORDER_UNREAD = 'the order file was not readable';
-  // The word owner-queue.mjs gives (its NO_ORDER) for a tracker whose board carries no owner-set order, as
-  // owner-queue.test.mjs reads it for a markdown board.
-  const NO_ORDER = 'this tracker\'s board carries no owner-set order';
-  const { worktree, ...unmatched } = building();
+    const { worktree, ...unmatched } = building();
   const { merged, ...unmerged } = floorBoard('a', { cards: [building()] });
   for (const [why, cache, reads, unreadable = false] of [
-    ['a tracker with no owner-set order', withBoard({ moves: false, places: false, orderUnread: NO_ORDER }), 0],
     ['nothing unread', withBoard({}), 0],
     ['a problem line', readOfAge(1000, { problems: ['the machine record is unreadable'] }), 1],
     ['a machine-wide problem alone', readOfAge(1000, { machineProblems: ['Machine record unreadable'] }), 1],
@@ -11743,7 +11738,7 @@ test('phone notifications exclude private and foreign-account evidence', async (
     ['foreign metadata login', collectorDocument({ notifications: { login: 'foreign', waits: [{ card: 1, kind: 'question' }], unavailable: null } }), 'ownership-unavailable'],
     ['missing metadata', collectorDocument({}), 'source-unavailable'],
     ['invalid wait', collectorDocument({ notifications: { login: 'owner', waits: [{ card: 1, kind: 'failure' }], unavailable: null } }), 'source-unavailable'],
-    ...['unsupported-tracker', 'login-unavailable', 'source-unavailable', 'ownership-unavailable'].map((code) => [code,
+    ...['login-unavailable', 'source-unavailable', 'ownership-unavailable'].map((code) => [code,
       collectorDocument({ notifications: { login: 'owner', waits: [], unavailable: code } }), code]),
   ]) {
     await t.test(`refuse ${name} before reservation or native work`, async () => {

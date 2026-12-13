@@ -1195,7 +1195,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     const blank = (path) => capture(target, path)?.data.toString('utf8').includes(STARTER_MARKER) === true;
     const pages = starterPages(target, answers.docSweep).filter(blank);
     nextSteps({ ...installed, pages, manifest, answers, workflowCommitted: committed.status === 0, herdrLine }).forEach((step) => log(step));
-    featureSummary({ settings: treeSettings(target), github: true, gate: gateWritten ? 'written' : holdsFile(target, DIRECT_DOCS_GATE) ? 'kept' : 'absent' }).forEach((line) => log(line));
+    featureSummary({ settings: treeSettings(target), gate: gateWritten ? 'written' : holdsFile(target, DIRECT_DOCS_GATE) ? 'kept' : 'absent' }).forEach((line) => log(line));
   } catch (error) {
     log(`installed and verified, but the next steps could not be listed (${/** @type {Error} */ (error).message})`);
     return 4;

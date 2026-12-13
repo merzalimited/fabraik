@@ -1228,18 +1228,14 @@ function openView(view, repository, fields = {}) {
   openOverlay({ mod: PANEL_MOD, props: { view, repository, ...fields }, kind: "window", key: "fabraik-queue-view", width: 0.94, height: 0.9 });
 }
 
-// owner-queue.mjs's NO_ORDER: the word for a tracker whose board carries no owner-set order, the one order not read that
-// is no problem, since there is none to read.
-const NO_ORDER = "this tracker's board carries no owner-set order";
-
 // Whether a loaded cache may be drawn instead of reading again: nothing in it is a problem, unread, repeated, failed or
-// not drawn. Only a board whose cards take no places may leave its order unread, and only for want of one.
+// not drawn.
 function cleanRead(cache) {
   return problemTexts(cache).length === 0 && cache.digestUnread.length === 0 && cache.failedRead === undefined
     && (cache.machineProblems === undefined || (Array.isArray(cache.machineProblems) && cache.machineProblems.length === 0))
     && Array.isArray(cache.boards) && new Set(cache.boards.map((board) => board?.repository)).size === cache.boards.length
     && cache.boards.every((board) => isProject(board) && boardCause(board) === null
-      && (orderCause(board) === null || (board.places === false && board.orderUnread === NO_ORDER))
+      && orderCause(board) === null
       && board.waitsOnUnread === undefined && (board.problems === undefined || (Array.isArray(board.problems) && board.problems.length === 0))
       && mergesCause(board.merged) === null && coordinatorChoice(board)?.unread === undefined
       && board.cards.every((card) => boardColumn(card) !== null && card.unread === undefined && card.worktree !== undefined

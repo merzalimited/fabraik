@@ -2,9 +2,8 @@
 // type, and how a card's identity prints and sorts on all of them. Pure and free of any
 // configuration import, so every tool can share it.
 //
-// A GitHub card is identified by a positive integer. A Linear or Jira card carries
-// an issue key such as ENG-123, with a team or project prefix, in fields the other trackers call
-// a number. An Azure Boards work item uses AB-<positive int32>.
+// A GitHub card is identified by a positive integer. An issue key such as ENG-123, with a team
+// prefix, is still read where a number stands, by the identifier helpers below.
 
 // The trackers a release no longer carries, and the one cause every reader of a configured or answered tracker gives
 // for them, so a configuration still naming one fails loudly with where to find it.
@@ -55,11 +54,6 @@ export function cardKindsOf(config) {
 }
 
 export const LINEAR_IDENTIFIER = /^[A-Z][A-Z0-9]*-[1-9]\d*$/;
-export const JIRA_IDENTIFIER = /^[A-Z][A-Z0-9]+-[1-9]\d*$/;
-
-export function isAzureIdentifier(id) {
-  return typeof id === 'string' && /^AB-[1-9]\d*$/.test(id) && Number(id.slice(3)) <= 2147483647;
-}
 
 // An issue key prints as it is. Anything else prints as `#<value>`, so every GitHub output
 // stays as it was, including the string sentinels `(summary)` and `?` that the

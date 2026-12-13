@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LINEAR_IDENTIFIER, cardRef, compareCardIds, isAzureIdentifier, kindTypesOf, trackerOf } from './tracker.mjs';
+import { LINEAR_IDENTIFIER, cardRef, compareCardIds, kindTypesOf, trackerOf } from './tracker.mjs';
 
 test('trackerOf reads a configuration without TRACKER as github and accepts github', () => {
   assert.equal(trackerOf({}), 'github');
@@ -32,17 +32,6 @@ test('trackerOf refuses each retired tracker, naming the archive tag archive/mul
       tracker,
     );
   }
-});
-
-test('Azure accepts exactly AB identifiers in the positive int32 range', () => {
-  for (const id of ['AB-1', 'AB-299', 'AB-2147483647']) {
-    assert.equal(isAzureIdentifier(id), true, id);
-    assert.equal(cardRef(id), id);
-  }
-  for (const id of ['AB-0', 'AB-01', 'AB--1', 'AB-2147483648', 'AB-999999999999999999999', 'AB-1.5', 'ab-1', 'ENG-1', 'AB-1\n', ' AB-1', 'AB-1 ', '1', 1, null]) {
-    assert.equal(isAzureIdentifier(id), false, JSON.stringify(id));
-  }
-  assert.deepEqual(['AB-10', 'AB-2', 'AB-1'].sort(compareCardIds), ['AB-1', 'AB-2', 'AB-10']);
 });
 
 test('LINEAR_IDENTIFIER accepts ENG-123 and refuses lowercase, a zero or leading-zero number, a missing team or number and trailing text', () => {
@@ -77,11 +66,9 @@ test('cardRef prints a Linear identifier as it is and anything else, a sentinel 
 const KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
 const KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' };
 
-test('kindTypesOf reads a configuration without KIND_TYPES as labels on every tracker and owner', () => {
-  for (const TRACKER of [undefined, 'github', 'markdown', 'jra']) {
-    for (const BOARD_OWNER_TYPE of ['user', 'organization']) {
-      assert.equal(kindTypesOf({ TRACKER, BOARD_OWNER_TYPE, KIND_LABELS }), null, `${TRACKER} ${BOARD_OWNER_TYPE}`);
-    }
+test('kindTypesOf reads a configuration without KIND_TYPES as labels on every owner', () => {
+  for (const BOARD_OWNER_TYPE of ['user', 'organization']) {
+    assert.equal(kindTypesOf({ BOARD_OWNER_TYPE, KIND_LABELS }), null, BOARD_OWNER_TYPE);
   }
   assert.equal(kindTypesOf({ KIND_LABELS }), null);
 });

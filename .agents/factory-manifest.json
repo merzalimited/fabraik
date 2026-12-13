@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "aee401b94f8bc4254f371530d2bbd0bc1ed139b51227391864c2b4cce3621f9b"
+      "sha256": "0cd93bffdc9a714fd0f4277d6b691968552c7215d49c18e2d70eecf0054a76bf"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "d2303c64b7428ef839b188e161056ebcca3b0ce68524639b7fc3a8de065dd77c"
+      "sha256": "fd5b59e401f4f564d46a31bf0b043a44783ae5ca8d373bb4af30df77a9363163"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -1629,7 +1629,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "05864804c7ed988423ffcb0f0c0e10d89632ecf568d9ece8b648d7db5686015a"
+      "sha256": "b95a95c863ede1a6bceadd02de7075476c2c2116207961408e926d9f8fd606c1"
     },
     {
       "path": "scripts/lib/home-project.mjs",
@@ -1841,11 +1841,11 @@
     },
     {
       "path": "scripts/lib/tracker.mjs",
-      "sha256": "f405323631526260dc3ab888cf7b2e773506d18678e6b42a5b7697bd19a6f4a0"
+      "sha256": "7c1645258ded06ac34cd482a6761c581e481c8bd849d7a98a059db6066281f4e"
     },
     {
       "path": "scripts/lib/tracker.test.mjs",
-      "sha256": "45227569aac9635c855dadf07bee90cb8af8f318a70e487e649ccd4f425250b3"
+      "sha256": "88e86d913cf6120f0ea7e2209569c2c94789c47f22d4515c15bc9cb1da9c68d4"
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
@@ -1865,7 +1865,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "0a5d1c177e52893ad8a0857eb4b427ec705336361ac839baff3ec4f2a2163837"
+      "sha256": "d7a7d80b3fabbac0db756aa2165a5e061acbf6cf8a42fbdc19b5dde611ed451d"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
