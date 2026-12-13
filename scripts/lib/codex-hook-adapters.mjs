@@ -1,11 +1,10 @@
 // Codex hook adapters: provider payload shapes, Herdr bindings and question identity, and builder handoff records.
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { ContainedReadError, containedEntry, readAppRunConnection, readContainedEntry } from './checkout-context.mjs';
 import { heldCoordinatorIdentity } from './owner-menu.mjs';
@@ -39,7 +38,8 @@ function nativeTerminal(address, root, env, killSignal) {
 // The guard reads the private launcher prefix from Herdr, independently of the hook's inherited marks. The marks follow
 // jobLaunchMarks: a job a home launches for an enrolled project carries both the repository and the workflow root mark,
 // any other job neither; `repositoryId` and `workflowRoot` are undefined for the latter. An optional `CODEX_HOME` word
-// directly before the program must name an absolute, normalized path.
+// directly before the program must name an absolute, normalized path. `command` is the program and its arguments, the
+// command line the launched process runs.
 function nativeCodexLaunch(argv) {
   if (!Array.isArray(argv)) return undefined;
   const [launcher, run, cardMark, ...rest] = argv;
@@ -59,7 +59,7 @@ function nativeCodexLaunch(argv) {
       && (codexHome === undefined || (isAbsolute(codexHome) && resolve(codexHome) === codexHome))
       && (program === 'codex' || (typeof program === 'string' && isAbsolute(program) && basename(program) === 'codex'))
       && daemon === '--no-daemon' && enable === '--enable' && mode === 'default_mode_request_user_input') {
-    return { card, runStart, program, repositoryId, workflowRoot };
+    return { card, runStart, program, command: [...rest], codexHome, repositoryId, workflowRoot };
   }
   return undefined;
 }
@@ -191,60 +191,90 @@ function nativeRollout(payload, env) {
   const rollout = payload.transcript_path;
   if (typeof rollout !== 'string' || !isAbsolute(rollout)) throw new Error('unverified native root callback');
   const home = env.CODEX_HOME ?? join(homedir(), '.codex');
+  containedRollout(home, thread, rollout);
+  return { thread, rollout, home };
+}
+
+// The root thread's rollout lies under the Codex home's sessions folder, each the canonical path it names.
+function containedRollout(home, thread, rollout) {
   const sessions = join(home, 'sessions');
   const path = new RegExp(`^([0-9]{4})/([0-9]{2})/([0-9]{2})/rollout-\\1-\\2-\\3T[0-9]{2}-[0-9]{2}-[0-9]{2}-${thread}\\.jsonl$`);
   if (!isAbsolute(home) || realpathSync.native(home) !== home || realpathSync.native(sessions) !== sessions
       || !rollout.startsWith(`${sessions}${sep}`) || !path.test(rollout.slice(sessions.length + 1))
       || realpathSync.native(rollout) !== rollout) throw new Error('unverified provider rollout path');
-  return { thread, rollout };
 }
 
-function codexProcess(proc, pid, root, program) {
+// Every Linux Codex is non-dumpable, which hides its exe, cwd and fd; its stat, command line and owner stay readable.
+function codexProcess(pid, command) {
+  const proc = `/proc/${pid}`;
   const stat = readFileSync(join(proc, 'stat'), 'utf8');
   const [state, , group, , tty, activeGroup, ...fields] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
   const start = fields[13]; // Linux proc stat field 22, after the six fields above and pid/comm.
-  const binary = readlinkSync(join(proc, 'exe'));
+  const cmdline = readFileSync(join(proc, 'cmdline'), 'utf8').split('\0');
+  if (cmdline.at(-1) === '') cmdline.pop();
   if (!stat.startsWith(`${pid} (codex) `) || !/^[RSD]$/.test(state) || !/^[1-9]\d*$/.test(start)
       || group !== String(pid) || group !== activeGroup || !/^-?[1-9]\d*$/.test(tty)
-      || statSync(proc).uid !== process.getuid?.() || readlinkSync(join(proc, 'cwd')) !== root
-      || basename(binary) !== 'codex' || realpathSync.native(binary) !== binary || !statSync(binary).isFile()
-      || (program !== 'codex' && (!isAbsolute(program) || realpathSync.native(program) !== binary))) {
-    throw new Error('unverified Codex foreground process');
+      || statSync(proc).uid !== process.getuid?.() || !isDeepStrictEqual(cmdline, command)) {
+    throw new Error('unverified Codex job process');
   }
-  return { start, tty, binary };
+  return { start, tty };
 }
 
-function openRollout(proc, rollout) {
-  const named = lstatSync(rollout);
-  if (!named.isFile() || named.nlink !== 1 || named.uid !== process.getuid?.()) throw new Error('unverified provider rollout');
-  const fds = join(proc, 'fd');
-  for (const fd of readdirSync(fds)) {
-    const path = join(fds, fd);
-    try {
-      if (readlinkSync(path) !== rollout) continue;
-      const opened = statSync(path);
-      if (opened.dev === named.dev && opened.ino === named.ino && opened.nlink === 1) return { dev: named.dev, ino: named.ino };
-    } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error;
-    }
-  }
-  throw new Error('the exact Codex foreground has no open provider rollout');
+// Any rewrite, replacement, link or mode change sets the launch file's kernel change time, which no user can set back.
+// Herdr's `created` is wall-clock time, so this assumes the clock was not stepped backward since the terminal began.
+function launchFile(program, created) {
+  const file = isAbsolute(program) && realpathSync.native(program) === program ? lstatSync(program, { bigint: true }) : undefined;
+  if (!file?.isFile() || file.ctimeMs > BigInt(created)) throw new Error('unverified Codex launch file');
+  const { dev, ino, ctimeNs, size } = file;
+  return { dev, ino, ctimeNs, size };
 }
 
-function proveCodexForeground(terminal, pid, root, rollout, launchProgram = 'codex') {
-  const foreground = terminal.foreground;
-  const program = foreground?.argv?.[0];
-  if (foreground?.name !== 'codex' || foreground.pid !== pid || foreground.cwd !== root
-      || !Array.isArray(foreground.argv) || typeof program !== 'string') throw new Error('unverified Herdr foreground');
-  const proc = `/proc/${pid}`;
-  const identity = codexProcess(proc, pid, root, program);
-  const opened = openRollout(proc, rollout);
+// Codex holds an exclusive flock on its thread writer lock while the thread runs. /proc/locks names the superblock
+// device, not the file's, so only the inode is compared. A lock renamed or linked into place has changed since its birth.
+const HELD_FLOCK = /^\d+: FLOCK\s+ADVISORY\s+WRITE\s+(\d+)\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s+0\s+EOF$/;
+function heldThreadLock(path, pid) {
+  const lock = realpathSync.native(path) === path ? lstatSync(path, { bigint: true }) : undefined;
+  const held = (line) => {
+    const flock = HELD_FLOCK.exec(line);
+    return flock?.[1] === String(pid) && flock[2] === String(lock?.ino);
+  };
+  if (!lock?.isFile() || lock.nlink !== 1n || Number(lock.uid) !== process.getuid?.() || lock.ctimeNs !== lock.birthtimeNs
+      || !readFileSync('/proc/locks', 'utf8').split('\n').some(held)) throw new Error('unverified thread writer lock');
+  return { dev: lock.dev, ino: lock.ino, ctimeNs: lock.ctimeNs };
+}
+
+// Proves a live native Herdr job record's Codex process: its stat, its exact launched command line, its launch file and
+// the writer lock it holds on `thread` under `codexHome`, which a launch recorded with its CODEX_HOME word must name.
+// Throws when the proof fails; returns the re-verifier, which throws when anything proved has changed.
+export function proveCodexRecord({ native, codexHome, thread }) {
+  const launch = nativeCodexLaunch(native?.argv);
+  const { pid, created_ms: created } = native ?? {};
+  if (!launch || (launch.codexHome ?? codexHome) !== codexHome || typeof codexHome !== 'string' || !isAbsolute(codexHome)
+      || typeof thread !== 'string' || !CODEX_ROOT_THREAD.test(thread)
+      || !Number.isSafeInteger(pid) || pid < 1 || !Number.isSafeInteger(created)) throw new Error('unverified Codex job launch');
+  const lock = join(codexHome, 'thread-writer-locks', `${thread}.lock`);
+  const observe = () => ({
+    process: codexProcess(pid, launch.command), launch: launchFile(launch.program, created), lock: heldThreadLock(lock, pid),
+  });
+  const proven = observe();
   return () => {
-    if ((launchProgram !== 'codex' && realpathSync.native(launchProgram) !== identity.binary)
-        || !isDeepStrictEqual(openRollout(proc, rollout), opened)
-        || !isDeepStrictEqual(codexProcess(proc, pid, root, program), identity)) {
-      throw new Error('the Codex foreground or rollout generation changed');
-    }
+    if (!isDeepStrictEqual(observe(), proven)) throw new Error('the Codex job process, launch file or thread writer lock changed');
+  };
+}
+
+// The hook's proof adds the root rollout, kept inside the Codex home as a single-link file the user owns.
+function proveCodexJob(native, { thread, rollout, home }) {
+  const verifyRecord = proveCodexRecord({ native, codexHome: home, thread });
+  const ownedRollout = () => {
+    containedRollout(home, thread, rollout);
+    const named = lstatSync(rollout);
+    if (!named.isFile() || named.nlink !== 1 || named.uid !== process.getuid?.()) throw new Error('unverified provider rollout');
+    return { dev: named.dev, ino: named.ino };
+  };
+  const proven = ownedRollout();
+  return () => {
+    verifyRecord();
+    if (!isDeepStrictEqual(ownedRollout(), proven)) throw new Error('the root rollout changed');
   };
 }
 
@@ -330,11 +360,12 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
     const launch = nativeCodexLaunch(terminal.argv);
     if (launch?.card !== job.card || launch.runStart !== job.runStart) throw new Error('unverified native launch');
 
-    check = 'the native root callback or its open provider rollout could not be verified';
+    check = 'the native root callback or its thread writer lock could not be verified';
     if (!eventAllowed) throw new Error('unexpected native event');
-    const { thread, rollout } = nativeRollout(payload, env);
-    const verifyForeground = proveCodexForeground(terminal, job.pid, root, rollout, launch.program);
-    verifyForeground();
+    const rollout = nativeRollout(payload, env);
+    const { thread } = rollout;
+    const verifyProcess = proveCodexJob(terminal, rollout);
+    verifyProcess();
 
     check = 'the checked binding does not match the live native job, launch or root thread';
     const { checkedCodexPlacement, checkedJobCheckout, readCodexBinding } = await import('./coordinator.mjs');
@@ -372,9 +403,9 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
     check = cwdProblem;
     if (!validCwd(worktree)) throw new Error(check);
 
-    check = 'the native foreground, rollout or checked binding changed during verification';
+    check = 'the native process, thread writer lock or checked binding changed during verification';
     const verify = () => {
-      verifyForeground();
+      verifyProcess();
       if (!isDeepStrictEqual(readBinding(), binding)) throw new Error('binding changed');
     };
     verify();
@@ -434,7 +465,7 @@ function prepareBindingFolders(lead, delivery, isCanonicalLeadFolder) {
 }
 
 // The receipt lock serializes compare-and-replace for this private state, independent of the project cap.
-function writeCodexBinding(path, record, { readBinding, isCanonicalLeadFolder, verifyForeground }) {
+function writeCodexBinding(path, record, { readBinding, isCanonicalLeadFolder, verifyProcess }) {
   const delivery = dirname(path);
   const lead = dirname(delivery);
   if (!isCanonicalLeadFolder(lead) || !isCanonicalLeadFolder(delivery)) throw new Error('unverified binding folders');
@@ -443,7 +474,7 @@ function writeCodexBinding(path, record, { readBinding, isCanonicalLeadFolder, v
     const existing = readBinding();
     if (existing.terminalCreatedMs === record.terminalCreatedMs) {
       if (!isDeepStrictEqual(existing, record)) throw new Error('conflicting same-generation binding');
-      verifyForeground();
+      verifyProcess();
       return;
     }
   }
@@ -457,7 +488,7 @@ function writeCodexBinding(path, record, { readBinding, isCanonicalLeadFolder, v
     } finally {
       closeSync(descriptor);
     }
-    verifyForeground();
+    verifyProcess();
     const now = lstatSync(path, { throwIfNoEntry: false });
     const next = lstatSync(temporary);
     if (!isCanonicalLeadFolder(lead) || !isCanonicalLeadFolder(delivery)
@@ -476,26 +507,20 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
   let check = 'the root Bash callback and provider-named transcript could not be verified';
   try {
     if (process.platform !== 'linux' || !herdr.terminal) return `${CODEX_HERDR_UNAVAILABLE}: native Codex terminal identity is required`;
-    const { thread, rollout } = nativeBindRollout(payload, root, sessionCwd, env);
+    const rollout = nativeBindRollout(payload, root, sessionCwd, env);
+    const { thread } = rollout;
     check = 'the addressed live Herdr job and launch identity could not be verified';
-    let terminal = herdr.terminal;
+    const terminal = herdr.terminal;
     const job = nativeBindIdentity(terminal, root);
-    for (let retry = 0; terminal.foreground == null && retry < 3; retry += 1) {
-      await delay(150);
-      terminal = nativeTerminal(job.address, root, env);
-      if (!isDeepStrictEqual(nativeBindIdentity(terminal, root), job)) throw new Error('Herdr job generation changed');
-    }
-    check = 'the live Codex foreground and its open root rollout could not be verified';
-    const verifyForeground = proveCodexForeground(terminal, job.pid, root, rollout);
-    verifyForeground();
+    const launch = nativeCodexLaunch(terminal.argv);
+    if (launch?.card !== job.card || launch.runStart !== job.runStart) throw new Error('unverified native launch');
+    check = 'the live Codex job process and its root thread writer lock could not be verified';
+    const verifyProcess = proveCodexJob(terminal, rollout);
+    verifyProcess();
 
     check = 'the native project space, job tab and Coordinator parent could not be verified';
     // The launch scope must agree with placement: a plain job's space is the root's, a home-launched job's the clone's.
-    const launch = nativeCodexLaunch(terminal.argv);
-    const home = launch?.workflowRoot !== undefined;
-    if (home ? launch.card !== job.card || launch.runStart !== job.runStart : carriesHomeMark(terminal.argv)) {
-      throw new Error('unverified launch scope');
-    }
+    const home = launch.workflowRoot !== undefined;
     const { coordinatorTerminals, codexBindingPath, integrationGitDir, listSpaces, readCodexBinding, COORDINATOR_PROGRAMS, FULL_COMMIT } = await import('./coordinator.mjs');
     const herdrApp = herdrRead('herdr-app', root, env);
     const hc = herdrRead('hc', root, env);
@@ -543,7 +568,7 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
 
     check = 'the canonical origin repository could not be verified';
     const { checkedOriginRepository, isCanonicalLeadFolder } = await import('./pre-approved-run.mjs');
-    verifyForeground();
+    verifyProcess();
     const { repository } = checkedOriginRepository({ ...(home ? hostRepositoryReads(folder, env) : { git, exec }),
       changedMessage: 'origin changed during Codex binding' });
     if (!/^[A-Za-z0-9_+/=-]+$/.test(repository.id)) throw new Error('unverified repository ID');
@@ -553,7 +578,7 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
 
     check = 'the private acknowledgment could not be recorded without replacing conflicting state';
     const { capLock } = await import('./cap-lock.mjs');
-    verifyForeground();
+    verifyProcess();
     const path = codexBindingPath(root, job.address, env);
     const delivery = dirname(path);
     prepareBindingFolders(dirname(delivery), delivery, isCanonicalLeadFolder);
@@ -565,7 +590,7 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
       ? { version: 2, ...identity, projectRoot: folder, spaceId: job.space, tabId: job.tab, workflow: job.workflow }
       : { version: 1, ...identity };
     await capLock(delivery, async () => writeCodexBinding(path, record, {
-      readBinding: () => readCodexBinding({ root, address: job.address, env }), isCanonicalLeadFolder, verifyForeground,
+      readBinding: () => readCodexBinding({ root, address: job.address, env }), isCanonicalLeadFolder, verifyProcess,
     }));
     return '';
   } catch {

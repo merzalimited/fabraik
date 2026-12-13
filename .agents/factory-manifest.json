@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "353351c685148b47682162eeb2b9a1e1bf356e0e0d37845d1cca2a4268b6b2e1"
+      "sha256": "dad291b461ad047e175ad891db5b43f1974a1ce4ea4771b1ea504fa3f47d7ca7"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1949,7 +1949,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "7040d0e429b46d2a79801c9c18f3f995bb10a10ee7a2eb19f55f3c8a6b90e89d"
+      "sha256": "e861b066099feeace563a2d4ab6339c091b164cbec67148f01c4e44ec1ff5147"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

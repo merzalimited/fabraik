@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, posix, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -1030,8 +1030,11 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     Object.assign(runMarks, { FABRAIK_WORKFLOW_ROOT: pin });
   }
   const program = codex ? 'codex' : 'claude';
+  // The launched Codex runs an absolute launch file, unchanged since Herdr created its terminal.
+  const binary = join(bin, program);
+  writeFileSync(binary, '', { mode: 0o755 });
   const foregroundArgv = codex
-    ? ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'fixture job']
+    ? [binary, '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'fixture job']
     : ['claude', '--permission-mode', 'auto', '--session-id', sessionId, '--', 'fixture job'];
   const labels = { 'fabraik.role': 'job', 'fabraik.card': '7', 'fabraik.runstart': RUN_START,
     'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7' };
@@ -1039,7 +1042,8 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     : { 'fabraik.session': sessionId, 'fabraik.workflow': commit, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high' },
     homeLaunch ? { 'fabraik.repository': boundRepository, ...(codex && { 'fabraik.workflow': commit }) } : {});
   const terminal = {
-    address: 't14g', state: 'live', keep: true, cwd: root, created_ms: 1795090122648, parent: 't9y', pid: 2147483647,
+    address: 't14g', state: 'live', keep: true, cwd: root,
+    created_ms: codex ? Math.floor(statSync(binary).ctimeMs) : 1795090122648, parent: 't9y', pid: 2147483647,
     argv: ['/usr/bin/env', ...Object.entries(runMarks).map(([key, value]) => `${key}=${value}`),
       ...(codex ? [] : ['ANTHROPIC_MODEL=sonnet', 'CLAUDE_CODE_EFFORT_LEVEL=high']), ...foregroundArgv],
     labels, status: { app: codex ? 'codex' : 'claude-code', state: 'working' },
@@ -1077,17 +1081,21 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
       spaceId: 'sp1', tabId: 'tbjob7', workflow: commit } : fields), { mode: 0o600 });
   }
 
-  // As in the adapter's foreground fixture, only the provider's process paths are redirected.
+  // Codex holds an exclusive flock on its thread writer lock, a single-link file unchanged since its birth.
+  const threadLock = join(codexHome, 'thread-writer-locks', `${sessionId}.lock`);
+  mkdirSync(dirname(threadLock), { mode: 0o700 });
+  closeSync(openSync(threadLock, 'wx', 0o600));
+
+  // As in the adapter's fake Codex process, only the launched Codex process paths and /proc/locks are redirected.
   const observed = join(dir, 'foreground');
   const processCwd = join(observed, 'cwd');
   const openTranscript = join(observed, 'fd', '9');
-  const binary = join(bin, program);
   mkdirSync(dirname(openTranscript), { recursive: true });
-  writeFileSync(binary, '', { mode: 0o755 });
   writeFileSync(join(observed, 'stat'),
     [`${terminal.pid} (${program})`, 'S', 1, terminal.pid, 2, 1, terminal.pid, ...Array(13).fill(0), 123].join(' '));
   writeFileSync(join(observed, 'cmdline'), foregroundArgv.join('\0') + '\0');
   symlinkSync(binary, join(observed, 'exe'));
+  writeFileSync(join(observed, 'locks'), `1: FLOCK  ADVISORY  WRITE ${terminal.pid} 00:20:${lstatSync(threadLock).ino} 0 EOF\n`);
   const preload = join(dir, 'observe-process.mjs');
   const trace = join(dir, 'process-reads');
   writeFileSync(preload, `import fs from 'node:fs';
@@ -1095,6 +1103,7 @@ import { syncBuiltinESMExports } from 'node:module';
 const proc = ${JSON.stringify(`/proc/${terminal.pid}`)};
 const observed = ${JSON.stringify(observed)};
 const observedPath = (path) => {
+  if (path === '/proc/locks') return observed + '/locks';
   if (typeof path !== 'string' || (path !== proc && !path.startsWith(proc + '/'))) return path;
   fs.appendFileSync(${JSON.stringify(trace)}, path.slice(proc.length) + '\\n');
   return observed + path.slice(proc.length);
@@ -1161,7 +1170,7 @@ syncBuiltinESMExports();
 }
 
 function assertAuthenticatedWitnessCallback(processReads, message) {
-  // The binding adapter rechecks the foreground after validating Git registration and Bash workdir.
+  // The binding adapter rechecks the launched Codex process after validating Git registration and Bash workdir.
   assert.ok(processReads.filter((path) => path === '/stat').length >= 3, message);
 }
 
@@ -1515,7 +1524,7 @@ test('929 refuses unverifiable Codex Herdr bind callbacks', { skip: without('cod
       HC_TERMINAL_ID: 't14g', HC_SESSION: 'fixture-only', CODEX_THREAD_ID: undefined, FABRAIK_COORDINATED_JOB: undefined,
     });
     assert.deepEqual(readdirSync(state), [], 'an unverified callback cannot create private binding state');
-    assert.deepEqual(gh.calls(), [], 'the guard cannot use GitHub before verifying the foreground');
+    assert.deepEqual(gh.calls(), [], 'the guard cannot use GitHub before verifying the launched Codex process and its thread writer lock');
     hcCalls();
     appCalls();
     return result;
@@ -1523,7 +1532,7 @@ test('929 refuses unverifiable Codex Herdr bind callbacks', { skip: without('cod
   const rejected = run(payload);
   assertNativeRefusal(rejected, process.platform === 'darwin'
     ? /native Codex terminal identity is required/i
-    : /the live Codex foreground and its open root rollout could not be verified/i);
+    : /the live Codex job process and its root thread writer lock could not be verified/i);
   assert.ok(hcCalls().some((args) => args.join(' ') === 'get t14g --json'), 'the guard must inspect the addressed native terminal');
 
   for (const replacement of [
