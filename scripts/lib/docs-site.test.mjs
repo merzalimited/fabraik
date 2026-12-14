@@ -1281,6 +1281,25 @@ test('rule source refuses a damaged manifest', async () => {
   }
 });
 
+test('ANTI-REGRESSION: the source notes plugin sends no workflow field for rendered pages that carry no agents note', async () => {
+  const { noteFields } = await import('../../docs-site/rule-source.mjs');
+  const fields = {
+    sharedPaths: ['.agents/skills/hello/SKILL.md', '.claude/skills/hello/SKILL.md', '.claude/agents/explorer.md', 'AGENTS.md'],
+    vendoredSkills: ['zephyr-vendored'],
+    runtimes: ['claude'],
+    installed: true,
+    sharedFrom: 'octocat/workflow-source',
+    agentsNotePlaces: { ids: [], folders: [] },
+  };
+  const docPaths = ['.agents/skills/hello/SKILL.md', '.agents/skills/zephyr-vendored/SKILL.md', '.claude/agents/explorer.md', 'AGENTS.md', 'README.md'];
+  // The guard: the same fields send the workflow fields once these pages carry the agents note, so the empty case below is meaningful.
+  const noted = noteFields({ ...fields, agentsNotePlaces: { ids: ['AGENTS'], folders: ['.agents/skills', '.claude/agents'] } }, docPaths);
+  assert.ok(noted.sharedPaths.length > 0);
+  assert.equal(noted.sharedFrom, 'octocat/workflow-source');
+  // Mutation: treat every rendered page as noted, or send `installed` without an installed note, and this goes red.
+  assert.deepStrictEqual(noteFields(fields, docPaths), { sharedPaths: [], vendoredSkills: [], runtimes: [], installed: false, sharedFrom: null, agentsNotePlaces: { ids: [], folders: [] } });
+});
+
 async function canonicalConfig() {
   const { default: configure } = await import('../../docs-site/docusaurus.config.js');
   return configure();
