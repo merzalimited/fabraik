@@ -1,7 +1,7 @@
 // Eject removes an installed repository's verified Fabraik stock files and its record and keeps everything else; this
 // module is the one home of what eject may remove. It reads and writes the repository only through its own Git runner:
-// the resolved executable, an empty hooks folder, no reference-transaction hook and no file monitor, so nothing the
-// checkout configures runs.
+// the resolved executable, an empty hooks folder, no post-index-change or reference-transaction hook, whether in that
+// folder or defined by the configuration, and no file monitor, so nothing the checkout configures runs.
 import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,12 +35,12 @@ const unavailable = (message) => failure(4, message);
 // A path is printed as it is unless it holds a character a reader could mistake for a line break or a quote.
 const shown = (path) => (quote(path).slice(1, -1) === path ? path : quote(path));
 
-/** @param {{ executable: string, root: string, hooks: string, env: NodeJS.ProcessEnv }} options */
-function ejectGit({ executable, root, hooks, env }) {
-  const config = ['-c', `core.hooksPath=${hooks}`, '-c', 'hook.reference-transaction.enabled=false', '-c', 'core.fsmonitor=false'];
+/** @param {{ executable: string, root: string, hooks: string, env: NodeJS.ProcessEnv, spawn: typeof spawnSync }} options */
+function ejectGit({ executable, root, hooks, env, spawn }) {
+  const config = ['-c', `core.hooksPath=${hooks}`, '-c', 'hook.post-index-change.enabled=false', '-c', 'hook.reference-transaction.enabled=false', '-c', 'core.fsmonitor=false'];
   /** @param {string[]} args @param {{ input?: string, allow?: number[] }} [options] */
   return (args, { input, allow = [0] } = {}) => {
-    const run = spawnSync(executable, [...config, '-C', root, ...args], { env, input, maxBuffer: Infinity });
+    const run = spawn(executable, [...config, '-C', root, ...args], { env, input, maxBuffer: Infinity });
     if (run.error || run.status === null || !allow.includes(run.status)) {
       // `detail` is Git's first error line, which a stop after removal quotes as Git wrote it.
       const detail = /** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.toString().trim().split('\n')[0] || `exit ${run.status}`);
@@ -49,6 +49,9 @@ function ejectGit({ executable, root, hooks, env }) {
     return { status: run.status, stdout: run.stdout, text: run.stdout.toString().trim() };
   };
 }
+
+/** One path Git prints, without only its trailing terminator, so a path holding a line break reads whole. @param {ReturnType<typeof ejectGit>} git @param {string[]} args */
+const gitPath = (git, args) => git(['rev-parse', ...args]).stdout.toString().replace(/\n$/, '');
 
 /** Rows of a NUL-separated Git listing, each as [fields, path]. @param {Buffer} listing */
 const rows = (listing) => listing.toString().split('\0').filter(Boolean).map((row) => {
@@ -79,9 +82,12 @@ function checkRepository(git, root) {
   const origin = git(['config', '--get', 'remote.origin.url'], { allow: [0, 1] }).text;
   if (isGithubRepository(origin, CANONICAL) || isGithubRepository(origin, 'merzalimited/fabraik')) throw refused('never eject the canonical repository; use an installed repository');
   if (git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { allow: [0, 1] }).status !== 0) throw refused('HEAD has no commit; commit the installed release first');
-  const places = git(['rev-parse', ...OPERATIONS.flatMap((name) => ['--git-path', name])]).text.split('\n');
-  const operation = OPERATIONS.find((_, at) => lstatSync(isAbsolute(places[at]) ? places[at] : join(root, places[at]), { throwIfNoEntry: false }));
+  const operation = OPERATIONS.find((name) => {
+    const place = gitPath(git, ['--git-path', name]);
+    return lstatSync(isAbsolute(place) ? place : join(root, place), { throwIfNoEntry: false });
+  });
   if (operation) throw refused(`a Git operation is in progress (${operation}); finish or abort it, then retry`);
+  if (git(['for-each-ref', '--count=1', 'refs/replace/']).text) throw refused('replacement refs present');
   const index = rows(git(['ls-files', '--stage', '-z']).stdout);
   const unmerged = index.find(([fields]) => fields[2] !== '0');
   if (unmerged) throw refused(`${quote(unmerged[1])} is unmerged in the index; resolve it, then retry`);
@@ -144,7 +150,7 @@ function classifyEject({ root, previous, recordBytes, settingsText, head, index,
     const views = [blobs.get(committed.object), blobs.get(staged.object), readFileSync(join(root, path))];
     if (!views.every((data) => data?.equals(expected))) return ['refuse modified', 'its bytes in HEAD, the index or on disk differ from the release'];
     const want = mode ?? committed.mode;
-    if (committed.mode !== want || staged.mode !== want || (mode !== undefined && honoursModes && Boolean(stat.mode & 0o100) !== (mode === '100755'))) return ['refuse modified', `its mode differs from ${want}`];
+    if (committed.mode !== want || staged.mode !== want || (honoursModes && Boolean(stat.mode & 0o100) !== (want === '100755'))) return ['refuse modified', `its mode differs from ${want}`];
     return null;
   };
   const judge = (path, refusal, verdict) => verdicts.set(path, refusal ? { verdict: refusal[0], cause: refusal[1] } : { verdict });
@@ -215,14 +221,14 @@ function dependents({ stock, deletion, index, blobs }) {
  */
 function applyProblems(git) {
   const problems = [];
-  const [gitDir, commonDir] = git(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']).text.split('\n');
-  if (gitDir === commonDir) problems.push('this checkout is not a linked worktree; run eject in a worktree made for it');
+  if (gitPath(git, ['--path-format=absolute', '--git-dir']) === gitPath(git, ['--path-format=absolute', '--git-common-dir'])) problems.push('this checkout is not a linked worktree; run eject in a worktree made for it');
   const remote = git(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { allow: [0, 1, 128] });
   const defaultBranch = remote.status === 0 && remote.text.startsWith('refs/remotes/origin/')
     && git(['show-ref', '--verify', '--quiet', remote.text], { allow: [0, 1] }).status === 0 ? remote.text.slice('refs/remotes/origin/'.length) : undefined;
   if (defaultBranch === undefined) problems.push('default branch unknown; run git remote set-head origin --auto');
   const branch = git(['symbolic-ref', '--quiet', 'HEAD'], { allow: [0, 1] });
   if (branch.status !== 0) problems.push('HEAD is detached; switch to a branch made for the eject');
+  else if (!branch.text.startsWith('refs/heads/')) problems.push('HEAD is not on a local branch');
   else if (branch.text === 'refs/heads/main' || branch.text === `refs/heads/${defaultBranch}`) problems.push(`${branch.text} is main or the default branch; switch to a branch made for the eject`);
   return { problems, branch: branch.status === 0 ? branch.text : '' };
 }
@@ -237,7 +243,8 @@ function checkOtherPaths(git, stock) {
 /**
  * Removes the deletion set with git rm and commits the result on `start`, moving only `branch` and only from `start`.
  * Before any change it rechecks everything classification relied on and refuses (exit 1) if anything moved; once
- * git rm has removed anything, a failure stops with exit 4 and makes no further change.
+ * git rm has removed anything, a failure, or a removed path back on disk before the commit, stops with exit 4 and makes
+ * no further change.
  * @param {{ git: ReturnType<typeof ejectGit>, root: string, start: string, branch: string, tag: string, stock: Set<string>, deletion: Set<string>,
  *   index: Map<string, { mode: string, object: string }>, blobs: Map<string, Buffer>, log: (line: string) => void,
  *   faults: { beforeBoundary?: () => void, afterRemove?: () => void } }} state
@@ -262,7 +269,7 @@ function applyEject({ git, root, start, branch, tag, stock, deletion, index, blo
     const detail = /** @type {{ detail?: string }} */ (error).detail ?? /** @type {Error} */ (error).message;
     let current;
     try { current = git(['rev-parse', '--verify', `${branch}^{commit}`]).text; } catch (readError) { current = `a commit Git could not read (${/** @type {{ detail?: string }} */ (readError).detail})`; }
-    log(`eject stopped after git rm: ${detail}. Eject did not move ${branch}; it still holds ${current}. This worktree is disposable: its only changes are eject's own removals. Discard it and run eject again in a fresh worktree; every removed file is still in ${start}.`);
+    log(`eject stopped after git rm: ${detail}. Eject did not move ${branch}; it still holds ${current}. Untracked and ignored files were not touched. To restore the removed files, run git restore --source=${start} --staged --worktree :/ in this worktree.`);
     return 4;
   };
   try {
@@ -279,6 +286,8 @@ function applyEject({ git, root, start, branch, tag, stock, deletion, index, blo
   let commit;
   try {
     faults.afterRemove?.();
+    const left = [...deletion].find((path) => lstatSync(join(root, path), { throwIfNoEntry: false }));
+    if (left !== undefined) throw new Error(`git rm left ${shown(left)} on disk`);
     const tree = git(['write-tree']).text;
     commit = git(['commit-tree', tree, '-p', start, '-m', `Eject Fabraik stock files of ${tag}`]).text;
     git(['update-ref', '-m', 'eject', branch, commit, start]);
@@ -293,18 +302,18 @@ function applyEject({ git, root, start, branch, tag, stock, deletion, index, blo
  * Eject's command. With `dryRun` it reports each path's verdict and whether apply could run here, and changes nothing;
  * without it, it commits the removal of the deletion set on the checked-out branch. Exits 0 would proceed or ejected,
  * 1 refused with nothing changed, 2 usage, 4 the release or Git unavailable, or stopped after git rm. `env` and
- * `platform` choose the Git executable and its environment. `faults` is the test seam around apply's boundary; production
- * passes none.
+ * `platform` choose the Git executable and its environment. `faults` is the test seam around apply's boundary and
+ * `spawn` the one every Git run goes through; production passes neither.
  * @param {{ target: string, from?: string, dryRun?: boolean, exec: (args: string[]) => unknown, log: (line: string) => void, env: NodeJS.ProcessEnv, platform?: NodeJS.Platform,
- *   faults?: { beforeBoundary?: () => void, afterRemove?: () => void } }} options
+ *   faults?: { beforeBoundary?: () => void, afterRemove?: () => void }, spawn?: typeof spawnSync }} options
  */
-export async function runEject({ target, from, dryRun = false, exec, log, env, platform = process.platform, faults = {} }) {
+export async function runEject({ target, from, dryRun = false, exec, log, env, platform = process.platform, faults = {}, spawn = spawnSync }) {
   if (from !== undefined && !validReleaseTag(from)) { log('usage: --from must name a numbered release tag'); return 2; }
   const executable = gitExecutable({ platform, env });
   if (executable === null) { log('eject unavailable: local Git is unavailable; put the folder holding git.exe on PATH as an absolute path, then retry; nothing was changed'); return 4; }
   const hooks = mkdtempSync(join(tmpdir(), 'fabraik-eject-hooks-'));
   try {
-    return await ejectRepository({ target, from, dryRun, exec, log, env, platform, executable, hooks, faults });
+    return await ejectRepository({ target, from, dryRun, exec, log, env, platform, executable, hooks, faults, spawn });
   } catch (error) {
     const { message, status = 1 } = /** @type {Error & { status?: number }} */ (error);
     log(`eject ${status === 4 ? 'unavailable' : 'refused'}: ${message}; nothing was changed`);
@@ -316,17 +325,17 @@ export async function runEject({ target, from, dryRun = false, exec, log, env, p
 
 /**
  * @param {{ target: string, from?: string, dryRun: boolean, exec: (args: string[]) => unknown, log: (line: string) => void, env: NodeJS.ProcessEnv, platform: NodeJS.Platform,
- *   executable: string, hooks: string, faults: { beforeBoundary?: () => void, afterRemove?: () => void } }} options
+ *   executable: string, hooks: string, faults: { beforeBoundary?: () => void, afterRemove?: () => void }, spawn: typeof spawnSync }} options
  */
-async function ejectRepository({ target, from, dryRun, exec, log, env, platform, executable, hooks, faults }) {
+async function ejectRepository({ target, from, dryRun, exec, log, env, platform, executable, hooks, faults, spawn }) {
   let root;
   try {
     // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, the typed root goes to Git -C and sameDirectory and anchors every file read
     root = realpathSync(resolve(target));
   } catch (error) { throw refused(`the target cannot be read (${/** @type {NodeJS.ErrnoException} */ (error).code}); name the top folder of a Git worktree with --target DIR`); }
   let cleared;
-  try { cleared = gitEnvironment(undefined, { executable, env, cwd: root, platform, spawnSync }); } catch (error) { throw unavailable(/** @type {Error} */ (error).message); }
-  const git = ejectGit({ executable, root, hooks, env: { ...cleared, GIT_OPTIONAL_LOCKS: '0' } });
+  try { cleared = gitEnvironment(undefined, { executable, env, cwd: root, platform, spawnSync: spawn }); } catch (error) { throw unavailable(/** @type {Error} */ (error).message); }
+  const git = ejectGit({ executable, root, hooks, env: { ...cleared, GIT_OPTIONAL_LOCKS: '0' }, spawn });
   const top = git(['rev-parse', '--show-toplevel'], { allow: [0, 128] });
   if (top.status !== 0 || !sameDirectory(top.text, root)) throw refused('the target is not the top folder of a Git worktree; name it with --target DIR');
 
