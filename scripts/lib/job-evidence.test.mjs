@@ -2171,6 +2171,28 @@ test('ANTI-REGRESSION job-evidence: a Home checkout the Home refuses starts no p
   assert.equal(run.status, EXIT_INVALID, said(run));
 });
 
+// new behaviour
+test('ANTI-REGRESSION job-evidence: a Home checkout the Home admits is still admitted and reported under an inherited GIT_DIR and GIT_WORK_TREE naming another repository', (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-scrubbed-', { home: {}, clone: {} });
+  const cacheEnv = lockHomeLane(git, home, base);
+  commitNote(git, worktree);
+  const other = makeGitFixture('home-scrubbed-other', { branchFiles: { 'scripts/lib/other.mjs': 'export const other = 2;\n' } });
+  const head = git(worktree, 'rev-parse', 'HEAD');
+  assert.notEqual(head, other.head, 'the two checkouts hold different heads');
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'document'], '',
+    { ...process.env, ...cacheEnv, GIT_DIR: join(other.dir, '.git'), GIT_WORK_TREE: other.dir });
+
+  assert.notEqual(run.status, EXIT_INVALID, said(run));
+  const line = `${laneLine({
+    lane: 'document', route: 'inert', main: git(clone, 'rev-parse', 'origin/main'), head,
+    policy: sha256(`${HOME_LANE_POLICY}\0enrolled`),
+  })} homeMain=${git(home, 'rev-parse', 'origin/main')} release=${HOME_LOCK.digest}`;
+  assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
+  const heads = said(run).split('\n').filter((text) => text.startsWith('Head: ')).map((text) => text.split(' ')[1]);
+  assert.deepEqual(heads, [head], said(run));
+});
+
 // Fixtures for `--pre-review`: a worklog of one mutation triplet (pass, red, restored on lines 1 to 3) and a declaration file.
 const PRE_TITLE = 'foo works when set';
 const PRE_COMMAND = ['node', '--test', '--test-name-pattern=foo works', 'scripts/lib/x.test.mjs'];
