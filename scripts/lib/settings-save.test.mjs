@@ -280,12 +280,62 @@ test('settings state prints fetched main\'s seats and the cap after fetching ori
     assert.equal(seats['claude.explorer'].maxTurns, 20);
     assert.equal(seats['codex.explorer'].model, 'gpt-6-luna');
 
-    // Origin that cannot be fetched fails loudly: exit 1, the cause on stderr and nothing on stdout.
+    // Origin that cannot be fetched fails loudly: exit 1, the cause on stderr and no project on stdout.
     renameSync(remote, join(root, 'moved-aside'));
     const failed = state();
     assert.equal(failed.status, 1, output(failed));
-    assert.equal(failed.stdout, '');
+    assert.ok(!failed.stdout.includes('"project"'), failed.stdout);
     assert.match(failed.stderr, /^settings: /m);
+  });
+});
+
+// The machine's lead file under the fixture's XDG_CONFIG_HOME, written as `text`.
+const writeLead = (env, text) => write(join(env.XDG_CONFIG_HOME, 'fabraik', 'lead.json'), text);
+
+// Card #104 review repair, claim H: the cap is read before the fetch and apart from the project.
+// new behaviour
+test('settings state reads the cap apart from the project: a cap problem keeps the seats and a failed fetch still prints the cap', () => {
+  withSaveRemote({}, ({ repo, remote, root, env }) => {
+    const state = () => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'state'], { cwd: repo, encoding: 'utf8', env });
+
+    // A cap the lead file cannot give is the document's cap problem, the seats still printed.
+    writeLead(env, '{"cap":0}\n');
+    const broken = state();
+    assert.equal(broken.status, 0, output(broken));
+    const document = JSON.parse(broken.stdout);
+    assert.equal(typeof document.cap?.problem, 'string', `the cap is a problem: ${JSON.stringify(document.cap)}`);
+    assert.deepEqual(document.project.seats.map(({ runtime, seat }) => `${runtime}.${seat}`).sort(), ['claude.explorer', 'codex.explorer']);
+
+    // A failed fetch still prints the cap the lead file holds, alone, and exits 1 with the cause on stderr.
+    writeLead(env, '{"cap":3}\n');
+    renameSync(remote, join(root, 'moved-aside'));
+    const offline = state();
+    assert.equal(offline.status, 1, output(offline));
+    assert.deepEqual(JSON.parse(offline.stdout), { cap: 3 });
+    assert.match(offline.stderr, /^settings: /m);
+  });
+});
+
+// Card #104 review repair, claim K: the readers' refusals can quote the settings file, so state prints a fixed sentence
+// naming the file in their place. The marker stands for a private value pasted into a field of the wrong shape.
+// new behaviour
+test('settings state never prints the settings file\'s content in a refusal', () => {
+  withSaveRemote({}, ({ repo, env, advanceMain }) => {
+    const MARKER = 'SYNTHETIC_PRIVATE_MARKER';
+    const state = () => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'state'], { cwd: repo, encoding: 'utf8', env });
+
+    writeLead(env, `{"cap":"${MARKER}"}\n`);
+    const capRead = state();
+    assert.ok(!output(capRead).includes(MARKER), `the cap file's content is printed: ${output(capRead)}`);
+    assert.equal(capRead.status, 0, output(capRead));
+    assert.ok(JSON.parse(capRead.stdout).cap.problem.includes('lead.json'), `the cap problem names its file: ${capRead.stdout}`);
+
+    writeLead(env, '{"cap":3}\n');
+    advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ planApproval: [MARKER] })));
+    const projectRead = state();
+    assert.ok(!output(projectRead).includes(MARKER), `the settings file's content is printed: ${output(projectRead)}`);
+    assert.notEqual(projectRead.status, 0, 'a project that cannot be read fails');
+    assert.ok(projectRead.stderr.includes(SETTINGS_PATH), `the refusal names the settings file: ${projectRead.stderr}`);
   });
 });
 

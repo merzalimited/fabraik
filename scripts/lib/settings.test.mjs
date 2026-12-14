@@ -368,7 +368,8 @@ syncBuiltinESMExports();
   assertUntouched();
 });
 
-// A checkout of a scratch bare origin whose main holds a project settings file at `waitForOwner` and an empty manifest.
+// A checkout of a scratch bare origin whose main holds a project settings file at `waitForOwner`, an empty manifest and
+// a push gate and pre-push hook that admit every push, with its own committer, so a save can land on it.
 function checkoutWith(waitForOwner) {
   const base = folder();
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))), GIT_CONFIG_GLOBAL: join(base, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
@@ -381,8 +382,16 @@ function checkoutWith(waitForOwner) {
   mkdirSync(join(root, '.agents'));
   writeFileSync(join(root, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner }));
   writeFileSync(join(root, '.agents', 'factory-manifest.json'), JSON.stringify({ canonical: 'example/workflow', entries: [] }));
+  const gates = [join('scripts', 'gates', 'pre-push-main'), join('.githooks', 'pre-push')];
+  for (const gate of gates) {
+    mkdirSync(dirname(join(root, gate)), { recursive: true });
+    writeFileSync(join(root, gate), '#!/bin/sh\nexit 0\n');
+  }
   git(root, 'add', '-A');
+  git(root, 'update-index', '--chmod=+x', ...gates);
   git(root, 'commit', '-q', '-m', 'main');
+  // The save commits from the process's own environment, so the checkout carries the committer itself.
+  for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@test.dev'], ['commit.gpgsign', 'false']]) git(root, 'config', key, value);
   git(root, 'remote', 'add', 'origin', origin);
   git(root, 'push', '-q', 'origin', 'HEAD:main');
   return { root, oid: git(root, 'rev-parse', 'HEAD') };
@@ -424,4 +433,32 @@ test('settings: --project and --clone target the enrolled clone for state and ma
     assert.notEqual(refused.errors.join(''), '', refused.output);
   }
   assert.deepEqual(asked, []);
+});
+
+// Card #104 review repair, evidence E1: a save through the pair lands on the clone's origin main, not the working root's.
+// existing behaviour
+test('settings main through --project and --clone saves to the clone\'s main and leaves the working root\'s main', async () => {
+  const target = checkoutWith('on-screen');
+  const working = checkoutWith('on-screen');
+  // As checkoutWith runs git: a variable such as GIT_DIR a hook sets would point git at another repository.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
+  const originMain = (root) => git(root, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0];
+  const printed = [];
+  const errors = [];
+  const code = await main(['main', 'planApproval=true', '--project=flowgauge', `--clone=${target.root}`], {
+    root: working.root,
+    env: { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() },
+    enrolled: () => ({ root: target.root }),
+    print: (line) => printed.push(line),
+    printError: (line) => errors.push(line),
+    printProgress: () => {},
+  });
+  assert.equal(code, 0, [...printed, ...errors].join('\n'));
+  const landed = originMain(target.root);
+  assert.notEqual(landed, target.oid, "the clone's origin main moved");
+  assert.deepEqual(printed, [`Saved to main as ${landed}`]);
+  const settings = JSON.parse(git(target.root, 'show', `${landed}:.agents/factory-settings.json`));
+  assert.equal(settings.planApproval, true, 'the saved commit holds the change');
+  assert.equal(originMain(working.root), working.oid, "the working root's origin main did not move");
 });
