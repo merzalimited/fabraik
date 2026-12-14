@@ -30,6 +30,9 @@
 //                                                `<terminal>` until `<until>`, ISO 8601 with an offset, at most 24 hours ahead
 //   node queue.mjs delegate <off|status> --home <dir>
 //                                                close the Chief delegation window, or print whether one is open
+//   node queue.mjs delegate check <terminal> --home <dir>
+//                                                print the open window and the Class-B ask waiting in `<terminal>` for the
+//                                                Coordinator to forward to Chief, once the window's Chief is proved
 //
 // Exit 0: done. 1: it could not (the reason is one line on stderr). 2: any other argument shape, refused before any
 // read or write. 5: the project's Coordinator is already open. The panel's state is under <home>/fabraik-queue/:
@@ -189,7 +192,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -2625,10 +2628,9 @@ function openWindow(current, record, now) {
   return current;
 }
 
-// Throws unless this process runs in the window's Chief terminal `chief.address`, that terminal is still the live one the
-// window was opened with, and this process descends from the Chief process, which still has its recorded start time.
-function proveChiefCaller(chief, caller, readTerminal, processOf) {
-  if (caller !== chief.address) throw new Error(CALLER_NOT_CHIEF);
+// Chief's terminal `chief.address` as `readTerminal` reads it, or throws unless it is still the live one the window was
+// opened with.
+function liveChiefTerminal(chief, readTerminal) {
   let terminal;
   try {
     terminal = readTerminal(chief.address);
@@ -2637,6 +2639,14 @@ function proveChiefCaller(chief, caller, readTerminal, processOf) {
     throw new Error(`Chief's terminal ${chief.address} could not be read (${code ?? (status ? `terminal read exit ${status}` : 'invalid JSON')})`);
   }
   if (!isObject(terminal) || terminal.state !== 'live' || terminal.created_ms !== chief.createdMs) throw new Error(CHIEF_TERMINAL_CHANGED);
+  return terminal;
+}
+
+// Throws unless this process runs in the window's Chief terminal `chief.address`, that terminal is still the live one the
+// window was opened with, and this process descends from the Chief process, which still has its recorded start time.
+function proveChiefCaller(chief, caller, readTerminal, processOf) {
+  if (caller !== chief.address) throw new Error(CALLER_NOT_CHIEF);
+  liveChiefTerminal(chief, readTerminal);
   if (processOf(chief.pid)?.start !== chief.start || !descendsFrom(process.pid, chief.pid, processOf)) throw new Error(CHIEF_PROCESS_GONE);
 }
 
@@ -2736,10 +2746,26 @@ export function delegateOff({ home }) {
   });
 }
 
+// What the Coordinator forwards to Chief: the open window and the Class-B ask waiting in `terminal`, printed only where the
+// window's Chief terminal is still the live one, its process still the recorded one and below that terminal's own; it throws
+// why not, so a Class-A ask, a closed window or a replaced Chief forwards nothing.
+function delegateCheck({ home, terminal }) {
+  if (process.platform !== 'linux') throw new Error(NEEDS_LINUX);
+  const current = readDelegation(delegationPaths(home).delegation);
+  const { window, chief } = openWindow(current, { window: current?.window }, Date.now);
+  const chiefTerminal = liveChiefTerminal(chief, hcTerminal);
+  if (readProcess(chief.pid)?.start !== chief.start || !descendsFrom(chief.pid, chiefTerminal.pid)) throw new Error(CHIEF_PROCESS_GONE);
+  const ask = waitingAsk(home, terminal, JSON.parse(waitingMenuJson({ home, terminal })).askId);
+  const [q] = ask.questions ?? [];
+  const { checkpoint } = chiefCheckpoint(ask, { answers: { [menuQuestionKey(ask, q)]: { choices: [q.options[0].label] } } });
+  return JSON.stringify({ window, chief: chief.address, terminal, askId: ask.id, card: ask.card, checkpoint });
+}
+
 const DELEGATE = {
   on: ({ home, operands: [terminal, end] }) => delegateOn({ home, terminal, end }),
   off: delegateOff,
   status: ({ home }) => JSON.stringify(delegationStatus(readDelegation(delegationPaths(home).delegation))),
+  check: ({ home, operands: [terminal] }) => delegateCheck({ home, terminal }),
 };
 
 const COMMANDS = {
@@ -2754,7 +2780,8 @@ const COMMANDS = {
   'show-first': ({ home, operands: [key, state] }) => markCard({ home, key, state }),
   'waiting-menu': ({ home, operands: [terminal] }) => waitingMenu({ home, terminal }),
   'answer-menu': ({ home, operands: [terminal, askId, , payload] }) => answerMenu({ home, terminal, askId, payload }),
-  'open-coordinator': ({ home, operands: [repository, runtime] }) => openCoordinator({ home, repository, runtime }),  delegate: ({ home, operands: [verb, ...rest] }) => DELEGATE[verb]({ home, operands: rest }),
+  'open-coordinator': ({ home, operands: [repository, runtime] }) => openCoordinator({ home, repository, runtime }),
+  delegate: ({ home, operands: [verb, ...rest] }) => DELEGATE[verb]({ home, operands: rest }),
 };
 
 const isValue = (value) => Boolean(value) && !value.startsWith('--');
@@ -2767,7 +2794,7 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // `<repository>#<card>` key and `on` or `off`; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
 // name, a 32-hex ask id and `--answer` with the answer record as JSON; `notify` only an optional `--initialize`;
 // `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
-// end, or `off` or `status` alone.
+// end, `check` with a terminal name, or `off` or `status` alone.
 const OPERANDS = {
   notify: (operands) => operands.length === 0 || (operands.length === 1 && operands[0] === '--initialize'),
   refresh: ([terminals, ...extra]) => !terminals?.startsWith('-') && extra.length === 0,
@@ -2785,9 +2812,12 @@ const OPERANDS = {
   'waiting-menu': ([terminal, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && extra.length === 0,
   'answer-menu': ([terminal, askId, flag, payload, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && MENU_ASK_ID.test(askId ?? '')
     && flag === '--answer' && isString(payload) && extra.length === 0,
-  'open-coordinator': ([repository, runtime, ...extra]) => isValue(repository) && COORDINATOR_RUNTIMES.includes(runtime) && extra.length === 0,  delegate: ([verb, terminal, end, ...extra]) => (verb === 'on'
-    ? MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && isValue(end) && extra.length === 0
-    : (verb === 'off' || verb === 'status') && terminal === undefined),
+  'open-coordinator': ([repository, runtime, ...extra]) => isValue(repository) && COORDINATOR_RUNTIMES.includes(runtime) && extra.length === 0,
+  delegate: ([verb, terminal, end, ...extra]) => {
+    if (verb === 'on') return MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && isValue(end) && extra.length === 0;
+    if (verb === 'check') return MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && end === undefined;
+    return (verb === 'off' || verb === 'status') && terminal === undefined;
+  },
 };
 
 export async function main(argv = process.argv.slice(2)) {
