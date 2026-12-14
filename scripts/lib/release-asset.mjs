@@ -32,8 +32,9 @@ function treeOf(root, revision) {
   /** @type {Map<string, { mode: string, kind: string, object: string }>} */
   const tree = new Map();
   // latin1 keeps one character per byte, so a row splits and re-encodes without loss. A name that is not valid UTF-8 is
-  // left out: no manifest path, a JSON string, can name it, and a lossy decoding could make it equal one.
-  const names = new TextDecoder('utf-8', { fatal: true });
+  // left out: no manifest path, a JSON string, can name it, and a lossy decoding could make it equal one. A leading byte
+  // order mark is kept as part of the name.
+  const names = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   for (const row of git(root, ['ls-tree', '-r', '-z', revision]).toString('latin1').split('\0').filter(Boolean)) {
     const tab = row.indexOf('\t');
     const [mode, kind, object] = row.slice(0, tab).split(' ');
