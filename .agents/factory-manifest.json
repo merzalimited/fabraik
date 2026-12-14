@@ -1437,7 +1437,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "001ee5fc01cafb8144dd61640af25d4f0f02a7108c3e72a9f56ea698cdd14271"
+      "sha256": "86bb31a7069329f0a18b02433ee47423077321fbecfd273b3c8952724b759e48"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1573,7 +1573,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "f026cdce8ee9cfb4f61b1d73d6747e5e9681b54d06f36bbd924669e0c183baf8"
+      "sha256": "03ad108bfde023a6531106803be7138343ed471c9a1bad0bb0a0e272018489a8"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1909,11 +1909,11 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "367530b523f07d398e31683ba4ea90f1c0b3d441cb25154cec6303f95c64059b"
+      "sha256": "2af07a85d2da40a2d5898833c52fa63511a7acdd7c34861e85f0d362a7957f8c"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "76eef4bf8e26163eee80e261d8dbc1f48b864c14749817f3cc8fabe437260fae"
+      "sha256": "ea9973dad72bfb74df3c786a30e45815d3277957ced4b665ffa2473d65f15665"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "99cae0b4e76f2496169a58b68f62142dc49b49989c7af3a4d959f14fa7610521"
+      "sha256": "719cc31dcd953b76da0eccbbce0253bc1a52ec2f3c279d8ceee4fff044084fcc"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

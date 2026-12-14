@@ -719,7 +719,7 @@ function assertAdmitsMarkedDeliveryPush(t, runtime) {
 // Oracle: a live native Codex job must have a proven binding before publication, even without launch marks.
 // Recurring cost: one disposable Git fixture and bounded hook starts, no network.
 test('929 recognizes a Herdr child without a launch mark and refuses missing proven binding', { skip: without('codex') || withoutStandInGh }, (t) => {
-  const { dir, hookRaw } = guardFixture(t, 'codex', 'job/7');
+  const { dir, git, hookRaw } = guardFixture(t, 'codex', 'job/7');
   const root = join(dir, 'repo');
   const gh = standInGh(dir);
   const readTerminal = ['get', 't14g', '--json'];
@@ -754,7 +754,14 @@ test('929 recognizes a Herdr child without a launch mark and refuses missing pro
   }), { ...nativeEnv, FABRAIK_COORDINATED_JOB: undefined, ...marks });
 
   const merge = 'gh pr merge --auto --squash --delete-branch 12';
-  const ordinary = run(merge, { HC_TERMINAL_ID: undefined, HC_SESSION: undefined });
+  // The ordinary merge's settings hold, read through its own gh: pull request 12 is at HEAD, whose settings file is
+  // fetched main's.
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'root');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const ordinaryBin = join(dir, 'ordinary-bin');
+  mkdirSync(ordinaryBin);
+  standInHerdrRead(ordinaryBin, ordinaryBin, 'gh', [[['pr', 'view', '12', '--json', 'number,headRefOid'], { number: 12, headRefOid: git('rev-parse', 'HEAD') }]]);
+  const ordinary = run(merge, { HC_TERMINAL_ID: undefined, HC_SESSION: undefined, PATH: ordinaryBin + delimiter + nativeEnv.PATH });
   assert.equal(ordinary.status, 0, ordinary.stderr);
   assert.deepEqual(hcCalls(), [], 'an ordinary Codex session needs no Herdr lookup');
   const harmless = run('git status');
@@ -1551,7 +1558,7 @@ test('929 refuses unverifiable Codex Herdr bind callbacks', { skip: without('cod
 
 // Herdr's default core exports the terminal address without the isolated core's session variable.
 test('929 preserves ordinary Codex on the default Herdr core', { skip: without('codex') || withoutStandInGh }, (t) => {
-  const { dir, hook } = guardFixture(t, 'codex', 'job/7');
+  const { dir, git, hook } = guardFixture(t, 'codex', 'job/7');
   const root = join(dir, 'repo');
   const gh = standInGh(dir);
   const readTerminal = ['get', 't10', '--json'];
@@ -1560,7 +1567,14 @@ test('929 preserves ordinary Codex on the default Herdr core', { skip: without('
     foreground: { name: 'codex', argv: ['codex', '--no-daemon'], cwd: root },
   }]]);
   const merge = 'gh pr merge --auto --squash --delete-branch 12';
-  const env = { PATH: `${gh.bin}${delimiter}${process.env.PATH}`, HC_SESSION: undefined, FABRAIK_COORDINATED_JOB: undefined };
+  // The ordinary merge's settings hold, read through its own gh ahead of the stand-in: pull request 12 is at HEAD, whose
+  // settings file is fetched main's.
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'root');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const settingsBin = join(dir, 'settings-bin');
+  mkdirSync(settingsBin);
+  standInHerdrRead(settingsBin, settingsBin, 'gh', [[['pr', 'view', '12', '--json', 'number,headRefOid'], { number: 12, headRefOid: git('rev-parse', 'HEAD') }]]);
+  const env = { PATH: `${settingsBin}${delimiter}${gh.bin}${delimiter}${process.env.PATH}`, HC_SESSION: undefined, FABRAIK_COORDINATED_JOB: undefined };
   const outside = hook(merge, { ...env, HC_TERMINAL_ID: undefined });
   assert.equal(outside.status, 0, outside.stderr);
   assert.deepEqual(hcCalls(), [], 'an ordinary Codex session outside Herdr needs no native lookup');
@@ -1849,12 +1863,17 @@ function assertHomeMergeBinding(t, runtime) {
   linked(gitlab, 'job/12', join(home, 'worktrees/gitlab/job-12'));
   linked(hostile, 'feature-13', join(hostile, '.claude/worktrees/job-13'));
 
+  const head = git('-C', job7, 'rev-parse', 'HEAD');
+  // The merge's settings hold: pull request 12 is at job 7's HEAD, whose settings file is fetched main's.
+  git('-C', proj, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  standInHerdrRead(dir, bin, 'gh', [[['pr', 'view', '12', '--json', 'number,headRefOid'], { number: 12, headRefOid: head }]]);
   // Each start's exit code, and whether its stderr names `text`, or the stderr whole where it does not.
   const start = (command, text = '') => {
-    const run = hookRaw(JSON.stringify(GUARDS[runtime].payload(proj, command)), {});
+    const run = hookRaw(JSON.stringify(GUARDS[runtime].payload(proj, command)), { PATH: `${bin}${delimiter}${process.env.PATH}` });
     return { status: run.status, stderr: text !== '' && run.stderr.includes(text) ? text : run.stderr };
   };
-  const head = git('-C', job7, 'rev-parse', 'HEAD');
   assert.deepEqual({
     pinned: start(`gh pr merge --squash --delete-branch --match-head-commit ${head} --repo github.com/acme-org/proj 12`).status,
     unpinned: start('gh pr merge --squash --delete-branch --repo github.com/acme-org/proj 12', 'match-head-commit'),

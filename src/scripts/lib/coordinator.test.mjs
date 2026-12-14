@@ -6221,12 +6221,20 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     history = /** @type {string | undefined} */ (undefined), settingsRepository = /** @type {string | undefined} */ (undefined) } = {}) => {
     const { card, number, id, head, entry, additionId, thread } = fixture;
     const job = existingJob ?? world.job(card, { codex: !claude, head, thread, fetched });
-    // Given `settingsRepository`, a real repository holding `head`, the job's git answers each read made past replacement
-    // objects there and every other read as the world's job does.
-    const listed = settingsRepository && gitFor(fetched ?? settingsText(), [], { root: world.repository, registered: [{ path: job.worktree, branch: `refs/heads/job/${card}`, head }] });
-    const settingsGit = listed && {
+    // The job's git answers each read made past replacement objects, the settings verdict's, in `settingsRepository`, a
+    // real repository holding `head`, where one is given, and otherwise as a head whose settings file is fetched main's;
+    // it answers every other read as the world's job does.
+    const listed = gitFor(fetched ?? settingsText(), [], { root: world.repository, registered: [{ path: job.worktree, branch: `refs/heads/job/${card}`, head }] });
+    const unchangedSettings = (args) => {
+      if (args[1] === 'rev-parse') return `${OID}\n`;
+      if (args[1] === 'ls-tree') return `100644 ${'e'.repeat(40)} .agents/factory-settings.json\n`;
+      throw new Error(`unexpected settings read: ${args.join(' ')}`);
+    };
+    const settingsGit = {
       gitExec: (args) => {
-        if (args[0] === '--no-replace-objects') return execFileSync('git', args, { cwd: settingsRepository, encoding: 'utf8', env: gitEnvironment() });
+        if (args[0] === '--no-replace-objects') {
+          return settingsRepository ? execFileSync('git', args, { cwd: settingsRepository, encoding: 'utf8', env: gitEnvironment() }) : unchangedSettings(args);
+        }
         if (args[0] === 'remote' && args[1] === 'get-url' && args.at(-1) === 'origin') return DELIVERY_ORIGIN + '\n';
         if (args[0] === 'rev-parse' && args.includes('--show-toplevel')) return job.worktree + '\n';
         if (args[0] === 'symbolic-ref' && args.includes('HEAD')) return (args.includes('--short') ? `job/${card}` : `refs/heads/job/${card}`) + '\n';

@@ -1095,8 +1095,7 @@ test('ANTI-REGRESSION: the retired product manager option refuses no publish, an
     'gh pr merge --auto --squash --delete-branch 406',
   ];
   for (const options of [undefined, { runSession: true }]) {
-    // @ts-expect-error card 770's retired runSession option, passed on purpose to prove it restricts nothing
-    for (const command of publishing) assert.equal(blockReason(command, undefined, options), '', command);
+    for (const command of publishing) assert.equal(blockReason(command, inJob, { ...options, ...CLEAR_PUBLICATION }), '', command);
     // @ts-expect-error card 770's retired runSession option, passed on purpose to prove it restricts nothing
     assert.equal(blockReason('git push --force origin job/1', undefined, options), REASON_PUSH_FORCE);
   }
@@ -1224,6 +1223,28 @@ const OWN_CLAIM = claimBy('owner', '2026-11-04T12:05:00Z');
  * }} PreApprovedFixture
  */
 
+// The settings hold's reads where nothing changes the settings file: fetched main and every head list the same settings
+// entry and every head is local, and the pull request a ready or merge names, the current branch's 12 where it names
+// none, is at HEAD_COMMIT.
+const CLEAR_SETTINGS_READS = {
+  git: (args) => {
+    const call = `git ${args.join(' ')}`;
+    if (call === 'git --no-replace-objects rev-parse --verify --quiet refs/remotes/origin/main^{commit}') return `${'a'.repeat(40)}\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'ls-tree') return `100644 ${'e'.repeat(40)} .agents/factory-settings.json\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'cat-file' && args[2] === '-e') return '';
+    throw new Error(`unexpected read: ${call}`);
+  },
+  exec: (args) => {
+    const selectors = args.slice(2, -2);
+    if (args[0] === 'pr' && args[1] === 'view' && args.slice(-2).join(' ') === '--json number,headRefOid' && selectors.length <= 1) {
+      return JSON.stringify({ number: /^[1-9]\d*$/.test(selectors[0] ?? '') ? Number(selectors[0]) : 12, headRefOid: HEAD_COMMIT });
+    }
+    throw new Error(`unexpected read: gh ${args.join(' ')}`);
+  },
+};
+// blockReason's options for a session outside a run whose ready or merge targets a pull request with no settings change.
+const CLEAR_PUBLICATION = { publication: CLEAR_SETTINGS_READS };
+
 /**
  * @param {PreApprovedFixture} [fixture]
  * @returns {{ calls: string[], cwd: string, preApproved: import('./unsafe-git.mjs').PreApprovedRun }}
@@ -1259,7 +1280,7 @@ function preApprovedRun({
   pushTarget = 'origin/job/7',
   statuses,
   bound,
-  settingsReads,
+  settingsReads = CLEAR_SETTINGS_READS,
 } = {}) {
   const calls = [];
   // Given `squash`, its commit defaults to SQUASH_COMMIT, and it sets parents, tree and ORIG_HEAD: ORIG_HEAD is HEAD_COMMIT (null for
@@ -1383,9 +1404,8 @@ function preApprovedRun({
       if (typeof originPush === 'string') return originPush;
       throw Object.assign(new Error(originPush.message), { status: originPush.status });
     }
-    // Given `settingsReads`, any other read is the settings hold's, answered there.
-    if (settingsReads) return settingsReads.git(args);
-    throw new Error(`unexpected read: ${call}`);
+    // Any other read is the settings hold's, answered by `settingsReads`.
+    return settingsReads.git(args);
   };
   const exec = (args) => {
     const call = `gh ${args.join(' ')}`;
@@ -1433,15 +1453,15 @@ function preApprovedRun({
         },
       });
     }
-    if (settingsReads) return settingsReads.exec(args);
-    throw new Error(`unexpected read: ${call}`);
+    return settingsReads.exec(args);
   };
   return { calls, cwd, preApproved: { start, tracker, boundCard, env, exec, git, executable, listHooks, platform, ...(bound === undefined ? {} : { bound }) } };
 }
 
 const judged = (command, fixture, options = {}) => {
   const run = preApprovedRun(fixture);
-  return { reason: blockReason(command, { ...inJob, cwd: run.cwd }, { preApproved: run.preApproved, ...options }), calls: run.calls };
+  const publication = { git: run.preApproved.git, exec: run.preApproved.exec };
+  return { reason: blockReason(command, { ...inJob, cwd: run.cwd }, { preApproved: run.preApproved, publication, ...options }), calls: run.calls };
 };
 
 test('ANTI-REGRESSION: a project clone with an unset hooks path still publishes the pull request delivery forms on evidence', () => {
@@ -1619,7 +1639,7 @@ test('ANTI-REGRESSION: an --admin merge is refused in every session', () => {
     actual[command] = blockReason(command);
     expected[command] = REASON_ADMIN;
     const without = command.replace(' --admin', '');
-    actual[without] = blockReason(without);
+    actual[without] = blockReason(without, inJob, CLEAR_PUBLICATION);
     expected[without] = '';
   }
   for (const command of data) {
@@ -1644,7 +1664,7 @@ test('ANTI-REGRESSION: an --admin merge is refused in every session', () => {
 test('ANTI-REGRESSION: a quoted or escaped --admin merge is refused in every session', () => {
   const forms = ['gh pr merge --auto --squash --delete-branch 12', `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 12`];
   const spellings = ['"--admin"', String.raw`\--admin`, '--ad""min'];
-  const sessions = { plain: (command) => blockReason(command), run: (command) => judged(command).reason };
+  const sessions = { plain: (command) => blockReason(command, inJob, CLEAR_PUBLICATION), run: (command) => judged(command).reason };
   const actual = {};
   const expected = {};
   for (const [session, judge] of Object.entries(sessions)) {
@@ -1730,7 +1750,7 @@ test('ANTI-REGRESSION: a ready or merge aimed at another repository is refused i
     `GH_HOST=github.example.com ${form} 12`,
     `${form} https://github.com/other/repo/pull/3`,
   ]);
-  const sessions = { plain: (command) => blockReason(command, inJob), run: (command) => judged(command).reason };
+  const sessions = { plain: (command) => blockReason(command, inJob, CLEAR_PUBLICATION), run: (command) => judged(command).reason };
   const actual = {};
   const expected = {};
   for (const [session, judge] of Object.entries(sessions)) {
@@ -1740,7 +1760,7 @@ test('ANTI-REGRESSION: a ready or merge aimed at another repository is refused i
     }
   }
   for (const command of [`${READY_AT} 12`, `${MERGE_AT} 12`]) {
-    actual[`plain: ${command}`] = verdict(blockReason(command, inJob));
+    actual[`plain: ${command}`] = verdict(blockReason(command, inJob, CLEAR_PUBLICATION));
     expected[`plain: ${command}`] = 'admitted';
   }
   assert.deepEqual(actual, expected);
@@ -1770,7 +1790,7 @@ function homeJudged(command, entries = HOME_JOBS, env = {}) {
     calls += 1;
     return entries;
   };
-  const reason = blockReason(command, inRoot, { homeJobs, env });
+  const reason = blockReason(command, inRoot, { homeJobs, env, ...CLEAR_PUBLICATION });
   return { reason, calls };
 }
 // The substring `text` where the reason holds it, else the whole reason; an expected admission compares the reason whole.
@@ -2349,6 +2369,7 @@ function pinnedDelivery(command, fixture, { verified = true, coordinated = false
   };
   const reason = blockReason(command, { ...inJob, cwd: from ?? run.cwd }, {
     appRun,
+    publication: { git: observed(git), exec: observed(run.preApproved.exec) },
     ...options,
     preApproved: {
       ...run.preApproved, ...context, git: observed(git), exec: observed(run.preApproved.exec),
@@ -2445,7 +2466,7 @@ test('929 pins a Codex Herdr pull request merge to the checked head', (t) => {
   const appRun = { verified: false, appRun: true };
   assert.equal(pinnedDelivery(MERGE, {}, appRun).reason, '', 'legacy auto-merge');
   assert.equal(pinnedDelivery(PINNED_MERGE, { pinnedPull: PINNED_PULL }, appRun).reason, '', 'pinned merge outside verified Herdr');
-  assert.equal(blockReason(PINNED_MERGE, inJob), '', 'ordinary merge');
+  assert.equal(blockReason(PINNED_MERGE, inJob, CLEAR_PUBLICATION), '', 'ordinary merge');
 });
 
 // existing behaviour: a coordinated Claude Code Herdr job merges as a Codex Herdr job does, only through the pinned merge

@@ -1,7 +1,8 @@
 // Merge-on-evidence policy for a run session's card and origin repository. The board reads reviewHolds before
 // consulting the card's marker. The guard's publishCheck keeps a run session's publish in its own checkout and origin,
 // its push on its own branch, and its ready and merge off a card carrying show-me-first; a Herdr job also readies, merges and pushes main
-// only at the head its review named.
+// only at the head its review named. pullSettingsRefusal keeps every session's ready and merge off a pull request whose
+// settings change past Tier 2 the owner has not approved.
 // Git and GitHub reads are injected at the command boundary and default to a 15 s timeout per read.
 
 import { execFileSync } from 'node:child_process';
@@ -742,14 +743,59 @@ export function settingsVerdict({ git, head, repository }) {
   return { change: judged.change, policy: judged.change === 'none' ? null : settingsPolicy(repository, judged) };
 }
 
-// Whether `head`'s settings change holds for the owner: its raw change is held and no approval at `head` names its
-// policy. `repository` gives the pull request's repository and is called only for a held change.
-/** @param {string} head @param {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: () => { nameWithOwner: string } }} runners */
-export function settingsOwed(head, { git, exec, repository }) {
+// Whether `head`'s settings change holds for the owner: `none` or `clear` as its raw change is, `owed` where it is held
+// and no approval at `head` names its policy, `approved` where one does. `repository` gives the pull request's
+// repository and is called only for a held change.
+/** @typedef {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: () => { nameWithOwner: string } }} SettingsRunners */
+/** @param {string} head @param {SettingsRunners} runners @returns {'none' | 'clear' | 'owed' | 'approved'} */
+function settingsCoverage(head, { git, exec, repository }) {
   const judged = judgeSettingsChange(git, head);
-  if (judged.change !== 'held') return false;
+  if (judged.change !== 'held') return judged.change;
   const origin = repository();
-  return readSettingsApproval(head, { exec, repository: origin }) !== settingsPolicy(origin, judged);
+  return readSettingsApproval(head, { exec, repository: origin }) === settingsPolicy(origin, judged) ? 'approved' : 'owed';
+}
+
+/** @param {string} head @param {SettingsRunners} runners */
+export const settingsOwed = (head, runners) => settingsCoverage(head, runners) === 'owed';
+
+// The guard's settings refusal for `gh pr ready` (kind `ready`, never `--undo`) or `gh pr merge` (kind `merge`) of the
+// pull request `selector` names, the current branch's where it is undefined, judged at the head GitHub reports for it
+// with `git` and `exec` run where the command runs: a held change the owner's approval at that head does not cover is
+// refused, and a merge of an approved one unless `pin`, its --match-head-commit, is that head, so a later push cannot
+// ride the approval (AGENTS.md owner gate 2). '' admits. A read that fails refuses, so a hold it cannot judge never
+// reads as clear.
+/** @param {{ kind: 'ready' | 'merge', selector?: string, pin?: string, git: (args: string[]) => string, exec: (args: string[]) => string }} input */
+export function pullSettingsRefusal({ kind, selector, pin, git, exec }) {
+  const action = kind === 'ready' ? 'gh pr ready marks' : 'gh pr merge merges';
+  let pull;
+  try {
+    pull = JSON.parse(exec(['pr', 'view', ...(selector === undefined ? [] : [selector]), '--json', 'number,headRefOid']));
+  } catch {
+    pull = undefined;
+  }
+  const head = pull?.headRefOid;
+  if (!Number.isInteger(pull?.number) || !isText(head) || !COMMIT.test(head)) {
+    return `${action} nothing whose pull request it cannot read: name an open pull request of this repository`;
+  }
+  try {
+    git(['--no-replace-objects', 'cat-file', '-e', `${head}^{commit}`]);
+  } catch {
+    return `${action} nothing before the head ${head} of pull request #${pull.number} is local, since its settings file is judged there: fetch it`;
+  }
+  let coverage;
+  try {
+    let origin;
+    coverage = settingsCoverage(head, { git, exec, repository: () => (origin ??= originRepository({ git, exec })) });
+  } catch (error) {
+    return `${action} nothing: ${/** @type {Error} */ (error).message}`;
+  }
+  if (coverage === 'owed') {
+    return `${action} nothing while pull request #${pull.number} holds a settings change past Tier 2 that the owner's approval at its head ${head} does not cover (AGENTS.md owner gate 2)`;
+  }
+  if (coverage === 'approved' && kind === 'merge' && pin !== head) {
+    return `gh pr merge merges an owner-approved settings change only pinned to the approved head: add --match-head-commit ${head}`;
+  }
+  return '';
 }
 
 // Whether `approval` names the write-up's deferred count and its review fingerprint. Once any body defers a finding,
@@ -1262,13 +1308,28 @@ function readPinnedPull(number, origin, exec) {
 
 // The guard keeps a run session's publish in its own checkout and origin and its push on its own branch, and refuses a
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
-// push also need the head its review named, and its merge of owner-deferred findings the owner's approval at HEAD.
-// `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
+// push also need the head its review named, its merge of owner-deferred findings the owner's approval at HEAD, and its
+// ready and merge of a settings change past Tier 2 the owner's approval at HEAD (pullSettingsRefusal judges every other
+// session's). `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
 // `repository`, the owner/name a home ready or merge names, gh acts on that repository and `cwd`'s origin must be it.
 // Withdrawal to draft need not satisfy the publication policy.
 /** @type {(kind, segment, options: PublicationOptions) => string} */
 export function publishCheck(kind, segment, options) {
   return publicationDecision(kind, segment, options);
+}
+
+// The git and gh runners a publish reads with in `cwd`: an injected `git` receives `cwd` as its second argument, and
+// otherwise git runs past replacement objects for a Herdr job; given `repository`, the owner/name a home form names, gh
+// acts on it on github.com.
+/** @param {{ cwd?: string, env?: NodeJS.ProcessEnv, git?: (args: string[], cwd?: string) => string, exec?: (args: string[]) => string, platform?: NodeJS.Platform, exists?: typeof existsSync, repository?: string, herdr?: boolean, strictUtf8?: boolean }} options */
+export function publicationRunners({ cwd, env = process.env, git, exec, platform = process.platform, exists = existsSync, repository, herdr = false, strictUtf8 = false }) {
+  const lookup = { platform, env, exists };
+  return {
+    git: git ? (args) => git(args, cwd) : defaultRunner(gitExecutable(lookup), 'git.exe', { cwd, env: herdr ? { ...env, GIT_NO_REPLACE_OBJECTS: '1' } : env }),
+    exec: exec ?? defaultRunner(ghExecutable(lookup), 'gh.exe', {
+      cwd, env: repository === undefined ? env : { ...env, GH_HOST: 'github.com', GH_REPO: `github.com/${repository}` }, strictUtf8,
+    }),
+  };
 }
 
 /** @param {string} kind @param {string} segment @param {PublicationOptions} options @returns {string} */
@@ -1279,16 +1340,8 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
   const named = ['GH_REPO', 'GH_HOST'].find((name) => env[name] !== undefined);
   if (named) return refuse(`publishes nothing with ${named} set: gh would act on what it names, not on origin`);
   try {
-    const lookup = { platform, env, exists };
     const herdr = coordinated || !!codexHerdr;
-    const gitEnv = herdr ? { ...env, GIT_NO_REPLACE_OBJECTS: '1' } : env;
-    const gitPath = git ? null : gitExecutable(lookup);
-    const runners = {
-      git: git ? (args) => git(args, cwd) : defaultRunner(gitPath, 'git.exe', { cwd, env: gitEnv }),
-      exec: exec ?? defaultRunner(ghExecutable(lookup), 'gh.exe', {
-        cwd, env: repository === undefined ? env : { ...env, GH_HOST: 'github.com', GH_REPO: `github.com/${repository}` }, strictUtf8: !!codexHerdr,
-      }),
-    };
+    const runners = publicationRunners({ cwd, env, git, exec, platform, exists, repository, herdr, strictUtf8: !!codexHerdr });
     if (codexHerdr) {
       try {
         const top = runners.git(['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '');
@@ -1416,6 +1469,11 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
         if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
           return refuse("merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD");
         }
+      }
+      // HEAD's settings change past Tier 2 needs the owner's approval at HEAD of fetched main's policy; the merge is
+      // already pinned to HEAD, so a later push cannot ride it.
+      if (settingsOwed(localHead, { git: runners.git, exec: runners.exec, repository: () => origin })) {
+        return refuse(`${kind === 'ready' ? 'marks ready' : 'merges'} nothing while HEAD holds a settings change past Tier 2 that the owner's approval at HEAD does not cover`);
       }
     }
     let read;
