@@ -1,5 +1,5 @@
 // A synthetic immutable release at the gh boundary; no test contacts GitHub.
-// Recurring cost: about thirty small Git fixtures and one CLI subprocess.
+// Recurring cost: about forty-five small Git fixtures, a dozen with a linked worktree, and four CLI subprocesses.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -164,7 +164,7 @@ function ejectFixture(t, { files = {}, record = (value) => value } = {}) {
   commit('Install the fixture release');
   assert.equal(git(['status', '--porcelain']), '');
   return {
-    root, target, git, put,
+    root, target, git, put, gitEnv,
     env: { ...process.env, ...isolation },
     state: () => ({ files: snapshot(target), head: git(['rev-parse', 'HEAD']), index: git(['ls-files', '--stage', '-z']) }),
     /** @param {(options: Record<string, unknown>) => Promise<number>} runEject @param {Record<string, unknown>} [overrides] */
@@ -174,6 +174,69 @@ function ejectFixture(t, { files = {}, record = (value) => value } = {}) {
       return { status, lines };
     },
   };
+}
+
+// The hand list of the fixture's deletion set, in Git's path order, and of what eject keeps.
+const REMOVED = Object.keys(VERIFIED).filter((path) => VERIFIED[path].startsWith('remove')).sort();
+const KEPT_PATHS = Object.keys(VERIFIED).filter((path) => VERIFIED[path].startsWith('keep'));
+
+/**
+ * An ejectFixture made ready for apply: `trunk` is origin's identified default branch, the repository holds a committer
+ * identity, and the target is a linked worktree at `worktree` on a new `branch`, on `trunk` itself (the main checkout
+ * moving to `work` to free it), or detached when `branch` is null. `start` is the commit the worktree begins at.
+ * @param {import('node:test').TestContext} t
+ * @param {{ branch?: string | null, files?: Record<string, string | null> }} [options]
+ */
+function applyFixture(t, { branch = 'eject', files } = {}) {
+  const main = ejectFixture(t, { files });
+  main.git(['config', 'user.name', 'Fixture']);
+  main.git(['config', 'user.email', 'fixture@example.invalid']);
+  main.git(['update-ref', 'refs/remotes/origin/trunk', 'HEAD']);
+  main.git(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk']);
+  const target = join(main.root, 'worktree');
+  if (branch === 'trunk') main.git(['switch', '--quiet', '-c', 'work']);
+  main.git(['worktree', 'add', '--quiet', ...(branch === null ? ['--detach', target] : branch === 'trunk' ? [target, 'trunk'] : ['-b', branch, target])]);
+  /** @param {string[]} args */
+  const git = (args) => {
+    const run = spawnSync('git', ['-C', target, ...args], { encoding: 'utf8', env: main.gitEnv });
+    assert.equal(run.status, 0, run.stderr); return run.stdout;
+  };
+  return {
+    main, target, git,
+    start: git(['rev-parse', 'HEAD']).trim(),
+    /** @param {string} path @param {string} data */
+    put: (path, data) => { mkdirSync(dirname(join(target, path)), { recursive: true }); writeFileSync(join(target, path), data); },
+    // Both checkouts' files, the shared .git folder included, and the worktree's HEAD, index and every ref.
+    state: () => ({ files: { main: snapshot(main.target), worktree: snapshot(target) }, head: git(['rev-parse', '--symbolic-full-name', 'HEAD']) + git(['rev-parse', 'HEAD']), index: git(['ls-files', '--stage', '-z']), refs: git(['for-each-ref']) }),
+    /** @param {(options: Record<string, unknown>) => Promise<number>} runEject @param {Record<string, unknown>} [overrides] */
+    run: (runEject, overrides = {}) => main.run(runEject, { target, dryRun: false, ...overrides }),
+  };
+}
+
+/**
+ * Runs node scripts/fabraik.mjs with `args`, its gh a fake serving the fixture release; `fetchCalls` records any public
+ * release fetch.
+ * @param {import('node:test').TestContext} t @param {ReturnType<typeof ejectFixture>} fixture @param {string[]} args
+ */
+function runCli(t, fixture, args) {
+  const fake = installFakeGh('fabraik-eject-gh-', `const args = process.argv.slice(2);
+const attest = (() => {
+  const { readFileSync } = require('node:fs'); const { createHash } = require('node:crypto'); const { isAbsolute } = require('node:path');
+  return ${attestationReply};
+})();
+const replies = JSON.parse(process.env.FAKE_REPLIES);
+if (args[0] === 'release') {
+  try { process.stdout.write(attest(args, JSON.parse(process.env.FAKE_ATTESTED))); } catch (error) { process.stderr.write(error.message); process.exitCode = 2; }
+} else if (args[0] === 'api' && Object.hasOwn(replies, args[1])) process.stdout.write(replies[args[1]]);
+else { process.stderr.write('unexpected gh invocation'); process.exitCode = 2; }`);
+  t.after(() => fake.cleanup());
+  const publicReplies = join(fixture.root, 'public-replies.json');
+  const fetchCalls = join(fixture.root, 'fetch-calls.ndjson');
+  writeFileSync(publicReplies, '{}');
+  writeFileSync(fetchCalls, '');
+  const env = fake.env({ ...fixture.env, FAKE_REPLIES: JSON.stringify(REPLIES.gh), FAKE_ATTESTED: JSON.stringify(REPLIES.attested), FAKE_PUBLIC_RELEASE: publicReplies, FAKE_RELEASE_CALLS: fetchCalls });
+  const cli = fileURLToPath(new URL('../fabraik.mjs', import.meta.url));
+  return { run: spawnSync(process.execPath, [releaseFetchPreload, cli, ...args], { encoding: 'utf8', env }), fetchCalls };
 }
 
 test('eject dry run lists every verified stock file and the record, keeps the manual, customer-owned and custom files, and writes nothing', async (t) => {
@@ -381,28 +444,156 @@ test('eject dry run refuses a retained file importing a removed module, a workfl
 
 test('node scripts/fabraik.mjs eject --dry-run reports the verdicts and leaves HEAD, index and files unchanged', (t) => {
   const fixture = ejectFixture(t);
-  const fake = installFakeGh('fabraik-eject-gh-', `const args = process.argv.slice(2);
-const attest = (() => {
-  const { readFileSync } = require('node:fs'); const { createHash } = require('node:crypto'); const { isAbsolute } = require('node:path');
-  return ${attestationReply};
-})();
-const replies = JSON.parse(process.env.FAKE_REPLIES);
-if (args[0] === 'release') {
-  try { process.stdout.write(attest(args, JSON.parse(process.env.FAKE_ATTESTED))); } catch (error) { process.stderr.write(error.message); process.exitCode = 2; }
-} else if (args[0] === 'api' && Object.hasOwn(replies, args[1])) process.stdout.write(replies[args[1]]);
-else { process.stderr.write('unexpected gh invocation'); process.exitCode = 2; }`);
-  t.after(() => fake.cleanup());
-  const publicReplies = join(fixture.root, 'public-replies.json');
-  const fetchCalls = join(fixture.root, 'fetch-calls.ndjson');
-  writeFileSync(publicReplies, '{}');
-  writeFileSync(fetchCalls, '');
-  const env = fake.env({ ...fixture.env, FAKE_REPLIES: JSON.stringify(REPLIES.gh), FAKE_ATTESTED: JSON.stringify(REPLIES.attested), FAKE_PUBLIC_RELEASE: publicReplies, FAKE_RELEASE_CALLS: fetchCalls });
-  const cli = fileURLToPath(new URL('../fabraik.mjs', import.meta.url));
   const before = fixture.state();
-  const run = spawnSync(process.execPath, [releaseFetchPreload, cli, 'eject', '--dry-run', '--target', fixture.target], { encoding: 'utf8', env });
+  const { run, fetchCalls } = runCli(t, fixture, ['eject', '--dry-run', '--target', fixture.target]);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.equal(run.stderr, '');
   assertVerdicts(run.stdout.split('\n'), VERIFIED);
   assert.equal(readFileSync(fetchCalls, 'utf8'), '');
   assert.deepEqual(fixture.state(), before);
+});
+
+/** The deletion set of the commit at HEAD, as Git's name-status lines. @param {ReturnType<typeof applyFixture>} fixture */
+const ejected = (fixture) => fixture.git(['diff', '--no-renames', '--name-status', 'HEAD~1', 'HEAD']).split('\n').filter(Boolean);
+
+test('eject commits exactly the verified stock removals and the record on the pinned parent and keeps the manual, customer-owned, custom and untracked files', async (t) => {
+  const fixture = applyFixture(t);
+  // Untracked, inside a folder whose stock file goes.
+  const untracked = '.agents/skills/demo/notes.md';
+  fixture.put(untracked, '# Notes\n');
+  const before = fixture.state().files.worktree;
+  const { runEject } = await loadEject();
+  const { status, lines } = await fixture.run(runEject);
+  assert.equal(status, 0, lines.join('\n'));
+  assert.equal(fixture.git(['symbolic-ref', 'HEAD']).trim(), 'refs/heads/eject');
+  assert.deepEqual(fixture.git(['rev-list', '--parents', '--max-count=1', 'HEAD']).trim().split(' ').slice(1), [fixture.start]);
+  assert.deepEqual(ejected(fixture), REMOVED.map((path) => `D\t${path}`));
+  assert.equal(fixture.git(['status', '--porcelain', '--untracked-files=no']), '');
+  const after = fixture.state().files.worktree;
+  for (const path of REMOVED) assert.equal(after[path], undefined, path);
+  for (const path of [...KEPT_PATHS, untracked]) assert.equal(after[path], before[path], path);
+});
+
+test('reverting the eject commit restores the prior tracked tree, bytes and Git modes', async (t) => {
+  const fixture = applyFixture(t);
+  const { runEject } = await loadEject();
+  const { status, lines } = await fixture.run(runEject);
+  assert.equal(status, 0, lines.join('\n'));
+  fixture.git(['revert', '--no-edit', 'HEAD']);
+  assert.equal(fixture.git(['rev-parse', 'HEAD^{tree}']), fixture.git(['rev-parse', `${fixture.start}^{tree}`]));
+  // The index and the disk, executable bit included, match the restored tree.
+  assert.equal(fixture.git(['status', '--porcelain']), '');
+});
+
+test('eject runs no hook or file monitor the checkout configures', async (t) => {
+  const fixture = applyFixture(t);
+  const markers = join(fixture.main.root, 'markers');
+  mkdirSync(markers);
+  /** @param {string} name */
+  const script = (name) => `#!/bin/sh\n: > '${join(markers, name)}'\n`;
+  for (const hook of ['post-index-change', 'pre-commit', 'reference-transaction']) {
+    fixture.put(`.githooks/${hook}`, script(hook));
+    chmodSync(join(fixture.target, `.githooks/${hook}`), 0o755);
+  }
+  const monitor = join(fixture.main.root, 'fsmonitor');
+  writeFileSync(monitor, script('fsmonitor'));
+  chmodSync(monitor, 0o755);
+  fixture.git(['config', 'core.hooksPath', '.githooks']);
+  fixture.git(['config', 'core.fsmonitor', monitor]);
+  assert.deepEqual(readdirSync(markers), []);
+  const { runEject } = await loadEject();
+  const { status, lines } = await fixture.run(runEject);
+  assert.equal(status, 0, lines.join('\n'));
+  assert.deepEqual(readdirSync(markers), []);
+  // Plain Git in the same checkout runs each of them, so the markers are live.
+  fixture.put('notes.md', 'control\n');
+  fixture.git(['add', 'notes.md']);
+  fixture.git(['commit', '--quiet', '-m', 'Control']);
+  assert.deepEqual(readdirSync(markers).sort(), ['fsmonitor', 'post-index-change', 'pre-commit', 'reference-transaction']);
+});
+
+test('eject apply refuses the main checkout, a default branch, an unidentified default branch and a detached HEAD, while its dry run still runs there', async (t) => {
+  const mainCheckout = applyFixture(t);
+  mainCheckout.main.git(['switch', '--quiet', '-c', 'work']);
+  const defaultBranch = applyFixture(t, { branch: 'trunk' });
+  const unidentified = applyFixture(t, { branch: 'trunk' });
+  unidentified.git(['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD']);
+  const detached = applyFixture(t, { branch: null });
+  const { runEject } = await loadEject();
+  for (const [fixture, target] of /** @type {[ReturnType<typeof applyFixture>, string][]} */ ([[mainCheckout, mainCheckout.main.target], [defaultBranch, defaultBranch.target], [unidentified, unidentified.target], [detached, detached.target]])) {
+    const before = fixture.state();
+    const apply = await fixture.run(runEject, { target });
+    assert.equal(apply.status, 1, apply.lines.join('\n'));
+    assert.deepEqual(fixture.state(), before);
+    const dry = await fixture.run(runEject, { target, dryRun: true });
+    assert.equal(dry.status, 0, dry.lines.join('\n'));
+    assertVerdicts(dry.lines, VERIFIED);
+    if (fixture === unidentified) assert.match(dry.lines.join('\n'), /default branch unknown; run git remote set-head origin --auto/);
+    assert.deepEqual(fixture.state(), before);
+  }
+});
+
+test('eject refuses with nothing changed when the tree, index or branch changes before its boundary', async (t) => {
+  const crlf = applyFixture(t);
+  mkdirSync(join(crlf.main.target, '.git/info'), { recursive: true });
+  writeFileSync(join(crlf.main.target, '.git/info/attributes'), '* text=auto\n');
+  const switched = applyFixture(t);
+  const staged = applyFixture(t);
+  const edited = 'console.log("staged product");\n';
+  /** @type {[ReturnType<typeof applyFixture>, () => void, () => void][]} */
+  const cases = [
+    [crlf, () => {
+      crlf.put(DEMO_PATH, RELEASED[DEMO_PATH].replace('\n', '\r\n'));
+      // Staging records the new size, and Git normalizes the line endings to the same blob, so it sees no change.
+      crlf.git(['add', '--', DEMO_PATH]);
+      assert.equal(crlf.git(['status', '--porcelain']), '');
+    }, () => assert.equal(readFileSync(join(crlf.target, DEMO_PATH), 'utf8'), '# Demo skill\r\n')],
+    [switched, () => switched.git(['switch', '--quiet', '-c', 'other']), () => assert.equal(switched.git(['symbolic-ref', 'HEAD']).trim(), 'refs/heads/other')],
+    [staged, () => { staged.put('app.js', edited); staged.git(['add', 'app.js']); }, () => assert.equal(staged.git(['cat-file', 'blob', ':app.js']), edited)],
+  ];
+  const { runEject } = await loadEject();
+  for (const [fixture, change, survives] of cases) {
+    const before = fixture.state();
+    /** @type {ReturnType<typeof fixture.state> | undefined} */
+    let changed;
+    const { status, lines } = await fixture.run(runEject, { faults: { beforeBoundary: () => { change(); changed = fixture.state(); } } });
+    assert.equal(status, 1, lines.join('\n'));
+    assert.notEqual(changed, undefined, 'eject made its boundary recheck without running the injected change');
+    assert.notDeepEqual(changed, before);
+    assert.deepEqual(fixture.state(), changed);
+    survives();
+  }
+});
+
+test('eject stops with exit 4 and leaves the branch where it found it when the commit cannot land', async (t) => {
+  const fixture = applyFixture(t);
+  const moved = fixture.main.git(['commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Moved elsewhere']).trim();
+  const { runEject } = await loadEject();
+  const { status, lines } = await fixture.run(runEject, { faults: { afterRemove: () => fixture.git(['update-ref', 'refs/heads/eject', moved]) } });
+  assert.equal(status, 4, lines.join('\n'));
+  assert.equal(fixture.git(['rev-parse', 'refs/heads/eject']).trim(), moved);
+  // Git's own first error line for the same refused update, read from this Git, whose wording varies by version.
+  const refusal = spawnSync('git', ['-C', fixture.target, 'update-ref', '-m', 'eject', 'refs/heads/eject', moved, fixture.start], { encoding: 'utf8', env: fixture.main.gitEnv });
+  assert.notEqual(refusal.status, 0, refusal.stderr);
+  const gitError = refusal.stderr.split('\n')[0];
+  assert.ok(lines.includes(`eject stopped after git rm: ${gitError}. Eject did not move refs/heads/eject; it still holds ${moved}. This worktree is disposable: its only changes are eject's own removals. Discard it and run eject again in a fresh worktree; every removed file is still in ${fixture.start}.`), lines.join('\n'));
+});
+
+test('node scripts/fabraik.mjs eject ejects with a fake gh, and refuses --dry-run with --answers and init with --dry-run as usage', (t) => {
+  const fixture = applyFixture(t);
+  const { run } = runCli(t, fixture.main, ['eject', '--target', fixture.target]);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stderr, '');
+  assert.equal(fixture.git(['rev-parse', 'HEAD~1']).trim(), fixture.start);
+  assert.deepEqual(ejected(fixture), REMOVED.map((path) => `D\t${path}`));
+  const answers = join(fixture.main.root, 'answers.json');
+  writeFileSync(answers, '{}\n');
+  for (const args of [['eject', '--dry-run', '--answers', answers, '--target', fixture.target], ['init', '--dry-run', '--target', fixture.target]]) {
+    const before = fixture.state();
+    const usage = runCli(t, fixture.main, args).run;
+    assert.equal(usage.status, 2, usage.stdout + usage.stderr);
+    assert.equal(usage.stdout, '');
+    assert.match(usage.stderr, /^usage: node scripts\/fabraik\.mjs /);
+    assert.deepEqual(fixture.state(), before);
+  }
 });
