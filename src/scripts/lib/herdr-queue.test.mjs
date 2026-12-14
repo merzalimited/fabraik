@@ -1646,6 +1646,248 @@ test('queue show-first runs only in a listed repository and refuses any other ar
   assert.deepEqual(forwarded(), [], 'a refused shape runs no queue reader');
 });
 
+// --- Settings routes: `settings-read`, `settings-cap` and `settings-save` ---
+//
+// Each registered repository's `scripts/settings.mjs` is a stub that records its arguments and folder to one
+// settings.jsonl and prints the first of its `replies` whose `command` is its first argument and whose `arg`, where it has
+// one, is among the others. The stub's output and the recorded arguments are written by hand from the plan's routes.
+
+// The schema and seats a reader's `state` prints, as `SETTINGS_SCHEMA` and a snapshot hold them, less each seat's `path`.
+const STUB_SCHEMA = {
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  waitLevels: ['always', 'on-screen', 'when-needed'],
+  claudeFallbackModels: ['claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high'],
+  seats: {
+    claude: { models: ['opus', 'sonnet', 'haiku', 'fable'], settings: ['model', 'effort', 'maxTurns'], turnCaps: { oracle: 90, 'security-reviewer': 150 } },
+    codex: { models: ['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol'], settings: ['model', 'model_reasoning_effort'] },
+  },
+};
+const claudeStubSeat = (seat, shipped, override, changed, turnCap) => ({ runtime: 'claude', seat, shipped, override, changed, turnCap });
+const codexStubSeat = (seat, shipped, override, changed) => ({ runtime: 'codex', seat, shipped, override, changed });
+const stubSeats = (oracleTurns) => [
+  claudeStubSeat('oracle', { model: 'opus', effort: 'high', maxTurns: 90 }, { maxTurns: oracleTurns }, ['maxTurns'], 90),
+  codexStubSeat('builder', { model: 'gpt-6.1-sol', model_reasoning_effort: 'medium' }, {}, []),
+];
+const stubState = ({ cap, seats = stubSeats(60), runtimes = ['claude', 'codex'], schema = STUB_SCHEMA }) => JSON.stringify({
+  readAt: '2026-11-09T12:00:00.000Z', cap, schema, project: { oid: 'a'.repeat(40), runtimes, settings: { planApproval: false }, seats },
+});
+
+function settingsReader(record, replies) {
+  return [
+    "import { appendFileSync } from 'node:fs';",
+    'const args = process.argv.slice(2);',
+    `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+    `const replies = ${JSON.stringify(replies)};`,
+    'const reply = replies.find(({ command, arg }) => args[0] === command && (arg === undefined || args.includes(arg)));',
+    "if (reply === undefined) { process.stderr.write('this stub takes no ' + args.join(' ')); process.exit(3); }",
+    'process.stderr.write(reply.stderr ?? "");',
+    'process.stdout.write(reply.stdout ?? "");',
+    'process.exitCode = reply.status ?? 0;',
+    '',
+  ].join('\n');
+}
+
+function installSettingsReader(folder, record, replies) {
+  mkdirSync(join(folder, 'scripts'), { recursive: true });
+  writeFileSync(join(folder, 'scripts', 'settings.mjs'), settingsReader(record, replies));
+}
+
+const settingsCalls = (record) => recordedCalls(record).map(({ args, cwd }) => JSON.stringify({ args, cwd })).sort();
+const settingsCall = (args, cwd) => JSON.stringify({ args, cwd });
+
+const OLDER_RELEASE = 'its Fabraik release has no settings reader; update it to read its settings here';
+const NO_DOCUMENT = 'its settings reader printed no settings document';
+
+test("queue settings-read gathers each listed project's settings and names an older or failing reader as a problem", (t) => {
+  const route = homeRoute(t);
+  const base = route.base;
+  const record = join(base, 'settings.jsonl');
+  const productRecord = join(base, 'product-settings.jsonl');
+  const [first, older, exit2, fails] = ['first', 'older', 'exit2', 'fails'].map((name) => {
+    const folder = join(base, name);
+    mkdirSync(folder);
+    return folder;
+  });
+  const homeSeats = [claudeStubSeat('oracle', { model: 'opus', effort: 'high', maxTurns: 90 }, {}, [], 90)];
+  const cloneSeats = [codexStubSeat('builder', { model: 'gpt-6.1-sol', model_reasoning_effort: 'medium' }, { model_reasoning_effort: 'high' }, ['model_reasoning_effort'])];
+  // The real reader prints each seat with its `path`, which the queue drops unread.
+  const pathed = stubSeats(60).map((seat) => ({ ...seat, path: seat.runtime === 'claude' ? `.claude/agents/${seat.seat}.md` : `.codex/agents/${seat.seat}.toml` }));
+  installSettingsReader(first, record, [{ command: 'state', stdout: stubState({ cap: 3, seats: pathed }) }]);
+  // `older` has no `scripts/settings.mjs` at all.
+  installSettingsReader(exit2, record, [{ command: 'state', status: 2, stderr: 'usage: node scripts/settings.mjs main <key>=<value>\n' }]);
+  installSettingsReader(fails, record, [{ command: 'state', status: 1, stderr: 'settings: main could not be fetched from origin\n' }]);
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
+  installSettingsReader(route.homeRepository, record, [
+    { command: 'state', arg: `--project=${ENROLLED}`, stdout: stubState({ cap: 7, seats: cloneSeats, runtimes: ['codex'] }) },
+    { command: 'state', stdout: stubState({ cap: 7, seats: homeSeats, runtimes: ['claude'] }) },
+  ]);
+  installSettingsReader(route.clone, productRecord, [{ command: 'state', stdout: stubState({ cap: 9 }) }]);
+  const { home } = releasedHome(t, [first, older, exit2, fails, route.homeRepository]);
+
+  const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const document = JSON.parse(read.stdout);
+  assert.ok(!Number.isNaN(Date.parse(document.readAt)), 'it carries the time it read');
+  assert.deepEqual(document.cap, { value: 3 }, "the cap is the first registered repository's");
+  const byRepository = (repository) => document.projects.find((project) => project.repository === repository);
+  assert.deepEqual(document.projects.map(({ repository }) => repository).sort(),
+    [first, older, exit2, fails, route.homeRepository, route.clone].sort());
+  const settingsOf = ({ runtimes, schema, seats }) => ({ runtimes, schema, seats });
+  assert.deepEqual(settingsOf(byRepository(first)), { runtimes: ['claude', 'codex'], schema: STUB_SCHEMA, seats: stubSeats(60) });
+  assert.deepEqual(settingsOf(byRepository(route.homeRepository)), { runtimes: ['claude'], schema: STUB_SCHEMA, seats: homeSeats });
+  assert.deepEqual(settingsOf(byRepository(route.clone)), { runtimes: ['codex'], schema: STUB_SCHEMA, seats: cloneSeats }, "an enrolled clone is read through its Home");
+  for (const repository of [older, exit2]) {
+    const entry = byRepository(repository);
+    assert.deepEqual({ problem: entry.problem, seats: entry.seats }, { problem: OLDER_RELEASE, seats: undefined }, repository);
+  }
+  assert.ok(byRepository(fails).problem.includes('main could not be fetched from origin'), JSON.stringify(byRepository(fails)));
+  assert.equal(byRepository(fails).seats, undefined);
+  assert.deepEqual(settingsCalls(record), [
+    settingsCall(['state'], first),
+    settingsCall(['state'], exit2),
+    settingsCall(['state'], fails),
+    settingsCall(['state'], route.homeRepository),
+    settingsCall(['state', `--project=${ENROLLED}`, `--clone=${route.clone}`], route.homeRepository),
+  ].sort());
+  assert.deepEqual(recordedCalls(productRecord), [], "the enrolled product's own script is never run");
+});
+
+test('queue settings-read refuses a reader document of the wrong shape as a problem line, keeping the other projects', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const document = JSON.parse(stubState({ cap: 3 }));
+  const withProject = (change) => JSON.stringify({ ...document, project: { ...document.project, ...change } });
+  const hostile = {
+    notJson: 'this is not a settings document',
+    noProject: JSON.stringify({ readAt: document.readAt, cap: 3, schema: STUB_SCHEMA }),
+    dashedValue: withProject({ seats: [claudeStubSeat('oracle', { model: '--project=x', effort: 'high', maxTurns: 90 }, {}, [], 90)] }),
+    badSeatName: withProject({ seats: [claudeStubSeat('../oracle', { model: 'opus', effort: 'high', maxTurns: 90 }, {}, [], 90)] }),
+    badRuntime: withProject({ runtimes: ['Claude Code'] }),
+    badNumber: withProject({ seats: [claudeStubSeat('oracle', { model: 'opus', effort: 'high', maxTurns: 1.5 }, {}, [], 90)] }),
+  };
+  const good = join(base, 'good');
+  installSettingsReader(good, record, [{ command: 'state', stdout: stubState({ cap: 3 }) }]);
+  const folders = Object.entries(hostile).map(([name, stdout]) => {
+    const folder = join(base, name);
+    installSettingsReader(folder, record, [{ command: 'state', stdout }]);
+    return [name, folder];
+  });
+  const { home } = releasedHome(t, [good, ...folders.map(([, folder]) => folder)]);
+
+  const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const projects = JSON.parse(read.stdout).projects;
+  assert.deepEqual(projects.find(({ repository }) => repository === good).seats, stubSeats(60), 'the other project is still drawn');
+  for (const [name, folder] of folders) {
+    const entry = projects.find(({ repository }) => repository === folder);
+    assert.deepEqual({ name, problem: entry.problem, seats: entry.seats }, { name, problem: NO_DOCUMENT, seats: undefined });
+  }
+});
+
+test('queue settings-save runs only in a listed repository, routes an enrolled clone through its Home, and returns the commit', (t) => {
+  const route = homeRoute(t);
+  const base = route.base;
+  const record = join(base, 'settings.jsonl');
+  const productRecord = join(base, 'product-settings.jsonl');
+  const listed = join(base, 'listed');
+  const unlisted = join(base, 'unlisted');
+  const COMMIT = 'a1'.repeat(20);
+  const LONG_COMMIT = 'b2'.repeat(32);
+  const OPUS = 'seat.claude.oracle.model=opus';
+  const HIGH = 'seat.codex.builder.model_reasoning_effort=high';
+  const TURNS = 'seat.claude.oracle.maxTurns=60';
+  const replies = (commit) => [
+    { command: 'main', arg: TURNS, status: 1, stderr: 'settings: refused one\nsettings: refused two\n' },
+    { command: 'main', arg: HIGH, stdout: 'Nothing to save\n', stderr: 'Checking main\n' },
+    { command: 'main', arg: OPUS, stdout: `Saved to main as ${commit}\n`, stderr: 'Checking main\nPushing main\n' },
+  ];
+  installSettingsReader(listed, record, replies(COMMIT));
+  installSettingsReader(unlisted, record, replies(COMMIT));
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
+  installSettingsReader(route.homeRepository, record, replies(LONG_COMMIT));
+  installSettingsReader(route.clone, productRecord, replies(COMMIT));
+  const { home } = releasedHome(t, [listed, route.homeRepository]);
+  const save = (...args) => spawnSync(process.execPath, [QUEUE, 'settings-save', ...args, '--home', home], { encoding: 'utf8' });
+  const outcome = ({ status, stdout }) => ({ status, saved: stdout === '' ? undefined : JSON.parse(stdout) });
+
+  const saved = save(listed, OPUS, 'seat.claude.oracle.effort=default');
+  assert.deepEqual(outcome(saved), { status: 0, saved: { saved: COMMIT } }, saved.stderr);
+  assert.equal(saved.stdout.trim(), JSON.stringify({ saved: COMMIT }), 'one JSON line');
+  const nothing = save(listed, HIGH);
+  assert.deepEqual(outcome(nothing), { status: 0, saved: { saved: null } }, nothing.stderr);
+  const refused = save(listed, TURNS);
+  assert.deepEqual({ status: refused.status, stdout: refused.stdout }, { status: 1, stdout: '' });
+  assert.ok(refused.stderr.includes('settings: refused one settings: refused two'), refused.stderr);
+
+  const enrolled = save(route.clone, OPUS);
+  assert.deepEqual(outcome(enrolled), { status: 0, saved: { saved: LONG_COMMIT } }, enrolled.stderr);
+  assert.deepEqual(settingsCalls(record), [
+    settingsCall(['main', OPUS, 'seat.claude.oracle.effort=default'], listed),
+    settingsCall(['main', HIGH], listed),
+    settingsCall(['main', TURNS], listed),
+    settingsCall(['main', OPUS, `--project=${ENROLLED}`, `--clone=${route.clone}`], route.homeRepository),
+  ].sort());
+  assert.deepEqual(recordedCalls(productRecord), [], "the enrolled product's own script is never run");
+
+  const before = recordedCalls(record).length;
+  const elsewhere = save(unlisted, OPUS);
+  assert.equal(elsewhere.status, 1, elsewhere.stderr);
+  assert.equal(elsewhere.stdout, '');
+  assert.ok(elsewhere.stderr.includes(`the machine record does not list ${unlisted}`), elsewhere.stderr);
+  assert.equal(recordedCalls(record).length, before, 'an unlisted repository runs no settings reader');
+});
+
+test('queue settings-cap and settings-save refuse malformed operands with the usage before running anything', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const [first, second] = ['first', 'second'].map((name) => join(base, name));
+  const replies = [
+    { command: 'machine', arg: 'cap=off', stdout: 'The cap is saved and applies at once.\n' },
+    { command: 'machine', arg: 'cap=1', status: 1, stdout: 'This repository has Herdr turned off.\n' },
+  ];
+  for (const folder of [first, second]) installSettingsReader(folder, record, replies);
+  const { home } = releasedHome(t, [first, second]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8' });
+
+  // The valid forms run in the first registered repository, so the refusals below are the only thing keeping a stub quiet.
+  const set = queue('settings-cap', 'off');
+  assert.deepEqual({ status: set.status, stdout: set.stdout }, { status: 0, stdout: 'The cap is saved and applies at once.\n' }, set.stderr);
+  const failed = queue('settings-cap', '1');
+  assert.equal(failed.status, 1);
+  assert.ok(failed.stderr.includes('This repository has Herdr turned off.'), failed.stderr);
+  assert.deepEqual(settingsCalls(record), [
+    settingsCall(['machine', 'cap=off'], first),
+    settingsCall(['machine', 'cap=1'], first),
+  ].sort());
+
+  const SAVE = 'seat.claude.oracle.model=opus';
+  const refusals = [
+    ['settings-cap'], ['settings-cap', 'on'], ['settings-cap', '0'], ['settings-cap', '01'], ['settings-cap', '-1'],
+    ['settings-cap', '--cap=off'], ['settings-cap', '1.5'], ['settings-cap', 'OFF'], ['settings-cap', ''], ['settings-cap', 'off', '3'],
+    ['settings-save'], ['settings-save', first],
+    ['settings-save', first, 'model=opus'],
+    ['settings-save', first, 'seat.claude.oracle.model'],
+    ['settings-save', first, 'seat.claude.oracle.model='],
+    ['settings-save', first, 'seat.claude.oracle=opus'],
+    ['settings-save', first, 'seat.Claude.oracle.model=opus'],
+    ['settings-save', first, 'seat.claude.oracle.model=-opus'],
+    ['settings-save', first, 'seat.claude.oracle.model=--clone=/x'],
+    ['settings-save', first, 'seat.claude.oracle.model=op us'],
+    ['settings-save', first, SAVE, '--project=x'],
+    ['settings-save', first, SAVE, 'seat.claude.oracle.effort=--x'],
+  ];
+  for (const shape of refusals) {
+    const refused = queue(...shape);
+    assert.equal(refused.status, 2, JSON.stringify(shape));
+    assert.equal(refused.stdout, '', JSON.stringify(shape));
+    const [usage, ...rest] = refused.stderr.split('\n');
+    assert.deepEqual(rest, [''], `${JSON.stringify(shape)}: the usage is one line`);
+    assert.ok(usage.startsWith('usage: node queue.mjs refresh'), JSON.stringify(shape));
+    for (const command of ['settings-read', 'settings-cap', 'settings-save']) assert.ok(usage.includes(command), `the usage names ${command}`);
+  }
+  assert.equal(settingsCalls(record).length, 2, 'a refused shape runs no settings reader');
+});
+
 // Two folders hold the same stub reader, which records its arguments and folder to the one reports.jsonl and prints the
 // text of the `report.txt` beside its `scripts/` folder, as the reader's `report` prints its document; only `repository`
 // is listed in the machine record. `reading(document)` sets what both readers print, a document as JSON or text.
