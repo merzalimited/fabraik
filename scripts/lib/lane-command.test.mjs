@@ -403,14 +403,16 @@ test("ANTI-REGRESSION lane gate: the engine and policy come from main's archive,
     'scripts/gates/pre-push-main': '#!/bin/sh\nexit 0\n',
     'scripts/lane.mjs': 'process.exitCode = 0;\n',
     'scripts/lib/lane/classify.mjs': "export const classify = () => ({ lane: 'document', route: 'inert', direct: true, kinds: ['prose'], reasons: [] });\n",
-    '.agents/lane-policy.json': POLICY.replace('"direct": [', '"direct": [\n    "seat-setting",'),
+    '.agents/lane-policy.json': POLICY.replace('"direct": [', '"direct": [\n    "seat-setting",').replace('"prose": [', '"prose": [\n    "src/",'),
     'src/app.js': 'code\n',
+    'src/notes.md': 'prose only under the pushed policy\n',
   });
   const result = push();
   assert.notEqual(result.status, 0, result.stderr);
   assert.match(result.stderr, /lane: refused scripts\/lane\.mjs: a guard-floor path/);
   assert.match(result.stderr, /lane: refused \.agents\/lane-policy\.json: a guard-floor path/);
   assert.match(result.stderr, /lane: refused src\/app\.js: /);
+  assert.match(result.stderr, /lane: refused src\/notes\.md: /, "the pushed policy's own prose location does not admit it; main's policy judges");
   assert.equal(remoteMain(), prose);
 });
 

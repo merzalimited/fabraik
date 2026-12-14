@@ -134,15 +134,19 @@ test('lane: the document index is read through its kind column, following instru
     '| [rec](docs/rec.md) | record | A measurement, `docs/rec-token.md`. |',
     '| [other](docs/other.md) | handbook | A kind the index does not name. |',
     '',
+    '| Document | What it is |',
+    '|---|---|',
+    '| [nokind](docs/nokind.md) | Reads `docs/nokind-token.md`. |',
+    '',
   ].join('\n');
-  const names = ['inst', 'inst-token', 'expl', 'expl-more', 'expl-bare', 'rec', 'rec-token', 'other', 'outside'];
+  const names = ['inst', 'inst-token', 'expl', 'expl-more', 'expl-bare', 'rec', 'rec-token', 'other', 'outside', 'nokind', 'nokind-token'];
   const set = closure({
     'AGENTS.md': 'The index is [docs/README.md](docs/README.md).\n',
     'docs/README.md': index,
     ...Object.fromEntries(names.map((name) => [`docs/${name}.md`, ''])),
   });
 
-  for (const name of ['inst', 'inst-token', 'other', 'outside']) assert.ok(set.has(`docs/${name}.md`), `docs/${name}.md: an instruction, unknown-kind or untyped row adds its links`);
+  for (const name of ['inst', 'inst-token', 'other', 'outside', 'nokind', 'nokind-token']) assert.ok(set.has(`docs/${name}.md`), `docs/${name}.md: an instruction, unknown-kind, untyped or kind-less table row adds its links`);
   for (const name of ['expl', 'expl-more', 'expl-bare', 'rec', 'rec-token']) {
     assert.equal(set.has(`docs/${name}.md`), false, `docs/${name}.md: an explanation or record row adds no edge, its own document link included`);
   }

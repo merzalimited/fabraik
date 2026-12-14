@@ -2095,6 +2095,33 @@ test("ANTI-REGRESSION job-evidence: a Home job's lane runs the engine from the r
   assert.match(JSON.parse(run.stdout).review.reviewLine, /^Review: tier=document /);
 });
 
+// new behaviour
+test('ANTI-REGRESSION job-evidence: a Home lock whose digest is not sha256: and 64 lowercase hex digits is refused with exit 2 before any release cache path is built', (t) => {
+  const { base, home, worktree, git } = homeJob(t, 'home-bad-digest-', { home: {}, clone: {} });
+  commitNote(git, worktree);
+  const marker = join(base, 'cache-engine-ran');
+  const cacheBase = join(base, 'cache');
+  // `sha256:../../x` would, joined into the cache path, land on releases/x.
+  writeFiles(join(cacheBase, 'fabraik', 'releases', 'x'), { 'scripts/lane.mjs': stubEngine({ marker }) });
+  const env = { ...process.env, HOME: join(base, 'user'), USERPROFILE: join(base, 'user'), XDG_CACHE_HOME: cacheBase, LOCALAPPDATA: cacheBase };
+  const digests = ['sha256:../../x', `sha256:${'a'.repeat(63)}`, `sha256:${'A'.repeat(64)}`];
+  digests.forEach((digest, index) => {
+    writeFiles(home, {
+      '.agents/fabraik-lock.json': renderLock({ ...HOME_LOCK, digest }),
+      '.agents/lane-policy.json': `${HOME_LANE_POLICY}${' '.repeat(index)}`,
+    });
+    git(home, 'add', '.agents/fabraik-lock.json', '.agents/lane-policy.json');
+    git(home, 'commit', '-q', '-m', `bad digest ${index}`);
+    git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+
+    const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'code'], '', env);
+
+    assert.equal(run.status, EXIT_INVALID, `${digest}: ${said(run)}`);
+    assert.match(run.stderr, /the lock digest must be sha256: and 64 lowercase hex digits/, digest);
+    assert.equal(existsSync(marker), false, `${digest}: no engine runs`);
+  });
+});
+
 // Fixtures for `--pre-review`: a worklog of one mutation triplet (pass, red, restored on lines 1 to 3) and a declaration file.
 const PRE_TITLE = 'foo works when set';
 const PRE_COMMAND = ['node', '--test', '--test-name-pattern=foo works', 'scripts/lib/x.test.mjs'];
