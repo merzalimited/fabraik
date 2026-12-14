@@ -113,7 +113,7 @@ function runStep(step, env, files = {}) {
   }
 }
 
-test('documentation deployment admits only serialized main work and the approved token', () => {
+test('ANTI-REGRESSION: documentation deployment runs only for pushes to main in public merzalimited/fabraik, with a read-only default token, unpersisted checkout credentials and the approved token', () => {
   const workflow = deploymentWorkflow();
   assert.deepEqual(Object.keys(workflow).sort(), ['concurrency', 'jobs', 'name', 'on', 'permissions']);
   assert.deepEqual(Object.keys(workflow.on), ['push']);
@@ -121,7 +121,7 @@ test('documentation deployment admits only serialized main work and the approved
   assert.deepEqual(workflow.on.push.branches, ['main']);
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.deepEqual(workflow.concurrency, { group: 'docs-site-deploy', 'cancel-in-progress': false });
-  const guard = "github.repository == 'zaingulel/fabraik' && github.event.repository.private == true"
+  const guard = "github.repository == 'merzalimited/fabraik' && github.event.repository.private == false"
     + " && github.event_name == 'push' && github.ref == 'refs/heads/main'";
   assert.deepEqual(Object.keys(workflow.jobs), ['inventory', 'catalog', 'build', 'deploy']);
   const { inventory, catalog, build, deploy } = workflow.jobs;
@@ -236,9 +236,9 @@ test('documentation deployment admits only serialized main work and the approved
   assert.ok(upload.run.trim(), 'Upload step requires an executable body');
 });
 
-test('the private publisher still builds its main site after inventory failure once the catalog succeeds', () => {
+test('the publisher still builds its main site after inventory failure once the catalog succeeds', () => {
   assert.equal(deploymentWorkflow().jobs.build.if,
-    "github.repository == 'zaingulel/fabraik' && github.event.repository.private == true"
+    "github.repository == 'merzalimited/fabraik' && github.event.repository.private == false"
     + " && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.catalog.result == 'success'");
 });
 
