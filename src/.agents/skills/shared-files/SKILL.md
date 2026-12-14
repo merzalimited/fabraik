@@ -330,6 +330,8 @@ To confirm both, list them with `gh api "repos/{owner}/{repo}/rulesets"`, then r
 match what you sent, and its `source` must name this repository. On the first ruleset's page in the repository settings,
 the bypass list holds the repository admin role, set to Always allow.
 
+The [`github-settings` skill](../github-settings/SKILL.md) reads each GitHub setting this section, [Administrator bypass](#administrator-bypass) and "What a repository needs" name, reports whether it matches with the recommended value, and offers a change for the settings its procedure may write; a setting added to those sections is added to that skill's table in the same change.
+
 ## Administrator bypass
 
 Whoever can use the administrator bypass of the required check on `main` can put any commit on `main` when the local
