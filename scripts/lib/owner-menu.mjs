@@ -228,8 +228,9 @@ function currentVersion({ card, git }, cwd) {
 
 // The checkout a deliver menu's version is read from, with git run there: where a coordinated project `cwd`'s Home list
 // names records the repositoryId `repo`, the worktree of card `card` that homeJobOf confirms for it, and otherwise the
-// top level of the session's own checkout, as for a Home's own job in a linked worktree of the Home, so an ask from a
-// subfolder names the same checkout. A Home naming no such worktree for that
+// top level of the session's own checkout, reached from `cwd` in its own spelling, never git's resolved name of it, as for a
+// Home's own job in a linked worktree of the Home, so an ask from a subfolder names the same checkout; another spelling
+// of the same checkout, such as a symlink, is a different checkout to the extra-pass cap. A Home naming no such worktree for that
 // project throws, and so does a main checkout, whose git folder is its common git folder, where `repo` is set and no
 // coordinated project records it, its project list readable or not, so the version and the repository are unread rather
 // than the Home's own.
@@ -242,7 +243,7 @@ function deliverCheckout({ card, repo, git }, cwd) {
       const [gitDir, commonDir] = git(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']).trim().split('\n');
       if (gitDir === commonDir) throw new Error(`the Home ${cwd} coordinates no project with repository ${repo}`);
     }
-    return { worktree: git(['rev-parse', '--show-toplevel']).trim(), git };
+    return { worktree: resolve(cwd, git(['rev-parse', '--show-cdup']).trim()), git };
   }
   const job = homeJobOf(join(cwd, 'worktrees', listed.name, `job-${card}`), cwd);
   if (!job) throw new Error(`the Home ${cwd} names no worktree of card ${card} for repository ${repo}`);

@@ -26,7 +26,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { longRealpath } from './factory-sync.mjs';
@@ -91,7 +91,7 @@ function menuFixture(t, env = {}, longForm = (path) => path) {
       if (state.commonDir instanceof Error) throw state.commonDir;
       return `${state.commonDir}\n`;
     }
-    if (args.join(' ') === 'rev-parse --show-toplevel') return `${worktree}\n`;
+    if (args.join(' ') === 'rev-parse --show-cdup') return '\n';
     if (args[0] === 'rev-parse' && args.at(-1) === 'HEAD') return `${state.head}\n`;
     if (args[0] === 'hash-object') return `${args.slice(args.indexOf('--') + 1).map((file) => blobId(readFileSync(resolve(worktree, file)))).join('\n')}\n`;
     throw new Error(`unexpected git ${args.join(' ')}`);
@@ -1133,9 +1133,13 @@ test("a Coordinator's held question that carries a card and checkout is set asid
 // Expectations from card #368's code review findings P1 and P3: the hook reads the window record and the audit as the relay's
 // readers do, and a Chief answer the relay has linked but not yet unstaged is waited for, never set aside.
 
-// Runs the job's hook with git answering the checkout's top level with the fixture's worktree, as git run in it does.
+// Runs the job's hook with git answering the climb from the hook's folder to the fixture's worktree, as git run there does.
 const atCheckout = (fx) => (input, seams) => ownerMenu(input, { ...seams,
-  git: (args) => (args.includes('--show-toplevel') ? `${fx.worktree}\n` : seams.git(args)) });
+  git: (args) => {
+    if (!args.includes('--show-cdup')) return seams.git(args);
+    const climb = relative(input.cwd, fx.worktree);
+    return climb === '' ? '\n' : `${climb}${sep}\n`;
+  } });
 
 // new behaviour
 test("review repair: P1 a job's hook sets aside a Chief answer under a window record or an audit the relay cannot read", async (t) => {

@@ -13,7 +13,7 @@ import {
   appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COLLECTOR_FORMAT, main as queueMain, rank, refresh, waitingMenu as waitingMenuIn } from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import * as queueModule from '../../.agents/herdr/fabraik-queue/queue.mjs';
@@ -13198,8 +13198,8 @@ const chiefJobGit = (args) => {
   if (args.join(' ') === 'rev-parse --path-format=absolute --git-common-dir') return `${join(A, '.git')}\n`;
   throw new Error(`unexpected git ${args.join(' ')}`);
 };
-// chiefJobGit run in the checkout `worktree`, which git names as its top level.
-const chiefJobGitAt = (worktree) => (args) => (args.join(' ') === 'rev-parse --show-toplevel' ? `${worktree}\n` : chiefJobGit(args));
+// chiefJobGit run in the checkout's top folder, from which git names no climb to its top level.
+const chiefJobGitAtTop = (args) => (args.join(' ') === 'rev-parse --show-cdup' ? '\n' : chiefJobGit(args));
 const chiefBlockedHc = async (args) => ({ code: 0, stdout: JSON.stringify({ address: args[1], state: 'live', status: { app: 'claude-code', state: 'blocked' } }), stderr: '' });
 
 // A Herdr home for the job's hook, by its real path, whose Chief window is open on the hook's fake clock; `window` overrides
@@ -13231,7 +13231,7 @@ async function hookOnChief(hook, call, answer, seams = {}) {
   let folder = '';
   const options = {
     env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
-    git: chiefJobGitAt(call.cwd ?? hook.home), hc: chiefBlockedHc, now: () => clock,
+    git: chiefJobGitAtTop, hc: chiefBlockedHc, now: () => clock,
     sleep: async (ms) => {
       clock += ms;
       looks += 1;
@@ -13513,7 +13513,7 @@ test("a Chief relay through waiting-menu and answer-menu reaches the job's waiti
   let relayed;
   const options = {
     env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
-    git: chiefJobGitAt(home), hc: chiefBlockedHc, now: () => Date.now(),
+    git: chiefJobGitAtTop, hc: chiefBlockedHc, now: () => Date.now(),
     sleep: async () => {
       looks += 1;
       assert.ok(looks <= 2, 'the hook looked a third time');
@@ -14311,10 +14311,12 @@ test("review repair: S1 a Claude job's extra pass asked from a subfolder of its 
   const hook = chiefHookHome(t, { now: Date.now() });
   const worktree = join(hook.home, 'worktrees', 'job-857');
   mkdirSync(join(worktree, 'src'), { recursive: true });
-  // Git run in the checkout or any folder below it names the checkout as its top level; the job's main checkout is A.
-  const git = (args) => {
+  // Git run in the checkout or any folder below it names the climb to the checkout's top level; the job's main checkout is A.
+  const gitFrom = (cwd) => (args) => {
     const plain = args[0] === '-C' ? args.slice(2) : args;
-    return plain.includes('--show-toplevel') ? `${worktree}\n` : chiefJobGit(plain);
+    if (!plain.includes('--show-cdup')) return chiefJobGit(plain);
+    const climb = relative(cwd, worktree);
+    return climb === '' ? '\n' : `${climb}${sep}\n`;
   };
   const store = join(hook.home, 'data', 'fabraik-asks', 't1');
   const pick = (id) => chiefRecord(id, choose(EXTRA_PASS, 'Run one more pass'));
@@ -14328,7 +14330,7 @@ test("review repair: S1 a Claude job's extra pass asked from a subfolder of its 
     let looks = 0;
     const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd, tool_name: 'AskUserQuestion', tool_input: { questions: [EXTRA_PASS] } }, {
       env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
-      git, hc: chiefBlockedHc, now: () => clock,
+      git: gitFrom(cwd), hc: chiefBlockedHc, now: () => clock,
       sleep: async (ms) => {
         clock += ms;
         looks += 1;
