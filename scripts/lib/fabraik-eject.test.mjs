@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitEnvironment, recordIndexModes, REGION_START, REGION_END } from './factory-sync.mjs';
 import { installFakeGh } from './fake-gh.mjs';
@@ -269,10 +269,14 @@ test('eject dry run lists every verified stock file and the record, keeps the ma
   linkedManual.git(['commit', '--quiet', '-m', 'Link the manual']);
   assert.match(linkedManual.git(['ls-files', '--stage', '--', 'AGENTS.md']), /^120000 /);
   const twoStarts = ejectFixture(t, { files: { 'AGENTS.md': `# Customer\n${REGION_START}\n${REGION_START}\n${REGION}${REGION_END}\n` } });
-  for (const fixture of [linkedManual, twoStarts]) {
+  // Markers with CRLF line endings or padded with spaces are present but cannot be read as the region: never absent.
+  const crlfManual = ejectFixture(t, { files: { 'AGENTS.md': TREE['AGENTS.md'].replaceAll('\n', '\r\n') } });
+  const paddedManual = ejectFixture(t, { files: { 'AGENTS.md': `# Customer\n ${REGION_START} \n${REGION} ${REGION_END} \n` } });
+  for (const fixture of [linkedManual, twoStarts, crlfManual, paddedManual]) {
     const before = fixture.state();
     const { lines } = await fixture.run(runEject);
     assert.ok(lines.some((line) => line.startsWith('AGENTS.md shared region: unavailable: ')), lines.join('\n'));
+    assert.ok(!lines.some((line) => line.startsWith('AGENTS.md shared region: absent')), lines.join('\n'));
     assert.deepEqual(fixture.state(), before);
   }
 });
@@ -425,6 +429,14 @@ test('ANTI-REGRESSION: eject refuses a manifest whose entry set differs from the
   assertRefusedWhole(result, 1);
   assert.deepEqual(result.lines.filter((line) => line.includes('SECRET-MARKER-277')), []);
   assert.deepEqual(malformed.state(), before);
+
+  // An unsupported record field's name is the adopter's data and never reaches the output.
+  const named = ejectFixture(t, { record: (value) => ({ ...value, 'PRIVATE-FIELD-NAME': 'adopter field' }) });
+  const namedBefore = named.state();
+  const namedResult = await named.run(runEject);
+  assertRefusedWhole(namedResult, 1);
+  assert.deepEqual(namedResult.lines.filter((line) => line.includes('PRIVATE-FIELD-NAME')), []);
+  assert.deepEqual(named.state(), namedBefore);
 });
 
 test('eject refuses a receipt that differs from the release, an unverifiable release (exit 4), a dirty non-stock tracked file, a skip-worktree mark, a pending merge with an unchanged tree, a Home, the canonical repository and, on win32, a PATH with no absolute git.exe (exit 4)', async (t) => {
@@ -488,13 +500,15 @@ test('eject refuses a receipt that differs from the release, an unverifiable rel
     writeFileSync(join(folder, 'git.exe'), '');
     /** @type {string[]} */
     const spawned = [];
-    const spawn = (/** @type {string} */ executable) => {
+    const spawn = (/** @type {string} */ executable, /** @type {string[]} */ args) => {
       spawned.push(executable);
+      // The environment probe succeeds, so the Git runner's own spawns are observed after it.
+      if (args.includes('--local-env-vars')) return { status: 0, stdout: 'GIT_DIR\n', stderr: '' };
       return { error: Object.assign(new Error('spawn refused by the test double'), { code: 'ENOENT' }), status: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
     };
     const absolute = await pristine.run(runEject, { platform: 'win32', env: { ...relativeOnly, PATH: folder }, spawn });
     assert.equal(absolute.status, 4, absolute.lines.join('\n'));
-    assert.ok(spawned.length > 0, 'eject never called the spawn it was given');
+    assert.ok(spawned.length >= 2, 'eject never called the spawn it was given after the environment probe');
     assert.deepEqual(spawned.filter((executable) => executable !== join(folder, 'git.exe')), []);
   });
 
@@ -541,6 +555,19 @@ test('node scripts/fabraik.mjs eject --dry-run reports the verdicts and leaves H
   const noTemporary = runCli(t, fixture, ['eject', '--dry-run', '--target', fixture.target], { TMPDIR: missing, TEMP: missing, TMP: missing }).run;
   assert.equal(noTemporary.status, 4, noTemporary.stdout + noTemporary.stderr);
   assert.ok(`${noTemporary.stdout}${noTemporary.stderr}`.split('\n').some((line) => line.startsWith('eject unavailable: temporary folder: ENOENT')), noTemporary.stdout + noTemporary.stderr);
+  assert.deepEqual(fixture.state(), before);
+});
+
+test('eject dry run runs no program from the target through a relative PATH entry', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const fixture = ejectFixture(t);
+  const marker = join(fixture.root, 'target-git-ran');
+  mkdirSync(join(fixture.target, 'bin'));
+  writeFileSync(join(fixture.target, 'bin', 'git'), `#!/bin/sh\necho ran >'${marker}'\nexit 1\n`, { mode: 0o755 });
+  const before = fixture.state();
+  const { run } = runCli(t, fixture, ['eject', '--dry-run', '--target', fixture.target], { PATH: `bin${delimiter}${process.env.PATH}` });
+  assert.equal(existsSync(marker), false, `eject ran the Git program in the target\n${run.stdout}${run.stderr}`);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.deepEqual(fixture.state(), before);
 });
 
@@ -710,7 +737,7 @@ test('eject stops with exit 4 and leaves the branch where it found it when the c
   assert.notEqual(refusal.status, 0, refusal.stderr);
   const gitError = refusal.stderr.split('\n')[0];
   const restore = `git restore --source=${fixture.start} --staged --worktree :/`;
-  assert.ok(lines.includes(`eject stopped after git rm: ${gitError}. Eject did not move refs/heads/eject; it still holds ${moved}. Untracked and ignored files were not touched. To restore the removed files, run ${restore} in this worktree.`), lines.join('\n'));
+  assert.ok(lines.includes(`eject stopped after git rm: ${gitError}. Eject did not move refs/heads/eject; it still holds ${moved}. Untracked and ignored files were not touched. To restore the removed files, run ${restore} in this worktree before you change anything else; it returns every tracked file to ${fixture.start}.`), lines.join('\n'));
   assert.equal(readFileSync(join(fixture.target, untracked), 'utf8'), '# Notes\n');
   // The printed restore command puts back every removal and leaves the untracked file alone.
   fixture.git(restore.split(' ').slice(1));
