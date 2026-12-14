@@ -9,7 +9,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
-import { homedir, userInfo } from 'node:os';
+import { userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -25,28 +25,30 @@ import { recordJobEvent } from './job-history.mjs';
 import { cardKindsProblem, deliveryOriginSlug, homeJobOf, launchableEntryAt, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { RESUMED_LABELS } from './herdr-cleanup.mjs';
+import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
+import { DELIVERY_PROCESS_EXITED, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
+import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
+  isIdleInteractiveShell, isLaunchCommand, listSpaces, localProjectSpaces, manySpaces, readCoordinatorTerminal, STATUS_GATED } from './herdr-roster.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
 import { checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
   readCardMarker, readCoordinator, readFetchedSettings, readOrigin, redact, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
-import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeRecords, readyOnBoard } from './pre-approved-run.mjs';
-import { claudeSessionOf, CODEX_MODELS, CODEX_ROOT_THREAD, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
+import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readyOnBoard } from './pre-approved-run.mjs';
+import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
 import { cardRef, trackerOf } from './tracker.mjs';
 import { checkoutAtVersion, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };
+export { deliveryProcessStart };
+// home-update.mjs reads the spaces through this module.
+export { listSpaces };
 
 /** @typedef {import('./board-claim.mjs').HerdrCommand} HerdrCommand */
+/** @typedef {import('./herdr-binding.mjs').CodexBinding} CodexBinding */
 
-export const COORDINATOR_TAB = 'Coordinator';
 const TURNED_OFF = 'HERDR_OFF';
-
-// The coordinator runtime each Herdr foreground program name runs.
-export const COORDINATOR_PROGRAMS = new Map([['claude', 'claude'], ['codex', 'codex'], ['agy', 'antigravity']]);
-// The coordinator runtimes reached only at a Herdr status showing they can take a typed line.
-const STATUS_GATED = new Set(['codex', 'antigravity']);
 
 const coordinatorPrompt = (login) => `Coordinate this project from its Herdr space: read .agents/skills/resume/references/herdr-lead.md whole and follow its "Coordinator" section.\n${JSON.stringify({ login })}`;
 
@@ -94,32 +96,11 @@ export function launchJob({ command, env, spawn, print }) {
   return runWithEnvironment({ environment: command.slice(0, marks), program: command[marks], args: command.slice(marks + 1), env, spawn, print, refusal: 'Job not started' });
 }
 
-// The spaces `herdr-app ls` lists, or throws when it fails or lists them in a shape this does not read.
-export async function listSpaces(herdrApp) {
-  const listing = await herdrApp(['ls']);
-  if (listing.code !== 0) throw new Error(`herdr-app ls failed: ${listing.stderr.trim() || `exit ${listing.code}`}`);
-  let spaces;
-  try {
-    spaces = JSON.parse(listing.stdout).spaces;
-  } catch {
-    throw new Error('herdr-app ls printed no readable space list');
-  }
-  const named = (value) => typeof value?.id === 'string' && typeof value.name === 'string';
-  if (!Array.isArray(spaces) || !spaces.every((entry) => named(entry) && typeof entry.folder === 'string' && (entry.machine === null || typeof entry.machine === 'string')
-    && Array.isArray(entry.tabs) && entry.tabs.every(named))) {
-    throw new Error('herdr-app ls printed a space list this command does not read');
-  }
-  return spaces;
-}
-
 export { FULL_COMMIT };
-const manySpaces = (here, root) => `Herdr spaces ${here.map(({ id }) => id).join(', ')} all have folder ${root}; close all but one.`;
 // On Windows a launch folder must be a full path naming the root or the worktree; nothing is resolved, so a drive-less or missing folder never matches.
 export const sameLaunchFolder = (folder, path, platform) => (platform === 'win32' ? typeof folder === 'string' && normalize(folder).toLowerCase() === path.toLowerCase() : folder === path);
 // Whether the Windows folder `folder` is `root` or inside it, compared as resolved paths with case folded.
 const insideFolder = (folder, root) => win32.isAbsolute(folder) && (win32.resolve(folder).toLowerCase() + '\\').startsWith(win32.resolve(root).toLowerCase().replace(/\\?$/, '\\'));
-/** @param {any[]} spaces @param {string} root @param {string} [platform] any because each space is Herdr's parsed JSON record. */
-const localProjectSpaces = (spaces, root, platform = process.platform) => spaces.filter(({ folder, machine }) => sameFolder(folder, root, platform) && machine === null);
 
 // The one local space whose folder is the project's root: `{ space }`, `{ space: undefined }` where there is none, or `{ code }`
 // after printing why the project cannot be told from its space.
@@ -378,118 +359,6 @@ export async function listCards({ print, ...tracker }) {
   if (cards.length === 0) print('There is no startable Ready card.');
   for (const { number, title } of cards) print(`${cardRef(number)} ${title}`);
   return 0;
-}
-
-// A same-process foreground only proves a tab stopped if it is a recognized interactive shell with nothing to run.
-const INTERACTIVE_SHELLS = new Set(['bash', 'dash', 'fish', 'ksh', 'sh', 'zsh']);
-// Herdr starts the Coordinator tab as `<shell> -ic '"$@"; exec "$0" -i' <shell> <launch...>`; the launch argv is what follows.
-export const herdrLaunchArgv = (argv) => (typeof argv[0] === 'string' && argv[0].startsWith('/') && INTERACTIVE_SHELLS.has(posixPath.basename(argv[0]))
-  && argv[1] === '-ic' && argv[2] === '"$@"; exec "$0" -i' && argv[3] === argv[0] ? argv.slice(4) : argv);
-const interactiveShellName = (program, platform = process.platform) => (platform === 'win32' ? win32 : posixPath).basename(program).replace(/^-/, '');
-const isIdleInteractiveShell = (name, argv, platform = process.platform) => {
-  const [program, ...options] = argv;
-  const shell = interactiveShellName(program, platform);
-  return INTERACTIVE_SHELLS.has(shell) && shell === name.replace(/^-/, '')
-    && options.every((option) => ['-i', '-l', '-li', '--login'].includes(option));
-};
-// Herdr's wrapper of a Windows tab's argv; its foreground, not its argv, tells a running coordinator from its `-NoExit` shell.
-const isPowerShellWrapper = ([program, noExit, command]) => win32.basename(program).toLowerCase() === 'powershell.exe' && noExit === '-NoExit'
-  && command === '-Command';
-// The Windows launcher puts the command verb immediately after the coordinator script.
-const isLaunchCommand = (argv, verb = 'launch') => Array.isArray(argv) && typeof argv[1] === 'string' && !argv[1].startsWith('-') && win32.basename(argv[1]).toLowerCase() === 'coordinator.mjs'
-  && argv[2] === verb;
-/** @param {string} address @param {any} record @param {string} [platform] any because the record is Herdr's parsed JSON terminal record. */
-function interpretCoordinatorTerminal(address, record, platform = process.platform) {
-  if (record.state !== 'live' && record.state !== 'finished') throw new Error();
-  const state = interpretTerminal(record, record.state === 'live');
-  const foregroundName = record.foreground?.name;
-  // A status gated coordinator whose Herdr status names another program has no readable status, as a null one has none.
-  const own = COORDINATOR_PROGRAMS.get(foregroundName ?? '');
-  if (record.state === 'live' && own && STATUS_GATED.has(own) && typeof record.status?.app === 'string' && record.status.app !== own) state.status = undefined;
-  if (record.state === 'live') {
-    if (record.pid <= 0 || record.foreground.pid <= 0 || typeof foregroundName !== 'string' || !foregroundName || !record.argv[0]
-      || !record.argv.every((arg) => typeof arg === 'string')) {
-      throw new Error();
-    }
-    const [program] = record.argv;
-    if (platform === 'win32' && isPowerShellWrapper(record.argv)) {
-      // Running is only Node on this project's launch command in the wrapper's foreground; another program the shell started is neither a coordinator nor a stopped tab.
-      if (state.running ? foregroundName !== 'node.exe' || !isLaunchCommand(record.foreground.argv) : (foregroundName !== 'powershell.exe' || record.foreground.pid !== record.pid || record.status !== null)) throw new Error();
-    } else if (!COORDINATOR_PROGRAMS.has(foregroundName) && program !== LAUNCH_PROGRAM) {
-      if (!INTERACTIVE_SHELLS.has(interactiveShellName(program))) throw new Error();
-      if (!state.running) {
-        // Herdr keeps the launch arguments after its wrapper execs an interactive shell at the same PID.
-        const argv = Object.hasOwn(record.foreground, 'argv') ? record.foreground.argv : record.argv;
-        if (record.status !== null || !Array.isArray(argv) || !argv[0] || !argv.every((arg) => typeof arg === 'string')) throw new Error();
-        if (!isIdleInteractiveShell(foregroundName, argv)) throw new Error();
-      }
-    }
-  }
-  const launched = platform === 'win32' && state.running && isPowerShellWrapper(record.argv) ? record.foreground.argv[record.foreground.argv.indexOf('--runtime') + 1] : undefined;
-  // A live coordinator program runs even as the terminal's own process, as a directly started agy is.
-  return { address, state: record.state, foregroundName, pid: record.pid, createdMs: record.created_ms,
-    ...(launched && { runtime: launched }), ...state, ...(record.state === 'live' && COORDINATOR_PROGRAMS.has(foregroundName) && { running: true }) };
-}
-
-/** @param {HerdrCommand} hc @param {string} address @param {string} [platform] */
-const readCoordinatorTerminal = async (hc, address, platform = process.platform) => {
-  const result = await readRecord(hc, address, 'tell whether the Coordinator terminal is running',
-    (record) => record.address === address
-      ? { terminal: interpretCoordinatorTerminal(address, record, platform) }
-      : { returnedAddress: record.address });
-  if ('returnedAddress' in result) {
-    const returned = result.returnedAddress;
-    if (typeof returned !== 'string' || !returned) {
-      throw new Error(`hc get ${address} returned a record with an unreadable terminal address`);
-    }
-    throw new Error(`hc get ${address} returned a record for terminal ${JSON.stringify(returned)}`);
-  }
-  return result.terminal;
-};
-
-function coordinatorTabAddresses(tab) {
-  if (!Array.isArray(tab.terminals) || !tab.terminals.every((entry) => typeof entry?.terminal === 'string' && entry.terminal.length > 0)) {
-    throw new Error(`herdr-app ls lists the ${COORDINATOR_TAB} tab ${tab.id} with terminals this command does not read`);
-  }
-  const addresses = new Set(tab.terminals.map(({ terminal }) => terminal));
-  if (addresses.size !== tab.terminals.length) throw new Error(`herdr-app ls lists duplicate terminals in the ${COORDINATOR_TAB} tab ${tab.id}`);
-  return addresses;
-}
-
-// The project space, the Coordinator tab of the coordinator's space (undefined where there is none) and the tab's terminals, each
-// `{ address, state, running, foregroundName, status, pid, createdMs }` as `hc get` reads it, or throws, naming the cause, when
-// either space is ambiguous, the coordinator's space holds more than one Coordinator tab, a tab or terminal identity is ambiguous,
-// or a record cannot prove that the terminal is running or stopped on `platform`. The coordinator's space is the one whose
-// folder is `coordinatorRoot`: the project's own unless a home coordinates the project at `root`, whose space still holds its tabs.
-/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, platform?: string }} options */
-export async function coordinatorTerminals({ root, coordinatorRoot = root, herdrApp, hc, platform = process.platform }) {
-  const spaces = await listSpaces(herdrApp);
-  const soleSpace = (folder) => {
-    const here = localProjectSpaces(spaces, folder, platform);
-    if (here.length > 1) throw new Error(manySpaces(here, folder));
-    return here[0];
-  };
-  const coordinatorSpace = soleSpace(coordinatorRoot);
-  const space = coordinatorRoot === root ? coordinatorSpace : soleSpace(root);
-  return { space, ...await coordinatorTabTerminals({ spaces, coordinatorSpace, hc, platform }) };
-}
-
-/** @param {{ spaces: Awaited<ReturnType<typeof listSpaces>>, coordinatorSpace: Awaited<ReturnType<typeof listSpaces>>[number] | undefined, hc: HerdrCommand, platform: string }} options */
-async function coordinatorTabTerminals({ spaces, coordinatorSpace, hc, platform }) {
-  const tabs = coordinatorSpace?.tabs.filter(({ name }) => name === COORDINATOR_TAB) ?? [];
-  if (tabs.length > 1) {
-    throw new Error(`herdr-app ls lists ${tabs.length} ${COORDINATOR_TAB} tabs (${tabs.map(({ id }) => id).join(', ')}) in space ${coordinatorSpace.id}; close all but one`);
-  }
-  const [tab] = tabs;
-  if (!tab) return { tab, terminals: [] };
-  if (!tab.id || spaces.flatMap(({ tabs }) => tabs).filter(({ id }) => id === tab.id).length !== 1) {
-    throw new Error(`herdr-app ls lists an ambiguous ${COORDINATOR_TAB} tab identity in space ${coordinatorSpace.id}`);
-  }
-  const terminals = [];
-  for (const address of coordinatorTabAddresses(tab)) {
-    terminals.push(await readCoordinatorTerminal(hc, address, platform));
-  }
-  return { tab, terminals };
 }
 
 // The Home's own fetched main decides Herdr and the runtimes for every project it coordinates.
@@ -1631,200 +1500,15 @@ export async function listUnfinished({ root, herdrApp, hc, git, hostname, print,
 }
 
 const V4_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-// The RUN_START form merge-evidence.mjs reads; a second copy, because that module does not export it and is outside this tool.
-const RUN_START = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
-
-const gitPaths = ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir'];
-
-// Git for Windows prints forward-slash paths; compare them in the host's native form there and exactly elsewhere.
-const gitHostPath = (path) => process.platform === 'win32' ? win32.normalize(path) : path;
-
-export function integrationGitDir(root, git) {
-  const paths = git(gitPaths).trimEnd().split('\n').map(gitHostPath);
-  const gitDir = join(root, '.git');
-  if (!isDeepStrictEqual(paths, [root, gitDir, gitDir]) || realpathSync.native(gitDir) !== gitDir) {
-    throw new Error('unverified Git integration root');
-  }
-  return gitDir;
-}
-
-export function checkedJobCheckout(root, card, git) {
-  const gitDir = integrationGitDir(root, git);
-  // Only this job's record is resolved on disk, so a sibling's missing folder cannot fail its check.
-  const matches = readWorktreeRecords(git).filter(({ branch }) => branch === `job/${card}`);
-  if (matches.length !== 1) throw new Error('job worktree inventory is ambiguous');
-  const worktree = gitHostPath(matches[0].path);
-  if (worktree === root || !managedPath(worktree) || realpathSync.native(worktree) !== worktree) throw new Error('noncanonical worktree');
-  const [top, admin, common, ...extra] = git(['-C', worktree, ...gitPaths]).trimEnd().split('\n').map(gitHostPath);
-  if (extra.length || top !== worktree || common !== gitDir || admin === common || !isAbsolute(admin)
-      || realpathSync.native(admin) !== admin) throw new Error('unverified linked worktree');
-  return { worktree, admin };
-}
-
-// Version 2 binds an enrolled project's job launched at its home: `root` is the home, `projectRoot` the project's clone.
-const BIND_FIELDS = new Map([
-  [1, 'card,parentAddress,repositoryId,root,runStart,terminalAddress,terminalCreatedMs,threadId,version'],
-  [2, 'card,parentAddress,projectRoot,repositoryId,root,runStart,spaceId,tabId,terminalAddress,terminalCreatedMs,threadId,version,workflow'],
-]);
-
-// Both the host writer and the reader locate the acknowledgment from the canonical root and native address.
-export function codexBindingPath(root, address, env = process.env) {
-  if (process.platform !== 'linux') throw new Error('Codex bind records require Linux');
-  // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, self-check that the bind root is canonical
-  if (!managedPath(root) || realpathSync(root) !== root) throw new Error('Codex bind root is not canonical');
-  if (typeof address !== 'string' || !LOCAL_HERDR_TERMINAL.test(address)) throw new Error('Codex bind terminal address is not local');
-
-  const state = env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
-  if (!managedPath(state)) throw new Error('Codex bind state path must be physical and absolute');
-  const key = createHash('sha256').update(`${root}\0${address}`).digest('hex');
-  return join(state, 'fabraik-lead', 'codex-delivery', `bind-${key}.json`);
-}
-
-// The host acknowledgment for this canonical root and address, or an error naming the unavailable check.
-export function readCodexBinding({ root, address, env = process.env }) {
-  const path = codexBindingPath(root, address, env);
-  const delivery = dirname(path);
-  const lead = dirname(delivery);
-  let binding;
-  try {
-    for (const folder of [lead, delivery]) {
-      if (!isCanonicalLeadFolder(folder)) throw new Error(`${basename(folder)} must be an owned, physical 0700 directory`);
-    }
-    // Name link refusals before the checked reader independently verifies the opened file's identity and permissions.
-    const entry = lstatSync(path);
-    if (entry.isSymbolicLink()) throw new Error('record is a symbolic link');
-    if (entry.isFile() && entry.nlink !== 1) throw new Error('record is not a single-link file');
-    binding = readManagedRecord(path);
-  } catch (error) {
-    const cause = /** @type {Error} */ (error).message;
-    throw new Error(`Codex bind record could not be read: ${cause}`);
-  }
-  return validateCodexBinding(binding, root, address);
-}
-
-const CODEX_BINDING_WAIT_MS = 120_000;
-
-/** @param {{ root: string, address: string, wait: boolean, env?: NodeJS.ProcessEnv, now?: () => number, delay?: (ms: number) => Promise<void> }} options
- * @returns {Promise<CodexBinding | null>} */
-export async function observeCodexBinding({ root, address, wait, env = process.env, now = () => performance.now(), delay: pause = delay }) {
-  const path = codexBindingPath(root, address, env);
-  const delivery = dirname(path);
-  const folders = [dirname(delivery), delivery];
-  const deadline = now() + CODEX_BINDING_WAIT_MS;
-  for (;;) {
-    if (lstatSync(path, { throwIfNoEntry: false })) return readCodexBinding({ root, address, env });
-    // A missing record can still sit below an unsafe directory, which must fail before any wait.
-    for (const folder of folders) {
-      if (!lstatSync(folder, { throwIfNoEntry: false })) break;
-      if (!isCanonicalLeadFolder(folder)) throw new Error(`${basename(folder)} must be an owned, physical 0700 directory`);
-    }
-    const remaining = deadline - now();
-    if (!wait || remaining <= 0) return null;
-    await pause(Math.min(100, remaining));
-  }
-}
-
-/** @typedef {{ version: 1 | 2, root: string, repositoryId: string, card: number, runStart: string, terminalAddress: string, terminalCreatedMs: number, parentAddress: string, threadId: string, projectRoot?: string, spaceId?: string, tabId?: string, workflow?: string }} CodexBinding */
-
-/** @returns {CodexBinding} */
-function validateCodexBinding(binding, root, address) {
-  if (!binding || typeof binding !== 'object' || Object.keys(binding).sort().join(',') !== BIND_FIELDS.get(binding.version)) {
-    throw new Error('Codex bind record has an invalid schema or version');
-  }
-  if (binding.root !== root) throw new Error('Codex bind record has a different root');
-  if (binding.version === 2) {
-    const { projectRoot, spaceId, tabId, workflow } = binding;
-    let canonical = false;
-    try {
-      canonical = managedPath(projectRoot) && realpathSync.native(projectRoot) === projectRoot;
-    } catch {
-      // A project root that cannot be resolved is not canonical.
-    }
-    if (!canonical || projectRoot === root) throw new Error('Codex bind record has an invalid project root');
-    if (typeof spaceId !== 'string' || !spaceId || typeof tabId !== 'string' || !tabId) {
-      throw new Error('Codex bind record has an invalid project space or job tab');
-    }
-    if (typeof workflow !== 'string' || !FULL_COMMIT.test(workflow)) throw new Error('Codex bind record has an invalid workflow commit');
-  }
-  if (binding.terminalAddress !== address) throw new Error('Codex bind record has a different terminal address');
-  if (typeof binding.repositoryId !== 'string' || !/^[A-Za-z0-9_+/=-]+$/.test(binding.repositoryId)) {
-    throw new Error('Codex bind record has an invalid repository ID');
-  }
-  if (!Number.isSafeInteger(binding.card) || binding.card < 1) throw new Error('Codex bind record has an invalid card');
-  const run = typeof binding.runStart === 'string' && RUN_START.test(binding.runStart) ? Date.parse(binding.runStart) : NaN;
-  if (!Number.isFinite(run) || new Date(run).toISOString() !== binding.runStart.replace('Z', '.000Z')) {
-    throw new Error('Codex bind record has an invalid UTC run start');
-  }
-  if (!Number.isSafeInteger(binding.terminalCreatedMs) || binding.terminalCreatedMs < 1) {
-    throw new Error('Codex bind record has an invalid terminal creation time');
-  }
-  if (typeof binding.parentAddress !== 'string' || !LOCAL_HERDR_TERMINAL.test(binding.parentAddress) || binding.parentAddress === address) {
-    throw new Error('Codex bind record has an invalid parent address');
-  }
-  if (typeof binding.threadId !== 'string' || !CODEX_ROOT_THREAD.test(binding.threadId)) throw new Error('Codex bind record has an invalid root thread');
-  return binding;
-}
-
-// The shell's inherited values locate and correlate the host acknowledgment. Herdr supplies the current terminal identity.
-/** @param {{ root: string, hc: HerdrCommand }} options */
-export async function readLiveCodexBinding({ root, hc }) {
-  const { HC_TERMINAL_ID: address, CODEX_THREAD_ID: thread } = process.env;
-  if (!address || !LOCAL_HERDR_TERMINAL.test(address)) throw new Error('HC_TERMINAL_ID must name a local terminal');
-  if (!thread || !CODEX_ROOT_THREAD.test(thread)) throw new Error('CODEX_THREAD_ID must name a canonical root thread');
-  const live = await readRecord(hc, address, 'read the live terminal for binding', (record) => record);
-  if (live?.address !== address) throw new Error('Herdr reported a different terminal address');
-  if (live.state !== 'live') throw new Error('the Herdr terminal is not live');
-  if (live.cwd !== root) throw new Error('the live Herdr cwd does not match the canonical root');
-  const labels = live.labels;
-  if (labels?.['fabraik.role'] !== 'job') throw new Error('the live Herdr role is not job');
-  if (labels['fabraik.runtime'] !== 'codex') throw new Error('the live Herdr runtime is not Codex');
-
-  const binding = readCodexBinding({ root, address });
-  if (live.created_ms !== binding.terminalCreatedMs) throw new Error('the live Herdr terminal creation time differs from the bind record');
-  if (live.parent !== binding.parentAddress) throw new Error('the live Herdr parent differs from the bind record');
-  if (labels['fabraik.card'] !== String(binding.card)) throw new Error('the live Herdr card differs from the bind record');
-  if (labels['fabraik.runstart'] !== binding.runStart) throw new Error('the live Herdr run start differs from the bind record');
-  if (thread !== binding.threadId) throw new Error('CODEX_THREAD_ID differs from the bind record thread');
-  return binding;
-}
-
-// A home's Codex job stays where it was bound: the native roster, not its labels, lists its terminal exactly once, in the
-// bound tab of the bound project space. A `finished` job (one Herdr dropped with its tab, whose `herdr.tab` label names
-// its bound tab; the caller passes `finished` only then) is also placed where that read
-// lists no tab with the bound tab ID in the bound space, every tab of that space lists its terminals readably and none
-// lists the job; its replacement then launches in a tab the start opens. Returns the project space the read listed.
-/** @param {CodexBinding} binding @param {{ herdrApp: HerdrCommand, hc: HerdrCommand, finished?: boolean }} options */
-export async function checkedCodexPlacement(binding, { herdrApp, hc, finished = false }) {
-  const { terminalAddress: address, projectRoot, spaceId, tabId } = binding;
-  const { space } = await coordinatorTerminals({ root: /** @type {string} */ (projectRoot), coordinatorRoot: binding.root, herdrApp, hc });
-  const holding = (space?.tabs ?? []).flatMap(({ id, terminals }) => (Array.isArray(terminals) ? terminals : [])
-    .filter((entry) => entry?.terminal === address).map(() => id));
-  const listedOnce = holding.length === 1 && holding[0] === tabId;
-  const removed = finished && space?.id === spaceId && holding.length === 0 && !space.tabs.some(({ id }) => id === tabId);
-  if (removed) {
-    const unreadable = space.tabs.find(({ terminals }) => !Array.isArray(terminals) || !terminals.every((entry) => typeof entry?.terminal === 'string' && entry.terminal !== ''));
-    if (unreadable) throw new Error(`the Codex job at ${address} cannot be placed: herdr-app ls lists tab ${unreadable.id} of space ${spaceId} with terminals this command does not read`);
-  }
-  if (space?.id !== spaceId || !(listedOnce || removed)) {
-    throw new Error(`the Codex job at ${address} is not listed once in its bound tab ${tabId} of space ${spaceId}`);
-  }
-  return space;
-}
 
 const RUNTIME_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 const CODEX_JOB_FLAGS = ['--no-daemon', '--enable', 'default_mode_request_user_input'];
 // The launch word that runs a Codex job under its preflight's Codex home, after the job marks and before the executable.
 const CODEX_HOME_WORD = 'CODEX_HOME=';
 const CODEX_LAUNCH_HELD = 'Codex child launch is held pending job binding and guard activation';
-const WORKFLOW_ROOT_MARK = 'FABRAIK_WORKFLOW_ROOT=';
 export const ENVIRONMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
 // hc names are unique among live terminals and 1-32 of a-z 0-9 - _; the folder is cut to leave room for `suffix`.
 const jobTerminalName = (root, suffix) => basename(root).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 32 - suffix.length) + suffix;
-// The launch marks of a job; only a pinned job, a Claude job or a home's Codex job, carries its pinned workflow root
-// `workflowRoot`, and only a job a home starts for an enrolled project the GitHub id `repositoryId` of the repository it is bound to.
-export const jobLaunchMarks = (card, runStart, workflowRoot, repositoryId) => [LAUNCH_PROGRAM, `PRE_APPROVED_RUN_SESSION=${runStart}`,
-  `PRE_APPROVED_RUN_CARD=${card}`, ...(repositoryId === undefined ? [] : [`PRE_APPROVED_RUN_REPO=${repositoryId}`]), 'FABRAIK_COORDINATED_JOB=1',
-  ...(workflowRoot === undefined ? [] : [`${WORKFLOW_ROOT_MARK}${workflowRoot}`])];
 
 // Leaves the store's copy of `commit` verified, repairing it, which prints the paths it moves, where it fails the check.
 function ensureWorkflowSnapshot(root, commit, dir) {
@@ -4843,7 +4527,6 @@ const DELIVERY_CONTENTION = 'Waiting for another delivery in this repository';
 const DELIVERY_PENDING = 'Waiting for delivery readiness.';
 const DELIVERY_CLEANUP = 'Waiting for the previous merge watch to finish cleaning up.';
 const DELIVERY_LABEL = 'fabraik.delivery';
-const DELIVERY_PROCESS_EXITED = 'FABRAIK_DELIVERY_PROCESS_EXITED';
 const DELIVERY_REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 const deliveryIdentity = ({ id, nameWithOwner }) => DELIVERY_REPO.test(nameWithOwner) && id.length <= 256;
 const DELIVERY_HEAD = /^[a-f0-9]{40}$/;
@@ -4856,26 +4539,6 @@ const hasKeys = (value, keys) => isRecord(value) && Object.keys(value).sort().jo
 const deliveryUid = () => /** @type {() => number} */ (process.getuid)();
 const deliveryError = (reason) => new Error(reason.startsWith('Delivery stopped:') ? reason : `Delivery stopped: ${reason}`);
 const reasonOf = (error) => error instanceof Error ? error.message : String(error);
-
-// The start time distinguishes a reused PID: Linux reads /proc, where a zombie cannot own a delivery, and Windows reads
-// Get-Process, whose empty answer means the process has gone.
-export function deliveryProcessStart(pid, platform = process.platform, exec = execFileSync) {
-  if (platform === 'win32') {
-    const start = String(exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-Process -Id $env:FABRAIK_DELIVERY_PID).StartTime.ToUniversalTime().Ticks'], {
-      encoding: 'utf8', windowsHide: true, env: { ...process.env, FABRAIK_DELIVERY_PID: String(pid) },
-    })).trim();
-    if (!/^\d+$/.test(start)) throw deliveryError('the delivery process is no longer live.');
-    return start;
-  }
-  const line = readFileSync(`/proc/${pid}/stat`, 'utf8');
-  const fields = line.slice(line.lastIndexOf(')') + 2).split(' ');
-  const start = fields[19];
-  if (!/^\d+$/.test(start)) throw deliveryError('the delivery process is no longer live.');
-  if (fields[0] === 'Z' || fields[0] === 'X') {
-    throw Object.assign(deliveryError('the delivery process is no longer live.'), { code: DELIVERY_PROCESS_EXITED });
-  }
-  return start;
-}
 
 // On Windows the delivery's nearest claude.exe ancestor is the job's Claude Code only when the job terminal's
 // foreground started it.

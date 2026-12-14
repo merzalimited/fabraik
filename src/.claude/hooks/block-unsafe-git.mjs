@@ -49,12 +49,12 @@ function boundClone(repositoryId) {
   return clones[0];
 }
 
-// A bound job's registered checkout, read only on the bound path so every other path loads without coordinator.mjs.
+// A bound job's registered checkout, read only on the bound path so every other path loads without herdr-checkout.mjs.
 // A failed load or selection refuses the bound publish instead of crashing the hook, whose crash would let the call through.
 async function boundBinding(repositoryId, card) {
   let checkedJobCheckout;
   try {
-    ({ checkedJobCheckout } = await import("../../scripts/lib/coordinator.mjs"));
+    ({ checkedJobCheckout } = await import("../../scripts/lib/herdr-checkout.mjs"));
   } catch (error) {
     checkedJobCheckout = () => {
       throw error;

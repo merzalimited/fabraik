@@ -28,9 +28,10 @@
 // isGreptilePath: the Greptile add-on's files are everything under .agents/skills/greptile/, .claude/skills/greptile/
 // and .greptile/. A tree installs them only where its settings file holds `"greptile": true`.
 // isHerdrPath: the Herdr add-on's files are everything under .agents/herdr/, .agents/skills/herdr-setup/ and
-// .claude/skills/herdr-setup/, and the queue reader, coordinator, cap lock, checkout witness and weekly local retro
-// paths named in HERDR_PATHS. A shared file of every install never statically imports one of them. Load one only after
-// the tree's Herdr setting enables it. A tree installs them only where its settings file holds `"herdr": true`.
+// .claude/skills/herdr-setup/, and the queue reader, coordinator and its Herdr identity modules, cap lock, checkout
+// witness and weekly local retro paths named in HERDR_PATHS. A shared file of every install never statically imports
+// one of them. Load one only after the tree's Herdr setting enables it. A tree installs them only where its settings
+// file holds `"herdr": true`.
 // The settings file's `docSweep` key turns the documentation sweep's files off with `false`; with no key it is on. The
 // sweep's shared files are the six the sweep-scope check owns (SWEEP_PATHS) and the documentation standard
 // (SWEEP_STANDARD). A tree whose sweep is off leaves them out; a reference to one of them, or to one of the two manuals
@@ -99,6 +100,9 @@ const HERDR_PATHS = [
   'scripts/lib/delivery-lane-contract.test.mjs',
   'scripts/lib/cap-lock.mjs',
   'scripts/lib/herdr-cleanup.mjs',
+  'scripts/lib/herdr-roster.mjs',
+  'scripts/lib/herdr-checkout.mjs',
+  'scripts/lib/herdr-binding.mjs',
   'scripts/lib/workflow-capabilities.json',
   'scripts/local-retro.mjs',
   'scripts/lib/local-retro.mjs',

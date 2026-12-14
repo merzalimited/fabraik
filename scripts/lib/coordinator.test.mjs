@@ -28,8 +28,11 @@ import { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_REPOSITORY, KIND_LABELS } from './
 import { KIND_TYPES } from './board.mjs';
 import { boardReadExec, boardRequestKind, issueItemReply, leanBoardPage, leanNode, membership, onePageAtATime } from './board-fixtures.mjs';
 import { wakeCoordinator as wakeAfterMove } from './board-move.mjs';
-import { checkedJobCheckout, coordinatorTerminals, deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
+import { deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
 import * as coordinatorModule from './coordinator.mjs';
+import { observeCodexBinding } from './herdr-binding.mjs';
+import { checkedJobCheckout } from './herdr-checkout.mjs';
+import { coordinatorTerminals } from './herdr-roster.mjs';
 import { classifyCard } from './closeout-cleanup.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
@@ -8783,11 +8786,11 @@ test('89 the Codex binding observer returns a recorded binding, and with no bind
   };
 
   const immediate = clock();
-  assert.equal(await coordinatorModule.observeCodexBinding({ root, address, wait: false, env, ...immediate }), null);
+  assert.equal(await observeCodexBinding({ root, address, wait: false, env, ...immediate }), null);
   assert.deepEqual(immediate.pauses, [], 'asked not to wait, it never pauses');
 
   const spent = clock();
-  assert.equal(await coordinatorModule.observeCodexBinding({ root, address, wait: true, env, ...spent }), null);
+  assert.equal(await observeCodexBinding({ root, address, wait: true, env, ...spent }), null);
   assert.equal(spent.elapsed(), 120_000, 'it gives up only once its 2-minute budget is spent');
   assert.ok(spent.pauses.length > 0 && spent.pauses.every((ms) => ms <= 100), spent.pauses.join(','));
 
@@ -8795,7 +8798,7 @@ test('89 the Codex binding observer returns a recorded binding, and with no bind
   writeFileSync(join(delivery, `bind-${key}.json`), JSON.stringify({ version: 1, root, repositoryId: 'R_1', card: 5, runStart: RUN_AT,
     terminalAddress: address, terminalCreatedMs: 1795090122648, parentAddress: 't9', threadId: SESSION }), { mode: 0o600 });
   const found = clock();
-  const binding = await coordinatorModule.observeCodexBinding({ root, address, wait: true, env, ...found });
+  const binding = await observeCodexBinding({ root, address, wait: true, env, ...found });
   assert.ok(binding, 'the recorded binding is returned');
   assert.equal(binding.terminalAddress, address);
   assert.deepEqual(found.pauses, [], 'a binding already on disk is returned without a pause');
@@ -8826,7 +8829,7 @@ test('ANTI-REGRESSION: 89 a resumed Codex replacement whose binding bind-job rec
     }
   };
 
-  const binding = await coordinatorModule.observeCodexBinding({ root, address, wait: true, env, now, delay });
+  const binding = await observeCodexBinding({ root, address, wait: true, env, now, delay });
   assert.ok(binding, 'a binding recorded 6 seconds in is confirmed');
   assert.equal(binding.terminalAddress, address);
   assert.ok(at >= 6_000 && at < 6_100, `the wait ends as the binding appears, at ${at}`);
@@ -12635,7 +12638,7 @@ test('ANTI-REGRESSION: 89 a Home Codex resume confirms a replacement whose bindi
   let waitedFrom = null;
   const status = await start({ readCodexBinding: (options) => {
     if (options.address === 't20' && options.wait && waitedFrom === null) waitedFrom = at;
-    return coordinatorModule.observeCodexBinding({ ...options, env, now: () => at, delay: async (ms) => {
+    return observeCodexBinding({ ...options, env, now: () => at, delay: async (ms) => {
       at += ms;
       if (waitedFrom !== null && at - waitedFrom >= 6_000 && !existsSync(join(delivery, `bind-${createHash('sha256').update(`${home}\0t20`).digest('hex')}.json`))) record('t20');
     } });

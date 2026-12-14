@@ -403,7 +403,7 @@ test('1213 the shipped Antigravity question hook passes an unmarked call through
   assert.equal(unmarked.stdout, '', 'an unmarked call passes through to the native menu');
 
   if (process.platform === 'win32') return t.skip('the controlled PATH uses extensionless executable scripts');
-  if (!existsSync(join(ROOT, 'scripts', 'lib', 'coordinator.mjs'))) return t.skip('the Herdr Coordinator module is absent');
+  if (!existsSync(join(ROOT, 'scripts', 'lib', 'herdr-roster.mjs'))) return t.skip('the Herdr roster module is absent');
   mkdirSync(bin);
   const executable = (name, body) => writeFileSync(join(bin, name), `#!${process.execPath}\n${body}`, { mode: 0o755 });
   const listing = { spaces: [{ id: 'spproject1', name: 'root', folder: root, machine: null,
@@ -688,7 +688,7 @@ test('ANTI-REGRESSION: the Claude guard knows a desktop app card session by the 
 
 // The job/7 linked worktree, at .claude/worktrees/job-7, of an integration checkout on main whose fetched main enables
 // the run, and the stand-in gh the hook reads the card through. The hook runs from the integration checkout, which
-// resolves its job's registered checkout through coordinator.mjs, linked here to this tree's copy.
+// resolves its job's registered checkout through herdr-checkout.mjs, linked here to this tree's copy.
 function markedDeliveryFixture(t, runtime) {
   const { dir, git, hookRaw } = guardFixture(t, runtime, 'main');
   const root = join(dir, 'repo');
@@ -700,7 +700,7 @@ function markedDeliveryFixture(t, runtime) {
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   const worktree = join(root, '.claude/worktrees/job-7');
   git('worktree', 'add', '-q', '-b', 'job/7', worktree);
-  symlinkSync(join(ROOT, 'scripts/lib/coordinator.mjs'), join(root, 'scripts/lib/coordinator.mjs'));
+  symlinkSync(join(ROOT, 'scripts/lib/herdr-checkout.mjs'), join(root, 'scripts/lib/herdr-checkout.mjs'));
   const gh = standInGh(dir);
   // `from` is the checkout the push is issued in; the hook process runs in the integration checkout.
   const env = (marks) => ({ PATH: `${gh.bin}${delimiter}${process.env.PATH}`, PRE_APPROVED_RUN_SESSION: RUN_START, ...marks });
@@ -809,7 +809,7 @@ test('929 recognizes a Herdr child without a launch mark and refuses missing pro
     mkdirSync(lead, { mode: 0o700 });
     mkdirSync(delivery, { mode: 0o700 });
     const key = createHash('sha256').update(root + '\0t14g').digest('hex');
-    symlinkSync(join(ROOT, 'scripts/lib/coordinator.mjs'), join(root, 'scripts/lib/coordinator.mjs'));
+    symlinkSync(join(ROOT, 'scripts/lib/herdr-binding.mjs'), join(root, 'scripts/lib/herdr-binding.mjs'));
     writeFileSync(join(delivery, 'bind-' + key + '.json'), JSON.stringify({
       version: 1, root, repositoryId: 'R_1', card: 7, runStart: RUN_START,
       terminalAddress: 't14g', terminalCreatedMs: terminal.created_ms, parentAddress: 't9y', threadId: sessionId,
@@ -1705,7 +1705,7 @@ test('ANTI-REGRESSION: the real Codex hook admits a marked delivery push for its
 // new behaviour: card #88's criteria: a Home job bound by PRE_APPROVED_RUN_REPO to its enrolled repository's id publishes
 // only where its origin carries that id, from its registered job checkout, and its own push is unchanged.
 // Recurring cost: one disposable Git fixture (a main checkout, a linked worktree and a clone) and three hook starts with a stand-in gh, no network.
-test('the real Claude hook refuses a marked delivery push outside its bound repository and registered checkout', { skip: without('claude') || withoutStandInGh || (!existsSync(join(ROOT, 'scripts', 'lib', 'coordinator.mjs')) && 'the Herdr Coordinator module is absent') }, (t) => {
+test('the real Claude hook refuses a marked delivery push outside its bound repository and registered checkout', { skip: without('claude') || withoutStandInGh || (!existsSync(join(ROOT, 'scripts', 'lib', 'herdr-checkout.mjs')) && 'the Herdr checkout module is absent') }, (t) => {
   const { dir, git, gh, push } = markedDeliveryFixture(t, 'claude');
   const BOUND = 'a pre-approved run session publishes only in its bound origin repository';
   const REGISTERED = 'a pre-approved run session publishes only from its registered job checkout';
@@ -1737,7 +1737,7 @@ test('the real Claude hook refuses a marked delivery push outside its bound repo
 // repository or another card's branch is refused.
 // Recurring cost: one disposable Git fixture (a home, two clones each with a linked job worktree) and nine hook starts
 // with a stand-in gh, no network.
-test("ANTI-REGRESSION: the real Claude hook binds a Home job's push and draft to the enrolled clone whose repositoryId matches", { skip: without('claude') || withoutStandInGh || (!existsSync(join(ROOT, 'scripts', 'lib', 'coordinator.mjs')) && 'the Herdr Coordinator module is absent') }, (t) => {
+test("ANTI-REGRESSION: the real Claude hook binds a Home job's push and draft to the enrolled clone whose repositoryId matches", { skip: without('claude') || withoutStandInGh || (!existsSync(join(ROOT, 'scripts', 'lib', 'herdr-checkout.mjs')) && 'the Herdr checkout module is absent') }, (t) => {
   const { dir, git, hookRaw } = guardFixture(t, 'claude', 'main');
   const home = join(dir, 'repo');
   const commit = (path, message) => git('-C', path, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message);
@@ -1747,7 +1747,7 @@ test("ANTI-REGRESSION: the real Claude hook binds a Home job's push and draft to
   git('add', '.agents/factory-settings.json');
   commit(home, 'home settings');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  symlinkSync(join(ROOT, 'scripts/lib/coordinator.mjs'), join(home, 'scripts/lib/coordinator.mjs'));
+  symlinkSync(join(ROOT, 'scripts/lib/herdr-checkout.mjs'), join(home, 'scripts/lib/herdr-checkout.mjs'));
   const clone = join(home, 'projects/fixture');
   mkdirSync(join(clone, '.agents'), { recursive: true });
   git('-C', clone, 'init', '-q', '-b', 'main');
