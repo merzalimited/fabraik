@@ -24,7 +24,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -259,6 +259,35 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
 }
 
 const output = (result) => `${result.stdout}${result.stderr}`;
+
+// new behaviour
+test('settings state prints fetched main\'s seats and the cap after fetching origin, and fails loudly when origin cannot be fetched', () => {
+  withSaveRemote({}, ({ repo, remote, root, env, ok, remoteMain, advanceMain }) => {
+    const state = () => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'state'], { cwd: repo, encoding: 'utf8', env });
+    // Main moves on after the checkout was made, so only a fetch of origin lets the read see the new commit.
+    const advanced = advanceMain(() => write(join(repo, 'docs/note.md'), 'note\n'));
+    assert.equal(advanced, remoteMain());
+    const read = state();
+    assert.equal(read.status, 0, output(read));
+    assert.equal(read.stdout.trimEnd().split('\n').length, 1, 'one JSON line');
+    const document = JSON.parse(read.stdout);
+    assert.equal(document.project.oid, ok(remote, ['rev-parse', 'main']));
+    // The seats' values as the fixture writes them, and the default cap.
+    assert.equal(document.cap, 5);
+    const seats = Object.fromEntries(document.project.seats.map(({ runtime, seat, shipped }) => [`${runtime}.${seat}`, shipped]));
+    assert.equal(seats['claude.explorer'].model, 'sonnet');
+    assert.equal(seats['claude.explorer'].effort, 'low');
+    assert.equal(seats['claude.explorer'].maxTurns, 20);
+    assert.equal(seats['codex.explorer'].model, 'gpt-6-luna');
+
+    // Origin that cannot be fetched fails loudly: exit 1, the cause on stderr and nothing on stdout.
+    renameSync(remote, join(root, 'moved-aside'));
+    const failed = state();
+    assert.equal(failed.status, 1, output(failed));
+    assert.equal(failed.stdout, '');
+    assert.match(failed.stderr, /^settings: /m);
+  });
+});
 
 // new behaviour
 test('batched Claude and Codex seats and a gate tightening land as one commit confirmed on main', () => {

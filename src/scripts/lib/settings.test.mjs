@@ -367,3 +367,61 @@ syncBuiltinESMExports();
   assert.equal((linked.stdout + linked.stderr).trimEnd(), HERDR_OFF);
   assertUntouched();
 });
+
+// A checkout of a scratch bare origin whose main holds a project settings file at `waitForOwner` and an empty manifest.
+function checkoutWith(waitForOwner) {
+  const base = folder();
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))), GIT_CONFIG_GLOBAL: join(base, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  writeFileSync(join(base, 'gitconfig'), '[user]\n\tname = Test\n\temail = test@test.dev\n[commit]\n\tgpgsign = false\n');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
+  const origin = join(base, 'origin.git');
+  const root = join(base, 'clone');
+  git(base, 'init', '-q', '--bare', '-b', 'main', origin);
+  git(base, 'init', '-q', '-b', 'main', root);
+  mkdirSync(join(root, '.agents'));
+  writeFileSync(join(root, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner }));
+  writeFileSync(join(root, '.agents', 'factory-manifest.json'), JSON.stringify({ canonical: 'example/workflow', entries: [] }));
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'main');
+  git(root, 'remote', 'add', 'origin', origin);
+  git(root, 'push', '-q', 'origin', 'HEAD:main');
+  return { root, oid: git(root, 'rev-parse', 'HEAD') };
+}
+
+// new behaviour
+test('settings: --project and --clone target the enrolled clone for state and main, and one without the other is refused', async () => {
+  const target = checkoutWith('when-needed');
+  const working = checkoutWith('on-screen');
+  const env = { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() };
+  const asked = [];
+  const enrolled = (request) => {
+    asked.push(request);
+    return { root: target.root };
+  };
+  const run = async (args) => {
+    const printed = [];
+    const errors = [];
+    const dependencies = /** @type {any} */ ({ root: working.root, env, enrolled, print: (line) => printed.push(line), printError: (line) => errors.push(line), printProgress: () => {} }); // any because main does not yet type `enrolled`
+    const code = await main(args, dependencies);
+    return { code, printed, errors, output: `${JSON.stringify(args)}: ${[...printed, ...errors].join('\n')}` };
+  };
+
+  // The document is the target clone's fetched main, not the working root's.
+  const read = await run(['state', '--project=flowgauge', `--clone=${target.root}`]);
+  assert.equal(read.code, 0, read.output);
+  assert.equal(read.printed.length, 1, read.output);
+  const document = JSON.parse(read.printed[0]);
+  assert.equal(document.project.oid, target.oid);
+  assert.equal(document.project.settings.waitForOwner, 'when-needed');
+  assert.deepEqual(asked, [{ project: 'flowgauge', clone: target.root }]);
+
+  // One of the pair without the other is a usage error, refused before the project is resolved.
+  asked.length = 0;
+  for (const args of [['state', '--project=flowgauge'], ['state', `--clone=${target.root}`], ['main', 'planApproval=true', '--project=flowgauge'], ['main', 'planApproval=true', `--clone=${target.root}`]]) {
+    const refused = await run(args);
+    assert.equal(refused.code, 2, refused.output);
+    assert.deepEqual(refused.printed, [], refused.output);
+    assert.notEqual(refused.errors.join(''), '', refused.output);
+  }
+  assert.deepEqual(asked, []);
+});
