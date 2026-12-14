@@ -31,10 +31,17 @@ function git(root, args, input) {
 function treeOf(root, revision) {
   /** @type {Map<string, { mode: string, kind: string, object: string }>} */
   const tree = new Map();
-  for (const row of git(root, ['ls-tree', '-r', '-z', revision]).toString().split('\0').filter(Boolean)) {
+  // latin1 keeps one character per byte, so a row splits and re-encodes without loss. A name that is not valid UTF-8 is
+  // left out: no manifest path, a JSON string, can name it, and a lossy decoding could make it equal one.
+  const names = new TextDecoder('utf-8', { fatal: true });
+  for (const row of git(root, ['ls-tree', '-r', '-z', revision]).toString('latin1').split('\0').filter(Boolean)) {
     const tab = row.indexOf('\t');
     const [mode, kind, object] = row.slice(0, tab).split(' ');
-    tree.set(row.slice(tab + 1), { mode, kind, object });
+    try {
+      tree.set(names.decode(Buffer.from(row.slice(tab + 1), 'latin1')), { mode, kind, object });
+    } catch {
+      // not valid UTF-8, left out as above
+    }
   }
   return tree;
 }
@@ -175,14 +182,15 @@ export function buildReleaseAsset({ root, tag, revision }) {
         files.push({ path: installed, base64: data.toString('base64') });
         continue;
       }
-      const text = regionText(data.toString('utf8'), path);
+      // The region is compared and packaged byte for byte (latin1 is one character per byte), never through a UTF-8 decoding.
+      const text = regionText(data.toString('latin1'), path);
       // A copy whose blob differs from its source's may still hold the same region; only then is it read, bounded like any other.
       if (copy !== object) {
         const [copyGroup] = groupsOf(root, revision, [{ path: installed, object: copy }]);
         const copyData = /** @type {Buffer} */ (readBlobs(root, copyGroup.map((e) => e.object)).get(copy));
-        if (regionText(copyData.toString('utf8'), installed) !== text) throw new Error(`${installed} at ${revision} holds a shared region that differs from its source ${path}`);
+        if (regionText(copyData.toString('latin1'), installed) !== text) throw new Error(`${installed} at ${revision} holds a shared region that differs from its source ${path}`);
       }
-      files.push({ path: installed, base64: Buffer.from(text).toString('base64') });
+      files.push({ path: installed, base64: Buffer.from(text, 'latin1').toString('base64') });
     }
   }
   const notesPath = `docs/releases/${tag}.md`;
