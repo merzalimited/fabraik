@@ -271,7 +271,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "d4d61a155999eb4822fb9ebe86ffa900ac33e9cdcbe6d3dc8b33604ac3885d73"
+      "sha256": "caf75b4026ebe4295660d84efdbd23a9a4e0e7530db6ba1c984094df9fbe62fe"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "b8a170070ed860ca82c39f56bb9594d2b37461f85b374114fe3a1cdaae2897c0"
+      "sha256": "8e0cf396c3e3867970ab0a7c6a4eb3ed76bdea593648575a0ab3f6e720af5360"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -323,11 +323,11 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "f91a22c6148d513da49349e6667d9c2f62eea0baa129f3388946de0181061a9a"
+      "sha256": "d8eab22b540e8960e18fb31fa7a30e4bf6db2f7145f35021a65a5efeee96551b"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "1840c9b2fdcc7b62a73f9c2a912798966e94ee91ef638d3e8b897df4ed7b3c70"
+      "sha256": "32e9fc29fa3b061270597cd38b274e04e8ea31d624b53cda7818834f21961110"
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "d4d61a155999eb4822fb9ebe86ffa900ac33e9cdcbe6d3dc8b33604ac3885d73"
+      "sha256": "caf75b4026ebe4295660d84efdbd23a9a4e0e7530db6ba1c984094df9fbe62fe"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -955,7 +955,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "b8a170070ed860ca82c39f56bb9594d2b37461f85b374114fe3a1cdaae2897c0"
+      "sha256": "8e0cf396c3e3867970ab0a7c6a4eb3ed76bdea593648575a0ab3f6e720af5360"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -991,11 +991,11 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "f91a22c6148d513da49349e6667d9c2f62eea0baa129f3388946de0181061a9a"
+      "sha256": "d8eab22b540e8960e18fb31fa7a30e4bf6db2f7145f35021a65a5efeee96551b"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "1840c9b2fdcc7b62a73f9c2a912798966e94ee91ef638d3e8b897df4ed7b3c70"
+      "sha256": "32e9fc29fa3b061270597cd38b274e04e8ea31d624b53cda7818834f21961110"
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",

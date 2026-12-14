@@ -73,24 +73,25 @@ only the fresh review and the published body show that it is true. A Herdr job i
 
 ## Changes past Tier 2
 
-A settings change that tightens `waitForOwner`, turns `planApproval` on, removes `claudeReviewFallback` or changes
-`supplementalReviewer` is Tier 2, and `main` takes it directly. Every other change, a loosening, an add-on, an untiered
+A settings change that tightens `waitForOwner`, turns `planApproval` on, removes `claudeReviewFallback`, changes
+`supplementalReviewer` or changes a seat override in `seats` is Tier 2, and `main` takes it directly. Every other change, a loosening, an add-on, an untiered
 key or an unknown key included, is past Tier 2 and reaches `main` only through a pull request that carries the owner's
 approval of that exact change. A direct push of it is refused.
 
 A pull request whose settings file differs from fetched `main`'s by such a change holds under the `settings` wait
 reason. `gh pr ready` and `gh pr merge` refuse it in every session, and a Herdr job's merge route holds it with the
-`show-me-first` marker. The owner approves it with `node scripts/owner-queue.mjs approve-settings --pull=<n>
---head=<head> --base=<policy>`, which asks him through the runtime's permission prompt and writes the approval only for
+`show-me-first` marker. The owner approves it with `node scripts/settings.mjs approve-settings --pull=<n>
+--head=<40 hex> --base=<64 hex>`, which asks him through the runtime's permission prompt and writes the approval only for
 the pull request, head and base policy he was shown. A new head, or a change to `main`'s settings file or classifier,
-asks again. A merge of an approved change names its head with `--match-head-commit`.
+asks again. A merge of an approved change, and every `--auto` merge, names the judged head with `--match-head-commit`.
 
 > This hold is an accident-catcher under one shared GitHub login. The owner and every agent act as the same GitHub
 > account, so GitHub cannot tell the owner's approval from an agent's. It stops a settings change past Tier 2 that a
 > pull request carries by accident, an agent's plainly written raw approval, and a Herdr job's approval of its own
 > change. The approval command asks the owner through the runtime's permission prompt. It does not stop an agent that
 > deliberately bypasses the local hooks or prompts or writes the approval under the owner's account, and a change to
-> `main` after a pull request joins the merge queue is not judged again. No hardware or keychain signing path exists
+> `main` after a pull request joins the merge queue is not judged again. A commit pushed to a pull request after its
+> auto-merge is armed is not judged again either. No hardware or keychain signing path exists
 > to make the approval a separate identity.
 
 ## One push destination
