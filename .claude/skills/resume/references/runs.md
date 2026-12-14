@@ -53,17 +53,16 @@ run's settings, intake, exclusions, waiting jobs, candidate order and stops belo
 its launch and card-session creation. Do not repeat a yes already given for the native operations.
 
 1. Select one exact eligible card and complete the Free check before creation, with
-   `node scripts/board-claim.mjs <card> --intake <scratch>/board-intake.txt --check`, which writes nothing, or by hand
-   as [claim-reads.md](claim-reads.md) says on another tracker. Call `list_projects`, then
-   `create_thread` for the matching Git project, a managed worktree, default start and a title identifying the card.
-   The initial request identifies the card, original run start and a unique owned results-folder reference. Its first
-   turn performs only read-only workspace, HEAD and status checks, returns their tool
-   evidence and finishes. Compare actual output and local Git worktree inventory with a clean detached checkout at
-   current fetched main. Record the ready `threadId`, `hostId`, workspace and cursor with run evidence. A pending
-   `clientThreadId` is not usable for waiting or sending. If pending, confirm readiness by a supported lookup; with
-   `list_threads` and `read_thread`, match the exact initial request, same host and project and exactly one ready
-   thread. A title or model summary alone is insufficient. Missing capability or ambiguity holds launch without a
-   duplicate creation. The worktree must be reachable on the operating filesystem.
+   `node scripts/board-claim.mjs <card> --intake <scratch>/board-intake.txt --check`, which writes nothing. Call
+   `list_projects`, then `create_thread` for the matching Git project, a managed worktree, default start and a title
+   identifying the card. The initial request identifies the card, original run start and a unique owned results-folder
+   reference. Its first turn performs only read-only workspace, HEAD and status checks, returns their tool evidence and
+   finishes. Compare actual output and local Git worktree inventory with a clean detached checkout at current fetched
+   main. Record the ready `threadId`, `hostId`, workspace and cursor with run evidence. A pending `clientThreadId` is
+   not usable for waiting or sending. If pending, confirm readiness by a supported lookup; with `list_threads` and
+   `read_thread`, match the exact initial request, same host and project and exactly one ready thread. A title or model
+   summary alone is insufficient. Missing capability or ambiguity holds launch without a duplicate creation. The
+   worktree must be reachable on the operating filesystem.
 2. After the setup turn actually completes and no work is active, create an absolute request file with exactly
    `sessionId`, `kind`, `runStart`, `card`, `worktree` and `base`, using the observed ready ID, the kind
    `pre-approved`, original UTC start, selected card, actual absolute worktree and fetched commit. Run
@@ -71,11 +70,9 @@ its launch and card-session creation. Do not repeat a yes already given for the 
    on exit 0 and a result whose `decision` is `bound` and whose `sessionId` and `worktree` match the observed identity. Exit 1 is unavailable and
    exit 2 is invalid arguments. Retain partial binding and its exact creation evidence on failure.
 3. Send the authorized continuation to that exact ready chat. Refresh the target and verify actual worktree HEAD against it before edits. Recheck Free for the same
-   card, create `job/<card>` in that managed checkout, claim it with the command of "3. Start the job" (by hand as
-   [claim-reads.md](claim-reads.md) says on another tracker) and follow the existing withdrawal steps.
-   Never repick in a bound chat.
-   Selection does only selection, writes the existing exact selected record and records the original claim
-   creation instant from authoritative evidence.
+   card, create `job/<card>` in that managed checkout, claim it with the command of "3. Start the job" and follow the
+   existing withdrawal steps. Never repick in a bound chat. Selection does only selection, writes the existing exact
+   selected record and records the original claim creation instant from authoritative evidence.
 4. For each pre-approved phase create the existing exact `<phase-log-base>.request.json`. Run
    `node scripts/pre-approved-run.mjs --prepare-app-phase <absolute-phase-log-base> <ready-session-uuid> <original-claim-created-at> [<absolute-admission-request-file>]`.
    Prepare has no admission file; build and delivery use the existing exact admission request and complete current

@@ -86,7 +86,7 @@ and point `--card`, `--plan` and `--settled` at that attempt's frozen inputs. Re
 context input if supplied.
 
 ```sh
-node scripts/review-pair.mjs --issue <n|key> --attempt <fresh-name> --writer codex --seats primary --claude-fallback \
+node scripts/review-pair.mjs --issue <n> --attempt <fresh-name> --writer codex --seats primary --claude-fallback \
   --card <original>/card.md --plan <original>/plan.md --settled <original>/settled.md --pending <same-text> --evidence <file|none> [--context <same-file>]
 ```
 

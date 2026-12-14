@@ -36,10 +36,10 @@ import {
   COMPLETION_LINE, ROLELESS_REMAINDER, directEventResult, isNativeThreadId, parseCodexRelayEvents, relayCause,
   validateAntigravityResult, validateClaudeResult,
 } from './review-result.mjs';
-import { cardRef, LINEAR_IDENTIFIER } from './tracker.mjs';
+import { cardRef } from './tracker.mjs';
 
 export const REVIEW_PAIR_USAGE =
-  'usage: node scripts/review-pair.mjs --issue <n|key> --attempt <name> --plan <file> --pending <text> --settled <file|none> --evidence <file|none>\n' +
+  'usage: node scripts/review-pair.mjs --issue <n> --attempt <name> --plan <file> --pending <text> --settled <file|none> --evidence <file|none>\n' +
   '                                   [--card <file>] [--context <file>] [--seats both|primary|supplemental] [--writer claude|codex] [--claude-fallback]';
 
 const SEATS = [
@@ -252,7 +252,7 @@ function parseArguments(args) {
     throw new UsageError(`${messageOf(error)}\n${REVIEW_PAIR_USAGE}`);
   }
   const { issue, attempt, plan, pending, settled, evidence, context, card, seats, writer } = values;
-  const valid = issue && (card !== '' && (/^\d+$/.test(issue) || (card && LINEAR_IDENTIFIER.test(issue)))) && attempt && /^[\w][\w.-]*$/.test(attempt) && plan && pending && settled && evidence
+  const valid = issue && (card !== '' && /^[1-9]\d*$/.test(issue) && Number.isSafeInteger(Number(issue))) && attempt && /^[\w][\w.-]*$/.test(attempt) && plan && pending && settled && evidence
     && ['both', 'primary', 'supplemental'].includes(seats)
     && ['claude', 'codex'].includes(writer);
   if (!valid) throw new UsageError(REVIEW_PAIR_USAGE);
@@ -1260,7 +1260,7 @@ export async function main(args = process.argv.slice(2), {
     if (supplementalFallback) output.log(supplementalFallback);
     // The job's review begins with its first seat launch, so a run whose every seat is owed records nothing.
     if (running.some((entry) => !entry.owedExit)) {
-      recordJobEvent('review', { root: cwd, ...(/^[1-9]\d*$/.test(options.issue) && { issue: Number(options.issue) }) });
+      recordJobEvent('review', { root: cwd, issue: Number(options.issue) });
     }
     // Every selected seat starts before any is awaited, and no relay is read until all have exited.
     const exits = await Promise.all(running.map((entry) => entry.owedExit ?? (entry.directContext

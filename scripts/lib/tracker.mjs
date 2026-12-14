@@ -1,9 +1,8 @@
 // tracker.mjs — which tracker an install runs, whether it records a card's kind as a native issue
-// type, and how a card's identity prints and sorts on all of them. Pure and free of any
-// configuration import, so every tool can share it.
+// type, and how a card's identity prints and sorts. Pure and free of any configuration import, so
+// every tool can share it.
 //
-// A GitHub card is identified by a positive integer. An issue key such as ENG-123, with a team
-// prefix, is still read where a number stands, by the identifier helpers below.
+// A GitHub card is identified by a positive integer.
 
 // The trackers a release no longer carries, and the one cause every reader of a configured or answered tracker gives
 // for them, so a configuration still naming one fails loudly with where to find it.
@@ -53,31 +52,14 @@ export function cardKindsOf(config) {
   return types ? { labels: config.KIND_LABELS, types } : { labels: config.KIND_LABELS };
 }
 
-export const LINEAR_IDENTIFIER = /^[A-Z][A-Z0-9]*-[1-9]\d*$/;
-
-// An issue key prints as it is. Anything else prints as `#<value>`, so every GitHub output
-// stays as it was, including the string sentinels `(summary)` and `?` that the
+// A card prints as `#<value>`, including the string sentinels `(summary)` and `?` that the
 // unfielded rule supplies in place of a number.
 export function cardRef(id) {
-  return typeof id === 'string' && LINEAR_IDENTIFIER.test(id) ? id : `#${id}`;
+  return `#${id}`;
 }
 
-const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-const splitIdentifier = (id) => {
-  const dash = id.lastIndexOf('-');
-  return [id.slice(0, dash), id.slice(dash + 1)];
-};
-
-// Null sorts last. Two numbers compare numerically. Two issue keys compare by prefix, then by the
-// digit string's length, then the digit string itself, so a number is never converted and ENG-9
-// sorts before ENG-10. A number sorts before an identifier.
+// Null sorts last. Numbers compare numerically.
 export function compareCardIds(a, b) {
   if (a == null || b == null) return Number(a == null) - Number(b == null);
-  if (typeof a === 'number' && typeof b === 'number') return a - b;
-  if (typeof a === 'number') return -1;
-  if (typeof b === 'number') return 1;
-  const [teamA, digitsA] = splitIdentifier(a);
-  const [teamB, digitsB] = splitIdentifier(b);
-  return compareText(teamA, teamB) || digitsA.length - digitsB.length || compareText(digitsA, digitsB);
+  return a - b;
 }

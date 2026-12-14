@@ -1698,20 +1698,14 @@ test('the draft wait exits 1 naming each number when more than one pull request 
   assert.equal(run.sleeps.length, 0);
 });
 
-test('the draft wait accepts a job branch named by a Linear issue ID', async () => {
-  const list = DRAFT_LIST.map((arg) => (arg === 'job/7' ? 'job/ENG-1' : arg));
-  const run = await waitDraft([[0, JSON.stringify([draftPr({ headRefName: 'job/ENG-1' })])]], ['--draft', 'job/ENG-1']);
-  assert.equal(run.status, 0);
-  assert.equal(run.last, '12');
-  assert.deepEqual(run.calls, [DRAFT_REPO, list]);
-});
-
 test('the draft wait exits 2 with its usage before any gh call unless given exactly --draft and a job branch', async () => {
   for (const args of [
-    ['--draft'], ['--draft', '7'], ['--draft', 'job/0'], ['--draft', 'job/07'], ['--draft', 'job/7x'], ['--draft', 'job/'],
+    ['--draft'], ['--draft', '7'], ['--draft', 'job/0'], ['--draft', 'job/07'],
+    ['--draft', 'job/9007199254740993'], ['--draft', 'job/7x'], ['--draft', 'job/'],
     ['--draft', 'main'], ['--draft', 'feature/job/7'], ['--draft', 'job/7', '8'], ['--draft=job/7'], ['job/7'],
     ['job/7', '--draft'], ['--draft', '--draft'],
     ['--draft', 'job/eng-1'], ['--draft', 'job/ENG-0'], ['--draft', 'job/ENG-'], ['--draft', 'job/-1'], ['--draft', 'job/ENG-1/x'],
+    ['--draft', 'job/ENG-1'],
   ]) {
     const run = await waitDraft([[0, '[{"number":12}]']], args);
     assert.equal(run.status, 2, JSON.stringify(args));

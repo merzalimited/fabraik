@@ -5,11 +5,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 
 ## 3. Start the job: the claim by hand
 
-The card read and the board read below are the standalone reads every tracker uses wherever a step names them. On the
-GitHub Projects tracker `node scripts/board-claim.mjs` runs the free check and the claim steps below, so a rule changed
-here changes the command and its tests in the same commit. Every other tracker claims by hand with these steps: the
-free check before a worktree or branch is created, and the claim after the job worktree is entered and its HEAD is
-checked as "3. Start the job" says.
+The card read and the board read below are the standalone reads a step names. `node scripts/board-claim.mjs` runs the
+free check and the claim steps below, so a rule changed here changes the command and its tests in the same commit.
 
 - Confirm the picked card is still free, before a worktree or branch is created and before anything is
   written to the card. Two reads do it, `<issue>` typed as a literal in each. The card read:

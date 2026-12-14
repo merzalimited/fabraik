@@ -123,7 +123,7 @@ default branch.
 
 **Wait reasons**:
 The reasons that hold finished work for the owner's yes: `check`, `screenshot`, `beyond-card`, `sign-off`,
-`hard-to-undo`, `on-screen` and `show-me-first`. `node scripts/board.mjs --waits`, given a card number or identifier,
+`hard-to-undo`, `on-screen` and `show-me-first`. `node scripts/board.mjs --waits`, given a card number,
 judges them from that card's saved write-up and its marker on the board. Work none of them holds merges on its
 evidence while the settings file sets `waitForOwner` to `on-screen` or `when-needed`. At `always`, which a missing file
 or key also means, every card waits. The `resume` skill's merge-on-evidence reference owns what

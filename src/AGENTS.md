@@ -96,8 +96,7 @@ Every rule this file does not hold in full has one home:
 ## Owner gates
 
 1. **Work-pick** is the owner's pick of one card under the `resume` skill's "2. Work-pick": the top startable card in
-   `Ready`, or the card the owner names or picks from its table as a full row or a compact line. On GitHub Projects a
-   manual pick claims directly; other trackers follow `resume`'s work-pick procedure. The pick approves that card's outcome and
+   `Ready`, or the card the owner names or picks from its table as a full row or a compact line. A manual pick claims directly. The pick approves that card's outcome and
    acceptance criteria as written and starts the job, unless the `resume` skill's checks under "3. Start the job" do not
    confirm the card is free. Work-pick needs no second yes or criteria list. The Herdr coordinator takes startable
    `Ready` cards in board order with no pick. A pre-approved run takes them while fetched `main` settings set

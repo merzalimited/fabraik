@@ -1051,37 +1051,6 @@ test('review pair records review once at its first seat launch', () => {
   assert.deepEqual(read().records, records, 'a later review attempt adds no second review record');
 });
 
-// existing behaviour: a card key that is no card number is never passed to the history as the issue. On a job branch the
-// review is recorded with that branch's issue; on any other branch it names no issue, so nothing is recorded and
-// nothing is reported.
-test('review pair records review without an issue when the issue is not a card number', () => {
-  const nativeArgs = (fixture) => {
-    const card = join(fixture.repo, '.claude', 'worklog', 'native-card.md');
-    writeFileSync(card, '# ABC-12: Native card\n\nBody\n');
-    return pairArgs(fixture, '--card', card).map((arg) => (arg === '1190' ? 'ABC-12' : arg));
-  };
-  const elsewhere = historyFixture('review-native-key-main');
-  const unrecorded = runCommand(elsewhere, nativeArgs(elsewhere));
-  assert.equal(unrecorded.status, 0, unrecorded.stdout + unrecorded.stderr);
-  assert.ok(marked(elsewhere, 'primary.started'), 'the seat did not launch');
-  assert.doesNotMatch(unrecorded.stderr, /job history/, 'a card key that is no number must not fail the record');
-  assert.deepEqual(readdirSync(elsewhere.state), [], 'a review off every job branch recorded a file');
-
-  const job = historyFixture('review-native-key-job');
-  execFileSync('git', ['checkout', '-q', '-b', 'job/77'], { cwd: job.repo, env: cleanEnv() });
-  const recorded = runCommand(job, nativeArgs(job));
-  assert.equal(recorded.status, 0, recorded.stdout + recorded.stderr);
-  assert.doesNotMatch(recorded.stderr, /job history/);
-  const file = join(dirname(job.file), '77.jsonl');
-  assert.ok(existsSync(file), `no history file at ${file}`);
-  const { records, problems } = parseJobHistory(readFileSync(file, 'utf8'));
-  assert.deepEqual(problems, []);
-  assert.equal(records.length, 1, JSON.stringify(records));
-  const [record] = /** @type {Record<string, any>[]} */ (records); // any because a parsed record's fields are read by name
-  assert.equal(record.event.value, 'review');
-  assert.deepEqual(record.issue, { value: 77, source: 'observed' });
-});
-
 // existing behaviour: the job's review begins with its first seat launch, so a run whose every seat is owed records nothing.
 test('review pair whose every seat is owed records no review', {
   skip: process.platform !== 'linux' && 'the pinned Herdr route is Linux-only',
@@ -1099,7 +1068,7 @@ test('review pair whose every seat is owed records no review', {
   assert.deepEqual(readdirSync(fixture.state), [], 'a run whose every seat is owed recorded a review');
 });
 
-test('review pair command: refuses a missing plan, an unreadable settled or context file and a non-numeric issue before any launch', () => {
+test('review pair command: refuses a missing plan, an unreadable settled or context file and an issue that is not a positive card number before any launch', () => {
   const fixture = makeFixture('input-refusals');
   const missing = join(fixture.repo, '.claude', 'worklog', 'no-such-file.md');
   /** @type {[string, string[], string?][]} */
@@ -1108,7 +1077,9 @@ test('review pair command: refuses a missing plan, an unreadable settled or cont
     ['unreadable settled', pairArgs(fixture).map((arg, index, all) => (all[index - 1] === '--settled' ? missing : arg)), missing],
     ['unreadable context', pairArgs(fixture, '--context', missing)],
     ['non-numeric issue', pairArgs(fixture).map((arg) => (arg === '1190' ? 'abc' : arg))],
-    ['malformed native key', pairArgs(fixture, '--card', fixture.plan).map((arg) => (arg === '1190' ? 'ENG-0' : arg))],
+    ['zero issue', pairArgs(fixture).map((arg) => (arg === '1190' ? '0' : arg))],
+    ['issue beyond the safe integers', pairArgs(fixture).map((arg) => (arg === '1190' ? '9007199254740993' : arg))],
+    ['issue key with a card', pairArgs(fixture, '--card', fixture.plan).map((arg) => (arg === '1190' ? 'ENG-123' : arg))],
   ];
   for (const [name, args, named] of cases) {
     const result = runCommand(fixture, args);
@@ -1124,10 +1095,9 @@ test('review pair command: refuses a missing plan, an unreadable settled or cont
 test('review pair command: freezes supplied native card without a GitHub lookup', () => {
   const fixture = makeFixture('native-card');
   const card = join(fixture.repo, '.claude', 'worklog', 'native-card.md');
-  const snapshot = '# ENG-123: Native card\n\nBody with trailing spaces  \n\nLast line\n';
+  const snapshot = '# #1190: Native card\n\nBody with trailing spaces  \n\nLast line\n';
   writeFileSync(card, snapshot);
-  const args = (path) => pairArgs(fixture, '--card', path).map((arg) => (arg === '1190' ? 'ENG-123' : arg));
-  const result = runCommand(fixture, args(card));
+  const result = runCommand(fixture, pairArgs(fixture, '--card', card));
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const frozen = join(fixture.out, 'card.md');
   assert.deepEqual(readFileSync(frozen), Buffer.from(snapshot));
@@ -1143,8 +1113,7 @@ test('review pair command: freezes supplied native card without a GitHub lookup'
     const invalid = makeFixture(`native-card-${name}`);
     const path = join(invalid.repo, '.claude', 'worklog', 'card.md');
     if (contents !== null) writeFileSync(path, contents);
-    const invalidArgs = pairArgs(invalid, '--card', path).map((arg) => (arg === '1190' ? 'ENG-123' : arg));
-    const refused = runCommand(invalid, invalidArgs);
+    const refused = runCommand(invalid, pairArgs(invalid, '--card', path));
     assert.equal(refused.status, 2, `${name}: ${refused.stderr}`);
     assert.ok(!marked(invalid, 'log.txt'), `${name}: a seat was launched`);
     assert.ok(!marked(invalid, 'gh.txt'), `${name}: GitHub was queried`);

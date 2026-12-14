@@ -245,7 +245,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   outlined in `border`, with the chevron-right icon at 14 in `muted` from Herdr's workspace-chrome icons and no text arrow. The
   control is labelled "Send answer for card <n>", is off and in `dim` while the box is empty or a command of the card
   runs, and shows the spinner while the answer is sent; Enter in the box presses it. In a view's card the send control is instead a solid "Send" at the box's height, with the same label, off state
-  and key, and the spinner before its word while the answer is sent. A complete merge has that box on every tracker, labelled "Answer to card <n>", with the
+  and key, and the spinner before its word while the answer is sent. A complete merge has that box, labelled "Answer to card <n>", with the
   placeholder "Your answer: yes, what to change, or no", and under it a `muted` line: "Your coordinator chat gets this
   answer and carries it to the job." A merge's other answer is "Put aside". A merge whose project and card have a waiting menu has neither the box nor "Put aside",
   and says in `muted` "Answer this card at its waiting menu, where the job waits for your answer". A merge missing its

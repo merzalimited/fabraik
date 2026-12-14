@@ -85,7 +85,7 @@
 // --reply=<reply>` instead, or for an enrolled clone the same verb in the Home, `node <home>/scripts/owner-queue.mjs ...
 // --project=<name> --clone=<repository>`, with no shell and the collector's timeout; that command reads the queue again
 // and writes to the card only for the item the panel drew. No such item, an item without a version (from an older
-// collector) or a refusal there exits 1 with the reason. Where the reader's last line is `owner-queue: undo record
+// collector), an item whose card is not a GitHub issue number or a refusal there exits 1 with the reason. Where the reader's last line is `owner-queue: undo record
 // <record>`, `act` prints the record and a newline on stdout for the panel to hold; otherwise it prints nothing.
 //
 // Each write, `act`, `undo`, `move` and `show-first`, finds where it runs as a refresh selects its sources, except that
@@ -236,16 +236,8 @@ function keyOf(repository, entry) {
   return `${repository}#${entry.card}`;
 }
 
-const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-// Mirrors `compareCardIds` in scripts/lib/tracker.mjs: numbers first and by value, then issue keys by team text, digit count
-// and digits, so ENG-9 comes before ENG-10.
-function compareCards(a, b) {
-  if (typeof a === 'number' || typeof b === 'number') return Number(typeof a === 'string') - Number(typeof b === 'string') || a - b;
-  const [teamA, digitsA] = [a.slice(0, a.lastIndexOf('-')), a.slice(a.lastIndexOf('-') + 1)];
-  const [teamB, digitsB] = [b.slice(0, b.lastIndexOf('-')), b.slice(b.lastIndexOf('-') + 1)];
-  return compareText(teamA, teamB) || digitsA.length - digitsB.length || compareText(digitsA, digitsB);
-}
+// Mirrors `compareCardIds` in scripts/lib/tracker.mjs: cards by number, so 3 comes before 12.
+const compareCards = (a, b) => a - b;
 
 function withinRepository(a, b) {
   if (a.category === 'digest') return Date.parse(b.at) - Date.parse(a.at);
@@ -825,9 +817,6 @@ function readMarks(path) {
 }
 
 const isPositiveId = (value) => Number.isSafeInteger(value) && value > 0;
-// A card is a positive integer or, for Linear, Jira and Azure Boards, an issue key such as `ENG-12`.
-const ISSUE_KEY = /^[A-Z][A-Z0-9]*-[1-9]\d*$/;
-const isCardId = (value) => isPositiveId(value) || (typeof value === 'string' && ISSUE_KEY.test(value));
 
 const isReleaseReceipt = (release) => isObject(release)
   && Object.keys(release).sort().join() === RELEASE_KEYS.join()
@@ -1060,7 +1049,7 @@ function isItem(item) {
   if (item.writeUp !== undefined && !isString(item.writeUp) && !isPlain(item.writeUp)) return false;
   if (item.proposals !== undefined && !listOf(item.proposals, isProposal)) return false;
   if (item.category === 'problem') return isString(item.problem);
-  return isCardId(item.card) && isString(item.title) && (CATEGORY_FIELDS[item.category]?.(item) ?? true);
+  return isPositiveId(item.card) && isString(item.title) && (CATEGORY_FIELDS[item.category]?.(item) ?? true);
 }
 
 // Whether the document's sources, items, digest and fetch time have the shapes the aggregator reads and the panel draws:
@@ -1076,16 +1065,16 @@ function isQueueDocument({ sources, items, digest, fetchedAt }) {
     && (fetchedAt === undefined || fetchedAt === null || isTime(fetchedAt));
 }
 
-// A card of the board section: its number or issue key, title and column (a Status or null), then its place, open blockers,
+// A card of the board section: its number, title and column (a Status or null), then its place, open blockers,
 // claim and what it waits on (a ranked category or null), and why its details were not read where they were not; the last three
 // are absent from a card whose details were not read. An `answered` key, which older readers still send, is ignored
 // unvalidated. Its outcome is absent, null, `{ unread }` or `{ text, more }`;
 // its version is absent or 64 lowercase hex; its job worktree is absent, null or a path; its Show me first marker is absent,
 // a boolean or `{ unread }`.
-const isBoardCard = (card) => isObject(card) && isCardId(card.card) && isString(card.title)
+const isBoardCard = (card) => isObject(card) && isPositiveId(card.card) && isString(card.title)
   && (card.column === null || isString(card.column))
   && (card.order === undefined || isPositiveId(card.order))
-  && listOf(card.blockers, isCardId)
+  && listOf(card.blockers, isPositiveId)
   && (card.claim === undefined || card.claim === null || (isObject(card.claim) && isString(card.claim.machine)
     && (card.claim.runtime === undefined || isString(card.claim.runtime))))
   && (card.waitsOn === undefined || card.waitsOn === null
@@ -1098,10 +1087,10 @@ const isBoardCard = (card) => isObject(card) && isCardId(card.card) && isString(
   && (card.worktree === undefined || card.worktree === null || isString(card.worktree))
   && (card.showFirst === undefined || typeof card.showFirst === 'boolean' || isUnread(card.showFirst));
 
-// Whether `board` is the document's board section: its cards, where present whether the panel may move them and place
-// them, and where present why their order or what they wait on was not read.
+// Whether `board` is the document's board section: its cards, where present that the panel may move them (a board that
+// takes no moves is not one) and whether it may place them, and where present why their order or what they wait on was not read.
 const isBoard = (board) => isObject(board) && listOf(board.cards, isBoardCard)
-  && (board.moves === undefined || typeof board.moves === 'boolean')
+  && (board.moves === undefined || board.moves === true)
   && (board.places === undefined || typeof board.places === 'boolean')
   && (board.orderUnread === undefined || isString(board.orderUnread))
   && (board.waitsOnUnread === undefined || listOf(board.waitsOnUnread, isString));
@@ -1509,7 +1498,7 @@ async function runReader(key, repository, args, maxBuffer = COLLECTOR_MAX_BUFFER
  * before any read, so it never writes a merge answer to the card. A clone a registered Home enrolls runs it in that Home
  * with `--project` and `--clone`, as `readerSource` says. It returns the undo record the reader's last line gives, or null
  * where it gives none. It throws, running no reader but the registered Homes' roster reads, as `readerSource` says, where
- * there is no such item, the item has no version, the machine record does not list its repository, the source is
+ * there is no such item, the item has no version, its card is not a GitHub issue number, the machine record does not list its repository, the source is
  * withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's
  * cause) or the reader has no queue reader, and throws the reader's reason where it refuses or fails.
  */
@@ -1518,6 +1507,7 @@ async function act({ home, key, action, version, reply }) {
   const item = items.find((entry) => entry.key === key);
   if (item === undefined) throw new Error(`${key}: no cached item`);
   if (item.version === undefined) throw new Error(`${key}: the cached item has no version, so its queue reader cannot take an answer`);
+  if (!isPositiveId(item.card)) throw new Error(`${key}: the cached item's card is not a GitHub issue number`);
   const { folder, pair } = await readerSource(home, key, item.repository, { write: true });
   const args = item.category === 'merge' && action === 'answer'
     ? ['relay', `--card=${item.card}`, `--version=${version}`, `--reply=${reply ?? ''}`]

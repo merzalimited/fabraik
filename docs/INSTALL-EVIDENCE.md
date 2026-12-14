@@ -176,8 +176,8 @@ the draft and live replay after publication. Live adopter changes follow their o
   run, as on a first.
 - Repeated init is no configuration migration. It accepts a GitHub board configuration only within the
   [generated-format boundary](INSTALL-INIT-REFERENCE.md#board-configuration-format), so a file outside it needs
-  normalizing first. [What it writes](INSTALL-INIT-REFERENCE.md#what-it-writes) says what the other trackers'
-  configurations must hold.
+  normalizing first. [What it writes](INSTALL-INIT-REFERENCE.md#what-it-writes) says what a board configuration must
+  hold.
 - Init refuses a document path that holds a space, or that runs through a linked folder or a `.git` folder. It treats
   a second spelling of a fixed path as a link, and refuses it where a document already sits there.
 - Init never rewrites a manual that already holds the shared section. So it refuses one whose own part the installed

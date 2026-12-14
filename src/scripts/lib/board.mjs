@@ -30,7 +30,7 @@ import {
 import { rejectUnknownArgs } from './cli-flags.mjs';
 import { GhOutputTooLargeError, retryBudget, retryTransient, sleepSync } from './gh-exec.mjs';
 import { showFirstAmong } from './merge-evidence.mjs';
-import { LINEAR_IDENTIFIER, cardKindsOf, cardRef, compareCardIds, trackerOf } from './tracker.mjs';
+import { cardKindsOf, cardRef, compareCardIds, trackerOf } from './tracker.mjs';
 // A namespace import, because board-config.mjs is the adopter's file and an update never touches
 // it: a named import of KIND_TYPES would stop every board tool at link time where it is absent.
 import * as boardConfig from './board-config.mjs';
@@ -132,16 +132,16 @@ export function parseBoardArgs(argv) {
   // A waits judgement stands first and accepts only Herdr mode and one evidence phase.
   if (argv.includes('--waits')) {
     const card = argv[1];
-    const isNumber = /^[1-9]\d*$/.test(card);
+    const isNumber = /^[1-9]\d*$/.test(card) && Number.isSafeInteger(Number(card));
     const herdr = argv[2] === '--herdr';
     const phase = argv.slice(herdr ? 3 : 2);
     const beforeReady = phase.length === 1 && phase[0] === '--before-ready';
     const beforeMerge = phase.length === 2 && phase[0] === '--before-merge'
       && /^[1-9]\d*$/.test(phase[1]) && Number(phase[1]) <= 2_147_483_647;
-    if (argv[0] !== '--waits' || !(isNumber || LINEAR_IDENTIFIER.test(card)) || (phase.length > 0 && !beforeReady && !beforeMerge)) {
-      throw new Error(`--waits takes one card number or identifier, optional --herdr and at most one evidence phase — ${BOARD_USAGE}`);
+    if (argv[0] !== '--waits' || !isNumber || (phase.length > 0 && !beforeReady && !beforeMerge)) {
+      throw new Error(`--waits takes one card number, optional --herdr and at most one evidence phase — ${BOARD_USAGE}`);
     }
-    return { waits: isNumber ? Number(card) : card, herdr, ...(beforeReady ? { beforeReady } : {}),
+    return { waits: Number(card), herdr, ...(beforeReady ? { beforeReady } : {}),
       ...(beforeMerge ? { beforeMerge: Number(phase[1]) } : {}) };
   }
   // --intake writes into one folder and prints one fixed summary, so it stands first with
@@ -329,7 +329,7 @@ export function parseNode(node, board = CONFIGURED_BOARD, kinds = CONFIGURED_KIN
     ...(kinds.types ? { issueType: issue?.issueType?.name ?? null } : {}),
     assignees: connectionNodes(issue?.assignees).map((a) => a.login),
     // A blocker keeps its repository only when that is not the board's own: a blocker with none is
-    // this board's card, as every other tracker's blocker is.
+    // this board's card.
     blockers: connectionNodes(issue?.blockedBy).map((b) => ({
       number: b.number,
       state: b.state,
@@ -1302,10 +1302,10 @@ function cardSection(card, detail) {
 
 const CARD_TEXT_LEGEND = 'Lines starting "| " are card text, and "|+ " continues the line above it.';
 
-// The file name of a card's text, or null for an id that is not a safe file name: a positive
-// safe integer or an identifier such as ENG-12, never a path.
+// The file name of a card's text, or null for an id that is not a safe file name: only a positive
+// safe integer names one, never a path.
 export function intakeCardFileName(id) {
-  const safe = typeof id === 'number' ? Number.isSafeInteger(id) && id > 0 : typeof id === 'string' && LINEAR_IDENTIFIER.test(id);
+  const safe = typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
   return safe ? `${id}.txt` : null;
 }
 
@@ -1319,9 +1319,8 @@ export function intakeCardFiles({ candidates, claims, details }) {
   });
 }
 
-// The account that posted a comment and the comment's address, or that the tracker's read gives neither.
+// The account that posted a comment and the comment's address.
 function postedByLine(source) {
-  if (source === undefined) return "posted by: not given by this tracker's read";
   return oneLine(`posted by: ${source.login === null ? 'no account' : `@${source.login}`} ${source.url}`);
 }
 
@@ -1336,17 +1335,14 @@ function openingCommentLines(label, opening, { comments, commentSources, comment
     heading,
     ...found.flatMap(({ comment, index }) => [
       `--- comment ${commentCount - comments.length + index + 1} of ${commentCount} ---`,
-      postedByLine(commentSources?.[index]),
+      postedByLine(commentSources[index]),
       ...cardText(comment),
     ]),
   ];
 }
 
-// The comments that hold a card for the owner and those that returned it. A tracker whose comments
-// carry a metadata line before the text sets `ownerQuestions` to the advisory it prints instead of
-// counts it cannot make.
+// The comments that hold a card for the owner and those that returned it.
 function heldCommentLines(detail) {
-  if (detail.ownerQuestions !== undefined) return [`owner questions: ${detail.ownerQuestions}`];
   return [
     ...openingCommentLines('owner questions', 'Needs owner:', detail),
     ...openingCommentLines('returned comments', 'Returned:', detail),
@@ -1393,7 +1389,6 @@ const FENCE_LEFT_OPEN = 'a code fence is left open';
 const HTML_BLOCK = 'an HTML block comes before the section ends';
 const UNDERLINED_HEADING = 'an underlined heading may start or end the section';
 const CONTAINED_HEADING = 'a heading inside a list or quote may start the section';
-const HTML_BODY = 'not extracted from an HTML body';
 
 // A section's lines without the blank lines around them.
 function sectionLines(section) {
@@ -1411,9 +1406,7 @@ function sectionEnd(lines, fenced, start) {
 }
 
 // The What to build section as `{ lines }`, its lines without the blank lines around them (none where the card
-// text has none), or `{ unread }`, the reason it cannot be read: the detail's own `whatToBuild` when its tracker
-// extracts it (a native document has no Markdown headings to find), the reason in its `whatToBuildUnread` when it
-// cannot, else the body's lines after its heading up to the next heading of the same or a higher level (an empty
+// text has none), or `{ unread }`, the reason it cannot be read: the body's lines after its heading up to the next heading of the same or a higher level (an empty
 // heading of that level included). The scanner cannot tell whether an HTML block swallows a heading, whether a
 // setext heading is the section's own or ends it, or whether a What to build heading inside a list item or
 // block quote starts the section, so a body with an HTML block at or before the section's last line, an
@@ -1422,9 +1415,6 @@ function sectionEnd(lines, fenced, start) {
 // body. HTML blocks and underlined headings are read through their list and quote prefixes, so one inside a list
 // item or block quote counts too.
 export function whatToBuildSection(detail) {
-  if (Object.hasOwn(detail, 'whatToBuildUnread')) return { unread: detail.whatToBuildUnread };
-  if (Object.hasOwn(detail, 'whatToBuild')) return detail.whatToBuild === null ? { lines: [] } : sectionLines(detail.whatToBuild.split(LINE_BREAK));
-  if (detail.bodyFormat === 'html') return { unread: HTML_BODY };
   const bodyText = detail.body.split(LINE_BREAK);
   const { fenced, left } = fencedLines(bodyText);
   if (left) return { unread: FENCE_LEFT_OPEN };
@@ -1469,12 +1459,11 @@ function summarySection(card, detail, file, directory) {
   ];
 }
 
-// The one line saying which order the document gives the pickable columns: `readyOrder` is null where the tracker's
-// read keeps no column order, else `{ unplaced }`, the numbers of Ready cards the listing gave no place.
+// The one line saying which order the document gives the pickable columns: `readyOrder` is `{ unplaced }`, the
+// numbers of Ready cards the listing gave no place.
 function readyOrderLine(readyOrder) {
   const [backlog, ready] = PICKABLE_STATUSES;
   const follows = `${backlog} follows by card number.`;
-  if (readyOrder === null) return `${ready} order: by card number, as this tracker's read keeps no column order; ${follows}`;
   const left = readyOrder.unplaced.length === 0
     ? ''
     : `, then ${readyOrder.unplaced.map(cardRef).join(', ')}, which GitHub's project listing left out, so their place is unknown`;
@@ -1535,10 +1524,9 @@ export function isContentUnresolved(i) {
   return (i.content?.number ?? null) == null && !NUMBERLESS_CONTENT_TYPES.has(i.content?.__typename);
 }
 
-// An open blocker holds its card; a closed one frees it only when closed as completed. A closed
-// blocker with no stateReason key at all (trackers that record no close reasons) frees it too. The
-// GitHub reader always writes the key, so a GitHub issue closed with no recorded reason still holds.
-const holdsCard = (b) => b.state === 'OPEN' || (b.state === 'CLOSED' && 'stateReason' in b && b.stateReason !== 'COMPLETED');
+// An open blocker holds its card; a closed one frees it only when closed as completed, so a GitHub issue
+// closed with no recorded reason still holds.
+const holdsCard = (b) => b.state === 'OPEN' || (b.state === 'CLOSED' && b.stateReason !== 'COMPLETED');
 
 // Flatten a raw board item to the fields the board rules judge a card on. Only the
 // blockers that still hold the card survive: every caller asks the same question of

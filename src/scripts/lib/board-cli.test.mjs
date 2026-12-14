@@ -597,7 +597,10 @@ test('ANTI-REGRESSION: board --waits prints each reason the saved write-up of th
   const folder = waitsRepository({ settings: whenNeeded, writeUp: WAIT_CLEAR });
   const rejected = /** @type {[string, string[]][]} */ ([
     ['no card', ['--waits']],
-    ['a card that is neither a number nor an identifier', ['--waits', 'abc']],
+    ['a card that is not a number', ['--waits', 'abc']],
+    ['an identifier', ['--waits', 'ABC-7']],
+    ['zero', ['--waits', '0']],
+    ['beyond the safe integers', ['--waits', '9007199254740993']],
     ['two cards', ['--waits', '7', '8']],
     ['another mode beside it', ['--waits', '7', '--intake', newIntakeFolder()]],
   ]);
@@ -674,7 +677,7 @@ test('ANTI-REGRESSION: the waits command holds a card carrying show-me-first, ho
   const settled = { settings: whenNeeded, writeUp: WAIT_CLEAR };
   const unreadable = /** @type {[string, string[], string, ReturnType<typeof waitsBoard>, string][]} */ ([
     ['a card the board does not hold', ['--waits', '7'], waitsRepository(settled), waitsBoard([8, []]), 'unreadable 7: card 7 is not on the board'],
-    ['an identifier the board does not hold', ['--waits', 'ABC-7'], waitsRepository({ ...settled, card: 'ABC-7' }), unmarked, 'unreadable ABC-7: card ABC-7 is not on the board'],
+    ['a card the board does not hold', ['--waits', '9'], waitsRepository({ ...settled, card: 9 }), unmarked, 'unreadable 9: card 9 is not on the board'],
   ]);
   for (const [row, args, folder, board, line] of unreadable) {
     const run = runWaits(args, folder, board);

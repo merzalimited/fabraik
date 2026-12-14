@@ -314,9 +314,8 @@ const ink = (t, colour) => {
   const mockup = t[MOCKUP];
   return mockup === undefined ? t.foreground : mockup.shades[tintedRole(mockup, colour)];
 };
-// What a Board write's success line adds to its words, and the lines for a board that takes no moves or no Show me first.
+// What a Board write's success line adds to its words, and the lines for a board whose reader predates moves or Show me first.
 const MOVE_CONFIRMS = "; the board confirms on its next read";
-const MOVES_NOT_GITHUB = "Moves and Show me first not offered: the panel changes cards only on a GitHub board; change them in your tracker";
 const MOVES_OLD_READER = "Moves and Show me first not offered: this project's queue reader predates them";
 const SHOW_FIRST = "Show me first";
 const SHOW_FIRST_OLD_READER = "Show me first not offered: this project's queue reader predates it";
@@ -748,7 +747,7 @@ function floorStage(card) {
   if (card.title.startsWith(PROPOSED)) return "suggested";
   return COLUMN_STAGES.get(card.column) ?? null;
 }
-const floorRef = (id) => (typeof id === "number" ? `#${id}` : id);
+const floorRef = (id) => `#${id}`;
 const floorTitle = (title) => (title.startsWith(PROPOSED) ? title.slice(PROPOSED.length) : title);
 const isToday = (iso) => new Date(iso).toDateString() === localDate();
 
@@ -758,7 +757,7 @@ const isOptionalText = (value) => value === undefined || value === null || typeo
 const isOutcome = (outcome) => outcome === undefined || outcome === null
   || (typeof outcome === "object" && typeof outcome.unread === "string")
   || (typeof outcome === "object" && typeof outcome.text === "string" && typeof outcome.more === "boolean");
-const isCardId = (id) => (Number.isSafeInteger(id) && id > 0) || (typeof id === "string" && id !== "");
+const isCardId = (id) => Number.isSafeInteger(id) && id > 0;
 // A card's Show me first marker as queue.mjs admits it: absent where its reader predates it, a boolean, or exactly
 // `{ unread: <cause> }`.
 const isMarker = (marker) => marker === undefined || typeof marker === "boolean"
@@ -932,7 +931,7 @@ function boardCause(board) {
     && (board.orderUnread === undefined || typeof board.orderUnread === "string")
     && (board.waitsOnUnread === undefined || (Array.isArray(board.waitsOnUnread) && board.waitsOnUnread.every((part) => typeof part === "string")))
     && (board.merged === undefined || board.merged === null || Array.isArray(board.merged))
-    && (board.moves === undefined || typeof board.moves === "boolean")
+    && (board.moves === undefined || board.moves === true)
     && (board.places === undefined || typeof board.places === "boolean");
   return readable ? null : UNREADABLE_ENTRY;
 }
@@ -1228,19 +1227,14 @@ function openView(view, repository, fields = {}) {
   openOverlay({ mod: PANEL_MOD, props: { view, repository, ...fields }, kind: "window", key: "fabraik-queue-view", width: 0.94, height: 0.9 });
 }
 
-// A word an older repository's collector still sends for a board with no owner-set order (owner-queue.mjs no longer emits
-// it): the one order not read that is no problem, since there is none to read. The exception stays while registered
-// repositories may run older collectors.
-const NO_ORDER = "this tracker's board carries no owner-set order";
-
 // Whether a loaded cache may be drawn instead of reading again: nothing in it is a problem, unread, repeated, failed or
-// not drawn. Only a board whose cards take no places may leave its order unread, and only for want of one.
+// not drawn.
 function cleanRead(cache) {
   return problemTexts(cache).length === 0 && cache.digestUnread.length === 0 && cache.failedRead === undefined
     && (cache.machineProblems === undefined || (Array.isArray(cache.machineProblems) && cache.machineProblems.length === 0))
     && Array.isArray(cache.boards) && new Set(cache.boards.map((board) => board?.repository)).size === cache.boards.length
     && cache.boards.every((board) => isProject(board) && boardCause(board) === null
-      && (orderCause(board) === null || (board.places === false && board.orderUnread === NO_ORDER))
+      && orderCause(board) === null
       && board.waitsOnUnread === undefined && (board.problems === undefined || (Array.isArray(board.problems) && board.problems.length === 0))
       && mergesCause(board.merged) === null && coordinatorChoice(board)?.unread === undefined
       && board.cards.every((card) => boardColumn(card) !== null && card.unread === undefined && card.worktree !== undefined
@@ -1555,7 +1549,7 @@ export default class Queue extends View {
         throw new Error(`it is not a format ${CACHE_FORMAT} queue cache`);
       }
       if (!cache.items.every((item) => CATEGORIES.includes(item?.category))) throw new Error("an entry has no known category");
-      if (!cache.items.every((item) => (!TIERS.includes(item.category) || typeof item.repository === "string")
+      if (!cache.items.every((item) => (!TIERS.includes(item.category) || (typeof item.repository === "string" && isCardId(item.card)))
         && (item.category !== "problem" || (typeof item.repository === "string" && typeof item.problem === "string")))) {
         throw new Error("an entry is not one this view can read");
       }
@@ -3212,7 +3206,7 @@ export default class Queue extends View {
       progress: { count: places.progress.length, list: places.progress.map((card) => this.boardCard(t, board, card, null, ordered)) },
       merged: this.mergedColumn(t, board),
     };
-    const noMoves = board.moves === false ? MOVES_NOT_GITHUB : board.moves === undefined ? MOVES_OLD_READER : null;
+    const noMoves = board.moves === undefined ? MOVES_OLD_READER : null;
     const oldMarkers = board.moves === true && board.cards.some((card) => card.showFirst === undefined);
     const notes = [...problems, ...seenNotice(t), ...unplaced, ...(noMoves === null ? [] : [mutedLine(t, noMoves)]),
       ...(board.moves === true && board.places !== true ? [mutedLine(t, PLACES_OLD_READER)] : []),

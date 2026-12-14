@@ -658,7 +658,8 @@ test('runCommand reports a child killed by a signal as failed', { skip: process.
 test('each invalid argument exits 2 with usage and no external call', async (t) => {
   const s = scenario(t);
   const invalid = [
-    [], ['0'], ['023'], ['abc'], ['eng-1'], ['ENG-0'], ['23', '24'], ['23', '--force'], ['23', '--scratch'],
+    [], ['0'], ['023'], ['abc'], ['eng-1'], ['ENG-0'], ['ENG-1'],
+    ['9007199254740993'], ['23', '24'], ['23', '--force'], ['23', '--scratch'],
     ['23', '--scratch', 'relative/path'], ['23', '--scratch', '/fixture/x/'], ['23', '--scratch', '/fixture/../x'],
     ['23', '--scratch', '/fixture/a\nb'], ['23', '--outer-folder'], ['23', '--outer-folder', 'relative/path'],
     ['23', '--record'], ['23', '--record', 'relative/path'], ['23', '--record', '/fixture/x/'], ['23', '--record', '/fixture/../x'],
@@ -685,17 +686,6 @@ test('each invalid argument exits 2 with usage and no external call', async (t) 
   assert.deepEqual(observed, ['--pr', '--outer-folder', '--record'].map((flag) => ({
     flag, exitCode: 2, normalOutput: false, usage: true, calls: [],
   })), observed.map((result) => JSON.stringify(result)).join('\n'));
-});
-
-// Owner decision 1: the sweep reads only GitHub issue numbers, so an issue ID that is not one removes nothing.
-test('an issue ID that is not a number is accepted and the sweep says it does not apply', async (t) => {
-  const s = scenario(t);
-  assert.deepEqual(await s.cleanup(['ENG-1']), {
-    exitCode: 3,
-    out: ['cleanup sweep: not applicable, the github tracker\'s cards are not read by the sweep'],
-    err: [],
-  });
-  assert.deepEqual(s.calls, []);
 });
 
 test('parseWorktreeList reads Windows drive paths on win32 and refuses a non-absolute path', () => {

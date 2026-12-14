@@ -89,18 +89,16 @@ Intake reads the board, the open pull requests and the local state together, the
 separates a failed board read, drift between the stores and a card whose details it could not read. Intake never
 offers such a card as startable, and a failed read stops selection rather than reading as an empty board.
 
-The owner picks by putting cards in Ready, and a session takes the top startable card there unasked. On GitHub Projects
-that is the top of the column; on other trackers it is the lowest card number. Where Ready holds none, or the owner
-asks, the session shows a table of every candidate. The session claims a startable GitHub card picked from it, or named by the owner, directly against the intake. Other trackers follow their own pick procedure. The owner's pick approves the
+The owner picks by putting cards in Ready, and a session takes the top startable card there unasked. That is the top of the column. Where Ready holds none, or the owner
+asks, the session shows a table of every candidate. The session claims a startable GitHub card picked from it, or named by the owner, directly against the intake. The owner's pick approves the
 card's outcome and acceptance criteria as written. Fresh checks still confirm that the card is free before
 anything starts. Each card then gets its own git worktree on its own branch, and the root checkout stays on `main`. Two
 cards in two terminals never share a working file.
 
 A job branch stays local until the push, so another machine cannot see it. The session therefore posts a claim comment
-on the issue, which every machine can read. On the GitHub Projects tracker one command, `node scripts/board-claim.mjs`,
+on the issue, which every machine can read. One command, `node scripts/board-claim.mjs`,
 checks that the card is still free and posts the claim. [The `resume` skill](../.agents/skills/resume/SKILL.md#3-start-the-job)
-owns where that command runs and where the worktree lives on each runtime, under "3. Start the job". On another tracker
-the session claims by hand as [the claim reads](../.agents/skills/resume/references/claim-reads.md) say.
+owns where that command runs and where the worktree lives on each runtime, under "3. Start the job".
 
 ### Planning
 
@@ -246,7 +244,7 @@ through git and the handoff, and checks which receipts still hold on the current
 ### Runs without a pick
 
 A pre-approved run takes cards without a pick for each one. It is on only where the settings file on the fetched
-`main` sets `waitForOwner` to `on-screen` or `when-needed`. No guard holds the mode. The run takes only cards in Ready, from the top of the column down. On GitHub Projects the top is the owner's board order. On other trackers, or where GitHub's listing leaves a Ready card out, the run goes by lowest card number and says so. A run starts nothing from Backlog, even when Ready holds no card it may build. A reorder while a card builds changes only which card comes next.
+`main` sets `waitForOwner` to `on-screen` or `when-needed`. No guard holds the mode. The run takes only cards in Ready, from the top of the column down. The top is the owner's board order. Where GitHub's listing leaves a Ready card out, the run goes by lowest card number and says so. A run starts nothing from Backlog, even when Ready holds no card it may build. A reorder while a card builds changes only which card comes next.
 
 The run builds the cards in Ready and merges each on its evidence, with no yes at push.
 This matters because a card's place in Ready approves automatic pickup. The owner holds a card back from pickup by leaving it out of Ready. After an explicit direct start, the owner holds delivery by marking the card `show-me-first`. Setting `waitForOwner` to `always` holds every card, and at `on-screen`, work on screen waits too. A job a wait reason holds waits in Awaiting push for the owner's yes. Wait reasons include a failure, an untested check, work beyond the card, a sign-off review and a change that is hard to undo. Herdr jobs follow the [coordinator's delivery rule](#runs-a-herdr-coordinator-starts). A pre-approved run's card session merges nothing held: the owner answers in the run session, which delivers it. Work on screen merges with its screenshots attached to its

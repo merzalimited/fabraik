@@ -1214,8 +1214,6 @@ test('a closed blocker holds its card unless it was closed as completed', () => 
     { number: 4, state: 'CLOSED', stateReason: 'DUPLICATE' },
     // GitHub with no recorded close reason (stateReason null): held, since closure as completed is not shown.
     { number: 5, state: 'CLOSED', stateReason: null },
-    // A tracker that records no close reasons at all (no key): cleared.
-    { number: 6, state: 'CLOSED' },
   ];
   assert.deepEqual(normalizeItem({ content: { number: 9 }, blockers }).openBlockers, [1, 3, 4, 5]);
 });
@@ -2424,10 +2422,6 @@ test('intakeSummary states the order the document gives Ready cards', () => {
     lineAfterSummary(summaryFor({ unplaced: [12, 13] })),
     `${READY} order: the board's, top of the column first, then #12, #13, which GitHub's project listing left out, so their place is unknown; ${BACKLOG} follows by card number.`,
   );
-  assert.equal(
-    lineAfterSummary(summaryFor(null)),
-    `${READY} order: by card number, as this tracker's read keeps no column order; ${BACKLOG} follows by card number.`,
-  );
 });
 
 test('intakeSummary: a suggested card says so, and the numberless cards are counted', () => {
@@ -2508,29 +2502,11 @@ test('intakeSummary: owner questions and returned comments are whole comments, e
     `posted by: @machine-one ${forged} https://example.test/issues/1#issuecomment-14 ${forged}`,
     '| Returned: to Ready, the owner chose b',
   ]);
-
-  // A tracker whose read gives no account or address says so, never a blank or a guessed name.
-  assert.deepEqual(heldOf({ comments: comments.slice(2), commentCount: 2, commentsUnavailable: null }), [
-    'owner questions: 1',
-    '--- comment 1 of 2 ---',
-    "posted by: not given by this tracker's read",
-    '| Needs owner: again',
-    'returned comments: 1',
-    '--- comment 2 of 2 ---',
-    "posted by: not given by this tracker's read",
-    '| Returned: to Ready, the owner chose b',
-  ]);
-
-  // A tracker that cannot count them prints its one advisory line and no count of either kind.
-  assert.deepEqual(
-    heldOf({ comments, commentCount: 4, commentsUnavailable: null, ownerQuestions: 'read each comment in the card text' }),
-    ['owner questions: read each comment in the card text'],
-  );
 });
 
 // The What to build lines of a card holding this body.
-function whatToBuild(body, bodyFormat) {
-  const detail = { number: 1, body, parent: null, comments: [], commentCount: 0, commentsUnavailable: null, ...(bodyFormat ? { bodyFormat } : {}) };
+function whatToBuild(body) {
+  const detail = { number: 1, body, parent: null, comments: [], commentCount: 0, commentsUnavailable: null };
   const section = sectionOf(intakeOf({
     candidates: [intakeCard(1, READY, 'Card')],
     claims: [],
@@ -2562,11 +2538,10 @@ test('intakeSummary: what to build is the body section under its heading, bounde
     `| ${'y'.repeat(1000)}`,
     '|+ y',
   ]);
-  // A missing or empty section, a heading with other words around it, and an HTML body are said plainly.
+  // A missing or empty section and a heading with other words around it are said plainly.
   assert.deepEqual(whatToBuild('Just text\n## Other\nx'), ['what to build: none in the card text']);
   assert.deepEqual(whatToBuild('## What to build\n\n\n## Next\nx'), ['what to build: none in the card text']);
   assert.deepEqual(whatToBuild('## What to build next\nx'), ['what to build: none in the card text']);
-  assert.deepEqual(whatToBuild('<h2>What to build</h2><p>x</p>', 'html'), ['what to build: not extracted from an HTML body, read the card text']);
 });
 
 // CommonMark: an ATX heading has 0 to 3 leading spaces, and a line inside a fenced code block
@@ -2706,9 +2681,9 @@ for (const [form, value] of [['\\n', '/scratch/a\nclaim: none'], ['\\r', '/scrat
   });
 }
 
-test('intakeCardFileName: a card number or an identifier names a file, a hostile id names none', () => {
-  for (const id of [612, 'ENG-12', 'AB-7']) assert.equal(intakeCardFileName(id), `${id}.txt`, String(id));
-  for (const id of [0, 1.5, -3, Number.MAX_SAFE_INTEGER + 1, '../x', 'a/b', 'ENG-0', '612', '', undefined]) {
+test('intakeCardFileName: a card number names a file, an identifier or a hostile id names none', () => {
+  for (const id of [612]) assert.equal(intakeCardFileName(id), `${id}.txt`, String(id));
+  for (const id of ['ENG-12', 'AB-7', 0, 1.5, -3, Number.MAX_SAFE_INTEGER + 1, '../x', 'a/b', 'ENG-0', '612', '', undefined]) {
     assert.equal(intakeCardFileName(id), null, String(id));
   }
   // The file of a card whose id names none carries a null name for the command to turn into an unavailable card.
@@ -2721,22 +2696,17 @@ test('intakeCardFileName: a card number or an identifier names a file, a hostile
   assert.deepEqual(files.map(({ number, name }) => [number, name]), [['../x', null]]);
 });
 
-test('markerOf: a card carrying show-me-first in any letter case is marked, one without is not, a card off the board or with a label that is not text throws, and a Linear identifier is matched', () => {
+test('markerOf: a card carrying show-me-first in any letter case is marked, one without is not, a card off the board or with a label that is not text throws', () => {
   const items = [
     { content: { number: 7 }, labels: ['type:task', 'show-me-first'] },
     { content: { number: 8 }, labels: ['type:task'] },
-    { content: { number: 'ENG-12' }, labels: ['show-me-first'] },
-    { content: { number: 'ENG-13' }, labels: [] },
     { content: { number: 10 }, labels: ['type:task', undefined] },
     { content: { number: 11 }, labels: [{}] },
     { content: { number: 12 }, labels: ['Show-Me-First'] },
   ].map(normalizeItem);
   assert.equal(markerOf(7, items), true);
   assert.equal(markerOf(8, items), false);
-  assert.equal(markerOf('ENG-12', items), true);
-  assert.equal(markerOf('ENG-13', items), false);
   assert.throws(() => markerOf(9, items), { message: 'card 9 is not on the board' });
-  assert.throws(() => markerOf('ENG-99', items), { message: 'card ENG-99 is not on the board' });
   // A label that is not text is unreadable marker data, never an absent marker, and a near-miss spelling still marks.
   const unreadable = 'throws naming the card and its unreadable labels';
   const outcome = (card) => {

@@ -113,7 +113,7 @@ Lenses:
    each declared mutation's receipts; judge whether each mutation breaks the behaviour its claim names and whether its
    test discriminates it.
 7. **Spec conformance**: does the diff deliver what the originating board issue asked, and only that? Read the
-   acceptance criteria and relevant comments from the supplied frozen card snapshot for every tracker. Flag missing
+   acceptance criteria and relevant comments from the supplied frozen card snapshot. Flag missing
    or partial acceptance criteria, scope creep, and requirements implemented wrong. No issue: say so and skip this lens.
 
 **Output contract:** one parseable JSON object with `findings` ranked most-severe first (`file`, `line`,

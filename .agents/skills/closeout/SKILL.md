@@ -9,9 +9,6 @@ Runs in the same session the moment the merge lands, under the push authorisatio
 no further ask. Establish state and ownership from the direct observations each step requires. Never infer
 either from chat alone.
 
-Where `scripts/lib/board-config.mjs` exports no `TRACKER`, cards are issues on a GitHub board and this skill applies
-as written.
-
 1. **Confirm the merge.** When the job took the direct route there is no pull request: read
    [references/direct-route.md](references/direct-route.md) whole and confirm the merge as it says instead.
    Otherwise `gh pr view <pr> --json state,mergedAt,mergeCommit` shows `MERGED`. If not, stop.
