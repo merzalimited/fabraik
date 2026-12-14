@@ -58,6 +58,12 @@
 //                                value `context=` the owner-deferral context in any letter case, and
 //                                the `approve-deferral` form of scripts/owner-queue.mjs; read and
 //                                judged as the show-me-first rule above.
+//   a Herdr job's command that turns on Chief delegation
+//                            -> only the owner opens the window: `delegate on` of the Queue panel's
+//                                queue.mjs, by node with the script path ending
+//                                .agents/herdr/fabraik-queue/queue.mjs; `delegate status`, `off`,
+//                                `check` and `digest` stay open. An accident-catcher (AGENTS.md
+//                                guarantee 1), read and judged as the show-me-first rule above.
 //   git commit --no-verify   -> skips the pre-commit gates
 //   git push --no-verify     -> skips the lint pre-push hook
 //   git -c core.hooksPath=… / git --config-env core.hooksPath=… (or `--config-env=…`)
@@ -178,6 +184,7 @@ const HOME_CREATE = new RegExp(String.raw`^gh pr create --repo ${HOME_REPOSITORY
 const PINNED_PUSH = new RegExp(String.raw`^git push --no-follow-tags origin (${COMMIT_TEXT})\^\{object\}:refs/heads/main$`);
 const NEVER_CLEARS_MARKER = `a Herdr job never clears the ${SHOW_FIRST} marker: the owner removes it`;
 const NEVER_APPROVES_DEFERRAL = 'a Herdr job never approves its own deferred findings: the owner does';
+const NEVER_DELEGATES = 'a Herdr job never turns on Chief delegation: the owner does';
 const REASON_HOME_CODEX_UNPROVEN = "a home's Codex job runs nothing but its bind until its binding, launch marks and native roster placement are proven, so it never claims, starts or works as another job (AGENTS.md guarantee 1)";
 const REASON_HOME_CODEX_WORKTREE = "a home's Codex job commits and does other branch work only in the job worktree it is bound to, with every `cd` and `-C` landing inside it (AGENTS.md guarantee 1)";
 const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
@@ -280,6 +287,19 @@ function approvesDeferral(segments) {
     const script = /(?:^|\/)node$/.test(segment[0] ?? '') ? 1 : 0;
     return /(?:^|\/)owner-queue\.mjs$/.test(segment[script] ?? '')
       && segment.slice(script + 1).find((word) => !word.startsWith('-')) === 'approve-deferral';
+  });
+}
+
+// Whether a Herdr job's command, split into `segments` as clearsMarker takes them, turns on Chief delegation: a segment
+// that runs the Queue panel's queue.mjs `delegate on`, its operands read as clearsMarker reads them. An accident-catcher
+// (AGENTS.md guarantee 1). Known limit: the spellings approvesDeferral lists.
+function turnsOnDelegation(segments) {
+  return segments.some((segment) => {
+    const script = segment.findIndex((word) => /(?:^|\/)\.agents\/herdr\/fabraik-queue\/queue\.mjs$/.test(word));
+    if (script === -1) return false;
+    const after = segment.slice(script + 1);
+    const operands = after.filter((word, at) => !word.startsWith('-') && after[at - 1] !== '--home');
+    return operands[0] === 'delegate' && operands[1] === 'on';
   });
 }
 
@@ -484,6 +504,7 @@ export function blockReason(cmd, checkout, {
     if (herdrJob || herdrTerminal) {
       if (clearsMarker(segments)) return NEVER_CLEARS_MARKER;
       if (approvesDeferral(segments)) return NEVER_APPROVES_DEFERRAL;
+      if (turnsOnDelegation(segments)) return NEVER_DELEGATES;
     }
     if (homeCodex) {
       const foreign = foreignStartReason(segments, homeCodex);
