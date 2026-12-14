@@ -345,6 +345,40 @@ test('ANTI-REGRESSION both runtimes carry the settings-save ask rule for both sp
   }
 });
 
+// The independent oracle is card #275's outcome and the owner's answer admitting the verb with one permission-prompt entry
+// per runtime: Claude Code asks and Codex prompts before both plain spellings of `approve-settings`, so the owner's click
+// on the exact command is the release. It reads the committed settings and rules files, their sources where this tree
+// authors them. The settings-save entries are pinned by the test above; this one pins the approval verb's.
+// Recurring cost: a few small file reads.
+// new behaviour
+test('ANTI-REGRESSION both runtimes ask before the settings approval verb in both spellings', () => {
+  const sources = (path) => [path, ...(CANONICAL_ROOT ? [`src/${path}`] : [])];
+  const spellings = ['node scripts/owner-queue.mjs approve-settings', 'node ./scripts/owner-queue.mjs approve-settings'];
+  if (PRESENT.includes('claude')) {
+    for (const path of sources('.claude/settings.json')) {
+      const { ask, allow = [], deny = [] } = JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).permissions;
+      for (const spelling of spellings) {
+        assert.ok(ask.includes(`Bash(${spelling} *)`), `${path} asks before ${spelling}`);
+        assert.ok(![...allow, ...deny].some((entry) => entry.includes('approve-settings')), `${path} neither allows nor denies ${spelling}`);
+      }
+    }
+  }
+  if (!PRESENT.includes('codex')) return;
+  for (const path of sources('.codex/rules/settings.rules')) {
+    const code = readFileSync(resolve(ROOT, path), 'utf8').split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
+    const rules = code.split('prefix_rule(').slice(1).filter((rule) => rule.includes('approve-settings'));
+    const field = (rule, name) => rule.match(new RegExp(`\\b${name}\\s*=\\s*(\\[[^\\]]*\\]|"[^"]*")`))?.[1];
+    assert.equal(rules.length, 2, `${path} holds two approve-settings prefix_rules`);
+    assert.deepEqual(rules.map((rule) => JSON.parse(field(rule, 'pattern').replace(/,\s*\]$/, ']'))),
+      spellings.map((spelling) => [...spelling.split(' ')]), path);
+    for (const [at, rule] of rules.entries()) {
+      assert.equal(field(rule, 'decision'), '"prompt"', `${path} prompts for ${spellings[at]}`);
+      assert.deepEqual(JSON.parse(field(rule, 'match').replace(/,\s*\]$/, ']')), [`${spellings[at]} --pull=7 --head=${'a'.repeat(40)} --base=${'b'.repeat(64)}`], path);
+      assert.deepEqual(JSON.parse(field(rule, 'not_match').replace(/,\s*\]$/, ']')), [`${spellings[at].replace('approve-settings', 'approve-deferral')} --card=7`], path);
+    }
+  }
+});
+
 // The independent oracle is the card's setting and Claude Code's documented worktree.baseRef value "head", which cuts
 // each helper worktree from the job worktree's commit rather than the remote default branch.
 // Recurring cost: two small file reads.
