@@ -3015,6 +3015,18 @@ test('ANTI-REGRESSION: a ready or merge refuses with a fixed line where the pull
     actual[label] = reason === '' ? 'admitted' : /unexpected read/.test(reason) ? reason : 'refused';
     expected[label] = outcome;
   }
+  // new behaviour: DNS host names are case-insensitive (RFC 4343) and gh reports the pull request URL host in lower case,
+  // so an origin whose fetch URL spells the host in mixed case names the same repository, and the same ready and pinned
+  // merge are admitted, never refused with the fixed other-repository line.
+  for (const mixedCase of ['https://GitHub.com/acme/widgets.git', 'git@GitHub.com:acme/widgets.git']) {
+    repo.run(repo.folder)(['remote', 'set-url', 'origin', mixedCase]);
+    for (const [command, target] of [['gh pr ready 12', repo.tier2], [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held]]) {
+      const reason = decide(command, target, 'acme/widgets', undefined);
+      const label = `origin ${mixedCase}, gh selects acme/widgets: ${command}`;
+      actual[label] = reason === '' ? 'admitted' : reason;
+      expected[label] = 'admitted';
+    }
+  }
   assert.deepEqual(actual, expected);
   assert.equal(refusals.size, 1, `one fixed refusal line: ${[...refusals].join(' | ')}`);
   assert.doesNotMatch([...refusals][0], /other\/widgets|github\.example/i, 'the refusal quotes nothing from the reply');
