@@ -143,15 +143,15 @@ longer match what the host serves. Use Re-run all jobs.
 If the publishing token may be compromised, revoke it first, as
 [Replace or revoke the credential](DOCS-CREDENTIAL.md#replace-or-revoke-the-credential) says.
 
-For content recovery, use Cloudflare Workers & Pages > `fabraik-docs` > Deployments > All deployments. Inspect the
-intended successful production deployment and its source commit, open its three-dot menu, select Rollback to this
-deployment and confirm the target. Preview deployments cannot be rollback targets. Roll back only to a production
-deployment whose source commit is on `merzalimited/fabraik` `main`, since an earlier deployment can hold the site built
-while it was private; where none qualifies, correct source through the normal publication route instead. Verify the
-production content and record the resulting deployment. A rollback changes serving state, not repository source, and
-the next main deployment can replace it. Correct source through the normal publication route for a lasting repair.
-[Cloudflare's rollback procedure](https://developers.cloudflare.com/pages/configuration/rollbacks/) grounds this
-recovery route. Record the observed result in the private hosting records.
+For content recovery, use Cloudflare Workers & Pages > `fabraik-docs` > Deployments > All deployments. Choose only a
+successful production deployment whose source commit is on `merzalimited/fabraik` `main`, since an earlier deployment
+can hold the site built while it was private; where none qualifies, correct source through the normal publication route
+instead. Preview deployments cannot be rollback targets. Open the chosen deployment's three-dot menu, select Rollback to
+this deployment and confirm the target. Verify the production content and record the resulting deployment. A rollback
+changes serving state, not repository source, and the next main deployment can replace it. Correct source through the
+normal publication route for a lasting repair. [Cloudflare's rollback
+procedure](https://developers.cloudflare.com/pages/configuration/rollbacks/) grounds this recovery route. Record the
+observed result in the private hosting records.
 
 ## Where to go next
 
