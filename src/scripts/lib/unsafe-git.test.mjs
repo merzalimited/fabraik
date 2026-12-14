@@ -16,6 +16,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shortAlias } from './board-toolkit-copy.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import * as mergeEvidenceModule from './merge-evidence.mjs';
 import { blockReason, cleanupPermission, CODEX_HERDR_UNAVAILABLE } from './unsafe-git.mjs';
 
 const REASON_ADMIN = 'gh pr merge --admin merges past the required checks: drop --admin so the checks gate the merge';
@@ -1573,7 +1574,8 @@ const HERDR_MARKS = /** @type {[string, DeliveryMark, string][]} */ ([
   ['Claude Code coordinated', { verified: false, coordinated: true }, ' or main as `git push origin HEAD:main`'],
 ]);
 
-// new behaviour: no shape, flag order, draft stage or chain holds an ordinary publish of the job's own pull request.
+// new behaviour: no shape, flag order, draft stage or chain holds an ordinary publish of the job's own pull request, each
+// merge pinned with --match-head-commit to the head GitHub reports, as every merge is.
 test('a run or Herdr job publishes, readies and merges its own pull request in any ordinary shape, chained commands included', () => {
   const pushes = [
     'git push origin job/7', 'git push origin HEAD', 'git push --set-upstream origin HEAD:job/7', 'git push origin job/7:refs/heads/job/7',
@@ -1581,7 +1583,8 @@ test('a run or Herdr job publishes, readies and merges its own pull request in a
   const creates = ['gh pr create --title t --body b', 'gh pr create --fill'];
   const runRows = [
     ...pushes, ...creates, READY,
-    'gh pr merge --squash 12', 'gh pr merge 12 --squash --delete-branch', 'gh pr merge --merge 12', `gh pr merge --rebase --auto --match-head-commit ${HEAD_COMMIT} 12`,
+    `gh pr merge --squash --match-head-commit ${HEAD_COMMIT} 12`, `gh pr merge 12 --squash --delete-branch --match-head-commit ${HEAD_COMMIT}`,
+    `gh pr merge --merge --match-head-commit ${HEAD_COMMIT} 12`, `gh pr merge --rebase --auto --match-head-commit ${HEAD_COMMIT} 12`,
     'git push origin job/7 && gh pr create --draft --title t --body b',
     `gh pr ready 12 && gh pr merge --squash --auto --match-head-commit ${HEAD_COMMIT} 12`,
   ];
@@ -1615,13 +1618,14 @@ test('a run job may ready or merge another pull request in its own repository', 
   };
   const actual = {};
   for (const [label, pullRequest] of Object.entries(others)) {
-    for (const command of [READY, 'gh pr merge --squash 12', MERGE]) actual[`${label}: ${command}`] = judged(command, { pullRequest }).reason;
+    for (const command of [READY, `gh pr merge --squash --match-head-commit ${HEAD_COMMIT} 12`, MERGE]) actual[`${label}: ${command}`] = judged(command, { pullRequest }).reason;
   }
   assert.deepEqual(actual, Object.fromEntries(Object.keys(actual).map((key) => [key, ''])));
 });
 
 // existing behaviour: --admin merges past the required checks, so every session refuses it with one reason wherever
-// the flag sits and however gh is written, and the same merge without it, or a mention of it as data, passes.
+// the flag sits and however gh is written, and the same merge without it, pinned to the head GitHub reports as every
+// merge is, or a mention of it as data, passes.
 test('ANTI-REGRESSION: an --admin merge is refused in every session', () => {
   const admin = [
     'gh pr merge --admin 493',
@@ -1644,7 +1648,7 @@ test('ANTI-REGRESSION: an --admin merge is refused in every session', () => {
   for (const command of admin) {
     actual[command] = blockReason(command);
     expected[command] = REASON_ADMIN;
-    const without = command.replace(' --admin', '');
+    const without = command.replace(' --admin', ` --match-head-commit ${HEAD_COMMIT}`);
     actual[without] = blockReason(without, inJob, CLEAR_PUBLICATION);
     expected[without] = '';
   }
@@ -1656,7 +1660,7 @@ test('ANTI-REGRESSION: an --admin merge is refused in every session', () => {
   expected['gh pr merge --admin=true 12'] = REASON_ADMIN;
   actual['run: --admin'] = judged('gh pr merge --squash --admin 12').reason;
   expected['run: --admin'] = REASON_ADMIN;
-  actual['run: without it'] = judged('gh pr merge --squash 12').reason;
+  actual['run: without it'] = judged(`gh pr merge --squash --match-head-commit ${HEAD_COMMIT} 12`).reason;
   expected['run: without it'] = '';
   for (const [mark, options] of HERDR_MARKS) {
     actual[`${mark}: --admin`] = pinnedDelivery(`${PINNED_MERGE} --admin`, { pinnedPull: PINNED_PULL }, options).reason;
@@ -1718,7 +1722,7 @@ test('ANTI-REGRESSION: a run or Herdr job acts only in its origin repository, a 
       expected[`${mark}: ${label}`] = 'refused';
     }
   }
-  for (const [label, command] of [['a cd within its own checkout', 'cd src && gh pr merge --squash 12'], ['-C within its own checkout', 'git -C src push origin job/7']]) {
+  for (const [label, command] of [['a cd within its own checkout', `cd src && gh pr merge --squash --match-head-commit ${HEAD_COMMIT} 12`], ['-C within its own checkout', 'git -C src push origin job/7']]) {
     actual[`run: ${label}`] = judged(command, { cwd: own }).reason;
     expected[`run: ${label}`] = '';
   }
@@ -2828,11 +2832,18 @@ const settingsHoldGh = (target, statuses, selected = 'acme/widgets', host = 'git
 // change past Tier 2 that no owner approval covers, and a merge of an approved change refuses unless it carries
 // `--match-head-commit <that head>`. The approval is the commit status fabraik/owner-settings at that head naming the
 // policy: the SHA-256 of the repository, fetched main's settings blob id and its runtimes.mjs blob id, one per line, so
-// an approval at an earlier head, or under another main settings file or classifier, covers nothing. A Tier 2 target,
-// an approved and pinned merge, and `--undo` are admitted, and the local HEAD, a Tier 2 commit for the ordinary session
-// and the plain run, never stands in for the target. The expected outcomes come from card #275's acceptance criteria 2
+// an approval at an earlier head, or under another main settings file or classifier, covers nothing. A ready of a Tier 2
+// target, a merge of one or of an approved change pinned to its head, and `--undo` are admitted, an unpinned merge of
+// either refuses as unpinned as every merge does, and the local HEAD, a Tier 2 commit for the ordinary session and the
+// plain run, never stands in for the target. The expected outcomes come from card #275's acceptance criteria 2
 // and 3 and the tier table at the job base (Tier 2 tightens planApproval; greptile is Tier 4). A refusal reads as
 // `unpinned` where it names --match-head-commit, as `held` where it names settings, and otherwise as itself.
+// new behaviour: gh pr ready's --undo is a boolean flag, whose last value wins and whose `=` value gh reads as true or
+// false, so in every session a ready of a held draft whose final --undo is false marks it ready and is held, and one
+// whose final --undo is true takes it back to draft and is admitted. The expected outcomes come from review finding 3 of
+// card #275's pass 2, gh's ready command (https://github.com/cli/cli/blob/trunk/pkg/cmd/pr/ready/ready.go), which
+// declares --undo with BoolVar, and pflag's boolean value (https://github.com/spf13/pflag/blob/master/bool.go), which
+// parses each value with strconv.ParseBool and keeps the last.
 test('ANTI-REGRESSION: every session marks ready and merges nothing while the pull request it targets holds an unapproved settings change past Tier 2', (t) => {
   const repo = settingsHoldRepository(t);
   const policy = ({ settings = repo.mainBlob('.agents/factory-settings.json'), classifier = repo.mainBlob('scripts/lib/runtimes.mjs') } = {}) =>
@@ -2857,9 +2868,16 @@ test('ANTI-REGRESSION: every session marks ready and merges nothing while the pu
     ['a held target approved only at an earlier head', repo.held, { [repo.earlier]: approval(repo.earlier, current) }, 'held', 'held', 'held'],
     ["a held target approved under another main's settings", repo.held, { [repo.held]: approval(repo.held, policy({ settings: repo.blob('{"version":1,"waitForOwner":"always"}') })) }, 'held', 'held', 'held'],
     ["a held target approved under another main's classifier", repo.held, { [repo.held]: approval(repo.held, policy({ classifier: repo.blob('export const settingsChangeTiers = () => [];\n') })) }, 'held', 'held', 'held'],
-    ['a Tier 2 target', repo.tier2, {}, 'admitted', 'admitted', 'admitted'],
+    ['a Tier 2 target', repo.tier2, {}, 'admitted', 'admitted', 'unpinned'],
   ]);
   const undo = ['gh pr ready 12 --undo', 'gh pr ready --undo 12'];
+  // new behaviour: each ready of a held draft with its final --undo value, and its outcome.
+  const undoValues = /** @type {[string, string][]} */ ([
+    ['gh pr ready --undo --undo=false 12', 'held'],
+    ['gh pr ready --undo=false 12', 'held'],
+    ['gh pr ready --undo=true 12', 'admitted'],
+    ['gh pr ready --undo=false --undo 12', 'admitted'],
+  ]);
   // A Herdr job's saved write-up and published body name the target as their reviewed commit.
   const reviewed = (head) => edit(CLEAR, `Reviewed commit: ${HEAD_COMMIT}`, `Reviewed commit: ${head}`);
   const herdrSession = sessionDirectory({}, (remove) => t.after(remove));
@@ -2895,6 +2913,10 @@ test('ANTI-REGRESSION: every session marks ready and merges nothing while the pu
       actual[`${session}, a held target with no approval: ${command}`] = verdict(decide(command, repo.held, {}));
       expected[`${session}, a held target with no approval: ${command}`] = 'admitted';
     }
+    for (const [command, outcome] of undoValues) {
+      actual[`${session}, a held draft with no approval: ${command}`] = verdict(decide(command, repo.held, {}));
+      expected[`${session}, a held draft with no approval: ${command}`] = outcome;
+    }
   }
   // The ordinary session names the current branch's pull request by no selector, and its local HEAD is held while the
   // target is a Tier 2 change.
@@ -2902,9 +2924,9 @@ test('ANTI-REGRESSION: every session marks ready and merges nothing while the pu
     actual[`an ordinary session, the current branch's held pull request: ${command}`] = verdict(ordinary(command, repo.held, {}));
     expected[`an ordinary session, the current branch's held pull request: ${command}`] = outcome;
   }
-  for (const command of [ready, unpinned]) {
+  for (const [command, outcome] of [[ready, 'admitted'], [unpinned, 'unpinned']]) {
     actual[`an ordinary session, a held local HEAD and a Tier 2 target: ${command}`] = verdict(ordinary(command, repo.tier2, {}, repo.heldCheckout));
-    expected[`an ordinary session, a held local HEAD and a Tier 2 target: ${command}`] = 'admitted';
+    expected[`an ordinary session, a held local HEAD and a Tier 2 target: ${command}`] = outcome;
   }
   assert.deepEqual(actual, expected);
 });
@@ -2997,7 +3019,7 @@ test('ANTI-REGRESSION: a ready or merge refuses with a fixed line where the pull
   const rows = /** @type {[string, string, string, string | undefined, string][]} */ ([
     ['gh pr ready 12', repo.tier2, 'other/widgets', undefined, 'refused'],
     ['gh pr ready', repo.tier2, 'other/widgets', undefined, 'refused'],
-    ['gh pr merge --squash 12', repo.tier2, 'other/widgets', undefined, 'refused'],
+    [`gh pr merge --squash --match-head-commit ${repo.tier2} 12`, repo.tier2, 'other/widgets', undefined, 'refused'],
     [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held, 'other/widgets', undefined, 'refused'],
     ['gh pr ready 12', repo.tier2, 'acme/widgets', 'github.example', 'refused'],
     [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held, 'acme/widgets', 'github.example', 'refused'],
@@ -3035,11 +3057,12 @@ test('ANTI-REGRESSION: a ready or merge refuses with a fixed line where the pull
 // new behaviour: `gh pr merge --disable-auto` is held like any merge while the pull request it targets holds a settings
 // change past Tier 2 that no owner approval covers, in an ordinary session or a plain run, and is refused as unreadable
 // where its settings verdict cannot be judged (fetched main unreadable), exactly as a merge of the same targets is; the
-// owner cancels such an auto-merge on GitHub. A --disable-auto of a Tier 2 target is admitted, and the repository guard
-// still refuses a --disable-auto aimed at another repository. The expected outcomes come from the owner's answer after
-// repair pass 1 of card #275, which dropped the round 1 exemption so a cancellation is held like any merge. An outcome
-// reads `held` where the refusal names settings, `unreadable` where it says it cannot judge or read, `other repository`
-// where it names --repo, and otherwise as itself.
+// owner cancels such an auto-merge on GitHub. An unpinned --disable-auto of a Tier 2 target is refused as unpinned, as
+// every merge is, and the repository guard still refuses a --disable-auto aimed at another repository. The expected
+// outcomes come from the owner's answer after repair pass 1 of card #275, which dropped the round 1 exemption so a
+// cancellation is held like any merge, and his answer after pass 2 requiring every merge pinned. An outcome reads `held`
+// where the refusal names settings, `unreadable` where it says it cannot judge or read, `other repository` where it names
+// --repo, `unpinned` where it names --match-head-commit, and otherwise as itself.
 test('ANTI-REGRESSION: gh pr merge --disable-auto is held like any merge while a settings change past Tier 2 waits, and the repository guard still judges it', (t) => {
   const repo = settingsHoldRepository(t);
   const unjudgeable = (args) => {
@@ -3050,6 +3073,7 @@ test('ANTI-REGRESSION: gh pr merge --disable-auto is held like any merge while a
     if (reason === '') return 'admitted';
     if (/cannot be judged|cannot read/.test(reason)) return 'unreadable';
     if (/(?:^|\s)(?:-R|--repo)\b|another repository|only on this repository/.test(reason)) return 'other repository';
+    if (reason.includes('--match-head-commit')) return 'unpinned';
     return /\bsettings\b/.test(reason) ? 'held' : reason;
   };
   const rows = /** @type {[string, string, ((args: string[]) => string) | undefined, string, string][]} */ ([
@@ -3057,7 +3081,7 @@ test('ANTI-REGRESSION: gh pr merge --disable-auto is held like any merge while a
     ['gh pr merge 12 --disable-auto', repo.held, undefined, 'a held target', 'held'],
     ['gh pr merge --disable-auto', repo.held, undefined, "the current branch's held target", 'held'],
     ['gh pr merge --disable-auto 12', repo.held, unjudgeable, 'an unjudgeable target', 'unreadable'],
-    ['gh pr merge --disable-auto 12', repo.tier2, undefined, 'a Tier 2 target', 'admitted'],
+    ['gh pr merge --disable-auto 12', repo.tier2, undefined, 'a Tier 2 target', 'unpinned'],
     ['gh pr merge --squash 12', repo.held, undefined, 'a held target', 'held'],
     ['gh pr merge --squash 12', repo.held, unjudgeable, 'an unjudgeable target', 'unreadable'],
     ['gh pr merge --disable-auto --repo other/thing 12', repo.held, undefined, 'a held target', 'other repository'],
@@ -3077,14 +3101,19 @@ test('ANTI-REGRESSION: gh pr merge --disable-auto is held like any merge while a
 // would ride a merge armed on a judged head. So in an ordinary session and a plain run `gh pr merge --auto` is refused
 // unless it carries `--match-head-commit` with the head GitHub reports for the pull request it targets, in either
 // spelling, whatever that pull request's settings change: none, a Tier 2 change, or an approved held one; a pin to
-// another head is refused too, and a merge without --auto of a pull request with no hold stays admitted unpinned. The
-// expected outcomes come from review finding F of card #275 (round 1) and the owner's answer requiring every auto-merge
-// pinned to the judged commit. A refusal reads as `unpinned` where it names --match-head-commit, and otherwise as itself.
-// new behaviour: --auto and --match-head-commit count only as gh reads them, so `--auto=false` arms nothing and needs
-// no pin, a word that is the value of a value-taking option such as --subject is that option's text, never --auto or
-// a pin, and a real --auto whose only pin is such a value is refused as unpinned. The expected outcomes come from review
+// another head is refused too. The expected outcomes come from review finding F of card #275 (round 1) and the owner's
+// answer requiring every auto-merge pinned to the judged commit. A refusal reads as `unpinned` where it names
+// --match-head-commit, and otherwise as itself.
+// new behaviour: --auto and --match-head-commit count only as gh reads them, so `--auto=false` arms nothing, a word that
+// is the value of a value-taking option such as --subject is that option's text, never --auto or a pin, and a real
+// --auto whose only pin is such a value is refused as unpinned. The expected outcomes come from review
 // finding 1 of card #275 (repair pass 1) and gh's own option table, `gh help pr merge`: `--auto[=true|false]`,
 // `-t, --subject text` and `--match-head-commit SHA`, the table PULL_VALUE_FLAGS in unsafe-git.mjs keeps.
+// new behaviour: on a branch whose merge queue is required, gh can arm a merge without --auto while checks are pending,
+// so a merge without --auto is refused as unpinned too, a pull request with no settings change included, an `--auto=false`
+// and a --subject whose value is `--auto` among them, and the same merge pinned to the head GitHub reports is admitted.
+// The expected outcomes come from review finding 2 of card #275's pass 2, gh's own merge manual
+// (https://cli.github.com/manual/gh_pr_merge), and the owner's answer after pass 2 requiring every merge pinned.
 test('ANTI-REGRESSION: every auto-merge is refused unless pinned to the head GitHub reports for the pull request it targets, whatever its settings change', (t) => {
   const repo = settingsHoldRepository(t);
   const approved = settingsApproved(repo);
@@ -3095,9 +3124,10 @@ test('ANTI-REGRESSION: every auto-merge is refused unless pinned to the head Git
     ['no settings change', main, 'gh pr merge --auto --squash 12', 'unpinned'],
     ['no settings change', main, 'gh pr merge --auto --squash', 'unpinned'],
     ['no settings change', main, `gh pr merge --auto --squash --match-head-commit ${main} 12`, 'admitted'],
-    ['no settings change', main, 'gh pr merge --squash 12', 'admitted'],
-    ['no settings change', main, 'gh pr merge --auto=false --squash 12', 'admitted'],
-    ['no settings change', main, 'gh pr merge --squash --subject --auto 12', 'admitted'],
+    ['no settings change', main, 'gh pr merge --squash 12', 'unpinned'],
+    ['no settings change', main, `gh pr merge --squash --match-head-commit ${main} 12`, 'admitted'],
+    ['no settings change', main, 'gh pr merge --auto=false --squash 12', 'unpinned'],
+    ['no settings change', main, 'gh pr merge --squash --subject --auto 12', 'unpinned'],
     ['no settings change', main, 'gh pr merge --auto --squash --subject --match-head-commit 12', 'unpinned'],
     ['no settings change', main, `gh pr merge --auto --squash --subject --match-head-commit=${main} 12`, 'unpinned'],
     ['a Tier 2 change', repo.tier2, 'gh pr merge --auto --squash --delete-branch 12', 'unpinned'],
@@ -3163,7 +3193,57 @@ test('ANTI-REGRESSION: a merge naming --match-head-commit more than once is refu
       }
     }
   }
+  // new behaviour: only a real --match-head-commit option counts as a pin, so in every session, ordinary, plain run and
+  // both Herdr marks, a merge whose --subject value is the text `--match-head-commit` and which names one real pin to the
+  // target's head is admitted, and the same merge naming two real pins is still refused. The expected outcomes come from
+  // review finding 5 of card #275's pass 2 and gh's own option table, `gh help pr merge`: `-t, --subject text` takes the
+  // next word as its value.
+  for (const [session, decide] of sessions) {
+    for (const [label, target] of [['an approved held target', repo.held], ['a Tier 2 target', repo.tier2]]) {
+      for (const [pin, outcome] of [
+        [`--subject --match-head-commit --match-head-commit ${target}`, 'admitted'],
+        [`--subject --match-head-commit --match-head-commit ${target} --match-head-commit ${target}`, 'refused'],
+      ]) {
+        const command = `gh pr merge --squash --delete-branch ${pin} 12`;
+        actual[`${session}, ${label}: ${command}`] = verdict(decide(command, target, settingsHoldGh(target, approved)));
+        expected[`${session}, ${label}: ${command}`] = outcome;
+      }
+    }
+  }
   assert.deepEqual(actual, expected);
+});
+
+// new behaviour: Antigravity discards a hook that outruns its `timeout`, in seconds, and the call proceeds unjudged
+// (https://antigravity.google/docs/hooks/?tab=cli#timeouts-and-failure-behavior), so the git guard's time limit in
+// .agents/plugins/fabraik-guard/hooks.json exceeds the worst case of the reads the settings hold makes for one ready or
+// merge. The longest path is a ready or pinned merge of an owner-approved held change, which reads every step: each read
+// the settings hold runs through its injected git and gh runners is counted, plus the one classifier run
+// judgeSettingsChange in merge-evidence.mjs starts itself. Each read is bounded by the one timeout merge-evidence.mjs
+// exports as SETTINGS_READ_TIMEOUT_MS for defaultRunner's reads and that classifier run. The expected outcome comes from
+// review finding 4 of card #275's pass 2 and the owner's answer: a guard time limit longer than its reads.
+// The classifier run goes through no injected runner, so it is counted here.
+const CLASSIFIER_RUNS = 1;
+test("ANTI-REGRESSION: the Antigravity guard's time limit exceeds the worst case of the settings hold's reads for one ready or merge", (t) => {
+  const readTimeout = Reflect.get(mergeEvidenceModule, 'SETTINGS_READ_TIMEOUT_MS');
+  assert.ok(typeof readTimeout === 'number' && readTimeout > 0, `merge-evidence.mjs exports SETTINGS_READ_TIMEOUT_MS as a positive number: ${readTimeout}`);
+  const repo = settingsHoldRepository(t);
+  const approved = settingsApproved(repo);
+  let reads = 0;
+  const counted = (read) => (args) => {
+    reads += 1;
+    return read(args);
+  };
+  const readsOf = (command) => {
+    reads = 0;
+    const reason = blockReason(command, { ...inJob, cwd: repo.folder },
+      /** @type {object} */ ({ publication: { git: counted(repo.run(repo.folder)), exec: counted(settingsHoldGh(repo.held, approved)) } }));
+    assert.equal(reason, '', `${command} takes the longest path, judged and admitted`);
+    return reads + CLASSIFIER_RUNS;
+  };
+  const worst = Math.max(readsOf('gh pr ready 12'), readsOf(`gh pr merge --squash --match-head-commit ${repo.held} 12`)) * readTimeout;
+  const hooks = JSON.parse(readFileSync(new URL('../../.agents/plugins/fabraik-guard/hooks.json', import.meta.url), 'utf8'));
+  const [{ timeout }] = hooks['fabraik-git-guard'].PreToolUse.find(({ matcher }) => matcher === 'run_command').hooks;
+  assert.ok(timeout * 1000 > worst, `the guard's hook time limit ${timeout} s exceeds the settings hold's worst case ${worst / 1000} s`);
 });
 
 // new behaviour: a home's enrolled repository can have several home job worktrees, every one of the same origin and so

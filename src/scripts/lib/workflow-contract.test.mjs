@@ -312,6 +312,25 @@ test('ANTI-REGRESSION the Antigravity guard asks before a settings save in eithe
   passes(call(job, 'node scripts/settings.mjs machine cap=2'), 'the machine cap save');
 });
 
+// The independent oracle is review finding 1 of card #275's pass 2, the owner's answer putting the approval command on
+// Antigravity's prompt list, and the guard's documented contract in scripts/antigravity-guard.mjs: an approval in either
+// plain spelling is answered force_ask naming the exact approval, so the owner accepts each exact change in the
+// coordinator's pane, and the machine cap command still passes through. The arguments are the approval's own form, as
+// the Codex rule's match example writes it. Each case runs the shipped hooks.json command as the guard tests above do.
+// Recurring cost: one disposable main/linked Git fixture and five short node starts.
+// new behaviour
+test('ANTI-REGRESSION the Antigravity guard asks before a settings approval in either spelling and never approves', (t) => {
+  const { root, job, call, passes, asks } = agyGuardFixture(t);
+  const args = `--pull=7 --head=${'a'.repeat(40)} --base=${'b'.repeat(64)}`;
+  for (const approval of [`node scripts/settings.mjs approve-settings ${args}`, `node ./scripts/settings.mjs approve-settings ${args}`]) {
+    for (const [place, cwd] of [['root', root], ['job', job]]) {
+      const reason = asks(call(cwd, approval), `${approval} in the ${place} checkout`);
+      assert.ok(reason.includes(approval), `the ask reason names the exact approval: ${reason}`);
+    }
+  }
+  passes(call(job, 'node scripts/settings.mjs machine cap=2'), 'the machine cap command');
+});
+
 // The independent oracle is the plan's settings-save rule texts and the owner's decision that each ask rule is an
 // accident-catcher: Claude Code and Codex each ask before both spellings of a save to main, and before nothing else but
 // the settings approval verb, whose entries the test below owns. It reads the committed settings and rules files, their
