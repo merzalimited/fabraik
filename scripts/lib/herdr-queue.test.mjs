@@ -14151,6 +14151,8 @@ test('delegate check names the window and a waiting Class-B ask, and refuses a r
   };
   const id = writeAsk(home, 't1', 1, { fields: { questions: [EXTRA_PASS] } });
   writeAsk(home, 't2', 1);
+  // existing behaviour: a plan ask that carries a valid Class-B question, card and checkout is still no job question.
+  writeAsk(home, 't4', 1, { fields: { kind: 'plan', toolName: 'ExitPlanMode', plan: 'Ship it.', questions: [EXTRA_PASS] } });
 
   const first = open();
   checked('t1', { window: first, chief: 't3', terminal: 't1', askId: id, card: '857', checkpoint: 'B extra pass' });
@@ -14171,8 +14173,15 @@ test('delegate check names the window and a waiting Class-B ask, and refuses a r
   writeFileSync(recordFile, JSON.stringify(record));
   checked('t1', { window: second, chief: 't3', terminal: 't1', askId: id, card: '857', checkpoint: 'B extra pass' });
 
+  // A Chief process that is live and recorded but runs outside Chief's terminal's own process forwards nothing.
+  showChief({ ...CHIEF_TERMINAL, pid: 1 });
+  refused('t1', CHIEF_PROCESS_GONE);
+  showChief(CHIEF_TERMINAL);
+  checked('t1', { window: second, chief: 't3', terminal: 't1', askId: id, card: '857', checkpoint: 'B extra pass' });
+
   // A Class-A ask is not forwarded.
   refused('t2', '');
+  refused('t4', 'Chief answers only a Class-B checkpoint, and this is no job question');
 
   // A closed window forwards nothing.
   assert.equal(run('delegate', 'off').status, 0);
@@ -14217,6 +14226,12 @@ test("the morning digest reports each window's Chief answers with their runtime 
   audited(W1, 120, codex, SIMPLIFY, 'Remove as proposed', codexBytes);
   const takenBytes = forClaude(3, TRADE_OFF, 'Option A', { taken: TAKEN });
   audited(W1, 130, taken, TRADE_OFF, 'Option A', takenBytes);
+  // existing behaviour: a Codex receipt with another `via`, or none, is not the receipt the runtime writes for Chief's answer.
+  for (const { n, end } of [{ n: 6, end: { reason: 'sent-to-codex', via: 'panel' } }, { n: 7, end: { reason: 'sent-to-codex' } }]) {
+    const bytes = answerBytes(askIdOf(n), SIMPLIFY, 'Remove as proposed');
+    ask(n, SIMPLIFY, { answer: bytes, taken: TAKEN, end }, { toolName: 'request_user_input' });
+    audited(W1, 125 + n, askIdOf(n), SIMPLIFY, 'Remove as proposed', bytes);
+  }
   // The withdrawn attempt was audited and its link failed, so the ask holds no answer.
   ask(4, EXTRA_PASS, {});
   audited(W1, 140, withdrawn, EXTRA_PASS, 'Run one more pass', answerBytes(withdrawn, EXTRA_PASS, 'Run one more pass'));
@@ -14245,10 +14260,12 @@ test("the morning digest reports each window's Chief answers with their runtime 
   ]);
   // An earlier window by its id: its answers in audit order, its withdrawn attempt, and no line for the ask it left waiting.
   printed(run('delegate', 'digest', W1), [
-    `Chief delegation window ${W1} from ${iso(minute(100))} to ${iso(minute(700))}, closed at ${iso(minute(300))}: 4 delegated decisions`,
+    `Chief delegation window ${W1} from ${iso(minute(100))} to ${iso(minute(700))}, closed at ${iso(minute(300))}: 6 delegated decisions`,
     line(110, 'B extra pass', 'Run one more pass', 'delivered'),
     line(120, 'B simplify', 'Remove as proposed', 'delivered'),
     line(130, 'B trade-off', 'Option A', 'taken, delivery unconfirmed'),
+    line(131, 'B simplify', 'Remove as proposed', 'taken, delivery unconfirmed'),
+    line(132, 'B simplify', 'Remove as proposed', 'taken, delivery unconfirmed'),
     line(140, 'B extra pass', 'Run one more pass', 'withdrawn'),
   ]);
   // A window that answered nothing.
@@ -14260,9 +14277,11 @@ test("the morning digest reports each window's Chief answers with their runtime 
   const valid = { event: 'answered', window: W2, at: minute(410), askId: waiting, terminal: 't1', repository: A, worktree: join(A, 'job-857'),
     card: '857', checkpoint: 'B extra pass', label: 'Run one more pass', answer: sha256(lateBytes) };
   const { label: _label, ...unlabelled } = valid;
-  const invalid = { 'a repository holding a control sequence': [{ ...valid, repository: '\u001b[2J' }, 'its repository'],
-    'a line lacking a field': [unlabelled, 'its label'] };
-  for (const [why, [entry, field]] of Object.entries(invalid)) {
+  const invalid = { 'a repository holding a control sequence': [{ ...valid, repository: '\u001b[2J' }, 'its repository is missing or invalid'],
+    'a line lacking a field': [unlabelled, 'its label is missing or invalid'],
+    // existing behaviour
+    'a label of another checkpoint': [{ ...valid, label: 'Remove as proposed' }, 'its label is not one of its checkpoint'] };
+  for (const [why, [entry, cause]] of Object.entries(invalid)) {
     const { home: badHome, state: badState } = temporaryHome(t);
     const bad = codexAnswerCommand(t, badHome);
     appendChiefAudit(badState, window(W2, 400, 900));
@@ -14270,6 +14289,6 @@ test("the morning digest reports each window's Chief answers with their runtime 
     const result = bad.run('delegate', 'digest');
     assert.equal(result.status, 1, `${why}: ${result.stdout}${result.stderr}`);
     assert.equal(result.stdout, '', why);
-    assert.equal(result.stderr, `queue: the Chief delegation audit cannot be read: line 2: ${field} is missing or invalid\n`, why);
+    assert.equal(result.stderr, `queue: the Chief delegation audit cannot be read: line 2: ${cause}\n`, why);
   }
 });

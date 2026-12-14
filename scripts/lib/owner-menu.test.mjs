@@ -1039,10 +1039,12 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
   }
 });
 
+const CODEX_EXTRA_PASS = { id: 'extra-pass', header: 'B extra pass', question: 'Run one more repair pass?',
+  options: [{ label: 'Run one more pass', description: 'One more repair round' }, { label: 'Park the card', description: 'Stop and park it' }] };
+
 // new behaviour
 test("ANTI-REGRESSION: a Codex job's held question takes a Chief answer only while its window is open and marks it as Chief's", async (t) => {
-  const question = { id: 'extra-pass', header: 'B extra pass', question: 'Run one more repair pass?',
-    options: [{ label: 'Run one more pass', description: 'One more repair round' }, { label: 'Park the card', description: 'Stop and park it' }] };
+  const question = CODEX_EXTRA_PASS;
   const fx = codexMenuFixture(t, 'job');
   openChiefWindow(fx);
   const waited = await waitOn(fx, codexInput(fx.cwd, [question]), (ask) => [
@@ -1064,6 +1066,24 @@ test("ANTI-REGRESSION: a Codex job's held question takes a Chief answer only whi
   ]);
   assert.deepEqual(off.writes, [], 'a closed window sends Codex nothing');
   assert.ok(!existsSync(off.file(refused.id, 'taken.json')), 'the answer is not taken');
+});
+
+// existing behaviour
+test("a Coordinator's held question that carries a card and checkout is set aside, never taken, when Chief answers it", async (t) => {
+  const fx = codexMenuFixture(t, 'coordinator');
+  openChiefWindow(fx);
+  const seams = (steps) => {
+    const held = fx.seams(steps);
+    return { ...held, identifyCodex: async (input, scope) => ({ ...(await held.identifyCodex(input, scope)), card: CARD, worktree: fx.main }) };
+  };
+  const waited = await waitOn({ ...fx, seams }, codexInput(fx.cwd, [CODEX_EXTRA_PASS]), (ask) => [
+    () => chiefAnswer(fx, ask.id, CODEX_EXTRA_PASS, 'Run one more pass', { key: 'id' }),
+    refusedIn(fx, ask),
+    () => { fx.state.clock = START + 86_340_000; },
+  ]);
+  assert.deepEqual({ role: fx.json(waited.id, 'ask.json').role, card: fx.json(waited.id, 'ask.json').card }, { role: 'coordinator', card: CARD });
+  assert.deepEqual(fx.json(waited.id, 'rejected.json'), { format: 1, reason: 'Chief answers only a Class-B checkpoint, and this is no job question' });
+  assert.deepEqual(fx.writes, [], 'the Coordinator is sent nothing');
 });
 
 // new behaviour
