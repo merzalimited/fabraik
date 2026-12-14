@@ -40,7 +40,8 @@ stays in the home's space.
 
 `board.mjs --project` serves the listing modes, `--closeout`, `--intake` and `--waits`;
 `board-move.mjs --project` moves one card with `<N> <Status>` or `--top` and refuses `--lane`. Both refuse a home whose
-own tracker is not GitHub. The board scripts serve any listed project, as [home-job.md](home-job.md) item 4a says.
+board configuration names a retired tracker. The board scripts serve any listed project, as [home-job.md](home-job.md)
+item 4a says.
 
 - **Which project.** A command, card number or answer belongs to the project its words name. Where the owner's words
   fit more than one waiting job, the home's own and any enrolled project's alike, such as `release #5` with a card 5

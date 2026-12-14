@@ -387,7 +387,7 @@ Start the card in a fresh session.
    After its review, the session shows the card: what changes, the checks, the risk and one question. That yes covers the push through the merge. The session then delivers the change, waits
    for the merge and runs closeout without asking again.
 
-4. Read the setup report before you pick anything. A tracker frees a blocked card once its blocker closes as
+4. Read the setup report before you pick anything. GitHub frees a blocked card once its blocker closes as
    completed, whether or not the change merged. So at closeout the session fetches `main`, reads `AGENTS.md` there and
    reports whether the starter line of "Hard constraints", the `security review` row and the `hard to undo` row still
    hold a `Starter:` clause. If the setup card closed without merging, the
@@ -424,5 +424,5 @@ Go on to these pages:
 - [Update to a named release](INSTALL-UPDATE.md) moves your install to a later release.
 - [Init command reference](INSTALL-INIT-REFERENCE.md) lists every question, file and exit code of `init`.
 - [Settings file reference](INSTALL-SETTINGS-REFERENCE.md) lists every settings key with its default and what it does.
-- [Install the workflow](INSTALL-WORKFLOW.md) covers other boards and trackers.
+- [Install the workflow](INSTALL-WORKFLOW.md) covers preparing your tools and board.
 - [The software factory](../workflow/AI-WORKFLOW.md) explains how a job runs from pick to closeout.

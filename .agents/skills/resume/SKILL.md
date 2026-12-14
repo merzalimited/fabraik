@@ -128,16 +128,16 @@ node scripts/board.mjs --intake <scratch>/intake > <scratch>/board-intake.txt
   eligible. `Ready` means startable in the next session with no missing owner decision, external dependency, or
   scheduled date; a card waiting on any of those goes to `Backlog` with its trigger named in a comment, which begins
   `Ready when:` where the card leaves `Ready`. On the owner's word naming one or more cards for `Ready`, in any wording,
-  a session moves them there. Without that word it moves there only the returns `handoff` and parking make and, on the
-  GitHub Projects tracker, a trigger card that section 1 of [references/held-cards.md](references/held-cards.md) admits,
-  read whole before that move; gate one admits that card. A wish the owner states with that word or a work-pick, such as
-  a mock-up first, is written on the card by the session that receives it, before any plan, as a comment beginning
-  `First step:` that quotes it. For a direct local GitHub pick, write it only after the claim command exits 0. A card in `In progress` with no branch or pull request behind it may be another
-  machine's or session's job, since a job branch stays local until push: never offer it as a candidate, and show it to
-  the owner at work-pick with the claim the document gives for it, whether a comment, none or `UNAVAILABLE`. A card
-  whose newest claim names `Claude Code cloud` is held for a cloud build: work-pick offers its delivery first, as step 4
-  of "Cloud build" says, and before any return to `Ready` it is released as "Releasing a cloud claim" in that section
-  says.
+  a session moves them there. Without that word it moves there only the returns `handoff` and parking make and a trigger
+  card that section 1 of [references/held-cards.md](references/held-cards.md) admits, read whole before that move; gate
+  one admits that card. A wish the owner states with that word or a work-pick, such as a mock-up first, is written on
+  the card by the session that receives it, before any plan, as a comment beginning `First step:` that quotes it. For a
+  direct local GitHub pick, write it only after the claim command exits 0. A card in `In progress` with no branch or
+  pull request behind it may be another machine's or session's job, since a job branch stays local until push: never
+  offer it as a candidate, and show it to the owner at work-pick with the claim the document gives for it, whether a
+  comment, none or `UNAVAILABLE`. A card whose newest claim names `Claude Code cloud` is held for a cloud build:
+  work-pick offers its delivery first, as step 4 of "Cloud build" says, and before any return to `Ready` it is released
+  as "Releasing a cloud claim" in that section says.
 - A card is held for the owner while any of its comments begins `Needs owner:`, whoever posted it, and a card whose title begins `Proposed: ` is a suggested card held for the owner; neither is ever a candidate. One line above the table, or above the line naming the card taken, names each held card with the account that posted that comment, where its section gives one, and the comment's first line, and each suggested card with its title. Read [references/held-cards.md](references/held-cards.md) whole before answering, returning or taking up such a card. A card whose `Returned:`
   comment names a `Job:` is not startable here with that machine as the reason, and is taken up only on that machine
   as "Parking: a parked job comes back" in that file says. Where a picked card's section shows a `Returned:` comment, read [references/held-cards.md](references/held-cards.md) whole before any further step.
@@ -175,7 +175,7 @@ Show the table where `Ready` holds no startable card, where the top is unknown a
 candidates; a card the owner names that is not startable now is reported with its reason, and the table follows. Every
 table follows [references/pick-table.md](references/pick-table.md), read whole before it is shown.
 
-For a local GitHub Projects session, a startable card the owner names or picks from the table goes directly to the
+For a local session, a startable card the owner names or picks from the table goes directly to the
 claim in "3. Start the job" with the original intake. If the named card is already shown occupied, read
 [references/exceptions.md](references/exceptions.md) before any claim. Keep the owner's explicit pick in this session's
 context for the delivery eligibility check in [references/merge-on-evidence.md](references/merge-on-evidence.md).
@@ -191,7 +191,7 @@ the other startable cards build meanwhile.
 - After selection, fetch `origin/main` again with `git fetch --no-prune origin main` and record the new target;
   load its required instructions under the Instruction reuse rule in "Before intake" before proceeding.
 - Then, from the root checkout and before a worktree or branch is created, confirm the picked card is still free and
-  claim it. On the GitHub Projects tracker one command does both, `<issue>` typed as a literal:
+  claim it. One command does both, `<issue>` typed as a literal:
 
   ```sh
   node scripts/board-claim.mjs <issue> --intake <scratch>/board-intake.txt --runtime "<Claude Code|Codex|Claude Code cloud>"
@@ -207,9 +207,8 @@ the other startable cards build meanwhile.
   - **Exit 2, 3, 4 or 5**, Could not confirm before any write, Not free, another claim first, or Could not confirm
     after the writing began: read [references/exceptions.md](references/exceptions.md) whole before any further step.
     After exit 4 or 5 the command is never run again, because a second run posts a second claim.
-  - **Exit 1**, the call refused with nothing read. On another tracker, which the refusal names, read
-    [references/claim-reads.md](references/claim-reads.md) whole and claim by hand there instead: its free check comes
-    here, before the worktree, and its claim after the HEAD check below. Otherwise correct the call and run it again.
+  - **Exit 1**, the call refused with nothing read. Where the refusal names a retired tracker, stop and show the owner
+    the refusal; otherwise correct the call and run it again.
 - The card read and the board read that other steps name are in [references/claim-reads.md](references/claim-reads.md):
   read it whole before any step that names either.
 - On Claude Code, start the coordinating session at the root. The desktop app's worktree option auto-archives

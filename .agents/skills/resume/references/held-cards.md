@@ -34,7 +34,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   card: keep is offered only with the card's What to build and acceptance criteria shown, and writes what a yes writes;
   drop writes what a no writes. Nothing else answers it: not a comment, a move to another column or time passing. An unanswered card stays held, and no run
   rewords, files again, closes or chases it.
-- **A trigger card.** On the GitHub Projects tracker a session moves a `Backlog` card to `Ready` without the owner's
+- **A trigger card.** A session moves a `Backlog` card to `Ready` without the owner's
   word only when all of these hold, and otherwise leaves it in `Backlog`: the intake shows it in `Backlog` with no
   assignee, no closing pull request, no open blocker and none of the holds above;
   `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){lastEditedAt comments(last:100){nodes{createdAt author{login} body url}}}}}' -f o=<owner> -f r=<repository> -F n=<issue>`

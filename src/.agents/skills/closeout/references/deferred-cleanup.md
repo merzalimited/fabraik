@@ -34,7 +34,7 @@ entry in the Home's project list records a `repositoryId`, either command holds 
 entry without a `repositoryId` keeps this cleanup. GitHub supplies the issue state and
 published pull request and receipt evidence. The sweep checks that evidence against fetched main and the
 exact local targets. It finds job branches, registered worktrees, attributable temporary entries and eligible
-Codex outer folders. Tracker-specific cleanup outside GitHub follows the applicable card guide.
+Codex outer folders.
 
 Each `sweep #N <class>: ...` line gives the disposition, target and reason, with individual target lines
 indented beneath it. Classes are `open`, `merged-pr`, `direct`, `nothing-own`, `unmerged` and `unknown`.

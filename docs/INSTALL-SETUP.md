@@ -70,11 +70,11 @@ blocker closes unmerged can start automatically:
 Setup also offers the same blocker for each product card you already have, and a card that takes it moves from `Ready`
 to `Backlog` first. Setup files no card without it.
 
-A tracker frees a blocked card once its blocker closes as completed, whether or not anything merged; Linear also
-frees it on canceled or duplicate. So the setup job reports, at closeout, whether `AGENTS.md` on fetched `main` holds
-no `Starter:` clause in the starter line of "Hard constraints", the `security review` row and the `hard to undo` row.
-Once that report confirms the floor is on `main`, name your first product card for `Ready` or pick it. If the setup card closes without merging, the
-floor is absent and the blocked cards stay unpicked.
+GitHub frees a blocked card once its blocker closes as completed, whether or not anything merged. So the setup job
+reports, at closeout, whether `AGENTS.md` on fetched `main` holds no `Starter:` clause in the starter line of "Hard
+constraints", the `security review` row and the `hard to undo` row. Once that report confirms the floor is on `main`,
+name your first product card for `Ready` or pick it. If the setup card closes without merging, the floor is absent and
+the blocked cards stay unpicked.
 
 ### Return later
 

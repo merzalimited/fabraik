@@ -46,10 +46,8 @@ with its HTML comments and fenced code blocks taken out; the other two come from
 | `on-screen` | the level is `on-screen` and the saved write-up does not say "no visual change", so work with a screen change waits even where its screenshot is saved |
 | `show-me-first` | the card carries the marker, at every level and however clear the write-up |
 
-**The marker.** The owner holds a card for a look before it merges by marking it `show-me-first`: the label of that
-name on GitHub, Linear and Jira, a tag of that name on Azure, and on a markdown board the card-file line `Show me
-first: yes`, where any other value is refused. A card that carries it never merges on its evidence, and a card whose
-marker cannot be read is not judged clear.
+**The marker.** The owner holds a card for a look before it merges by giving it the `show-me-first` label. A card that
+carries it never merges on its evidence, and a card whose marker cannot be read is not judged clear.
 
 **A Herdr job.** A coordinated Herdr job on either runtime merges a card taken from `Ready` with no owner question,
 including after a repair. Only `check`, `screenshot` and `show-me-first` hold it. A declared check follows [Run before merge](#run-before-merge).
@@ -105,8 +103,7 @@ other check not run is named there and holds the work. A write-up missing its `F
 `Undo:` line reading `easy` or `hard`, or its `## Not done` section, or one giving `## Review` or `## Not done` twice,
 is unreadable, never clear.
 
-**The judgement.** `node scripts/board.mjs --waits <card>` (with `--herdr`, the verdict for a Herdr job), run in the job's worktree, takes a card number or a tracker
-identifier such as `AB-12`. It reads the level and the saved write-up of the card at `HEAD`, then the board for the
+**The judgement.** `node scripts/board.mjs --waits <card>` (with `--herdr`, the verdict for a Herdr job), run in the job's worktree, takes a card number. It reads the level and the saved write-up of the card at `HEAD`, then the board for the
 card's marker, and no pull request. It prints `merges <card>` where nothing holds, or `waits <card>: ` followed by the
 held reasons in that order and, at `always`, the line `every card waits for you: waitForOwner is always`, joined by a
 semicolon and a space. It exits 0 for a judgement, 1 with its usage for a rejected argument, and 2 for a level,

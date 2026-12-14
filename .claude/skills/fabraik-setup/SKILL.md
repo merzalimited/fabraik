@@ -82,11 +82,10 @@ one, resume that batch as to-tickets says under "Resume an interrupted publicati
 does not show the card reached `Backlog`. With none on a rerun whose branch already held the floor commit, ask the
 owner whether any follow-up card was already filed, since one filed before the record existed would be filed twice, and
 if one was, write nothing until the owner names those cards. Otherwise, after the floor commit, propose through
-to-tickets, each with the setup card as its open blocker in the tracker's native form (GitHub, Markdown
-`Blocked by:`, Jira, Azure DevOps and Linear each have one). Every card that carries the blocker waits in `Backlog`,
-never `Ready`, until the closeout report: a newly filed card, a card the observer is folded into, and an existing
-product card the owner agrees to block; any of them in `Ready` moves to `Backlog` before it takes the blocker. A `Ready` card whose blocker closes unmerged can be
-started automatically by a coordinator.
+to-tickets, each with the setup card as its open blocker as a GitHub blocked-by relationship. Every card that carries
+the blocker waits in `Backlog`, never `Ready`, until the closeout report: a newly filed card, a card the observer is
+folded into, and an existing product card the owner agrees to block; any of them in `Ready` moves to `Backlog` before it
+takes the blocker. A `Ready` card whose blocker closes unmerged can be started automatically by a coordinator.
 
 - the first product card, carrying item (e) in its acceptance;
 - one card per document that still holds the marker;
@@ -98,12 +97,11 @@ to-tickets. Keep to-tickets' publication record in the setup job's worklog. Call
 
 Then run step 4 for the checker, before delivery, while the setup worktree exists.
 
-**Lift on a verified floor.** Every tracker frees a blocked card once its blocker closes as completed, and Linear also
-frees it on canceled or duplicate, whether or not anything merged. So the setup job, at its closeout, runs
-`git fetch`, then `git show origin/main:AGENTS.md`, confirms the `AGENTS.md` "Hard constraints" starter line, the
-`security review` row and the `hard to undo` row hold no `Starter:` clause and reports that. After the report, the
-owner names the first product card for `Ready` or picks it. If the setup card closes unmerged, the floor is absent:
-say so, and the blocked cards stay unpicked.
+**Lift on a verified floor.** GitHub frees a blocked card once its blocker closes as completed, whether or not anything
+merged. So the setup job, at its closeout, runs `git fetch`, then `git show origin/main:AGENTS.md`, confirms the
+`AGENTS.md` "Hard constraints" starter line, the `security review` row and the `hard to undo` row hold no `Starter:`
+clause and reports that. After the report, the owner names the first product card for `Ready` or picks it. If the setup
+card closes unmerged, the floor is absent: say so, and the blocked cards stay unpicked.
 
 ## 1. Explore the installed documents and product
 

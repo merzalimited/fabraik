@@ -48,7 +48,7 @@ see in this table:
 
 | What you see | Cause and fix |
 |---|---|
-| The board tools refuse `KIND_TYPES` before they make a request | The tracker is not GitHub, or its owner is not an organisation |
+| The board tools refuse `KIND_TYPES` before they make a request | The board's owner is not an organisation |
 | The epic rules no longer recognise an epic | It has no type: set it as step 2 says |
 | A dashboard or other reader shows no kind | It still reads the labels step 6 removed: adapt it as step 4 says |
 

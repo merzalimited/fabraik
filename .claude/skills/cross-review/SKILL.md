@@ -34,7 +34,7 @@ follow [Security review](../resume/references/review-routes.md#security-review).
 Use the runtime-specific job-directory invocation in `resume` section 3 from a clean committed tree:
 
 ```sh
-node scripts/review-pair.mjs --issue <n|key> --attempt <name> --writer <claude|codex> \
+node scripts/review-pair.mjs --issue <n> --attempt <name> --writer <claude|codex> \
   --plan <file> --pending <text> --settled <file|none> --evidence <file|none> [--card <file>] [--context <file>] [--seats both|primary|supplemental]
 ```
 
