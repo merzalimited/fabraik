@@ -44,7 +44,7 @@ jobs:
           fi
           # The job guard reads the push event's recorded visibility, so this reads it live before any token step.
           not_public() {
-            echo "Repository $GITHUB_REPOSITORY is not public, so the documentation site cannot publish from it; rerun only once GitHub reports it public." >&2
+            echo "GitHub did not confirm that repository $GITHUB_REPOSITORY is public, so the documentation site cannot publish from it; rerun only once GitHub reports it public." >&2
             exit 1
           }
           body=$(gh api "repos/$GITHUB_REPOSITORY") || not_public
