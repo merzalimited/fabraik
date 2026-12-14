@@ -574,6 +574,35 @@ test("a Home's own job's deliver menu records its own worktree and repository ev
   assert.equal(realpathSync.native(record.repository), realpathSync.native(home), "the repository is the Home's own");
 });
 
+// new behaviour: card #250's review repair CI1. The Home job's worktree is asked for through a symlink to it, a second spelling
+// of the same folder. Oracle: the ask names the folder as the session spells it, as the deliver menu did before the R6 top-folder
+// lookup, and the version is still read from that worktree.
+test("review repair: CI1 a Home's own job asking through another spelling of its worktree records that spelling and reads its version", async (t) => {
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_home' });
+  const { home, realGit } = homeJobFixture(t);
+  realGit(home, 'add', '.agents/home-projects.json');
+  realGit(home, 'commit', '-q', '-m', 'project list');
+  const worktree = join(home, '.claude', 'worktrees', `job-${CARD}`);
+  realGit(home, 'worktree', 'add', '-q', '-b', `job/${CARD}`, worktree);
+  const head = realGit(worktree, 'rev-parse', 'HEAD');
+  const folder = join(worktree, '.claude', 'worklog', `job_${CARD}-review-${head}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'body.md'), "the Home job's card\n");
+  writeFileSync(join(folder, 'screenshot-1.png'), "the Home job's shot");
+  const expected = realGit(worktree, 'hash-object', '--no-filters', '--', join(folder, 'body.md'), join(folder, 'screenshot-1.png')).split('\n').join(',');
+  const link = join(dirname(home), `linked-job-${CARD}`);
+  symlinkSync(worktree, link, process.platform === 'win32' ? 'junction' : 'dir');
+
+  const git = (args) => realGit(link, ...args);
+  const asked = await waitOn(fx, permissionRequest(link, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  assert.equal(record.worktree, link, 'the ask names the worktree as the session spells it');
+  assert.equal(record.versionUnread, undefined, "the Home job's version is read");
+  assert.deepEqual(record.version, { head, identity: expected }, 'the version is the Home job\'s own head and card');
+});
+
 // The hook run as Claude Code runs it, with `input` on stdin, in the environment `env` adds to this one's.
 const runHook = (input, env, hook = HOOK) => spawnSync(process.execPath, [hook], { input: JSON.stringify(input), encoding: 'utf8', timeout: 20_000,
   env: Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined)) });
