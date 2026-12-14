@@ -1544,3 +1544,30 @@ test('short name: an Antigravity Coordinator reached through an 8.3 alias keeps 
   assert.deepEqual(fx.asks(), [routed.id], 'a foreign folder publishes no ask');
   assert.deepEqual(fx.writes, []);
 });
+
+// Expectations from card #368's verification finding V1: the Owner reads the reason in the Inbox, so on a Claude Code job it
+// names the Chief delegation file the hook could not read, never a Codex question entry.
+
+// new behaviour
+test("review repair: V1 a Claude job's hook names the Chief delegation file it cannot read, never a Codex question entry", async (t) => {
+  const queue = (fx) => join(fx.home, 'fabraik-queue');
+  const unreadable = {
+    'no delegation record': { setup: (fx) => mkdirSync(queue(fx), { recursive: true }), audit: false,
+      reason: 'the Chief delegation record cannot be read: it is missing or oversized' },
+    'no delegation audit': { setup: (fx) => { openChiefWindow(fx); unlinkSync(chiefAuditFile(fx)); }, audit: false,
+      reason: 'the Chief delegation audit cannot be read: it is missing or oversized' },
+    'a delegation record with another link': { setup: (fx) => { openChiefWindow(fx); linkSync(join(queue(fx), 'delegation.json'), join(queue(fx), 'delegation-copy.json')); },
+      audit: true, reason: 'the Chief delegation record cannot be read: it has another link' },
+  };
+  const reasons = {};
+  for (const [name, { setup, audit }] of Object.entries(unreadable)) {
+    const fx = menuFixture(t);
+    setup(fx);
+    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [SIMPLIFY] }), (ask) => [
+      () => chiefAnswer(fx, ask.id, SIMPLIFY, 'Remove as proposed', { audit }), refusedIn(fx, ask), tabEnds(fx, ask),
+    ], atCheckout(fx));
+    assert.equal(waited.result, undefined, `${name}: Chief's answer is not taken and the ask waits on`);
+    reasons[name] = setAsideWhy(fx, waited.id);
+  }
+  assert.deepEqual(reasons, Object.fromEntries(Object.entries(unreadable).map(([name, { reason }]) => [name, reason])));
+});
