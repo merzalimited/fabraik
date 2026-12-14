@@ -19,8 +19,10 @@ derives a claim from it or asks for its red run, mutation or other proof, and no
 it. The pull request body gives the update's receipt, exit 0; a receipt of `check` at the final head, with the
 drift line of that run quoted beside it, whose drift category is healthy and whose recorded release is the one
 the card names, whatever its other categories report; the receipts of the repository's own checks; each adopter
-part; and a link to the canonical repository's notes of each release applied, which link the pull request of each
-change. A true finding whose only fix changes a shared file's released bytes is fixed only in the canonical repository
+part; a link to the canonical repository's notes of each release applied, which link the pull request of each
+change; and, beside those links, the update run's `adopt:` lines copied whole into one fenced `text` block, where an
+entry's relative link is read against its own release's notes. Those lines offer and apply nothing: the owner adopts an
+entry by asking for a job, which applies it through the route its `Apply it through` link names. A true finding whose only fix changes a shared file's released bytes is fixed only in the canonical repository
 the manifest names, and **Repair** under "6. Verify and review" says how it is filed and recorded and whether it holds
 the update.
 

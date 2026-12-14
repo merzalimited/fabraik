@@ -22,7 +22,8 @@ example:
 node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" update "{{TAG}}" --target "{{TARGET}}"
 ```
 
-Update prints the release's decisions, writes the verified shared files and exits with a code that
+Update prints the release's decisions, writes the verified shared files, prints what each release it crossed offers to
+adopt and exits with a code that
 [Results and recovery](#results-and-recovery) explains.
 
 ## Run the update
@@ -61,7 +62,8 @@ its context limit. Start the card in a fresh session.
    node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" update "{{TAG}}" --target "{{TARGET}}" --from "{{BASELINE_TAG}}"
    ```
 
-   A successful update writes the record for the next one.
+   A successful update writes the record for the next one. Keep that run's `adopt:` lines with its run-log receipt,
+   in the job notes or the draft pull request body, for the pull request, since a rerun prints none.
 6. Check the result with the same distribution, without `--from`, since the update has recorded the new release.
 
    ```sh title="Terminal"
@@ -77,7 +79,8 @@ A private-to-public update needs access to the original private release, includi
 for a fine-grained token. Restore that access and the original baseline proof if unavailable; do not substitute a public asset.
 Public-to-private migration is refused. Use the public distribution for subsequent updates.
 
-Update verifies two release assets, the one asset of the installed release and the one asset of the new release. Each
+Update verifies the asset of the installed release and of the new release and, after a successful update, of each
+release published between them, up to ten, as [What you can adopt](#what-you-can-adopt) says. Each
 release load also verifies the attestation of the release and of its asset with `gh`. It must be installed and
 signed in. The downloads of a public release stay anonymous. It then prints the requested release's decisions and asks for any newly required settings. It checks every affected path before writing. It replaces and re-renders proven shared files, and removes
 only proven shared files the release retires or your changed settings leave out. It writes the manifest last.
@@ -208,11 +211,13 @@ Update stages every planned file in a `.fabraik-activation-<random>` folder at t
 before it changes any path. It then publishes each file by hard link over a backup of the file it replaces. The file
 system must therefore support hard links, or update refuses before any live change.
 
-Where any step fails, or a SIGINT, SIGTERM or SIGHUP (SIGBREAK on Windows) arrives, update puts back what it changed and
-exits 1. A file, index row or setting changed after update wrote it is left as it stands. Update then exits 4 and names
+Where any step of activation fails, or a SIGINT, SIGTERM or SIGHUP (SIGBREAK on Windows) arrives during activation,
+update puts back what it changed and exits 1. A file, index row or setting changed after update wrote it is left as it stands. Update then exits 4 and names
 that path. Staging works as [init's](INSTALL-INIT-REFERENCE.md#staged-activation) does. That page gives the limits. Do
 not stage the paths an update writes with Git while it runs. Recover a run killed outright as
-[After a killed run](INSTALL-WORKFLOW.md#after-a-killed-run) says.
+[After a killed run](INSTALL-WORKFLOW.md#after-a-killed-run) says. An interruption after activation, while update
+reads the releases for [What you can adopt](#what-you-can-adopt), leaves the update applied: the manifest records the
+new release, `check` confirms it, and the release notes list what each release offers.
 
 - Update refuses a proposed write to a file with multiple hard links, so that its customer aliases keep their bytes.
   Replace the named path with an independent regular file before retrying.
@@ -222,6 +227,34 @@ not stage the paths an update writes with Git while it runs. Recover a run kille
 
 [Install evidence and limits](INSTALL-EVIDENCE.md#limits) says what the automated evidence for update and check
 establishes.
+
+## What you can adopt
+
+After exit 0 to a different release, update prints what each release it crossed offers: the packs, optional settings
+and standards rules in that release's `You can adopt` notes section. It finds the installed release and the new one in
+the canonical repository's release catalog, in publication order with prereleases included, and loads and verifies
+each release published between them, up to ten. Each release prints under its own tag, in that order:
+
+| Line | Meaning |
+|---|---|
+| `adopt: <tag>: "<entry>"` | One entry, quoted |
+| `adopt: <tag>: none` | The release offers nothing |
+| `adopt: <tag>: none (release predates the list)` | The release's asset carries no list; read its notes |
+| `adopt: unavailable ("<cause>"); read the notes of each release in between` | The range could not be proved: a move between repositories, a release missing from the catalog or different from the verified one, a new release published before the installed one, a failed read or load, or more than ten releases between them. The new release's own lines follow, and the update still succeeds |
+
+The catalog supplies the range. A release the catalog leaves out is not listed, so read the notes of each release
+between yours and the new one when the list looks short.
+
+A refused update, a no-op and an update to the same release to change settings print no `adopt:` line. Quote the lines
+in the update pull request body as
+[Release update in an adopting repository](../.agents/skills/resume/references/release-update.md) says, even where the
+job's installed copy of that reference does not yet say so.
+
+Nothing is filed or applied for you. Each entry's `Applies where` sentence says whether it fits this repository. To
+adopt one, ask for a job, which applies it through its existing route: a pack through
+[Add packs to an existing install](INSTALL-SETUP.md#add-packs-to-an-existing-install), a setting through its
+activation route in [the settings reference](INSTALL-SETTINGS-REFERENCE.md), and a standards rule through the
+[`fabraik-setup` skill](../.agents/skills/fabraik-setup/SKILL.md), asking it to revise the confirmed text.
 
 ## Settings chosen at install
 

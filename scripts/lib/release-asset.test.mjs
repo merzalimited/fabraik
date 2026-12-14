@@ -46,7 +46,8 @@ const MANIFEST = { canonical: 'zaingulel/fabraik', entries: [
   { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
   { path: '.githooks/fixture', executable: true, sha256: hash(HOOK) },
 ] };
-const NOTES = '# Fabraik v1.0.0\n\nTag: `v1.0.0`\n\nRequired settings: `none`\n\n## You must decide\n\n- Keep customer files.\n\n## Changes\n\n- Fixture change.\n';
+const ADOPT = 'Pack: fixture. Applies where tests run.';
+const NOTES = '# Fabraik v1.0.0\n\nTag: `v1.0.0`\n\nRequired settings: `none`\n\n## You must decide\n\n- Keep customer files.\n\n## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n## Changes\n\n- Fixture change.\n';
 
 let synthetic = '';
 let minimal = '';
@@ -74,11 +75,12 @@ after(() => {
 /** @param {typeof MANIFEST} manifest */
 function expectedMinimalAsset(manifest) {
   return `${JSON.stringify({
-    format: 1,
+    format: 2,
     tag: 'v1.0.0',
     renderer: 1,
     decisions: ['Keep customer files.'],
     requiredSettings: [],
+    adoptable: [ADOPT],
     manifest,
     files: [
       { path: 'AGENTS.md', base64: Buffer.from(REGION).toString('base64') },
@@ -91,6 +93,7 @@ test('release asset: the command builds a minimal release from a commit', () => 
   const out = join(synthetic, 'fabraik-release.json');
   const run = releaseAsset(synthetic, ['v1.0.0', '--revision', minimal, '--out', out]);
   assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /; 1 decisions; 1 adoptable; required settings none$/m, run.stdout);
   assert.equal(readFileSync(out, 'utf8'), expectedMinimalAsset(MANIFEST));
 
   const refused = join(synthetic, 'refused.json');
@@ -189,7 +192,7 @@ function proofFixture(canonical, contents, decision, id, assetId, releaseUrl, as
     expected: {
       metadata: { tag: PROOF_TAG, id, assetId, digest }, publishedAt, commit: 'a'.repeat(40),
       manifest: { ...manifest, seatDefaults: new Map() },
-      files: new Map([['fixture.txt', data]]), decisions: [decision], requiredSettings: [],
+      files: new Map([['fixture.txt', data]]), decisions: [decision], requiredSettings: [], adoptable: null,
     },
   };
 }
@@ -604,6 +607,59 @@ test('release asset: the asset bytes carry the joined decisions and declared set
   assert.deepEqual(payload.requiredSettings, ['greptile', 'docSweep']);
 });
 
+test('release asset: the asset carries the You can adopt bullets joined as decisions are, and none as an empty list', () => {
+  const section = `- ${ADOPT}\n`;
+  const bullets = NOTES.replace(section, '- Pack: one. Applies where\n  tests run.\n- Setting: two.\n');
+  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(bullets) });
+  const expected = ['Pack: one. Applies where tests run.', 'Setting: two.'];
+  assert.deepEqual(built.adoptable, expected);
+  assert.deepEqual(JSON.parse(built.bytes.toString('utf8')).adoptable, expected);
+  const none = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(NOTES.replace(section, 'none\n')) });
+  assert.deepEqual(none.adoptable, []);
+  assert.deepEqual(JSON.parse(none.bytes.toString('utf8')).adoptable, []);
+});
+
+test('release asset: refuses a missing or malformed You can adopt section', async (t) => {
+  const bullet = `- ${ADOPT}\n`;
+  const cases = {
+    'section removed': [NOTES.replace(`## You can adopt\n\n${bullet}\n`, ''), 'no ## You can adopt section'],
+    'section given twice': [`${NOTES}\n## You can adopt\n\nnone\n`, 'more than one ## You can adopt section'],
+    'bullet without its dash': [NOTES.replace(bullet, `${ADOPT}\n`), `line ${JSON.stringify(ADOPT)} in the You can adopt section is neither a bullet nor its continuation`],
+    'blank bullet': [NOTES.replace(bullet, `- \n${bullet}`), 'a You can adopt bullet is blank'],
+    'bullet removed': [NOTES.replace(bullet, ''), 'the You can adopt section has no bullet'],
+    'none after a bullet': [NOTES.replace(bullet, `${bullet}none\n`), "none must be the You can adopt section's only line"],
+    'none twice': [NOTES.replace(bullet, 'none\n\nnone\n'), "none must be the You can adopt section's only line"],
+  };
+  for (const [name, [notes, cause]] of Object.entries(cases)) {
+    await t.test(name, () => {
+      const revision = withNotes(notes);
+      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: `malformed release notes docs/releases/v1.0.0.md: ${cause}` });
+    });
+  }
+});
+
+test('ANTI-REGRESSION: release file: reads format 1 as before and format 2 only with a list of nonblank strings', () => {
+  const read = (edit) => {
+    const payload = JSON.parse(expectedMinimalAsset(MANIFEST));
+    edit(payload);
+    return parseReleaseAsset(Buffer.from(JSON.stringify(payload)), 'v1.0.0');
+  };
+  assert.deepEqual(read(() => {}).adoptable, [ADOPT]);
+  assert.deepEqual(read((payload) => { payload.adoptable = []; }).adoptable, []);
+  const one = read((payload) => { payload.format = 1; delete payload.adoptable; });
+  assert.equal(one.adoptable, null);
+  assert.deepEqual(one.decisions, ['Keep customer files.']);
+  const unsupported = { message: 'unsupported release format or renderer; use a newer Fabraik distribution' };
+  assert.throws(() => read((payload) => { payload.format = 1; }), unsupported);
+  assert.throws(() => read((payload) => { delete payload.adoptable; }), unsupported);
+  assert.throws(() => read((payload) => { payload.format = 3; }), unsupported);
+  assert.throws(() => read((payload) => { payload.format = 3; delete payload.adoptable; }), unsupported);
+  const invalid = { message: 'invalid adoptable list; use a newer Fabraik distribution' };
+  for (const list of [null, 'x', [''], ['  '], [1]]) {
+    assert.throws(() => read((payload) => { payload.adoptable = list; }), invalid, JSON.stringify(list));
+  }
+});
+
 test('release asset: refuses a missing or invalid required settings declaration', async (t) => {
   const line = 'Required settings: `none`';
   const cases = {
@@ -638,6 +694,7 @@ test('release asset: refuses malformed release notes', async (t) => {
     'section with no bullet': NOTES.replace('- Keep customer files.\n', ''),
     'two decision sections': `${NOTES}\n## You must decide\n\n- Read the changes.\n`,
     'blank bullet': NOTES.replace('- Keep customer files.\n', '- \n- Keep customer files.\n'),
+    'none as the only decision': NOTES.replace('- Keep customer files.\n', 'none\n'),
   };
   for (const [name, notes] of Object.entries(cases)) {
     await t.test(name, () => {
@@ -650,6 +707,25 @@ test('release asset: refuses malformed release notes', async (t) => {
     const revision = withNotes(Buffer.concat([Buffer.from(head), Buffer.from([0xe9]), Buffer.from(tail)]));
     assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: refused });
   });
+});
+
+test('release asset: refuses release notes holding a code fence or an HTML comment, naming its line', async (t) => {
+  /** @type {Record<string, [string, number]>} */
+  const cases = {
+    'a backtick fence under Changes': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n```sh\nnpm test\n```\n'), 19],
+    'a tilde fence': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n~~~\nnpm test\n~~~\n'), 19],
+    'an indented fence inside a list item': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n  ```sh\n  npm test\n  ```\n'), 19],
+    'an HTML comment': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n<!-- note -->\n'), 19],
+    'a line opening with three backticks': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n```npm test``` runs it.\n'), 19],
+    'the You can adopt section only inside a fenced example': [`${NOTES.replace(`## You can adopt\n\n- ${ADOPT}\n\n`, '')}\n\`\`\`markdown\n## You can adopt\n\nnone\n\n## Example\n\`\`\`\n`, 15],
+    'the Required settings line only inside a fenced example': [NOTES.replace('Required settings: `none`', '```\nRequired settings: `none`\n```'), 5],
+  };
+  for (const [name, [notes, line]] of Object.entries(cases)) {
+    await t.test(name, () => {
+      const revision = withNotes(notes);
+      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: `malformed release notes docs/releases/v1.0.0.md: line ${line} holds a code fence or an HTML comment, which release notes may not contain` });
+    });
+  }
 });
 
 test('release asset: a replacement object cannot substitute the notes', () => {
@@ -715,11 +791,12 @@ test('release asset: manifest files keep their literal bytes, each under its own
     { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
   ]);
   const expected = Buffer.from(`${JSON.stringify({
-    format: 1,
+    format: 2,
     tag: 'v1.0.0',
     renderer: 1,
     decisions: ['Keep customer files.'],
     requiredSettings: [],
+    adoptable: [ADOPT],
     manifest,
     files: [
       { path: 'AGENTS.md', base64: Buffer.from(REGION).toString('base64') },

@@ -165,8 +165,11 @@ function checkOwnership(manifest) {
 
 function parsePayload(bytes, tag, canonical) {
   const payload = parseJson(bytes, 'release payload');
-  if (!sameKeys(payload, ['format', 'tag', 'renderer', 'decisions', 'requiredSettings', 'manifest', 'files']) || payload.format !== 1 || payload.renderer !== 1) throw new Error('unsupported release format or renderer; use a newer Fabraik distribution');
+  const format = isRecord(payload) ? payload.format : undefined;
+  const keys = ['format', 'tag', 'renderer', 'decisions', 'requiredSettings', ...(format === 2 ? ['adoptable'] : []), 'manifest', 'files'];
+  if (!sameKeys(payload, keys) || (format !== 1 && format !== 2) || payload.renderer !== 1) throw new Error('unsupported release format or renderer; use a newer Fabraik distribution');
   if (payload.tag !== tag || !Array.isArray(payload.decisions) || !payload.decisions.every((value) => typeof value === 'string' && value.trim().length > 0) || !Array.isArray(payload.requiredSettings) || new Set(payload.requiredSettings).size !== payload.requiredSettings.length || !payload.requiredSettings.every((value) => REQUIRABLE_SETTINGS.includes(value))) throw new Error('invalid release tag, decisions or required settings; use a newer Fabraik distribution');
+  if (format === 2 && (!Array.isArray(payload.adoptable) || !payload.adoptable.every((value) => typeof value === 'string' && value.trim().length > 0))) throw new Error('invalid adoptable list; use a newer Fabraik distribution');
   if (!sameKeys(payload.manifest, ['canonical', 'entries']) || payload.manifest.canonical !== canonical) throw new Error('release manifest must name the requested canonical repository and entries');
   const manifest = parseManifest(JSON.stringify(payload.manifest), 'release manifest');
   checkOwnership(manifest);
@@ -188,7 +191,7 @@ function parsePayload(bytes, tag, canonical) {
     }
     files.set(file.path, data);
   }
-  return { manifest, files, decisions: payload.decisions, requiredSettings: payload.requiredSettings };
+  return { manifest, files, decisions: payload.decisions, requiredSettings: payload.requiredSettings, adoptable: format === 2 ? payload.adoptable : null };
 }
 
 export function validAssetSize(size) {

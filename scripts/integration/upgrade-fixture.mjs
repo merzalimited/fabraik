@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, REGION_END, REGION_START, gitEnvironment, readManifest } from '../lib/factory-sync.mjs';
-import { CANONICAL } from '../lib/fabraik-release.mjs';
+import { CANONICAL, quote } from '../lib/fabraik-release.mjs';
 import { runCheck } from '../lib/fabraik-check.mjs';
 import { runUpdate } from '../lib/fabraik-update.mjs';
 import { STARTER_MARKER, starterPages } from '../lib/init-documents.mjs';
@@ -64,7 +64,7 @@ function scratchRepository(source, env) {
 
 // Pin one synthetic release tree without changing the caller's HEAD, worktree or index.
 function releaseCommit(scratch, tag, sourceCommit, files) {
-  const notes = `# ${tag}\n\nRequired settings: \`none\`\n\n## You must decide\n\n- Review the tree under test.\n`;
+  const notes = `# ${tag}\n\nRequired settings: \`none\`\n\n## You must decide\n\n- Review the tree under test.\n\n## You can adopt\n\nnone\n`;
   const index = { ...scratch.env, GIT_INDEX_FILE: join(scratch.root, `index-${tag}`) };
   gitIn(scratch.path, index, ['read-tree', sourceCommit]);
   for (const [path, text] of Object.entries({ ...files, [`docs/releases/${tag}.md`]: notes })) {
@@ -72,6 +72,14 @@ function releaseCommit(scratch, tag, sourceCommit, files) {
     gitIn(scratch.path, index, ['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`]);
   }
   return scratch.git(['commit-tree', '--no-gpg-sign', gitIn(scratch.path, index, ['write-tree']), '-m', `${tag} release asset`]);
+}
+
+/** The installed lane keeps a format 1 predecessor, so each upgrade crosses format 1 to format 2. @param {string} text */
+function formatOne(text) {
+  const payload = JSON.parse(text);
+  delete payload.adoptable;
+  payload.format = 1;
+  return `${JSON.stringify(payload, null, 2)}\n`;
 }
 
 function releaseAsset(source, scratch, tag, commit) {
@@ -107,7 +115,7 @@ export function upgradeReleases(source, { recorded }, onCleanup) {
   const candidateCommit = releaseCommit(scratch, CANDIDATE, sourceCommit, {
     [MANIFEST_PATH]: JSON.stringify({ canonical: PUBLIC_CANONICAL, entries }),
   });
-  const baselineBytes = releaseAsset(source, scratch, baseline, baselineCommit);
+  const baselineBytes = formatOne(releaseAsset(source, scratch, baseline, baselineCommit));
   const candidateBytes = releaseAsset(source, scratch, CANDIDATE, candidateCommit);
   const replies = releaseReplies([
     { canonical: CANONICAL, tag: baseline, commit: baselineCommit, bytes: baselineBytes },
@@ -326,6 +334,11 @@ export async function assertReleaseUpgrade(t, kase) {
   }));
   assert.equal(update, 0, lines.join('\n'));
   assertPublicRequests(candidatePaths);
+  // A move between repositories crosses no catalog, so the list is unavailable and only the candidate's own list follows.
+  assert.deepEqual(lines.filter((line) => line.startsWith('adopt:')), [
+    `adopt: unavailable (${quote(`the installed release is on ${CANONICAL} and the new one on ${PUBLIC_CANONICAL}`)}); read the notes of each release in between`,
+    `adopt: ${CANDIDATE}: none`,
+  ], lines.join('\n'));
   assert.equal(exec.mock.calls.some(({ arguments: [args] }) => isDeepStrictEqual(args, REPO_VIEW)), kase.herdr);
   const upgraded = readManifest(target);
   assert.deepEqual(upgraded.release, releases.candidateReceipt);

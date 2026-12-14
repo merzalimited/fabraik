@@ -58,4 +58,4 @@ try {
   console.error(`release asset: could not write ${file}: ${/** @type {Error} */ (error).message}`);
   process.exit(1);
 }
-console.log(`release asset: ${file} tag ${tag} commit ${built.commit} size ${built.bytes.length} ${built.digest}; ${built.decisions.length} decisions; required settings ${built.requiredSettings.join(', ') || 'none'}`);
+console.log(`release asset: ${file} tag ${tag} commit ${built.commit} size ${built.bytes.length} ${built.digest}; ${built.decisions.length} decisions; ${built.adoptable.length} adoptable; required settings ${built.requiredSettings.join(', ') || 'none'}`);

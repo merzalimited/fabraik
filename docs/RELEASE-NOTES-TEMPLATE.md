@@ -9,7 +9,7 @@ replace `{{CANONICAL_REPOSITORY}}` with the repository that publishes the tag. R
 `none` when an update must ask for no setting. Otherwise, name the required settings from `runtimes`, `greptile`,
 `docSweep` and `planApproval`, joined by a comma and a space.
 
-Use a real preparation date in `YYYY-MM-DD` form. Record unavailable evidence and its next action explicitly.
+Use a real preparation date in `YYYY-MM-DD` form. Record unavailable evidence and its next action explicitly. The release build reads the notes line by line, not as rendered Markdown: it takes a heading line or a line starting `Required settings:` wherever it sits, and refuses a line whose first non-space characters are three or more backticks or tildes, or that holds `<!--`. Write commands as inline code inside a sentence, and keep examples of headings or the `Required settings` line out of the notes.
 The file in the tagged checkout is the fixed notes record. See
 [version and release meaning](INSTALL.md#versions-and-release-records) for the facts GitHub supplies after publication.
 
