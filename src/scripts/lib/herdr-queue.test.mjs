@@ -10760,6 +10760,34 @@ test('oracle above 90 and security-reviewer above 150 refuse inline and turn Sav
 });
 
 // new behaviour
+test('a collapsed seat whose turns are refused keeps Save off and the footer names it', async () => {
+  const SENTENCE = 'Save is off until the turns on oracle on Claude Code are fixed.';
+  const host = await settingsScene(seatRead());
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  // The footer is the sibling after the scroll area, as the footer test finds it.
+  const footerStrings = (tree) => {
+    const [[scroll, parent]] = [...walk(tree)].filter(([node]) => called(node, 'overflow_y_scrollbar').length > 0);
+    return parent.kids.slice(parent.kids.indexOf(scroll) + 1).filter((kid) => typeof kid !== 'string').flatMap((kid) => strings(kid));
+  };
+
+  await openSeat(host, 'oracle');
+  host.type(turnsBox(host.render()), '91');
+  await press(host, collapsesIn(host.render())[0]);
+  let tree = host.render();
+  assert.deepEqual(collapsesIn(tree), [], 'oracle is collapsed');
+  assert.ok(isDisabled(saveControl(tree)), 'Save is off while the collapsed seat is refused');
+  assert.equal(footerStrings(tree).filter((text) => text === SENTENCE).length, 1, `the footer names the seat: ${footerStrings(tree).join(' | ')}`);
+  assert.deepEqual(problemLines(tree), [], 'no Problem: line is drawn while the editor is collapsed');
+
+  await openSeat(host, 'oracle');
+  host.type(turnsBox(host.render()), '90');
+  tree = host.render();
+  assert.ok(!footerStrings(tree).includes(SENTENCE), 'the footer no longer holds the sentence once the turns are fixed');
+  assert.ok(!isDisabled(saveControl(tree)), 'Save is on once the turns are fixed');
+});
+
+// new behaviour
 test('Changed marks a seat that differs from its shipped default and Changed only reads Changed only (n) with no spaces', async () => {
   const host = await settingsScene(seatRead());
   await openProject(host, 'flowgauge');
