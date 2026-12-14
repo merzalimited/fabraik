@@ -1460,6 +1460,10 @@
       "sha256": "44c6e1324f7e58b7f8a0212daaa30200fe6f5936c23d6dfbd706006772d354e0"
     },
     {
+      "path": "scripts/lane.mjs",
+      "sha256": "7afb8c55382481f9f890fbc7ba6fe596a1624fbdc8338afedab49cf92869b9da"
+    },
+    {
       "path": "scripts/lib/board-add.mjs",
       "sha256": "7a738799c3a8220cef0bab42084739c45af8aeb133a403d3198c3155a9ab5ea0"
     },
@@ -1724,6 +1728,10 @@
       "sha256": "ed03c62ef0939ebe3d13d0421e2bd63517e926621e7722d58e0dcb93ac7984f6"
     },
     {
+      "path": "scripts/lib/lane-command.test.mjs",
+      "sha256": "18d4dc013589eb332712d7fd13eee6f859ec89e61c5f0372d5511f5881f96529"
+    },
+    {
       "path": "scripts/lib/lane-content.test.mjs",
       "sha256": "284d406b34fd6b4c3a901ca8ceea0b7e9a6a326f578b759de12006faec4dad12"
     },
@@ -1737,7 +1745,11 @@
     },
     {
       "path": "scripts/lib/lane/classify.mjs",
-      "sha256": "273605b1bb08b880959ed005df53d316eb50b3dcca0fbcc05f0b1ae3f4f27fb1"
+      "sha256": "a8d7af23a602b66361cffa8827179ef48903af9667e154c9a2e92f5c6cd23d10"
+    },
+    {
+      "path": "scripts/lib/lane/command.mjs",
+      "sha256": "7d28450929761fe6e66ff2e9d4a6e91cde0ab1ee965c0e99a22bf3e90ba5c685"
     },
     {
       "path": "scripts/lib/lane/content.mjs",
@@ -1901,7 +1913,7 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "e0397ed4c24bd507ca6e0fdd1ec93d3d4e48b4a43bb892574b1f8160b9b29d42"
+      "sha256": "dc3c653e06f177d9eb61309784c03841b3c11bf790b0b1da2d900081d61a7335"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
@@ -1965,7 +1977,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "3f506efdd5d1813b902267cae0a29c98c9ed6544c8d437606652f2d5293571a6"
+      "sha256": "99cae0b4e76f2496169a58b68f62142dc49b49989c7af3a4d959f14fa7610521"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

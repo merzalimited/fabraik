@@ -325,7 +325,8 @@ test('lane gate: prints setting-only only when every judged diff is a settings s
   repo.command('reset', '-q', '--hard', main);
   repo.commit(tightened);
   const both = repo.commit({ 'docs/guide.md': 'guide\n' });
-  assert.deepEqual(await gate(main, both, repo.git), ADMITTED, 'a settings save, then prose');
+  const mixed = await gate(main, both, repo.git);
+  assert.deepEqual({ status: mixed.status, stdout: mixed.stdout }, { status: 1, stdout: '' }, 'a settings save, then prose');
 });
 
 function executable(path, source) {

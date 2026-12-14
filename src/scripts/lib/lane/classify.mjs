@@ -8,13 +8,15 @@
 // readBlob(id), instructionChain(foldedPath), manifestAt(commit), foldCollision(commit, path), settingsAt(commit) and
 // entryAt(commit, path). settingsAt gives the settings file's text as the moved judge decodes it, undefined where the
 // commit has none and null where it is not a regular non-executable file; entryAt gives `{ mode, oid }` for a path in
-// the commit's tree or undefined where it has none, with the bytes through readBlob(oid).
+// the commit's tree or undefined where it has none, with the bytes through readBlob(oid). An optional `tooLarge` lists
+// the instruction files too large to read on any judged tree; while it holds one, every prose path is refused.
 // Malformed input throws; an entry of the right shape whose path is unsafe is `code`, never a throw.
 //
 // Recognizers claim entries in registry order, each seeing only what the earlier ones left. An unclaimed entry, a
 // refusal, an unsafe path, a symlink, a gitlink, an executable file, a type change and a path that collides once
 // folded are each `code`. The lane is the highest rank across every diff; the route is the one effective verdict
-// callers use; direct is the policy's answer for the direct route, kept separate from both.
+// callers use; direct is the policy's answer for the direct route, kept separate from both. A claimed path whose kind
+// the policy does not take directly, and which has no other reason, carries that as its reason.
 
 import { proseRefusal, rasterRefusal, svgRefusal } from './content.mjs';
 import { seatSetting, settingsSave } from './settings.mjs';
@@ -223,6 +225,10 @@ const prose = {
     for (const entry of entries) {
       const folded = /** @type {string} */ (normalPath(entry.path));
       if (!PROSE_EXTENSIONS.has(extensionOf(folded)) || !inLocation(folded, policy.prose) || !plainFile(entry)) continue;
+      if (context.tooLarge?.length) {
+        refusals.push({ path: entry.path, reason: 'instruction file too large to read' });
+        continue;
+      }
       const chain = context.instructionChain(folded);
       if (chain !== null) {
         refusals.push({ path: entry.path, reason: `instruction: ${chain.join(' -> ')}`, chain });
@@ -269,6 +275,8 @@ export function classify({ diffs, policy, context }) {
   let lane = 'document';
   let failed = false;
   let reviewOnly = false;
+  /** @type {Reason[]} */
+  const notDirect = [];
 
   for (const diff of diffs) {
     const scope = { diff, policy, context, manifests };
@@ -294,6 +302,7 @@ export function classify({ diffs, policy, context }) {
       for (const entry of claimed) {
         const folded = /** @type {string} */ (normalPath(entry.path));
         if (recognizer === guard) note({ path: entry.path, reason: 'a guard-floor path' });
+        if (!policy.direct.includes(recognizer.kind)) notDirect.push({ path: entry.path, reason: `${recognizer.kind} is not on this repository's direct route` });
         if (recognizer === prose) prosePaths.push(folded);
         if (recognizer === inertAsset && reviewAssetAt(folded, policy)) {
           note({ path: entry.path, reason: 'a review-only asset' });
@@ -315,6 +324,9 @@ export function classify({ diffs, policy, context }) {
       lane = higher(lane, 'code');
     }
   }
+
+  const refused = new Set(reasons.map(({ path }) => path));
+  for (const reason of notDirect) if (!refused.has(reason.path)) note(reason);
 
   const empty = diffs[diffs.length - 1].entries.length === 0;
   if (empty) lane = higher(lane, 'code');

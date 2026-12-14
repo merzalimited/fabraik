@@ -9,7 +9,8 @@
 // BROWSER_RULES / starterBrowserRule: the Codex rule file for a browser launch; it only ever prompts.
 // CODEX_CONFIG_PATH / CODEX_CONFIG_NORMALIZATION_NOTICE / mergeCodexCompaction: the owner config, normalization limits and bounded native compaction settings.
 // STARTER_WORKFLOW: the workflow that reports the check named `test`, and asks for nothing beyond reading the repository.
-// starterDirectDocsGate: the customer-owned shell entry point, passing linked standards to the documentation helper.
+// starterDirectDocsGate / starterLanePolicy: the customer-owned direct-route gate, a shell entry point over the shared lane
+// engine, and the lane policy it reads, whose instruction roots are the local CI manual and the standards the answers link.
 //
 // Functions do not write files. The Codex merge lazily loads the distribution's trusted TOML parser.
 // A refusal throws an Error whose message says what to change; Codex refusals never disclose config values.
@@ -330,16 +331,35 @@ jobs:
 `;
 
 
-export function starterDirectDocsGate(linked) {
+export function starterDirectDocsGate() {
   return `#!/bin/sh
+# The direct-route gate, run by .githooks/pre-push from a copy of the remote main's tree: the lane engine on that
+# main judges the push, so a branch cannot admit itself by changing the engine, its policy or this file.
 if [ "$#" -ne 2 ]; then
-  echo "docs-route: exactly two object IDs are required; use the pull request route." >&2
+  echo "lane: exactly two object IDs are required; use the pull request route." >&2
   exit 1
 fi
 if ! command -v node >/dev/null 2>&1; then
-  echo "docs-route: Node.js is required; install it and retry or use the pull request route." >&2
+  echo "lane: Node.js is required; install it and retry or use the pull request route." >&2
   exit 1
 fi
-exec node scripts/lib/docs-route.mjs "$1" "$2"${linked.map((path) => ` '${path}'`).join('')}
+exec node scripts/lane.mjs gate "$1" "$2"
 `;
+}
+
+export function starterLanePolicy(linked) {
+  return `${JSON.stringify({
+    schema: 1,
+    direct: ['settings-save', 'inert-asset', 'prose'],
+    settingsSave: 'render',
+    assets: ['docs/'],
+    reviewAssets: [
+      { path: '.agents/herdr-logo.png', maxBytes: 1048576 },
+      { path: '.agents/herdr-logo.svg', maxBytes: 1048576 },
+    ],
+    prose: ['docs/', 'README.md', 'GLOSSARY.md'],
+    releaseNotes: [],
+    instructionRoots: ['docs/LOCAL-CI.md', ...linked],
+    citations: [],
+  }, null, 2)}\n`;
 }

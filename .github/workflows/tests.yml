@@ -104,7 +104,7 @@ jobs:
           changed=$(git -c core.quotePath=false diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA")
           printf '%s\n' "$changed"
           hooks=false
-          if grep -qE '^(\.codex/hooks/|\.codex/hooks\.json$|\.claude/hooks/|\.claude/settings\.json$|\.claude/templates/|\.agents/templates/|\.githooks/|scripts/lib/|scripts/gates/|scripts/run-log\.mjs$|scripts/child-dispatch-archive\.mjs$|\.gitattributes$|\.github/workflows/tests\.yml$)' <<<"$changed"; then
+          if grep -qE '^(\.codex/hooks/|\.codex/hooks\.json$|\.claude/hooks/|\.claude/settings\.json$|\.claude/templates/|\.agents/templates/|\.githooks/|scripts/lib/|scripts/gates/|scripts/lane\.mjs$|\.agents/lane-policy\.json$|scripts/run-log\.mjs$|scripts/child-dispatch-archive\.mjs$|\.gitattributes$|\.github/workflows/tests\.yml$)' <<<"$changed"; then
             hooks=true
           fi
           echo "hooks=$hooks" >> "$GITHUB_OUTPUT"
@@ -328,7 +328,7 @@ jobs:
         run: >-
           node scripts/run-log.mjs hook tests -- node --test
           scripts/lib/child-dispatch-hook.test.mjs
-          scripts/lib/docs-route.test.mjs
+          scripts/lib/lane-fabraik.test.mjs
       # PSScriptAnalyzer runs only here; two steps because the step wrapper reports only the last command's exit.
       - name: Run the static checks
         if: ${{ !cancelled() && steps.short_temp.outcome == 'success' && env.TEST_SHARD == '2/2' }}

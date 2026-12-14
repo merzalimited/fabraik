@@ -16,11 +16,11 @@
 // file's bytes as the one read every judgement of it and the summary use, or undefined where none is held; `manualBytes`, the size of the manual the install would leave; `configuredBoard`, what readConfiguredBoard returned;
 // `sharedWrites`, the manifest entries of the shared files the target lacks, which renderInstall writes without
 // judging the target again; `hooksPath`, the hooks path in effect, or undefined where none is; and
-// `directDocsGateHeld` and `directDocsHelperHeld`, whether each customer path held a regular file; `manifestHeld`, whether
-// the preflight found the installed manifest, which decides whether the install writes its own and whether the run
-// records a release; `manifestBytes`, the bytes of the manifest it judged, which are the receipt the install leaves; and
-// `codexConfig`, the file as `capture` (activation.mjs) read it, its rendered data and normalization flag for
-// a selected Codex runtime.
+// `directDocsGateHeld`, `directDocsHelperHeld` and `lanePolicyHeld`, whether each customer path held a regular file;
+// `manifestHeld`, whether the preflight found the installed manifest, which decides whether the install writes its own
+// and whether the run records a release; `manifestBytes`, the bytes of the manifest it judged, which are the receipt
+// the install leaves; and `codexConfig`, the file as `capture` (activation.mjs) read it, its rendered data and
+// normalization flag for a selected Codex runtime.
 // That config is decoded and parsed using the distribution parser before any external mutation.
 // renderInstall({ source, manifest, target, answers, board, state, release, read }): { writes, kept }, for a target the
 // preflight accepted. `writes` are { path, data } in the order to write them, a shared file also carrying the `mode`
@@ -28,9 +28,8 @@
 // carrying `prior`, the file as `capture` read it for the merge, and a manifest written where none is
 // recording `release`, the proven release metadata, where one is given. Existing customer files are preserved except
 // the manual's shared section, package.json and ignore additions, and the owner Codex configuration merge.
-// If a retained helper changed or disappeared since preflight, renderInstall throws an incomplete-install error
-// before planning the default gate. Only a regular file counts as
-// existing: a write is still planned where something else stands, which can only have appeared since the preflight,
+// The default gate is planned with the lane policy where none is held, and never with a helper. Only a regular file
+// counts as existing: a write is still planned where something else stands, which can only have appeared since the preflight,
 // and that write fails in applyInstall. `kept` holds one line for each existing file or
 // package.json key that differs from what this command writes, and an existing gate when the default is declined.
 // applyInstall({ target, manifest, writes, state, env }): puts `writes` live through `activate` (activation.mjs), which
@@ -84,13 +83,13 @@ import { insertSharedRegion, manualTailProblem } from './init-manual.mjs';
 import { MANUAL_LIMIT, profileShapeProblem } from './repository-shape.mjs';
 import {
   ATTRIBUTES_LINE, BROWSER_RULES, CODEX_CONFIG_NORMALIZATION_NOTICE, CODEX_CONFIG_PATH, STARTER_WORKFLOW, boardConfigParts, mergeCodexCompaction, mergeIgnore,
-  mergePackage, starterBoardConfig, starterBrowserRule, starterDirectDocsGate, starterIgnore, starterPackage, starterSettings,
+  mergePackage, starterBoardConfig, starterBrowserRule, starterDirectDocsGate, starterIgnore, starterLanePolicy, starterPackage, starterSettings,
 } from './init-project-files.mjs';
 import { featureSummary, settingsSummary } from './init-features.mjs';
 import { SETTINGS_PATH, checkContained, coordinatorRuntimesOf, isRecord, kindOf, leftOutCause, readSettingsHeader, treeSettings } from './runtimes.mjs';
 import { parseSettings } from './seat-settings.mjs';
 
-/** @typedef {Error & { identityTemp?: string, declined?: boolean, incomplete?: boolean, restored?: boolean, refused?: boolean }} InstallError */
+/** @typedef {Error & { identityTemp?: string, declined?: boolean, restored?: boolean, refused?: boolean }} InstallError */
 
 const MANUAL = 'AGENTS.md';
 const CLAUDE_FILE = 'CLAUDE.md';
@@ -108,6 +107,7 @@ const ATTRIBUTES_PATH = '.gitattributes';
 const DIRECT_DOCS_GATE = 'scripts/gates/pre-push-main';
 const DIRECT_DOCS_HELPER = 'scripts/lib/docs-route.mjs';
 const DIRECT_DOCS_SOURCE = 'scripts/lib/init-docs-route.mjs';
+const LANE_POLICY = '.agents/lane-policy.json';
 const CUSTOMER_GATE_ENTRY = { path: DIRECT_DOCS_GATE, executable: true };
 const BROWSER_RULE_PATH = '.codex/rules/playwright.rules';
 export const CARRIED_PATHS = ['scripts/doc-lint.mjs', 'scripts/lib/doc-lint.mjs', 'scripts/lib/doc-lint.test.mjs', 'scripts/lib/lint-config.mjs'];
@@ -132,7 +132,7 @@ const packPages = (answers) => (answers.packs ?? []).map((name) => ({ path: pack
 
 export const CUSTOMER_PATHS = [
   PROFILE_PATH, GLOSSARY_PATH, INDEX_PATH, ...STANDARDS.map((document) => document.path), TRACKER_PATH, BOARD_CONFIG_PATH, PACKAGE_PATH,
-  WORKFLOW_PATH, IGNORE_PATH, ATTRIBUTES_PATH, BROWSER_RULE_PATH, CODEX_CONFIG_PATH, DIRECT_DOCS_GATE, DIRECT_DOCS_HELPER, ...SWEEP_DOCUMENTS, ...PACK_PAGES,
+  WORKFLOW_PATH, IGNORE_PATH, ATTRIBUTES_PATH, BROWSER_RULE_PATH, CODEX_CONFIG_PATH, DIRECT_DOCS_GATE, DIRECT_DOCS_HELPER, LANE_POLICY, ...SWEEP_DOCUMENTS, ...PACK_PAGES,
 ];
 
 const PROJECT_NUMBER = /^[1-9]\d*$/;
@@ -637,7 +637,7 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
       if (helper !== undefined && helper !== read(DIRECT_DOCS_SOURCE).toString('utf8')) {
         refusals.push(`${DIRECT_DOCS_HELPER}: this path already holds a different helper, so no default gate was installed. Keep it and decline the default gate, or move it aside and run again.`);
       }
-    } else if (gate === starterDirectDocsGate(linkedDocuments(answers)) && !honoursFileModes(target)) {
+    } else if (gate === starterDirectDocsGate() && !honoursFileModes(target)) {
       const indexed = spawnSync('git', ['-C', target, 'ls-files', '--stage', '-z', '--', DIRECT_DOCS_GATE], { encoding: 'utf8', env });
       if (indexed.status !== 0) refusals.push(`${DIRECT_DOCS_GATE}: its index mode could not be read, so nothing was written.`);
       else if (!indexed.stdout.startsWith('100755 ')) refusals.push(modeAdvice([DIRECT_DOCS_GATE]));
@@ -648,6 +648,7 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
     answers, settingsBytes, settingsUnread: settingsUnread !== undefined, manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig, manifestHeld: installed, manifestBytes,
     directDocsGateHeld: !blocked.has(DIRECT_DOCS_GATE) && holdsFile(target, DIRECT_DOCS_GATE),
     directDocsHelperHeld: !blocked.has(DIRECT_DOCS_HELPER) && holdsFile(target, DIRECT_DOCS_HELPER),
+    lanePolicyHeld: !blocked.has(LANE_POLICY) && holdsFile(target, LANE_POLICY),
   };
   // renderInstall is for a target nothing above refused, so only then is there a list of writes to judge.
   if (refusals.length === 0) judgeIgnored({ source, read, manifest, target, answers, state, env }, refusals);
@@ -766,23 +767,17 @@ export function renderInstall({ source, manifest, target, answers, board, state,
   }
   const gate = state.directDocsGateHeld ? textAt(target, DIRECT_DOCS_GATE) : undefined;
   if (state.directDocsGateHeld) {
-    if (gate !== starterDirectDocsGate(linkedDocuments(answers)) || answers.directDocs === false) {
+    if (gate !== starterDirectDocsGate() || answers.directDocs === false) {
       kept.push(`${DIRECT_DOCS_GATE}: kept, it is your own gate; its behavior is unverified. Any helper is preserved without execution.`);
     } else if (state.directDocsHelperHeld && textAt(target, DIRECT_DOCS_HELPER) !== read(DIRECT_DOCS_SOURCE).toString('utf8')) {
       kept.push(`${DIRECT_DOCS_HELPER}: kept, it is your own file and differs from this release's helper, which keeps pack pages and the other instruction pages off the direct route. Compare it with the release's ${DIRECT_DOCS_SOURCE} and carry that refusal into yours through a pull request.`);
     }
   } else if (answers.directDocs !== false) {
-    const helper = read(DIRECT_DOCS_SOURCE).toString('utf8');
-    if (state.directDocsHelperHeld && textAt(target, DIRECT_DOCS_HELPER) !== helper) {
-      throw incompleteInstall(`${DIRECT_DOCS_HELPER}: the helper changed or disappeared since the preflight, so no default gate was installed. Keep your helper and decline the default gate, or restore the distribution helper and run again.`);
-    }
-    if (!state.directDocsHelperHeld) writes.push({ path: DIRECT_DOCS_HELPER, data: helper });
-    writes.push({ path: DIRECT_DOCS_GATE, data: starterDirectDocsGate(linkedDocuments(answers)), mode: 0o755 });
+    if (!state.lanePolicyHeld) writes.push({ path: LANE_POLICY, data: starterLanePolicy(linkedDocuments(answers)) });
+    writes.push({ path: DIRECT_DOCS_GATE, data: starterDirectDocsGate(), mode: 0o755 });
   }
   return { writes, kept };
 }
-
-const incompleteInstall = (message) => Object.assign(new Error(message), { incomplete: true });
 
 export async function applyInstall({ target, manifest, writes, state, env = process.env }) {
   const written = new Set(writes.map(({ path }) => path));
@@ -1147,7 +1142,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     } catch (error) {
       // A target that changed since the preflight fails a read or containment check here, before any live change, so
       // it is refused; a programming error is not, and still escapes.
-      if (!(error instanceof TypeError || error instanceof ReferenceError) && /** @type {InstallError} */ (error).incomplete !== true) {
+      if (!(error instanceof TypeError || error instanceof ReferenceError)) {
         Object.assign(/** @type {InstallError} */ (error), { refused: true });
       }
       throw error;
@@ -1170,8 +1165,8 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
       if (settingsMoved(target, state)) throw Object.assign(new Error(SETTINGS_MOVED_REFUSAL), { refused: true });
     }
   } catch (error) {
-    const { incomplete, restored, refused } = /** @type {InstallError} */ (error);
-    if (!created && incomplete !== true && restored === undefined && refused !== true) throw error;
+    const { restored, refused } = /** @type {InstallError} */ (error);
+    if (!created && restored === undefined && refused !== true) throw error;
     log(/** @type {Error} */ (error).message);
     // Last, so the command a stopped install may end on stays at the end of its own line.
     if (created) log(`This run created GitHub Project ${project} under ${owner}. The board exists. Run again with "project": ${project} in place of "create": true.`);

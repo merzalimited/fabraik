@@ -3929,7 +3929,9 @@ test("ANTI-REGRESSION: a second run under the default gate keeps a helper that d
   const first = answersFor({ directDocs: true, packs: ['python'] });
   const second = answersFor({ directDocs: true, packs: ['python', 'cli-infra'] });
 
+  const release = readFileSync(new URL('./init-docs-route.mjs', import.meta.url));
   const fx = packFixture(t);
+  write(fx.source, 'scripts/lib/init-docs-route.mjs', release);
   await install(fx, first);
   const older = '// an older helper\n';
   write(fx.target, helper, older);
@@ -3944,7 +3946,9 @@ test("ANTI-REGRESSION: a second run under the default gate keeps a helper that d
   assert.ok(lines.includes(notice), output);
 
   const control = packFixture(t);
+  write(control.source, 'scripts/lib/init-docs-route.mjs', release);
   await install(control, first);
+  write(control.target, helper, release);
   const again = await command(control, second, [projectReply(BOARD.project)]);
   assert.equal(again.code, 0, again.lines.join('\n'));
   assert.ok(!again.lines.some((line) => line.startsWith(`${helper}: kept`)), again.lines.join('\n'));
@@ -3954,6 +3958,7 @@ test('ANTI-REGRESSION: a second run under the default gate names no kept helper 
   const helper = 'scripts/lib/docs-route.mjs';
   const fx = packFixture(t);
   await install(fx, answersFor({ directDocs: true, packs: ['python'] }));
+  write(fx.target, helper, '// a helper an earlier release installed\n');
   rmSync(join(fx.target, helper));
 
   const { code, lines } = await command(fx, answersFor({ directDocs: true, packs: ['python', 'cli-infra'] }), [projectReply(BOARD.project)]);

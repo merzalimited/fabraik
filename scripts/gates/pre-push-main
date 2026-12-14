@@ -1,67 +1,12 @@
 #!/bin/sh
-# Fabraik's gate for a push to main, run as `pre-push-main <remote sha> <local sha>` by .githooks/pre-push
-# from a copy of the remote main's tree, with `GIT_DIR` and `GIT_WORK_TREE` naming the pushing repository
-# and replacement references off, and by the `resume` skill's checks from the repository root. Public Fabraik
-# takes only a settings save directly: it admits only a fast-forward whose every pushed commit, against its first
-# parent, and whole push, against the remote main, scripts/lib/docs-route.mjs marks `settings` (a change to the
-# settings file whose every changed setting is Tier 2, with at most a setting-only seat change beside it) or
-# `setting-only` (a change to Fabraik's own seat files only, each changed in setting lines alone). A push may mix
-# commits of the two kinds. Documentation, media and everything else go through a pull request. The pushed commit must also be the checked-out
-# content with no uncommitted tracked change, because the hook's script suite judges the working tree. Exit 0
-# admits the push and prints `setting-only` on stdout, so the hook skips lint; exit 1 refuses it with the reason
-# on stderr, and nothing else ever reaches stdout.
-set -e
-remote_sha=$1
-local_sha=$2
-
-refuse() {
-  echo "pre-push-main: $1; use the pull request route." >&2
+# The direct-route gate, run by .githooks/pre-push from a copy of the remote main's tree: the lane engine on that
+# main judges the push, so a branch cannot admit itself by changing the engine, its policy or this file.
+if [ "$#" -ne 2 ]; then
+  echo "lane: exactly two object IDs are required; use the pull request route." >&2
   exit 1
-}
-
-# Git names a missing ref with an all-zero sha.
-case $remote_sha in (*[!0]*) ;; (*) refuse "creating main is never a direct push" ;; esac
-case $local_sha in (*[!0]*) ;; (*) refuse "deleting main is never a direct push" ;; esac
-git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null \
-  || refuse "the push is not a fast-forward of main"
-command -v node >/dev/null 2>&1 || refuse "node is not on PATH, so the changed paths cannot be checked"
-
-# Each pushed commit is judged against its own first parent, oldest first, so commits that change a file
-# and restore it are still judged, by path and by changed lines alike. The first refused commit ends the gate.
-commits=$(git rev-list --reverse "$remote_sha..$local_sha") || refuse "listing the pushed commits failed"
-[ -n "$commits" ] || refuse "the push carries no commit"
-qualifies=yes
-for commit in $commits; do
-  parent=$(git rev-parse --verify --quiet "$commit^") || refuse "a pushed commit has no parent"
-  # Captured before node sees it: POSIX sh has no pipefail, so a piped listing that failed after printing
-  # some paths would hand node a partial list. An empty list reaches node, which refuses it. The options
-  # make the listing ignore the pushing machine's signature-display and submodule-ignore settings.
-  changed=$(git -c core.quotePath=false log -1 --format= --name-only --no-renames --diff-merges=first-parent \
-    --no-show-signature --ignore-submodules=none "$commit") \
-    || refuse "listing the changed paths failed"
-  verdict=$(printf '%s\n' "$changed" | node scripts/lib/docs-route.mjs "$parent" "$commit") || exit 1
-  case $verdict in (settings | setting-only) ;; (*) qualifies= ;; esac
-done
-
-# A merge can keep its first parent's tree while its other parent brought a change to main, so every
-# commit qualifies and the push still undoes that change: the whole push must qualify too. Captured
-# before node sees it, as above. An empty listing is a push whose commits cancel out, each judged above,
-# and never qualifies.
-effect=$(git -c core.quotePath=false diff-tree -r --name-only --no-renames --ignore-submodules=none \
-  "$remote_sha" "$local_sha") \
-  || refuse "listing the paths the whole push changes on main failed"
-whole_push=
-if [ -n "$effect" ]; then
-  whole_push=$(printf '%s\n' "$effect" | node scripts/lib/docs-route.mjs "$remote_sha" "$local_sha") \
-    || refuse "the whole push, from the remote main to the pushed commit, does not qualify"
 fi
-case $whole_push in (settings | setting-only) ;; (*) qualifies= ;; esac
-
-pushed_tree=$(git rev-parse "$local_sha^{tree}" 2>/dev/null) \
-  && head_tree=$(git rev-parse "HEAD^{tree}" 2>/dev/null) \
-  && [ "$pushed_tree" = "$head_tree" ] \
-  || refuse "the pushed commit is not the checked-out content, so the local checks ran on something else"
-git diff --quiet HEAD \
-  || refuse "the working tree has uncommitted changes, so the local checks ran on something else"
-[ "$qualifies" = yes ] || refuse "public Fabraik takes only a settings save directly"
-echo setting-only
+if ! command -v node >/dev/null 2>&1; then
+  echo "lane: Node.js is required; install it and retry or use the pull request route." >&2
+  exit 1
+fi
+exec node scripts/lane.mjs gate "$1" "$2"
