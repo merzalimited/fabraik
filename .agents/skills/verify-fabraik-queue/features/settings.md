@@ -51,7 +51,7 @@ as [the visual reference](../../resume/references/visual.md#driving-visual-work-
   no turn limit." Capture as `<slice>-settings-builder`.
 - Machine view with a cap save: press the "This machine" pill, type a number in the cap box and send Enter. The receipt
   reads "Saved on this machine. Applies at once.", and `$P/config` holds the cap while the owner's own config is
-  untouched. Check the Enrolled projects card names the stand-in with its clone path and "Open settings". Capture as
+  untouched. Check the Enrolled projects card names the stand-in with its path and "Open settings". Capture as
   `<slice>-settings-machine`.
 - Batch save: in the stand-in's scope change a seat on each runtime. The footer names both seats with "Applies to next jobs;
   running jobs stay pinned." and the saved count on Save. Press it: "Saving to main", then "Saved to main as <7

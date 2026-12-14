@@ -1258,6 +1258,11 @@ const seatKey = (repository, seat) => JSON.stringify([repository, seat.runtime, 
 const settingNames = (project, seat) => project.schema.seats[seat.runtime].settings;
 // A seat's values on main: its shipped values under its saved override.
 const savedValues = (seat) => ({ ...seat.shipped, ...seat.override });
+// The settings of `draft` that differ from what main holds for `seat`.
+const unsavedPart = (seat, draft) => {
+  const saved = savedValues(seat);
+  return Object.fromEntries(Object.entries(draft).filter(([name, value]) => String(value) !== String(saved[name])));
+};
 // Values compare as text, since a draft's turns are the box's text.
 const sameValues = (names, a, b) => names.every((name) => String(a[name]) === String(b[name]));
 // The runtime a project's scope shows: the one chosen where the project runs it, else its first.
@@ -1265,11 +1270,13 @@ const shownRuntime = (project, chosen) => (project.runtimes.includes(chosen) ? c
 const NOT_CONFIRMED = "Save not confirmed: Refresh to see whether main changed before Retry.";
 // A seat's turns are a whole number from 1, and at most its cap where it has one.
 const turnsFit = (text, cap) => /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) && (typeof cap !== "number" || Number(text) <= cap);
-// What `queue.mjs settings-save` printed: the commit saved, null where there was nothing to save, undefined for no receipt.
+// What `queue.mjs settings-save` printed: the commit saved, null where there was nothing to save, with the warning of a
+// save the writer confirmed and then reported a problem after, null for none; undefined for no receipt.
 function saveReceipt(stdout) {
   try {
-    const { saved } = JSON.parse(stdout);
-    return saved === null || (typeof saved === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(saved)) ? saved : undefined;
+    const { saved, warning = null } = JSON.parse(stdout);
+    return (saved === null || (typeof saved === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(saved)))
+      && (warning === null || typeof warning === "string") ? { commit: saved, warning } : undefined;
   } catch {
     return undefined;
   }
@@ -1298,11 +1305,11 @@ function young(cache) {
 
 /** @typedef {{ checking?: boolean, reading?: boolean, failure?: string, report?: any }} ReportState What a merge sheet's report read gave; any because the report is parsed JSON that `isReport` checks field by field. */
 /** @typedef {any} SettingsRead The parsed `queue.mjs settings-read` output, which `readSettings` checks field by field; any because it is parsed JSON. */
-/** @typedef {{ read: SettingsRead | null, failure: string | null, reading: boolean, readAgain: boolean, scope: string | null, box: Handle, capRead: string | null,
+/** @typedef {{ read: SettingsRead | null, failure: string | null, reading: boolean, scope: string | null, box: Handle, capRead: string | null,
  *   saving: boolean, attempt: string | null, receipt: boolean, capProblem: string | null, saveFailure: string | null,
  *   runtime: string | null, changedOnly: boolean, open: { repository: string, runtime: string, seat: string } | null,
  *   escaped: { repository: string, runtime: string, seat: string } | null, turns: Handle | null, drafts: Map<string, Record<string, unknown>>, seatSave: SeatSave | null }} SettingsState The Settings view's state. */
-/** @typedef {{ repository: string, saving: boolean, commit: string | null, failure: string | null, unconfirmed: boolean }} SeatSave A project's seat save: running, or what it ended with; `unconfirmed` where the panel's command limit ended it with no result, so main may or may not hold it. */
+/** @typedef {{ repository: string, saving: boolean, commit: string | null, warning: string | null, failure: string | null, unconfirmed: boolean }} SeatSave A project's seat save: running, or what it ended with; `warning` where the writer confirmed the save and then reported a problem; `unconfirmed` where the panel's command limit ended it with no result, so main may or may not hold it. */
 /** @typedef {any} Handle A focus handle, task or other object Herdr's kit hands the panel, which ships no declarations; any because Herdr's kit has no types. */
 /** @typedef {{ key: string, board: { repository: string }, card: { card: unknown }, from: string | null, rank: unknown, count: number, moves: unknown, places: boolean, at: { x: number, y: number }, pointer: unknown,
  *   over: { column: unknown, bounds: unknown } | null, near: { rank: unknown, bounds: unknown } | null, target: { column: string, before?: unknown, move: unknown } | null }} Drag The Board card being dragged. */
@@ -1471,7 +1478,7 @@ export default class Queue extends View {
     this.watches = new Set();
     this.closed = false;
     // The Settings view's own state: the latest `settings-read` (null before one lands), why the latest read failed, whether
-    // one runs and whether another was asked for meanwhile, the scope drawn (null for This machine, else a project's repository), the cap box with the cap last read or
+    // one runs, the scope drawn (null for This machine, else a project's repository), the cap box with the cap last read or
     // saved, the cap save in flight, the value it last tried, the receipt of a saved cap, and why a save was refused or failed;
     // then the runtime whose seats show (null for the project's first), the Changed only filter, the one open seat, the seat Esc
     // last collapsed, the open seat's Turns box, each seat's draft by `seatKey`, holding only the settings the owner changed, and the latest seat save. Only the Settings view reads it; another view holds none, which no code of the Settings view's reaches.
@@ -1773,25 +1780,22 @@ export default class Queue extends View {
 
   // The Settings view's state before its first read. The cap box is made here, never while rendering, and Enter in it saves.
   newSettings() {
-    const settings = { read: null, failure: null, reading: false, readAgain: false, scope: null, box: InputState.new({ placeholder: "off or a number" }),
+    const settings = { read: null, failure: null, reading: false, scope: null, box: InputState.new({ placeholder: "off or a number" }),
       capRead: null, saving: false, attempt: null, receipt: false, capProblem: null, saveFailure: null,
       runtime: null, changedOnly: false, open: null, escaped: null, turns: null, drafts: new Map(), seatSave: null };
     settings.box.on("submit", (_event, cx) => this.saveCap(cx));
     return settings;
   }
 
-  // Runs `queue.mjs settings-read`; one asked for while a read runs runs once more when that read ends, so a save that
-  // lands during a read is read. A read that lands keeps the cap box's text where the owner has changed it since the last
-  // read, and a project scope whose project the read no longer lists gives way to This machine. A project read before
-  // whose read now fails keeps its last read, its drafts and their count, under "Refresh failed". A read that leaves the
-  // open seat undrawn collapses it; one that leaves the open seat's turns undrafted sets its Turns box to main's; and one
-  // that leaves a project nothing staged clears its failed save. A failed read keeps the last read.
+  // Runs `queue.mjs settings-read`; Refresh and Save take no press while it runs, so one read runs at a time. A read that
+  // lands keeps the cap box's text where the owner has changed it since the last read, and a project scope whose project
+  // the read no longer lists gives way to This machine. A project read before whose read now fails keeps its last read, its
+  // drafts and their count, under "Refresh failed", as does one the read omits while a Home's roster cannot be read, under
+  // that cause. A read drops each staged setting main now holds. A read that leaves the open seat undrawn collapses it;
+  // one that leaves the open seat's turns undrafted sets its Turns box to main's; and one that leaves a project nothing
+  // staged clears its failed save. A failed read keeps the last read.
   readSettings(cx) {
     const settings = this.settings;
-    if (settings.reading) {
-      settings.readAgain = true;
-      return;
-    }
     settings.reading = true;
     cx.notify();
     cx.spawn(async (cx) => {
@@ -1809,10 +1813,26 @@ export default class Queue extends View {
       settings.failure = failure ?? (read === null ? "the queue printed no settings" : null);
       if (read !== null) {
         const last = new Map((settings.read?.projects ?? []).filter((project) => project.problem === undefined).map((project) => [project.repository, project]));
+        const rosterProblem = read.projects.find((project) => typeof project.rosterProblem === "string")?.rosterProblem;
         read.projects = read.projects.map((project) => {
           const kept = project.problem === undefined ? undefined : last.get(project.repository);
           return kept === undefined ? project : { ...kept, refreshFailed: project.problem };
         });
+        if (rosterProblem !== undefined) {
+          const listed = new Set(read.projects.map((project) => project.repository));
+          read.projects.push(...[...last.values()].filter((project) => !listed.has(project.repository))
+            .map((project) => ({ ...project, refreshFailed: rosterProblem })));
+        }
+        for (const project of read.projects.filter((found) => found.problem === undefined)) {
+          for (const seat of project.seats) {
+            const key = seatKey(project.repository, seat);
+            const draft = settings.drafts.get(key);
+            if (draft === undefined) continue;
+            const unsaved = unsavedPart(seat, draft);
+            if (Object.keys(unsaved).length === 0) settings.drafts.delete(key);
+            else settings.drafts.set(key, unsaved);
+          }
+        }
         settings.read = read;
         if (settings.scope !== null && !read.projects.some((project) => project.repository === settings.scope && project.problem === undefined)) settings.scope = null;
         if (read.cap.value !== undefined) {
@@ -1828,10 +1848,6 @@ export default class Queue extends View {
         const save = settings.seatSave;
         const target = read.projects.find((project) => project.repository === save?.repository && project.problem === undefined);
         if (save !== null && save.failure !== null && (target === undefined || this.stagedSeats(target).length === 0)) settings.seatSave = null;
-      }
-      if (settings.readAgain) {
-        settings.readAgain = false;
-        this.readSettings(cx);
       }
       cx.notify();
     });
@@ -1936,9 +1952,7 @@ export default class Queue extends View {
   setDraft(project, seat, patch, cx) {
     const settings = this.settings;
     const key = seatKey(project.repository, seat);
-    const saved = savedValues(seat);
-    const next = Object.fromEntries(Object.entries({ ...settings.drafts.get(key), ...patch })
-      .filter(([name, value]) => String(value) !== String(saved[name])));
+    const next = unsavedPart(seat, { ...settings.drafts.get(key), ...patch });
     if (Object.keys(next).length === 0) settings.drafts.delete(key);
     else settings.drafts.set(key, next);
     if (settings.seatSave?.repository === project.repository) settings.seatSave = null;
@@ -1974,7 +1988,7 @@ export default class Queue extends View {
       return this.stagedNames(project, seat).map((name) => `seat.${seat.runtime}.${seat.seat}.${name}=${String(values[name]) === String(seat.shipped[name]) ? "default" : values[name]}`);
     });
     /** @type {SeatSave} */
-    const save = { repository: project.repository, saving: true, commit: null, failure: null, unconfirmed: false };
+    const save = { repository: project.repository, saving: true, commit: null, warning: null, failure: null, unconfirmed: false };
     settings.seatSave = save;
     cx.notify();
     cx.spawn(async (cx) => {
@@ -1985,7 +1999,8 @@ export default class Queue extends View {
       save.unconfirmed = code === null;
       save.failure = failure ?? (receipt === undefined ? "the queue printed no save receipt" : null);
       if (save.failure === null) {
-        save.commit = receipt ?? null;
+        save.commit = receipt?.commit ?? null;
+        save.warning = receipt?.warning ?? null;
         for (const seat of staged) settings.drafts.delete(seatKey(project.repository, seat));
         this.readSettings(cx);
       }
@@ -2389,8 +2404,8 @@ export default class Queue extends View {
     if (!this.sheetClose.is_focused()) this.sheetFocus.focus();
   }
 
-  // A Settings press that disables or removes its own control, Save, Retry, Discard, Reset to default or Open settings,
-  // drops the keyboard with it, leaving Esc and Tab reaching nothing, so the view takes the keyboard as its press starts.
+  // A Settings press that disables or removes its own control, Refresh, Save, Retry, Discard, Reset to default or Open
+  // settings, drops the keyboard with it, leaving Esc and Tab reaching nothing, so the view takes the keyboard as its press starts.
   takeKeyboardInSettings() {
     this.settingsFocus.focus();
   }
@@ -3206,7 +3221,8 @@ export default class Queue extends View {
       .child(mutedLine(t, note).text_size(12));
   }
 
-  // The machine scope: the cap card, then the read-only Enrolled projects card.
+  // The machine scope: the cap card, a problem note for each Home whose project roster could not be read, then the
+  // read-only Enrolled projects card.
   machineScope(t, projects) {
     const settings = this.settings;
     const { cap } = settings.read;
@@ -3228,13 +3244,15 @@ export default class Queue extends View {
           .child(label)
           .child(Input.new(settings.box).accessibility_label("Concurrency cap").flex_none().w(84).min_h(28).px(8).rounded(6).border_1()
             .border_color(t.muted).bg(t.background).font_family(monoFace()))]),
+      ...settings.read.projects.filter((found) => typeof found.rosterProblem === "string" && found.refreshFailed === undefined)
+        .map((found) => this.problemNote(t, `Problem: ${found.folder}: ${found.rosterProblem}`)),
       ...(projects.length === 0 ? [] : [
         this.settingsHeading(t, "Enrolled projects", "The clones this machine coordinates. Read only here."),
         card(projects.map((project, index) => h_flex().w_full().px(12).py(10).gap(12).items_center()
           .when(index > 0, (el) => el.border_t(1).border_color(t.border))
           .child(v_flex().flex_1().min_w(0).gap(2)
             .child(div().font_semibold().child(project.folder))
-            .when(typeof project.clone === "string", (el) => el.child(mutedLine(t, project.clone).text_size(12)))
+            .child(mutedLine(t, typeof project.clone === "string" ? project.clone : project.repository).text_size(12))
             .when(project.runtimes.length === 1, (el) => el.child(mutedLine(t, `Runs ${runtimeName(project.runtimes[0])} only.`).text_size(12))))
           .child(controlButton(t, `fabraik-queue-scope-open-${project.repository}`, "Open settings",
             (_event, cx) => { this.takeKeyboardInSettings(); settings.scope = project.repository; this.collapseHidden(cx); cx.notify(); }).accessibility_label(`Open settings for ${project.folder}`)))),
@@ -3357,7 +3375,8 @@ export default class Queue extends View {
     const names = staged.map((seat) => (project.runtimes.length > 1 ? `${seat.seat} on ${runtimeName(seat.runtime)}` : seat.seat));
     const lines = save?.saving ? [h_flex().items_center().gap(6).text_color(ink(t, t.working))
       .child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)).child("Saving to main")]
-      : saved ? [div().role("status").child(`Saved to main as ${save.commit?.slice(0, 7)}`), mutedLine(t, PIN_NOTE).text_size(12)]
+      : saved ? [div().role("status").child(`Saved to main as ${save.commit?.slice(0, 7)}`),
+        ...(save.warning === null ? [] : [this.problemNote(t, `Problem: ${save.warning}`)]), mutedLine(t, PIN_NOTE).text_size(12)]
       : staged.length === 0 ? [mutedLine(t, "Nothing to save")]
       : [...(refused.length > 0
           ? [div().text_color(ink(t, t.working))
@@ -3368,13 +3387,14 @@ export default class Queue extends View {
     const bar = failed ? t.blocked : saved ? t.done : staged.length > 0 || saving ? ink(t, t.working) : t.border;
     const press = (_event, cx) => { this.takeKeyboardInSettings(); this.saveSeats(project, cx); };
     const quiet = saving || staged.length === 0;
+    const reading = settings.reading;
     return h_flex().w_full().items_stretch().rounded(10).overflow_hidden().bg(t.popover).border_t(1).border_color(t.border)
       .child(div().flex_none().w(3).bg(bar))
       .child(h_flex().flex_1().min_w(0).px(14).py(11).gap(12).items_center()
         .child(v_flex().flex_1().min_w(0).gap(2).children(lines))
-        .child(failed ? solidButton(t, "fabraik-queue-seats-retry", "Retry", press, saving || refused.length > 0)
+        .child(failed ? solidButton(t, "fabraik-queue-seats-retry", "Retry", press, saving || reading || refused.length > 0)
           : solidButton(t, "fabraik-queue-seats-save", `Save ${plural(staged.length, "change")} to main`, press,
-            quiet || refused.length > 0))
+            quiet || reading || refused.length > 0))
         .child(ghostButton(t, "fabraik-queue-seats-discard", "Discard", (_event, cx) => { this.takeKeyboardInSettings(); this.discardSeats(project, cx); }, quiet)));
   }
 
@@ -3433,19 +3453,28 @@ export default class Queue extends View {
   }
 
   // A view header's right end: while this view's read runs, a word saying so in working's text shade; the read's time once
-  // a read is loaded; the Refresh icon, which stays on, drawn in working's shade while a read runs and in blocked's while
-  // the last read failed and none runs; then, in an overlay, the Close icon. Both are beneath the sheet, so inert, while
-  // one is open.
+  // a read is loaded; the Refresh icon, drawn in working's shade while a read runs and in blocked's while the last read
+  // failed and none runs, which stays on but in Settings, where it is off while a read or a seat save runs, since Settings
+  // runs one read at a time and reads once a seat save ends; then, in an overlay, the Close icon. Both are beneath the
+  // sheet, so inert, while one is open.
   headerEnd(t, readAt) {
     const settings = this.view === "settings";
+    const again = !settings && this.refreshAgain;
     const { word = null, icon = null, label } = (settings ? this.settings.reading : this.refreshing)
-      ? { word: this.refreshAgain ? "Reading, one more queued" : "Reading", icon: ink(t, t.working), label: this.refreshAgain ? "Refresh, one more read queued" : "Refresh, reading now" }
+      ? { word: again ? "Reading, one more queued" : "Reading", icon: ink(t, t.working), label: again ? "Refresh, one more read queued" : "Refresh, reading now" }
       : this.readFailure() !== null ? { icon: ink(t, t.blocked), label: "Refresh, the last read failed" } : { label: "Refresh" };
+    const off = settings && (this.settings.reading || this.settings.seatSave?.saving === true);
     return h_flex().flex_1().justify_end().items_center().gap(4)
       .when(word !== null, (el) => el.child(div().flex_none().text_size(11).text_color(ink(t, t.working)).child(word)))
       .when(readAt !== null, (el) => el.child(stampLine("Read", readAt).font_family(monoFace()).text_size(11).text_color(t.dim)))
       .child(ghostButton(t, VIEW_REFRESH_ID, svg(REFRESH).size(14).flex_none().when(icon !== null, (el) => el.text_color(icon)),
-        this.sheetOpen ? null : (_event, cx) => (settings ? this.readSettings(cx) : this.refresh(cx))).w(26).h(26).px(0).rounded(5)
+        this.sheetOpen ? null : (_event, cx) => {
+          if (!settings) this.refresh(cx);
+          else {
+            this.takeKeyboardInSettings();
+            this.readSettings(cx);
+          }
+        }, off).w(26).h(26).px(0).rounded(5)
         .accessibility_label(label))
       .when(this.overlay !== null, (el) => el.child(ghostButton(t, VIEW_CLOSE_ID, svg(X).size(14).flex_none(),
         this.sheetOpen ? null : () => this.closeView()).w(26).h(26).px(0).rounded(5).accessibility_label("Close overlay")

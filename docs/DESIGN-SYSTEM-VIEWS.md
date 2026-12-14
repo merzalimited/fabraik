@@ -26,10 +26,11 @@ the read has a problem. A tab opens its view in the one window overlay, in place
 opens the Board of the Board's own project, of the selected card's project in Decisions, else of the first project the
 read lists, and is off, in `dim`, while no project has been read. The Settings tab opens the Settings view. The middle part is the view's own; it keeps its own
 size between a left and a right part of equal basis, so it sits centred. At the right are the read time, "Read at
-14:02", in monospace 11 `dim`, then the Refresh icon, the panel's own refresh.svg at 14 in a 26
-by 26 ghost control labelled "Refresh", which stays on while a read runs, and, in the overlay, a 26 by 26 ghost control holding
-the 14 x icon, `muted` at rest and `foreground` under the pointer, labelled "Close overlay" with the tooltip "Close
-(Esc)". The tabs, Refresh and Close show before a cache is read. Monospace, Herdr's terminal font, sets only digits,
+14:02", in monospace 11 `dim`, then the Refresh icon, the panel's own refresh.svg at 14 in a 26 by 26 ghost control
+labelled "Refresh", which stays on while a read runs but in Settings, where it is off while a settings read or a seat
+save runs, and, in the overlay, a 26 by 26 ghost control holding the 14 x icon, `muted` at rest and `foreground` under
+the pointer, labelled "Close overlay" with the tooltip "Close (Esc)". The tabs, Refresh and Close show before a cache
+is read. Monospace, Herdr's terminal font, sets only digits,
 clock times and card references: the Decisions tab's count at 10.5 and the header's read time at 11, a side sheet's read
 time, a Decisions rail row's meta line and wait time, a section heading's and a dock row's count, the detail card's
 reference and a digest line's time, each at 11 except a dock row's count at 12 and a digest line's time at 13. On Settings, it sets a count and the cap and turns boxes, as that view's section names. On the
@@ -39,9 +40,10 @@ blocker link's number at 11.5.
 
 While a read runs, the word "Reading", or "Reading, one more queued" once a press has queued a read, stands before
 the read time in 11 interface text in the text shade of `working`; the Refresh icon takes that shade and the
-control is labelled "Refresh, reading now" or "Refresh, one more read queued". After a failed read, while no read
-runs, the icon takes the text shade of `blocked` and the control is labelled "Refresh, the last read failed". The
-view's "Refresh failed:" line stays through any retry until a read succeeds, and a view opened meanwhile shows it
+control is labelled "Refresh, reading now" or "Refresh, one more read queued". Settings queues no read, so it shows only
+"Reading" and "Refresh, reading now". After a failed read, while no read runs, the icon takes the text shade of
+`blocked` and the control is labelled "Refresh, the last read failed". The view's "Refresh failed:" line stays through
+any retry until a read succeeds, and a view opened meanwhile shows it
 too where the saved queue recorded it. The header adds no motion.
 
 ### Decisions view
@@ -741,7 +743,7 @@ read lists, which holds that project's seats. Nothing in it is drawn for a value
 | `selected` | The current scope pill's and the current runtime control's background, and a toggle on |
 | `accent` | The outline of the current scope pill, the 3 wide bar down the open seat's left edge, the chip tint of Changed |
 | `foreground` | Text, including every problem note, which its label leads; the outline of a focused control |
-| `muted` | Secondary text: a section's 12 note, a helper line, a seat's model, effort and turns summary, an enrolled project's clone path, a count at rest; the cap and turns boxes' outline at rest, as an answer box's |
+| `muted` | Secondary text: a section's 12 note, a helper line, a seat's model, effort and turns summary, an enrolled project's path, a count at rest; the cap and turns boxes' outline at rest, as an answer box's |
 | `dim` | A disabled control, Save included; the read time |
 | `border` | The outline of a card, a seat list, a toggle and an outlined control; the scope bar's and a seat row's lower edge; the footer's upper edge |
 | `working` | The text shade of "<n> not saved" and of the footer's naming line, the footer's 3 wide left bar while it holds staged seats and the chip tint of Not saved yet |
@@ -775,7 +777,7 @@ The tolerated literals are the spacing, the sizes and the widths.
   - 11 for a count.
 
 Monospace sets only the count in "Changed only (<n>)" and in "<n> not saved", the cap and turns boxes and the read time.
-Seat names, clone paths, model names and commit hashes use Herdr's interface font.
+Seat names, project paths, model names and commit hashes use Herdr's interface font.
 
 #### Component patterns
 
@@ -787,11 +789,12 @@ Seat names, clone paths, model names and commit hashes use Herdr's interface fon
   carries "<n> not saved" while it holds a draft.
 - The intro line leads the scrolling column and says what Settings changes and where each change lands.
 - The machine scope holds a card of one two-column row, the cap's label and helper at the left and the 84 wide cap box
-  at the right. The box takes a number or `off` and saves on Enter, with no Save button. A value that is neither
-  shows an inline "Problem:" note under the row and writes nothing. The cap's receipt reads "Saved on this machine.
-  Applies at once." The Enrolled projects card follows it, read-only: each project's name, its clone path in `muted`
-  at 12, "Runs <Runtime> only." where it has one runtime, and an outlined "Open settings" at the right that switches
-  the scope to that project.
+  at the right. The box takes a number or `off` and saves on Enter, with no Save button. A value that is neither shows
+  an inline "Problem:" note under the row and writes nothing. The cap's receipt reads "Saved on this machine. Applies
+  at once." A problem note, "Problem: <Home folder>: <cause>", follows it for each Home whose project roster could not
+  be read. The Enrolled projects card follows, read-only: each project's name, its path in `muted` at 12, an enrolled
+  clone's clone path, else the repository's own, "Runs <Runtime> only." where it has one runtime, and an outlined
+  "Open settings" at the right that switches the scope to that project.
 - A project's scope opens on "Seats" with its note, "Saves to main in one commit.". Under it a runtime control of
   the project's runtimes, "Claude Code" and "Codex", is the pill's segmented pattern; each segment carries "<n> not
   saved" while it holds a draft. A project with one runtime shows "<project> runs <Runtime> only." in its place. At the
@@ -816,29 +819,31 @@ Seat names, clone paths, model names and commit hashes use Herdr's interface fon
 - The save footer is fixed at the view's foot as a sibling below the scrolling column, never inside it, so no control,
   the open editor and its inline problem included, can sit beneath it. It is `popover` on a `border` upper edge with a
   3 wide left bar in the text shade of `working`. It names the staged seats, "<n> seat changes not saved: <seat> on
-  <Runtime> and <seat> on <Runtime>.", with the pinning note "Applies to next jobs; running jobs stay pinned.", and holds
-  a solid "Save <n> changes to main" and a ghost "Discard". One press of Save sends every staged seat of the project, across
-  its runtimes, as one commit.
-- A draft holds only the settings the owner changed, so a Refresh that moves another setting of the seat on main
-  saves nothing of it. A staged setting back at the seat's release default is saved as `default`, clearing the
-  override.
-- While a save runs the footer reads "Saving to main" with the spinner and both controls are off. A saved footer
-  takes the `done` bar and reads "Saved to main as <first 7 of the commit>", and a read follows it, run once more after
-  any read already running. A failed footer takes the `blocked` bar and reads "Save failed: <text>" with a solid
-  "Retry", and keeps the drafts. A save the panel's command limit ends with no result reads "Save not confirmed:
-  Refresh to see whether main changed before Retry." in the same form. Retry is off while a staged seat's turns are
-  refused, and a Refresh that leaves the project nothing staged clears the failure. A footer with nothing staged reads
-  "Nothing to save" with both controls off.
+  <Runtime> and <seat> on <Runtime>.", with the pinning note "Applies to next jobs; running jobs stay pinned.", and
+  holds a solid "Save <n> changes to main" and a ghost "Discard". One press of Save sends every staged seat of the
+  project, across its runtimes, as one commit. Save and Retry are off while a read runs.
+- A draft holds only the settings the owner changed, so a Refresh that moves another setting of the seat on main saves
+  nothing of it. A read drops each staged setting main already holds, so a later move of main shows main's value and
+  stages nothing. A staged setting back at the seat's release default is saved as `default`, clearing the override.
+- While a save runs the footer reads "Saving to main" with the spinner and both controls are off. A saved footer takes
+  the `done` bar and reads "Saved to main as <first 7 of the commit>", and a read follows it. Where the writer
+  confirmed the save and then reported a problem, the problem stands under the receipt as a problem note, "Problem:
+  <warning>", and the drafts it saved are cleared as for any save. A failed footer takes the `blocked` bar and reads
+  "Save failed: <text>" with a solid "Retry", and keeps the drafts. A save the panel's command limit ends with no
+  result reads "Save not confirmed: Refresh to see whether main changed before Retry." in the same form. Retry is off
+  while a staged seat's turns are refused, and a Refresh that leaves the project nothing staged clears the failure. A
+  footer with nothing staged reads "Nothing to save" with both controls off.
 - The saved receipts, the cap's and the seats', carry the `status` role, and "Save failed" and "Save not confirmed"
   the `alert` role, so assistive technology announces them without moving focus.
 - A problem note is a `foreground` line starting "Problem:", on the faint `blocked` tint with a 2 wide `blocked` left
   edge; one stands under the scope bar for each project or cap that could not be read, above the column. A project
-  read before whose later read fails keeps its last read and drafts under "Refresh failed: <folder>: <cause>" instead.
-- A scope, runtime or Changed only change, or a read, that leaves the open seat undrawn collapses it. Esc collapses the
-  open seat and returns focus to its Edit, else closes the overlay. Tab and Shift-Tab wrap inside the view and never
-  reach the window behind it. When the overlay closes, the keyboard stays with Herdr. A press that disables or removes
-  its own control, Save, Retry, Discard, Reset to default or Open settings, gives the keyboard to the view. Enter or
-  Space presses the focused control; Herdr scrolls the column only with the wheel or scrollbar.
+  read before whose later read fails keeps its last read and drafts under "Refresh failed: <folder>: <cause>" instead,
+  as does one a read omits while a Home's project roster cannot be read, under that Home's cause.
+- A scope, runtime or Changed only change, or a read, that leaves the open seat undrawn collapses it. Esc collapses
+  the open seat and returns focus to its Edit, else closes the overlay. Tab and Shift-Tab wrap inside the view and
+  never reach the window behind it. When the overlay closes, the keyboard stays with Herdr. A press that disables or
+  removes its own control, Refresh, Save, Retry, Discard, Reset to default or Open settings, gives the keyboard to the
+  view. Enter or Space presses the focused control; Herdr scrolls the column only with the wheel or scrollbar.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes, and no monospace beyond what this section
   names.
 
@@ -850,9 +855,11 @@ Seat names, clone paths, model names and commit hashes use Herdr's interface fon
 | A project's read refused | "Problem: <folder>: <cause>" as a problem note, the other projects drawn |
 | A project whose Fabraik release has no settings reader | "Problem: <folder>: its Fabraik release has no settings reader; update it to read its settings here" |
 | A cap that cannot be read | "Problem: the cap could not be read: <cause>" in the machine card, with no box |
+| A Home whose project roster cannot be read | "Problem: <Home folder>: <cause>" as a problem note in This machine, and each project an earlier read listed that the read omits kept with its drafts under "Refresh failed: <folder>: <cause>" |
+| A read running | "Reading" before the read time, Refresh and Save off |
 | A fetch that failed after an earlier read | The last read kept, with "Refresh failed: <cause>" above the column, or "Refresh failed: <folder>: <cause>" for one project, and its drafts kept |
-| A save running | "Saving to main" in the footer, Save and Discard off |
-| A save done | The saved receipt, "Saved to main as <first 7 of the commit>", on the `done` bar |
+| A save running | "Saving to main" in the footer, Save and Discard off, and the header's Refresh off |
+| A save done | The saved receipt, "Saved to main as <first 7 of the commit>", on the `done` bar, with "Problem: <warning>" under it where the writer reported a problem after confirming the save |
 | A save refused | "Save failed: <text>" on the `blocked` bar with Retry, the drafts kept |
 | Save not confirmed | "Save not confirmed: Refresh to see whether main changed before Retry." on the `blocked` bar with Retry, the drafts kept |
 | A staged seat's turns refused | "Save is off until the turns on <seat> on <Runtime> are fixed." in the footer, the seat named even while collapsed, Save off and Discard on |

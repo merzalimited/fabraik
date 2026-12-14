@@ -1607,8 +1607,18 @@ function jsonObject(text) {
   }
 }
 
+// Whether `seat`'s shipped values satisfy its runtime's `entry` in `schema`: a model and an effort the schema offers where
+// given, and a positive maxTurns where the runtime has turns.
+function shippedFits({ shipped }, entry, schema) {
+  const effort = entry.settings.includes('effort') ? 'effort' : 'model_reasoning_effort';
+  return (shipped.model === undefined || entry.models.includes(shipped.model))
+    && (shipped[effort] === undefined || schema.efforts.includes(shipped[effort]))
+    && (!entry.settings.includes('maxTurns') || isCount(shipped.maxTurns));
+}
+
 // The checked fields of the document `text` a reader's `state` printed, or undefined where it breaks the format or its parts
-// do not agree: a runtime, the project's or a seat's, with no own entry in the schema, no runtime, or one seat twice.
+// do not agree: a runtime, the project's or a seat's, with no own entry in the schema, a project runtime listed twice or
+// none, a seat outside the project's runtimes or whose shipped values its runtime's schema refuses, or one seat twice.
 function settingsDocument(text) {
   const document = jsonObject(text);
   const cap = printedCap(document?.cap);
@@ -1619,7 +1629,8 @@ function settingsDocument(text) {
   if (schema === undefined || seats.includes(undefined)) return undefined;
   const { runtimes } = document.project;
   const known = (runtime) => Object.hasOwn(schema.seats, runtime);
-  if (runtimes.length === 0 || !runtimes.every(known) || !seats.every(({ runtime }) => known(runtime))
+  if (runtimes.length === 0 || !runtimes.every(known) || new Set(runtimes).size !== runtimes.length
+    || !seats.every((seat) => runtimes.includes(seat.runtime) && shippedFits(seat, schema.seats[seat.runtime], schema))
     || new Set(seats.map(({ runtime, seat }) => `${runtime}.${seat}`)).size !== seats.length) return undefined;
   return { cap, runtimes, schema, seats };
 }
@@ -1643,13 +1654,15 @@ async function runSettings(folder, args, { deadline = true } = {}) {
 }
 
 // One source's settings, named by its folder's last part or, for an enrolled clone, its roster name: its checked document
-// with the cap it printed, or its problem line with the cap a failed reader still printed, if any.
+// with the cap it printed, or its problem line with the cap a failed reader still printed, if any. A Home whose roster
+// cannot be read carries that cause as `rosterProblem` either way.
 async function readSettings(source) {
-  const { repository, withheld, via } = source;
+  const { repository, withheld, via, rosterUnread } = source;
   const folder = via?.name ?? basename(repository);
   const { folder: host, pair } = sourceTarget(source);
+  const roster = rosterUnread === undefined ? {} : { rosterProblem: rosterUnread };
   const unread = (/** @type {string} */ problem, /** @type {{ value?: unknown, problem?: string } | undefined} */ cap = undefined) => (
-    { project: { repository, folder, problem }, cap: cap ?? { problem } });
+    { project: { repository, folder, problem, ...roster }, cap: cap ?? { problem } });
   if (withheld !== undefined) return unread(withheld);
   try {
     const run = await runSettings(host, ['state', ...pair]);
@@ -1658,7 +1671,7 @@ async function readSettings(source) {
     const document = settingsDocument(run.stdout);
     if (document === undefined) return unread(SETTINGS_NO_DOCUMENT);
     const { cap, ...settings } = document;
-    return { project: { repository, folder, clone: via === undefined ? null : repository, ...settings }, cap };
+    return { project: { repository, folder, clone: via === undefined ? null : repository, ...settings, ...roster }, cap };
   } catch (error) {
     return unread(oneLine(/** @type {Error} */ (error).message));
   }
@@ -1669,7 +1682,8 @@ async function readSettings(source) {
  * that reader read its project, and each source a refresh selects with the seats of its own `scripts/settings.mjs state`
  * (an enrolled clone's through its Home with `--project` and `--clone`, as `readerSource` says), run in parallel; a source
  * whose reader is older, fails or prints a document of the wrong shape or whose parts disagree is its one problem line, the
- * others still drawn. It throws where no repository is registered.
+ * others still drawn, and a registered Home whose roster cannot be read carries that cause as `rosterProblem`. It throws
+ * where no repository is registered.
  */
 async function settingsRead({ home }) {
   const { repositories, problems } = readRecord(statePaths(home), home);
@@ -1689,13 +1703,16 @@ function settingsFailure({ missing, stdout, stderr }) {
 }
 
 /**
- * Saves the machine's Herdr job cap through the first registered repository's `scripts/settings.mjs machine` and prints
- * its line. It throws that reader's reason where it fails, and its refusal where the repository has no settings reader.
+ * Saves the machine's Herdr job cap through the `scripts/settings.mjs machine` of the folder that serves the first
+ * registered repository, as `readerSource` resolves it for a write: the repository's own, or the registered Home's that
+ * enrolls it, never a script in the enrolled clone. It prints that reader's line. It throws `readerSource`'s refusal,
+ * that reader's reason where it fails, and its refusal where the folder has no settings reader.
  */
 async function settingsCap({ home, value }) {
   const [repository] = readRecord(statePaths(home), home).repositories;
   if (repository === undefined) throw new Error('the machine record lists no repository');
-  const run = await runSettings(repository, ['machine', `cap=${value}`]);
+  const { folder } = await readerSource(home, 'settings-cap', repository, { write: true });
+  const run = await runSettings(folder, ['machine', `cap=${value}`]);
   if (run.status !== 0) throw new Error(run.stdout.trim() === '' ? settingsFailure(run) : oneLine(run.stdout));
   return run.stdout.trim();
 }
@@ -1703,17 +1720,22 @@ async function settingsCap({ home, value }) {
 /**
  * Saves the seat `changes` to main through the `scripts/settings.mjs main` that serves `repository` (a clone a registered
  * Home enrolls through that Home with `--project` and `--clone`, as `readerSource` says), and prints `{"saved":"<commit>"}`,
- * or `{"saved":null}` where nothing changed. It throws, running no settings reader but the registered Homes' roster reads, where
- * the machine record does not list the repository, as `readerSource` says, and throws the reader's `settings:` lines where it
- * refuses or fails.
+ * or `{"saved":null}` where nothing changed. A writer that printed its save receipt and then failed, as a cleanup after
+ * the push, landed the save, so it prints `{"saved":"<commit>","warning":"<first line of its stderr>"}`. It throws,
+ * running no settings reader but the registered Homes' roster reads, where the machine record does not list the
+ * repository, as `readerSource` says, and throws the reader's `settings:` lines where it refuses or fails otherwise.
  */
 async function settingsSave({ home, repository, changes }) {
   const { folder, pair } = await readerSource(home, 'settings-save', repository, { write: true });
   // No deadline: the writer confirms its push and cleans up after itself, so cutting it off could leave a landed save
   // unconfirmed and its worktree behind.
   const run = await runSettings(folder, ['main', ...changes, ...pair], { deadline: false });
-  if (run.status !== 0) throw new Error(settingsFailure(run));
   const line = run.stdout.trim();
+  if (run.status !== 0) {
+    const landed = SAVED.exec(line);
+    if (landed === null) throw new Error(settingsFailure(run));
+    return JSON.stringify({ saved: landed[1], warning: oneLine(run.stderr.trim().split('\n')[0]) });
+  }
   const saved = SAVED.exec(line);
   if (saved === null && line !== 'Nothing to save') throw new Error(`its settings reader printed no save receipt: ${oneLine(line)}`);
   return JSON.stringify({ saved: saved === null ? null : saved[1] });

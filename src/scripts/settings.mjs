@@ -32,6 +32,8 @@ const USAGE = [
 ];
 // The cap lock is a Herdr add-on file, so it is loaded only after the tree's settings turn Herdr on.
 const CAP_LOCK = new URL('./lib/cap-lock.mjs', import.meta.url);
+// Half the queue's 120 second deadline for a settings read.
+const FETCH_TIMEOUT_MS = 60_000;
 
 // `args` without the enrolled project's `--project=<name> --clone=<path>` pair, and that pair, or null where only one of
 // them is given or either is empty.
@@ -44,12 +46,13 @@ function takeEnrolled(args) {
 }
 
 // Fetched main's project settings, read from `root` after fetching origin's main. A reader's refusal can quote the settings
-// file, so a fixed sentence naming the file stands in for it.
+// file, so a fixed sentence naming the file stands in for it. A fetch that outruns FETCH_TIMEOUT_MS is a failed fetch, so
+// the reader still prints the cap inside the queue's own deadline.
 function fetchedProject(root) {
   const executable = gitExecutable();
   if (!executable) throw new Error('found no git.exe in an absolute PATH entry');
   const fetched = spawnSync(executable, ['fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'],
-    { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' }, stdio: 'ignore' });
+    { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' }, stdio: 'ignore', timeout: FETCH_TIMEOUT_MS });
   if (fetched.error || fetched.status !== 0) throw new Error('main could not be fetched from origin');
   try {
     return readProjectSettings({ root }).snapshot;
