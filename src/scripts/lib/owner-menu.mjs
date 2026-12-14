@@ -793,7 +793,7 @@ function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = 
   const queue = join(dirname(dirname(dirname(store))), QUEUE_FOLDER);
   const read = (name, max, what) => {
     try {
-      return readCodexFile(join(queue, name), max);
+      return readCodexFile(join(queue, name), max, 'it');
     } catch (error) {
       throw new Error(`the Chief delegation ${what} cannot be read: ${/** @type {Error} */ (error).message}`);
     }
@@ -919,20 +919,20 @@ function terminalStore(env, terminal, codex = false) {
   return join(home, 'data', 'fabraik-asks', terminal);
 }
 
-function codexEntry(path, { allowHardlink = false } = {}) {
+function codexEntry(path, { allowHardlink = false, subject = 'the Codex question entry' } = {}) {
   const { root } = parse(path);
   const entry = containedEntry(root, path.slice(root.length).split(sep));
-  if (!allowHardlink && entry.entry && entry.entry.nlink !== 1) throw new Error('the Codex question entry has another link');
+  if (!allowHardlink && entry.entry && entry.entry.nlink !== 1) throw new Error(`${subject} has another link`);
   return entry;
 }
 
-function readCodexFile(path, max) {
-  const { entry } = codexEntry(path);
-  if (!entry || entry.size > max) throw new Error('the Codex question entry is missing or oversized');
+function readCodexFile(path, max, subject = 'the Codex question entry') {
+  const { entry } = codexEntry(path, { subject });
+  if (!entry || entry.size > max) throw new Error(`${subject} is missing or oversized`);
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== entry.dev || opened.ino !== entry.ino) throw new Error('the Codex question entry changed');
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== entry.dev || opened.ino !== entry.ino) throw new Error(`${subject} changed`);
     const bytes = Buffer.alloc(entry.size + 1);
     let length = 0;
     while (length < bytes.length) {
@@ -940,7 +940,7 @@ function readCodexFile(path, max) {
       if (count === 0) return bytes.toString('utf8', 0, length);
       length += count;
     }
-    throw new Error('the Codex question entry is oversized');
+    throw new Error(`${subject} is oversized`);
   } finally {
     closeSync(fd);
   }
