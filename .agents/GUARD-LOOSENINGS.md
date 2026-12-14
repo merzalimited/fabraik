@@ -637,3 +637,16 @@ job whose bound tab is still listed and a version 1 binding keep the exact place
 `ANTI-REGRESSION: 89 a Home Codex replacement in a tab its start opened is confirmed only on that tab` and
 `ANTI-REGRESSION: 89 a Home Codex resume that finds its bound tab renamed or another job tab refuses before any claim, store or Herdr change` in
 `scripts/lib/coordinator.test.mjs` pin it. This grants no other placement or binding permission.
+
+Fifty-fifth, on card #351 the owner approved that the required `test` check passes a ready pull request or merge group
+targeting `main` that the lane engine judges route `inert` with `npm run lint:docs` as its only check, where before
+every such change ran every shard. The engine comes through `git archive` from the fetched `main` commit and reads its
+lane policy from that same commit, and the verdict must bind that commit and the tested commit, as [Which suites run
+where](../docs/TESTING-STRATEGY.md#6-which-suites-run-where) says. A fast pass for any other route, any other base, an
+engine or policy taken from the candidate or an unmerged group, or a verdict on another tree is a finding. A candidate
+that edits `.github/workflows/tests.yml` still runs its own copy, as GitHub runs every `pull_request` and `merge_group`
+workflow; this entry neither opens nor closes that route. `ANTI-REGRESSION: the inert fast path runs main's lane engine
+and reports inert only for a verdict that binds the pinned commits`, `ANTI-REGRESSION: the required test check passes
+the inert fast path only when docs_check succeeded and every shard was skipped` and `ANTI-REGRESSION: no suite job or
+suite step masks a failure with continue-on-error` in `scripts/lib/ci-gate.test.mjs` pin it. This grants no other
+required-check permission.

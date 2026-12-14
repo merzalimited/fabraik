@@ -13,10 +13,13 @@ behind them reaches.
 ## Installation matrix and evidence
 
 The canonical [`tests` workflow](../.github/workflows/tests.yml) requires `npm run test:installed` on each native host
-in the following table for every ready pull request, with one exception. The workflow skips the Windows jobs on a pull request
-whose base is `main` and whose every changed path is on the skip list of its `reach` job; a merge group always
-requires Windows. Each platform runs in two shard jobs that together run all five samples with Node.js 26.13.1. The
-workflow requires all fifteen combinations for any other pull request and for every merge group.
+in the following table for every ready pull request, with two exceptions. It skips every installed job on a pull request
+or merge group that `reach` reports `suites=inert`, as [Which suites run
+where](TESTING-STRATEGY.md#6-which-suites-run-where) says, including its limit for a candidate that edits a workflow. It
+also skips the Windows jobs on a pull request whose base is `main` and whose every changed path is on the skip list of
+its `reach` job; any other merge group always requires Windows. Each platform runs in two shard jobs that together run
+all five samples with Node.js 26.13.1. The workflow requires all fifteen combinations for any other pull request and for
+every other merge group.
 
 The table describes configured coverage, not results from a particular run. The declared Node.js 26.13.1 minimum and the
 configured Node.js 26.13.1 version do not themselves establish successful execution. Observed results come from the

@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -33,7 +33,10 @@ const MACOS_INSTALLED_SHARDS = ['installed_macos_shard_1', 'installed_macos_shar
 const WINDOWS_INSTALLED_SHARDS = ['installed_windows_shard_1', 'installed_windows_shard_2'];
 const INSTALLED_SHARDS = [...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS, ...WINDOWS_INSTALLED_SHARDS];
 const READY_SUITE = "github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)";
-const WINDOWS_SUITE = `(${READY_SUITE}) && needs.reach.outputs.windows != 'false'`;
+// On `suites=inert` every shard is skipped and only docs_check runs.
+const FULL_SUITE = `(${READY_SUITE}) && needs.reach.outputs.suites != 'inert'`;
+const WINDOWS_SUITE = `(${READY_SUITE}) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert'`;
+const INERT_SUITE = `(${READY_SUITE}) && needs.reach.outputs.suites == 'inert'`;
 const PRIVATE_RUNNER_QUALIFICATION = [
   "github.event_name == 'pull_request'",
   "github.repository == 'zaingulel/fabraik'",
@@ -622,9 +625,10 @@ test('pull request triggers retain every suite event without label-driven admiss
 function assertSuiteAdmission() {
   for (const [name, condition] of [
     ['reach', READY_SUITE],
-    ...QUALITY_SHARDS.map((name) => [name, READY_SUITE]),
-    ...[...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS].map((name) => [name, READY_SUITE]),
+    ...QUALITY_SHARDS.map((name) => [name, FULL_SUITE]),
+    ...[...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS].map((name) => [name, FULL_SUITE]),
     ...WINDOWS_INSTALLED_SHARDS.map((name) => [name, WINDOWS_SUITE]),
+    ['docs_check', INERT_SUITE],
   ]) {
     assert.equal(job(name).if, condition, `${name} must admit merge groups and skip drafts`);
   }
@@ -643,7 +647,7 @@ test('the gate job never skips and hides the required check name on drafts', () 
   const gate = job('test');
   assertGateAdmission(gate);
   assert.equal(gate.if, '${{ always() }}');
-  assert.deepEqual(gate.needs, ['reach', ...QUALITY_SHARDS, ...INSTALLED_SHARDS]);
+  assert.deepEqual(gate.needs, ['reach', ...QUALITY_SHARDS, ...INSTALLED_SHARDS, 'docs_check']);
   assert.deepEqual(Object.keys(workflow.jobs).filter((name) => name !== 'test').sort(), [...gate.needs].sort(), 'every other job must be one the gate requires');
   // The draft step emits only a notice under the control name.
   assert.equal(gate.steps.find((step) => step.name === 'Record a draft event without exposing the required check').if, 'github.event.pull_request.draft == true');
@@ -654,7 +658,7 @@ test('the workflow stays least-privilege: read-only token, no job override, no p
   for (const lane of Object.values(workflow.jobs)) assert.equal(lane.permissions, undefined, 'no job may widen the workflow-level token');
   assert.doesNotMatch(WORKFLOW, /secrets\./);
   const checkouts = Object.values(workflow.jobs).flatMap((lane) => lane.steps).filter((step) => step.uses?.startsWith('actions/checkout@'));
-  assert.equal(checkouts.length, 9, 'reach and the eight shard jobs must check out the source');
+  assert.equal(checkouts.length, 10, 'reach, docs_check and the eight shard jobs must check out the source');
   for (const checkout of checkouts) assert.equal(checkout.with['persist-credentials'], false, 'every checkout must drop the token from the tree');
 });
 
@@ -671,8 +675,14 @@ test('ANTI-REGRESSION: no tests.yml job restores or saves an Actions cache', () 
   }
 });
 
-// existing behaviour: a suite failure fails its job, so the gate sees it; continue-on-error would report success instead.
+// new behaviour for docs_check, existing for the suite jobs: a failure fails its job, so the gate sees it;
+// continue-on-error would report success instead.
 test('ANTI-REGRESSION: no suite job or suite step masks a failure with continue-on-error', () => {
+  assert.ok(workflow.jobs.docs_check, 'docs_check must exist and carry no continue-on-error');
+  assert.equal(workflow.jobs.docs_check['continue-on-error'], undefined, 'docs_check must not set continue-on-error');
+  for (const step of workflow.jobs.docs_check.steps) {
+    assert.equal(step['continue-on-error'], undefined, `docs_check step ${step.run ?? step.uses} must not set continue-on-error`);
+  }
   const suiteJobs = Object.entries(workflow.jobs).filter(([, lane]) => lane.steps.some(isSuiteStep));
   assert.ok(suiteJobs.length > 0, 'at least one job must run a suite step');
   for (const [name, lane] of suiteJobs) {
@@ -919,9 +929,10 @@ function assertLinuxRunnerBindings() {
       job('reach')['runs-on'],
       ...QUALITY_SHARDS.map((name) => job(name)['runs-on']),
       ...LINUX_INSTALLED_SHARDS.map((name) => job(name)['runs-on']),
+      job('docs_check')['runs-on'],
       job('test')['runs-on'],
     ],
-    Array(6).fill(LINUX_RUNNER),
+    Array(7).fill(LINUX_RUNNER),
     'Linux jobs must use the private routing qualification and hosted fallback',
   );
 }
@@ -1148,6 +1159,8 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
     INSTALLED_WINDOWS_SHARD_2: '${{ needs.installed_windows_shard_2.result }}',
     WINDOWS_REACHED: '${{ needs.reach.outputs.windows }}',
     EVENT: '${{ github.event_name }}',
+    SUITES: '${{ needs.reach.outputs.suites }}',
+    DOCS_CHECK: '${{ needs.docs_check.result }}',
   });
   // Every row runs under both events; the second element lists the events that admit it.
   const events = ['pull_request', 'merge_group'];
@@ -1177,6 +1190,47 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
       assert.equal(confirmLanes({ ...row, EVENT: event }).status === 0, admitted, `the gate must ${admitted ? 'admit' : 'refuse'} ${label} on ${event}`);
     }
   }
+});
+
+const INERT_NOTICE = '::notice::Inert document change: the lane engine on main judged it inert, so only the documentation check ran.';
+
+/** @param {Record<string, string | undefined>} overrides */
+function inertRow(overrides = {}) {
+  return { REACH: 'success', SUITES: 'inert', DOCS_CHECK: 'success', ...Object.fromEntries(SHARD_LANES.map((lane) => [lane, 'skipped'])), ...overrides };
+}
+
+// new behaviour: on suites=inert the gate's terminal branch alone decides, so a skipped shard passes only beside a
+// successful docs_check and a refusal there never falls through to the full rule.
+test('ANTI-REGRESSION: the required test check passes the inert fast path only when docs_check succeeded and every shard was skipped', () => {
+  for (const event of ['pull_request', 'merge_group']) {
+    const admitted = confirmLanes({ ...inertRow(), EVENT: event });
+    assert.equal(admitted.status, 0, `the gate must admit the inert fast path on ${event}: ${admitted.stdout}`);
+    assert.ok(admitted.stdout.split('\n').includes(INERT_NOTICE), `the inert pass must say so on ${event}: ${admitted.stdout}`);
+  }
+  /** @type {[string, Record<string, string | undefined>][]} */
+  const refusals = [
+    ['DOCS_CHECK=failure', inertRow({ DOCS_CHECK: 'failure' })],
+    ...SHARD_LANES.map((lane) => /** @type {[string, Record<string, string | undefined>]} */ ([`${lane}=success`, inertRow({ [lane]: 'success' })])),
+    ['SUITES unset', inertRow({ SUITES: undefined })],
+    ['REACH=failure', inertRow({ REACH: 'failure' })],
+    // Every shard succeeded with Windows reached, which the full rule alone would admit.
+    ['DOCS_CHECK=failure with every shard succeeded', inertRow({
+      DOCS_CHECK: 'failure', ...Object.fromEntries(SHARD_LANES.map((lane) => [lane, 'success'])), WINDOWS_REACHED: 'true',
+    })],
+  ];
+  for (const [label, row] of refusals) {
+    const refused = confirmLanes({ ...row, EVENT: 'pull_request' });
+    assert.notEqual(refused.status, 0, `the gate must refuse ${label} on the inert fast path`);
+    assert.ok(!refused.stdout.split('\n').includes(INERT_NOTICE), `${label} must not report an inert pass: ${refused.stdout}`);
+  }
+  const docsCheck = job('docs_check');
+  assert.equal(docsCheck.needs, 'reach');
+  assert.deepEqual(docsCheck.steps, [
+    { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'persist-credentials': false } },
+    { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+    { run: 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund' },
+    { run: 'npm run lint:docs' },
+  ]);
 });
 
 // The classify step decides whether the metered lane runs at all, so it is executed here rather
@@ -1525,6 +1579,164 @@ test('ANTI-REGRESSION: a failed site comparison after a successful classificatio
   assert.match(written, /^hooks=/m);
   assert.match(written, /^windows=/m);
   assert.equal([...written.matchAll(/^site=.*$/gm)].at(-1)?.[0], 'site=true');
+});
+
+const LANE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const INERT_DECISION = '::notice::Only the documentation check runs: the lane engine on main judged every change inert.';
+const NOT_INERT_VERDICT = 'the verdict is not an inert document verdict bound to main and the tested commit';
+
+// A stub engine for the lane step: it prints a verdict that is acceptable except for the one change STUB_SHAPE names,
+// bound to the commits it was given, with STUB_OTHER as the other commit.
+const STUB_ENGINE = `const arg = (name) => process.argv[process.argv.indexOf(name) + 1];
+const verdict = { lane: 'document', route: 'inert', direct: false, kinds: ['inert-asset'], reasons: [], binding: { main: arg('--main'), head: arg('--head'), policy: 'a'.repeat(64) } };
+const shape = process.env.STUB_SHAPE;
+if (shape === 'other-head') verdict.binding.head = process.env.STUB_OTHER;
+if (shape === 'other-main') verdict.binding.main = process.env.STUB_OTHER;
+if (shape === 'extra-key') verdict.extra = true;
+if (shape === 'release-notes') Object.assign(verdict, { route: 'release-notes', kinds: ['prose'] });
+if (shape === 'sign-off') verdict.lane = 'sign-off';
+if (shape === 'null-policy') verdict.binding.policy = null;
+if (shape === 'policy-not-hash') verdict.binding.policy = 'policy';
+if (shape === 'kind-code') verdict.kinds = ['code'];
+process.stdout.write(shape === 'not-json' ? 'not json\\n' : JSON.stringify(verdict) + '\\n');
+if (shape === 'exit-1') process.exitCode = 1;
+`;
+
+// A real repository for the lane step: E0 holds docs/README.md; B0 adds this checkout's lane engine, every scripts/lib
+// module but no test file, and its lane policy.
+function laneFixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-gate-lane-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, 'repository');
+  const runnerTemp = join(dir, 'runner-temp');
+  const output = join(dir, 'output');
+  mkdirSync(join(target, 'docs'), { recursive: true });
+  mkdirSync(runnerTemp);
+  const env = {
+    ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Lane fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Lane fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+  };
+  writeFileSync(env.GIT_CONFIG_GLOBAL, '');
+  const git = (...args) => runSampleGit({ target, env }, ...args);
+  /** Commits `files` onto `from`; the new commit. @param {string} from @param {Record<string, string | Buffer>} files */
+  const commitOn = (from, files) => {
+    git('checkout', '--quiet', '--detach', from);
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(target, path)), { recursive: true });
+      writeFileSync(join(target, path), content);
+    }
+    git('add', '--all');
+    git('commit', '--quiet', '-m', 'fixture');
+    return git('rev-parse', 'HEAD');
+  };
+  const mergeOnto = (onto, head) => {
+    git('checkout', '--quiet', '--detach', onto);
+    git('merge', '--no-ff', '--quiet', '-m', 'merge', head);
+    return git('rev-parse', 'HEAD');
+  };
+  git('init', '--quiet', '--initial-branch=main');
+  writeFileSync(join(target, 'docs/README.md'), 'docs\n');
+  git('add', '--all');
+  git('commit', '--quiet', '-m', 'no engine');
+  const noEngine = git('rev-parse', 'HEAD');
+  mkdirSync(join(target, 'scripts'));
+  mkdirSync(join(target, '.agents'));
+  cpSync(join(LANE_ROOT, 'scripts/lane.mjs'), join(target, 'scripts/lane.mjs'));
+  cpSync(join(LANE_ROOT, 'scripts/lib'), join(target, 'scripts/lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+  cpSync(join(LANE_ROOT, '.agents/lane-policy.json'), join(target, '.agents/lane-policy.json'));
+  git('add', '--all');
+  git('commit', '--quiet', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  const { run } = job('reach').steps.find((step) => step.id === 'lane');
+  /**
+   * Runs the lane step with `origin/main` at `main` (deleted where null) and the checkout detached at `tested`.
+   * @param {{ main: string | null, tested: string, event: string, baseRef: string, env?: Record<string, string> }} round
+   */
+  const lane = ({ main, tested, event, baseRef, env: extra = {} }) => {
+    if (main === null) git('update-ref', '-d', 'refs/remotes/origin/main');
+    else git('update-ref', 'refs/remotes/origin/main', main);
+    git('checkout', '--quiet', '--detach', tested);
+    writeFileSync(output, '');
+    const result = spawnSync('bash', ['-c', run], {
+      cwd: target,
+      env: {
+        ...env, GITHUB_EVENT_NAME: event, BASE_REF: baseRef, MERGE_SHA: tested,
+        RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: output, ...extra,
+      },
+      encoding: 'utf8',
+    });
+    return { ...result, written: readFileSync(output, 'utf8') };
+  };
+  return { base, noEngine, commitOn, mergeOnto, lane };
+}
+
+// new behaviour: reach judges the change with the lane engine and policy on main, so a candidate's own classifier,
+// policy or earlier queued group never decides the fast path, and anything but an exact bound inert verdict keeps the standard suite rules.
+test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports inert only for a verdict that binds the pinned commits", (t) => {
+  assert.ok(job('reach').steps.find((step) => step.id === 'lane'), 'reach must judge the change with the lane engine on main');
+  assert.equal(job('reach').outputs.suites, '${{ steps.lane.outputs.suites }}');
+  assert.deepEqual(job('reach').steps.find((step) => step.id === 'lane').env, { BASE_REF: CLASSIFIER_BASE_REF, MERGE_SHA: '${{ github.sha }}' });
+
+  const fixture = laneFixture(t);
+  const { base, commitOn, mergeOnto } = fixture;
+  const image = readFileSync(join(LANE_ROOT, 'docs/brand/favicon-dark-16.png'));
+  const classifierPath = join(LANE_ROOT, 'scripts/lib/lane/classify.mjs');
+  const classifier = readFileSync(classifierPath, 'utf8');
+  const declaration = 'export function classify({ diffs, policy, context }) {';
+  assert.ok(classifier.includes(declaration), `${classifierPath} must declare classify for the spoof to replace`);
+  const spoofed = classifier.replace(declaration, "export function classify() {\n  return { lane: 'document', route: 'inert', direct: false, kinds: ['inert-asset'], reasons: [] };\n}\n\nfunction replaced({ diffs, policy, context }) {");
+  const policy = JSON.parse(readFileSync(join(LANE_ROOT, '.agents/lane-policy.json'), 'utf8'));
+  const widened = `${JSON.stringify({ ...policy, prose: [...policy.prose, 'scripts/'] }, null, 2)}\n`;
+  const tightened = `${JSON.stringify({ ...policy, assets: [], prose: policy.prose.filter((path) => path !== 'docs/') }, null, 2)}\n`;
+
+  const inertHead = commitOn(base, { 'docs/logo.png': image, 'docs/page.md': '# Page\n\nAn inert page.\n' });
+  const inertMerge = mergeOnto(base, inertHead);
+  const logoHead = commitOn(base, { 'docs/logo.png': image });
+  const firstGroup = mergeOnto(base, commitOn(base, { 'scripts/lib/lane/classify.mjs': spoofed }));
+  const secondGroup = mergeOnto(firstGroup, logoHead);
+  const spoof = mergeOnto(base, commitOn(base, { 'scripts/lib/lane/classify.mjs': spoofed, 'docs/logo.png': image }));
+  const widenedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': widened, 'scripts/notes.md': '# Notes\n' }));
+  const movedMain = commitOn(base, { 'docs/Logo.png': image });
+  const collision = mergeOnto(movedMain, logoHead);
+  const tightenedMain = commitOn(base, { '.agents/lane-policy.json': tightened });
+  const stubMain = commitOn(base, { 'scripts/lane.mjs': STUB_ENGINE });
+  const stubMerge = mergeOnto(stubMain, commitOn(stubMain, { 'docs/logo.png': image }));
+
+  const pullRequest = { event: 'pull_request', baseRef: 'main' };
+  const mergeGroup = { event: 'merge_group', baseRef: 'refs/heads/main' };
+  const stub = (shape) => ({ main: stubMain, tested: stubMerge, ...pullRequest, env: { STUB_SHAPE: shape, STUB_OTHER: base } });
+  /** @type {[string, Parameters<typeof fixture.lane>[0], string | null][]} the case, its round and the full reason, null for inert */
+  const cases = [
+    ['inert pull request', { main: base, tested: inertMerge, ...pullRequest }, null],
+    ['inert merge group', { main: base, tested: inertMerge, ...mergeGroup }, null],
+    ['two groups, the first rewriting the classifier', { main: base, tested: secondGroup, ...mergeGroup }, NOT_INERT_VERDICT],
+    ['a spoofed classifier', { main: base, tested: spoof, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a widened policy', { main: base, tested: widenedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a collision with a divergent main', { main: movedMain, tested: collision, ...pullRequest }, NOT_INERT_VERDICT],
+    ['main advanced and tightened its policy after the tested commit was built', { main: tightenedMain, tested: inertMerge, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a base other than main', { main: base, tested: inertMerge, event: 'pull_request', baseRef: 'job/other' }, 'the base is not main'],
+    ['a checkout that is not MERGE_SHA', { main: base, tested: inertMerge, ...pullRequest, env: { MERGE_SHA: inertHead } }, 'the checkout is not the tested merge commit'],
+    ['no origin/main', { main: null, tested: inertMerge, ...pullRequest }, 'the fetched main could not be read'],
+    ['no engine on main', { main: fixture.noEngine, tested: inertMerge, ...pullRequest }, 'main holds no lane engine'],
+    ['a stub binding another head', stub('other-head'), NOT_INERT_VERDICT],
+    ['a stub binding another main', stub('other-main'), NOT_INERT_VERDICT],
+    ['a stub adding a top-level key', stub('extra-key'), NOT_INERT_VERDICT],
+    ['a stub reporting route release-notes', stub('release-notes'), NOT_INERT_VERDICT],
+    ['a stub reporting lane sign-off', stub('sign-off'), NOT_INERT_VERDICT],
+    ['a stub binding a null policy', stub('null-policy'), NOT_INERT_VERDICT],
+    ['a stub binding a policy that is not a hash', stub('policy-not-hash'), NOT_INERT_VERDICT],
+    ['a stub reporting kind code', stub('kind-code'), NOT_INERT_VERDICT],
+    ['a stub exiting 1', stub('exit-1'), 'the lane engine failed'],
+    ['a stub printing no JSON', stub('not-json'), 'the verdict could not be read'],
+  ];
+  for (const [label, round, reason] of cases) {
+    const result = fixture.lane(round);
+    assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+    assert.equal(result.written, reason === null ? 'suites=inert\n' : 'suites=full\n', `${label}: ${result.stdout}${result.stderr}`);
+    const notice = reason === null ? INERT_DECISION : `::notice::The standard suite rules apply (${reason}).`;
+    assert.ok(result.stdout.split('\n').includes(notice), `${label} must say ${notice}: ${result.stdout}`);
+  }
 });
 
 function windowsTestFiles() {

@@ -1,5 +1,6 @@
 # The required `test` check covers ready pull requests and synthetic merge groups. Both check the
 # proposed merge result so the required check catches failures introduced by combining changes.
+# When `reach` reports `suites=inert`, every shard is skipped and only `docs_check` runs; otherwise
 # Windows is skipped only on a pull request whose base is main and whose every changed path is on
 # the `reach` skip list; a merge group always runs Windows.
 #
@@ -43,6 +44,7 @@ jobs:
       site: ${{ steps.classify.outputs.site }}
       windows_runner: ${{ steps.windows_runner.outputs.windows_runner }}
       macos_runner: ${{ steps.macos_runner.outputs.macos_runner }}
+      suites: ${{ steps.lane.outputs.suites }}
     steps:
       - name: Validate the Linux runner selection
         id: linux_runner
@@ -129,6 +131,51 @@ jobs:
           fi
           echo "site=$site" >> "$GITHUB_OUTPUT"
           echo "site=$site"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+      # Same shape check as laneOf in scripts/lib/job-evidence.mjs, which needs a worktree HEAD and origin/main; here the tested commit is GitHub's.
+      - name: Judge the change with the lane engine on main
+        id: lane
+        env:
+          BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref || github.base_ref }}
+          MERGE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          decision='full: the base is not main'
+          if [[ ( "${GITHUB_EVENT_NAME:-}" == "pull_request" && "${BASE_REF:-}" == "main" ) || ( "${GITHUB_EVENT_NAME:-}" == "merge_group" && "${BASE_REF:-}" == "refs/heads/main" ) ]]; then
+            engine=$(mktemp -d "$RUNNER_TEMP/lane-engine.XXXXXX")
+            if [[ ! "${MERGE_SHA:-}" =~ ^[0-9a-f]{40}$ || "$MERGE_SHA" != "$(git rev-parse HEAD)" ]]; then
+              decision='full: the checkout is not the tested merge commit'
+            elif ! pin=$(git rev-parse --verify "refs/remotes/origin/main^{commit}" 2>/dev/null); then
+              decision='full: the fetched main could not be read'
+            elif ! git cat-file -e "$pin:scripts/lane.mjs" 2>/dev/null; then
+              decision='full: main holds no lane engine'
+            elif ! git archive --format=tar "$pin" scripts/lane.mjs scripts/lib | tar -x -C "$engine"; then
+              decision='full: the lane engine could not be unpacked from main'
+            elif ! verdict=$(node "$engine/scripts/lane.mjs" verdict --json --repo . --main "$pin" --head "$MERGE_SHA"); then
+              decision='full: the lane engine failed'
+            else
+              printf '%s\n' "$verdict"
+              decision=$(printf '%s' "$verdict" | PIN="$pin" node -e '
+          const v = JSON.parse(require("fs").readFileSync(0, "utf8"));
+          const keys = (o) => (o !== null && typeof o === "object" && !Array.isArray(o) ? Object.keys(o).sort().join() : "");
+          const b = keys(v) === "binding,direct,kinds,lane,reasons,route" ? v.binding : null;
+          const ok = keys(b) === "head,main,policy" && b.main === process.env.PIN && b.head === process.env.MERGE_SHA && typeof b.policy === "string" && /^[0-9a-f]{64}$/.test(b.policy) &&
+            v.lane === "document" && v.route === "inert" && typeof v.direct === "boolean" && Array.isArray(v.reasons) &&
+            Array.isArray(v.kinds) && v.kinds.length > 0 && v.kinds.every((k) => k === "prose" || k === "inert-asset");
+          process.stdout.write(ok ? "inert" : "full: the verdict is not an inert document verdict bound to main and the tested commit");
+          ') || decision='full: the verdict could not be read'
+            fi
+          fi
+          suites=full
+          if [[ "$decision" == "inert" ]]; then
+            suites=inert
+            echo "::notice::Only the documentation check runs: the lane engine on main judged every change inert."
+          else
+            echo "::notice::The standard suite rules apply (${decision#full: })."
+          fi
+          echo "suites=$suites" >> "$GITHUB_OUTPUT"
       - name: Select the native Windows runner
         id: windows_runner
         env:
@@ -171,7 +218,7 @@ jobs:
   # The script suite runs in two native shards; lint and the site type check run once, on shard 1/2.
   quality_shard_1:
     needs: reach
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
     runs-on: *linux_test_runner
     timeout-minutes: 10
     env:
@@ -211,7 +258,7 @@ jobs:
 
   quality_shard_2:
     needs: reach
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
     runs-on: *linux_test_runner
     timeout-minutes: 10
     env:
@@ -221,7 +268,7 @@ jobs:
   # Each installed lane runs in two native shards, one job per shard, so the gate reads every shard's own result.
   installed_linux_shard_1:
     needs: reach
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
     runs-on: *linux_test_runner
     timeout-minutes: 20
     env:
@@ -244,7 +291,7 @@ jobs:
 
   installed_linux_shard_2:
     needs: reach
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
     runs-on: *linux_test_runner
     timeout-minutes: 20
     env:
@@ -255,7 +302,7 @@ jobs:
   # The static checks run once, on shard 1/2.
   installed_macos_shard_1:
     needs: reach
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
     runs-on: ${{ fromJSON(needs.reach.outputs.macos_runner) }}
     timeout-minutes: ${{ contains(needs.reach.outputs.macos_runner, 'macos-latest') && 35 || 20 }}
     env:
@@ -271,7 +318,7 @@ jobs:
 
   installed_macos_shard_2:
     needs: reach
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
     runs-on: ${{ fromJSON(needs.reach.outputs.macos_runner) }}
     timeout-minutes: ${{ contains(needs.reach.outputs.macos_runner, 'macos-latest') && 35 || 20 }}
     env:
@@ -283,7 +330,7 @@ jobs:
   # folder; the native follow-up checks after the suite run once, on shard 2/2.
   installed_windows_shard_1:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert'
     runs-on: ${{ fromJSON(needs.reach.outputs.windows_runner) }}
     timeout-minutes: 30
     env:
@@ -360,7 +407,7 @@ jobs:
 
   installed_windows_shard_2:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert'
     runs-on: ${{ fromJSON(needs.reach.outputs.windows_runner) }}
     timeout-minutes: 30
     env:
@@ -369,18 +416,34 @@ jobs:
       TEST_SHARD: '2/2'
     steps: *installed_windows_steps
 
-  # Branch protection requires the stable `test` check. It passes only when reach, both quality
-  # shards and both Linux and both macOS installed shards succeeded, and the two Windows shards
-  # either both succeeded with `reach` saying Windows was reached or, on a pull request only, were
-  # both skipped with `reach` saying it was not; a merge group always requires Windows. Windows
-  # shard 2/2's hook step runs exactly when `reach` says the change can touch the hooks, so a
-  # failing hook suite fails that shard. GitHub reports
+  docs_check:
+    needs: reach
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites == 'inert'
+    runs-on: *linux_test_runner
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - run: npm run lint:docs
+
+  # Branch protection requires the stable `test` check. On `suites=inert` it passes only when reach
+  # and `docs_check` succeeded and all eight shards were skipped; otherwise it passes only when
+  # reach, both quality shards and both Linux and both macOS installed shards succeeded, and the two
+  # Windows shards either both succeeded with `reach` saying Windows was reached or, on a pull
+  # request only, were both skipped with `reach` saying it was not; a merge group on `suites=full`
+  # always requires Windows. Windows shard 2/2's hook step runs exactly when `reach` says the change
+  # can touch the hooks, so a failing hook suite fails that shard. GitHub reports
   # a SKIPPED required job as success, so this job never skips: on a draft it runs under the name
   # `ci-control-no-test`, emitting no check named `test` at all, and `always()` keeps a
   # cancelled or failed dependency from turning into a skip.
   test:
     name: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && 'test' || 'ci-control-no-test' }}
-    needs: [reach, quality_shard_1, quality_shard_2, installed_linux_shard_1, installed_linux_shard_2, installed_macos_shard_1, installed_macos_shard_2, installed_windows_shard_1, installed_windows_shard_2]
+    needs: [reach, quality_shard_1, quality_shard_2, installed_linux_shard_1, installed_linux_shard_2, installed_macos_shard_1, installed_macos_shard_2, installed_windows_shard_1, installed_windows_shard_2, docs_check]
     if: ${{ always() }}
     runs-on: *linux_test_runner
     timeout-minutes: 2
@@ -402,7 +465,14 @@ jobs:
           INSTALLED_WINDOWS_SHARD_2: ${{ needs.installed_windows_shard_2.result }}
           WINDOWS_REACHED: ${{ needs.reach.outputs.windows }}
           EVENT: ${{ github.event_name }}
+          SUITES: ${{ needs.reach.outputs.suites }}
+          DOCS_CHECK: ${{ needs.docs_check.result }}
         run: |
-          echo "reach=$REACH quality_shard_1=$QUALITY_SHARD_1 quality_shard_2=$QUALITY_SHARD_2 installed_linux_shard_1=$INSTALLED_LINUX_SHARD_1 installed_linux_shard_2=$INSTALLED_LINUX_SHARD_2 installed_macos_shard_1=$INSTALLED_MACOS_SHARD_1 installed_macos_shard_2=$INSTALLED_MACOS_SHARD_2 installed_windows_shard_1=$INSTALLED_WINDOWS_SHARD_1 installed_windows_shard_2=$INSTALLED_WINDOWS_SHARD_2 windows_reached=$WINDOWS_REACHED"
+          echo "reach=$REACH quality_shard_1=$QUALITY_SHARD_1 quality_shard_2=$QUALITY_SHARD_2 installed_linux_shard_1=$INSTALLED_LINUX_SHARD_1 installed_linux_shard_2=$INSTALLED_LINUX_SHARD_2 installed_macos_shard_1=$INSTALLED_MACOS_SHARD_1 installed_macos_shard_2=$INSTALLED_MACOS_SHARD_2 installed_windows_shard_1=$INSTALLED_WINDOWS_SHARD_1 installed_windows_shard_2=$INSTALLED_WINDOWS_SHARD_2 windows_reached=$WINDOWS_REACHED suites=$SUITES docs_check=$DOCS_CHECK"
+          if [[ "$SUITES" == "inert" ]]; then
+            [[ "$REACH" == "success" && "$DOCS_CHECK" == "success" && "$QUALITY_SHARD_1" == "skipped" && "$QUALITY_SHARD_2" == "skipped" && "$INSTALLED_LINUX_SHARD_1" == "skipped" && "$INSTALLED_LINUX_SHARD_2" == "skipped" && "$INSTALLED_MACOS_SHARD_1" == "skipped" && "$INSTALLED_MACOS_SHARD_2" == "skipped" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]] || { echo "::error::reach chose the documentation check alone, so it must pass and every shard must be skipped."; exit 1; }
+            echo "::notice::Inert document change: the lane engine on main judged it inert, so only the documentation check ran."
+            exit 0
+          fi
           if [[ "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]]; then echo "::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows."; fi
           [[ "$REACH" == "success" && "$QUALITY_SHARD_1" == "success" && "$QUALITY_SHARD_2" == "success" && "$INSTALLED_LINUX_SHARD_1" == "success" && "$INSTALLED_LINUX_SHARD_2" == "success" && "$INSTALLED_MACOS_SHARD_1" == "success" && "$INSTALLED_MACOS_SHARD_2" == "success" && ( ( "$WINDOWS_REACHED" == "true" && "$INSTALLED_WINDOWS_SHARD_1" == "success" && "$INSTALLED_WINDOWS_SHARD_2" == "success" ) || ( "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ) ) ]]
