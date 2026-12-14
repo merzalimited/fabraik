@@ -46,13 +46,13 @@ function takeEnrolled(args) {
 }
 
 // Fetched main's project settings, read from `root` after fetching origin's main. A reader's refusal can quote the settings
-// file, so a fixed sentence naming the file stands in for it. A fetch that outruns FETCH_TIMEOUT_MS is a failed fetch, so
+// file, so a fixed sentence naming the file stands in for it. A fetch that outruns `fetchTimeoutMs` is a failed fetch, so
 // the reader still prints the cap inside the queue's own deadline.
-function fetchedProject(root) {
+function fetchedProject(root, fetchTimeoutMs) {
   const executable = gitExecutable();
   if (!executable) throw new Error('found no git.exe in an absolute PATH entry');
   const fetched = spawnSync(executable, ['fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'],
-    { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' }, stdio: 'ignore', timeout: FETCH_TIMEOUT_MS });
+    { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' }, stdio: 'ignore', timeout: fetchTimeoutMs });
   if (fetched.error || fetched.status !== 0) throw new Error('main could not be fetched from origin');
   try {
     return readProjectSettings({ root }).snapshot;
@@ -64,7 +64,7 @@ function fetchedProject(root) {
 // The shared cap and fetched main's project settings as one JSON line. The cap is read first and apart: one that cannot be
 // read is its problem, a fixed sentence naming the lead file, since the reader's refusal can quote it; a project that
 // cannot be read prints the cap alone before the throw.
-function printState(root, env, print) {
+function printState(root, env, print, fetchTimeoutMs) {
   const lead = leadFilePath(env);
   let cap;
   try {
@@ -74,7 +74,7 @@ function printState(root, env, print) {
   }
   let project;
   try {
-    project = fetchedProject(root);
+    project = fetchedProject(root, fetchTimeoutMs);
   } catch (error) {
     print(JSON.stringify({ cap }));
     throw error;
@@ -82,7 +82,7 @@ function printState(root, env, print) {
   print(JSON.stringify({ readAt: new Date().toISOString(), cap, schema: SETTINGS_SCHEMA, project }));
 }
 
-/** @param {string[]} args @param {{ root?: string, env?: NodeJS.ProcessEnv, print?: (line: string) => void, printError?: (line: string) => void, printProgress?: (line: string) => void, enrolled?: (request: { project: string, clone: string }) => { root: string }, loadCapLock?: () => Promise<{ lockMachineCap: (work: () => unknown, env: NodeJS.ProcessEnv) => Promise<unknown> }> }} [dependencies] */
+/** @param {string[]} args @param {{ root?: string, env?: NodeJS.ProcessEnv, print?: (line: string) => void, printError?: (line: string) => void, printProgress?: (line: string) => void, enrolled?: (request: { project: string, clone: string }) => { root: string }, loadCapLock?: () => Promise<{ lockMachineCap: (work: () => unknown, env: NodeJS.ProcessEnv) => Promise<unknown> }>, fetchTimeoutMs?: number }} [dependencies] */
 export async function main(args, {
   root = fileURLToPath(new URL('..', import.meta.url)),
   env = process.env,
@@ -91,6 +91,7 @@ export async function main(args, {
   printProgress = console.error,
   enrolled = enrolledProject,
   loadCapLock = () => import('./lib/cap-lock.mjs'),
+  fetchTimeoutMs = FETCH_TIMEOUT_MS,
 } = {}) {
   const usage = () => USAGE.forEach((line) => printError(line));
   if (args[0] === 'main' || args[0] === 'state') {
@@ -108,7 +109,7 @@ export async function main(args, {
     try {
       const folder = target?.enrolled ? enrolled(target.enrolled).root : root;
       if (args[0] === 'main') return await saveToMain(changes, { root: folder, print, printError, printProgress });
-      printState(folder, env, print);
+      printState(folder, env, print, fetchTimeoutMs);
       return 0;
     } catch (error) {
       printError(`settings: ${/** @type {Error} */ (error).message}`);

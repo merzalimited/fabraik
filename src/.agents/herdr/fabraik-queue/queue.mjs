@@ -1636,14 +1636,14 @@ function settingsDocument(text) {
 }
 
 // What `<folder>/scripts/settings.mjs <args>` ended with, run in `folder` with no shell: its `status` (null where it did not
-// exit), `stdout` and `stderr`, or `missing` where the folder has no settings reader. With `deadline`, it throws where the
-// reader outran the collector's deadline; without, the reader runs to its own end.
-async function runSettings(folder, args, { deadline = true } = {}) {
+// exit), `stdout` and `stderr`, or `missing` where the folder has no settings reader. With a `timeout` in milliseconds, it
+// throws where the reader outran it; with 0, the reader runs to its own end.
+async function runSettings(folder, args, { timeout }) {
   const script = join(folder, 'scripts', 'settings.mjs');
   if (!existsSync(script)) return { missing: true, status: null, stdout: '', stderr: '' };
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, [script, ...args], {
-      cwd: folder, timeout: deadline ? COLLECTOR_TIMEOUT_MS : 0, maxBuffer: COLLECTOR_MAX_BUFFER, windowsHide: true,
+      cwd: folder, timeout, maxBuffer: COLLECTOR_MAX_BUFFER, windowsHide: true,
     });
     return { missing: false, status: 0, stdout, stderr };
   } catch (error) {
@@ -1656,7 +1656,7 @@ async function runSettings(folder, args, { deadline = true } = {}) {
 // One source's settings, named by its folder's last part or, for an enrolled clone, its roster name: its checked document
 // with the cap it printed, or its problem line with the cap a failed reader still printed, if any. A Home whose roster
 // cannot be read carries that cause as `rosterProblem` either way.
-async function readSettings(source) {
+async function readSettings(source, settingsDeadlineMs) {
   const { repository, withheld, via, rosterUnread } = source;
   const folder = via?.name ?? basename(repository);
   const { folder: host, pair } = sourceTarget(source);
@@ -1665,7 +1665,7 @@ async function readSettings(source) {
     { project: { repository, folder, problem, ...roster }, cap: cap ?? { problem } });
   if (withheld !== undefined) return unread(withheld);
   try {
-    const run = await runSettings(host, ['state', ...pair]);
+    const run = await runSettings(host, ['state', ...pair], { timeout: settingsDeadlineMs });
     if (run.missing || run.status === 2) return unread(SETTINGS_OLDER_RELEASE);
     if (run.status !== 0) return unread(oneLine(run.stderr), printedCap(jsonObject(run.stdout)?.cap));
     const document = settingsDocument(run.stdout);
@@ -1685,11 +1685,11 @@ async function readSettings(source) {
  * others still drawn, and a registered Home whose roster cannot be read carries that cause as `rosterProblem`. It throws
  * where no repository is registered.
  */
-async function settingsRead({ home }) {
+async function settingsRead({ home, settingsDeadlineMs }) {
   const { repositories, problems } = readRecord(statePaths(home), home);
   if (repositories.length === 0) throw new Error(problems[0]);
   const sources = await selectSources(repositories, runRosterProcess);
-  const read = await Promise.all(sources.map(readSettings));
+  const read = await Promise.all(sources.map((source) => readSettings(source, settingsDeadlineMs)));
   const lead = read.find(({ project }) => project.repository === repositories[0]);
   const cap = lead?.cap ?? { problem: 'the first registered repository is not read as a project of its own' };
   return JSON.stringify({ readAt: new Date().toISOString(), cap, projects: read.map(({ project }) => project) });
@@ -1708,11 +1708,11 @@ function settingsFailure({ missing, stdout, stderr }) {
  * enrolls it, never a script in the enrolled clone. It prints that reader's line. It throws `readerSource`'s refusal,
  * that reader's reason where it fails, and its refusal where the folder has no settings reader.
  */
-async function settingsCap({ home, value }) {
+async function settingsCap({ home, value, settingsDeadlineMs }) {
   const [repository] = readRecord(statePaths(home), home).repositories;
   if (repository === undefined) throw new Error('the machine record lists no repository');
   const { folder } = await readerSource(home, 'settings-cap', repository, { write: true });
-  const run = await runSettings(folder, ['machine', `cap=${value}`]);
+  const run = await runSettings(folder, ['machine', `cap=${value}`], { timeout: settingsDeadlineMs });
   if (run.status !== 0) throw new Error(run.stdout.trim() === '' ? settingsFailure(run) : oneLine(run.stdout));
   return run.stdout.trim();
 }
@@ -1729,7 +1729,7 @@ async function settingsSave({ home, repository, changes }) {
   const { folder, pair } = await readerSource(home, 'settings-save', repository, { write: true });
   // No deadline: the writer confirms its push and cleans up after itself, so cutting it off could leave a landed save
   // unconfirmed and its worktree behind.
-  const run = await runSettings(folder, ['main', ...changes, ...pair], { deadline: false });
+  const run = await runSettings(folder, ['main', ...changes, ...pair], { timeout: 0 });
   const line = run.stdout.trim();
   if (run.status !== 0) {
     const landed = SAVED.exec(line);
@@ -3047,7 +3047,7 @@ const COMMANDS = {
   'open-coordinator': ({ home, operands: [repository, runtime] }) => openCoordinator({ home, repository, runtime }),
   delegate: ({ home, operands: [verb, ...rest] }) => DELEGATE[verb]({ home, operands: rest }),
   'settings-read': settingsRead,
-  'settings-cap': ({ home, operands: [value] }) => settingsCap({ home, value }),
+  'settings-cap': ({ home, operands: [value], settingsDeadlineMs }) => settingsCap({ home, value, settingsDeadlineMs }),
   'settings-save': ({ home, operands: [repository, ...changes] }) => settingsSave({ home, repository, changes }),
 };
 
@@ -3093,7 +3093,8 @@ const OPERANDS = {
   'settings-save': ([repository, ...changes]) => isValue(repository) && changes.length > 0 && changes.every((change) => CHANGE.test(change)),
 };
 
-export async function main(argv = process.argv.slice(2)) {
+/** @param {string[]} [argv] @param {{ settingsDeadlineMs?: number }} [options] */
+export async function main(argv = process.argv.slice(2), { settingsDeadlineMs = COLLECTOR_TIMEOUT_MS } = {}) {
   const [command, ...rest] = argv;
   const operands = rest.slice(0, -2);
   const [flag, home] = rest.slice(-2);
@@ -3102,7 +3103,7 @@ export async function main(argv = process.argv.slice(2)) {
     return 2;
   }
   try {
-    const result = await COMMANDS[command]({ home: resolve(home), operands });
+    const result = await COMMANDS[command]({ home: resolve(home), operands, settingsDeadlineMs });
     if (typeof result === 'number') return result;
     if (typeof result === 'string') console.log(result);
     return 0;
