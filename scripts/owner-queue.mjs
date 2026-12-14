@@ -3,7 +3,8 @@
 // with `act`, writes one queue panel answer to a card, with `relay`, sends the owner's answer to a waiting merge to the
 // project's coordinator, with `undo`, takes a put-aside, accepted or rejected card
 // back, with `move`, moves a card on the board, with `show-first`, sets or removes a card's show-me-first marker, with
-// `approve-deferral`, writes the owner's approval of a job's deferred findings, or, with `report`, prints the report of
+// `approve-deferral`, writes the owner's approval of a job's deferred findings, with `approve-settings`, writes the owner's
+// approval of a pull request's settings change past Tier 2, or, with `report`, prints the report of
 // one merge commit as one JSON document. Run from the repository root. Run from a Home root, `--projects` prints the
 // Home's coordinated projects as `{"format":1,"projects":[{"name","path"}]}`, and `--project=<name> --clone=<path>`,
 // alone or after `report --sha`, reads that enrolled project's queue or merge report from the board and repository the
@@ -21,6 +22,7 @@
 //   node scripts/owner-queue.mjs move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>
+//   node scripts/owner-queue.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex>
 //   node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]
 //
 // Without an argument, and with `report`, it writes nothing. `act` writes only the action's route, and only where the queue read again
@@ -33,13 +35,16 @@
 // holds card <n> in a column it applies to and the marker is not in that state already. `approve-deferral` writes the
 // fabraik/owner-deferral commit status on <head> only where the one open pull request from job/<n> is at <head>, its
 // body's review fingerprint is <review> and its review line balances and defers a finding, and not where that approval
-// is already the latest; the coordinator copies <head> and <review> from the question the owner answered. scripts/lib/owner-queue.mjs holds the reading and the
-// routes. Each verb but `report` and `approve-deferral` reads the GitHub account with `gh api user --jq .login`; a
+// is already the latest; the coordinator copies <head> and <review> from the question the owner answered. `approve-settings`
+// writes the fabraik/owner-settings commit status on <head> only where open pull request <n> of this repository is at
+// <head>, based on main, and carries a settings change past Tier 2 whose policy, as fetched main gives it now, is <base>,
+// and not where that approval is already the latest; it takes no `--project`. scripts/lib/owner-queue.mjs holds the reading and the
+// routes. Each verb but `report`, `approve-deferral` and `approve-settings` reads the GitHub account with `gh api user --jq .login`; a
 // failed read, or output that is not one login, leaves the account unknown, which the document tolerates, `act` and
 // `undo` refuse and `move` and `show-first` do not need.
 //
-// Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker or approved the deferral. 1: it could not, or
-// `act`, `relay`, `undo`, `move`, `show-first` or `approve-deferral` refused (the reason is one line on stderr). 2: any other argument shape, refused before any read with
+// Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker, approved the deferral or approved the settings change. 1: it could not, or
+// `act`, `relay`, `undo`, `move`, `show-first`, `approve-deferral` or `approve-settings` refused (the reason is one line on stderr). 2: any other argument shape, refused before any read with
 // the usage line, `report`'s own for a `report` shape and the reads' own for a shape that opens with an option. The queue panel the Herdr add-on installs runs this command in
 // each repository it lists. The environment variable FABRAIK_QUEUE_NOTIFICATIONS steers only the queue document read, with no argument or with
 // `--project` and `--clone`: unset collects the document's `notifications` evidence and `omit` skips its reads and leaves the field out, as the
@@ -55,7 +60,7 @@ import { herdrCommand } from './lib/board-claim.mjs';
 import { relayToCoordinator } from './lib/coordinator.mjs';
 import { coordinatedHomeProjects, enrolledProject, workingHome } from './lib/home-project.mjs';
 import { readCoordinator } from './lib/merge-evidence.mjs';
-import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } from './lib/owner-queue.mjs';
+import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, approveSettings, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } from './lib/owner-queue.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { coordinatorRuntimesOf } from './lib/runtimes.mjs';
 
@@ -65,14 +70,17 @@ const ENROLLED_OPTIONS = { project: { type: 'string' }, clone: { type: 'string' 
 const ACT_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, proposal: { type: 'string' }, ...ENROLLED_OPTIONS };
 const RELAY_OPTIONS = { card: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, ...ENROLLED_OPTIONS };
 const UNDO_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, record: { type: 'string' }, ...ENROLLED_OPTIONS };
-// A refused `report` shape prints its own usage line, so USAGE keeps the form the panel's other verbs are refused with.
+// A refused `report` or `approve-settings` shape prints its own usage line, so USAGE keeps the form the panel's other verbs are
+// refused with.
 const REPORT_USAGE = 'usage: node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]';
+const APPROVE_SETTINGS_USAGE = 'usage: node scripts/owner-queue.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex>';
 const READ_USAGE = 'usage: node scripts/owner-queue.mjs [--projects | --project=<name> --clone=<path>]';
 const NOTIFICATIONS_USAGE = 'usage: FABRAIK_QUEUE_NOTIFICATIONS is unset (collect notification evidence) or omit (skip it)';
 const READ_OPTIONS = { projects: { type: 'boolean' }, ...ENROLLED_OPTIONS };
 const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, version: { type: 'string' }, to: { type: 'string' }, ...ENROLLED_OPTIONS };
 const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, ...ENROLLED_OPTIONS };
 const APPROVE_DEFERRAL_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, review: { type: 'string' } };
+const APPROVE_SETTINGS_OPTIONS = { pull: { type: 'string' }, head: { type: 'string' }, base: { type: 'string' } };
 const REPORT_OPTIONS = { sha: { type: 'string' }, ...ENROLLED_OPTIONS };
 const CARD = /^[1-9]\d*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -163,6 +171,16 @@ function readApproveDeferral(args) {
   return { card: Number(card), head: /** @type {string} */ (head), review: /** @type {string} */ (review) };
 }
 
+// The `approve-settings` request, or null for any other shape: a positive pull request number, a head of 40 lowercase hex
+// and a settings policy of 64 lowercase hex, with no other option or operand.
+function readApproveSettings(args) {
+  const values = strictValues(args, APPROVE_SETTINGS_OPTIONS);
+  if (values === null) return null;
+  const { pull, head, base } = values;
+  if (!CARD.test(pull ?? '') || !HEAD.test(head ?? '') || !DIGEST.test(base ?? '')) return null;
+  return { pull: Number(pull), head: /** @type {string} */ (head), base: /** @type {string} */ (base) };
+}
+
 // A Home's enrolled project as `--project` and `--clone` name it, `{}` where neither is given, or null where only one is
 // or either is empty.
 /** @param {{ project?: string, clone?: string }} values */
@@ -223,9 +241,10 @@ export function main(args = process.argv.slice(2), output = console, relay = und
   else if (verb === 'move') request = readMove(args.slice(1));
   else if (verb === 'show-first') request = readShowFirst(args.slice(1));
   else if (verb === 'approve-deferral') request = readApproveDeferral(args.slice(1));
+  else if (verb === 'approve-settings') request = readApproveSettings(args.slice(1));
   else if (verb === 'report') request = readReport(args.slice(1));
   if (request === null) {
-    output.error(verb === 'report' ? REPORT_USAGE : verb?.startsWith('--') ? READ_USAGE : USAGE);
+    output.error(verb === 'report' ? REPORT_USAGE : verb === 'approve-settings' ? APPROVE_SETTINGS_USAGE : verb?.startsWith('--') ? READ_USAGE : USAGE);
     return 2;
   }
   // The read verb collects the queue document; `--projects` lists the Home's projects instead.
@@ -259,6 +278,10 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     }
     if (verb === 'approve-deferral') {
       approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec });
+      return 0;
+    }
+    if (verb === 'approve-settings') {
+      approveSettings({ .../** @type {NonNullable<ReturnType<typeof readApproveSettings>>} */ (fields), output, executor: ghExec, git: run });
       return 0;
     }
     // The read verb on GitHub reads the login with the board's opening reads, started together through `ghStart`.

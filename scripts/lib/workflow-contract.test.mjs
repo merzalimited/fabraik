@@ -322,26 +322,32 @@ test('ANTI-REGRESSION both runtimes carry the settings-save ask rule for both sp
   if (PRESENT.includes('claude')) {
     for (const path of sources('.claude/settings.json')) {
       assert.deepEqual(JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).permissions.ask,
-        ['Bash(node scripts/settings.mjs main *)', 'Bash(node ./scripts/settings.mjs main *)'], `${path} asks before a save`);
+        ['Bash(node scripts/settings.mjs main *)', 'Bash(node ./scripts/settings.mjs main *)',
+          'Bash(node scripts/owner-queue.mjs approve-settings *)', 'Bash(node ./scripts/owner-queue.mjs approve-settings *)'], `${path} asks before a save and a settings approval`);
     }
   }
   const rules = '.codex/rules/settings.rules';
   assert.ok(readManifest(ROOT).entries.some(({ path }) => path === rules), `the manifest lists ${rules}`);
   if (!PRESENT.includes('codex')) return;
   const justification = 'A settings save pushes to main; the owner approves each exact change';
+  const approvalJustification = 'A settings approval lets a change past Tier 2 reach main; the owner approves each exact change';
+  const approvalMatch = (script) => `node ${script} approve-settings --pull=7 --head=${'a'.repeat(40)} --base=${'b'.repeat(64)}`;
   for (const path of sources(rules)) {
     assert.ok(existsSync(resolve(ROOT, path)), `${path} exists`);
     const code = readFileSync(resolve(ROOT, path), 'utf8').split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
     const lists = (field) => [...code.matchAll(new RegExp(`\\b${field}\\s*=\\s*(\\[[^\\]]*\\])`, 'g'))]
       .map((match) => JSON.parse(match[1].replace(/,\s*\]$/, ']')));
     const strings = (field) => [...code.matchAll(new RegExp(`\\b${field}\\s*=\\s*"([^"]*)"`, 'g'))].map((match) => match[1]);
-    assert.equal(code.match(/prefix_rule\(/g)?.length, 2, `${path} holds two prefix_rules`);
+    assert.equal(code.match(/prefix_rule\(/g)?.length, 4, `${path} holds four prefix_rules`);
     assert.doesNotMatch(code, /"(allow|forbidden)"/, `${path} neither allows nor forbids`);
-    assert.deepEqual(lists('pattern'), [['node', 'scripts/settings.mjs', 'main'], ['node', './scripts/settings.mjs', 'main']], path);
-    assert.deepEqual(strings('decision'), ['prompt', 'prompt'], path);
-    assert.deepEqual(strings('justification'), [justification, justification], path);
-    assert.deepEqual(lists('match'), [['node scripts/settings.mjs main waitForOwner=always'], ['node ./scripts/settings.mjs main waitForOwner=always']], path);
-    assert.deepEqual(lists('not_match'), [['node scripts/settings.mjs machine cap=2'], ['node scripts/settings.mjs machine cap=2']], path);
+    assert.deepEqual(lists('pattern'), [['node', 'scripts/settings.mjs', 'main'], ['node', './scripts/settings.mjs', 'main'],
+      ['node', 'scripts/owner-queue.mjs', 'approve-settings'], ['node', './scripts/owner-queue.mjs', 'approve-settings']], path);
+    assert.deepEqual(strings('decision'), ['prompt', 'prompt', 'prompt', 'prompt'], path);
+    assert.deepEqual(strings('justification'), [justification, justification, approvalJustification, approvalJustification], path);
+    assert.deepEqual(lists('match'), [['node scripts/settings.mjs main waitForOwner=always'], ['node ./scripts/settings.mjs main waitForOwner=always'],
+      [approvalMatch('scripts/owner-queue.mjs')], [approvalMatch('./scripts/owner-queue.mjs')]], path);
+    assert.deepEqual(lists('not_match'), [['node scripts/settings.mjs machine cap=2'], ['node scripts/settings.mjs machine cap=2'],
+      ['node scripts/owner-queue.mjs approve-deferral --card=7'], ['node ./scripts/owner-queue.mjs approve-deferral --card=7']], path);
   }
 });
 

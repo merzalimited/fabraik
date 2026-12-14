@@ -1,4 +1,5 @@
-# Codex prompts before a settings save, which pushes a commit to main, so the owner approves each exact change.
+# Codex prompts before a settings save, which pushes a commit to main, and before the approval of a settings change past
+# Tier 2, so the owner approves each exact change.
 # Known limit: an accident-catcher. It reads the two plain spellings below; a spelling it does not read, such as an
 # absolute script path or a wrapping shell, is not caught.
 prefix_rule(
@@ -15,4 +16,20 @@ prefix_rule(
     justification="A settings save pushes to main; the owner approves each exact change",
     match=["node ./scripts/settings.mjs main waitForOwner=always"],
     not_match=["node scripts/settings.mjs machine cap=2"],
+)
+
+prefix_rule(
+    pattern=["node", "scripts/owner-queue.mjs", "approve-settings"],
+    decision="prompt",
+    justification="A settings approval lets a change past Tier 2 reach main; the owner approves each exact change",
+    match=["node scripts/owner-queue.mjs approve-settings --pull=7 --head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --base=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+    not_match=["node scripts/owner-queue.mjs approve-deferral --card=7"],
+)
+
+prefix_rule(
+    pattern=["node", "./scripts/owner-queue.mjs", "approve-settings"],
+    decision="prompt",
+    justification="A settings approval lets a change past Tier 2 reach main; the owner approves each exact change",
+    match=["node ./scripts/owner-queue.mjs approve-settings --pull=7 --head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --base=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+    not_match=["node ./scripts/owner-queue.mjs approve-deferral --card=7"],
 )

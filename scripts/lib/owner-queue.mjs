@@ -66,7 +66,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { assessReviewBody, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { assessReviewBody, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, SETTINGS_CONTEXT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -996,6 +996,50 @@ export function approveDeferral({ card, head, review, output, executor }) {
     throw new Error(`card ${card}: the deferral approval was not written: ${cause(error)}`);
   }
   output.log(`owner-queue: card ${card}: deferral approved at ${head}`);
+}
+
+/**
+ * Writes the owner's approval of the settings change past Tier 2 that pull request `pull` carries: the commit status
+ * SETTINGS_CONTEXT on `head`, its description naming `base`, the settings policy the owner was shown. It writes only where
+ * the pull request is open in the configured repository, from the same repository, based on main and at `head`, the head
+ * is local, its settings change is held and `base` is the policy fetched main gives it now. Logs
+ * `owner-queue: pull request #<n>: settings change approved at <head>`, or `already approved` where the latest status at
+ * `head` already names that policy and it wrote nothing. Throws one line, writing nothing, for any other pull request,
+ * head or policy, an unreadable reply, or a failed write.
+ * @param {{ pull: number, head: string, base: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, git: (args: string[]) => string }} request
+ */
+export function approveSettings({ pull, head, base, output, executor, git }) {
+  const repository = queueRepository(executor, undefined);
+  const { nameWithOwner } = repository;
+  const label = `pull request #${pull}`;
+  let view;
+  try {
+    view = JSON.parse(executor(['pr', 'view', String(pull), '--repo', nameWithOwner, '--json', 'number,state,isCrossRepository,baseRefName,headRefOid']));
+  } catch (error) {
+    throw new Error(`${label} cannot be read: ${cause(error)}`);
+  }
+  if (view?.number !== pull || view.state !== 'OPEN') throw new Error(`${label} is not open in ${nameWithOwner}`);
+  if (view.isCrossRepository !== false) throw new Error(`${label} is not from ${nameWithOwner}`);
+  if (view.baseRefName !== 'main') throw new Error(`${label} is not based on main`);
+  if (view.headRefOid !== head) throw new Error(`${label} is at ${view.headRefOid}, not ${head}: ask the owner about its current head`);
+  try {
+    git(['--no-replace-objects', 'cat-file', '-e', `${head}^{commit}`]);
+  } catch {
+    throw new Error(`the head ${head} of ${label} is not local: fetch it`);
+  }
+  const verdict = settingsVerdict({ git, head, repository });
+  if (verdict.change !== 'held') throw new Error(`${label} holds no settings change past Tier 2 at ${head}`);
+  if (verdict.policy !== base) throw new Error(`the settings policy is now ${verdict.policy}, not ${base}: ask the owner about the current policy`);
+  if (readSettingsApproval(head, { exec: executor, repository }) === base) {
+    output.log(`owner-queue: ${label}: settings change already approved at ${head}`);
+    return;
+  }
+  try {
+    executor(['api', `repos/${nameWithOwner}/statuses/${head}`, '-f', 'state=success', '-f', `context=${SETTINGS_CONTEXT}`, '-f', `description=Owner approved settings change at policy ${base}`]);
+  } catch (error) {
+    throw new Error(`${label}: the settings approval was not written: ${cause(error)}`);
+  }
+  output.log(`owner-queue: ${label}: settings change approved at ${head}`);
 }
 
 const COMMIT = new RegExp(`^${COMMIT_TEXT}$`);
