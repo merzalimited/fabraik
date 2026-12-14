@@ -826,8 +826,8 @@ Seat names, clone paths, model names and commit hashes use Herdr's interface fon
 - A problem note is a `foreground` line starting "Problem:", on the faint `blocked` tint with a 2 wide `blocked` left
   edge; one stands under the scope bar for each project or cap that could not be read, above the column.
 - Esc collapses the open seat and returns focus to its Edit, else closes the overlay. Tab and Shift-Tab wrap inside the
-  view and never reach the window behind it. The column scrolls with the keyboard, and Enter or Space presses the
-  focused control.
+  view and never reach the window behind it. Enter or Space presses the focused control; Herdr scrolls the column only
+  with the wheel or scrollbar.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes, and no monospace beyond what this section
   names.
 

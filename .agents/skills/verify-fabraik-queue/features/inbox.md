@@ -19,7 +19,7 @@ flat rows. Its header holds the Decisions, Floor and Settings controls that open
 
 - After the install's switch to the `fabraik` layout, press the Inbox button beside Files in the tab bar. The Inbox
   opens in the panel area at the window's right.
-- Close on a Decisions, Floor or Board overlay returns to it.
+- Close on a Decisions, Floor, Board or Settings overlay returns to it; closing Settings, by Close or Esc, also gives the keyboard back to the Inbox's Settings control.
 
 ## Driving it with the private sway seat
 

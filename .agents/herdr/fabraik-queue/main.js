@@ -167,6 +167,11 @@ const DIGEST_ID = "fabraik-queue-digest-";
 const SHEET_CONTEXT = "FabraikQueueSheet";
 const SHEET_NEXT = "fabraik-queue-sheet-next";
 const SHEET_PREV = "fabraik-queue-sheet-prev";
+const SETTINGS_CONTEXT = "FabraikQueueSettings";
+const SETTINGS_NEXT = "fabraik-queue-settings-next";
+const SETTINGS_PREV = "fabraik-queue-settings-prev";
+const SETTINGS_VIEW_ID = "fabraik-queue-settings-view";
+const SETTINGS_END_ID = "fabraik-queue-settings-end";
 const PANEL_CONTEXT = "FabraikQueuePanel";
 const PASTE = "fabraik-queue-paste";
 // A merge report's chips by outcome, and the sentences of why it did not wait that hold whatever its level and screen.
@@ -589,6 +594,9 @@ const roleChip = (t, role, label, dotted = false, compact = false) => chipBox(co
 const countChip = (t, role, text, compact = false) => div().flex_none().h(16).px(compact ? 6 : 5).rounded(4).flex().items_center().justify_center()
   .font_family(monoFace()).text_size(compact ? 10.5 : 11).font_semibold().text_color(compact ? ink(t, role) : t.foreground).bg(tint(t, role))
   .when(compact, (el) => el.border_1().border_color(tint(t, role))).child(text);
+
+// The count of Settings closes, which every copy shares; a change the Inbox did not start with gives it the keyboard.
+const SETTINGS_CLOSED_KEY = "fabraik-queue.settings-closed";
 
 // Herdr holds the merges the owner has seen under one shared key, `{ "<repository>@<sha>": "<ISO time>" }`, so every view
 // and a restarted copy find them; each write drops the marks older than 48 hours. A store that is no such record reads as
@@ -1292,8 +1300,8 @@ function young(cache) {
 /** @typedef {any} SettingsRead The parsed `queue.mjs settings-read` output, which `readSettings` checks field by field; any because it is parsed JSON. */
 /** @typedef {{ read: SettingsRead | null, failure: string | null, reading: boolean, scope: string | null, box: Handle, capRead: string | null,
  *   saving: boolean, attempt: string | null, receipt: boolean, capProblem: string | null, saveFailure: string | null,
- *   runtime: string | null, changedOnly: boolean, open: { repository: string, runtime: string, seat: string } | null, turns: Handle | null,
- *   drafts: Map<string, Record<string, unknown>>, seatSave: SeatSave | null }} SettingsState The Settings view's state. */
+ *   runtime: string | null, changedOnly: boolean, open: { repository: string, runtime: string, seat: string } | null,
+ *   escaped: { repository: string, runtime: string, seat: string } | null, turns: Handle | null, drafts: Map<string, Record<string, unknown>>, seatSave: SeatSave | null }} SettingsState The Settings view's state. */
 /** @typedef {{ repository: string, saving: boolean, commit: string | null, failure: string | null }} SeatSave A project's seat save: running, or what it ended with. */
 /** @typedef {any} Handle A focus handle, task or other object Herdr's kit hands the panel, which ships no declarations; any because Herdr's kit has no types. */
 /** @typedef {{ key: string, board: { repository: string }, card: { card: unknown }, from: string | null, rank: unknown, count: number, moves: unknown, places: boolean, at: { x: number, y: number }, pointer: unknown,
@@ -1368,16 +1376,31 @@ export default class Queue extends View {
     /** @type {Set<string>} */
     this.dockRows = new Set();
     this.focusHandle = cx.focus_handle();
-    // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc.
-    if (this.overlay !== null) this.focusHandle.focus();
-    // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's own deeper context, run first. The
-    // paste shortcuts, which Herdr binds only to its terminals, run the panel's own paste. A reload binds them again,
-    // which changes nothing.
+    // The Settings view's Tab trap: the view, its first control (the Decisions tab) and the end stop after its last; and the
+    // Edit or Collapse control that Esc gives the keyboard to as it collapses a seat. Null in another view.
+    const trapped = this.view === "settings";
+    this.settingsFocus = trapped ? cx.focus_handle() : null;
+    this.settingsFirst = trapped ? cx.focus_handle() : null;
+    this.settingsEnd = trapped ? cx.focus_handle() : null;
+    this.seatReturn = trapped ? cx.focus_handle() : null;
+    // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc, and in Settings for Tab.
+    if (this.overlay !== null) (this.settingsFocus ?? this.focusHandle).focus();
+    // The Inbox's Settings control, which takes the keyboard when a Settings close changes the shared count from the
+    // value its first render records, so a close from before the Inbox started moves nothing; null in a view. The count
+    // stays null until that render records it.
+    this.inboxReturn = this.view === "panel" ? cx.focus_handle() : null;
+    /** @type {{ count: unknown } | null} */
+    this.settingsCloses = null;
+    // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's and the Settings view's own deeper
+    // contexts, run first. The paste shortcuts, which Herdr binds only to its terminals, run the panel's own paste. A reload
+    // binds them again, which changes nothing.
     cx.bind_keys([
       { keystroke: "ctrl-shift-v", action: PASTE, context: PANEL_CONTEXT },
       { keystroke: "shift-insert", action: PASTE, context: PANEL_CONTEXT },
       { keystroke: "tab", action: SHEET_NEXT, context: SHEET_CONTEXT },
       { keystroke: "shift-tab", action: SHEET_PREV, context: SHEET_CONTEXT },
+      { keystroke: "tab", action: SETTINGS_NEXT, context: SETTINGS_CONTEXT },
+      { keystroke: "shift-tab", action: SETTINGS_PREV, context: SETTINGS_CONTEXT },
     ]);
     // Each opening's return handle is also its identity for delayed motion callbacks.
     this.sheetOpen = false;
@@ -1456,8 +1479,8 @@ export default class Queue extends View {
     // The Settings view's own state: the latest `settings-read` (null before one lands), why the latest read failed, whether
     // one runs, the scope drawn (null for This machine, else a project's repository), the cap box with the cap last read or
     // saved, the cap save in flight, the value it last tried, the receipt of a saved cap, and why a save was refused or failed;
-    // then the runtime whose seats show (null for the project's first), the Changed only filter, the one open seat and its
-    // Turns box, each seat's draft by `seatKey`, and the latest seat save. Only the Settings view reads it; another view holds none, which no code of the Settings view's reaches.
+    // then the runtime whose seats show (null for the project's first), the Changed only filter, the one open seat, the seat Esc
+    // last collapsed, the open seat's Turns box, each seat's draft by `seatKey`, and the latest seat save. Only the Settings view reads it; another view holds none, which no code of the Settings view's reaches.
     /** @type {SettingsState} */
     this.settings = /** @type {SettingsState} */ (this.view === "settings" ? this.newSettings() : null);
     // The panel only loads the saved queue it finds, for its deliver menus. A view opening draws a clean read begun under 30
@@ -1758,7 +1781,7 @@ export default class Queue extends View {
   newSettings() {
     const settings = { read: null, failure: null, reading: false, scope: null, box: InputState.new({ placeholder: "off or a number" }),
       capRead: null, saving: false, attempt: null, receipt: false, capProblem: null, saveFailure: null,
-      runtime: null, changedOnly: false, open: null, turns: null, drafts: new Map(), seatSave: null };
+      runtime: null, changedOnly: false, open: null, escaped: null, turns: null, drafts: new Map(), seatSave: null };
     settings.box.on("submit", (_event, cx) => this.saveCap(cx));
     return settings;
   }
@@ -2295,19 +2318,29 @@ export default class Queue extends View {
     });
   }
 
-  // Moves focus one step inside the sheet. The end stop after the body marks the place past its last control, whatever the
-  // body draws, so a step onto it goes on to Close, and a step back from Close or the sheet itself starts from it; Herdr's
-  // own order takes every other step.
-  moveInSheet(backward) {
+  // Moves focus one step inside the trap of the sheet (`first` its Close) or the Settings view (`first` its Decisions tab),
+  // `container` the trap itself. The end stop after its last control marks the place past it, whatever the trap draws, so a
+  // step onto it goes on to `first`, and a step back from `first` or the trap itself starts from it; Herdr's own order
+  // takes every other step.
+  moveInTrap(backward, { container, first, end }) {
     if (backward) {
-      if (this.sheetClose.is_focused() || this.sheetFocus.is_focused()) this.sheetEnd.focus();
+      if (first.is_focused() || container.is_focused()) end.focus();
       // @ts-expect-error Herdr's window global has focus_prev, which the DOM Window type lacks
       window.focus_prev();
       return;
     }
     // @ts-expect-error Herdr's window global has focus_next, which the DOM Window type lacks
-    if (!this.sheetEnd.is_focused()) window.focus_next();
-    if (this.sheetEnd.is_focused()) this.sheetClose.focus();
+    if (!end.is_focused()) window.focus_next();
+    if (end.is_focused()) first.focus();
+  }
+
+  // Closes this copy's overlay. Closing Settings also adds one to the shared count of Settings closes, so the Inbox, a
+  // copy of its own, gives the keyboard back to its Settings control; a count that is no safe integer starts again from 0.
+  closeView() {
+    closeOverlay(this.overlay);
+    if (this.view !== "settings") return;
+    const closes = shared(SETTINGS_CLOSED_KEY);
+    setShared(SETTINGS_CLOSED_KEY, (Number.isSafeInteger(closes) ? Number(closes) : 0) + 1);
   }
 
   // A press that replaces the control holding the keyboard, an answer drawing its receipt or Undo, leaves Esc and Tab
@@ -2372,16 +2405,20 @@ export default class Queue extends View {
     cx.notify();
   }
 
-  // Esc ends a drag, closes the sheet, is consumed during its exit, or closes this copy's overlay. In Decisions c clears the digest,
-  // and j selects the next waiting card and k the one before, stopping at each end, with no modifier held; none of them
-  // acts while an input holds the keyboard, where it is typed text, or while the sheet is open, which keeps every key from
-  // the view beneath.
+  // Esc ends a drag, closes the sheet, is consumed during its exit, in Settings collapses the open seat, giving the keyboard to
+  // its Edit, or closes this copy's overlay. In Decisions c clears the digest, and j selects the next waiting card and k the
+  // one before, stopping at each end, with no modifier held; none of them acts while an input holds the keyboard, where it
+  // is typed text, or while the sheet is open, which keeps every key from the view beneath.
   keyDown({ key, modifiers }, cx) {
     if (key === "escape") {
       if (this.drag !== null) this.endDrag(cx);
       else if (this.sheetOpen) this.closeSheet(cx);
       else if (this.sheetClosing) cx.stop_propagation();
-      else if (this.overlay !== null) closeOverlay(this.overlay);
+      else if (this.view === "settings" && this.settings.open !== null) {
+        this.settings.escaped = this.settings.open;
+        this.collapseSeat(cx);
+        this.seatReturn.focus();
+      } else if (this.overlay !== null) this.closeView();
       return;
     }
     if (this.view !== "decisions" || this.state.kind !== "read") return;
@@ -3208,15 +3245,19 @@ export default class Queue extends View {
 
   // A seat's row: its name in a 178 wide column, its values, Changed while main differs from its release default and Not
   // saved yet while its draft differs from main, and Edit, or Collapse on the open seat, whose row takes `popover` under a
-  // 3 wide `accent` bar above its editor.
+  // 3 wide `accent` bar above its editor. The open seat's control, or with none open that of the seat Esc last collapsed,
+  // is the one Esc gives the keyboard to.
   seatRow(t, project, seat, staged, open, off) {
+    const back = this.settings.open ?? this.settings.escaped;
+    const returns = back !== null && seatKey(back.repository, back) === seatKey(project.repository, seat);
     const row = h_flex().w_full().min_h(40).px(12).py(6).gap(12).items_center()
       .child(div().flex_none().w(178).truncate().font_semibold().child(seat.seat))
       .child(mutedLine(t, this.seatSummary(project, seat, this.seatValues(project, seat))).flex_1().min_w(0).truncate())
       .when(seat.changed.length > 0, (el) => el.child(roleChip(t, t.accent, "Changed")))
       .when(staged, (el) => el.child(roleChip(t, t.working, "Not saved yet")))
       .child(controlButton(t, `fabraik-queue-seat-${seat.runtime}-${seat.seat}`, open ? "Collapse" : "Edit",
-        (_event, cx) => (open ? this.collapseSeat(cx) : this.expandSeat(project, seat, cx))).accessibility_label(`${open ? "Collapse" : "Edit"} ${seat.seat}`));
+        (_event, cx) => (open ? this.collapseSeat(cx) : this.expandSeat(project, seat, cx))).accessibility_label(`${open ? "Collapse" : "Edit"} ${seat.seat}`)
+        .when(returns, (el) => el.track_focus(this.seatReturn)));
     if (!open) return v_flex().w_full().child(row);
     return h_flex().w_full().items_stretch().bg(t.popover)
       .child(div().flex_none().w(3).bg(t.accent))
@@ -3314,7 +3355,7 @@ export default class Queue extends View {
   // of the view showing. The current one is semibold foreground text on `raised` and, off, takes no press; the Board tab is
   // off while it has no project to open. The Decisions tab ends with the waiting count, a monospace chip in done's shade on
   // its tint, once a read is loaded, and draws none while the read has a problem. All are beneath the sheet, so inert,
-  // while one is open.
+  // while one is open. In Settings the Decisions tab, never current or off there, is the first control of its Tab trap.
   viewTabs(t, cache) {
     const repository = this.boardTarget(cache);
     const tabs = [
@@ -3333,7 +3374,8 @@ export default class Queue extends View {
             .border_color(t.border).text_color(t.foreground).font_semibold().accessibility_label(`${name}, current view`);
         }
         return ghostButton(t, `${VIEW_TAB_ID}${view}`, label,
-          this.sheetOpen ? null : () => openView(view, view === "board" ? repository : undefined), off).h(26).px(11).rounded(5).font_medium();
+          this.sheetOpen ? null : () => openView(view, view === "board" ? repository : undefined), off).h(26).px(11).rounded(5).font_medium()
+          .when(view === "decisions" && this.settingsFirst !== null, (el) => el.track_focus(this.settingsFirst));
       }));
   }
 
@@ -3361,7 +3403,7 @@ export default class Queue extends View {
         this.sheetOpen ? null : (_event, cx) => (settings ? this.readSettings(cx) : this.refresh(cx))).w(26).h(26).px(0).rounded(5)
         .accessibility_label(label))
       .when(this.overlay !== null, (el) => el.child(ghostButton(t, VIEW_CLOSE_ID, svg(X).size(14).flex_none(),
-        this.sheetOpen ? null : () => closeOverlay(this.overlay)).w(26).h(26).px(0).rounded(5).accessibility_label("Close overlay")
+        this.sheetOpen ? null : () => this.closeView()).w(26).h(26).px(0).rounded(5).accessibility_label("Close overlay")
         .tooltip("Close (Esc)")));
   }
 
@@ -3939,7 +3981,8 @@ export default class Queue extends View {
       this.closeSheet(cx);
       cx.stop_propagation();
     });
-    const tab = (backward) => this.sheetAction((_event, cx) => { this.moveInSheet(backward); cx.stop_propagation(); });
+    const trap = { container: this.sheetFocus, first: this.sheetClose, end: this.sheetEnd };
+    const tab = (backward) => this.sheetAction((_event, cx) => { this.moveInTrap(backward, trap); cx.stop_propagation(); });
     return [
       div().absolute().inset_0().bg(t.chrome + SHADE_ALPHA),
       v_flex().id(SHEET_ID).absolute().top(0).right(0).bottom(0).w(SHEET_WIDTH).max_w(SHEET_MAX_WIDTH)
@@ -4194,11 +4237,22 @@ export default class Queue extends View {
           .children(cache ? lines : []))
         .when(this.sheetOpen || this.sheetClosing, (el) => el.children(this.sheet(t, cache, readAge)));
     }
-    // The Settings view draws its own state, with no queue read to wait on.
+    // The Settings view draws its own state, with no queue read to wait on, inside its Tab trap, whose end stop follows the
+    // footer.
     if (this.view === "settings") {
-      return page
+      const trap = { container: this.settingsFocus, first: this.settingsFirst, end: this.settingsEnd };
+      const tab = (backward) => (_action, cx) => { this.moveInTrap(backward, trap); cx.stop_propagation(); };
+      return page.child(v_flex().id(SETTINGS_VIEW_ID).flex_1().min_h(0).track_focus(this.settingsFocus)
+        .key_context(SETTINGS_CONTEXT).on_action(SETTINGS_NEXT, tab(false)).on_action(SETTINGS_PREV, tab(true))
         .child(this.viewHeader(t, cache, this.settingsHeader(t), this.settings.read?.readAt ?? null))
-        .children(this.settingsLines(t));
+        .children(this.settingsLines(t))
+        .child(div().id(SETTINGS_END_ID).track_focus(this.settingsEnd).tab_stop(true)));
+    }
+    // A Settings close another copy counted since this Inbox last looked gives its Settings control the keyboard, once.
+    const closes = shared(SETTINGS_CLOSED_KEY);
+    if (this.settingsCloses === null || closes !== this.settingsCloses.count) {
+      if (this.settingsCloses !== null) this.inboxReturn.focus();
+      this.settingsCloses = { count: closes };
     }
     const viewControl = (view, label) => ghostButton(t, `fabraik-queue-open-${view}`, label, () => openView(view));
     const inbox = this.inboxItems(cx);
@@ -4210,7 +4264,7 @@ export default class Queue extends View {
         .child(h_flex().items_center().gap(2)
           .child(viewControl("decisions", "Decisions"))
           .child(viewControl("floor", "Floor"))
-          .child(viewControl("settings", "Settings"))))
+          .child(viewControl("settings", "Settings").track_focus(this.inboxReturn))))
       .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar().bg(t.canvas).px(10).py(12).gap(16)
         .children(this.inboxLines(t, inbox)));
   }
