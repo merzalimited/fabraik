@@ -89,7 +89,7 @@ export const BOARD_HELP = [
   '  --closeout                  the strict proof gate: the scan alone',
   '  --intake <folder>           the board line and one summary per card on stdout, each card\'s full text in <folder>, the outcome on stderr',
   "  --waits <card>              whether the card's saved write-up at HEAD and its marker on the board hold its merge for the owner",
-  '  --herdr                     after --waits <card>, the verdict for a Herdr job, where only check, screenshot and the marker hold',
+  '  --herdr                     after --waits <card>, the verdict for a Herdr job, where only check, screenshot, settings and the marker hold',
   '  --before-ready              after --waits <card>, judge the declared run-before-merge check for Ready',
   '  --before-merge <pr>         after --waits <card>, require a matching pass in the saved write-up and pull request <pr>',
   '  --project <name>            from a home, a listing, --closeout, --intake or --waits on the board of its listed project <name>; GitHub Projects only',
