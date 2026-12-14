@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { lockLeadFile } from './cap-lock.mjs';
@@ -2522,11 +2522,16 @@ test('docs preview gives each invocation its own workspace and removes only its 
   assert.equal(seen.length, 2);
   const [first, next] = seen;
   assert.notEqual(first.cwd, next.cwd, 'each invocation has its own workspace');
+  // The build is handed the product's long physical path, which Git prints: macOS reaches its temporary folder through a
+  // link, and Windows names it by an 8.3 short name.
+  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: target, encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(top.status, 0, top.stderr);
+  const physical = normalize(top.stdout.trim());
   for (const { command, args, cwd, root } of seen) {
     assert.equal(command, 'npm');
     assert.deepEqual(args, ['run', 'docs:open']);
     assert.equal(dirname(dirname(cwd)), parent, 'the workspace sits in the docs-preview folder');
-    assert.equal(root, target);
+    assert.equal(root, physical);
   }
   assert.equal(first.firstIntactDuringSecond, true, 'the first workspace was intact while the second ran');
   assert.equal(first.secondAbsentAfter, true, 'the second workspace was removed as its own run ended');
