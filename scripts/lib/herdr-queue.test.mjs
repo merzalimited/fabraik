@@ -14178,3 +14178,98 @@ test('delegate check names the window and a waiting Class-B ask, and refuses a r
   assert.equal(run('delegate', 'off').status, 0);
   refused('t1', '');
 });
+
+// Expectations from card #368's plan, slice 4 and decision 9, as the coordinator settled them: the digest's header (the count
+// pluralised, withdrawn attempts counted, every time as an ISO string of the stored milliseconds) and one line per answered
+// ask in audit order, each with what the runtime's own receipt proves. Audit lines are written as `delegate on` and the
+// relay write them; the answers' bytes are the ones their audited hash covers.
+// new behaviour
+test("the morning digest reports each window's Chief answers with their runtime delivery receipt, keeps an earlier window reportable and fails loudly on an invalid audit", {
+  skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
+}, (t) => {
+  const { home, state } = temporaryHome(t);
+  const { run } = codexAnswerCommand(t, home);
+  const iso = (ms) => new Date(ms).toISOString();
+  const [W0, W1, W2] = ['a0', 'a1', 'b2'].map((pair) => pair.repeat(16));
+  const base = Date.UTC(2026, 11, 14, 22, 0, 0);
+  const minute = (n) => base + n * 60_000;
+  const window = (id, from, to) => ({ event: 'opened', window: id, chief: CHIEF, openedAt: minute(from), until: minute(to) });
+
+  // One answer as the relay publishes it: the Chief record's exact bytes, which the audited hash covers.
+  const answerBytes = (askId, q, label) => `${JSON.stringify(chiefRecord(askId, choose(q, label), W1))}\n`;
+  const audited = (window_, n, askId, q, label, bytes) => appendChiefAudit(state, { event: 'answered', window: window_, at: minute(n), askId,
+    terminal: 't1', repository: A, worktree: join(A, 'job-857'), card: '857', checkpoint: q.header, label, answer: sha256(bytes) });
+  const ask = (n, q, files, fields) => writeAsk(home, 't1', n, { fields: { questions: [q], ...fields }, files });
+  const [delivered, codex, taken, withdrawn, waiting] = [1, 2, 3, 4, 5].map(askIdOf);
+  const forClaude = (n, q, label, files) => {
+    const bytes = answerBytes(askIdOf(n), q, label);
+    ask(n, q, { answer: bytes, ...files });
+    return bytes;
+  };
+
+  appendChiefAudit(state, window(W0, 0, 60));
+  appendChiefAudit(state, { event: 'closed', window: W0, at: minute(30) });
+  appendChiefAudit(state, window(W1, 100, 700));
+  const deliveredBytes = forClaude(1, EXTRA_PASS, 'Run one more pass', { taken: TAKEN, end: DELIVERED });
+  audited(W1, 110, delivered, EXTRA_PASS, 'Run one more pass', deliveredBytes);
+  const codexBytes = answerBytes(codex, SIMPLIFY, 'Remove as proposed');
+  ask(2, SIMPLIFY, { answer: codexBytes, taken: TAKEN, end: { reason: 'sent-to-codex', via: 'chief' } }, { toolName: 'request_user_input' });
+  audited(W1, 120, codex, SIMPLIFY, 'Remove as proposed', codexBytes);
+  const takenBytes = forClaude(3, TRADE_OFF, 'Option A', { taken: TAKEN });
+  audited(W1, 130, taken, TRADE_OFF, 'Option A', takenBytes);
+  // The withdrawn attempt was audited and its link failed, so the ask holds no answer.
+  ask(4, EXTRA_PASS, {});
+  audited(W1, 140, withdrawn, EXTRA_PASS, 'Run one more pass', answerBytes(withdrawn, EXTRA_PASS, 'Run one more pass'));
+  appendChiefAudit(state, { event: 'withdrawn', window: W1, askId: withdrawn, at: minute(141) });
+  // Ask A was forwarded in W1 and stays waiting there; W2 answers it.
+  ask(5, EXTRA_PASS, {});
+  appendChiefAudit(state, { event: 'closed', window: W1, at: minute(300) });
+  appendChiefAudit(state, window(W2, 400, 900));
+  const lateBytes = answerBytes(waiting, EXTRA_PASS, 'Run one more pass').replace(W1, W2);
+  writeFileSync(join(askFolder(home, 't1', waiting), 'answer.json'), lateBytes);
+  writeFileSync(join(askFolder(home, 't1', waiting), 'taken.json'), JSON.stringify(TAKEN));
+  writeFileSync(join(askFolder(home, 't1', waiting), 'end.json'), JSON.stringify(DELIVERED));
+  audited(W2, 410, waiting, EXTRA_PASS, 'Run one more pass', lateBytes);
+
+  const line = (n, checkpoint, label, delivery) => `${iso(minute(n))} ${A} card #857 ${checkpoint}: ${label} (${delivery})`;
+  const printed = (result, lines) => {
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+    assert.equal(result.stderr, '');
+    assert.equal(result.stdout, `${lines.join('\n')}\n`);
+  };
+
+  // The newest window by default.
+  printed(run('delegate', 'digest'), [
+    `Chief delegation window ${W2} from ${iso(minute(400))} to ${iso(minute(900))}: 1 delegated decision`,
+    line(410, 'B extra pass', 'Run one more pass', 'delivered'),
+  ]);
+  // An earlier window by its id: its answers in audit order, its withdrawn attempt, and no line for the ask it left waiting.
+  printed(run('delegate', 'digest', W1), [
+    `Chief delegation window ${W1} from ${iso(minute(100))} to ${iso(minute(700))}, closed at ${iso(minute(300))}: 4 delegated decisions`,
+    line(110, 'B extra pass', 'Run one more pass', 'delivered'),
+    line(120, 'B simplify', 'Remove as proposed', 'delivered'),
+    line(130, 'B trade-off', 'Option A', 'taken, delivery unconfirmed'),
+    line(140, 'B extra pass', 'Run one more pass', 'withdrawn'),
+  ]);
+  // A window that answered nothing.
+  printed(run('delegate', 'digest', W0), [
+    `Chief delegation window ${W0} from ${iso(minute(0))} to ${iso(minute(60))}, closed at ${iso(minute(30))}: no delegated decisions`,
+  ]);
+
+  // An invalid audit line is refused whole, naming its line and what is wrong, and prints nothing.
+  const valid = { event: 'answered', window: W2, at: minute(410), askId: waiting, terminal: 't1', repository: A, worktree: join(A, 'job-857'),
+    card: '857', checkpoint: 'B extra pass', label: 'Run one more pass', answer: sha256(lateBytes) };
+  const { label: _label, ...unlabelled } = valid;
+  const invalid = { 'a repository holding a control sequence': [{ ...valid, repository: '\u001b[2J' }, 'its repository'],
+    'a line lacking a field': [unlabelled, 'its label'] };
+  for (const [why, [entry, field]] of Object.entries(invalid)) {
+    const { home: badHome, state: badState } = temporaryHome(t);
+    const bad = codexAnswerCommand(t, badHome);
+    appendChiefAudit(badState, window(W2, 400, 900));
+    appendChiefAudit(badState, entry);
+    const result = bad.run('delegate', 'digest');
+    assert.equal(result.status, 1, `${why}: ${result.stdout}${result.stderr}`);
+    assert.equal(result.stdout, '', why);
+    assert.equal(result.stderr, `queue: the Chief delegation audit cannot be read: line 2: ${field} is missing or invalid\n`, why);
+  }
+});
