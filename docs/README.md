@@ -34,9 +34,8 @@ captures a decision or measurement.
 | [DESIGN-SYSTEM-HERDR.md](DESIGN-SYSTEM-HERDR.md) | instruction | The Agents delivery controls, queue panel and spaces list patterns of the Herdr add-on. |
 | [DESIGN-SYSTEM-VIEWS.md](DESIGN-SYSTEM-VIEWS.md) | instruction | The Decisions, Floor, Board and Settings views the Herdr queue panel draws over the window. |
 | [brand/README.md](brand/README.md) | explanation | The Fabraik logo set: which logo, mark, icon or favicon file to use where, with its clear space, smallest size, colours and type. |
-| [HTML-RENDERING.md](HTML-RENDERING.md) | instruction | Build and preview the site locally, verify a private hosted release address, find public release documentation and recover a failed private deployment. |
-| [DOCS-CREDENTIAL.md](DOCS-CREDENTIAL.md) | instruction | How to configure, replace or revoke the token that publishes the private documentation site, and what that token reaches. |
-| [DOCS-ACCESS.md](DOCS-ACCESS.md) | instruction | How to protect every address that serves the private documentation site, add or remove a reader and collect live privacy evidence. |
+| [HTML-RENDERING.md](HTML-RENDERING.md) | instruction | Build and preview the site locally, verify a hosted release address, find public release documentation and recover a failed deployment. |
+| [DOCS-CREDENTIAL.md](DOCS-CREDENTIAL.md) | instruction | How to configure, replace or revoke the token that publishes the documentation site, and what that token reaches. |
 | [DOCS-SITE.md](DOCS-SITE.md) | explanation | Background to the documentation site: which file owns each part of it, how a build and a deployment work, hosting cost and evidence limits, why Docusaurus renders it and what its tests prove. |
 | [INSTALL.md](INSTALL.md) | instruction | Routing page: the page and section that hold each part of the install guide. |
 | [GETTING-STARTED.md](GETTING-STARTED.md) | instruction | Tutorial: install Fabraik into a new GitHub repository, ship its setup card, then pick your first product card. |

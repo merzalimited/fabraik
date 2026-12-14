@@ -233,9 +233,9 @@ All `merzalimited/fabraik` jobs use reviewed pull requests; a Tier 2 settings sa
 [Herdr delivery route](.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue) uses
 GitHub's native queue.
 
-The publisher `.github/workflows/fabraik-docs-deploy.yml` runs only on `main` pushes in private `zaingulel/fabraik`, where direct
+The publisher `.github/workflows/fabraik-docs-deploy.yml` runs only on `main` pushes in public `merzalimited/fabraik`, where direct
 pushes skip pull-request checks; [How deployment works](docs/DOCS-SITE.md#how-deployment-works) and
-[Private hosting and recovery](docs/HTML-RENDERING.md#publish-and-verify-an-update) own the rest.
+[Publish and verify an update](docs/HTML-RENDERING.md#publish-and-verify-an-update) own the rest.
 
 For private Fabraik sessions on the laptop, [Runner lifecycle](docs/LOCAL-CI.md#runner-lifecycle) assigns
 `node scripts/ci-runners.mjs recover` at session start and owns the start and stop steps around a merge.

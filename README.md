@@ -70,8 +70,8 @@ Maintainers author each shared file under `src/`, and a copy step installs it at
 Every Markdown document in this repository reads directly on GitHub. To build and read the documentation site,
 including its generated reference tables, on your own machine, follow
 [Build and read](docs/HTML-RENDERING.md#build-and-read). The hosted site at
-[fabraik-docs.pages.dev](https://fabraik-docs.pages.dev/) is private to approved readers.
-[The access manual](docs/DOCS-ACCESS.md) owns reader access, and the site operator holds the private hosting records.
+[fabraik-docs.pages.dev](https://fabraik-docs.pages.dev/) is public, published from `main` as
+[Publish and verify an update](docs/HTML-RENDERING.md#publish-and-verify-an-update) says.
 
 ## Where to go next
 

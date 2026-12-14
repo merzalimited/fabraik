@@ -1,4 +1,4 @@
-name: private documentation deployment
+name: documentation deployment
 
 on:
   push:
@@ -15,8 +15,8 @@ jobs:
   inventory:
     # Lists the release sites the host already serves, so each release site is built once. It runs no checkout and no
     # action, and its listing step alone holds the Cloudflare token.
-    # Each job checks eligibility independently to keep publishing private even if the workflow trigger broadens.
-    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Each job checks eligibility independently, so a fork, another branch, a pull request or a private repository never publishes even if the workflow trigger broadens.
+    if: github.repository == 'merzalimited/fabraik' && github.event.repository.private == false && github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: ${{ vars.DOCS_SITE_ENVIRONMENT }}
     # The run token reads Actions data only, which holds the environment's deployment rules.
     permissions:
@@ -42,6 +42,13 @@ jobs:
             echo "Repository variable DOCS_SITE_ENVIRONMENT must name the protected environment that holds CLOUDFLARE_API_TOKEN; set it as docs/DOCS-CREDENTIAL.md says, then rerun this main workflow." >&2
             exit 1
           fi
+          # The job guard reads the push event's recorded visibility, so this reads it live before any token step.
+          not_public() {
+            echo "GitHub did not confirm that repository $GITHUB_REPOSITORY is public, so the documentation site cannot publish from it; rerun only once GitHub reports it public." >&2
+            exit 1
+          }
+          body=$(gh api "repos/$GITHUB_REPOSITORY") || not_public
+          jq -e '.private == false' <<< "$body" >/dev/null 2>&1 || not_public
           refuse() {
             echo "Environment $DOCS_SITE_ENVIRONMENT does not admit deployments from the sole Branch main rule; configure it as docs/DOCS-CREDENTIAL.md says, then rerun this main workflow." >&2
             exit 1
@@ -110,7 +117,7 @@ jobs:
   catalog:
     # Reads the published releases with the run token, which in this job only this step is handed as GH_TOKEN; it runs
     # only main's own modules.
-    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'merzalimited/fabraik' && github.event.repository.private == false && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -133,7 +140,7 @@ jobs:
     # contents only, and its actions (checkout and setup-node) receive it.
     # It still builds and checks the main site after a failed or skipped inventory. Release sites and the artifact
     # wait for a successful inventory.
-    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.catalog.result == 'success'
+    if: github.repository == 'merzalimited/fabraik' && github.event.repository.private == false && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.catalog.result == 'success'
     needs: [inventory, catalog]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -176,7 +183,7 @@ jobs:
           retention-days: 1
   deploy:
     needs: [build, inventory, catalog]
-    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'merzalimited/fabraik' && github.event.repository.private == false && github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: ${{ vars.DOCS_SITE_ENVIRONMENT }}
     permissions:
       actions: read

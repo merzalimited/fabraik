@@ -40,7 +40,7 @@ command output this page shows comes from the Fabraik source. The page describes
 does not show them.
 
 Follow this tutorial from the checkout for your selected tag. Phase 1 gives you the checkout.
-For a private release, you can also use the matching [private documentation address](HTML-RENDERING.md#release-addresses).
+For a release the public site's [Releases menu](HTML-RENDERING.md#release-addresses) lists, you can also read its versioned site. Otherwise use the checkout.
 
 ## Phase 1: Get your tools ready
 

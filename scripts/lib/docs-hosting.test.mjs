@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
 import { fixtureShell } from './posix-shell.mjs';
 
@@ -34,10 +33,12 @@ function stepShell(step) {
 
 // Fake git, npx, curl and gh that append each call to one log in call order. Each curl call reads its standard input into
 // curl-stdin-<n> and answers with response-<n>.json, so a call nobody prepared an answer for fails. gh api answers only
-// for the environment DOCS_SITE_ENVIRONMENT names, from environment.json and policies.json, and for the comparison of main
+// for the repository itself, from repository.json (a public repository unless a test says otherwise, and a failing call when
+// FAKE_REPOSITORY_FAILS is set), for the environment DOCS_SITE_ENVIRONMENT names, from environment.json and policies.json, and for the comparison of main
 // with SOURCE_SHA, from compare.json, and like GitHub answers 404
 // where that file is absent; it applies --jq as gh does.
 function writeFakeTools(directory) {
+  writeFileSync(path.join(directory, 'repository.json'), '{"private": false}');
   const record = (command) => `{ printf ${command}; printf '\\0%s' "$@"; printf '\\n'; } >> "$FAKE_CALLS/calls"\n`;
   writeFileSync(path.join(directory, 'git'), `#!/bin/bash\n${record('git')}printf '%s\\n' "$FAKE_SHA"\n`, { mode: 0o755 });
   writeFileSync(path.join(directory, 'npx'), `#!/bin/bash\n${record('npx')}exit "\${FAKE_NPX_STATUS:-0}"\n`, { mode: 0o755 });
@@ -65,6 +66,7 @@ function writeFakeTools(directory) {
     'done',
     'environment="repos/$GITHUB_REPOSITORY/environments/$DOCS_SITE_ENVIRONMENT"',
     'case ${endpoint%%\\?*} in',
+    '  "repos/$GITHUB_REPOSITORY") body="$FAKE_CALLS/repository.json"; [[ -z $FAKE_REPOSITORY_FAILS ]] || exit 1 ;;',
     '  "$environment") body="$FAKE_CALLS/environment.json" ;;',
     '  "$environment/deployment-branch-policies") body="$FAKE_CALLS/policies.json" ;;',
     '  "repos/$GITHUB_REPOSITORY/compare/refs/heads/main...$SOURCE_SHA") body="$FAKE_CALLS/compare.json" ;;',
@@ -113,7 +115,7 @@ function runStep(step, env, files = {}) {
   }
 }
 
-test('documentation deployment admits only serialized main work and the approved token', () => {
+test('ANTI-REGRESSION: documentation deployment runs only for pushes to main in public merzalimited/fabraik, with a read-only default token, unpersisted checkout credentials and the approved token', () => {
   const workflow = deploymentWorkflow();
   assert.deepEqual(Object.keys(workflow).sort(), ['concurrency', 'jobs', 'name', 'on', 'permissions']);
   assert.deepEqual(Object.keys(workflow.on), ['push']);
@@ -121,7 +123,7 @@ test('documentation deployment admits only serialized main work and the approved
   assert.deepEqual(workflow.on.push.branches, ['main']);
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.deepEqual(workflow.concurrency, { group: 'docs-site-deploy', 'cancel-in-progress': false });
-  const guard = "github.repository == 'zaingulel/fabraik' && github.event.repository.private == true"
+  const guard = "github.repository == 'merzalimited/fabraik' && github.event.repository.private == false"
     + " && github.event_name == 'push' && github.ref == 'refs/heads/main'";
   assert.deepEqual(Object.keys(workflow.jobs), ['inventory', 'catalog', 'build', 'deploy']);
   const { inventory, catalog, build, deploy } = workflow.jobs;
@@ -236,9 +238,9 @@ test('documentation deployment admits only serialized main work and the approved
   assert.ok(upload.run.trim(), 'Upload step requires an executable body');
 });
 
-test('the private publisher still builds its main site after inventory failure once the catalog succeeds', () => {
+test('the publisher still builds its main site after inventory failure once the catalog succeeds', () => {
   assert.equal(deploymentWorkflow().jobs.build.if,
-    "github.repository == 'zaingulel/fabraik' && github.event.repository.private == true"
+    "github.repository == 'merzalimited/fabraik' && github.event.repository.private == false"
     + " && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.catalog.result == 'success'");
 });
 
@@ -400,7 +402,7 @@ test('the publishing credential page says what a publishing run checks and what 
     .replace(/\s+/g, ' ');
   const sentences = [
     "A publishing run checks the environment's rule, the secret's presence, the variables' form and that the Pages project answers the token.",
-    "It cannot see the project's production branch, the profile's address or the Access sign-in, so only this read-back checks them.",
+    "It cannot see the project's production branch or the profile's address, so only this read-back checks them.",
   ];
   assert.ok(reference.includes(sentences.join(' ')), 'the reference states what a run checks and what only the read-back checks');
   assert.ok(reference.includes("Neither the repository's own Actions secrets nor the organization secrets shared with it hold a secret of that name, which the workflow cannot tell apart and would read whenever the environment lacks its own."),
@@ -799,6 +801,40 @@ test('ANTI-REGRESSION: the credentialed jobs run in the environment DOCS_SITE_EN
   assert.deepEqual(deploy.steps[0], inventory.steps[0], 'both credentialed jobs run the same environment check');
 });
 
+test('ANTI-REGRESSION: each credentialed job\'s environment check refuses a repository GitHub does not report public, before reading the environment', () => {
+  const { inventory, deploy } = deploymentWorkflow().jobs;
+  assert.deepEqual(deploy.steps[0], inventory.steps[0], 'both credentialed jobs run the same environment check');
+  const [check] = inventory.steps;
+  const accepted = 'widgets-docs-production';
+  const environmentFiles = {
+    'environment.json': { id: 161088068, name: accepted, deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } },
+    'policies.json': { total_count: 1, branch_policies: [{ id: 361471, name: 'main', type: 'branch' }] },
+  };
+  const refusal = 'GitHub did not confirm that repository acme/widgets is public, so the documentation site cannot publish from it; '
+    + 'rerun only once GitHub reports it public.';
+  const run = (files, extra = {}) => runStep(check, {
+    GH_TOKEN: 'synthetic-run-token', GITHUB_REPOSITORY: 'acme/widgets', DOCS_SITE_ENVIRONMENT: accepted, ...extra,
+  }, { ...environmentFiles, ...files });
+  const readsEnvironment = (calls) => calls.some((call) => call.some((argument) => argument.includes('/environments/')));
+  const scenarios = [
+    { name: 'a private repository', files: { 'repository.json': { private: true } }, refused: true },
+    { name: 'a public repository', files: { 'repository.json': { private: false } }, refused: false },
+    { name: 'an answer without the field', files: { 'repository.json': { name: 'widgets' } }, refused: true },
+    { name: 'an unreadable answer', files: { 'repository.json': 'not json' }, refused: true },
+    { name: 'a failing call', files: {}, extra: { FAKE_REPOSITORY_FAILS: '1' }, refused: true },
+  ];
+  for (const scenario of scenarios) {
+    const { status, output, calls } = run(scenario.files, scenario.extra);
+    if (!scenario.refused) {
+      assert.equal(status, 0, `${scenario.name}: ${output}`);
+      continue;
+    }
+    assert.notEqual(status, 0, `${scenario.name} stops the job`);
+    assert.ok(output.includes(refusal), `${scenario.name}: ${output}`);
+    assert.ok(!readsEnvironment(calls), `${scenario.name}: the environment is never read`);
+  }
+});
+
 test('ANTI-REGRESSION: publishing stops before the token step unless the named environment admits only the sole Branch main rule', () => {
   const { jobs } = deploymentWorkflow();
   for (const name of ['inventory', 'deploy']) {
@@ -928,139 +964,4 @@ test('documentation upload and inventory refuse a missing or malformed account o
     + 'replace that deployment in the Pages project, then rerun this main workflow.'), live.output);
   assert.doesNotMatch(live.output, /\.md\b/, 'the recovery names no manual');
   assert.deepEqual(live.calls, [], 'a release already live is never uploaded onto');
-});
-
-function probeConfiguration(env) {
-  let hosts;
-  let origin;
-  try {
-    hosts = JSON.parse(env.FABRAIK_DOC_HOSTS);
-    origin = new URL(env.FABRAIK_ACCESS_ORIGIN);
-  } catch {
-    assert.fail('Privacy configuration requires a hostname JSON array and exact HTTPS Access team origin');
-  }
-  const production = 'fabraik-docs.pages.dev';
-  assert.ok(Array.isArray(hosts) && hosts.length >= 2, 'Privacy configuration requires production and subordinate hosts');
-  assert.ok(hosts.every((host) => typeof host === 'string' && (
-    host === production || /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+fabraik-docs\.pages\.dev$/.test(host)
-  )), 'Privacy configuration contains an invalid or foreign hostname');
-  assert.ok(hosts.includes(production) && new Set(hosts).size === hosts.length,
-    'Privacy configuration requires production and unique subordinate hosts');
-  assert.ok(origin.protocol === 'https:' && !origin.port &&
-    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/.test(origin.hostname) &&
-    origin.origin === env.FABRAIK_ACCESS_ORIGIN,
-  'Privacy configuration requires an exact HTTPS Access team origin');
-  return { hosts, accessOrigin: origin.origin };
-}
-
-function assertAccessChallenge(response, accessOrigin) {
-  assert.equal(response.status, 302, 'Access challenge must return HTTP 302');
-  let location;
-  try {
-    location = new URL(response.headers.get('Location'));
-  } catch {
-    assert.fail('Access challenge requires an absolute HTTPS login redirect');
-  }
-  assert.ok(location.protocol === 'https:' && !location.username && !location.password &&
-    location.origin === accessOrigin && location.pathname.startsWith('/cdn-cgi/access/login/'),
-  'Access challenge must redirect to the observed Access team login');
-}
-
-test('privacy probe refuses corrupt configuration and untrusted challenges', () => {
-  const env = {
-    FABRAIK_DOC_HOSTS: '["fabraik-docs.pages.dev","privacy-probe.fabraik-docs.pages.dev","abc123.fabraik-docs.pages.dev"]',
-    FABRAIK_ACCESS_ORIGIN: 'https://fabraik-private.cloudflareaccess.com',
-  };
-  assert.deepEqual(probeConfiguration(env), {
-    hosts: ['fabraik-docs.pages.dev', 'privacy-probe.fabraik-docs.pages.dev', 'abc123.fabraik-docs.pages.dev'],
-    accessOrigin: 'https://fabraik-private.cloudflareaccess.com',
-  });
-  for (const hosts of [
-    '', 'not-json', 'null', '{}', '[]', '[null]', '[42]',
-    '["fabraik-docs.pages.dev"]', '["abc123.fabraik-docs.pages.dev"]',
-    '["fabraik-docs.pages.dev","fabraik-docs.pages.dev","abc123.fabraik-docs.pages.dev"]',
-    ...['', 'other.pages.dev', 'fabraik-docs.pages.dev.attacker.example',
-      'https://abc123.fabraik-docs.pages.dev', 'abc123.fabraik-docs.pages.dev/path',
-      'abc123.fabraik-docs.pages.dev:443', '*.fabraik-docs.pages.dev',
-      '-bad.fabraik-docs.pages.dev', 'bad_.fabraik-docs.pages.dev',
-      'abc123.fabraik-docs.pages.dev.', 'ABC123.fabraik-docs.pages.dev',
-    ].map((host) => JSON.stringify(['fabraik-docs.pages.dev', host])),
-  ]) {
-    assert.throws(() => probeConfiguration({ ...env, FABRAIK_DOC_HOSTS: hosts }), /configuration/i);
-  }
-  for (const origin of ['', 'not-url', 'http://fabraik-private.cloudflareaccess.com',
-    'https://attacker.example', 'https://fabraik-private.cloudflareaccess.com.attacker.example',
-    'https://fabraik-private.cloudflareaccess.com/', 'https://fabraik-private.cloudflareaccess.com/path',
-    'https://fabraik-private.cloudflareaccess.com?query=value',
-    'https://fabraik-private.cloudflareaccess.com#fragment',
-    'https://user:password@fabraik-private.cloudflareaccess.com',
-    'https://fabraik-private.cloudflareaccess.com:444',
-  ]) {
-    assert.throws(() => probeConfiguration({ ...env, FABRAIK_ACCESS_ORIGIN: origin }), /configuration/i);
-  }
-  assert.throws(() => probeConfiguration({ FABRAIK_DOC_HOSTS: env.FABRAIK_DOC_HOSTS }), /configuration/i);
-  assert.throws(() => probeConfiguration({ FABRAIK_ACCESS_ORIGIN: env.FABRAIK_ACCESS_ORIGIN }), /configuration/i);
-
-  const location = 'https://fabraik-private.cloudflareaccess.com/cdn-cgi/access/login/fabraik-docs.pages.dev';
-  assert.doesNotThrow(() => assertAccessChallenge(new Response(null, {
-    status: 302, headers: { Location: location },
-  }), env.FABRAIK_ACCESS_ORIGIN));
-  for (const status of [200, 301, 303, 307, 403, 500]) {
-    assert.throws(() => assertAccessChallenge(new Response(null, {
-      status, headers: { Location: location },
-    }), env.FABRAIK_ACCESS_ORIGIN), /challenge/i);
-  }
-  for (const redirect of [null, '', 'not-url', '/cdn-cgi/access/login/site',
-    'https://attacker.example/cdn-cgi/access/login/site',
-    'https://fabraik-private.cloudflareaccess.com.attacker.example/cdn-cgi/access/login/site',
-    'http://fabraik-private.cloudflareaccess.com/cdn-cgi/access/login/site',
-    'https://fabraik-private.cloudflareaccess.com/another/path',
-    'https://fabraik-private.cloudflareaccess.com/cdn-cgi/access/login',
-    'https://user:password@fabraik-private.cloudflareaccess.com/cdn-cgi/access/login/site',
-  ]) {
-    assert.throws(() => assertAccessChallenge(new Response(null, {
-      status: 302, headers: redirect === null ? {} : { Location: redirect },
-    }), env.FABRAIK_ACCESS_ORIGIN), /challenge/i);
-  }
-});
-
-test('every serving address challenges anonymous and malformed sessions', async (t) => {
-  if (process.env.FABRAIK_DOC_HOSTS === undefined && process.env.FABRAIK_ACCESS_ORIGIN === undefined) {
-    t.skip('Live privacy evidence requires the independently inventoried hostnames and observed Access team origin');
-    return;
-  }
-  const { hosts, accessOrigin } = probeConfiguration(process.env);
-  const paths = new Set();
-  const output = fileURLToPath(new URL('../../docs-site/build/', import.meta.url));
-  assert.ok(existsSync(output), 'Privacy coverage requires docs-site/build; run npm run docs:build immediately before this probe.');
-  for (const entry of readdirSync(output, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const relative = path.relative(output, path.join(entry.parentPath, entry.name)).split(path.sep).join('/');
-    paths.add(`/${relative}`);
-    if (relative.endsWith('index.html')) paths.add(`/${relative.slice(0, -'index.html'.length)}`);
-  }
-  assert.ok(paths.size > 0, 'Privacy coverage requires non-empty docs-site/build; run npm run docs:build successfully before this probe.');
-  for (const host of hosts) {
-    for (const pathname of paths) {
-      for (const malformedSession of [false, true]) {
-        const address = `https://${host}${pathname}`;
-        let response;
-        try {
-          response = await fetch(address, {
-            redirect: 'manual', signal: AbortSignal.timeout(10_000),
-            headers: malformedSession ? { Cookie: 'CF_Authorization=invalid' } : {},
-          });
-        } catch {
-          assert.fail(`Privacy request unavailable for ${address} (${malformedSession ? 'malformed session' : 'anonymous'})`);
-        }
-        try {
-          assertAccessChallenge(response, accessOrigin);
-        } catch {
-          assert.fail(`No trusted Access challenge for ${address} (${malformedSession ? 'malformed session' : 'anonymous'}); HTTP ${response.status}`);
-        } finally {
-          await response.body?.cancel();
-        }
-      }
-    }
-  }
 });

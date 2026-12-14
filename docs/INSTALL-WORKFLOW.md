@@ -121,9 +121,9 @@ For a public release, read this guide under `fabraik-{{TAG}}/docs/`. Read the fi
 Use that tag's [GitHub release page](https://github.com/merzalimited/fabraik/releases) for publication time,
 immutable status and asset details.
 
-For a private release, use the Releases menu on the [private documentation site](HTML-RENDERING.md#release-addresses)
-and choose your tag. If the menu lacks the tag, read the guide under `fabraik-{{TAG}}/docs/` or ask your distributor.
-Use the matching [private GitHub release page](https://github.com/zaingulel/fabraik/releases) for publication facts.
+For a private release, read the guide under `fabraik-{{TAG}}/docs/` or ask your distributor. The public site's Releases
+menu ([release addresses](HTML-RENDERING.md#release-addresses)) offers a versioned site for each release it lists,
+which are releases of `merzalimited/fabraik`.
 
 ## 3. Create the target and install on a branch
 

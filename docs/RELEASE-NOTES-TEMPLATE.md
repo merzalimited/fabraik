@@ -76,4 +76,4 @@ adds nothing, write `none` as the section's only line.
 - [Immutable release records](INSTALL-RELEASE-REFERENCE.md#immutable-release-records) says which copy of the notes is the fixed record and when a correction needs a new release.
 - [The release](INSTALL-RELEASE-REFERENCE.md#the-release) says what GitHub must report before a release counts as published.
 - [Publish a release](INSTALL-RELEASE-REFERENCE.md#publish-a-release) gives the commands from merged notes to a verified live release.
-- [Release addresses](HTML-RENDERING.md#release-addresses) says where to find public release documents and when a private release address goes live.
+- [Release addresses](HTML-RENDERING.md#release-addresses) says where to find public release documents and when a release address goes live.
