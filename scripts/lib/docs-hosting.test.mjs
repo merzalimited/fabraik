@@ -810,7 +810,7 @@ test('ANTI-REGRESSION: each credentialed job\'s environment check refuses a repo
     'environment.json': { id: 161088068, name: accepted, deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } },
     'policies.json': { total_count: 1, branch_policies: [{ id: 361471, name: 'main', type: 'branch' }] },
   };
-  const refusal = 'Repository acme/widgets is not public, so the documentation site cannot publish from it; '
+  const refusal = 'GitHub did not confirm that repository acme/widgets is public, so the documentation site cannot publish from it; '
     + 'rerun only once GitHub reports it public.';
   const run = (files, extra = {}) => runStep(check, {
     GH_TOKEN: 'synthetic-run-token', GITHUB_REPOSITORY: 'acme/widgets', DOCS_SITE_ENVIRONMENT: accepted, ...extra,
