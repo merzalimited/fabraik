@@ -3668,7 +3668,7 @@ test('ANTI-REGRESSION: coordinator home: a resumed Home job\'s prompt reads its 
   assert.deepEqual(plainMore, [], plain.lines.join('\n'));
   assert.ok(plainRun.includes('--resume') && plainRun.includes(KEPT_SESSION), plainRun.join(' '));
   assert.equal(plainRun.at(-1), 'Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
-    + '--waits 5 --herdr; if it still names show-me-first, ask again through your question menu with the answer I removed the marker. '
+    + '--waits 5 --herdr; if it still names show-me-first or settings, ask again through your question menu with the answer I removed the marker. '
     + 'Otherwise carry on with card #5.');
 
   // A Home job: card 5's finished session of the enrolled project, bound to its repository, resumes from the Home.
@@ -3689,7 +3689,7 @@ test('ANTI-REGRESSION: coordinator home: a resumed Home job\'s prompt reads its 
   // after the prompt; the prompt is the text before it.
   const [prompt] = run.at(-1).split(' Workflow drift: ');
   assert.equal(prompt, 'Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
-    + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first, `
+    + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first or settings, `
     + 'ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #5.');
 });
 
@@ -12538,7 +12538,7 @@ test('coordinator home: an enrolled Codex job resumes its exact thread on its Ho
       assert.ok(labels.includes(expected), `${label}: ${expected} in ${labels.join(' ')}`);
     }
     assert.ok(run.at(-1).includes('Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
-      + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first, `
+      + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first or settings, `
       + 'ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #5.'), `${label}: ${run.at(-1)}`);
     assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
     assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `${label}: the predecessor is removed`);
