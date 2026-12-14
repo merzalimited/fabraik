@@ -228,7 +228,8 @@ function currentVersion({ card, git }, cwd) {
 
 // The checkout a deliver menu's version is read from, with git run there: where a coordinated project `cwd`'s Home list
 // names records the repositoryId `repo`, the worktree of card `card` that homeJobOf confirms for it, and otherwise the
-// session's own `cwd`, as for a Home's own job in a linked worktree of the Home. A Home naming no such worktree for that
+// top level of the session's own checkout, as for a Home's own job in a linked worktree of the Home, so an ask from a
+// subfolder names the same checkout. A Home naming no such worktree for that
 // project throws, and so does a main checkout, whose git folder is its common git folder, where `repo` is set and no
 // coordinated project records it, its project list readable or not, so the version and the repository are unread rather
 // than the Home's own.
@@ -241,7 +242,7 @@ function deliverCheckout({ card, repo, git }, cwd) {
       const [gitDir, commonDir] = git(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']).trim().split('\n');
       if (gitDir === commonDir) throw new Error(`the Home ${cwd} coordinates no project with repository ${repo}`);
     }
-    return { worktree: cwd, git };
+    return { worktree: git(['rev-parse', '--show-toplevel']).trim(), git };
   }
   const job = homeJobOf(join(cwd, 'worktrees', listed.name, `job-${card}`), cwd);
   if (!job) throw new Error(`the Home ${cwd} names no worktree of card ${card} for repository ${repo}`);
@@ -333,6 +334,8 @@ async function awaitAnswer(input, context) {
         if (!takeChiefAnswer({ store, folder, ask, bytes: text, record, now, duringTake: context.duringTake })) continue;
       }
     } catch (error) {
+      // The queue links Chief's staged answer into place before removing the staging name, so its read waits that out.
+      if (chief && lstatSync(answerFile, { throwIfNoEntry: false })?.nlink !== 1) continue;
       writeAtomic(join(folder, 'rejected.json'), `${JSON.stringify({ format: 1, reason: /** @type {Error} */ (error).message })}\n`);
       unlinkSync(answerFile);
       continue;
@@ -744,6 +747,43 @@ function chiefCheckpoint(ask, record) {
   return { checkpoint: q.header, label: entry.choices[0] };
 }
 
+// The window record's keys, and its Chief's keys with their checks, as `readDelegation` in
+// .agents/herdr/fabraik-queue/queue.mjs reads them.
+const DELEGATION_KEYS = ['format', 'window', 'state', 'chief', 'openedAt', 'until'];
+const CHIEF_FIELDS = {
+  address: (value) => typeof value === 'string' && TERMINAL_NAME.test(value),
+  createdMs: Number.isSafeInteger,
+  pid: (value) => Number.isSafeInteger(value) && value > 0,
+  start: (value) => typeof value === 'string' && CARD_NUMBER.test(value),
+};
+
+// The window record `text` holds, or throws why it cannot be read, which reads as off. Mirrors `readDelegation` in
+// .agents/herdr/fabraik-queue/queue.mjs, so the hook takes only under a record the relay reads.
+function windowRecord(text) {
+  try {
+    const record = JSON.parse(text);
+    if (!isRecord(record)) throw new Error('it is not a JSON object');
+    onlyKeys(record, record.state === 'off' ? [...DELEGATION_KEYS, 'closedAt'] : DELEGATION_KEYS, 'it');
+    const { chief } = record;
+    if (!isRecord(chief)) throw new Error('its chief is missing or invalid');
+    onlyKeys(chief, Object.keys(CHIEF_FIELDS), 'its chief');
+    const valid = {
+      format: record.format === 1,
+      window: typeof record.window === 'string' && ASK_ID.test(record.window),
+      state: record.state === 'on' || record.state === 'off',
+      ...Object.fromEntries(Object.entries(CHIEF_FIELDS).map(([key, check]) => [`chief ${key}`, check(chief[key])])),
+      openedAt: Number.isSafeInteger(record.openedAt),
+      until: Number.isSafeInteger(record.until),
+      closedAt: record.state === 'on' || Number.isSafeInteger(record.closedAt),
+    };
+    const wrong = Object.keys(valid).find((field) => !valid[field]);
+    if (wrong !== undefined) throw new Error(`its ${wrong} is missing or invalid`);
+    return record;
+  } catch (error) {
+    throw new Error(`the Chief delegation record cannot be read: ${/** @type {Error} */ (error).message}; delegation is off`);
+  }
+}
+
 // Takes Chief's answer `record`, whose exact bytes are `bytes`, for `ask` in `folder` of the ask store `store`, under the
 // queue's write lock: the window must be on, unexpired at `now()` and the record's own, the audit must hold one unwithdrawn
 // `answered` line for it with the SHA-256 of `bytes`, the ask must be a Class-B checkpoint and an extra pass the job's first.
@@ -759,11 +799,14 @@ function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = 
     }
   };
   return withQueueLock(queue, () => {
-    const window = JSON.parse(read('delegation.json', DELEGATION_MAX, 'record'));
-    if (!isRecord(window) || window.format !== 1 || window.state !== 'on') throw new Error('delegation is off');
-    if (!Number.isSafeInteger(window.until) || now() >= window.until) throw new Error('the delegation window has expired');
+    const window = windowRecord(read('delegation.json', DELEGATION_MAX, 'record'));
+    if (window.state !== 'on') throw new Error('delegation is off');
+    if (now() >= window.until) throw new Error('the delegation window has expired');
     if (window.window !== record.window) throw new Error('the answer names another delegation window than the open one');
-    const lines = read('delegation-audit.jsonl', AUDIT_MAX, 'audit').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    // An unfinished last line is refused, mirroring `readAudit` in .agents/herdr/fabraik-queue/queue.mjs.
+    const audit = read('delegation-audit.jsonl', AUDIT_MAX, 'audit').split('\n');
+    if (audit.pop() !== '') throw new Error(`the Chief delegation audit cannot be read: line ${audit.length + 1}: it is unfinished`);
+    const lines = audit.map((line) => JSON.parse(line));
     if (!lines.every(isRecord)) throw new Error('the Chief delegation audit holds a line that is no record');
     const withdrawn = (line) => lines.some((other) => other.event === 'withdrawn' && other.window === line.window && other.askId === line.askId);
     const answered = lines.filter((line) => line.event === 'answered' && line.window === record.window && line.askId === ask.id);

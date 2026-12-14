@@ -91,6 +91,7 @@ function menuFixture(t, env = {}, longForm = (path) => path) {
       if (state.commonDir instanceof Error) throw state.commonDir;
       return `${state.commonDir}\n`;
     }
+    if (args.join(' ') === 'rev-parse --show-toplevel') return `${worktree}\n`;
     if (args[0] === 'rev-parse' && args.at(-1) === 'HEAD') return `${state.head}\n`;
     if (args[0] === 'hash-object') return `${args.slice(args.indexOf('--') + 1).map((file) => blobId(readFileSync(resolve(worktree, file)))).join('\n')}\n`;
     throw new Error(`unexpected git ${args.join(' ')}`);

@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "91d2d582f8c41031b51eede0aeaba984483077c4cefe97782ac09deb5e2297c0"
+      "sha256": "151bfb5408b35dd45247ac3bfba207aaccac4be9873578e3ad336e24fe976bf1"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -1637,7 +1637,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "b3fc5408dfa8e52378a35ca7f15323e0c0739affc70706167c43d39ec3f8f772"
+      "sha256": "601ccbb0796ca425257f6355060cc39280930e282e04073dd032c5d9f69e36de"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1697,11 +1697,11 @@
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
-      "sha256": "11477efe4365381fb80c6faf4b200cac3ec55f0d4922d69ff8040293b14c30d2"
+      "sha256": "d1abb94e33ae3d61fd7e61a085f200975bea16a89f04526a237c459f92a7decb"
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "c6d8be39b256475574fcb2529894a2196f07577b263d045ff3e903b7fc930830"
+      "sha256": "667011c650d07b9b5a1ced4b9bfccb21f4e6207d2570b32ba83603c4f1280413"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",

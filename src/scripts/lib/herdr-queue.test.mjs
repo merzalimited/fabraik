@@ -13198,6 +13198,8 @@ const chiefJobGit = (args) => {
   if (args.join(' ') === 'rev-parse --path-format=absolute --git-common-dir') return `${join(A, '.git')}\n`;
   throw new Error(`unexpected git ${args.join(' ')}`);
 };
+// chiefJobGit run in the checkout `worktree`, which git names as its top level.
+const chiefJobGitAt = (worktree) => (args) => (args.join(' ') === 'rev-parse --show-toplevel' ? `${worktree}\n` : chiefJobGit(args));
 const chiefBlockedHc = async (args) => ({ code: 0, stdout: JSON.stringify({ address: args[1], state: 'live', status: { app: 'claude-code', state: 'blocked' } }), stderr: '' });
 
 // A Herdr home for the job's hook, by its real path, whose Chief window is open on the hook's fake clock; `window` overrides
@@ -13229,7 +13231,7 @@ async function hookOnChief(hook, call, answer, seams = {}) {
   let folder = '';
   const options = {
     env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
-    git: chiefJobGit, hc: chiefBlockedHc, now: () => clock,
+    git: chiefJobGitAt(call.cwd ?? hook.home), hc: chiefBlockedHc, now: () => clock,
     sleep: async (ms) => {
       clock += ms;
       looks += 1;
@@ -13511,7 +13513,7 @@ test("a Chief relay through waiting-menu and answer-menu reaches the job's waiti
   let relayed;
   const options = {
     env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
-    git: chiefJobGit, hc: chiefBlockedHc, now: () => Date.now(),
+    git: chiefJobGitAt(home), hc: chiefBlockedHc, now: () => Date.now(),
     sleep: async () => {
       looks += 1;
       assert.ok(looks <= 2, 'the hook looked a third time');
@@ -14209,6 +14211,10 @@ test("the morning digest reports each window's Chief answers with their runtime 
   const audited = (window_, n, askId, q, label, bytes) => appendChiefAudit(state, { event: 'answered', window: window_, at: minute(n), askId,
     terminal: 't1', repository: A, worktree: join(A, 'job-857'), card: '857', checkpoint: q.header, label, answer: sha256(bytes) });
   const ask = (n, q, files, fields) => writeAsk(home, 't1', n, { fields: { questions: [q], ...fields }, files });
+  // A Codex ask of SIMPLIFY as the Codex hook holds it.
+  const heldCodex = { role: 'job', toolName: 'request_user_input', terminalPid: 2401, terminalCreatedMs: 1_794_999_999_000,
+    deadline: MENU_START + 86_340_000 };
+  const codexSimplify = { id: 'simplify', ...SIMPLIFY };
   const [delivered, codex, taken, withdrawn, waiting] = [1, 2, 3, 4, 5].map(askIdOf);
   const forClaude = (n, q, label, files) => {
     const bytes = answerBytes(askIdOf(n), q, label);
@@ -14222,14 +14228,14 @@ test("the morning digest reports each window's Chief answers with their runtime 
   const deliveredBytes = forClaude(1, EXTRA_PASS, 'Run one more pass', { taken: TAKEN, end: DELIVERED });
   audited(W1, 110, delivered, EXTRA_PASS, 'Run one more pass', deliveredBytes);
   const codexBytes = answerBytes(codex, SIMPLIFY, 'Remove as proposed');
-  ask(2, SIMPLIFY, { answer: codexBytes, taken: TAKEN, end: { reason: 'sent-to-codex', via: 'chief' } }, { toolName: 'request_user_input' });
+  ask(2, codexSimplify, { answer: codexBytes, taken: TAKEN, end: { reason: 'sent-to-codex', via: 'chief' } }, heldCodex);
   audited(W1, 120, codex, SIMPLIFY, 'Remove as proposed', codexBytes);
   const takenBytes = forClaude(3, TRADE_OFF, 'Option A', { taken: TAKEN });
   audited(W1, 130, taken, TRADE_OFF, 'Option A', takenBytes);
   // existing behaviour: a Codex receipt with another `via`, or none, is not the receipt the runtime writes for Chief's answer.
   for (const { n, end } of [{ n: 6, end: { reason: 'sent-to-codex', via: 'panel' } }, { n: 7, end: { reason: 'sent-to-codex' } }]) {
     const bytes = answerBytes(askIdOf(n), SIMPLIFY, 'Remove as proposed');
-    ask(n, SIMPLIFY, { answer: bytes, taken: TAKEN, end }, { toolName: 'request_user_input' });
+    ask(n, codexSimplify, { answer: bytes, taken: TAKEN, end }, heldCodex);
     audited(W1, 125 + n, askIdOf(n), SIMPLIFY, 'Remove as proposed', bytes);
   }
   // The withdrawn attempt was audited and its link failed, so the ask holds no answer.
