@@ -1308,11 +1308,25 @@ async function canonicalConfig() {
   return configure();
 }
 
-// The full workflow fields the source notes plugin keeps at build time, found as the one plugin function carrying them.
+// The workflow fields the browser receives: the global data the source notes plugin sets for the canonical site's rendered pages.
 async function builtSourceFields() {
-  const carriers = /** @type {{ sourceFields: Parameters<typeof import("../../docs-site/rule-source.mjs").noteFields>[0] }[]} */ (/** @type {unknown[]} */ ((await canonicalConfig()).plugins).filter((plugin) => typeof plugin === 'function' && 'sourceFields' in plugin));
-  assert.equal(carriers.length, 1, 'exactly one plugin carries the build-time source fields');
-  return carriers[0].sourceFields;
+  const { SOURCE_NOTES_PLUGIN } = await import('../../docs-site/rule-source.mjs');
+  const config = await canonicalConfig();
+  const { rendered } = await siteRenderedSet();
+  const plugins = /** @type {unknown[]} */ (config.plugins)
+    .filter((plugin) => typeof plugin === 'function')
+    .map((plugin) => /** @type {(context: { siteDir: string }) => { name: string, allContentLoaded: (args: unknown) => Promise<void> }} */ (plugin)({ siteDir: path.join(root, 'docs-site') }))
+    .filter((plugin) => plugin.name === SOURCE_NOTES_PLUGIN);
+  assert.equal(plugins.length, 1, 'exactly one source notes plugin is configured');
+  const { sourcePrefix } = /** @type {{ sourcePrefix: string }} */ (config.customFields);
+  /** @type {Parameters<typeof import("../../docs-site/rule-source.mjs").noteFields>[0][]} */
+  const sent = [];
+  await plugins[0].allContentLoaded({
+    allContent: { 'docusaurus-plugin-content-docs': { default: { loadedVersions: [{ docs: rendered.map((file) => ({ source: sourcePrefix + file })) }] } } },
+    actions: { setGlobalData: (data) => sent.push(data) },
+  });
+  assert.equal(sent.length, 1, 'the plugin sets its global data once');
+  return sent[0];
 }
 
 // The documents the site renders: its include globs less its exclude globs, from the site's own config.

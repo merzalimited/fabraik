@@ -248,6 +248,12 @@ const codeDark = {
  * } & Record<string, unknown>]} DocsPreset
  */
 
+const { Globby } = createRequire(import.meta.url)('@docusaurus/utils');
+// Docusaurus serialises the exclude list into the browser bundle, so the vendored skill kept off workflow sites is named
+// only where the include patterns select a file of it.
+const keepsAccessibilitySkillOut = !product
+  && Globby.sync(profile.documents, { cwd: repositoryRoot }).some((file) => file.startsWith('.agents/skills/accessibility-review/'));
+
 /** @type {DocsPreset} */
 const docsPreset = [
   'classic',
@@ -260,11 +266,11 @@ const docsPreset = [
       beforeDefaultRemarkPlugins: [refuseLoaderMarks],
       remarkPlugins: [colorSwatches],
       include: profile.documents,
-      // The default patterns, plus the vendored skill kept off workflow sites.
+      // The default patterns, plus the vendored skill kept off workflow sites that render it.
       exclude: [
         '**/_*.{js,jsx,ts,tsx,md,mdx}',
         '**/_*/**',
-        ...(product ? [] : ['.agents/skills/accessibility-review/**']),
+        ...(keepsAccessibilitySkillOut ? ['.agents/skills/accessibility-review/**'] : []),
       ],
     },
     blog: false,
@@ -274,7 +280,6 @@ const docsPreset = [
 ];
 
 if (product) {
-  const { Globby } = createRequire(import.meta.url)('@docusaurus/utils');
   const { include, exclude } = docsPreset[1].docs;
   // Check the plug-in's selection before it reads Markdown that could resolve outside the product.
   checkProductDocuments(repositoryRoot, Globby.sync(include, { cwd: repositoryRoot, ignore: exclude }));

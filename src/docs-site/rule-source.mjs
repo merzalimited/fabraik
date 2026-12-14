@@ -123,7 +123,7 @@ export function noteFields(fields, docPaths) {
 // A Docusaurus plugin (a function, as the configuration lists it) that hands the pages noteFields of the documents the docs plugin rendered as its global data. The
 // full fields stay in this closure, because the generator serialises the whole site configuration.
 export function sourceNotesPlugin(fields, sourcePrefix) {
-  const plugin = () => ({
+  return () => ({
     name: SOURCE_NOTES_PLUGIN,
     async allContentLoaded({ allContent, actions: { setGlobalData } }) {
       const { loadedVersions } = allContent['docusaurus-plugin-content-docs'].default;
@@ -131,9 +131,6 @@ export function sourceNotesPlugin(fields, sourcePrefix) {
       setGlobalData(noteFields(fields, docPaths));
     },
   });
-  // The generator serialises the site config with JSON, which drops a function and every property on it, so the fields stay build-time only.
-  plugin.sourceFields = fields;
-  return plugin;
 }
 
 const joinAnd = (parts) => parts.flatMap((part, index) => (index === 0 ? [part] : [' and ', part]));

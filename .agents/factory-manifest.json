@@ -419,7 +419,7 @@
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
-      "sha256": "794a1ac7439ce0d0f55cb0c684a2a47463cbf907888c93ba4ad25f215df9bae0"
+      "sha256": "de24dbb8f8c4ba258a0ffca439a57e9f71ded8e6ef518c4657000e2075192f72"
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
@@ -1087,7 +1087,7 @@
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
-      "sha256": "794a1ac7439ce0d0f55cb0c684a2a47463cbf907888c93ba4ad25f215df9bae0"
+      "sha256": "de24dbb8f8c4ba258a0ffca439a57e9f71ded8e6ef518c4657000e2075192f72"
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
@@ -1275,7 +1275,7 @@
     },
     {
       "path": "docs-site/docusaurus.config.mjs",
-      "sha256": "3a31993019438d2ad948cb06d2bf4951e2796acef8501aa7534aa64fc50ba120"
+      "sha256": "46028dafa16d6f9ed06f304dafcf37923f6a4f0510ae88c5fada204d551332e6"
     },
     {
       "path": "docs-site/open.mjs",
@@ -1307,7 +1307,7 @@
     },
     {
       "path": "docs-site/rule-source.mjs",
-      "sha256": "679357e23b8b41517fd37d2e2a2f2f367868112ad63bb2cb06ccf9e050c3b3b7"
+      "sha256": "a204231f19f30f8418e5f980115209862300d3831c96d7a4d38551e9c9b90cc3"
     },
     {
       "path": "docs-site/search.mjs",
