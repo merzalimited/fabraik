@@ -185,54 +185,75 @@ read confirms usable receipts for the selected commands and no unresolved curren
 A passing command receipt records the executed command's exit code and starting Git state. Review, hosted
 checks and Run-before-merge checks retain their own evidence and timing.
 
-The [local-suite allocation](LOCAL-CI.md#bound-ordinary-local-suites) owns worker limits, separation from occupied CI slots
-and representative resource verification. Changes to the installer, manifest-listed shared files, Git-hook wiring or
-installed-proof fixtures run applicable focused installed evidence locally before review. The required matrix supplies
-the configured per-platform installed proof; a pull request based on `main` and wholly on the Windows skip list gets
-none for Windows. Continuous integration (CI) runs on a pull request only once it is no longer a draft. Its `reach` job
-classifies the base-to-head change set by path: a change to the hook directories and settings, the handoff templates,
-`scripts/lib/`, `scripts/gates/`, `scripts/run-log.mjs`, `scripts/child-dispatch-archive.mjs`, `.gitattributes`, or the
-workflow itself runs the Windows hook step. A hook test that reads a repository path outside that pattern extends the
-pattern. `reach` also skips Windows when the base is `main` and every changed path is on the skip list in its
-`Classify the base-to-head change set` step (documents and runner files that cannot affect hooks, installing or
-Windows); any other base, because changing a pull request's base starts no new run, any other path, an empty list or a
-classifier error keeps Windows on, and neither a hook-surface path nor a PowerShell file is ever on the list. Lint and
-the script suite are unconditional. Both quality shards wait for `reach`, so on a single Linux runner `reach` never
-queues behind them. Lint and the site steps run on the first quality shard only. That shard skips the site package
-install and `npm run lint:site`, and says so in a notice, only when `reach` reports `site=false`. `reach` reports it only when the base is `main` and its comparison of that base with the merge
-result finds no change to `docs-site/`, `tsconfig.json`, `tsconfig.site.json`, `package.json`, `package-lock.json`,
-`npm-shrinkwrap.json`, `.npmrc` or the workflow itself; a site comparison that fails after the rest of the
-classification succeeded reports `site=true`.
-The workflow sets `cache-mode: none`, so no job restores or saves an Actions cache, because measured restores saved
-less than uploads cost. The required `test` check passes
-only when reach classification and all eight shard jobs succeeded: `quality_shard_1` and `quality_shard_2`,
+The [local-suite allocation](LOCAL-CI.md#bound-ordinary-local-suites) owns worker limits, separation from occupied CI
+slots and representative resource verification. Changes to the installer, manifest-listed shared files, Git-hook wiring
+or installed-proof fixtures run applicable focused installed evidence locally before review. The required matrix
+supplies the configured per-platform installed proof; a pull request based on `main` and wholly on the Windows skip list
+gets none for Windows, and a change `reach` reports `suites=inert` gets none at all. Continuous integration (CI) runs on
+a pull request only once it is no longer a draft. Its `reach` job classifies the base-to-head change set by path: a
+change to the hook directories and settings, the handoff templates, `scripts/lib/`, `scripts/gates/`,
+`scripts/run-log.mjs`, `scripts/child-dispatch-archive.mjs`, `.gitattributes`, or the workflow itself runs the Windows
+hook step. A hook test that reads a repository path outside that pattern extends the pattern. `reach` also skips Windows
+when the base is `main` and every changed path is on the skip list in its `Classify the base-to-head change set` step
+(documents and runner files that cannot affect hooks, installing or Windows); any other base, because changing a pull
+request's base starts no new run, any other path, an empty list or a classifier error keeps Windows on, and neither a
+hook-surface path nor a PowerShell file is ever on the list. Lint and the script suite are unconditional unless `reach`
+reports `suites=inert`. Both quality shards wait for `reach`, so on a single Linux runner `reach` never queues behind
+them. Lint and the site steps run on the first quality shard only. That shard skips the site package install and `npm
+run lint:site`, and says so in a notice, only when `reach` reports `site=false`. `reach` reports it only when the base
+is `main` and its comparison of that base with the merge result finds no change to `docs-site/`, `tsconfig.json`,
+`tsconfig.site.json`, `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `.npmrc` or the workflow itself; a
+site comparison that fails after the rest of the classification succeeded reports `site=true`.
+
+`reach` also reports `suites`, once its classification step has accepted the event: a merge group with an invalid base
+or a checkout that is not its head fails `reach`, and so `test`, before any `suites` decision. On a ready pull request
+or merge group targeting `main`, it then takes the merge-base of the fetched `main` and the tested commit, the commit
+every job checks out, unpacks `scripts/lane.mjs` and `scripts/lib/` from that `main` commit with `git archive`, outside
+the checkout, and runs that engine's `verdict --json` from it to the tested commit. The classifier, its lane policy and
+the judged change therefore come from `main` and the exact tree under test, and an earlier queued group not yet on
+`main` is judged as part of the change. It reports `suites=inert`, with a notice, only for a verdict holding exactly its
+six keys and route `inert`, lane `document`, inert kinds and a policy digest, bound to that `main` commit and the tested
+commit. Any other base, a missing `main` or engine, a checkout that is not the tested commit, a failed run or any other
+verdict reports `suites=full`, also with a notice; a branch whose merge brings in a non-inert change from `main` is
+judged with it. On `suites=inert` every shard job is skipped and the `docs_check` job installs the production packages
+with lifecycle scripts off and runs `npm run lint:docs`; the required `test` check then passes only when `reach` and
+`docs_check` succeeded and all eight shard jobs were skipped, and fails otherwise. Limit: GitHub runs a `pull_request`
+or `merge_group` workflow from the candidate's own commit, so a candidate that edits a workflow file runs its own copy.
+On the reviewed route such an edit, which the lane engine holds at the sign-off lane, still requires the full suites,
+sign-off and security review; review enforces that, not the workflow. Closing that route needs a ruleset-pinned required
+workflow, which this repository does not use. The workflow sets `cache-mode: none`, so no job restores or saves an
+Actions cache, because measured restores saved less than uploads cost. On `suites=full`, the required `test` check
+passes only when reach classification and all eight shard jobs succeeded: `quality_shard_1` and `quality_shard_2`,
 `installed_linux_shard_1` and `installed_linux_shard_2`, `installed_macos_shard_1` and `installed_macos_shard_2`, and
 `installed_windows_shard_1` and `installed_windows_shard_2`. The Windows pair may instead be skipped, only on a pull
-request and only with `reach` saying Windows was not reached, which the check reports in a notice; a merge group
-always runs Windows, and the check refuses a skipped Windows pair there. Every shard job is required, and completeness
-comes from one job per shard: the gate reads each shard's own result, so a failed, cancelled or skipped shard fails
-`test` however its sibling ended. The two shards of a lane together partition the unchanged `package.json` selection
-(`test:scripts` for quality, `test:installed` for the installed lanes), through Node's native
-`--test-shard`, which assigns whole test files to a shard, so the shards need not hold equal numbers of files. The Windows hook step runs, on the second Windows shard,
-exactly when the change reaches the hooks, so a failing hook step fails that shard; the hook test files the
-`existing-manual` profile receives run in its installed suite instead, as described below. The quality shards and the
-installed shards on Linux, macOS and Windows use Node.js 26.13.1; each installed shard runs its share of
-`npm run test:installed`, and between them the two shards of a platform run all five samples. All five samples per platform
-retain fresh init and installation acceptance; full child suites run in the selected profiles and the separate real
-Git-hook observer. The [installation matrix](INSTALL.md#installation-matrix-and-evidence) names the samples, configured
-platform coverage and proof limits; source-specific run diagnostics and receipts establish observed results.
-Each shard's log carries a `per-file duration: <ms> ms <path>` line for each test file the shard ran, slowest first,
-printed at the end of the run by `scripts/lib/test-file-timings.mjs`. A file the reporter identified from Node's events but for which it saw no
+request and only with `reach` saying Windows was not reached, which the check reports in a notice; a merge group on
+`suites=full` always runs Windows, and the check refuses a skipped Windows pair there. On `suites=full` every shard job
+is required, and completeness comes from one job per shard: the gate reads each shard's own result, so a failed,
+cancelled or skipped shard fails `test` however its sibling ended. The two shards of a lane together partition the
+unchanged `package.json` selection (`test:scripts` for quality, `test:installed` for the installed lanes), through
+Node's native `--test-shard`, which assigns whole test files to a shard, so the shards need not hold equal numbers of
+files. The Windows hook step runs, on the second Windows shard, exactly when the change reaches the hooks, so a failing
+hook step fails that shard; the hook test files the `existing-manual` profile receives run in its installed suite
+instead, as described below. The quality shards and the installed shards on Linux, macOS and Windows use Node.js
+26.13.1; each installed shard runs its share of `npm run test:installed`, and between them the two shards of a platform
+run all five samples. All five samples per platform retain fresh init and installation acceptance; full child suites run
+in the selected profiles and the separate real Git-hook observer. The [installation
+matrix](INSTALL.md#installation-matrix-and-evidence) names the samples, configured platform coverage and proof limits;
+source-specific run diagnostics and receipts establish observed results. Each shard's log carries a `per-file duration:
+<ms> ms <path>` line for each test file the shard ran, slowest first, printed at the end of the run by
+`scripts/lib/test-file-timings.mjs`. A file the reporter identified from Node's events but for which it saw no
 whole-file completion prints `per-file duration unavailable: <path>`, never a blank. The reporter covers only the files
-it can identify from those events and never changes the exit status. A lane's slowest shard cannot finish faster than its
-slowest file, because a file is never split across shards: `init-runtime-samples.test.mjs` sets that floor for the Linux
-and macOS installed lanes, and `init-samples.test.mjs` for the Windows installed lane.
-Which runner each job uses, and how the laptop, guest and Mac runners are operated, belong to [Local CI operations](LOCAL-CI.md#select-a-route). For the `resume` skill's deliver
-step, the required `test` check therefore covers `npm run lint`, `npm run test:scripts` and `npm run test:installed` across
-their shards, and `npm run lint:site` unless `reach` reports `site=false`; no workflow job runs `npm run lint:docs`, which reruns locally on a new head. The `sweep-scope`
-workflow also starts from `main` on every pull request and is the second required check: off a sweep or triage branch
-its job is skipped, which starts no runner and which GitHub reports as passing, and on one it holds the branch to the
-scope [DOC-SWEEP.md](DOC-SWEEP.md) and [SWEEP-TRIAGE.md](SWEEP-TRIAGE.md) set out.
+it can identify from those events and never changes the exit status. A lane's slowest shard cannot finish faster than
+its slowest file, because a file is never split across shards: `init-runtime-samples.test.mjs` sets that floor for the
+Linux and macOS installed lanes, and `init-samples.test.mjs` for the Windows installed lane. Which runner each job uses,
+and how the laptop, guest and Mac runners are operated, belong to [Local CI operations](LOCAL-CI.md#select-a-route). For
+the `resume` skill's deliver step, the required `test` check on `suites=full` therefore covers `npm run lint`, `npm run
+test:scripts` and `npm run test:installed` across their shards, and `npm run lint:site` unless `reach` reports
+`site=false`; on `suites=inert` it covers `npm run lint:docs` alone, and on `suites=full` no workflow job runs `npm run
+lint:docs`, which reruns locally on a new head. The `sweep-scope` workflow also starts from `main` on every pull request
+and is the second required check: off a sweep or triage branch its job is skipped, which starts no runner and which
+GitHub reports as passing, and on one it holds the branch to the scope [DOC-SWEEP.md](DOC-SWEEP.md) and
+[SWEEP-TRIAGE.md](SWEEP-TRIAGE.md) set out.
 
 Before a push leaves the machine, the pre-push hook runs the gates its header names, and the push step of the `resume` skill's [deliver reference](../.agents/skills/resume/references/deliver.md) owns its lint receipt reuse. A push whose every ref goes to `main`, and which the gate on the remote's `main` admits and marks as a setting-only seat change, commit by commit and as a whole, skips lint as the hook's header says: the lane engine runs the agent check and the seat policy on each changed seat and requires the pushed manifest to record the seat's new bytes, and requires each changed seat to keep every setting it carried, each once in its plain form. On the `resume` skill's direct route, after a final rebase that moved the head, with `git config core.hooksPath` printing `.githooks` and `test -x .githooks/pre-push` exiting 0 just before the squash, the hook's run is the delivery's run of `npm run lint`. The session leaves it to the hook, and the commit message carries the line `Pushed checks: npm run lint (pre-push hook on the pushed commit)` in place of its receipt. The session runs `npm run test:scripts` through run-log itself. Where the push output does not show the hook running lint, that line is unproven: the session at once runs lint through run-log on the pushed commit, names the gap in its report and keeps the job's logs, and closeout treats the record as unverified. A change touching a seat file keeps lint on the receipt path, because the gate may mark its squash setting-only so that the hook runs none. A documentation change still settles `npm run lint:docs`, which no hook runs. The convergence checks below are otherwise unchanged.
 
@@ -316,31 +337,33 @@ pattern matches the intended file and no other, and run-log checks the tests it 
 test-output hook runs that command as one plain command, so a focused run adds no pipe or redirect of its own.
 
 On the selected native Windows runner, continuous integration runs the five installed samples and real Git-hook observer
-through the two `installed_windows_shard_*` jobs, unless a pull request's base is `main` and every changed path is on the skip list
-(a merge group always runs them), plus, on the second shard, the test files its `Run the hook tests` step lists when the
-change reaches the hooks. That second shard also runs the static checks, the static-check tests, the cap lock tests, the
-short-name tests and the activation rollback test after its share of the installed suite, so they never share a job with
-the whole installed suite. The hook step lists only
-`child-dispatch-hook.test.mjs` and `lane-fabraik.test.mjs`, which the `existing-manual` profile does not receive. The other Windows hook test files, `checkout-context`, `codex-hook-adapters`,
-`codex-hooks-windows`, `handoff-check`, `posix-shell`, `precommit`, `prepush`, `run-log`, `settings-policy`,
-`test-output-filter`, `unsafe-git` and `verify-green`, are delivered to that profile and run in its installed
-child suite, in whichever Windows shard runs that sample, with the same capability skips as anywhere else on Windows; a failure before
-that suite starts fails the job without their results. `scripts/lib/ci-gate.test.mjs` holds each of these files
-to exactly one of the two routes. Full child-suite behaviour with a runtime absent, in the
-empty-repository sample, or with Greptile enabled without dependencies is not exercised on Windows; Linux
-retains those contexts. A successful installed run covers only its observed Windows version, account and actual
-symbolic-link capability. Every `installed_windows_shard_*` run reaches its temporary files through an 8.3 short name; [Local CI operations](LOCAL-CI.md#windows-installed-run-requirements) says how the job sets that up and what the runner's volume must provide. The laptop guest's
-account/capability results and same-candidate comparison remain unverified
-until executed; source checks and another repository's results cannot establish them. Full canonical script-suite runs
-and installed-suite runs under both accounts with and without permission to create symbolic links remain manual checks;
-their evidence applies only to the exact head tested. Track full canonical Windows coverage separately from the
-installed matrix. A test skips on `process.platform === 'win32'`,
+through the two `installed_windows_shard_*` jobs, unless `reach` reports `suites=inert` or a pull request's base is
+`main` and every changed path is on the skip list (a merge group on `suites=full` always runs them), plus, on the second
+shard, the test files its `Run the hook tests` step lists when the change reaches the hooks. That second shard also runs
+the static checks, the static-check tests, the cap lock tests, the short-name tests and the activation rollback test
+after its share of the installed suite, so they never share a job with the whole installed suite. The hook step lists
+only `child-dispatch-hook.test.mjs` and `lane-fabraik.test.mjs`, which the `existing-manual` profile does not receive.
+The other Windows hook test files, `checkout-context`, `codex-hook-adapters`, `codex-hooks-windows`, `handoff-check`,
+`posix-shell`, `precommit`, `prepush`, `run-log`, `settings-policy`, `test-output-filter`, `unsafe-git` and
+`verify-green`, are delivered to that profile and run in its installed child suite, in whichever Windows shard runs that
+sample, with the same capability skips as anywhere else on Windows; a failure before that suite starts fails the job
+without their results. `scripts/lib/ci-gate.test.mjs` holds each of these files to exactly one of the two routes. Full
+child-suite behaviour with a runtime absent, in the empty-repository sample, or with Greptile enabled without
+dependencies is not exercised on Windows; Linux retains those contexts. A successful installed run covers only its
+observed Windows version, account and actual symbolic-link capability. Every `installed_windows_shard_*` run reaches its
+temporary files through an 8.3 short name; [Local CI operations](LOCAL-CI.md#windows-installed-run-requirements) says
+how the job sets that up and what the runner's volume must provide. The laptop guest's account/capability results and
+same-candidate comparison remain unverified until executed; source checks and another repository's results cannot
+establish them. Full canonical script-suite runs and installed-suite runs under both accounts with and without
+permission to create symbolic links remain manual checks; their evidence applies only to the exact head tested. Track
+full canonical Windows coverage separately from the installed matrix. A test skips on `process.platform === 'win32'`,
 naming its reason, only where Windows lacks the facility its claim is about, and the Linux run keeps every assertion:
 the executable bit on disk (`verify-green` and `precommit`, the non-executable gate tests), and the file owner and mode
 checks the child archive needs (`child-dispatch-hook`, the tests that need the archive, which skip wherever
 `process.getuid` is absent). A skip never stands in for a script defect: where a checkout's `core.fileMode` is false,
-the update records the executable bit through git's
-index. The PowerShell cases in `scripts/lib/static-checks.test.mjs` run only on Windows, the one place PSScriptAnalyzer runs, so `installed_windows_shard_2` runs that file and the static checks on every run, and `installed_macos_shard_1` runs the static checks.
+the update records the executable bit through git's index. The PowerShell cases in `scripts/lib/static-checks.test.mjs`
+run only on Windows, the one place PSScriptAnalyzer runs, so `installed_windows_shard_2` runs that file and the static
+checks on every run, and `installed_macos_shard_1` runs the static checks.
 
 ### macOS installed coverage
 
