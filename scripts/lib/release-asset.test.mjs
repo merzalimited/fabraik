@@ -938,6 +938,28 @@ test('release asset: refuses a source found only by a lossy decoding of its path
   assert.throws(build(revision), { message: new RegExp(`^src/assets/\uFFFD\\.bin is absent at ${revision}`) });
 });
 
+test('release asset: builds a release whose source and copy share a valid non-ASCII path name', () => {
+  // existing behaviour: a valid UTF-8 path name, U+FFFD included, is found under its exact bytes.
+  const fixture = 'fixture\n';
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [
+    { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+    { path: 'assets/\uFFFD.bin', sha256: hash(fixture) },
+  ] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+    { path: 'AGENTS.md', mode: '100644', bytes: `# Project\n\nLocal text.\n${SHARED}Local tail.\n` },
+    { path: 'src/AGENTS.md', mode: '100644', bytes: SHARED },
+    { path: 'assets/\uFFFD.bin', mode: '100644', bytes: fixture },
+    { path: 'src/assets/\uFFFD.bin', mode: '100644', bytes: fixture },
+  ]);
+  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision });
+  assert.deepEqual(JSON.parse(built.bytes.toString('utf8')).files, [
+    { path: 'AGENTS.md', base64: Buffer.from(REGION).toString('base64') },
+    { path: 'assets/\uFFFD.bin', base64: Buffer.from(fixture).toString('base64') },
+  ]);
+});
+
 test('release asset: refuses an installed copy found only by dropping a byte order mark from its path name', () => {
   // new behaviour: a leading byte order mark stays part of the path name.
   const revision = commitEntries(synthetic, [
@@ -1017,6 +1039,22 @@ test("release asset: refuses a source shared region whose bytes differ from AGEN
     { path: 'src/AGENTS.md', mode: '100644', bytes: Buffer.concat([Buffer.from(start), Buffer.from([0x80, 0x0a]), Buffer.from(end)]) },
   ]);
   assert.throws(build(revision), { message: new RegExp(`^AGENTS\\.md at ${revision} holds a shared region that differs from its source src/AGENTS\\.md`) });
+});
+
+test('release asset: packages a matching non-ASCII shared region byte for byte', () => {
+  // existing behaviour: a valid non-ASCII region is packaged as its exact bytes.
+  const start = '<!-- factory-shared:start -->\n';
+  const end = '<!-- factory-shared:end -->\n';
+  const region = 'Caf\u00E9 rules \u2713.\n';
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [{ path: 'AGENTS.md', region: 'factory-shared', sha256: hash(region) }] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+    { path: 'AGENTS.md', mode: '100644', bytes: `# Project\n${start}${region}${end}Local tail.\n` },
+    { path: 'src/AGENTS.md', mode: '100644', bytes: `${start}${region}${end}` },
+  ]);
+  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision });
+  assert.deepEqual(JSON.parse(built.bytes.toString('utf8')).files, [{ path: 'AGENTS.md', base64: Buffer.from(region).toString('base64') }]);
 });
 
 test('release asset: refuses an installed copy whose mode differs from its manifest-valid source', () => {
