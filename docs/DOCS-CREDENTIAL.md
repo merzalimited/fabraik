@@ -47,7 +47,7 @@ Variables, in the order
 and `DOCS_SITE_ENVIRONMENT` to `fabraik-docs-production` last, so no step receives the token before all three are set.
 Read the three back with `gh variable list`, which shows each variable's name and value. Record only their names in
 the private hosting records. Repeat the read-back whenever the token, its environment, the variables, the Pages
-project, its domains or its readers change.
+project or its domains change.
 
 ## Read back the setup
 
@@ -56,11 +56,11 @@ repository variable `DOCS_SITE_ENVIRONMENT` names. Each job's first step confirm
 deployments only from the sole Branch `main` rule and fails the job otherwise, so no step receives the token until
 that variable names such an environment. Each step that receives the token then refuses a missing or malformed
 `CLOUDFLARE_ACCOUNT_ID` or `CLOUDFLARE_PAGES_PROJECT` variable before it sends any request. The site profile and its
-brand folder, the environment with its secret, the variables and the Cloudflare Pages project and sign-in are the
+brand folder, the environment with its secret, the variables and the Cloudflare Pages project are the
 repository's own, which no install or update writes.
 
-Before publishing starts, and again whenever the token, its environment, the variables, the destination, its domains
-or its readers change, read back names and settings only, never a value, in this order. The environment holds the
+Before publishing starts, and again whenever the token, its environment, the variables, the destination or its domains
+change, read back names and settings only, never a value, in this order. The environment holds the
 secret `CLOUDFLARE_API_TOKEN` and admits deployments only from the sole Branch `main` rule. Neither the repository's
 own Actions secrets nor the organization secrets shared with it hold a secret of that name, which the workflow cannot
 tell apart and would read whenever the environment lacks its own. No variable named `CLOUDFLARE_ACCOUNT_ID`,

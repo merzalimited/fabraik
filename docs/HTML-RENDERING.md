@@ -91,10 +91,11 @@ releases made before the site existed have none. A release published since the l
 next run. Until then, the main site keeps the release facts of its last deployment.
 
 Publishing a release starts no deployment run. The next push to `main` builds the release site.
-To build it sooner after publication, use Re-run all jobs on the newest `main` run of documentation
-deployment in GitHub Actions. Then open the release's address and read its identity line, which names the release. The main site's Releases menu also lists it. If
-the address does not open or the line names another release, read the failed job in the run, then use Re-run all jobs
-again.
+To build it sooner after publication, use Re-run all jobs on the newest `main` run of documentation deployment in
+GitHub Actions. Then open the release's address and read its identity line, which names the release. The main site's
+Releases menu also lists it. If the address asks you to sign in, the host still gates it and a rerun cannot change
+that, so check the private hosting records. If it does not open or the line names another release, read the failed job
+in the run, then use Re-run all jobs again.
 
 A rerun reads the release list and the inventory again. It builds only the release sites the host still lacks, as
 [the recovery steps](#recover-a-failed-publication) describe. The deploy job checks every built release against
@@ -144,10 +145,11 @@ If the publishing token may be compromised, revoke it first, as
 
 For content recovery, use Cloudflare Workers & Pages > `fabraik-docs` > Deployments > All deployments. Inspect the
 intended successful production deployment and its source commit, open its three-dot menu, select Rollback to this
-deployment and confirm the target. Preview deployments cannot be rollback targets. Verify the production content and
-record the resulting deployment. A rollback changes serving state,
-not repository source, and the next main deployment can replace it. Correct source through the normal publication
-route for a lasting repair.
+deployment and confirm the target. Preview deployments cannot be rollback targets. Roll back only to a production
+deployment whose source commit is on `merzalimited/fabraik` `main`, since an earlier deployment can hold the site built
+while it was private; where none qualifies, correct source through the normal publication route instead. Verify the
+production content and record the resulting deployment. A rollback changes serving state, not repository source, and
+the next main deployment can replace it. Correct source through the normal publication route for a lasting repair.
 [Cloudflare's rollback procedure](https://developers.cloudflare.com/pages/configuration/rollbacks/) grounds this
 recovery route. Record the observed result in the private hosting records.
 

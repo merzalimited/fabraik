@@ -32,7 +32,6 @@ A reader session the owner starts runs the newcomer journey from the hosted docs
 
 Some steps only a person can do. The owner does each by hand when the reader asks, and the reader never does them itself:
 
-- Signing in to the private docs site with the one-time code Cloudflare emails.
 - Approving a GitHub sign-in in the browser, which `gh auth login` starts when the GitHub command-line tool is signed out and `gh auth refresh` starts when a scope is missing.
 - Answering GitHub's "Confirm access" passkey prompt, if the site sends the reader to GitHub's web screens.
 

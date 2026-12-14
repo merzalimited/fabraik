@@ -68,7 +68,7 @@ For a release the public site's [Releases menu](HTML-RENDERING.md#release-addres
    finishes once you enter that code in the browser and approve the access.
 
 3. Clone the Fabraik release. If your tag is available as a public release, use the following command.
-   For a tag that is not a public release, ask your distributor.
+   For a private-only tag, follow the [signed-in clone instructions](INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution).
    Replace `{{TAG}}` in every command.
 
    ```sh title="Terminal"

@@ -264,9 +264,9 @@ request; never edit the asset or the release by hand to make a comparison pass.
    `gh release verify-asset <tag> <file> --repo zaingulel/fabraik` must succeed. These are the two checks every
    load of the release makes, as [The release](#the-release) says. A mismatch in locked content needs a
    new release, as [Immutable release records](#immutable-release-records) says.
-3. For private publication, open the live versioned documentation address as
-   [Release addresses](HTML-RENDERING.md#release-addresses) says. Publication is complete once its identity line names
-   the release. For public publication, follow the [public documentation check](#public-publication).
+3. Once a `main` deployment run has built it, open the live versioned documentation address as
+   [Release addresses](HTML-RENDERING.md#release-addresses) says and require its identity line to name the release.
+   For public publication, also follow the [public documentation check](#public-publication).
 
 ### Public publication
 
@@ -282,7 +282,7 @@ gh api --method GET repos/merzalimited/fabraik/immutable-releases -H 'X-GitHub-A
 ```
 
 Require `true`. Stop if the setting is disabled or unavailable. A setting change needs separate owner authorization.
-Follow [Prepare and draft](#prepare-and-draft) and steps 1 and 2 of [Publish and verify](#publish-and-verify).
+Follow [Prepare and draft](#prepare-and-draft) and steps 1 to 3 of [Publish and verify](#publish-and-verify).
 Replace `zaingulel/fabraik` with `merzalimited/fabraik` in every repository argument and API path in those steps.
 After publication, repeat the setting read and require `true`.
 [GitHub's setting endpoint](https://docs.github.com/en/rest/repos/repos?apiVersion=2026-03-10#check-if-immutable-releases-are-enabled-for-a-repository)

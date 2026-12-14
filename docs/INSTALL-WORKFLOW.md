@@ -102,8 +102,15 @@ git clone --branch "{{TAG}}" --single-branch "https://github.com/merzalimited/fa
 git -C "fabraik-{{TAG}}" describe --tags --exact-match
 ```
 
-The second command must print `{{TAG}}`. If your tag is not a public release, or the clone fails, stop and ask the
-distributor.
+For a private-only tag, use the following commands with a signed-in GitHub CLI account that has access.
+
+```sh title="Terminal"
+gh repo clone "zaingulel/fabraik" "fabraik-{{TAG}}" -- --branch "{{TAG}}" --single-branch
+git -C "fabraik-{{TAG}}" describe --tags --exact-match
+```
+
+In the block you chose, the second command must print `{{TAG}}`. If the selected release is unavailable, stop and ask
+the distributor.
 
 Keep this checkout unchanged, and keep the original tag in your project
 installation records. Run the installer with Node from this complete distribution; init runs without `npm ci` in the

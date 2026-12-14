@@ -237,9 +237,8 @@ future pricing or billing.
 The local hosting tests inspect parsed workflow boundaries and execute the actual upload block with synthetic command
 and provider fixtures. The tests do not prove that the served site reads correctly. Ask the site operator for the private hosting
 records for activation and served-site observations and gaps.
-Mechanical document lint and fresh semantic review supply evidence for this page and the [hosting](HTML-RENDERING.md),
-[credential](DOCS-CREDENTIAL.md) manuals, under
-[the testing strategy](TESTING-STRATEGY.md#construction-modes).
+Mechanical document lint and fresh semantic review supply evidence for this page and the [hosting](HTML-RENDERING.md)
+and [credential](DOCS-CREDENTIAL.md) manuals, under [the testing strategy](TESTING-STRATEGY.md#construction-modes).
 
 ## Renderer choice
 
