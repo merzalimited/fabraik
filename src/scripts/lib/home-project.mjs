@@ -261,8 +261,8 @@ export function enrolledClone(dir, runtimesOf = (home) => readJobPolicy({ cwd: h
 // lists as coordinated or with a repositoryId fails, so an entry that keeps its repositoryId but is no longer coordinated
 // is refused, or null where `path` is at no such position, the home keeping no list or listing no project of that name
 // that is coordinated or records a repositoryId; a list or settings file that cannot be read throws.
-/** @param {string} path @param {string} [home] @returns {{ job: HomeJob } | { refusal: string } | null} */
-function homeJobAt(path, home) {
+/** @param {string} path @param {string} [home] @param {NodeJS.ProcessEnv} [env] the environment Git runs under @returns {{ job: HomeJob } | { refusal: string } | null} */
+function homeJobAt(path, home, env) {
   const projectFolder = dirname(realPath(path));
   const worktrees = dirname(projectFolder);
   const owner = home ?? dirname(worktrees);
@@ -274,12 +274,12 @@ function homeJobAt(path, home) {
   const named = projects.filter((candidate) => candidate.name === name);
   const listed = named.find((candidate) => candidate.coordinated === true) ?? named.find((candidate) => candidate.repositoryId !== undefined);
   if (listed === undefined) return null;
-  const { runtimes } = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: owner }) });
+  const { runtimes } = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: owner, env }) });
   let entry;
   let worktree;
   try {
     entry = launchableEntry(listed, owner, runtimes);
-    worktree = registeredWorktree(entry.path, path);
+    worktree = registeredWorktree(entry.path, path, env);
   } catch (error) {
     return refusal(/** @type {Error} */ (error).message);
   }
@@ -290,11 +290,11 @@ function homeJobAt(path, home) {
  * The home job at `path`: a worktree at `<home>/worktrees/<name>/<job>` that git registers for the clone of the coordinated
  * entry `<name>` of the home at `home`, three folders above it unless given, which launchableEntry admits under the home's
  * fetched main. Null where `path` is no such worktree; a list or settings file that cannot be read throws.
- * @param {string} path @param {string} [home]
+ * @param {string} path @param {string} [home] @param {NodeJS.ProcessEnv} [env] the environment Git runs under
  * @returns {HomeJob | null}
  */
-export function homeJobOf(path, home) {
-  const found = homeJobAt(path, home);
+export function homeJobOf(path, home, env) {
+  const found = homeJobAt(path, home, env);
   return found && 'job' in found ? found.job : null;
 }
 
@@ -303,11 +303,11 @@ export function homeJobOf(path, home) {
  * keeps no project list or it lists no project `<name>` that is coordinated or records a repositoryId. A worktree at
  * such a project's position which the home does not admit, an uncoordinated entry with a repositoryId included, throws
  * the failed check, so a caller never falls back to treating it as an ordinary checkout.
- * @param {string} path
+ * @param {string} path @param {NodeJS.ProcessEnv} [env] the environment Git runs under
  * @returns {HomeJob | null}
  */
-export function admittedHomeJob(path) {
-  const found = homeJobAt(path);
+export function admittedHomeJob(path, env) {
+  const found = homeJobAt(path, undefined, env);
   if (found && 'refusal' in found) throw new Error(found.refusal);
   return found?.job ?? null;
 }
@@ -315,18 +315,18 @@ export function admittedHomeJob(path) {
 /**
  * The worklog folder of the job checkout `worktree`: its home's `.claude/worklog/<name>` for a home job, as
  * admittedHomeJob finds it, and the checkout's own `.claude/worklog` otherwise. A home job the home refuses throws.
- * @param {string} worktree
+ * @param {string} worktree @param {NodeJS.ProcessEnv} [env] the environment Git runs under
  */
-export const jobWorklogDir = (worktree) => admittedHomeJob(worktree)?.worklog ?? join(worktree, '.claude', 'worklog');
+export const jobWorklogDir = (worktree, env) => admittedHomeJob(worktree, env)?.worklog ?? join(worktree, '.claude', 'worklog');
 
 /**
  * The settings header of fetched main that governs work at `cwd`: the home's where `home` is given or `cwd` is a home job,
  * as admittedHomeJob finds it, and `cwd`'s own otherwise; a home job the home refuses throws. With `herdr`, a header
  * whose Herdr add-on is off throws, as readFetchedSettings says.
- * @param {{ cwd: string, home?: string, herdr?: boolean }} options
+ * @param {{ cwd: string, home?: string, herdr?: boolean, env?: NodeJS.ProcessEnv }} options env is the environment Git runs under
  */
-export function readJobPolicy({ cwd, home = admittedHomeJob(cwd)?.home, herdr = false }) {
-  return readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: home ?? cwd }), herdr });
+export function readJobPolicy({ cwd, env, home = admittedHomeJob(cwd, env)?.home, herdr = false }) {
+  return readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: home ?? cwd, env }), herdr });
 }
 
 /**
@@ -365,8 +365,8 @@ export function homeRepositories(home) {
 // checkout's top level and sharing the clone's common git folder, so a home's --waits never judges the settings or
 // write-up of a checkout that is not the listed project's own, a stale registration whose folder another repository or
 // the clone itself now holds included.
-export function registeredWorktree(root, folder) {
-  const git = defaultRunner(gitExecutable(), 'git.exe', {});
+export function registeredWorktree(root, folder, env) {
+  const git = defaultRunner(gitExecutable(), 'git.exe', { env });
   const refused = new Error(`--worktree ${folder} is not a registered worktree of the listed project's clone ${root}`);
   let target;
   try {

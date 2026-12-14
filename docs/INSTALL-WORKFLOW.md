@@ -339,10 +339,10 @@ A repository installed without the gate gets it from a second run of init. That 
 2. Write an answers file, as [The questions](INSTALL-INIT-REFERENCE.md#the-questions) describes, with `"directDocs": true`.
 3. Give every other answer as the repository holds it: its tracker, board and documents. Where a document's fixed path holds a pointer page, answer the path that page links, so the gate excludes the document itself. Leave out each settings key you do not mean to change: a key the answers leave out takes the settings file's own value, and init compares the settings file only with the keys the answers give. Where you give one, copy it from the settings file: `runtimes`, `greptile`, `docSweep`, `herdr`, `docsSite`, `waitForOwner`, `planApproval`, `coordinator` (its runtime) or `gemini` (true where the file names the Antigravity reviewer). Where one runtime runs, leave `crossFamilyReview` out of the answers file, which refuses it there. Leave `seats` out: the answers file refuses it.
 4. Run `init` with `--answers` and that file, as [The command](INSTALL-INIT-REFERENCE.md#the-command) shows. Add `--yes` where there is no terminal to confirm the settings.
-5. Read any refusal in [What it refuses](INSTALL-INIT-REFERENCE.md#what-it-refuses). A carried file unlike this copy's, or a different helper at `scripts/lib/docs-route.mjs`, stops the run.
+5. Read any refusal in [What it refuses](INSTALL-INIT-REFERENCE.md#what-it-refuses). A carried file unlike this copy's, or a lane policy the engine would refuse, stops the run.
 6. Merge the files the run writes through a pull request.
 
-With no gate present, the run writes what the install is missing: here the helper, then the executable wrapper. It then prints `Local documentation gate: installed.` A copy that ends with the closing feature list also shows the gate there as installed.
+With no gate present, the run writes what the install is missing: here the policy, then the executable wrapper. It then prints `Local documentation gate: installed.` A copy that ends with the closing feature list also shows the gate there as installed.
 
 The pre-push hook reads the gate from the remote's `main`. So the route works only once the gate is there, and only where GitHub permits the bypass described in [GitHub permission and local limits](INSTALL-DOC-ROUTE.md#github-permission-and-local-limits).
 
@@ -388,12 +388,16 @@ steps in this order, each as its own commit or pull request, so any one can be r
    pull request of its own. Eject does not look for a retained file that still uses a removed one; your product's own checks in step 3 find
    it.
 2. Enrol the repository in the home as [Install a home repository](#install-a-home-repository) describes, and prove one
-   merge delivered through the home before you eject.
+   merge delivered through the home before you eject. Before that merge, where the repository's
+   `.agents/lane-policy.json` differs from the stock starter, copy its locations, instruction roots and citations into a
+   `products.<name>` entry of the home's `.agents/lane-policy.json` in a reviewed home pull request: a home job reads only
+   the home's policy.
 3. In a job worktree the home makes for the repository, run `git remote set-head origin --auto`, then
    eject with `--dry-run`, as [Eject to zero-copy](INSTALL-UPDATE.md#eject-to-zero-copy) shows, and read every `keep` and `refuse` line. Fix each refusal and rerun until it exits 0 and
    reports that the apply preconditions hold. Run eject again without `--dry-run`, which commits the removal of the
-   stock files and the record on the branch. Add a second commit that removes the shared section of `AGENTS.md` and
-   the settings file, and corrects each retained link to a removed file. Run the product's own checks on this tree.
+   stock files and the record on the branch. Add a second commit that removes the shared section of `AGENTS.md`,
+   the settings file and the customer-owned direct-docs route eject keeps (`scripts/gates/pre-push-main`,
+   `.agents/lane-policy.json` and the `docs-route.mjs` helper an older install wrote), and corrects each retained link to a removed file. Run the product's own checks on this tree.
 4. Prove the rollback on that branch: revert the reviewed edit and then the eject commit with `git revert --no-edit
    <commit>`, check the stock files are back, and revert those reverts to return to the migrated tree.
 5. Merge the pull request through the home.

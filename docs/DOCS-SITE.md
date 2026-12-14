@@ -286,7 +286,7 @@ this repository. Trusted local generation establishes no safety promise for host
 ## Test economics
 
 The `docs-site/` project remains outside the
-[direct-route classifier](../scripts/lib/docs-route.mjs)'s admitted docs locations. It follows the code-review route;
+[lane engine](../scripts/lane.mjs)'s document locations. It follows the code-review route;
 the approved hosting workflow runs only after publication to `main`. [Coding standards](CODING-STANDARDS.md) owns test
 economics.
 

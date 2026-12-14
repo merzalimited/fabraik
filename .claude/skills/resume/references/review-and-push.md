@@ -39,30 +39,27 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     reach make a `sign-off` change only where a single part is both. The required reviews still cover the whole
     final tree, at that tier, because a reviewer shown one part cannot see what the parts do to each other and
     the external review, where the add-on is on, reads a whole pull request. The `document` tier keeps its anchor, the
-    gate's exit on the whole change, and line count never lowers a tier.
+    lane route of the whole change, and line count never lowers a tier.
 - The two answers choose one of three tiers, each recorded in the review line under its name.
-  - **`document`: the session reviews its own work.** The lightest tier is anchored, never judged: it is exactly the
-    change the repository's gate for the direct route admits whole. On the committed final tree, record
-    `git merge-base origin/main HEAD` as `<base>` and `git rev-parse HEAD` as `<head>`, check the gate with
-    `test -x scripts/gates/pre-push-main`, then run `scripts/gates/pre-push-main <base> <head>`. Exit 0 is this tier.
-    Any other exit is not, and neither is a gate that is missing or not executable. The guard rule below wins over the gate's exit: a change that touches the gate, its classifier
-    or anything else the guard rule names is never this tier. A change whose every changed path is a release's notes, as
-    the repository profile names them on the fetched `main` with `git show origin/main:.agents/REPOSITORY.md` and never
-    in the job's own copy, is never this tier either. It takes the `code` tier with one primary pass and no supplemental
-    pass, run as [references/review-routes.md](review-routes.md) says for it. A change to `.agents/factory-settings.json`
-    is never this tier, whatever the gate's exit. Where the repository profile on the fetched `main` names a
-    document-tier check, that command's exit 0 on `<base>` and `<head>` takes the gate's place in this paragraph, and a
-    refusal from the gate at deliver sends the change to the pull request route without withdrawing this tier; the guard
-    rule, the release-notes exclusion and the settings-file exclusion still win over its exit. The guard rule below and the `sign-off`
-    tier win over this admission, and a change with any other changed path takes the tier its parts give. A refusal from the gate at deliver withdraws a gate tier:
-    the change returns to this section at the `code` tier before the pull request opens. Where the gate judges
-    changed lines it admits a **setting-only seat change**, the one change to a shared file that stays at this tier. A
+  - **`document`: the session reviews its own work.** The lightest tier is anchored, never judged: it is exactly a
+    change whose lane route is `inert` or `seat-only`. `node scripts/job-evidence.mjs`, run as [deliver.md](deliver.md)
+    says, computes the route with the lane engine and policy on the fetched `main`, a Home job's from its Home's locked
+    release and fetched `main`, never the job's own copy; it prints `Lane:` with the route, the commits, the policy and
+    any release it judged, and refuses a `--tier` below that route. Routes `inert` and `seat-only` are this tier;
+    `code`, `release-notes`, `sign-off`, `no-op` and an unavailable lane are not. A change to
+    `.agents/factory-settings.json` is never this tier. Route `release-notes`, a change whose every changed path is in
+    the lane policy's `releaseNotes` locations, takes the `code` tier with one primary pass and no supplemental pass, run
+    as [references/review-routes.md](review-routes.md) says for it. The session makes a change itself under route
+    `inert` only, and only where the reviewed plan fixes its every path, mode and byte; any other route on the committed
+    result sends the slice to a builder seat at the tier that route gives. The guard rule below and the `sign-off` tier
+    win over the route. A refusal from the gate at deliver sends the change to the pull request route at the tier its
+    route gives. The lane engine's route `seat-only` is a **setting-only seat change**, the one change to a shared file that stays at this tier. A
     seat change is setting-only when each changed seat file differs only in model, effort or turn-limit lines of its
     settings block (`model`, `effort` or `maxTurns` in a Claude seat's frontmatter, changed, added or removed; `model`
     or `model_reasoning_effort` above a Codex seat's `developer_instructions`, changed in value only), and the manifest
     differs only in the hash recorded for each such file.
   - **`code`: cross-family review.** Every other change below the `sign-off` tier: one easy to undo but wide in reach,
-    one hard to undo but narrow in reach, and one easy to undo and narrow in reach that the gate does not admit, so a
+    one hard to undo but narrow in reach, and one easy to undo and narrow in reach whose route is not `inert` or `seat-only`, so a
     small test in a file only one repository has is reviewed here. `AGENTS.md`, `CLAUDE.md`, `.agents/REPOSITORY.md`,
     the rules, skills and every other seat-file change (instructions, tools, permissions, or any other line) are
     included. On the normal authorized dual-runtime route, the other family's configured `reviewer` and
@@ -110,7 +107,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 - A guard keeps the heaviest tier in both directions. The rule covers a guard, which is a hook, a permission rule or a
   ruleset that refuses an action, a gate a guard runs, and its classifier, with every surface in the Surfaces table's
   `sign-off` row: a change to any of them is `sign-off` tier whether it loosens or tightens and whatever the two
-  answers or the gate's exit give, so a one-line change there is `sign-off` tier, except that adding or removing a case an accident-catcher reads, where it guards none of the harms the first standing security guarantee in `AGENTS.md` keeps strict, takes the `code` tier. The manifest is in this rule by
+  answers or the lane route give, so a one-line change there is `sign-off` tier, except that adding or removing a case an accident-catcher reads, where it guards none of the harms the first standing security guarantee in `AGENTS.md` keeps strict, takes the `code` tier. The manifest is in this rule by
   what an entry names: adding or removing the entry of a guard, a gate, a classifier or a hook configuration is a
   change to that guard, while a hash line re-recorded for a file the same change edits takes that file's tier;
   [shared-files](../../shared-files/SKILL.md#canonical-recording) owns recording. A guard that has no file, a ruleset or other

@@ -1,5 +1,5 @@
 // home-init.mjs — `fabraik init --home <tag>`: sets a Home up from one verified release. It builds the release's
-// read-only cache, writes the two policy files and then the lock, and commits whichever of the three HEAD does not
+// read-only cache, writes the three policy files and then the lock, and commits whichever of the four HEAD does not
 // track. Nothing published is ever overwritten or deleted, so a rerun adopts what an interrupted run left.
 // Exits: 0 something was published, committed or rebuilt; 1 refused with nothing written to the Home; 3 already set
 // up; 4 incomplete.
@@ -13,13 +13,21 @@ import { loadRelease } from './fabraik-release.mjs';
 import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
 import { homeRepositories } from './home-project.mjs';
 import { LOCK_PATH, buildCache, cacheRoot, committedLockState, localReadEnv, lockProblem, parseLock, renderLock, requireNoFetch, unbornHead } from './home-release.mjs';
-import { isWorkTreeRoot, withoutRepositoryVariables } from './init.mjs';
+import { LANE_POLICY_PATH, isWorkTreeRoot, lanePolicyRefusal, withoutRepositoryVariables } from './init.mjs';
+import { starterLanePolicy } from './init-project-files.mjs';
 import { SETTINGS_PATH, readSettingsFile, readSettingsHeader } from './runtimes.mjs';
 
 const PROJECT_LIST_PATH = '.agents/home-projects.json';
+// The Home policy allows no direct route; `products.default` holds the adopter's document locations for every enrolled product.
+const { assets, reviewAssets, prose, releaseNotes, instructionRoots, citations } = JSON.parse(starterLanePolicy([]));
+const HOME_LANE_POLICY = `${JSON.stringify({
+  schema: 1, direct: [], settingsSave: 'render', assets: [], reviewAssets: [], prose: [], releaseNotes: [], instructionRoots: [], citations: [],
+  products: { default: { assets, reviewAssets, prose, releaseNotes, instructionRoots, citations } },
+}, null, 2)}\n`;
 const POLICY_FILES = [
   [PROJECT_LIST_PATH, '{"projects":[]}\n'],
   [SETTINGS_PATH, `${JSON.stringify({ version: 1, seats: {} }, null, 2)}\n`],
+  [LANE_POLICY_PATH, HOME_LANE_POLICY],
 ];
 const NO_IDENTITY = 'no Git identity for the Home commit; set user.name and user.email in the Home repository';
 
@@ -37,13 +45,22 @@ export function readLock(root) {
   return parseLock(bytes);
 }
 
+// Throws the refusal sentence where the Home holds a lane policy the engine would refuse; an absent policy passes.
+function judgePolicy(root, env) {
+  if (lstatSync(join(root, LANE_POLICY_PATH), { throwIfNoEntry: false }) === undefined) return;
+  const refusal = lanePolicyRefusal(root, readRegular(root, LANE_POLICY_PATH), env);
+  if (refusal !== null) throw new Error(refusal);
+}
+
 // Judges the Home file at `path` that this run did not publish, which it adopts only if it is valid.
-function judgeWinner(root, path, release) {
+function judgeWinner(root, path, release, env) {
   if (path === LOCK_PATH) {
     const problem = lockProblem(parseLock(readRegular(root, LOCK_PATH)), release);
     if (problem !== null) throw new Error(problem);
   } else if (path === PROJECT_LIST_PATH) {
     homeRepositories(root);
+  } else if (path === LANE_POLICY_PATH) {
+    judgePolicy(root, env);
   } else {
     settingsWithSeats(readSettingsFile(root), release.manifest);
   }
@@ -94,6 +111,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     homeRepositories(root);
     settingsText = readSettingsFile(root);
     readSettingsHeader(settingsText, SETTINGS_PATH);
+    judgePolicy(root, env);
     gitDir = git(['rev-parse', '--absolute-git-dir']).trim();
     head = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', env }).stdout.trim();
     // A detached HEAD passes (exit 1); a HEAD naming a ref outside refs/heads/ is no branch to commit the lock to.
@@ -184,7 +202,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
       }
     }
     // Every Home path this run did not publish is judged against the release before anything is committed, whoever wrote it. A file edited after this judgement and before the commit is a known race limit.
-    for (const [path] of files) if (!published.includes(path)) judgeWinner(root, path, release);
+    for (const [path] of files) if (!published.includes(path)) judgeWinner(root, path, release, env);
   } catch (error) {
     const stagingLine = staging === undefined ? undefined : removeStaging();
     if (published.length === 0) refuse(message(error));

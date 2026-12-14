@@ -162,7 +162,8 @@ export function committedLockState(root, env, lock) {
 }
 
 // The platform rule of cacheRoot in static-checks.mjs, under another folder.
-// static-checks.mjs keeps its own copy because its wire fixture copies only its own modules.
+// static-checks.mjs and job-evidence.mjs (releaseFolder) each keep their own copy: the first because its wire fixture
+// copies only its own modules, the second because it is a shared file and adopters do not receive this one.
 /** @param {Record<string, string | undefined>} env @param {string} platform @param {string} home */
 export function cacheRoot(env, platform, home) {
   let base;

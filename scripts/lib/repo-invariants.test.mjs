@@ -388,6 +388,7 @@ const GREPTILE_NAMING_PATHS = [
   'scripts/lib/seat-settings.mjs',
   'scripts/lib/seat-settings.test.mjs',
   'scripts/lib/settings-state.test.mjs',
+  'scripts/lib/lane-settings.test.mjs',
   'scripts/lib/factory-sync.mjs',
   'scripts/lib/factory-sync.test.mjs',
   'scripts/job-evidence.mjs',

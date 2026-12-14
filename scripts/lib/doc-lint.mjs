@@ -34,7 +34,7 @@ export const KNOWN_UNTRACKED = [
 // where the repository holds none. Exact, never by prefix, so a dangling `src/missing.mjs` is still reported.
 export const OPTIONAL_SEAMS = [
   'src/', 'scripts/gates/', 'scripts/gates/stop', 'scripts/gates/pre-commit', 'scripts/gates/pre-push-main',
-  '.codex/rules/playwright.rules',
+  '.codex/rules/playwright.rules', '.agents/lane-policy.json',
 ];
 
 // ref resolves against KNOWN_UNTRACKED if it IS an entry (with or without its

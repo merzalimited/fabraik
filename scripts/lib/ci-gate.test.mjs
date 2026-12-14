@@ -1215,6 +1215,8 @@ const HOOK_SURFACE_SAMPLES = [
   '.agents/templates/planner-handoff.md',
   '.githooks/pre-push',
   'scripts/lib/posix-shell.mjs',
+  'scripts/lane.mjs',
+  '.agents/lane-policy.json',
   'scripts/gates/stop',
   'scripts/run-log.mjs',
   'scripts/child-dispatch-archive.mjs',
@@ -1549,14 +1551,14 @@ test('ANTI-REGRESSION: each Windows hook test runs once on native Windows, in th
   assert.ok(existingManual, 'the existing-manual sample must exist');
   const profile = { ...existingManual, docSweep: false };
   for (const name of [
-    'checkout-context', 'child-dispatch-hook', 'codex-hook-adapters', 'codex-hooks-windows', 'docs-route', 'handoff-check', 'posix-shell',
+    'checkout-context', 'child-dispatch-hook', 'codex-hook-adapters', 'codex-hooks-windows', 'handoff-check', 'lane-fabraik', 'posix-shell',
     'precommit', 'prepush', 'run-log', 'settings-policy', 'test-output-filter', 'unsafe-git', 'verify-green',
   ]) {
     const path = `scripts/lib/${name}.test.mjs`;
     const delivered = listed.has(path) && leftOutCause(profile, path) === null;
     assert.equal(windowsTestFiles().includes(path), !delivered, `${path} must run once on Windows: in the hook step or in the existing-manual install, not both or neither`);
   }
-  assert.deepEqual(windowsTestFiles(), ['scripts/lib/child-dispatch-hook.test.mjs', 'scripts/lib/docs-route.test.mjs']);
+  assert.deepEqual(windowsTestFiles(), ['scripts/lib/child-dispatch-hook.test.mjs', 'scripts/lib/lane-fabraik.test.mjs']);
 });
 
 test('the Windows existing-manual sample hands its installed copy to the full child suite', async () => {

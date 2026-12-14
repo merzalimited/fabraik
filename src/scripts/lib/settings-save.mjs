@@ -292,19 +292,22 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
   if (tiers.some(({ key, tier }) => tier !== 2 || (canonical && key === 'seats'))) throw new Error('the written settings are not a Tier 2 change of main\'s');
   // The written bytes become blobs with no clean filter, and one commit on main is built from them by plumbing over an
   // index started from the pinned commit, so nothing a checkout hook staged is in it. An index write runs the
-  // post-index-change hook and a ref update the reference-transaction hook, so the index writes that build the tree
-  // and the ref update run with none.
+  // post-index-change hook and a ref update the reference-transaction hook, so the index writes that build the tree,
+  // write-tree's included, and the ref update run with none, and the index main's gate reads matches the commit.
   ok(tree, [...NO_HOOKS, 'read-tree', pinned], 'the save could not be staged');
   for (const path of new Set(written)) {
     const blob = ok(tree, ['hash-object', '-w', '--no-filters', '--', path], 'the save could not be staged');
     const mode = ok(tree, ['ls-tree', pinned, '--', path], 'main could not be read').split(' ')[0] || '100644';
     ok(tree, [...NO_HOOKS, 'update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], 'the save could not be staged');
   }
-  // A post-index-change hook write-tree runs fires after the tree is computed, so it cannot change the commit.
-  const saveTree = ok(tree, ['write-tree'], 'the save could not be staged');
+  const saveTree = ok(tree, [...NO_HOOKS, 'write-tree'], 'the save could not be staged');
   const sha = ok(tree, ['commit-tree', saveTree, '-p', pinned, '-m', `Save settings: ${saved.map(({ address }) => address).join(', ')}`], 'the save could not be committed');
   // main's gate refuses a push whose tree is not HEAD's ("the pushed commit is not the checked-out content").
   ok(tree, [...NO_HOOKS, 'update-ref', '--no-deref', 'HEAD', sha, pinned], 'the save could not be committed');
+  // The index entries written from blobs carry no file stat, so the gate's diff would refresh the index and write it,
+  // running the post-index-change hook, which could stage a change the gate then refuses. Refreshed here with no hook,
+  // the index matches the commit and the written files, and the gate's read writes nothing.
+  ok(tree, [...NO_HOOKS, 'update-index', '-q', '--refresh'], 'the save could not be staged');
 
   printProgress('Pushing to main, where its push gate judges the save');
   // The worktree loads configuration the checkout does not, such as a conditional include, so the push is checked there too.
@@ -326,7 +329,7 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
   if (push.status !== 0 && holds === 1) {
     let report = 'settings: main refused the push, so nothing was saved';
     if (main !== pinned) report += '; main moved while the save was made, so run it again';
-    else if (!canonical && push.stderr.includes(GATE_REFUSED)) report += '; if main\'s push gate predates the settings save, replace its helper with the current release\'s stock helper through a pull request, or add the settings case to a custom gate';
+    else if (!canonical && push.stderr.includes(GATE_REFUSED)) report += '; if main\'s push gate predates the settings save, replace the gate with this release\'s starter gate through a pull request, or add the settings case to a custom gate';
     printError(`${report}.`);
     return 1;
   }

@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gitEnvironment, readManifest, recordIndexModes, renderSettings, REGION_START, REGION_END } from './factory-sync.mjs';
 import { isGreptilePath, isHerdrPath } from './runtimes.mjs';
 import { FORMAT_PAGES, STARTER_MARKER } from './init-documents.mjs';
-import { starterIgnore } from './init-project-files.mjs';
+import { starterIgnore, starterLanePolicy } from './init-project-files.mjs';
 import { validateAnswers } from './init-answers.mjs';
 import { CARRIED_PATHS } from './init.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
@@ -1285,6 +1285,33 @@ test('ANTI-REGRESSION: update preserves the retired lead omission for a Herdr-of
   }
   assert.equal(readFileSync(join(target, 'customer.txt'), 'utf8'), 'Dirty customer sentinel.\n');
   assert.equal(readFileSync(join(target, SETTINGS_PATH), 'utf8'), JSON.stringify(settings));
+});
+
+// new behaviour: the update holds no record of the install's standards answers, so the written policy's instruction roots
+// are the fallback the plan names, docs/LOCAL-CI.md alone.
+test('update writes the starter lane policy only where it is absent and the gate is present', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const POLICY = '.agents/lane-policy.json';
+  const GATE = 'scripts/gates/pre-push-main';
+  /** @param {{ gate: boolean, policy?: string }} options */
+  const update = async ({ gate, policy }) => {
+    const f = updateInstallation(t);
+    if (gate) f.put(GATE, '#!/bin/sh\nexec node scripts/lane.mjs gate "$1" "$2"\n');
+    if (policy !== undefined) f.put(POLICY, policy);
+    commitFixture(f.target);
+    const lines = [];
+    assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+    return lstatSync(join(f.target, POLICY), { throwIfNoEntry: false }) && readFileSync(join(f.target, POLICY), 'utf8');
+  };
+
+  const written = await update({ gate: true });
+  assert.ok(written, 'an absent policy beside the gate is written');
+  assert.equal(written, starterLanePolicy([]));
+  assert.deepEqual(JSON.parse(written).instructionRoots, ['docs/LOCAL-CI.md']);
+
+  const customer = '{"schema":1,"direct":[],"settingsSave":"render","assets":[],"reviewAssets":[],"prose":[],"releaseNotes":[],"instructionRoots":[],"citations":[]}\n';
+  assert.equal(await update({ gate: true, policy: customer }), customer, 'a present policy is never changed');
+  assert.equal(await update({ gate: false }), undefined, 'no policy is written where the gate is absent');
 });
 
 const RETIRED_DEPLOY = '.github/workflows/docs-site-deploy.yml';

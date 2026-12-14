@@ -18,8 +18,7 @@ output, which can hold a credential.
 A Codex session always runs `codex --version`, because the
 [named read-only seat launcher](codex.md#named-read-only-seat-launcher) may need it at any step. Where `runtimes`
 names both, the other family's command, `codex --version` from Claude Code or `claude --version` from Codex, also
-runs, unless the card's outcome plainly changes only paths the repository's gate for the direct route admits whole,
-not every one of them a release's notes as the repository profile names them, so that its review takes the `document` tier
+runs, unless the card's outcome plainly changes only content whose lane route is `inert` or `seat-only`, so that its review takes the `document` tier
 of "6. Verify and review"; any doubt runs it. Before that probe, where the authorization
 is not recorded, ask the question of **Cross-family authorization** in [review-and-push.md](review-and-push.md) now
 rather than at review: a yes covers the job's cross-family passes and is followed by the probe, and a no takes that

@@ -2787,6 +2787,15 @@ const ADOPTER_PATHS = {
   'scripts/gates/pre-commit': 'optional product hook point, checked for presence',
   'scripts/gates/pre-push-main': 'optional product hook point, checked for presence',
   '.agents/docs-site.json': 'the docs site profile a repository that turns the docs site on keeps',
+  'README.md': 'a root document every repository has, named by the lane policy fixtures',
+  '.agents/herdr-logo.svg': 'the Herdr add-on logo path, a review-only asset in the lane policy',
+  'docs/LOCAL-CI.md': 'the local continuous integration manual the starter lane policy roots',
+  'docs/releases/': 'the release-notes location the Fabraik lane policy fixture names',
+  '.github/workflows/tests.yml': 'a guard-floor location the lane engine holds at sign-off',
+  'src/scripts/lib/lane/classify.mjs': 'a guard-floor location the lane engine holds at sign-off',
+  'src/.githooks/pre-push': 'a guard-floor location the lane engine holds at sign-off',
+  'src/.claude/settings.json': 'a guard-floor location the lane engine holds at sign-off',
+  '.agents/lane-policy.json': 'a guard-floor location the lane engine holds at sign-off',
 };
 const PATH_TOKEN = /[A-Za-z0-9_.@/*<>{}|$-]+/g;
 const PLACEHOLDER = /[*<>{}|$]/;

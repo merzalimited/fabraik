@@ -64,7 +64,7 @@ jobs:
         run: >-
           node scripts/run-log.mjs hook tests -- node --test
           scripts/lib/child-dispatch-hook.test.mjs
-          scripts/lib/docs-route.test.mjs
+          scripts/lib/lane-fabraik.test.mjs
       - name: Run the static checks
         if: ${{ !cancelled() && steps.short_temp.outcome == 'success' }}
         run: node scripts/static-checks.mjs

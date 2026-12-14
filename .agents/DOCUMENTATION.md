@@ -75,8 +75,8 @@ from the advisory W3. A review records pass or fail per item ID, and a note for 
 
 Rule documents and past release notes are judged only on their links, their correctness and the site layout items marked
 (site). The writing items, W1 to K4, do not apply to them. Rule documents are the files an agent follows: `AGENTS.md`,
-`CLAUDE.md`, each skill and its references, each seat charter and the instruction documents `scripts/lib/docs-route.mjs`
-names. Past release notes are the pages under `docs/releases/`.
+`CLAUDE.md`, each skill and its references, each seat charter and the documents the lane engine's instruction graph
+reaches. Past release notes are the pages under `docs/releases/`.
 The design system pages also follow the product visual items that apply to them.
 [One page, one place](../docs/DOCUMENTATION-STANDARD.md#one-page-one-place) in the shared standard says which pages may
 summarise a fact beside its link, and

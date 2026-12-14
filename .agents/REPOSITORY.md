@@ -35,17 +35,17 @@ indexes.
 
 The optional gates under `scripts/gates/` are a seam a consumer may fill. This repository fills
 `scripts/gates/pre-commit` with `scripts/lib/factory-commit.mjs`, and `scripts/gates/pre-push-main` with
-`scripts/lib/docs-route.mjs`, all outside the manifest. Fabraik's push gate admits only a settings save, a Tier 2
-settings change or a setting-only change of Fabraik's own seats, so documentation reaches `main` through a pull request;
-the document-tier check is `git -c core.quotePath=false diff --name-only --no-renames <base> <head> | node
-scripts/lib/docs-route.mjs <base> <head>`, whose exit 0 is the `document` tier. A release's notes under
-`docs/releases/` take the pull request route, as [the release step](../docs/INSTALL-RELEASE-REFERENCE.md#release-notes-template)
-says. Those notes are the release notes the one-pass admission under `resume`'s "6. Verify and review" reads: a change
-that touches only them takes one primary pass. There is no turn-end gate. The local commit gate records
+the starter gate over the shared `node scripts/lane.mjs gate`, both outside the manifest; `.agents/lane-policy.json`
+holds this repository's lane policy. Fabraik's push gate admits only a settings save, a Tier 2 settings change or a
+setting-only change of Fabraik's own seats, so documentation reaches `main` through a pull request, at the `document`
+tier where `job-evidence` reports its lane route as `inert`. A release's notes, the lane policy's `releaseNotes`
+location `docs/releases/`, take the pull request route, as
+[the release step](../docs/INSTALL-RELEASE-REFERENCE.md#release-notes-template) says, and a change of them alone is
+route `release-notes`: one primary pass. There is no turn-end gate. The local commit gate records
 canonical fingerprints; [shared-files](skills/shared-files/SKILL.md#canonical-recording) owns staging, commit order and recovery.
 
 At install an existing shared file must be identical, including when a stopped install is finished. Release updates
-verify the trusted previous release before replacing or removing shared files. Customer-owned files stay intact except for the bounded Codex configuration merge and exact stock index-row retirement in [the ownership table](../docs/INSTALL-INIT-REFERENCE.md#what-it-writes).
+verify the trusted previous release before replacing or removing shared files. Customer-owned files stay intact except for the bounded Codex configuration merge, exact stock index-row retirement and writing an absent lane policy in [the ownership table](../docs/INSTALL-INIT-REFERENCE.md#what-it-writes).
 
 ## Grounding
 

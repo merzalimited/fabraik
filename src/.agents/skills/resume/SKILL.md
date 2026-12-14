@@ -352,8 +352,8 @@ the other startable cards build meanwhile.
 - For a mockup-led card, complete the [preview presentation and handoff](references/visual.md#show-the-preview-before-build)
   before the first builder dispatch.
 - Every edit goes to `builder-lite`, `builder`, or `builder-max` through `.agents/templates/builder-handoff.md`; the
-  session never builds (AGENTS.md, Runtime notes), except that it makes a wording-only change and a mechanical change
-  itself. A wording-only change's plan gets the plan review of "4. Plan" before any edit, even where none is otherwise
+  session never builds (AGENTS.md, Runtime notes), except that it makes a wording-only change, a mechanical change and an
+  inert change itself. A wording-only change's plan gets the plan review of "4. Plan" before any edit, even where none is otherwise
   owed. Builders never run the full suite, never commit.
 - **Strict construction and clerical corrections.** Read
   [references/strict-construction.md](references/strict-construction.md) whole before the first handoff of any

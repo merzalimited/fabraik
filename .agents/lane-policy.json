@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "direct": [
+    "settings-save",
+    "seat-setting"
+  ],
+  "settingsSave": "seat-files",
+  "assets": [
+    "docs/"
+  ],
+  "reviewAssets": [
+    {
+      "path": ".agents/herdr-logo.png",
+      "maxBytes": 1048576
+    },
+    {
+      "path": ".agents/herdr-logo.svg",
+      "maxBytes": 1048576
+    }
+  ],
+  "prose": [
+    "docs/",
+    "README.md",
+    "GLOSSARY.md"
+  ],
+  "releaseNotes": [
+    "docs/releases/"
+  ],
+  "instructionRoots": [],
+  "citations": []
+}

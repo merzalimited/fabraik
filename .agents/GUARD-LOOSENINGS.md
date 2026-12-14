@@ -572,7 +572,7 @@ settings render, may skip the pull request through the administrator bypass; Fab
 to `main`, each push gate admits the settings file only when the tier rule in `scripts/lib/runtimes.mjs` marks every
 changed key Tier 2, a job never delivers it, and an agent runs the save only after the owner's yes to that exact batch.
 The Antigravity guard answers such a save with `force_ask`, which asks and never approves. `ANTI-REGRESSION` tests in
-`scripts/lib/docs-route.test.mjs`, `scripts/lib/init-docs-route.test.mjs`, `scripts/lib/settings-save.test.mjs` and
+`scripts/lib/lane-settings.test.mjs`, `scripts/lib/lane-fabraik.test.mjs`, `scripts/lib/settings-save.test.mjs` and
 `scripts/lib/workflow-contract.test.mjs` pin it. This grants no other bypass.
 
 Fifty-second, the Codex hook preflight binds the app-server that reports hooks to the executable a Codex job runs by

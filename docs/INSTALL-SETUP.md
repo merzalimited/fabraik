@@ -161,13 +161,10 @@ quotation marks inside the step 3 command through to Node.js.
    run the command again.
 4. Add the pack's row to the table in `docs/README.md`, in the form
    [What it keeps](INSTALL-INIT-REFERENCE.md#what-it-keeps) gives for that pack.
-5. Keep the page off the direct documentation route. Where you kept the default gate, compare your
-   `scripts/lib/docs-route.mjs` with the release's helper, read with
-   `git --no-replace-objects -C "<copy>" show "<commit>:scripts/lib/init-docs-route.mjs"`, which refuses the pack
-   pages, and carry that refusal into yours, keeping any exclusions of your own. Where your repository keeps a custom
-   gate, review its policy as [The documentation route](INSTALL-DOC-ROUTE.md) says and make it refuse
-   `docs/packs/<name>.md`. The gate reads its policy on `main`, so the page leaves the direct route once that change
-   merges.
+5. Keep the page off the direct documentation route: give it a `docs/README.md` row of kind `instruction`, which
+   the lane engine follows from the fetched `main`, so the page leaves the route once that change merges. Where
+   your repository keeps a custom gate, review its policy as [The documentation route](INSTALL-DOC-ROUTE.md) says
+   and make it refuse `docs/packs/<name>.md`.
 6. Merge these changes through a pull request.
 
 By default setup leaves the pack pages as init wrote them, and it applies no configuration; the

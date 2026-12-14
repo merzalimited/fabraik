@@ -29,7 +29,7 @@ import { DELIVERY_ID, DELIVERY_LOCK_LEAF, DELIVERY_ORIGIN, DELIVERY_REPO, delive
 import { runCheck } from './fabraik-check.mjs';
 import * as docsModule from './fabraik-docs.mjs';
 import { runUpdate } from './fabraik-update.mjs';
-import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
+import { MANIFEST_PATH, gitEnvironment, honoursFileModes } from './factory-sync.mjs';
 import { runHomeInit } from './home-init.mjs';
 import { localReadEnv, unbornHead } from './home-release.mjs';
 
@@ -471,6 +471,146 @@ test('home init: a lock another run publishes during release verification is jud
   const head = spawnSync('git', ['-C', fx.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() });
   assert.equal(head.stdout, '', 'nothing is committed');
   assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), competing);
+});
+
+// new behaviour: the oracle is the plan's Home default policy and refusal sentence, written out by hand.
+test('init --home writes the Home lane policy with a default product policy when absent and refuses an invalid one, even when the Home is already set up', async (t) => {
+  const POLICY = '.agents/lane-policy.json';
+  const logos = [{ path: '.agents/herdr-logo.png', maxBytes: 1048576 }, { path: '.agents/herdr-logo.svg', maxBytes: 1048576 }];
+  const expected = {
+    schema: 1, direct: [], settingsSave: 'render', assets: [], reviewAssets: [], prose: [], releaseNotes: [], instructionRoots: [], citations: [],
+    products: { default: { assets: ['docs/'], reviewAssets: logos, prose: ['docs/', 'README.md', 'GLOSSARY.md'], releaseNotes: [], instructionRoots: ['docs/LOCAL-CI.md'], citations: [] } },
+  };
+  const cause = /\.agents\/lane-policy\.json: .+; put it right or move it aside, and run again\./;
+  const refused = new RegExp(`^init --home: refused \\(${cause.source}\\); nothing was written to the Home\\.$`);
+  const exec = serve(t);
+  const initHome = async (fx, run = exec) => {
+    const lines = [];
+    const status = await runHomeInit({ target: fx.target, tag: TAG, canonical: CANONICAL, exec: run, log: (line) => lines.push(line), env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user });
+    return { status, lines, text: lines.join('\n') };
+  };
+  const tracked = (fx) => spawnSync('git', ['-C', fx.target, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() }).stdout.split('\n');
+
+  // Absent: written as two-space JSON, committed with the lock and the other policy files, and a second run finds the Home set up.
+  const fresh = home(t, { lock: null, cache: false });
+  setIdentity(fresh);
+  const first = await initHome(fresh);
+  assert.equal(first.status, 0, reply(first));
+  const written = readFileSync(join(fresh.target, POLICY), 'utf8');
+  assert.deepEqual(JSON.parse(written), expected);
+  assert.equal(written, `${JSON.stringify(JSON.parse(written), null, 2)}\n`);
+  assert.ok(tracked(fresh).includes(POLICY), 'the policy is committed');
+  const second = await initHome(fresh);
+  assert.equal(second.status, 3, reply(second));
+
+  // An invalid policy in a Home that is already set up is refused where the run would otherwise report it set up.
+  writeFileSync(join(fresh.target, POLICY), 'not json');
+  const head = spawnSync('git', ['-C', fresh.target, 'rev-parse', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() }).stdout;
+  const stale = await initHome(fresh);
+  assert.equal(stale.status, 1, reply(stale));
+  assert.ok(stale.lines.some((line) => refused.test(line)), reply(stale));
+  assert.equal(readFileSync(join(fresh.target, POLICY), 'utf8'), 'not json');
+  assert.equal(spawnSync('git', ['-C', fresh.target, 'rev-parse', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() }).stdout, head);
+
+  // An invalid policy in a Home not yet set up is refused before anything is written.
+  const unset = home(t, { lock: null, cache: false });
+  setIdentity(unset);
+  mkdirSync(join(unset.target, '.agents'));
+  writeFileSync(join(unset.target, POLICY), 'not json');
+  const before = snapshot(unset.target);
+  const refusedRun = await initHome(unset);
+  assert.equal(refusedRun.status, 1, reply(refusedRun));
+  assert.ok(refusedRun.lines.some((line) => refused.test(line)), reply(refusedRun));
+  assert.deepEqual(snapshot(unset.target), before);
+
+  // A policy the engine would refuse for its bytes or its mode is refused as an invalid one is, before anything is written.
+  const validText = `${JSON.stringify(expected, null, 2)}\n`;
+  const notUtf8 = Buffer.from(validText.replace('"README.md"', '"READXME.md"'));
+  notUtf8[notUtf8.indexOf('READXME') + 4] = 0xff;
+  for (const [what, bytes, executable] of /** @type {[string, Buffer | string, boolean][]} */ ([
+    ['a policy holding a 0xff byte', notUtf8, false],
+    ['an executable policy', validText, true],
+  ])) {
+    const fx = home(t, { lock: null, cache: false });
+    setIdentity(fx);
+    mkdirSync(join(fx.target, '.agents'));
+    writeFileSync(join(fx.target, POLICY), bytes);
+    // Where the file system keeps no executable bit, the gate's check reads the mode from the index.
+    if (executable && honoursFileModes(fx.target)) chmodSync(join(fx.target, POLICY), 0o755);
+    else if (executable) assert.equal(spawnSync('git', ['-C', fx.target, 'add', '--chmod=+x', POLICY], { env: gitEnvironment() }).status, 0);
+    const untouched = snapshot(fx.target);
+    const run = await initHome(fx);
+    assert.equal(run.status, 1, `${what}: ${reply(run)}`);
+    assert.ok(run.lines.some((line) => refused.test(line)), `${what}: ${reply(run)}`);
+    assert.deepEqual(snapshot(fx.target), untouched, what);
+  }
+
+  // A valid policy the Home already holds is kept as it stands.
+  const own = home(t, { lock: null, cache: false });
+  setIdentity(own);
+  mkdirSync(join(own.target, '.agents'));
+  const ownText = '{"schema":1,"direct":[],"settingsSave":"render","assets":[],"reviewAssets":[],"prose":[],"releaseNotes":[],"instructionRoots":[],"citations":[]}\n';
+  writeFileSync(join(own.target, POLICY), ownText);
+  const kept = await initHome(own);
+  assert.equal(kept.status, 0, reply(kept));
+  assert.equal(readFileSync(join(own.target, POLICY), 'utf8'), ownText);
+
+  // An invalid policy another run publishes while this one verifies the release is judged before the commit.
+  const racing = home(t, { lock: null, cache: false });
+  setIdentity(racing);
+  let raced = false;
+  const race = (args) => {
+    if (!raced && args[0] === 'release' && args[1] === 'verify-asset') {
+      raced = true;
+      mkdirSync(join(racing.target, '.agents'), { recursive: true });
+      writeFileSync(join(racing.target, POLICY), 'not json');
+    }
+    return exec(args);
+  };
+  const lost = await initHome(racing, race);
+  assert.equal(lost.status, 4, reply(lost));
+  assert.ok(lost.lines.some((line) => new RegExp(`^init --home: incomplete: .* written but the Home is not set up \\(${cause.source}\\); run fabraik init --home v1\\.4\\.0 again$`).test(line)), reply(lost));
+  assert.equal(spawnSync('git', ['-C', racing.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() }).stdout, '', 'nothing is committed');
+});
+
+// The oracle for the two tests below is Git's own rule for the mode it records: a tracked file's index mode, and an
+// untracked file's owner execute bit alone.
+const HOME_POLICY_TEXT = '{"schema":1,"direct":[],"settingsSave":"render","assets":[],"reviewAssets":[],"prose":[],"releaseNotes":[],"instructionRoots":[],"citations":[]}\n';
+/** @param {import('node:test').TestContext} t @param {ReturnType<typeof home>} fx */
+async function homeInit(t, fx) {
+  const lines = [];
+  const status = await runHomeInit({ target: fx.target, tag: TAG, canonical: CANONICAL, exec: serve(t), log: (line) => lines.push(line), env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user });
+  return { status, lines, text: lines.join('\n') };
+}
+
+// new behaviour
+test('init --home refuses a tracked lane policy committed executable whose working bit is cleared', async (t) => {
+  const POLICY = '.agents/lane-policy.json';
+  const fx = home(t, { lock: null, cache: false });
+  setIdentity(fx);
+  mkdirSync(join(fx.target, '.agents'));
+  writeFileSync(join(fx.target, POLICY), HOME_POLICY_TEXT);
+  const git = homeGit(fx);
+  git('add', '--chmod=+x', POLICY);
+  git('-c', 'commit.gpgSign=false', 'commit', '-q', '-m', 'policy');
+  chmodSync(join(fx.target, POLICY), 0o644);
+  assert.match(git('ls-files', '--stage', '--', POLICY), /^100755 /, 'Git records the policy as executable');
+  const run = await homeInit(t, fx);
+  assert.equal(run.status, 1, reply(run));
+  assert.ok(run.lines.some((line) => /^init --home: refused \(\.agents\/lane-policy\.json: .*executable.*; put it right or move it aside, and run again\.\); nothing was written to the Home\.$/.test(line)), reply(run));
+});
+
+// new behaviour
+test('init --home accepts an untracked lane policy whose only execute bit is the group one', async (t) => {
+  const POLICY = '.agents/lane-policy.json';
+  const fx = home(t, { lock: null, cache: false });
+  setIdentity(fx);
+  mkdirSync(join(fx.target, '.agents'));
+  writeFileSync(join(fx.target, POLICY), HOME_POLICY_TEXT);
+  chmodSync(join(fx.target, POLICY), 0o654);
+  const run = await homeInit(t, fx);
+  assert.equal(run.status, 0, reply(run));
+  assert.equal(readFileSync(join(fx.target, POLICY), 'utf8'), HOME_POLICY_TEXT);
 });
 
 test('home check: a lock HEAD does not track is refused with the command that commits it and exits 1', async (t) => {
