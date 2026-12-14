@@ -220,10 +220,10 @@ function applyFixture(t, { branch = 'eject', files } = {}) {
 
 /**
  * Runs node scripts/fabraik.mjs with `args`, its gh a fake serving the fixture release and `extra` added to its
- * environment; `fetchCalls` records any public release fetch.
- * @param {import('node:test').TestContext} t @param {ReturnType<typeof ejectFixture>} fixture @param {string[]} args @param {Record<string, string>} [extra]
+ * environment, started in `cwd`; `fetchCalls` records any public release fetch.
+ * @param {import('node:test').TestContext} t @param {ReturnType<typeof ejectFixture>} fixture @param {string[]} args @param {Record<string, string>} [extra] @param {string} [cwd]
  */
-function runCli(t, fixture, args, extra = {}) {
+function runCli(t, fixture, args, extra = {}, cwd = process.cwd()) {
   const fake = installFakeGh('fabraik-eject-gh-', `const args = process.argv.slice(2);
 const attest = (() => {
   const { readFileSync } = require('node:fs'); const { createHash } = require('node:crypto'); const { isAbsolute } = require('node:path');
@@ -241,7 +241,7 @@ else { process.stderr.write('unexpected gh invocation'); process.exitCode = 2; }
   writeFileSync(fetchCalls, '');
   const env = fake.env({ ...fixture.env, FAKE_REPLIES: JSON.stringify(REPLIES.gh), FAKE_ATTESTED: JSON.stringify(REPLIES.attested), FAKE_PUBLIC_RELEASE: publicReplies, FAKE_RELEASE_CALLS: fetchCalls, ...extra });
   const cli = fileURLToPath(new URL('../fabraik.mjs', import.meta.url));
-  return { run: spawnSync(process.execPath, [releaseFetchPreload, cli, ...args], { encoding: 'utf8', env }), fetchCalls };
+  return { run: spawnSync(process.execPath, [releaseFetchPreload, cli, ...args], { encoding: 'utf8', env, cwd }), fetchCalls };
 }
 
 test('eject dry run lists every verified stock file and the record, keeps the manual, customer-owned and custom files, and writes nothing', async (t) => {
@@ -565,10 +565,14 @@ test('eject dry run runs no program from the target through a relative PATH entr
   mkdirSync(join(fixture.target, 'bin'));
   writeFileSync(join(fixture.target, 'bin', 'git'), `#!/bin/sh\necho ran >'${marker}'\nexit 1\n`, { mode: 0o755 });
   const before = fixture.state();
-  const { run } = runCli(t, fixture, ['eject', '--dry-run', '--target', fixture.target], { PATH: `bin${delimiter}${process.env.PATH}` });
-  assert.equal(existsSync(marker), false, `eject ran the Git program in the target\n${run.stdout}${run.stderr}`);
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.deepEqual(fixture.state(), before);
+  const env = { PATH: `bin${delimiter}${process.env.PATH}` };
+  // Once from outside the target, once from inside it, where the relative entry resolves to the target's own program.
+  for (const cwd of [undefined, fixture.target]) {
+    const { run } = runCli(t, fixture, ['eject', '--dry-run', '--target', fixture.target], env, cwd);
+    assert.equal(existsSync(marker), false, `eject ran the Git program in the target\n${run.stdout}${run.stderr}`);
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.deepEqual(fixture.state(), before);
+  }
 });
 
 /** The deletion set of the commit at HEAD, as Git's name-status lines. @param {ReturnType<typeof applyFixture>} fixture */
@@ -736,11 +740,10 @@ test('eject stops with exit 4 and leaves the branch where it found it when the c
   const refusal = spawnSync('git', ['-C', fixture.target, 'update-ref', '-m', 'eject', 'refs/heads/eject', moved, fixture.start], { encoding: 'utf8', env: fixture.main.gitEnv });
   assert.notEqual(refusal.status, 0, refusal.stderr);
   const gitError = refusal.stderr.split('\n')[0];
-  const restore = `git restore --source=${fixture.start} --staged --worktree :/`;
-  assert.ok(lines.includes(`eject stopped after git rm: ${gitError}. Eject did not move refs/heads/eject; it still holds ${moved}. Untracked and ignored files were not touched. To restore the removed files, run ${restore} in this worktree before you change anything else; it returns every tracked file to ${fixture.start}.`), lines.join('\n'));
+  assert.ok(lines.includes(`eject stopped after git rm: ${gitError}. Eject did not move refs/heads/eject; it still holds ${moved}. Untracked and ignored files were not touched. The removed files are still in ${fixture.start}: to get one back, move aside anything now at its path, then run git restore --source=${fixture.start} --staged --worktree -- <path> in this worktree.`), lines.join('\n'));
   assert.equal(readFileSync(join(fixture.target, untracked), 'utf8'), '# Notes\n');
-  // The printed restore command puts back every removal and leaves the untracked file alone.
-  fixture.git(restore.split(' ').slice(1));
+  // The printed per-file restore puts back every removal and leaves the untracked file alone.
+  for (const path of REMOVED) fixture.git(['restore', `--source=${fixture.start}`, '--staged', '--worktree', '--', path]);
   fixture.git(['diff', '--exit-code', fixture.start]);
   assert.equal(fixture.git(['status', '--porcelain']), `?? ${untracked}\n`);
 
