@@ -510,7 +510,7 @@ test('lane: the engine loads from an archive of scripts/lane.mjs and scripts/lib
 });
 
 // new behaviour
-test('ANTI-REGRESSION lane: an an instruction file the lane cannot read, too large or a symlink sends every prose change to code', async (t) => {
+test('ANTI-REGRESSION lane: an instruction file the lane cannot read, too large or a symlink sends every prose change to code', async (t) => {
   const small = repository(t);
   const smallMain = small.commit({ 'docs/LOCAL-CI.md': 'Run the checks.\n' });
   assert.deepEqual(await gate(smallMain, small.commit({ 'docs/guide.md': 'guide\n' }), small.git), ADMITTED, 'the control, an instruction within the read cap');
