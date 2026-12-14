@@ -1,7 +1,10 @@
 // Builds a release's fabraik-release.json from one commit's objects, never a checkout; everything the commit holds is
-// read as data, so nothing from the revision is imported or run.
+// read as data, so nothing from the revision is imported or run. Each shared file is packaged from its source under
+// src/, and while the root copies remain each is held to that source as the golden master: a missing, differing or
+// differently moded copy refuses the build.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { sourcePath } from './factory-commit.mjs';
 import { gitEnvironment, regionText, MANIFEST_PATH } from './factory-sync.mjs';
 import { parseReleaseAsset, requireReleaseRepository, validReleaseTag, REQUIRABLE_SETTINGS } from './fabraik-release.mjs';
 import { readBlobs } from './workflow-pin.mjs';
@@ -135,7 +138,8 @@ export function buildReleaseAsset({ root, tag, revision }) {
     throw new Error(`revision ${revision} is not a commit in this repository`);
   }
   const tree = treeOf(root, revision);
-  // Every path the build reads must be a regular-file blob; the mode is returned for the manifest's executable check.
+  // Every path the build reads must be a regular-file blob; the mode is returned for the manifest's executable check and
+  // the copy's match with its source.
   /** @param {string} path */
   const entryAt = (path) => {
     const entry = tree.get(path);
@@ -148,20 +152,37 @@ export function buildReleaseAsset({ root, tag, revision }) {
   const [manifestGroup] = groupsOf(root, revision, manifest);
   const { canonical, entries } = JSON.parse(/** @type {Buffer} */ (readBlobs(root, manifestGroup.map((e) => e.object)).get(manifest[0].object)).toString('utf8'));
   requireReleaseRepository(canonical);
-  /** @type {{ path: string, object: string, region: boolean }[]} */
+  // path is the source read, so a size or readability refusal names it; installed is the path the asset ships under.
+  /** @type {{ path: string, object: string, installed: string, copy: string, region: boolean }[]} */
   const wanted = entries.map((/** @type {{ path: string, region?: string, executable?: boolean }} */ entry) => {
-    const { object, mode } = entryAt(entry.path);
+    const source = sourcePath(entry.path);
+    const { object, mode } = entryAt(source);
     const expected = entry.executable === true ? '100755' : '100644';
-    if (mode !== expected) throw new Error(`${entry.path} at ${revision} has mode ${mode}, but the manifest says ${expected}`);
-    return { path: entry.path, object, region: 'region' in entry };
+    if (mode !== expected) throw new Error(`${source} at ${revision} has mode ${mode}, but the manifest says ${expected}`);
+    const copy = entryAt(entry.path);
+    if (copy.mode !== mode) throw new Error(`${entry.path} at ${revision} has mode ${copy.mode}, but its source ${source} has ${mode}`);
+    const region = 'region' in entry;
+    if (!region && copy.object !== object) throw new Error(`${entry.path} at ${revision} differs from its source ${source}`);
+    return { path: source, object, installed: entry.path, copy: copy.object, region };
   });
   /** @type {{ path: string, base64: string }[]} */
   const files = [];
   for (const group of groupsOf(root, revision, wanted)) {
     const blobs = readBlobs(root, group.map((e) => e.object));
-    for (const { path, object, region } of group) {
+    for (const { path, object, installed, copy, region } of group) {
       const data = /** @type {Buffer} */ (blobs.get(object));
-      files.push({ path, base64: (region ? Buffer.from(regionText(data.toString('utf8'), path)) : data).toString('base64') });
+      if (!region) {
+        files.push({ path: installed, base64: data.toString('base64') });
+        continue;
+      }
+      const text = regionText(data.toString('utf8'), path);
+      // A copy whose blob differs from its source's may still hold the same region; only then is it read, bounded like any other.
+      if (copy !== object) {
+        const [copyGroup] = groupsOf(root, revision, [{ path: installed, object: copy }]);
+        const copyData = /** @type {Buffer} */ (readBlobs(root, copyGroup.map((e) => e.object)).get(copy));
+        if (regionText(copyData.toString('utf8'), installed) !== text) throw new Error(`${installed} at ${revision} holds a shared region that differs from its source ${path}`);
+      }
+      files.push({ path: installed, base64: Buffer.from(text).toString('base64') });
     }
   }
   const notesPath = `docs/releases/${tag}.md`;
