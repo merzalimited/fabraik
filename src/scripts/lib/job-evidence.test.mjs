@@ -4,7 +4,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,7 @@ import {
 } from './job-evidence.mjs';
 import { assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { renderLock } from './home-release.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../job-evidence.mjs', import.meta.url));
 const RUN_LOG = fileURLToPath(new URL('../run-log.mjs', import.meta.url));
@@ -80,7 +81,32 @@ function makeOutcome({
   });
 }
 
-function makeGitFixture(name, { greptile = false, crossFamilyReview = true, reviewSettings = {} } = {}) {
+// The lane engine a fixture lays out: `scripts/lane.mjs` and every module of `scripts/lib`, tests left out.
+const ENGINE_SOURCE = fileURLToPath(new URL('..', import.meta.url));
+function copyEngine(dest) {
+  mkdirSync(join(dest, 'scripts'), { recursive: true });
+  cpSync(join(ENGINE_SOURCE, 'lane.mjs'), join(dest, 'scripts', 'lane.mjs'));
+  cpSync(join(ENGINE_SOURCE, 'lib'), join(dest, 'scripts', 'lib'), { recursive: true, filter: (source) => !source.endsWith('.test.mjs') });
+}
+
+/** @param {string} dir @param {Record<string, string>} files */
+function writeFiles(dir, files) {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+}
+
+/**
+ * A repository whose fetched main holds the fixture files, the lane engine where `engine` is set and `mainFiles`, and
+ * whose job branch adds `branchFiles` in one commit.
+ * @param {string} name
+ * @param {{ greptile?: boolean, crossFamilyReview?: boolean, reviewSettings?: object, engine?: boolean, mainFiles?: Record<string, string>, branchFiles?: Record<string, string> }} [options]
+ */
+function makeGitFixture(name, {
+  greptile = false, crossFamilyReview = true, reviewSettings = {}, engine = false, mainFiles = {},
+  branchFiles = { 'scripts/lib/feature.mjs': 'export const value = 1;\n' },
+} = {}) {
   const dir = join(scratch, name);
   mkdirSync(join(dir, 'scripts', 'lib'), { recursive: true });
   mkdirSync(join(dir, '.agents'), { recursive: true });
@@ -98,6 +124,8 @@ function makeGitFixture(name, { greptile = false, crossFamilyReview = true, revi
   writeFileSync(join(dir, '.agents', 'factory-settings.json'), JSON.stringify(settingsObj, null, 2));
   writeFileSync(join(dir, 'scripts', 'lib', 'sample.test.mjs'),
     "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('sample passes', () => assert.equal(1, 1));\n");
+  if (engine) copyEngine(dir);
+  writeFiles(dir, mainFiles);
   const git = (...args) => execFileSync('git', args, {
     cwd: dir,
     encoding: 'utf8',
@@ -114,7 +142,7 @@ function makeGitFixture(name, { greptile = false, crossFamilyReview = true, revi
   git('commit', '-m', 'base');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   git('checkout', '-b', 'job/1203');
-  writeFileSync(join(dir, 'scripts', 'lib', 'feature.mjs'), 'export const value = 1;\n');
+  writeFiles(dir, branchFiles);
   git('add', '.');
   git('commit', '-m', 'branch change');
   const head = git('rev-parse', 'HEAD');
@@ -200,8 +228,8 @@ function writeValidReviewAttempt(dir, {
   return attemptDir;
 }
 
-function runCli(cwd, args = [], preload = '') {
-  return spawnSync(process.execPath, [...(preload ? ['--require', preload] : []), SCRIPT, ...args], { cwd, encoding: 'utf8' });
+function runCli(cwd, args = [], preload = '', env = process.env) {
+  return spawnSync(process.execPath, [...(preload ? ['--require', preload] : []), SCRIPT, ...args], { cwd, encoding: 'utf8', env });
 }
 
 test('parseWorklog preserves valid root siblings alongside scope=unknown receipts and prose bullets, and rejects truncated or malformed receipts', () => {
@@ -1921,11 +1949,11 @@ test('subprocess wire proof: paired seat enforcement from fetched main, outage s
   assert.match(heldByFail.stderr, /failing probe/);
 });
 
-// A Home job's policy is its Home's fetched main: the Home waits only when needed and has the Greptile add-on on, its
-// coordinated clone at projects/enrolled waits for every card with the add-on off, so Greptile counts that the Home
-// admits are refused where the clone's own fetched main is read.
-test("ANTI-REGRESSION: a Home job's fetched main policy comes from the Home, not its clone", (t) => {
-  const base = realpathSync(mkdtempSync(join(scratch, 'home-policy-')));
+// A Home with a coordinated clone `enrolled` and one job worktree on it, each repository holding its settings on its
+// fetched main.
+/** @param {import('node:test').TestContext} t @param {string} prefix @param {{ home: object, clone: object }} settings */
+function homeJob(t, prefix, { home: homeSettings, clone: cloneSettings }) {
+  const base = realpathSync(mkdtempSync(join(scratch, prefix)));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args],
     { cwd, encoding: 'utf8', env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))) }).trim();
@@ -1939,19 +1967,132 @@ test("ANTI-REGRESSION: a Home job's fetched main policy comes from the Home, not
     git(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   };
   const home = join(base, 'home');
-  repository(home, { waitForOwner: 'when-needed', greptile: true });
+  repository(home, homeSettings);
   const clone = join(home, 'projects', 'enrolled');
-  repository(clone, { waitForOwner: 'always', greptile: false });
+  repository(clone, cloneSettings);
   writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
     repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
   const worktree = join(home, 'worktrees', 'enrolled', 'job-7');
   git(clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  return { base, home, clone, worktree, git };
+}
+
+const HOME_LOCK = { canonical: 'merzalimited/fabraik', tag: 'v1.4.0', commit: '0123456789abcdef0123456789abcdef01234567', id: 41, assetId: 410, digest: `sha256:${'ab'.repeat(32)}` };
+const HOME_LANE_POLICY = `${JSON.stringify({
+  schema: 1, direct: [], settingsSave: 'render', assets: [], reviewAssets: [], prose: [], releaseNotes: [], instructionRoots: [], citations: [],
+  products: { default: { assets: ['docs/'], reviewAssets: [], prose: ['docs/'], releaseNotes: [], instructionRoots: ['docs/LOCAL-CI.md'], citations: [] } },
+}, null, 2)}\n`;
+
+// Commits the lock and the lane policy of the Home on its fetched main and lays out the release cache the lock names, which
+// holds the engine as `writeCache` in home-release.test.mjs lays out a release. Returns the environment a job runs in.
+/** @param {(cwd: string, ...args: string[]) => string} git @param {string} home @param {string} base */
+function lockHomeLane(git, home, base) {
+  writeFiles(home, { '.agents/fabraik-lock.json': renderLock(HOME_LOCK), '.agents/lane-policy.json': HOME_LANE_POLICY });
+  git(home, 'add', '.agents/fabraik-lock.json', '.agents/lane-policy.json');
+  git(home, 'commit', '-q', '-m', 'lock and lane policy');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const userHome = join(base, 'user');
+  const cacheBase = process.platform === 'darwin' ? join(userHome, 'Library', 'Caches') : join(base, 'cache');
+  copyEngine(join(cacheBase, 'fabraik', 'releases', HOME_LOCK.digest.replace(':', '-')));
+  return { HOME: userHome, USERPROFILE: userHome, XDG_CACHE_HOME: cacheBase, LOCALAPPDATA: cacheBase };
+}
+
+// The job worktree's one commit, a document the lane judges `inert`.
+function commitNote(git, worktree) {
+  writeFiles(worktree, { 'docs/note.md': 'note\n' });
+  git(worktree, 'add', 'docs/note.md');
+  git(worktree, 'commit', '-q', '-m', 'note');
+}
+
+// A Home job's policy is its Home's fetched main: the Home waits only when needed and has the Greptile add-on on, its
+// coordinated clone at projects/enrolled waits for every card with the add-on off, so Greptile counts that the Home
+// admits are refused where the clone's own fetched main is read.
+test("ANTI-REGRESSION: a Home job's fetched main policy comes from the Home, not its clone", (t) => {
+  const { base, home, worktree, git } = homeJob(t, 'home-policy-', {
+    home: { waitForOwner: 'when-needed', greptile: true },
+    clone: { waitForOwner: 'always', greptile: false },
+  });
+  const env = { ...process.env, ...lockHomeLane(git, home, base) };
+  commitNote(git, worktree);
 
   const run = runCli(worktree, ['--no-checks', '--tier', 'document', '--format', 'json', '--fixed', '0', '--dismissed', '0', '--deferred', '0',
-    '--greptile-rounds', '0', '--greptile-raised', '0', '--greptile-true', '0']);
+    '--greptile-rounds', '0', '--greptile-raised', '0', '--greptile-true', '0'], '', env);
 
   assert.doesNotMatch(run.stderr, /greptile is off/, 'the Home has the Greptile add-on on');
   assert.match(JSON.parse(run.stdout).review.reviewLine, / greptile_rounds=0 greptile_raised=0 greptile_true=0$/, run.stderr);
+});
+
+const said = (run) => `${run.stdout}\n${run.stderr}`;
+const RENDER = ['--render', '--no-checks'];
+const laneLine = ({ lane, route, main, head, policy }) => `Lane: ${lane} route=${route} main=${main} head=${head} policy=${policy}`;
+const FIXTURE_LANE_POLICY = `${JSON.stringify({
+  schema: 1, direct: [], settingsSave: 'render', assets: ['docs/'], reviewAssets: [], prose: ['docs/'], releaseNotes: [], instructionRoots: [], citations: [],
+}, null, 2)}\n`;
+const LANE_POLICY_FILE = { '.agents/lane-policy.json': FIXTURE_LANE_POLICY };
+const DOCS_CHANGE = { 'docs/note.md': 'note\n' };
+
+// A stand-in for `scripts/lane.mjs` that prints a verdict echoing the IDs it is given, `head` aside where given, and
+// records that it ran at `marker` and the arguments it got at `record`.
+const stubEngine = ({ marker = '', record = '', head = '' }) => [
+  "import { writeFileSync } from 'node:fs';",
+  "const at = (name) => process.argv[process.argv.indexOf(name) + 1];",
+  ...(marker === '' ? [] : [`writeFileSync(${JSON.stringify(marker)}, 'ran');`]),
+  ...(record === '' ? [] : [`writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv.slice(2)));`]),
+  `const binding = { main: at('--main'), head: ${head === '' ? "at('--head')" : JSON.stringify(head)}, policy: 'none' };`,
+  "process.stdout.write(`${JSON.stringify({ lane: 'document', route: 'inert', direct: false, kinds: ['prose'], reasons: [], binding })}\\n`);",
+].join('\n') + '\n';
+
+// new behaviour
+test("ANTI-REGRESSION job-evidence: the lane comes from fetched main's engine and a --tier below its route is refused", () => {
+  const code = makeGitFixture('lane-code', { engine: true, mainFiles: LANE_POLICY_FILE });
+  const refused = runCli(code.dir, [...RENDER, '--tier', 'document']);
+  assert.equal(refused.status, EXIT_INVALID, said(refused));
+  assert.match(refused.stderr, /--tier document is below the lane route code/);
+  const atFloor = runCli(code.dir, ['--no-checks', '--format', 'json', '--tier', 'code']);
+  assert.notEqual(atFloor.status, EXIT_INVALID, said(atFloor));
+  const codeLine = laneLine({ lane: 'code', route: 'code', main: code.git('rev-parse', 'origin/main'), head: code.head, policy: sha256(FIXTURE_LANE_POLICY) });
+  assert.ok(said(atFloor).split('\n').includes(codeLine), `${codeLine}\n${said(atFloor)}`);
+
+  const docs = makeGitFixture('lane-docs', { engine: true, mainFiles: LANE_POLICY_FILE, branchFiles: DOCS_CHANGE });
+  const docsLine = laneLine({ lane: 'document', route: 'inert', main: docs.git('rev-parse', 'origin/main'), head: docs.head, policy: sha256(FIXTURE_LANE_POLICY) });
+  for (const tier of [['--tier', 'document'], []]) {
+    const admitted = runCli(docs.dir, [...RENDER, ...tier]);
+    assert.equal(admitted.status, EXIT_OK, said(admitted));
+    assert.ok(said(admitted).split('\n').includes(docsLine), `${docsLine}\n${said(admitted)}`);
+    assert.match(admitted.stdout, /^Review: tier=document /m, `the default tier is the route's floor: ${tier.join(' ')}`);
+  }
+});
+
+// new behaviour
+test('job-evidence: an unavailable lane admits code with its cause printed and refuses document', () => {
+  const plain = makeGitFixture('lane-unavailable');
+  const code = runCli(plain.dir, ['--no-checks', '--format', 'json', '--tier', 'code']);
+  assert.notEqual(code.status, EXIT_INVALID, said(code));
+  assert.match(said(code), /^Lane: unavailable \(.+\)$/m);
+  const document = runCli(plain.dir, [...RENDER, '--tier', 'document']);
+  assert.equal(document.status, EXIT_INVALID, said(document));
+  assert.match(document.stderr, /--tier document is below the lane route unavailable/);
+});
+
+// new behaviour
+test("ANTI-REGRESSION job-evidence: a Home job's lane runs the engine from the release cache its Home's locked main names, never FABRAIK_WORKFLOW_ROOT, and binds the Home main and release", (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-lane-', { home: {}, clone: {} });
+  const cacheEnv = lockHomeLane(git, home, base);
+  commitNote(git, worktree);
+  const hostile = join(base, 'hostile-root');
+  const marker = join(base, 'hostile-ran');
+  writeFiles(hostile, { 'scripts/lane.mjs': stubEngine({ marker }) });
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'document'], '', { ...process.env, ...cacheEnv, FABRAIK_WORKFLOW_ROOT: hostile });
+
+  assert.equal(existsSync(marker), false, 'the engine under FABRAIK_WORKFLOW_ROOT never runs');
+  assert.notEqual(run.status, EXIT_INVALID, said(run));
+  const line = `${laneLine({
+    lane: 'document', route: 'inert', main: git(clone, 'rev-parse', 'origin/main'), head: git(worktree, 'rev-parse', 'HEAD'),
+    policy: sha256(`${HOME_LANE_POLICY}\0enrolled`),
+  })} homeMain=${git(home, 'rev-parse', 'origin/main')} release=${HOME_LOCK.digest}`;
+  assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
+  assert.match(JSON.parse(run.stdout).review.reviewLine, /^Review: tier=document /);
 });
 
 // Fixtures for `--pre-review`: a worklog of one mutation triplet (pass, red, restored on lines 1 to 3) and a declaration file.
@@ -2370,4 +2511,114 @@ test('pre-review: a failed release check is reported for publication, not counte
   assert.ok(result.lines.includes('release check (fabraik check): exit 4 for node /dist/scripts/fabraik.mjs check --target .; judged by --release-check at publication'), report);
   assert.ok(!result.lines.some((line) => line.startsWith('unresolved failure')), report);
   assert.equal(result.lines.at(-1), 'pre-review: ready', report);
+});
+
+// The convergence block of the inert tests. Under route `inert` only the entries whose `inert` key matches the change are
+// owed: `true` matches any change, a matcher as `owedWhen` does, and an entry with no key is not owed.
+const INERT_BLOCK = [
+  { argv: ['npm', 'run', 'lint'], owedWhen: { prefixes: ['scripts/'] } },
+  { argv: ['npm', 'run', 'test:scripts'], owedWhen: 'always' },
+  { argv: ['npm', 'run', 'lint:docs'], owedWhen: { suffixes: ['.md'] }, inert: true },
+  { argv: ['npm', 'run', 'lint:site'], owedWhen: { prefixes: ['docs-site/'] }, inert: { prefixes: ['docs/'] } },
+  { argv: ['npm', 'run', 'lint:notes'], owedWhen: { prefixes: ['docs/'] }, inert: { prefixes: ['docs/releases/'] } },
+];
+// The block with `"inert": true` added to its `test:scripts` entry.
+const withInertScripts = (block) => block.map((entry) => (entry.argv[2] === 'test:scripts' ? { ...entry, inert: true } : entry));
+const STRATEGY_PATH = 'docs/TESTING-STRATEGY.md';
+const reported = (result, command, status) => result.lines.some((line) => line.startsWith(`\`${command}\`: ${status}`));
+
+// new behaviour
+test('pre-review: an inert route owes only the checks whose inert key matches on fetched main', () => {
+  const fixture = {
+    ...makeGitFixture('pre-review-inert', { engine: true, mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: convergenceStrategy(INERT_BLOCK) }, branchFiles: DOCS_CHANGE }),
+    evidence: join(scratch, 'pre-review-inert-evidence.json'),
+  };
+  const owing = runPreReview(fixture, NO_CHECKS_DECLARED);
+  const report = `${owing.lines.join('\n')}\n${owing.stderr}`;
+  const laneSummary = laneLine({ lane: 'document', route: 'inert', main: fixture.git('rev-parse', 'origin/main'), head: fixture.head, policy: sha256(FIXTURE_LANE_POLICY) });
+  assert.ok(report.split('\n').includes(laneSummary), `${laneSummary}\n${report}`);
+  assert.equal(owing.status, EXIT_OWED, report);
+  for (const command of ['npm run lint', 'npm run test:scripts', 'npm run lint:notes']) assert.ok(reported(owing, command, 'not owed'), `${command}\n${report}`);
+  for (const command of ['npm run lint:docs', 'npm run lint:site']) assert.ok(reported(owing, command, 'owed'), `${command}\n${report}`);
+  assert.equal(owing.lines.at(-1), 'pre-review: owed (2)', report);
+
+  mkdirSync(join(fixture.dir, '.claude', 'worklog'), { recursive: true });
+  writeFileSync(join(fixture.dir, '.claude', 'worklog', 'job_1203.md'), `${['lint:docs', 'lint:site'].map((script) =>
+    makeReceipt({ label: script, command: ['npm', 'run', script], head: fixture.head })).join('\n')}\n`);
+  const settled = runPreReview(fixture, NO_CHECKS_DECLARED);
+  assert.equal(settled.status, EXIT_OK, `${settled.lines.join('\n')}\n${settled.stderr}`);
+  assert.equal(settled.lines.at(-1), 'pre-review: ready');
+
+  // An uncommitted edit of the block cannot owe a check: the block of fetched main governs under route inert.
+  writeFileSync(join(fixture.dir, STRATEGY_PATH), convergenceStrategy(withInertScripts(INERT_BLOCK)));
+  const edited = runPreReview(fixture, NO_CHECKS_DECLARED);
+  assert.ok(reported(edited, 'npm run test:scripts', 'not owed'), `${edited.lines.join('\n')}\n${edited.stderr}`);
+  fixture.git('checkout', '--', STRATEGY_PATH);
+
+  // A commit that edits the block is an instruction change, route code: every check follows the block as before.
+  const code = {
+    ...makeGitFixture('pre-review-inert-code', {
+      engine: true,
+      mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: convergenceStrategy(INERT_BLOCK) },
+      branchFiles: { 'scripts/lib/feature.mjs': 'export const value = 1;\n', [STRATEGY_PATH]: convergenceStrategy(withInertScripts(INERT_BLOCK)) },
+    }),
+    evidence: join(scratch, 'pre-review-inert-code-evidence.json'),
+  };
+  const everything = runPreReview(code, NO_CHECKS_DECLARED);
+  const everythingReport = `${everything.lines.join('\n')}\n${everything.stderr}`;
+  assert.equal(everything.status, EXIT_OWED, everythingReport);
+  for (const command of ['npm run lint', 'npm run test:scripts', 'npm run lint:docs', 'npm run lint:notes']) {
+    assert.ok(reported(everything, command, 'owed'), `${command}\n${everythingReport}`);
+  }
+  assert.ok(reported(everything, 'npm run lint:site', 'not owed'), everythingReport);
+});
+
+// new behaviour
+test('pre-review: an inert value that is neither true nor a matcher is invalid input', async () => {
+  const owedConvergenceChecks = await importOwedConvergenceChecks();
+  const withInert = (inert) => convergenceStrategy([{ ...ALWAYS_SCRIPTS, inert }]);
+  for (const inert of [false, 'yes', 1, null]) {
+    assert.throws(() => owedConvergenceChecks(withInert(inert), ['docs/note.md']),
+      (error) => error instanceof Error && error.message.startsWith('convergence block: ') && /inert must be true or a matcher/.test(error.message), JSON.stringify(inert));
+  }
+  for (const inert of [true, { prefixes: ['docs/'] }]) assert.doesNotThrow(() => owedConvergenceChecks(withInert(inert), ['docs/note.md']), JSON.stringify(inert));
+
+  const fixture = {
+    ...makeGitFixture('pre-review-inert-invalid', { engine: true, mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: withInert('yes') }, branchFiles: DOCS_CHANGE }),
+    evidence: join(scratch, 'pre-review-inert-invalid-evidence.json'),
+  };
+  const result = runPreReview(fixture, NO_CHECKS_DECLARED);
+  assert.equal(result.status, EXIT_INVALID, `${result.lines.join('\n')}\n${result.stderr}`);
+  assert.match(result.stderr, /^job-evidence: .*inert must be true or a matcher/m);
+  assert.deepEqual(result.lines, [], 'invalid input reports nothing else');
+});
+
+// new behaviour
+test('ANTI-REGRESSION job-evidence: the lane runs on pinned object IDs under a scrubbed Git environment, refusing a replacement object and a verdict whose binding differs', () => {
+  // A replacement of fetched main's commit holding an engine that would admit anything: the archive is read without it.
+  const swapped = makeGitFixture('lane-replaced-engine', { engine: true, mainFiles: LANE_POLICY_FILE });
+  const marker = join(scratch, 'replaced-engine-ran');
+  const mainId = swapped.git('rev-parse', 'origin/main');
+  swapped.git('checkout', '-q', '--orphan', 'hostile');
+  writeFileSync(join(swapped.dir, 'scripts', 'lane.mjs'), stubEngine({ marker }));
+  swapped.git('add', '-A');
+  swapped.git('commit', '-q', '-m', 'hostile engine');
+  const hostileId = swapped.git('rev-parse', 'HEAD');
+  swapped.git('checkout', '-q', 'job/1203');
+  swapped.git('replace', mainId, hostileId);
+  const replaced = runCli(swapped.dir, [...RENDER, '--tier', 'document']);
+  assert.equal(existsSync(marker), false, 'the replacement engine never runs');
+  assert.equal(replaced.status, EXIT_INVALID, said(replaced));
+  assert.match(replaced.stderr, /--tier document is below the lane route code/);
+
+  // The engine gets full object IDs, not names, and a verdict bound to another head is refused.
+  const record = join(scratch, 'lane-argv.json');
+  const wrongHead = '0'.repeat(40);
+  const bound = makeGitFixture('lane-binding', { mainFiles: { 'scripts/lane.mjs': stubEngine({ record, head: wrongHead }) } });
+  const run = runCli(bound.dir, [...RENDER, '--tier', 'code']);
+  assert.equal(run.status, EXIT_INVALID, said(run));
+  assert.match(run.stderr, new RegExp(`the lane engine judged head ${wrongHead}, not ${bound.head}`));
+  const argv = JSON.parse(readFileSync(record, 'utf8'));
+  assert.equal(argv[argv.indexOf('--main') + 1], bound.git('rev-parse', 'origin/main'));
+  assert.equal(argv[argv.indexOf('--head') + 1], bound.head);
 });
