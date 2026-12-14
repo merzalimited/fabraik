@@ -1,5 +1,5 @@
 // A synthetic immutable release at the gh boundary; no test contacts GitHub.
-// Recurring cost: about forty-five small Git fixtures, a dozen with a linked worktree, and four CLI subprocesses.
+// Recurring cost: about fifty small Git fixtures, sixteen with a linked worktree, and four CLI subprocesses.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -134,15 +134,15 @@ const releaseExec = ({ gh, attested }) => (args) => {
 };
 
 /**
- * A committed adopter repository on `trunk` with no remote. `files` adds or replaces paths, null removing one, and
- * `record` rewrites the committed manifest.
+ * A committed adopter repository on `trunk` with no remote, in the folder `folder`. `files` adds or replaces paths, null
+ * removing one, and `record` rewrites the committed manifest.
  * @param {import('node:test').TestContext} t
- * @param {{ files?: Record<string, string | null>, record?: (record: Record<string, unknown>) => Record<string, unknown> }} [options]
+ * @param {{ files?: Record<string, string | null>, record?: (record: Record<string, unknown>) => Record<string, unknown>, folder?: string }} [options]
  */
-function ejectFixture(t, { files = {}, record = (value) => value } = {}) {
+function ejectFixture(t, { files = {}, record = (value) => value, folder = 'target' } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'fabraik-eject-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const target = join(root, 'target');
+  const target = join(root, folder);
   const isolation = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'absent-global-config') };
   const gitEnv = { ...gitEnvironment(), ...isolation, GIT_OPTIONAL_LOCKS: '0', GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
   /** @param {string[]} args @param {string} [input] */
@@ -180,19 +180,24 @@ function ejectFixture(t, { files = {}, record = (value) => value } = {}) {
 const REMOVED = Object.keys(VERIFIED).filter((path) => VERIFIED[path].startsWith('remove')).sort();
 const KEPT_PATHS = Object.keys(VERIFIED).filter((path) => VERIFIED[path].startsWith('keep'));
 
+/** Gives an ejectFixture a committer identity and `trunk` as origin's identified default branch. @param {ReturnType<typeof ejectFixture>} fixture */
+function identifyDefault(fixture) {
+  fixture.git(['config', 'user.name', 'Fixture']);
+  fixture.git(['config', 'user.email', 'fixture@example.invalid']);
+  fixture.git(['update-ref', 'refs/remotes/origin/trunk', 'HEAD']);
+  fixture.git(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk']);
+}
+
 /**
- * An ejectFixture made ready for apply: `trunk` is origin's identified default branch, the repository holds a committer
- * identity, and the target is a linked worktree at `worktree` on a new `branch`, on `trunk` itself (the main checkout
- * moving to `work` to free it), or detached when `branch` is null. `start` is the commit the worktree begins at.
+ * An ejectFixture made ready for apply by identifyDefault, its target a linked worktree at `worktree` on a new `branch`,
+ * on `trunk` itself (the main checkout moving to `work` to free it), or detached when `branch` is null. `start` is the
+ * commit the worktree begins at.
  * @param {import('node:test').TestContext} t
  * @param {{ branch?: string | null, files?: Record<string, string | null> }} [options]
  */
 function applyFixture(t, { branch = 'eject', files } = {}) {
   const main = ejectFixture(t, { files });
-  main.git(['config', 'user.name', 'Fixture']);
-  main.git(['config', 'user.email', 'fixture@example.invalid']);
-  main.git(['update-ref', 'refs/remotes/origin/trunk', 'HEAD']);
-  main.git(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk']);
+  identifyDefault(main);
   const target = join(main.root, 'worktree');
   if (branch === 'trunk') main.git(['switch', '--quiet', '-c', 'work']);
   main.git(['worktree', 'add', '--quiet', ...(branch === null ? ['--detach', target] : branch === 'trunk' ? [target, 'trunk'] : ['-b', branch, target])]);
@@ -268,7 +273,8 @@ test('eject dry run refuses a stock file modified on disk, staged only, only in 
   assert.equal(staged.git(['cat-file', 'blob', 'HEAD:CLAUDE.md']), RELEASED['CLAUDE.md']);
   assert.equal(readFileSync(join(staged.target, 'CLAUDE.md'), 'utf8'), RELEASED['CLAUDE.md']);
 
-  // HEAD and the index hold "edited", the disk the expected rendering, and the clean filter makes Git report no change.
+  // A clean filter commits "edited" while the disk holds the expected rendering, and Git reports no change; staging the
+  // expected blob then leaves HEAD the only view that differs.
   const filtered = ejectFixture(t);
   const attributes = join(filtered.target, filtered.git(['rev-parse', '--git-path', 'info/attributes']).trim());
   mkdirSync(dirname(attributes), { recursive: true });
@@ -280,15 +286,34 @@ test('eject dry run refuses a stock file modified on disk, staged only, only in 
   assert.equal(filtered.git(['cat-file', 'blob', `:${SEAT_PATH}`]), 'edited\n');
   assert.equal(readFileSync(join(filtered.target, SEAT_PATH), 'utf8'), RENDERED_SEAT);
   assert.equal(filtered.git(['status', '--porcelain']), '');
+  const expectedSeat = filtered.git(['hash-object', '-w', '--stdin'], RENDERED_SEAT).trim();
+  filtered.git(['update-index', '--cacheinfo', `100644,${expectedSeat},${SEAT_PATH}`]);
+  assert.equal(filtered.git(['cat-file', 'blob', `:${SEAT_PATH}`]), RENDERED_SEAT);
 
   const mode = ejectFixture(t);
   mode.git(['update-index', '--chmod=-x', '--', HOOK_PATH]);
-  // Windows does not expose the disk executable bit, so only the index changes there.
+  // Windows does not expose the disk executable bit, so only the index changes there; elsewhere the index gets its
+  // expected mode back, so only the disk bit differs.
   if (process.platform !== 'win32') chmodSync(join(mode.target, HOOK_PATH), 0o644);
   assert.match(mode.git(['ls-files', '--stage', '--', HOOK_PATH]), /^100644 /);
+  if (process.platform !== 'win32') {
+    mode.git(['update-index', '--chmod=+x', '--', HOOK_PATH]);
+    assert.match(mode.git(['ls-files', '--stage', '--', HOOK_PATH]), /^100755 /);
+  }
+
+  /** @type {[ReturnType<typeof ejectFixture>, string][]} */
+  const cases = [[disk, DEMO_PATH], [staged, 'CLAUDE.md'], [filtered, SEAT_PATH], [mode, HOOK_PATH]];
+  // The record, whose release entry names no mode, with the executable bit set on disk alone.
+  if (process.platform === 'win32') t.diagnostic('record executable-bit case not run: Windows does not expose the disk executable bit');
+  else {
+    const recordBit = ejectFixture(t);
+    chmodSync(join(recordBit.target, MANIFEST_PATH), 0o755);
+    assert.match(recordBit.git(['ls-files', '--stage', '--', MANIFEST_PATH]), /^100644 /);
+    cases.push([recordBit, MANIFEST_PATH]);
+  }
 
   const { runEject } = await loadEject();
-  for (const [fixture, path] of /** @type {[ReturnType<typeof ejectFixture>, string][]} */ ([[disk, DEMO_PATH], [staged, 'CLAUDE.md'], [filtered, SEAT_PATH], [mode, HOOK_PATH]])) {
+  for (const [fixture, path] of cases) {
     const before = fixture.state();
     const { status, lines } = await fixture.run(runEject);
     assert.equal(status, 1, lines.join('\n'));
@@ -408,6 +433,32 @@ test('eject refuses a receipt that differs from the release, an unverifiable rel
   assertRefusedWhole(windows, 4);
   assert.match(windows.lines.join('\n'), /local Git is unavailable/);
   assert.deepEqual(pristine.state(), before);
+
+  // HEAD's commit replaced by one with the same tree, so every view eject reads still matches the release.
+  const replaced = ejectFixture(t);
+  replaced.git(['replace', 'HEAD', replaced.git(['commit-tree', 'HEAD^{tree}', '-m', 'Replacement with the same tree']).trim()]);
+  assert.match(replaced.git(['for-each-ref', 'refs/replace/']), /\trefs\/replace\//);
+  const replacedBefore = replaced.state();
+  const replacement = await replaced.run(runEject);
+  assertRefusedWhole(replacement, 1);
+  assert.match(replacement.lines.join('\n'), /replacement refs present/);
+  assert.deepEqual(replaced.state(), replacedBefore);
+
+  await t.test('every spawn on win32 uses the resolved absolute git.exe', { skip: process.platform !== 'win32' && 'gitExecutable resolves only Windows paths; this case runs on the Windows lane' }, async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'fabraik-eject-git-'));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    writeFileSync(join(folder, 'git.exe'), '');
+    /** @type {string[]} */
+    const spawned = [];
+    const spawn = (/** @type {string} */ executable) => {
+      spawned.push(executable);
+      return { error: Object.assign(new Error('spawn refused by the test double'), { code: 'ENOENT' }), status: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+    };
+    const absolute = await pristine.run(runEject, { platform: 'win32', env: { ...relativeOnly, PATH: folder }, spawn });
+    assert.equal(absolute.status, 4, absolute.lines.join('\n'));
+    assert.ok(spawned.length > 0, 'eject never called the spawn it was given');
+    assert.deepEqual(spawned.filter((executable) => executable !== join(folder, 'git.exe')), []);
+  });
 });
 
 test('eject keeps a seat rendered with its settings override as stock and refuses one edited beyond the render', async (t) => {
@@ -500,16 +551,29 @@ test('eject runs no hook or file monitor the checkout configures', async (t) => 
   chmodSync(monitor, 0o755);
   fixture.git(['config', 'core.hooksPath', '.githooks']);
   fixture.git(['config', 'core.fsmonitor', monitor]);
+  // Hooks the configuration defines by event, which Git runs beside the hooks folder's; they mark a folder of their own.
+  const configured = join(fixture.main.root, 'configured');
+  mkdirSync(configured);
+  for (const [name, event] of [['cfgidx', 'post-index-change'], ['cfgref', 'reference-transaction']]) {
+    fixture.git(['config', `hook.${name}.event`, event]);
+    fixture.git(['config', `hook.${name}.command`, `: > '${join(configured, name)}'`]);
+  }
   assert.deepEqual(readdirSync(markers), []);
+  assert.deepEqual(readdirSync(configured), []);
   const { runEject } = await loadEject();
   const { status, lines } = await fixture.run(runEject);
   assert.equal(status, 0, lines.join('\n'));
   assert.deepEqual(readdirSync(markers), []);
+  const configuredByEject = readdirSync(configured).sort();
   // Plain Git in the same checkout runs each of them, so the markers are live.
   fixture.put('notes.md', 'control\n');
   fixture.git(['add', 'notes.md']);
   fixture.git(['commit', '--quiet', '-m', 'Control']);
   assert.deepEqual(readdirSync(markers).sort(), ['fsmonitor', 'post-index-change', 'pre-commit', 'reference-transaction']);
+  const live = readdirSync(configured).sort();
+  await t.test('configuration-defined hooks', { skip: live.length !== 2 && `this Git does not run configuration-defined hooks: plain Git fired ${live.join(', ') || 'neither'} of cfgidx and cfgref` }, () => {
+    assert.deepEqual(configuredByEject, []);
+  });
 });
 
 test('eject apply refuses the main checkout, a default branch, an unidentified default branch and a detached HEAD, while its dry run still runs there', async (t) => {
@@ -529,6 +593,32 @@ test('eject apply refuses the main checkout, a default branch, an unidentified d
     assert.equal(dry.status, 0, dry.lines.join('\n'));
     assertVerdicts(dry.lines, VERIFIED);
     if (fixture === unidentified) assert.match(dry.lines.join('\n'), /default branch unknown; run git remote set-head origin --auto/);
+    assert.deepEqual(fixture.state(), before);
+  }
+
+  // A HEAD naming a tag or a remote-tracking ref, a branch literally named main while origin names trunk, and an
+  // integration checkout on a non-default branch whose folder name holds a newline; each ref HEAD names must not move.
+  const onTag = applyFixture(t);
+  onTag.git(['tag', 'eject-start']);
+  onTag.git(['symbolic-ref', 'HEAD', 'refs/tags/eject-start']);
+  const onRemote = applyFixture(t);
+  onRemote.git(['symbolic-ref', 'HEAD', 'refs/remotes/origin/trunk']);
+  const onMain = applyFixture(t, { branch: 'main' });
+  /** @type {[{ state: () => unknown, run: typeof onTag.run, git: (args: string[]) => string }, string | undefined][]} */
+  const refused = [[onTag, 'refs/tags/eject-start'], [onRemote, 'refs/remotes/origin/trunk'], [onMain, undefined]];
+  if (process.platform === 'win32') t.diagnostic('newline folder case not run: Windows file names cannot hold a newline');
+  else {
+    const newline = ejectFixture(t, { folder: 'integration\ncheckout' });
+    identifyDefault(newline);
+    newline.git(['switch', '--quiet', '-c', 'work']);
+    refused.push([newline, undefined]);
+  }
+  for (const [fixture, pinned] of refused) {
+    const start = fixture.git(['rev-parse', 'HEAD']).trim();
+    const before = fixture.state();
+    const apply = await fixture.run(runEject, { dryRun: false });
+    assert.equal(apply.status, 1, apply.lines.join('\n'));
+    if (pinned !== undefined) assert.equal(fixture.git(['rev-parse', pinned]).trim(), start);
     assert.deepEqual(fixture.state(), before);
   }
 });
@@ -567,6 +657,9 @@ test('eject refuses with nothing changed when the tree, index or branch changes 
 
 test('eject stops with exit 4 and leaves the branch where it found it when the commit cannot land', async (t) => {
   const fixture = applyFixture(t);
+  // Untracked, inside a folder whose stock file goes.
+  const untracked = '.agents/skills/demo/notes.md';
+  fixture.put(untracked, '# Notes\n');
   const moved = fixture.main.git(['commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Moved elsewhere']).trim();
   const { runEject } = await loadEject();
   const { status, lines } = await fixture.run(runEject, { faults: { afterRemove: () => fixture.git(['update-ref', 'refs/heads/eject', moved]) } });
@@ -576,7 +669,20 @@ test('eject stops with exit 4 and leaves the branch where it found it when the c
   const refusal = spawnSync('git', ['-C', fixture.target, 'update-ref', '-m', 'eject', 'refs/heads/eject', moved, fixture.start], { encoding: 'utf8', env: fixture.main.gitEnv });
   assert.notEqual(refusal.status, 0, refusal.stderr);
   const gitError = refusal.stderr.split('\n')[0];
-  assert.ok(lines.includes(`eject stopped after git rm: ${gitError}. Eject did not move refs/heads/eject; it still holds ${moved}. This worktree is disposable: its only changes are eject's own removals. Discard it and run eject again in a fresh worktree; every removed file is still in ${fixture.start}.`), lines.join('\n'));
+  const restore = `git restore --source=${fixture.start} --staged --worktree :/`;
+  assert.ok(lines.includes(`eject stopped after git rm: ${gitError}. Eject did not move refs/heads/eject; it still holds ${moved}. Untracked and ignored files were not touched. To restore the removed files, run ${restore} in this worktree.`), lines.join('\n'));
+  assert.equal(readFileSync(join(fixture.target, untracked), 'utf8'), '# Notes\n');
+  // The printed restore command puts back every removal and leaves the untracked file alone.
+  fixture.git(restore.split(' ').slice(1));
+  fixture.git(['diff', '--exit-code', fixture.start]);
+  assert.equal(fixture.git(['status', '--porcelain']), `?? ${untracked}\n`);
+
+  // git rm succeeds but a removed file is back on disk before the commit.
+  const leftBehind = applyFixture(t);
+  const left = await leftBehind.run(runEject, { faults: { afterRemove: () => leftBehind.put(DEMO_PATH, RELEASED[DEMO_PATH]) } });
+  assert.equal(left.status, 4, left.lines.join('\n'));
+  assert.equal(leftBehind.git(['rev-parse', 'refs/heads/eject']).trim(), leftBehind.start);
+  assert.ok(left.lines.some((line) => line.startsWith(`eject stopped after git rm: git rm left ${DEMO_PATH} on disk. `)), left.lines.join('\n'));
 });
 
 test('node scripts/fabraik.mjs eject ejects with a fake gh, and refuses --dry-run with --answers and init with --dry-run as usage', (t) => {
