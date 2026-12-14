@@ -6,10 +6,10 @@ description: The Decisions, Floor and Board views the Herdr queue panel draws ov
 
 ## Views over the window
 
-These patterns govern the three views the queue panel's mod draws over the window: Decisions, Floor and a project's
-Board. A view is drawn when the mod is opened as a window overlay with the props `{ view: "decisions" }`,
-`{ view: "floor" }` or `{ view: "board", repository }`, where `repository` is the project's folder, and Read it in Decisions adds `fresh: true`; the Inbox's Decisions
-and Floor controls, the Board strip's "<n> more" control and the Floor's Open board control open them. Any other props
+These patterns govern the four views the queue panel's mod draws over the window: Decisions, Floor, a project's
+Board and Settings. A view is drawn when the mod is opened as a window overlay with the props `{ view: "decisions" }`,
+`{ view: "floor" }`, `{ view: "settings" }` or `{ view: "board", repository }`, where `repository` is the project's folder, and Read it in Decisions adds `fresh: true`; the Inbox's Decisions,
+Floor and Settings controls, the Board strip's "<n> more" control and the Floor's Open board control open them. Any other props
 draw the [Inbox](DESIGN-SYSTEM-HERDR.md#queue-panel). Each view reads the saved queue as the Inbox's deliver menus do and the tracker as [the queue panel page](QUEUE-PANEL.md#what-the-panel-shows) says, and takes the [panel's theme roles](DESIGN-SYSTEM-HERDR.md#queue-panel), so it follows the owner's Herdr theme and
 adds no colour value of its own beyond [the per-theme palette](DESIGN-SYSTEM-HERDR.md#per-theme-palette). Each uses Herdr's interface font and sets only sizes and weights, except the monospace parts that the
 [shared header](#the-shared-header) names, and the Board's column titles, which are capitals.
@@ -17,14 +17,14 @@ adds no colour value of its own beyond [the per-theme palette](DESIGN-SYSTEM-HER
 ### The shared header
 
 Every view's header is one fixed row, 48 high, on `surface` over a `border` lower edge, 12 at its sides and 14 between
-its three parts. At its left are the tabs "Decisions", "Floor" and "Board", a segmented control: a `canvas` box outlined
+its three parts. At its left are the tabs "Decisions", "Floor", "Board" and "Settings", a segmented control: a `canvas` box outlined
 in `border`, of 7 radius, with 2 around its tabs and 2 between them. Each tab is a ghost control 26 high, 11 at its
 sides, of 5 radius and 12 text; the current view's tab has `foreground` semibold text on `raised` under a `border`
 outline, takes no press and is labelled "<name>, current view". The Decisions tab ends with the count of waiting cards,
 a monospace 10.5 semibold chip in the text shade of `done` on its chip tint, drawn once a read is loaded and not while
 the read has a problem. A tab opens its view in the one window overlay, in place of the view showing. The Board tab
 opens the Board of the Board's own project, of the selected card's project in Decisions, else of the first project the
-read lists, and is off, in `dim`, while no project has been read. The middle part is the view's own; it keeps its own
+read lists, and is off, in `dim`, while no project has been read. The Settings tab opens the Settings view. The middle part is the view's own; it keeps its own
 size between a left and a right part of equal basis, so it sits centred. At the right are the read time, "Read at
 14:02", in monospace 11 `dim`, then the Refresh icon, the panel's own refresh.svg at 14 in a 26
 by 26 ghost control labelled "Refresh", which stays on while a read runs, and, in the overlay, a 26 by 26 ghost control holding
@@ -32,7 +32,7 @@ the 14 x icon, `muted` at rest and `foreground` under the pointer, labelled "Clo
 (Esc)". The tabs, Refresh and Close show before a cache is read. Monospace, Herdr's terminal font, sets only digits,
 clock times and card references: the Decisions tab's count at 10.5 and the header's read time at 11, a side sheet's read
 time, a Decisions rail row's meta line and wait time, a section heading's and a dock row's count, the detail card's
-reference and a digest line's time, each at 11 except a dock row's count at 12 and a digest line's time at 13. On the
+reference and a digest line's time, each at 11 except a dock row's count at 12 and a digest line's time at 13. On Settings, it sets a count and the cap and turns boxes, as that view's section names. On the
 Board, monospace also sets a column's count chip at 10.5, the strip's count chip at 10.5, a strip pill's card number at
 11.5, a card's and a Needs you entry's reference, a merged entry's time and a Ready card's rank digit at 11, and a
 blocker link's number at 11.5.
@@ -722,6 +722,130 @@ percent on a dragged card while a column would take it, as on a disabled button.
 | A Show me first write refused | "Show me first failed: <reason>" on the card until that card's next press |
 | A side sheet | As on the Floor, with the Column fact's bare label and value, and every move control and Board switch off |
 
+
+### Settings view
+
+Settings is one scrolling column of the settings the owner may change from the panel, under a pinned scope bar and above
+a fixed save footer. Its scopes are "This machine", which holds the cap on agents running at once, and each project the
+read lists, which holds that project's seats. Nothing in it is drawn for a value that was not read.
+
+#### Theme roles
+
+| Role | Use |
+|---|---|
+| `surface` | The shared header's background, the scope bar's and a section's note row |
+| `canvas` | The view's ground under the scope bar, the tabs' background |
+| `raised` | The machine card, a project's seat list, a row of it and the Enrolled projects card |
+| `popover` | The open seat editor's background and the save footer's |
+| `background` | The cap and turns boxes, and a toggle at rest |
+| `selected` | The current scope pill's and the current runtime control's background, and a toggle on |
+| `accent` | The outline of the current scope pill, the 3 wide bar down the open seat's left edge, the chip tint of Changed |
+| `foreground` | Text, including every problem note, which its label leads; the outline of a focused control |
+| `muted` | Secondary text: a section's 12 note, a helper line, a seat's model, effort and turns summary, an enrolled project's clone path, a count at rest |
+| `dim` | A disabled control, Save included; the read time |
+| `border` | The outline of a card, a seat list, a box, a toggle and an outlined control; the scope bar's and a seat row's lower edge; the footer's upper edge |
+| `working` | The text shade of "<n> not saved" and of the footer's naming line, the footer's 3 wide left bar while it holds staged seats and the chip tint of Not saved yet |
+| `done` | The 3 wide left bar of the saved receipt |
+| `blocked` | The text shade of a failed save and its 3 wide left bar on the footer; a problem note's 2 wide left edge and, as its faint tint, its fill |
+| `hover` | An outlined or ghost control under the pointer |
+| `solid`, `solid_foreground` | Save's background and outline at rest, and its text; focused, they take `accent` and `accent_foreground`, as in the panel |
+
+These take the panel's chip and receipt roles, so a state reads the same here as in the Decisions view.
+
+The tolerated literals are the spacing, the sizes and the widths.
+
+- Spacing:
+  - the column is 24 at its sides, at most 760 wide and centred, as the Decisions detail card;
+  - a scope pill has 11 at its sides;
+  - a seat row has 12 at its sides and a minimum height of 40;
+  - an open editor's labels are 120 wide, with 10 between its rows and 12 between a label and its control;
+  - the save footer has 11 above and below and 14 at its sides.
+- Shapes:
+  - a scope pill 28 high and of 14 radius;
+  - a seat row's name column 178 wide;
+  - the cap box 84 wide;
+  - a 10 radius for a card, the seat list and the footer, the panel's card radius;
+  - a 3 wide bar for the open seat, the footer and the saved receipt, and a 2 wide edge for a problem note.
+- Sizes:
+  - 14 semibold for the shared header's middle title;
+  - 13 semibold for a section heading, with its note at 12 `muted`;
+  - 12.5 for the body;
+  - 12 for a helper line and a problem note;
+  - 11.5 semibold for a chip;
+  - 11 for a count.
+
+Monospace sets only the count in "Changed only (<n>)" and in "<n> not saved", the cap and turns boxes and the read time.
+Seat names, clone paths, model names and commit hashes use Herdr's interface font.
+
+#### Component patterns
+
+- The [shared header](#the-shared-header), whose middle part reads "Settings" and, while a draft is staged, "<n> not
+  saved in <names>" with the project folders in the text shade of `working`, else "Everything is saved".
+- The scope bar is pinned under the header, on `surface` over a `border` lower edge, and wraps. It reads "Settings
+  for" and a scope pill for "This machine" and one for each project, named by its folder. A pill is a button of the
+  segmented kind; the current one has `selected` fill under an `accent` outline and takes no press. A project's pill
+  carries "<n> not saved" while it holds a draft.
+- The intro line leads the scrolling column and says what Settings changes and where each change lands.
+- The machine scope holds a card of one two-column row, the cap's label and helper at the left and the 84 wide cap box
+  at the right. The box takes a number or `off` and saves on Enter, with no Save button. A value that is neither
+  shows an inline "Problem:" note under the row and writes nothing. The cap's receipt reads "Saved on this machine.
+  Applies at once." The Enrolled projects card follows it, read-only: each project's name, its clone path in `muted`
+  at 12, "Runs <Runtime> only." where it has one runtime, and an outlined "Open settings" at the right that switches
+  the scope to that project.
+- A project's scope opens on "Seats" with its note, "Saves to main in one commit.". Under it a runtime control of
+  the project's runtimes, "Claude Code" and "Codex", is the pill's segmented pattern; each segment carries "<n> not
+  saved" while it holds a draft. A project with one runtime shows "<project> runs <Runtime> only." in its place. At the
+  right, the outlined toggle "Changed only (<n>)" filters the list to the seats that differ from their release
+  default.
+- The seat list is one `raised` card outlined in `border`. A seat row is at least 40 high: the seat's name in a 178 wide
+  column, "<model>, <effort>, <n> turns" in `muted`, the `Changed` chip while the seat differs from its release default
+  and the `Not saved yet` chip while its draft differs from what was read, and at the right an outlined "Edit". A
+  Codex seat's summary has no turns.
+- One seat is open at a time. Its row takes the `popover` fill under a 3 wide `accent` bar, which is the one loud
+  mark of the view, and its control reads "Collapse". The editor holds, in order:
+  - the line "Release default: <model>, <effort>, <n> turns" with a ghost "Reset to default" at its right, off while the
+    draft equals the default;
+  - Model, a toggle for each model its runtime offers;
+  - Effort, a toggle for each of Low, Medium, High, Extra high and Max on every model, none gated;
+  - Turns, a monospace box with "From 1 to <cap>." and a `muted` line that this seat may only lower its limit, where
+    the runtime has a turn limit. A Codex seat has no Turns row and reads "Codex seats carry no turn limit.". A value
+    above the seat's cap or below 1 shows an inline "Problem:" note, and Save is off while one stands.
+- A toggle is 28 high, at 11 at its sides and of 6 radius, in a `border` outline on `background`; the chosen one takes
+  `selected` fill under an `accent` outline and is labelled with its group, "Model, <name>, chosen". A group of toggles
+  wraps with 6 between them.
+- The save footer is fixed at the view's foot as a sibling below the scrolling column, never inside it, so no control,
+  the open editor and its inline problem included, can sit beneath it. It is `popover` on a `border` upper edge with a
+  3 wide left bar in the text shade of `working`. It names the staged seats, "<n> seat changes not saved: <seat> on
+  <Runtime> and <seat> on <Runtime>.", with the pinning note "Applies to next jobs; running jobs stay pinned.", and holds
+  a solid "Save <n> changes to main" and a ghost "Discard". One press of Save sends every staged seat of the project, across
+  its runtimes, as one commit.
+- While a save runs the footer reads "Saving to main" with the spinner and both controls are off. A saved footer
+  takes the `done` bar and reads "Saved to main as <first 7 of the commit>", and a read follows it. A failed footer
+  takes the `blocked` bar and reads "Save failed: <text>" with a solid "Retry", and keeps the drafts. A footer with
+  nothing staged reads "Nothing to save" with both controls off.
+- A problem note is a `foreground` line starting "Problem:", on the faint `blocked` tint with a 2 wide `blocked` left
+  edge; one stands under the scope bar for each project or cap that could not be read, above the column.
+- Esc collapses the open seat and returns focus to its Edit, else closes the overlay. Tab and Shift-Tab wrap inside the
+  view and never reach the window behind it. The column scrolls with the keyboard, and Enter or Space presses the
+  focused control.
+- No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes, and no monospace beyond what this section
+  names.
+
+#### States
+
+| State | Shows |
+|---|---|
+| Before the settings are first read | "Reading settings" under the scope bar's place, below the shared header |
+| A project's read refused | "Problem: <folder>: <cause>" as a problem note, the other projects drawn |
+| A project whose Fabraik release has no settings reader | "Problem: <folder>: its Fabraik release has no settings reader; update it to read its settings here" |
+| A cap that cannot be read | "Problem: the cap could not be read: <cause>" in the machine card, with no box |
+| A fetch that failed after an earlier read | The last read kept, with "Refresh failed: <cause>" above the column, and its drafts kept |
+| A save running | "Saving to main" in the footer, Save and Discard off |
+| A save done | The saved receipt, "Saved to main as <first 7 of the commit>", on the `done` bar |
+| A save refused | "Save failed: <text>" on the `blocked` bar with Retry, the drafts kept |
+| Nothing staged | "Nothing to save" in the footer, Save and Discard off |
+| A cap saved | "Saved on this machine. Applies at once." under the cap row |
+| A turns or cap value out of range | An inline "Problem:" note, Save or the cap's Enter writing nothing |
 
 ## Where to go next
 

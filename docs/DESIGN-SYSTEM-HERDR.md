@@ -36,7 +36,7 @@ Up and Down follow visible delivery controls in row order, Enter or Space activa
 ## Queue panel
 
 These patterns govern the Herdr add-on's queue panel, the Inbox, whose implementation lives in
-[main.js](../src/.agents/herdr/fabraik-queue/main.js). The Decisions, Floor and Board [views over the
+[main.js](../src/.agents/herdr/fabraik-queue/main.js). The Decisions, Floor, Board and Settings [views over the
 window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window) are drawn by the same mod. Herdr's theme roles, read through its `theme()`, stand in for
 tokens, so the panel follows the owner's light or dark Herdr theme and adds no colour value of its own beyond [the per-theme palette](#per-theme-palette). It uses
 Herdr's interface font, except the monospace parts that the rule under [component patterns](#component-patterns)
@@ -141,7 +141,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 
 | Inbox part | Literals |
 |---|---|
-| Header | 12 sides and 10 above and below; 8 between its parts; the hero at 16 semibold; 2 between Decisions and Floor |
+| Header | 12 sides and 10 above and below; 8 between its parts; the hero at 16 semibold; 2 between Decisions, Floor and Settings |
 | List | On `canvas`; 10 at the sides, 12 above and below; 16 between sections; 8 between Needs you cards |
 | Needs you card | 10 radius; a 3 wide bar; body 12 by 10 with 6 between lines; head row 8 between parts; title 14 semibold at line height 1.32; meta line 12; anchors in monospace 11; text 12.5 for every part that sets no size of its own (the solid answer keeps its 13) |
 | Pill | The 20 high chip with 5 between its 6 wide dot of 3 radius and its label |
@@ -200,7 +200,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   question in `ansi5`, a usage-limit stop in `working`, a suggested card in `accent`, and a failed run and a waiting
   menu in `blocked`.
 - A ghost control is muted 12 text on no fill whose 1 px outline is clear at rest. Its outline turns `foreground` on
-  keyboard focus, and under the pointer its fill is `hover` and its text `foreground`. Open, Undo, Decisions and Floor
+  keyboard focus, and under the pointer its fill is `hover` and its text `foreground`. Open, Undo, Decisions, Floor and Settings
   in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it. The outlined controls in the footer and in the views keep their `border` outline; the views' header controls are
   ghost controls, as [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) says.
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
@@ -215,8 +215,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   `foreground`, the program in `muted` cut when too long, and a ghost "Open". A Running row offers no answers: a
   working session whose question can be answered is in Needs you instead. A Running section with no session is not
   drawn.
-- Decisions, Floor and Board open over the window in Herdr's one window overlay, 0.94 of the window wide and 0.9 high,
-  and a view opened while another shows takes its place. The Inbox's Decisions and Floor controls, the Board strip's
+- Decisions, Floor, Board and Settings open over the window in Herdr's one window overlay, 0.94 of the window wide and 0.9 high,
+  and a view opened while another shows takes its place. The Inbox's Decisions, Floor and Settings controls, the Board strip's
   "<n> more" control and a project's Open board control open one. Each view's header is [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header): its tabs switch between the
   views, and it ends with the time of its read, "Read at 14:02", or "Read 18 Nov, 14:02" for a read from another
   day, then the Refresh icon, which stays on while a read runs, and the Close icon. Esc ends a drag, else closes the open sheet, else closes the overlay, as Close

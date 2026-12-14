@@ -31,7 +31,7 @@ A deliver menu offers its Yes only where the saved queue holds the decision card
 Where it holds none or an older one, the menu offers "No, put aside" and the control "Read it in Decisions". That
 control opens Decisions to make the read.
 
-Decisions, Floor and Board open over the window and close with Esc or Close. Each view's header has the tabs Decisions, Floor and Board, which switch between the views, and shows when it read,
+Decisions, Floor, Board and Settings open over the window and close with Esc or Close. Each view's header has the tabs Decisions, Floor, Board and Settings, which switch between the views, and shows when it read,
 as "Read at 14:02", with Refresh and Close. Decisions lists the waiting cards in a rail, split into "Holding up work"
 and "When you can", with the projects and their Coordinators in a dock at its foot. It shows the selected card
 beside the rail; `j` and `k` move the selection. Each view reads the tracker on its own. A view that opens within 30 seconds of the start of a clean
@@ -63,6 +63,15 @@ project", "No Coordinator tab in this project's space" or "Coordinator not runni
 machine, never another project's. Where the read holds no board for the project, it says "No board read for this
 project".
 
+Settings shows and changes the settings the project's own files hold, in two sections. This machine holds the cap on
+agents running at once, which saves at once and applies on this machine only. Seats lists each project's seats by
+runtime, Claude Code or Codex, with their model, effort and turn limit. Opening a seat edits its draft, and one Save
+commits every staged seat of the project to `main` in one commit. A seat's change applies to next jobs; running jobs
+stay pinned. Settings reads each project's `main` as the view opens and on Refresh, never on a timer, and keeps your
+unsaved drafts through a read. A project whose settings cannot be read, or whose Fabraik release has no settings
+reader, shows a "Problem:" line while the others are drawn. A failed save shows "Save failed:" and its cause with
+Retry, and keeps your drafts.
+
 ## What the panel gathers
 
 The `boards` list in the panel's `queue.json` cache holds an entry for each repository with a queue reader.
@@ -78,6 +87,10 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
   A project that a registered Home enrolls is read through that Home's `owner-queue.mjs`, never a script in its clone: the
   Home's project list names the clone, and the Home reads its board and merge reports. A clone that is also registered on
   its own is read once, through its Home.
+- **Settings.** Each repository's `scripts/settings.mjs` reads and saves its settings. A project that a registered Home
+  enrolls runs the Home's `scripts/settings.mjs` with `--project` and `--clone`, never a script in its clone, and a save
+  reaches `main` through the same writer the settings command uses. The machine cap is written by the first registered
+  repository's script.
 - **Card claims.** The newest comment on a card that begins with `Claim:`. It names the machine and runtime that took the
   card.
 
