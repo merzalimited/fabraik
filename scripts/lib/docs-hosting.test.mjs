@@ -33,10 +33,12 @@ function stepShell(step) {
 
 // Fake git, npx, curl and gh that append each call to one log in call order. Each curl call reads its standard input into
 // curl-stdin-<n> and answers with response-<n>.json, so a call nobody prepared an answer for fails. gh api answers only
-// for the environment DOCS_SITE_ENVIRONMENT names, from environment.json and policies.json, and for the comparison of main
+// for the repository itself, from repository.json (a public repository unless a test says otherwise, and a failing call when
+// FAKE_REPOSITORY_FAILS is set), for the environment DOCS_SITE_ENVIRONMENT names, from environment.json and policies.json, and for the comparison of main
 // with SOURCE_SHA, from compare.json, and like GitHub answers 404
 // where that file is absent; it applies --jq as gh does.
 function writeFakeTools(directory) {
+  writeFileSync(path.join(directory, 'repository.json'), '{"private": false}');
   const record = (command) => `{ printf ${command}; printf '\\0%s' "$@"; printf '\\n'; } >> "$FAKE_CALLS/calls"\n`;
   writeFileSync(path.join(directory, 'git'), `#!/bin/bash\n${record('git')}printf '%s\\n' "$FAKE_SHA"\n`, { mode: 0o755 });
   writeFileSync(path.join(directory, 'npx'), `#!/bin/bash\n${record('npx')}exit "\${FAKE_NPX_STATUS:-0}"\n`, { mode: 0o755 });
@@ -64,6 +66,7 @@ function writeFakeTools(directory) {
     'done',
     'environment="repos/$GITHUB_REPOSITORY/environments/$DOCS_SITE_ENVIRONMENT"',
     'case ${endpoint%%\\?*} in',
+    '  "repos/$GITHUB_REPOSITORY") body="$FAKE_CALLS/repository.json"; [[ -z $FAKE_REPOSITORY_FAILS ]] || exit 1 ;;',
     '  "$environment") body="$FAKE_CALLS/environment.json" ;;',
     '  "$environment/deployment-branch-policies") body="$FAKE_CALLS/policies.json" ;;',
     '  "repos/$GITHUB_REPOSITORY/compare/refs/heads/main...$SOURCE_SHA") body="$FAKE_CALLS/compare.json" ;;',
@@ -796,6 +799,40 @@ test('ANTI-REGRESSION: the credentialed jobs run in the environment DOCS_SITE_EN
     assert.equal(tokenStep.env.CLOUDFLARE_PAGES_PROJECT, '${{ vars.CLOUDFLARE_PAGES_PROJECT }}');
   }
   assert.deepEqual(deploy.steps[0], inventory.steps[0], 'both credentialed jobs run the same environment check');
+});
+
+test('ANTI-REGRESSION: each credentialed job\'s environment check refuses a repository GitHub does not report public, before reading the environment', () => {
+  const { inventory, deploy } = deploymentWorkflow().jobs;
+  assert.deepEqual(deploy.steps[0], inventory.steps[0], 'both credentialed jobs run the same environment check');
+  const [check] = inventory.steps;
+  const accepted = 'widgets-docs-production';
+  const environmentFiles = {
+    'environment.json': { id: 161088068, name: accepted, deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } },
+    'policies.json': { total_count: 1, branch_policies: [{ id: 361471, name: 'main', type: 'branch' }] },
+  };
+  const refusal = 'Repository acme/widgets is not public, so the documentation site cannot publish from it; '
+    + 'rerun only once GitHub reports it public.';
+  const run = (files, extra = {}) => runStep(check, {
+    GH_TOKEN: 'synthetic-run-token', GITHUB_REPOSITORY: 'acme/widgets', DOCS_SITE_ENVIRONMENT: accepted, ...extra,
+  }, { ...environmentFiles, ...files });
+  const readsEnvironment = (calls) => calls.some((call) => call.some((argument) => argument.includes('/environments/')));
+  const scenarios = [
+    { name: 'a private repository', files: { 'repository.json': { private: true } }, refused: true },
+    { name: 'a public repository', files: { 'repository.json': { private: false } }, refused: false },
+    { name: 'an answer without the field', files: { 'repository.json': { name: 'widgets' } }, refused: true },
+    { name: 'an unreadable answer', files: { 'repository.json': 'not json' }, refused: true },
+    { name: 'a failing call', files: {}, extra: { FAKE_REPOSITORY_FAILS: '1' }, refused: true },
+  ];
+  for (const scenario of scenarios) {
+    const { status, output, calls } = run(scenario.files, scenario.extra);
+    if (!scenario.refused) {
+      assert.equal(status, 0, `${scenario.name}: ${output}`);
+      continue;
+    }
+    assert.notEqual(status, 0, `${scenario.name} stops the job`);
+    assert.ok(output.includes(refusal), `${scenario.name}: ${output}`);
+    assert.ok(!readsEnvironment(calls), `${scenario.name}: the environment is never read`);
+  }
 });
 
 test('ANTI-REGRESSION: publishing stops before the token step unless the named environment admits only the sole Branch main rule', () => {
