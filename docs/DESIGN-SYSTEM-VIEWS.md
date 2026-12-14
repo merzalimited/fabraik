@@ -843,6 +843,7 @@ Seat names, clone paths, model names and commit hashes use Herdr's interface fon
 | A save running | "Saving to main" in the footer, Save and Discard off |
 | A save done | The saved receipt, "Saved to main as <first 7 of the commit>", on the `done` bar |
 | A save refused | "Save failed: <text>" on the `blocked` bar with Retry, the drafts kept |
+| A staged seat's turns refused | "Save is off until the turns on <seat> on <Runtime> are fixed." in the footer, the seat named even while collapsed, Save off and Discard on |
 | Nothing staged | "Nothing to save" in the footer, Save and Discard off |
 | A cap saved | "Saved on this machine. Applies at once." under the cap row |
 | A turns or cap value out of range | An inline "Problem:" note, Save or the cap's Enter writing nothing |

@@ -3312,13 +3312,17 @@ export default class Queue extends View {
     const saving = settings.seatSave?.saving === true;
     const failed = save !== null && save.failure !== null;
     const saved = save !== null && !save.saving && !failed && save.commit !== null;
+    const refused = this.refusedSeats(project);
     const names = staged.map((seat) => (project.runtimes.length > 1 ? `${seat.seat} on ${runtimeName(seat.runtime)}` : seat.seat));
     const lines = save?.saving ? [h_flex().items_center().gap(6).text_color(ink(t, t.working))
       .child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)).child("Saving to main")]
       : saved ? [div().child(`Saved to main as ${save.commit?.slice(0, 7)}`), mutedLine(t, PIN_NOTE).text_size(12)]
       : staged.length === 0 ? [mutedLine(t, "Nothing to save")]
-      : [div().text_color(ink(t, t.working)).child(`${plural(staged.length, "seat change")} not saved: ${listWords(names)}.`),
-        mutedLine(t, PIN_NOTE).text_size(12),
+      : [...(refused.length > 0
+          ? [div().text_color(ink(t, t.working))
+            .child(`Save is off until the turns on ${listWords(refused.map((seat) => `${seat.seat} on ${runtimeName(seat.runtime)}`))} are fixed.`)]
+          : [div().text_color(ink(t, t.working)).child(`${plural(staged.length, "seat change")} not saved: ${listWords(names)}.`),
+            mutedLine(t, PIN_NOTE).text_size(12)]),
         ...(failed ? [div().text_color(ink(t, t.blocked)).child(`Save failed: ${save.failure}`)] : [])];
     const bar = failed ? t.blocked : saved ? t.done : staged.length > 0 || saving ? ink(t, t.working) : t.border;
     const press = (_event, cx) => this.saveSeats(project, cx);
@@ -3329,7 +3333,7 @@ export default class Queue extends View {
         .child(v_flex().flex_1().min_w(0).gap(2).children(lines))
         .child(failed ? solidButton(t, "fabraik-queue-seats-retry", "Retry", press, saving)
           : solidButton(t, "fabraik-queue-seats-save", `Save ${plural(staged.length, "change")} to main`, press,
-            quiet || this.refusedSeats(project).length > 0))
+            quiet || refused.length > 0))
         .child(ghostButton(t, "fabraik-queue-seats-discard", "Discard", (_event, cx) => this.discardSeats(project, cx), quiet)));
   }
 
