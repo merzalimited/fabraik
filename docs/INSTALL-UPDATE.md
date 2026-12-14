@@ -412,7 +412,7 @@ as a reviewed edit in the eject pull request.
 The stop after `git rm` prints `eject stopped after git rm: <Git's error>`, names the branch and the commit it still
 holds, and means eject removed files but could not commit them, and changed nothing further. The branch did not move,
 and every removed file is still in the commit eject started from. A removed file left on disk after `git rm` also
-stops it here. Eject did not touch untracked or ignored files. To get a removed file back, move aside anything now at its path, then run `git restore --source=<start> --staged --worktree -- <path>` in that worktree, with `<start>` the commit eject started from; then run eject again. Never discard the worktree, which can hold files Git does not track.
+stops it here. Eject did not touch untracked or ignored files. The removed files are still in `<start>`, the commit eject started from; recover any you need from that commit by hand, then run eject again. Never discard the worktree, which can hold files Git does not track.
 
 ### Roll back
 

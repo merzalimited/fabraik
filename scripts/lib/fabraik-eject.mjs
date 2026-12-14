@@ -259,7 +259,7 @@ function applyEject({ git, root, start, branch, tag, stock, deletion, index, blo
     const detail = /** @type {{ detail?: string }} */ (error).detail ?? /** @type {Error} */ (error).message;
     let current;
     try { current = git(['rev-parse', '--verify', `${branch}^{commit}`]).text; } catch (readError) { current = `a commit Git could not read (${/** @type {{ detail?: string }} */ (readError).detail})`; }
-    log(`eject stopped after git rm: ${detail}. Eject did not move ${branch}; it still holds ${current}. Untracked and ignored files were not touched. The removed files are still in ${start}: to get one back, move aside anything now at its path, then run git restore --source=${start} --staged --worktree -- <path> in this worktree.`);
+    log(`eject stopped after git rm: ${detail}. Eject did not move ${branch}; it still holds ${current}. Untracked and ignored files were not touched. The removed files are still in ${start}; recover any you need from that commit by hand.`);
     return 4;
   };
   try {
