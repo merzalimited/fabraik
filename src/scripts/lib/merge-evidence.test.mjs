@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { EVERY_CARD_WAITS, WAIT_REASONS, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
+import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
 import * as homeProject from './home-project.mjs';
 
 /** @param {number} card @param {string} cwd @param {{ git, exec? }} runners @param {object | undefined} pull @param {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: import('./merge-evidence.mjs').ClaudeReviewFallback, level: string, marked: boolean, herdr?: boolean }} options */
@@ -989,4 +990,50 @@ test('ANTI-REGRESSION: the settings verdict refuses a nonregular entry, reads pa
   assert.notEqual(echoing, 'no throw', 'a failing reader throws');
   assert.ok(!echoing.includes('\n') && !echoing.includes(marker) && !echoing.includes('greptile'), `one line without the reader's bytes: ${JSON.stringify(echoing)}`);
   assert.equal(noFetchedMain, echoing, 'a missing fetched main throws the same fixed line');
+});
+
+// existing behaviour: every subprocess the settings hold starts, defaultRunner's git and gh reads and the settings
+// verdict's classifier run, is bounded by SETTINGS_READ_TIMEOUT_MS, because a hook that runs out of time has its
+// decision discarded. The real execFileSync runs each call; a pass-through stand-in records the options it was given.
+test('every production subprocess of the settings reads passes SETTINGS_READ_TIMEOUT_MS as its time limit', async (t) => {
+  const settingsVerdict = await importSettingsVerdict();
+  const realExecFileSync = childProcess.execFileSync;
+  /** @type {{ file: string, timeout: unknown }[]} */
+  const calls = [];
+  t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
+    calls.push({ file, timeout: options?.timeout });
+    return realExecFileSync(file, args, options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  assert.equal(defaultRunner(process.execPath, 'node', {})(['-e', 'process.stdout.write("read")']), 'read');
+  assert.deepEqual(calls, [{ file: process.execPath, timeout: SETTINGS_READ_TIMEOUT_MS }], 'a git or gh read through defaultRunner');
+
+  // A reader that serves fetched main's settings and real classifier, and a head whose settings turn greptile on.
+  const [main, head, before, after, classifier] = ['1', '2', '3', '4', '5'].map((digit) => digit.repeat(40));
+  const blobs = {
+    [before]: '{"version":1,"waitForOwner":"when-needed"}',
+    [after]: '{"version":1,"waitForOwner":"when-needed","greptile":true}',
+    [classifier]: readFileSync(new URL('./runtimes.mjs', import.meta.url), 'utf8'),
+  };
+  const listing = '--format=%(objectmode) %(objectname) %(path) --end-of-options';
+  /** @type {(args: string[]) => string} */
+  const git = (args) => {
+    const command = args.join(' ');
+    if (command === '--no-replace-objects rev-parse --verify --quiet refs/remotes/origin/main^{commit}') return `${main}\n`;
+    if (command === `--no-replace-objects ls-tree --full-tree ${listing} ${main} -- .agents/factory-settings.json scripts/lib/runtimes.mjs`) {
+      return `100644 ${before} .agents/factory-settings.json\n100644 ${classifier} scripts/lib/runtimes.mjs\n`;
+    }
+    if (command === `--no-replace-objects ls-tree --full-tree ${listing} ${head} -- .agents/factory-settings.json`) return `100644 ${after} .agents/factory-settings.json\n`;
+    const [, oid] = /^--no-replace-objects cat-file blob (\S+)$/.exec(command) ?? [];
+    if (oid in blobs) return blobs[oid];
+    throw new Error(`unexpected git read: ${command}`);
+  };
+  calls.length = 0;
+  assert.equal(settingsVerdict({ git, head, repository: { id: 'R_project', nameWithOwner: 'example/project' } }).change, 'held', 'the real classifier judged the greptile change');
+  assert.deepEqual(calls, [{ file: process.execPath, timeout: SETTINGS_READ_TIMEOUT_MS }], 'the settings verdict\'s classifier run');
 });
