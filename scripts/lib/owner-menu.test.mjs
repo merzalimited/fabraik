@@ -37,6 +37,7 @@ import { presentRuntimes } from './runtimes.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const HOOK = join(ROOT, '.claude/hooks/owner-menu.mjs');
 const COORDINATOR_MODULE = join(ROOT, 'scripts', 'lib', 'coordinator.mjs');
+const ROSTER_MODULE = join(ROOT, 'scripts', 'lib', 'herdr-roster.mjs');
 const withoutClaude = !presentRuntimes(ROOT).includes('claude') && 'the settings file names no claude runtime';
 const withoutCoordinator = !existsSync(COORDINATOR_MODULE) && 'the Herdr Coordinator module is absent';
 
@@ -760,7 +761,7 @@ test('1126 the Claude hook routes only enabled credential-free Coordinator quest
   mkdirSync(dirname(offHook), { recursive: true });
   cpSync(HOOK, offHook);
   cpSync(join(ROOT, 'scripts', 'lib'), join(off.main, 'scripts', 'lib'), {
-    recursive: true, filter: (source) => !source.endsWith('.test.mjs') && source !== COORDINATOR_MODULE,
+    recursive: true, filter: (source) => !source.endsWith('.test.mjs') && source !== COORDINATOR_MODULE && source !== ROSTER_MODULE,
   });
   assert.ok(!existsSync(join(off.main, 'scripts', 'lib', 'coordinator.mjs')));
 
@@ -967,7 +968,7 @@ test('1126 the Codex hook requires enabled Herdr question routing', {
       mkdirSync(dirname(hook), { recursive: true });
       cpSync(CODEX_HOOK, hook);
       cpSync(join(ROOT, 'scripts', 'lib'), join(fx.main, 'scripts', 'lib'), {
-        recursive: true, filter: (path) => !path.endsWith('.test.mjs') && (optionalModule || path !== COORDINATOR_MODULE),
+        recursive: true, filter: (path) => !path.endsWith('.test.mjs') && (optionalModule || (path !== COORDINATOR_MODULE && path !== ROSTER_MODULE)),
       });
       assert.equal(existsSync(join(fx.main, 'scripts', 'lib', 'coordinator.mjs')), optionalModule);
     }

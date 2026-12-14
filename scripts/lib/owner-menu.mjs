@@ -114,7 +114,7 @@ async function coordinatorIdentity({ terminal, git, hc, herdrApp }) {
     const repository = enabledHerdrRoot(git);
     if (!repository) return undefined;
     // Herdr-off installs omit the roster module.
-    const { coordinatorTerminals } = await import('./coordinator.mjs');
+    const { coordinatorTerminals } = await import('./herdr-roster.mjs');
     const { terminals } = await coordinatorTerminals({ root: repository, herdrApp, hc });
     const running = terminals.filter((entry) => entry.running);
     const [coordinator] = running;
@@ -312,7 +312,7 @@ export async function heldCoordinatorIdentity({ root, cwd, address, hc, herdrApp
   const isLauncher = antigravity ? (path) => samePath(path, launcherPath, platform)
     : (path) => typeof path === 'string' && win32.normalize(path).toLowerCase() === launcherPath.toLowerCase();
   if (!sameRoot(cwd) || (!antigravity && !windows && realpathSync.native(root) !== root)) return undefined;
-  const { COORDINATOR_PROGRAMS, coordinatorTerminals } = await import('./coordinator.mjs');
+  const { COORDINATOR_PROGRAMS, coordinatorTerminals } = await import('./herdr-roster.mjs');
   let record;
   const readRosterTerminal = async (args) => {
     const result = await hc(args);

@@ -639,7 +639,7 @@ function verifyListedHook(data, { cwd, sourcePath, hookCommand }) {
  * An in-process proof can compose the live binding with a disposable checkout and its trust settings. The seat's
  * private folder is made under the caller's attempt staging root, beside its peer's, which its profile denies.
  * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>, stagingRoot: string}} input
- * @param {{readBinding?: typeof import('./coordinator.mjs').readLiveCodexBinding, codexConfigArgs?: readonly string[],
+ * @param {{readBinding?: typeof import('./herdr-binding.mjs').readLiveCodexBinding, codexConfigArgs?: readonly string[],
  * listHooks?: typeof directHookList, listMcp?: typeof mcpInventory, probeHook?: typeof probeInstalledHook}} dependencies
  */
 export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagingRoot }, {
@@ -656,7 +656,8 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
     if (listedRoot !== root || longRealpath(worklog) !== worklog) throw new Error();
 
     cause = 'the current Codex Herdr job binding could not be verified';
-    const { herdrCommand, readLiveCodexBinding } = await import('./coordinator.mjs');
+    const { herdrCommand } = await import('./board-claim.mjs');
+    const { readLiveCodexBinding } = await import('./herdr-binding.mjs');
     const hc = herdrCommand('hc', DIRECT_PREFLIGHT_MS);
     const binding = await (readBinding ?? readLiveCodexBinding)({ root, hc });
     const parent = binding.terminalAddress;

@@ -48,8 +48,8 @@ function checkedNativeBindingCard({ address, parent, created_ms: created, cwd },
     return undefined;
   }
   try {
-    // The standalone guard loads the optional Coordinator only when it needs to check a binding.
-    const { readCodexBinding } = createRequire(import.meta.url)('./coordinator.mjs');
+    // The standalone guard loads the optional binding module only when it needs to check a binding.
+    const { readCodexBinding } = createRequire(import.meta.url)('./herdr-binding.mjs');
     const binding = readCodexBinding({ root, address, env });
     if (binding.parentAddress === parent && binding.terminalCreatedMs === created) return binding.card;
   } catch {
@@ -281,7 +281,8 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
     verifyProcess();
 
     check = 'the checked binding does not match the live native job, launch or root thread';
-    const { checkedCodexPlacement, checkedJobCheckout, readCodexBinding } = await import('./coordinator.mjs');
+    const { checkedCodexPlacement, readCodexBinding } = await import('./herdr-binding.mjs');
+    const { checkedJobCheckout } = await import('./herdr-checkout.mjs');
     const readBinding = () => readCodexBinding({ root, address: job.address, env });
     const binding = readBinding();
     if (binding.card !== job.card || binding.runStart !== job.runStart || binding.terminalCreatedMs !== job.created
@@ -434,7 +435,10 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
     check = 'the native project space, job tab and Coordinator parent could not be verified';
     // The launch scope must agree with placement: a plain job's space is the root's, a home-launched job's the clone's.
     const home = launch.workflowRoot !== undefined;
-    const { coordinatorTerminals, codexBindingPath, integrationGitDir, listSpaces, readCodexBinding, COORDINATOR_PROGRAMS, FULL_COMMIT } = await import('./coordinator.mjs');
+    const { coordinatorTerminals, listSpaces, COORDINATOR_PROGRAMS } = await import('./herdr-roster.mjs');
+    const { codexBindingPath, readCodexBinding } = await import('./herdr-binding.mjs');
+    const { integrationGitDir } = await import('./herdr-checkout.mjs');
+    const { FULL_COMMIT } = await import('./job-cards.mjs');
     const herdrApp = herdrRead('herdr-app', root, env);
     const hc = herdrRead('hc', root, env);
     let folder = root;

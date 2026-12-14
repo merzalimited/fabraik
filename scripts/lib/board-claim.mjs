@@ -587,7 +587,7 @@ function worklogActivity(card, worktree, claimedAt, reads, runLog) {
  * @returns {Promise<Map<number, Observation>>}
  */
 export async function observeClaims({ claims, details, hostname, now, rungit, hc, readDir, stat, readFile }) {
-  // run-log.mjs has a top-level await, and the guard loads coordinator.mjs, which imports this module, with a synchronous require.
+  // run-log.mjs has a top-level await, and the guard loads herdr-binding.mjs, which imports this module, with a synchronous require.
   const runLog = await import('../run-log.mjs');
   /** @type {Map<number, Observation>} */
   const observations = new Map();

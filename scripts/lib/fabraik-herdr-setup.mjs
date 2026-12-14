@@ -16,7 +16,7 @@ import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, resolve, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { COORDINATOR_TAB, coordinatorTerminals, listSpaces } from './coordinator.mjs';
+import { COORDINATOR_TAB, coordinatorTerminals, listSpaces } from './herdr-roster.mjs';
 import { MANIFEST_PATH, gitEnvironment, longRealpath, readManifest } from './factory-sync.mjs';
 import { ownedRecord, panelPaths, removeOwnedMod, runHerdr, writePanelRepositories, writeStaged } from './fabraik-herdr.mjs';
 import { quote, requireReleaseRepository, validateReceipt } from './fabraik-release.mjs';

@@ -695,8 +695,8 @@ function visitModule(text, filename, visitors) {
   assert.deepEqual(fatal, [], `${filename} does not parse`);
 }
 
-// The relative specifiers a module imports, re-exports or dynamically imports from a literal, in source order.
-function relativeSpecifiers(text, filename) {
+// The relative specifiers a module imports, re-exports or dynamically imports from a literal (unless `dynamic` is false), in source order.
+function relativeSpecifiers(text, filename, { dynamic = true } = {}) {
   const found = [];
   const collect = (node) => {
     if (node.source?.type === 'Literal' && typeof node.source.value === 'string') found.push(node.source.value);
@@ -705,7 +705,7 @@ function relativeSpecifiers(text, filename) {
     ImportDeclaration: collect,
     ExportAllDeclaration: collect,
     ExportNamedDeclaration: collect,
-    ImportExpression: collect,
+    ...(dynamic ? { ImportExpression: collect } : {}),
   });
   return found.filter((specifier) => specifier.startsWith('.'));
 }
@@ -746,6 +746,48 @@ test('ANTI-REGRESSION: Herdr commands do not import panel implementation files',
   }
   assert.ok(seen > 0, 'the panel boundary scan saw no relative imports');
   assert.deepEqual(violations, [], 'production modules must be independent of the standalone Herdr panel');
+});
+
+// The relative literal first arguments of a call on a `createRequire(...)` result, which the root's entry set adds.
+function requiredSpecifiers(text, filename) {
+  const found = [];
+  visitModule(text, filename, {
+    CallExpression(node) {
+      const [first] = node.arguments;
+      if (node.callee.type === 'CallExpression' && node.callee.callee.type === 'Identifier'
+          && node.callee.callee.name === 'createRequire' && first?.type === 'Literal' && typeof first.value === 'string') {
+        found.push(first.value);
+      }
+    },
+  });
+  return found.filter((specifier) => specifier.startsWith('.'));
+}
+
+test('ANTI-REGRESSION: Herdr cleanup and the identity callers never load coordinator.mjs', () => { // new behaviour
+  const COORDINATOR = 'scripts/lib/coordinator.mjs';
+  const roots = [
+    'scripts/lib/herdr-cleanup.mjs',
+    'scripts/lib/owner-menu.mjs',
+    'scripts/lib/codex-hook-adapters.mjs',
+    'scripts/lib/review-pair.mjs',
+    'scripts/lib/fabraik-herdr-setup.mjs',
+    '.claude/hooks/block-unsafe-git.mjs',
+  ];
+  const resolve = (from, specifier) => posix.join(posix.dirname(from), specifier.split(/[?#]/, 1)[0]);
+  const violations = [];
+  for (const root of roots) {
+    const text = readFileSync(root, 'utf8');
+    const queue = [...relativeSpecifiers(text, root), ...requiredSpecifiers(text, root)].map((specifier) => resolve(root, specifier));
+    const visited = new Set();
+    for (const path of queue) {
+      if (visited.has(path)) continue;
+      visited.add(path);
+      if (path === COORDINATOR) continue;
+      for (const specifier of relativeSpecifiers(readFileSync(path, 'utf8'), path, { dynamic: false })) queue.push(resolve(path, specifier));
+    }
+    if (visited.has(COORDINATOR)) violations.push(root);
+  }
+  assert.deepEqual(violations, [], 'these modules load scripts/lib/coordinator.mjs, directly or through a static import');
 });
 
 // Relative static import bindings and named exports of an ES module, read through eslint's parser.

@@ -28,8 +28,11 @@ import { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_REPOSITORY, KIND_LABELS } from './
 import { KIND_TYPES } from './board.mjs';
 import { boardReadExec, boardRequestKind, issueItemReply, leanBoardPage, leanNode, membership, onePageAtATime } from './board-fixtures.mjs';
 import { wakeCoordinator as wakeAfterMove } from './board-move.mjs';
-import { checkedJobCheckout, coordinatorTerminals, deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
+import { deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
 import * as coordinatorModule from './coordinator.mjs';
+import { observeCodexBinding } from './herdr-binding.mjs';
+import { checkedJobCheckout } from './herdr-checkout.mjs';
+import { coordinatorTerminals } from './herdr-roster.mjs';
 import { classifyCard } from './closeout-cleanup.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
@@ -8783,11 +8786,11 @@ test('89 the Codex binding observer returns a recorded binding, and with no bind
   };
 
   const immediate = clock();
-  assert.equal(await coordinatorModule.observeCodexBinding({ root, address, wait: false, env, ...immediate }), null);
+  assert.equal(await observeCodexBinding({ root, address, wait: false, env, ...immediate }), null);
   assert.deepEqual(immediate.pauses, [], 'asked not to wait, it never pauses');
 
   const spent = clock();
-  assert.equal(await coordinatorModule.observeCodexBinding({ root, address, wait: true, env, ...spent }), null);
+  assert.equal(await observeCodexBinding({ root, address, wait: true, env, ...spent }), null);
   assert.equal(spent.elapsed(), 120_000, 'it gives up only once its 2-minute budget is spent');
   assert.ok(spent.pauses.length > 0 && spent.pauses.every((ms) => ms <= 100), spent.pauses.join(','));
 
@@ -8795,7 +8798,7 @@ test('89 the Codex binding observer returns a recorded binding, and with no bind
   writeFileSync(join(delivery, `bind-${key}.json`), JSON.stringify({ version: 1, root, repositoryId: 'R_1', card: 5, runStart: RUN_AT,
     terminalAddress: address, terminalCreatedMs: 1795090122648, parentAddress: 't9', threadId: SESSION }), { mode: 0o600 });
   const found = clock();
-  const binding = await coordinatorModule.observeCodexBinding({ root, address, wait: true, env, ...found });
+  const binding = await observeCodexBinding({ root, address, wait: true, env, ...found });
   assert.ok(binding, 'the recorded binding is returned');
   assert.equal(binding.terminalAddress, address);
   assert.deepEqual(found.pauses, [], 'a binding already on disk is returned without a pause');
@@ -8826,7 +8829,7 @@ test('ANTI-REGRESSION: 89 a resumed Codex replacement whose binding bind-job rec
     }
   };
 
-  const binding = await coordinatorModule.observeCodexBinding({ root, address, wait: true, env, now, delay });
+  const binding = await observeCodexBinding({ root, address, wait: true, env, now, delay });
   assert.ok(binding, 'a binding recorded 6 seconds in is confirmed');
   assert.equal(binding.terminalAddress, address);
   assert.ok(at >= 6_000 && at < 6_100, `the wait ends as the binding appears, at ${at}`);
@@ -12635,7 +12638,7 @@ test('ANTI-REGRESSION: 89 a Home Codex resume confirms a replacement whose bindi
   let waitedFrom = null;
   const status = await start({ readCodexBinding: (options) => {
     if (options.address === 't20' && options.wait && waitedFrom === null) waitedFrom = at;
-    return coordinatorModule.observeCodexBinding({ ...options, env, now: () => at, delay: async (ms) => {
+    return observeCodexBinding({ ...options, env, now: () => at, delay: async (ms) => {
       at += ms;
       if (waitedFrom !== null && at - waitedFrom >= 6_000 && !existsSync(join(delivery, `bind-${createHash('sha256').update(`${home}\0t20`).digest('hex')}.json`))) record('t20');
     } });
@@ -14023,6 +14026,39 @@ test('ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or h
     coordinatorContract: { code: 7, report: HOME_CONTRACT_HOLD('other'), tip: 'local' },
     bothChange: { code: 7, report: HOME_LIST_HOLD('other'), tip: 'local' },
   }, reports.join('\n'));
+});
+
+// existing behaviour: a changed resumed-label list is a coordinator-contract change, so it holds the home while a retained job of an enrolled project exists
+test('ANTI-REGRESSION: coordinator home: a resumed-label change holds follow-main for a retained enrolled-project job', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // Job t5 of project other is finished in its own space, so only the labelled inventory lists it.
+  const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
+    space('spenrolled', 'enrolled', [], null, join(dirname(home), 'enrolled')),
+    space('spother', 'other', [['tbjob5', 'job 5']], null, join(dirname(home), 'other'))] });
+  const listed = JSON.stringify({ terminals: [{ address: 't5', state: 'finished', cwd: '/other' }] });
+  const record = JSON.stringify({ ...liveRecord({ state: 'finished' }), address: 't5', cwd: '/other',
+    labels: { 'fabraik.role': 'job', 'fabraik.space': 'spother' } });
+  const hc = { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, 'ls:--label:fabraik.role=job:--label:fabraik.space=spother:--all:--json': listed,
+    'ls:--json': JSON.stringify({ terminals: [] }), 'get:t5:--json': record };
+  const { root, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], hc });
+  const cleanup = readFileSync(new URL('./herdr-cleanup.mjs', import.meta.url), 'utf8');
+  const labels = "'fabraik.effort'];";
+  assert.equal(cleanup.split(labels).length - 1, 1, 'the resumed-label list ends in one place');
+  const cleanupPath = join(root, 'scripts', 'lib', 'herdr-cleanup.mjs');
+  writeCoordinatedList(root, ['enrolled', 'other']);
+  mkdirSync(dirname(cleanupPath), { recursive: true });
+  writeFileSync(cleanupPath, cleanup);
+  pinGit(root, 'add', 'scripts/lib/herdr-cleanup.mjs');
+  const { localOid, fetchedOid } = homeRootBehind(root, () => {
+    writeFileSync(cleanupPath, cleanup.replace(labels, "'fabraik.effort', 'fabraik.extra'];"));
+    pinGit(root, 'add', 'scripts/lib/herdr-cleanup.mjs');
+    pinGit(root, 'commit', '-m', 'Add a resumed label');
+  });
+  const followed = run(['follow-main', localOid, fetchedOid], { HC_TERMINAL_ID: 't0' });
+  const said = `${followed.stdout}${followed.stderr}`;
+  const tip = pinGit(root, 'rev-parse', 'refs/heads/main');
+  assert.deepStrictEqual({ code: followed.status, report: rootReport(said), tip: tip === localOid ? 'local' : tip === fetchedOid ? 'fetched' : 'unexpected' },
+    { code: 7, report: HOME_CONTRACT_HOLD('other'), tip: 'local' }, said);
 });
 
 // new behaviour: a fetched project list the home cannot trust stops its root update before any write

@@ -515,7 +515,7 @@ console.log(reply);
     GIT_CONFIG_GLOBAL: join(dir, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1',
     CODEX_HOME: files.codexHome, XDG_STATE_HOME: state,
   };
-  const { codexBindingPath } = await import('./coordinator.mjs');
+  const { codexBindingPath } = await import('./herdr-binding.mjs');
   return {
     dir, home, clone, workflow, thread, env, terminal, payload, files, bindingPath: codexBindingPath(home, 't14g', env),
     codex: { ...codexProcessOf(terminal, files, home), dumpable: false },
@@ -624,7 +624,7 @@ console.log(${JSON.stringify(JSON.stringify(terminal))});
 test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, repository, launch scope or second Coordinator, writing no record', {
   skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
 }, async (t) => {
-  const { codexBindingPath } = await import('./coordinator.mjs');
+  const { codexBindingPath } = await import('./herdr-binding.mjs');
   const productSpace = (inventory) => inventory.spaces.find(({ id }) => id === 'spP');
   const withoutMark = (terminal, mark) => {
     terminal.argv = terminal.argv.filter((word) => !word.startsWith(`${mark}=`));
@@ -865,7 +865,7 @@ test('307 refuses a Codex bind whose rollout leaves its Codex home during the pr
 test('89 refuses a version 2 record whose projectRoot is relative, not canonical or the Home', {
   skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
 }, async (t) => {
-  const { codexBindingPath, readCodexBinding } = await import('./coordinator.mjs');
+  const { codexBindingPath, readCodexBinding } = await import('./herdr-binding.mjs');
   const { root: dir, repo: home } = freshRepo(t);
   const clone = join(home, 'projects', 'product');
   mkdirSync(clone, { recursive: true });
@@ -1256,7 +1256,7 @@ test('a handoff folder linked out of the worktree is refused and nothing outside
 });
 
 test('1126 a Windows Codex question uses the canonical Coordinator launcher', {
-  skip: !existsSync(new URL('./coordinator.mjs', import.meta.url)) && 'the Herdr Coordinator module is absent',
+  skip: !existsSync(new URL('./herdr-roster.mjs', import.meta.url)) && 'the Herdr roster module is absent',
 }, async () => {
   const read = Reflect.get(adapters, 'readCodexQuestionIdentity');
   assert.equal(typeof read, 'function', 'the installed adapter exposes readCodexQuestionIdentity');
