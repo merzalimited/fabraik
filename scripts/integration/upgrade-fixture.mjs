@@ -111,6 +111,7 @@ export function upgradeReleases(source, { recorded }, onCleanup) {
   const baselineCommit = releaseCommit(scratch, baseline, sourceCommit, {
     [MANIFEST_PATH]: JSON.stringify({ canonical: CANONICAL, entries: legacyEntries }),
     [LANE_CONTRACT]: legacyContract,
+    [`src/${LANE_CONTRACT}`]: legacyContract,
   });
   const candidateCommit = releaseCommit(scratch, CANDIDATE, sourceCommit, {
     [MANIFEST_PATH]: JSON.stringify({ canonical: PUBLIC_CANONICAL, entries }),

@@ -228,9 +228,16 @@ request; never edit the asset or the release by hand to make a comparison pass.
    `gh run view <databaseId> --repo zaingulel/fabraik --log`, must hold `"source":"<release commit>"` from the
    installed suite. Keep the run's address for step 4.
 2. Build and validate the asset. Run `node scripts/release-asset.mjs <tag> --revision <release commit> --out <file>`,
-   with `<file>` named `fabraik-release.json` in a new temporary folder outside the checkout. Accept exit 0 only. Its
-   printed line gives the file, the commit, the size, the digest, the decision count, the adoptable count and the
-   required settings. The decision count must equal the bullets under the notes' `You must decide`, the adoptable
+   with `<file>` named `fabraik-release.json` in a new temporary folder outside the checkout. Accept exit 0 only. The
+   command reads only the release commit's Git objects, never a checkout. It packages each shared file from its
+   authored source under `src/`, and each `.claude/skills/` copy from its source under `src/.agents/skills/`. While the
+   installed copies remain at the repository root, it certifies each source against its copy as the golden master:
+   every source and copy must be a regular file with the mode the manifest gives, and their bytes must match, except
+   that for `AGENTS.md` only the shared region must match. A copy whose bytes, shared region or mode differ from its
+   source refuses the build with a line naming both paths. A source whose mode differs from the manifest's, and a
+   source or copy that is absent or not a regular file, refuses it with a line naming that one path. Its printed line
+   gives the file, the commit, the size, the digest, the decision count, the adoptable count and the required
+   settings. The decision count must equal the bullets under the notes' `You must decide`, the adoptable
    count the bullets under `You can adopt`, `0` where it says `none`, and the settings must equal the notes' `Required
    settings` line. Fix a refusal through a pull request.
 3. Get the owner's yes naming the exact release commit, tag and asset digest. Publishing is the owner's action.

@@ -4,7 +4,7 @@ import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isGithubRepository, MANIFEST_PATH, parseManifest, regionText } from './factory-sync.mjs';
 
-const sourcePath = (path) => `src/${path.replace(/^\.claude\/skills\//, '.agents/skills/')}`;
+export const sourcePath = (path) => `src/${path.replace(/^\.claude\/skills\//, '.agents/skills/')}`;
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 function requiredEntry(entries, path) {
