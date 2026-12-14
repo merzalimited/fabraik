@@ -33,7 +33,7 @@ session follows as a written rule:
 **A version held by `settings`.** Such a version is shown only once its draft pull request exists, because the owner
 approves one pull request at one head. Its decision card names the pull request, its full head and the base policy,
 which `approve-settings` needs and the session reads with
-`node --input-type=module -e "import {execFileSync} from 'node:child_process'; import {settingsVerdict} from './scripts/lib/merge-evidence.mjs'; const run = (command, args) => execFileSync(command, args, {encoding: 'utf8'}); console.log(JSON.stringify(settingsVerdict({git: (args) => run('git', args), head: process.argv[1], repository: JSON.parse(run('gh', ['repo', 'view', '--json', 'nameWithOwner']))})))" <head>`,
+`node --input-type=module -e "import {execFileSync} from 'node:child_process'; import {originRepository, settingsVerdict} from './scripts/lib/merge-evidence.mjs'; const run = (command) => (args) => execFileSync(command, args, {encoding: 'utf8'}); const git = run('git'); console.log(JSON.stringify(settingsVerdict({git, head: process.argv[1], repository: originRepository({git, exec: run('gh')})})))" <head>`,
 which prints `{"change":"held","policy":"<64 hex>"}` and nothing of the settings file. On the owner's yes the session
 runs `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` with those values, and the
 owner approves the command at the runtime's permission prompt; the session then judges the pull request again before

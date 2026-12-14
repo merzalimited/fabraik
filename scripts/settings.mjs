@@ -28,7 +28,7 @@ import { gitEnvironment } from './lib/factory-sync.mjs';
 import { runGh } from './lib/gh-exec.mjs';
 import { enrolledProject } from './lib/home-project.mjs';
 import { approveSettings, defaultRunner } from './lib/merge-evidence.mjs';
-import { gitExecutable } from './lib/posix-shell.mjs';
+import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
 import { parseChanges, saveToMain } from './lib/settings-save.mjs';
 import { SETTINGS_SCHEMA, leadFilePath, parseCap, readCap, readProjectSettings, writeCap } from './lib/settings-state.mjs';
@@ -91,8 +91,8 @@ function printState(root, env, print, fetchTimeoutMs) {
   print(JSON.stringify({ readAt: new Date().toISOString(), cap, schema: SETTINGS_SCHEMA, project }));
 }
 
-// The `approve-settings` request, or null for any other shape: a positive pull request number, a head of 40 lowercase hex
-// and a settings policy of 64 lowercase hex, with no other option or operand.
+// The `approve-settings` request, or null for any other shape: a positive pull request number a JavaScript number holds
+// exactly, a head of 40 lowercase hex and a settings policy of 64 lowercase hex, with no other option or operand.
 function readApproval(args) {
   let values;
   try {
@@ -101,7 +101,7 @@ function readApproval(args) {
     return null;
   }
   const { pull, head, base } = values;
-  if (!/^[1-9]\d*$/.test(pull ?? '') || !/^[0-9a-f]{40}$/.test(head ?? '') || !/^[0-9a-f]{64}$/.test(base ?? '')) return null;
+  if (!/^[1-9]\d*$/.test(pull ?? '') || !Number.isSafeInteger(Number(pull)) || !/^[0-9a-f]{40}$/.test(head ?? '') || !/^[0-9a-f]{64}$/.test(base ?? '')) return null;
   return { pull: Number(pull), head: /** @type {string} */ (head), base: /** @type {string} */ (base) };
 }
 
@@ -145,8 +145,11 @@ export async function main(args, {
       usage();
       return 2;
     }
+    // gh starts as publication starts it, from an absolute PATH entry on Windows, never from the checkout, unless the
+    // tests' BOARD_TOOLKIT_GH names it.
+    const gh = env.BOARD_TOOLKIT_GH ? (ghArgs) => runGh(ghArgs, env) : defaultRunner(ghExecutable({ env }), 'gh.exe', { cwd: root, env });
     try {
-      approveSettings({ ...request, git: defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env }), exec: (ghArgs) => runGh(ghArgs, env), print });
+      approveSettings({ ...request, git: defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env }), exec: gh, print });
       return 0;
     } catch (error) {
       printError(/** @type {Error} */ (error).message.replace(/\s*[\r\n]+\s*/g, ' '));

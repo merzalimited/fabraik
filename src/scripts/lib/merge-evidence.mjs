@@ -303,6 +303,20 @@ export function readOrigin({ git }) {
   return fetchUrl;
 }
 
+// The GitHub host of origin's fetch URL `fetchUrl`, lower-cased, a host under github.com, such as ssh.github.com, read as
+// github.com as gh normalises it, or undefined for a URL that names no host, such as a local path.
+function originHost(fetchUrl) {
+  let host = /^(?:[^/@:\s]+@)?([^/@:\s]+):(?!\/\/)/.exec(fetchUrl)?.[1];
+  if (host === undefined) {
+    try {
+      host = new URL(fetchUrl).hostname || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return host?.toLowerCase().replace(/^.+\.github\.com$/, 'github.com');
+}
+
 export class OriginLookupUnavailable extends Error {}
 
 // Publication retains its existing remote reads; a prepared origin must still match before provider lookup.
@@ -333,7 +347,7 @@ export function originRepository({ git, exec, origin }) {
     || !isText(defaultBranch) || !/^\S+$/.test(defaultBranch)) {
     throw new OriginLookupUnavailable(INVALID_ORIGIN_REPOSITORY_METADATA);
   }
-  return { id: repository.id, nameWithOwner: repository.nameWithOwner, defaultBranch, origin: fetchUrl };
+  return { id: repository.id, nameWithOwner: repository.nameWithOwner, host: originHost(fetchUrl), defaultBranch, origin: fetchUrl };
 }
 
 // Writes `text` to a file in a fresh temporary folder, passes its path to `write`, and removes the folder after.
@@ -662,10 +676,13 @@ export function readDeferralApproval(head, runners) {
 export const SETTINGS_CONTEXT = 'fabraik/owner-settings';
 const SETTINGS_DESCRIPTION = /^Owner approved settings change at policy ([0-9a-f]{64})$/;
 
-// The settings policy the owner's approval at `head` names, or null, as readApproval reads it.
-/** @returns {string | null} */
-export function readSettingsApproval(head, runners) {
-  return readApproval(head, SETTINGS_CONTEXT, SETTINGS_DESCRIPTION, runners)?.[1] ?? null;
+// The settings policy the owner's approval at `head` names, or null, as readApproval reads it, on the host of
+// `repository` where it names one, as origin's does; the queue's configured repository names none.
+/** @param {string} head @param {{ exec: (args: string[]) => string, repository: { nameWithOwner: string, host?: string } }} runners @returns {string | null} */
+export function readSettingsApproval(head, { exec, repository }) {
+  const { host } = repository;
+  const onHost = host === undefined ? exec : (args) => exec([...args, '--hostname', host]);
+  return readApproval(head, SETTINGS_CONTEXT, SETTINGS_DESCRIPTION, { exec: onHost, repository })?.[1] ?? null;
 }
 
 // The classifier fetched main judges a settings change by. A pull request's own copy is never read.
@@ -746,7 +763,7 @@ export function settingsVerdict({ git, head, repository }) {
 // Whether `head`'s settings change holds for the owner: `none` or `clear` as its raw change is, `owed` where it is held
 // and no approval at `head` names its policy, `approved` where one does. `repository` gives the pull request's
 // repository and is called only for a held change.
-/** @typedef {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: () => { nameWithOwner: string } }} SettingsRunners */
+/** @typedef {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: () => { nameWithOwner: string, host?: string } }} SettingsRunners */
 /** @param {string} head @param {SettingsRunners} runners @returns {'none' | 'clear' | 'owed' | 'approved'} */
 function settingsCoverage(head, { git, exec, repository }) {
   const judged = judgeSettingsChange(git, head);
@@ -763,11 +780,11 @@ const OTHER_REPOSITORY_PULL = "gh pr ready and gh pr merge are judged against or
 
 // The guard's settings refusal for `gh pr ready` (kind `ready`, never `--undo`) or `gh pr merge` (kind `merge`) of the
 // pull request `selector` names, the current branch's where it is undefined, judged at the head GitHub reports for it
-// with `git` and `exec` run where the command runs: a pull request gh selects outside origin's repository, whose fetched
-// main gives the policy, is refused, a held change the owner's approval at that head does not cover is refused, and a
-// merge of an approved one, or any merge with `auto`, its --auto, unless `pin`, its --match-head-commit, is that head,
-// so a later push cannot ride the approval or the armed auto-merge (AGENTS.md owner gate 2). '' admits. A read that
-// fails refuses, so a hold it cannot judge never reads as clear.
+// with `git` and `exec` run where the command runs: a pull request gh selects outside origin's repository, its host,
+// owner and name, whose fetched main gives the policy, is refused, a held change the owner's approval at that head does
+// not cover is refused, and a merge of an approved one, or any merge with `auto`, its --auto, unless `pin`, its
+// --match-head-commit, is that head, so the merge, or the auto-merge when it is armed, is checked against the head judged
+// now (AGENTS.md owner gate 2). '' admits. A read that fails refuses, so a hold it cannot judge never reads as clear.
 /** @param {{ kind: 'ready' | 'merge', selector?: string, pin?: string, auto?: boolean, git: (args: string[]) => string, exec: (args: string[]) => string }} input */
 export function pullSettingsRefusal({ kind, selector, pin, auto = false, git, exec }) {
   const action = kind === 'ready' ? 'gh pr ready marks' : 'gh pr merge merges';
@@ -778,7 +795,7 @@ export function pullSettingsRefusal({ kind, selector, pin, auto = false, git, ex
     pull = undefined;
   }
   const head = pull?.headRefOid;
-  const selected = isText(pull?.url) ? /^https:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/[1-9]\d*$/.exec(pull.url)?.[1] : undefined;
+  const [, host, selected] = (isText(pull?.url) ? /^https:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/[1-9]\d*$/.exec(pull.url) : null) ?? [];
   if (!Number.isInteger(pull?.number) || !isText(head) || !COMMIT.test(head) || selected === undefined) {
     return `${action} nothing whose pull request it cannot read: name an open pull request of this repository`;
   }
@@ -788,7 +805,7 @@ export function pullSettingsRefusal({ kind, selector, pin, auto = false, git, ex
   } catch (error) {
     return `${action} nothing: ${/** @type {Error} */ (error).message}`;
   }
-  if (selected.toLowerCase() !== origin.nameWithOwner.toLowerCase()) return OTHER_REPOSITORY_PULL;
+  if (host.toLowerCase() !== origin.host || selected.toLowerCase() !== origin.nameWithOwner.toLowerCase()) return OTHER_REPOSITORY_PULL;
   try {
     git(['--no-replace-objects', 'cat-file', '-e', `${head}^{commit}`]);
   } catch {
@@ -813,8 +830,8 @@ export function pullSettingsRefusal({ kind, selector, pin, auto = false, git, ex
 /**
  * Writes the owner's approval of the settings change past Tier 2 that pull request `pull` carries: the commit status
  * SETTINGS_CONTEXT on `head`, its description naming `base`, the settings policy the owner was shown. The repository is
- * origin's, as originRepository reads it, and every gh call names it, so gh never acts on a repository it picks by
- * default. It writes only where the pull request is open there, from the same repository, based on main and at `head`,
+ * origin's, as originRepository reads it, and every gh call names it and its host, so gh never acts on a repository it
+ * picks by default or on another GitHub host's repository of the same name. It writes only where the pull request is open there, from the same repository, based on main and at `head`,
  * the head is local, its settings change is held and `base` is the policy fetched main gives it now. Prints
  * `pull request #<n>: settings change approved at <head>`, or `already approved` where the latest status at `head`
  * already names that policy and it wrote nothing. Throws, writing nothing, for any other pull request, head or policy,
@@ -823,11 +840,12 @@ export function pullSettingsRefusal({ kind, selector, pin, auto = false, git, ex
  */
 export function approveSettings({ pull, head, base, git, exec, print }) {
   const repository = originRepository({ git, exec });
-  const { nameWithOwner } = repository;
+  const { nameWithOwner, host } = repository;
+  if (host === undefined) throw new Error(`origin names no GitHub host for ${nameWithOwner}`);
   const label = `pull request #${pull}`;
   let view;
   try {
-    view = JSON.parse(exec(['pr', 'view', String(pull), '--repo', nameWithOwner, '--json', 'number,state,isCrossRepository,baseRefName,headRefOid']));
+    view = JSON.parse(exec(['pr', 'view', String(pull), '--repo', `${host}/${nameWithOwner}`, '--json', 'number,state,isCrossRepository,baseRefName,headRefOid']));
   } catch (error) {
     throw new Error(`${label} cannot be read: ${/** @type {Error} */ (error).message}`);
   }
@@ -848,7 +866,7 @@ export function approveSettings({ pull, head, base, git, exec, print }) {
     return;
   }
   try {
-    exec(['api', `repos/${nameWithOwner}/statuses/${head}`, '-f', 'state=success', '-f', `context=${SETTINGS_CONTEXT}`, '-f', `description=Owner approved settings change at policy ${base}`]);
+    exec(['api', `repos/${nameWithOwner}/statuses/${head}`, '--hostname', host, '-f', 'state=success', '-f', `context=${SETTINGS_CONTEXT}`, '-f', `description=Owner approved settings change at policy ${base}`]);
   } catch (error) {
     throw new Error(`${label}: the settings approval was not written: ${/** @type {Error} */ (error).message}`);
   }

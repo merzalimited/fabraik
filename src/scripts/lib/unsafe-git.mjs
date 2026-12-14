@@ -59,8 +59,8 @@
 //                                value `context=` the owner-deferral context in any letter case, and
 //                                the `approve-deferral` form of scripts/owner-queue.mjs; read and
 //                                judged as the show-me-first rule above.
-//   gh pr ready (not --undo) / gh pr merge (not --disable-auto) of a pull request holding a settings
-//   change past Tier 2, and any gh pr merge --auto
+//   gh pr ready (not --undo) / gh pr merge, --disable-auto included, of a pull request holding a
+//   settings change past Tier 2, and any gh pr merge --auto
 //                            -> in every session, refused while the owner's approval at the head GitHub
 //                                reports for the pull request it targets does not cover the change, a
 //                                merge of an approved change refused unless its --match-head-commit is
@@ -69,8 +69,9 @@
 //                                merge-evidence.mjs). The target is the command's one positional word,
 //                                past the values of -b, --body, -F, --body-file, -t, --subject,
 //                                --match-head-commit, -A, --author-email, -R and --repo, or the current
-//                                branch's pull request where it has none; more than one, a pull request
-//                                of a repository other than origin's, a directory the walk cannot
+//                                branch's pull request where it has none; --auto=false arms nothing;
+//                                more than one, a pull request of a repository or host other than
+//                                origin's, a directory the walk cannot
 //                                resolve, a head that is not local and a read that fails refuse. A home
 //                                session is judged in its first matching home job worktree. A Herdr
 //                                job's is judged by publishCheck at its verified HEAD instead
@@ -214,6 +215,8 @@ const NEVER_APPROVES_SETTINGS = 'a Herdr job never approves its own settings cha
 // limit: a shell-escaped space inside such a value splits it, so the merge reads as naming more than one pull request and
 // is refused (AGENTS.md guarantee 1).
 const PULL_VALUE_FLAGS = ['-b', '--body', '-F', '--body-file', '-t', '--subject', '--match-head-commit', '-A', '--author-email', '-R', '--repo'];
+// The spellings gh's flag parser reads as false in a boolean flag's `=` value, such as `--auto=false`.
+const BOOLEAN_FALSE = ['0', 'f', 'F', 'false', 'FALSE', 'False'];
 // gh keeps the last of a repeated flag's values, so a second --match-head-commit, an empty one included, would merge
 // under a value the guard did not judge.
 const PIN_WORD = /(?:^|\s)--match-head-commit(?=[=\s]|$)/g;
@@ -740,17 +743,29 @@ export function blockReason(cmd, checkout, {
     const invocation = (merge ? GH_PR_MERGE : GH_PR_READY).exec(plainRaw);
     if (!invocation) return refuse('names a pull request the guard cannot read');
     const words = plainRaw.slice(invocation.index + invocation[0].length).replace(REDIRECTION, ' ').trim().split(/\s+/).filter(Boolean);
-    // Turning auto-merge off merges nothing.
-    if (merge && words.includes('--disable-auto')) return '';
-    const targets = words.filter((word, at) => !word.startsWith('-') && !PULL_VALUE_FLAGS.includes(words[at - 1]));
+    // The words as gh reads them: a value-taking flag's value is its text, never a target, --auto or a pin, and the last
+    // of a repeated flag wins.
+    const targets = [];
+    let pin;
+    let auto = false;
+    for (let at = 0; at < words.length; at += 1) {
+      const word = words[at];
+      if (PULL_VALUE_FLAGS.includes(word)) {
+        if (word === '--match-head-commit') pin = words[at + 1];
+        at += 1;
+      } else if (word.startsWith('--match-head-commit=')) {
+        pin = word.slice('--match-head-commit='.length);
+      } else if (word === '--auto' || word.startsWith('--auto=')) {
+        auto = !BOOLEAN_FALSE.includes(word.slice('--auto='.length));
+      } else if (!word.startsWith('-')) {
+        targets.push(word);
+      }
+    }
     if (targets.length > 1) return refuse(`names more than one pull request: ${targets.join(' ')}`);
-    const pinAt = words.findIndex((word) => word === '--match-head-commit' || word.startsWith('--match-head-commit='));
-    const pin = pinAt === -1 ? undefined : words[pinAt].includes('=') ? words[pinAt].slice(words[pinAt].indexOf('=') + 1) : words[pinAt + 1];
     // Every home job worktree a home form matched has its origin, and so its fetched main; otherRepositoryReason has
     // refused one that matched none.
     const place = home ? { cwd: home.matches[0].path } : publishDirectory(s, home);
     if (place.why !== undefined) return refuse(place.why);
-    const auto = words.some((word) => word === '--auto' || word.startsWith('--auto='));
     try {
       const runners = publicationRunners({ cwd: place.cwd, env, git: publication.git, exec: publication.exec, repository: home?.repository });
       return pullSettingsRefusal({ kind: merge ? 'merge' : 'ready', selector: targets[0], pin, auto, ...runners });

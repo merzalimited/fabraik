@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "32e9fc29fa3b061270597cd38b274e04e8ea31d624b53cda7818834f21961110"
+      "sha256": "525d8a1a83a79499a379f1b69f29ea1353b61c5341c64e1bba66bddc46757016"
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
@@ -995,7 +995,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "32e9fc29fa3b061270597cd38b274e04e8ea31d624b53cda7818834f21961110"
+      "sha256": "525d8a1a83a79499a379f1b69f29ea1353b61c5341c64e1bba66bddc46757016"
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
@@ -1437,7 +1437,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "eaa51b3c935e065e81ec308a3d2b09bd8f689fad4b3b68b867bcfaafea2780c3"
+      "sha256": "aab68bbe9d2844084832463ee9085ed88537336fd5c46c83f4aa533b525a443a"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1909,7 +1909,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "18773f3574e2ec29f5791d8aed11fc974f37e4339496f137383a2f736e20b9e3"
+      "sha256": "68c0f40c48e92b53c11d2d2c76c3f08f14b077ac43b8b3bc3a3028e4a4f139d4"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "scripts/settings.mjs",
-      "sha256": "9260c5c0ae5a56d873553c8381b8eb3cddfb87928453b6d5a44ebebd66d5a03c"
+      "sha256": "0c776abb05df512d19294d8600b9595951c42c670ac61669563cf14ae23ad8e6"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",
