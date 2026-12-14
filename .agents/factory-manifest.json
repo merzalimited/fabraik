@@ -1529,7 +1529,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "206944eda0dc7c37f6f883b5b2ef396275ff2d43c687331729e4f86607a9f8bd"
+      "sha256": "19b413453e419ac9770bf3e55e1c3f48ff3aedcac5c0fe8646950c93d1efae75"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
@@ -1942,7 +1942,7 @@
     },
     {
       "path": "scripts/merge-watch.mjs",
-      "sha256": "a7c6406ff3d491a55f3fd5a44db53f20300d63fc80f22a57dfd6068a54ee4279"
+      "sha256": "bf6636181b7b6602c33a56c19358354749d4b52ba23dd86b17b11b5c3d2c6a6b"
     },
     {
       "path": "scripts/owner-queue.mjs",

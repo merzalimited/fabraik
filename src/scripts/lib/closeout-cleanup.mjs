@@ -187,7 +187,7 @@ export function parseCleanupArgs(args) {
     if (badCheck !== undefined) return { error: `--check needs a normalized absolute path: ${JSON.stringify(badCheck)}` };
     return { check };
   }
-  if (positionals.length !== 1 || !POSITIVE_INTEGER.test(positionals[0])) {
+  if (positionals.length !== 1 || !POSITIVE_INTEGER.test(positionals[0]) || !Number.isSafeInteger(Number(positionals[0]))) {
     return { error: 'expected exactly one issue number' };
   }
   const scratch = unique(values.scratch ?? []);

@@ -81,7 +81,7 @@ function checksForm(args) {
 }
 
 // job/<N>
-const isJobBranch = (head) => head.startsWith('job/') && /^[1-9]\d*$/.test(head.slice(4));
+const isJobBranch = (head) => head.startsWith('job/') && positiveInteger(head.slice(4));
 
 // Records the job history of a pull request the checked-out job owns: its head is that job's branch, in this repository.
 // The recorder says nothing when job history is off or the checkout is on no job branch, and never changes the watch's
