@@ -32,7 +32,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runGh, startGh } from './lib/gh-exec.mjs';
 import { homeJobOf, readJobPolicy } from './lib/home-project.mjs';
 import { CHECKS_LIMIT_MS, clearRetainedWatch, openEventRoute, queueNodeId, spawnTree, watchChecks, watchDraft, watchMerge } from './lib/merge-watch.mjs';
-import { LINEAR_IDENTIFIER } from './lib/tracker.mjs';
 import { verifyJobPin, watchDriftAllowed } from './lib/workflow-pin.mjs';
 
 const USAGE = 'usage: node scripts/merge-watch.mjs <pull-request-number> | --draft job/<issue>';
@@ -81,8 +80,8 @@ function checksForm(args) {
   return ready === undefined || deadline === undefined ? undefined : { pr, head, ready, deadline };
 }
 
-// job/<N> on GitHub and markdown, job/<ID> on Linear: both accepted, since this script reads no configuration.
-const isJobBranch = (head) => head.startsWith('job/') && (/^[1-9]\d*$/.test(head.slice(4)) || LINEAR_IDENTIFIER.test(head.slice(4)));
+// job/<N>
+const isJobBranch = (head) => head.startsWith('job/') && /^[1-9]\d*$/.test(head.slice(4));
 
 // Records the job history of a pull request the checked-out job owns: its head is that job's branch, in this repository.
 // The recorder says nothing when job history is off or the checkout is on no job branch, and never changes the watch's

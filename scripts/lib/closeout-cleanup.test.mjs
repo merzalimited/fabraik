@@ -687,17 +687,6 @@ test('each invalid argument exits 2 with usage and no external call', async (t) 
   })), observed.map((result) => JSON.stringify(result)).join('\n'));
 });
 
-// Owner decision 1: the sweep reads only GitHub issue numbers, so an issue ID that is not one removes nothing.
-test('an issue ID that is not a number is accepted and the sweep says it does not apply', async (t) => {
-  const s = scenario(t);
-  assert.deepEqual(await s.cleanup(['ENG-1']), {
-    exitCode: 3,
-    out: ['cleanup sweep: not applicable, the github tracker\'s cards are not read by the sweep'],
-    err: [],
-  });
-  assert.deepEqual(s.calls, []);
-});
-
 test('parseWorktreeList reads Windows drive paths on win32 and refuses a non-absolute path', () => {
   const listing = 'worktree C:/ft/repo\0HEAD 1111\0branch refs/heads/main\0\0worktree C:/ft/repo/.claude/worktrees/job-9\0HEAD 2222\0branch refs/heads/job/9\0\0';
   assert.deepEqual(parseWorktreeList(listing, 'win32'), [

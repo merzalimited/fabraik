@@ -1698,14 +1698,6 @@ test('the draft wait exits 1 naming each number when more than one pull request 
   assert.equal(run.sleeps.length, 0);
 });
 
-test('the draft wait accepts a job branch named by a Linear issue ID', async () => {
-  const list = DRAFT_LIST.map((arg) => (arg === 'job/7' ? 'job/ENG-1' : arg));
-  const run = await waitDraft([[0, JSON.stringify([draftPr({ headRefName: 'job/ENG-1' })])]], ['--draft', 'job/ENG-1']);
-  assert.equal(run.status, 0);
-  assert.equal(run.last, '12');
-  assert.deepEqual(run.calls, [DRAFT_REPO, list]);
-});
-
 test('the draft wait exits 2 with its usage before any gh call unless given exactly --draft and a job branch', async () => {
   for (const args of [
     ['--draft'], ['--draft', '7'], ['--draft', 'job/0'], ['--draft', 'job/07'], ['--draft', 'job/7x'], ['--draft', 'job/'],

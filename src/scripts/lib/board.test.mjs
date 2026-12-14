@@ -2721,22 +2721,17 @@ test('intakeCardFileName: a card number names a file, an identifier or a hostile
   assert.deepEqual(files.map(({ number, name }) => [number, name]), [['../x', null]]);
 });
 
-test('markerOf: a card carrying show-me-first in any letter case is marked, one without is not, a card off the board or with a label that is not text throws, and a Linear identifier is matched', () => {
+test('markerOf: a card carrying show-me-first in any letter case is marked, one without is not, a card off the board or with a label that is not text throws', () => {
   const items = [
     { content: { number: 7 }, labels: ['type:task', 'show-me-first'] },
     { content: { number: 8 }, labels: ['type:task'] },
-    { content: { number: 'ENG-12' }, labels: ['show-me-first'] },
-    { content: { number: 'ENG-13' }, labels: [] },
     { content: { number: 10 }, labels: ['type:task', undefined] },
     { content: { number: 11 }, labels: [{}] },
     { content: { number: 12 }, labels: ['Show-Me-First'] },
   ].map(normalizeItem);
   assert.equal(markerOf(7, items), true);
   assert.equal(markerOf(8, items), false);
-  assert.equal(markerOf('ENG-12', items), true);
-  assert.equal(markerOf('ENG-13', items), false);
   assert.throws(() => markerOf(9, items), { message: 'card 9 is not on the board' });
-  assert.throws(() => markerOf('ENG-99', items), { message: 'card ENG-99 is not on the board' });
   // A label that is not text is unreadable marker data, never an absent marker, and a near-miss spelling still marks.
   const unreadable = 'throws naming the card and its unreadable labels';
   const outcome = (card) => {

@@ -1387,7 +1387,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "3e0dd5c71126b06793c6034beaaa7c8945e24dbb16edfedc0a12a75dec811ed0",
+      "sha256": "2e4ba7fe69219ba269ebd72524f93823c5d40e29b6784ab062def0309891a2fd",
       "executable": true
     },
     {
@@ -1396,7 +1396,7 @@
     },
     {
       "path": "scripts/closeout-cleanup.mjs",
-      "sha256": "e9f3353add5cf8a6a1ba657d773e4c3eaa92bef62dd0cac443af61e5c2980191"
+      "sha256": "387c122daefcda1e189d394380cd0cc51f01c95ef1225d12439024f0313b717f"
     },
     {
       "path": "scripts/factory-sync.mjs",
@@ -1461,7 +1461,7 @@
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
-      "sha256": "79de04611f1298380decda2acf381ba119d7578ce05877e7f5522585c2414f91"
+      "sha256": "0b72450a2ab7601eed667dde218db696e6ccf8512fb31e4473604fbf69f23ce2"
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
@@ -1497,11 +1497,11 @@
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "11283b07b2e5eaaa639bc490731ebf651237cc5f2743c65d1c01f3bf1eca4555"
+      "sha256": "bc148c134f7ea5506f36f6da93b985ab77d41c2c3f7de40db6fea288ada68198"
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "577f78bc9bd7699293798fe7b1122c906048cf5f95ba316318c3f858b86bc683"
+      "sha256": "c6558113be054c4127fb510cbf6e1e9adf32cbbab66e5376737ab6850e560aca"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1529,11 +1529,11 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "050d25a2f3dbfef9b2ddd7b3af57d6edaa927d1a3a56fa7de6bc486a3d19c3aa"
+      "sha256": "206944eda0dc7c37f6f883b5b2ef396275ff2d43c687331729e4f86607a9f8bd"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "f352d04c91b1d72709ba7692bace2ca7710501abdb314424ade4e610b5f1717b"
+      "sha256": "fae11c88aaadc96bc87695cc167d77e6eecb39ea20fc9910032f916997c9d94f"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",
@@ -1741,7 +1741,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "dbdd64cda789c4c805917b4d510788d49329fa73d10dff65ca40d746da34815e"
+      "sha256": "0411609ad144032dde915af4cac568dded52fcb935e4b0f1ac395b52b887aee1"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
@@ -1809,7 +1809,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "a5e5a949a48a3a5b79fdd64fad8f887eb6fcf0883ffa14b8f72ff8dcb00a08ea"
+      "sha256": "951b665f9f8225ab3c12860d799a2e8c8ff4696c6e086696146ea249689287ee"
     },
     {
       "path": "scripts/lib/review-result.mjs",
@@ -1901,11 +1901,11 @@
     },
     {
       "path": "scripts/lib/tracker.mjs",
-      "sha256": "7c1645258ded06ac34cd482a6761c581e481c8bd849d7a98a059db6066281f4e"
+      "sha256": "aa306909ae025cc3750eaba158ea6322e48215d1b18518ea435a0e9ceb2dcf1a"
     },
     {
       "path": "scripts/lib/tracker.test.mjs",
-      "sha256": "88e86d913cf6120f0ea7e2209569c2c94789c47f22d4515c15bc9cb1da9c68d4"
+      "sha256": "865ea1eda7822953e4e589e3781e1c95a2009491a18778d9b84ffac72edf8154"
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
@@ -1942,7 +1942,7 @@
     },
     {
       "path": "scripts/merge-watch.mjs",
-      "sha256": "94d0c84a760008bf82fd2cb75e3aaa8074ba8ddfecb71247d7943565286bb6d4"
+      "sha256": "a7c6406ff3d491a55f3fd5a44db53f20300d63fc80f22a57dfd6068a54ee4279"
     },
     {
       "path": "scripts/owner-queue.mjs",

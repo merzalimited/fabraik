@@ -44,7 +44,6 @@ import { gitExecutable } from './posix-shell.mjs';
 import { atOrBelow, pathRelation, relates } from './process-inspection.mjs';
 import { LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 import { processesUsing, runFolderPrefix, stopProcesses } from './run-folder.mjs';
-import { LINEAR_IDENTIFIER } from './tracker.mjs';
 
 const POSITIVE_INTEGER = /^[1-9]\d*$/;
 // eslint-disable-next-line no-control-regex -- a path argument holding a control character is refused
@@ -188,8 +187,8 @@ export function parseCleanupArgs(args) {
     if (badCheck !== undefined) return { error: `--check needs a normalized absolute path: ${JSON.stringify(badCheck)}` };
     return { check };
   }
-  if (positionals.length !== 1 || !(POSITIVE_INTEGER.test(positionals[0]) || LINEAR_IDENTIFIER.test(positionals[0]))) {
-    return { error: 'expected exactly one issue number or Linear issue ID' };
+  if (positionals.length !== 1 || !POSITIVE_INTEGER.test(positionals[0])) {
+    return { error: 'expected exactly one issue number' };
   }
   const scratch = unique(values.scratch ?? []);
   const badScratch = scratch.find((path) => !isCleanAbsolute(path));

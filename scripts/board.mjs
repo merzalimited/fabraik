@@ -48,7 +48,7 @@
 // were not fully read, or a card's text could not be written. 5: both 3 and 4. A card whose
 // details were not read is marked UNAVAILABLE in the summary, never shown empty.
 //
-// --waits takes a card number or identifier, reads fetched main's waitForOwner and Greptile settings and the card's
+// --waits takes a card number, reads fetched main's waitForOwner and Greptile settings and the card's
 // saved write-up at HEAD, then reads the board for the show-me-first marker (markerOf). When a verdict holds, stdout
 // is `waits <card>: ` and the ordered reasons. Otherwise it is `merges <card>`, or
 // `ready <card>: run-before-merge <pending|passed>` with --before-ready. For --before-merge, a saved pass also

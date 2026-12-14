@@ -30,7 +30,7 @@ import {
 import { rejectUnknownArgs } from './cli-flags.mjs';
 import { GhOutputTooLargeError, retryBudget, retryTransient, sleepSync } from './gh-exec.mjs';
 import { showFirstAmong } from './merge-evidence.mjs';
-import { LINEAR_IDENTIFIER, cardKindsOf, cardRef, compareCardIds, trackerOf } from './tracker.mjs';
+import { cardKindsOf, cardRef, compareCardIds, trackerOf } from './tracker.mjs';
 // A namespace import, because board-config.mjs is the adopter's file and an update never touches
 // it: a named import of KIND_TYPES would stop every board tool at link time where it is absent.
 import * as boardConfig from './board-config.mjs';
@@ -132,16 +132,16 @@ export function parseBoardArgs(argv) {
   // A waits judgement stands first and accepts only Herdr mode and one evidence phase.
   if (argv.includes('--waits')) {
     const card = argv[1];
-    const isNumber = /^[1-9]\d*$/.test(card);
+    const isNumber = /^[1-9]\d*$/.test(card) && Number.isSafeInteger(Number(card));
     const herdr = argv[2] === '--herdr';
     const phase = argv.slice(herdr ? 3 : 2);
     const beforeReady = phase.length === 1 && phase[0] === '--before-ready';
     const beforeMerge = phase.length === 2 && phase[0] === '--before-merge'
       && /^[1-9]\d*$/.test(phase[1]) && Number(phase[1]) <= 2_147_483_647;
-    if (argv[0] !== '--waits' || !(isNumber || LINEAR_IDENTIFIER.test(card)) || (phase.length > 0 && !beforeReady && !beforeMerge)) {
-      throw new Error(`--waits takes one card number or identifier, optional --herdr and at most one evidence phase — ${BOARD_USAGE}`);
+    if (argv[0] !== '--waits' || !isNumber || (phase.length > 0 && !beforeReady && !beforeMerge)) {
+      throw new Error(`--waits takes one card number, optional --herdr and at most one evidence phase — ${BOARD_USAGE}`);
     }
-    return { waits: isNumber ? Number(card) : card, herdr, ...(beforeReady ? { beforeReady } : {}),
+    return { waits: Number(card), herdr, ...(beforeReady ? { beforeReady } : {}),
       ...(beforeMerge ? { beforeMerge: Number(phase[1]) } : {}) };
   }
   // --intake writes into one folder and prints one fixed summary, so it stands first with
@@ -329,7 +329,7 @@ export function parseNode(node, board = CONFIGURED_BOARD, kinds = CONFIGURED_KIN
     ...(kinds.types ? { issueType: issue?.issueType?.name ?? null } : {}),
     assignees: connectionNodes(issue?.assignees).map((a) => a.login),
     // A blocker keeps its repository only when that is not the board's own: a blocker with none is
-    // this board's card, as every other tracker's blocker is.
+    // this board's card.
     blockers: connectionNodes(issue?.blockedBy).map((b) => ({
       number: b.number,
       state: b.state,
@@ -1302,10 +1302,10 @@ function cardSection(card, detail) {
 
 const CARD_TEXT_LEGEND = 'Lines starting "| " are card text, and "|+ " continues the line above it.';
 
-// The file name of a card's text, or null for an id that is not a safe file name: a positive
-// safe integer or an identifier such as ENG-12, never a path.
+// The file name of a card's text, or null for an id that is not a safe file name: only a positive
+// safe integer names one, never a path.
 export function intakeCardFileName(id) {
-  const safe = typeof id === 'number' ? Number.isSafeInteger(id) && id > 0 : typeof id === 'string' && LINEAR_IDENTIFIER.test(id);
+  const safe = typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
   return safe ? `${id}.txt` : null;
 }
 
