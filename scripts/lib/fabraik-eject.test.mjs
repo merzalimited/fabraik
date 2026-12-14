@@ -1,12 +1,12 @@
 // A synthetic immutable release at the gh boundary; no test contacts GitHub.
-// Recurring cost: about fifty small Git fixtures, sixteen with a linked worktree, and four CLI subprocesses.
+// Recurring cost: about sixty small Git fixtures, sixteen with a linked worktree, and five CLI subprocesses.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitEnvironment, recordIndexModes, REGION_START, REGION_END } from './factory-sync.mjs';
 import { installFakeGh } from './fake-gh.mjs';
@@ -219,11 +219,11 @@ function applyFixture(t, { branch = 'eject', files } = {}) {
 }
 
 /**
- * Runs node scripts/fabraik.mjs with `args`, its gh a fake serving the fixture release; `fetchCalls` records any public
- * release fetch.
- * @param {import('node:test').TestContext} t @param {ReturnType<typeof ejectFixture>} fixture @param {string[]} args
+ * Runs node scripts/fabraik.mjs with `args`, its gh a fake serving the fixture release and `extra` added to its
+ * environment; `fetchCalls` records any public release fetch.
+ * @param {import('node:test').TestContext} t @param {ReturnType<typeof ejectFixture>} fixture @param {string[]} args @param {Record<string, string>} [extra]
  */
-function runCli(t, fixture, args) {
+function runCli(t, fixture, args, extra = {}) {
   const fake = installFakeGh('fabraik-eject-gh-', `const args = process.argv.slice(2);
 const attest = (() => {
   const { readFileSync } = require('node:fs'); const { createHash } = require('node:crypto'); const { isAbsolute } = require('node:path');
@@ -239,7 +239,7 @@ else { process.stderr.write('unexpected gh invocation'); process.exitCode = 2; }
   const fetchCalls = join(fixture.root, 'fetch-calls.ndjson');
   writeFileSync(publicReplies, '{}');
   writeFileSync(fetchCalls, '');
-  const env = fake.env({ ...fixture.env, FAKE_REPLIES: JSON.stringify(REPLIES.gh), FAKE_ATTESTED: JSON.stringify(REPLIES.attested), FAKE_PUBLIC_RELEASE: publicReplies, FAKE_RELEASE_CALLS: fetchCalls });
+  const env = fake.env({ ...fixture.env, FAKE_REPLIES: JSON.stringify(REPLIES.gh), FAKE_ATTESTED: JSON.stringify(REPLIES.attested), FAKE_PUBLIC_RELEASE: publicReplies, FAKE_RELEASE_CALLS: fetchCalls, ...extra });
   const cli = fileURLToPath(new URL('../fabraik.mjs', import.meta.url));
   return { run: spawnSync(process.execPath, [releaseFetchPreload, cli, ...args], { encoding: 'utf8', env }), fetchCalls };
 }
@@ -258,6 +258,21 @@ test('eject dry run lists every verified stock file and the record, keeps the ma
     const { status, lines } = await fixture.run(runEject);
     assert.equal(status, 0, lines.join('\n'));
     assertVerdicts(lines, VERIFIED);
+    assert.deepEqual(fixture.state(), before);
+  }
+
+  // The manual committed as a link to a regular file, and a manual with a second start marker: neither shared region
+  // can be read, which is never reported as present or absent.
+  const linkedManual = ejectFixture(t, { files: { 'AGENTS.md': null, 'manual.md': TREE['AGENTS.md'] } });
+  symlinkSync('manual.md', join(linkedManual.target, 'AGENTS.md'), 'file');
+  linkedManual.git(['add', '--all']);
+  linkedManual.git(['commit', '--quiet', '-m', 'Link the manual']);
+  assert.match(linkedManual.git(['ls-files', '--stage', '--', 'AGENTS.md']), /^120000 /);
+  const twoStarts = ejectFixture(t, { files: { 'AGENTS.md': `# Customer\n${REGION_START}\n${REGION_START}\n${REGION}${REGION_END}\n` } });
+  for (const fixture of [linkedManual, twoStarts]) {
+    const before = fixture.state();
+    const { lines } = await fixture.run(runEject);
+    assert.ok(lines.some((line) => line.startsWith('AGENTS.md shared region: unavailable: ')), lines.join('\n'));
     assert.deepEqual(fixture.state(), before);
   }
 });
@@ -374,6 +389,20 @@ test('eject dry run refuses a missing stock file, a left-out path occupied in an
     assertVerdicts(lines, { ...VERIFIED, [path]: 'refuse ambiguous' });
     assert.deepEqual(fixture.state(), before);
   }
+
+  // HEAD and the index hold a second spelling of the stock path that the disk folds into the same file.
+  await t.test('a case-fold alias tracked beside a stock file', { skip: !existsSync(join(twin.target, 'APP.JS')) && 'case-fold alias needs a case-folding disk; on a case-keeping disk both spellings are separate files and the existing disk check refuses them' }, async () => {
+    const alias = ejectFixture(t);
+    const blob = alias.git(['hash-object', '-w', '--stdin'], RELEASED[DEMO_PATH]).trim();
+    alias.git(['update-index', '--add', '--cacheinfo', `100644,${blob},.agents/skills/demo/skill.md`]);
+    alias.git(['commit', '--quiet', '-m', 'Track a case-fold alias of the demo skill']);
+    assert.equal(alias.git(['ls-tree', '-r', '--name-only', 'HEAD', '--', '.agents/skills/demo/']), `${DEMO_PATH}\n.agents/skills/demo/skill.md\n`);
+    const before = alias.state();
+    const { status, lines } = await alias.run(runEject);
+    assert.equal(status, 1, lines.join('\n'));
+    assertVerdicts(lines, { ...VERIFIED, [DEMO_PATH]: 'refuse ambiguous' });
+    assert.deepEqual(alias.state(), before);
+  });
 });
 
 test('ANTI-REGRESSION: eject refuses a manifest whose entry set differs from the attested release or that carries an extra field, so a product file is never classified stock', async (t) => {
@@ -387,6 +416,15 @@ test('ANTI-REGRESSION: eject refuses a manifest whose entry set differs from the
     assert.doesNotMatch(result.lines.join('\n'), /^remove app\.js$/m);
     assert.deepEqual(fixture.state(), before);
   }
+
+  // A malformed entry's diagnostic names the file and the rule, never the entry's values; every line logged here is a
+  // line the command prints to stdout or stderr.
+  const malformed = ejectFixture(t, { record: (value) => ({ ...value, entries: [...ENTRIES, { path: 'app.js', sha256: 'SECRET-MARKER-277' }] }) });
+  const before = malformed.state();
+  const result = await malformed.run(runEject);
+  assertRefusedWhole(result, 1);
+  assert.deepEqual(result.lines.filter((line) => line.includes('SECRET-MARKER-277')), []);
+  assert.deepEqual(malformed.state(), before);
 });
 
 test('eject refuses a receipt that differs from the release, an unverifiable release (exit 4), a dirty non-stock tracked file, a skip-worktree mark, a pending merge with an unchanged tree, a Home, the canonical repository and, on win32, a PATH with no absolute git.exe (exit 4)', async (t) => {
@@ -459,6 +497,20 @@ test('eject refuses a receipt that differs from the release, an unverifiable rel
     assert.ok(spawned.length > 0, 'eject never called the spawn it was given');
     assert.deepEqual(spawned.filter((executable) => executable !== join(folder, 'git.exe')), []);
   });
+
+  // A local baseline refusal is the record's or the command's, never the release's, so it refuses rather than reports
+  // the release unavailable.
+  /** @type {[ReturnType<typeof ejectFixture>, Record<string, unknown>][]} */
+  const local = [
+    [ejectFixture(t, { record: (value) => ({ ...value, release: { ...RECEIPT, id: 0 } }) }), {}],
+    [ejectFixture(t), { from: '0.1.0-fixture.2' }],
+    [ejectFixture(t, { record: ({ release: _release, ...value }) => value }), {}],
+  ];
+  for (const [fixture, overrides] of local) {
+    const localBefore = fixture.state();
+    assertRefusedWhole(await fixture.run(runEject, overrides), 1);
+    assert.deepEqual(fixture.state(), localBefore);
+  }
 });
 
 test('eject keeps a seat rendered with its settings override as stock and refuses one edited beyond the render', async (t) => {
@@ -491,6 +543,30 @@ test('eject dry run refuses a retained file importing a removed module, a workfl
     assertVerdicts(lines, { ...VERIFIED, [path]: 'refuse dependent' });
     assert.deepEqual(fixture.state(), before);
   }
+
+  // A workflow naming a longer path that only begins with a removed one depends on nothing eject removes.
+  const longer = ejectFixture(t, { files: { '.github/workflows/check.yml': workflow.replace('stock.mjs\n', 'stock.mjs.backup\n') } });
+  const longerBefore = longer.state();
+  const kept = await longer.run(runEject);
+  assert.equal(kept.status, 0, kept.lines.join('\n'));
+  assertVerdicts(kept.lines, VERIFIED);
+  assert.deepEqual(longer.state(), longerBefore);
+
+  // A specifier's query resolves to the module without it, as Node resolves the URL; a hooks folder spelled through
+  // its own parent is the same folder.
+  assert.equal(new URL('./lib/stock.mjs?reload', 'file:///repository/scripts/product.mjs').pathname, `/repository/${STOCK_MODULE}`);
+  assert.equal(posix.normalize('./.githooks/../.githooks'), '.githooks');
+  const spelled = /** @type {[ReturnType<typeof ejectFixture>, string][]} */ ([
+    [ejectFixture(t, { files: { 'scripts/product.mjs': "import './lib/stock.mjs?reload';\n" } }), 'scripts/product.mjs'],
+    [ejectFixture(t, { files: { 'package.json': '{"name":"eject-fixture","private":true,"scripts":{"prepare":"git config core.hooksPath ./.githooks/../.githooks"}}\n' } }), 'package.json'],
+  ]);
+  for (const [fixture, path] of spelled) {
+    const before = fixture.state();
+    const { status, lines } = await fixture.run(runEject);
+    assert.equal(status, 1, lines.join('\n'));
+    assertVerdicts(lines, { ...VERIFIED, [path]: 'refuse dependent' });
+    assert.deepEqual(fixture.state(), before);
+  }
 });
 
 test('node scripts/fabraik.mjs eject --dry-run reports the verdicts and leaves HEAD, index and files unchanged', (t) => {
@@ -501,6 +577,13 @@ test('node scripts/fabraik.mjs eject --dry-run reports the verdicts and leaves H
   assert.equal(run.stderr, '');
   assertVerdicts(run.stdout.split('\n'), VERIFIED);
   assert.equal(readFileSync(fetchCalls, 'utf8'), '');
+  assert.deepEqual(fixture.state(), before);
+
+  // A temporary folder that cannot be made leaves eject unavailable; Node reads TMPDIR, or TEMP and TMP on win32.
+  const missing = join(fixture.root, 'missing-temporary-folder');
+  const noTemporary = runCli(t, fixture, ['eject', '--dry-run', '--target', fixture.target], { TMPDIR: missing, TEMP: missing, TMP: missing }).run;
+  assert.equal(noTemporary.status, 4, noTemporary.stdout + noTemporary.stderr);
+  assert.ok(`${noTemporary.stdout}${noTemporary.stderr}`.split('\n').some((line) => line.startsWith('eject unavailable: temporary folder: ENOENT')), noTemporary.stdout + noTemporary.stderr);
   assert.deepEqual(fixture.state(), before);
 });
 
