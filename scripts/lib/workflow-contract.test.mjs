@@ -1955,11 +1955,11 @@ function assertHomeMergeBinding(t, runtime) {
   });
 }
 
-test('ANTI-REGRESSION: the real Claude hook admits a pinned home merge only for a linked job worktree of a home clone', { skip: without('claude') }, (t) => {
+test('ANTI-REGRESSION: the real Claude hook admits a pinned home merge only for a linked job worktree of a home clone', { skip: without('claude') || withoutStandInGh }, (t) => {
   assertHomeMergeBinding(t, 'claude');
 });
 
-test('ANTI-REGRESSION: the real Codex hook admits a pinned home merge only for a linked job worktree of a home clone', { skip: without('codex') }, (t) => {
+test('ANTI-REGRESSION: the real Codex hook admits a pinned home merge only for a linked job worktree of a home clone', { skip: without('codex') || withoutStandInGh }, (t) => {
   assertHomeMergeBinding(t, 'codex');
 });
 
