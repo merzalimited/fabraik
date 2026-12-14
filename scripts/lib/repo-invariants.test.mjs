@@ -681,8 +681,8 @@ function visitModule(text, filename, visitors) {
   assert.deepEqual(fatal, [], `${filename} does not parse`);
 }
 
-// The relative specifiers a module imports, re-exports or dynamically imports from a literal, in source order.
-function relativeSpecifiers(text, filename) {
+// The relative specifiers a module imports, re-exports or dynamically imports from a literal (unless `dynamic` is false), in source order.
+function relativeSpecifiers(text, filename, { dynamic = true } = {}) {
   const found = [];
   const collect = (node) => {
     if (node.source?.type === 'Literal' && typeof node.source.value === 'string') found.push(node.source.value);
@@ -691,7 +691,7 @@ function relativeSpecifiers(text, filename) {
     ImportDeclaration: collect,
     ExportAllDeclaration: collect,
     ExportNamedDeclaration: collect,
-    ImportExpression: collect,
+    ...(dynamic ? { ImportExpression: collect } : {}),
   });
   return found.filter((specifier) => specifier.startsWith('.'));
 }
@@ -734,17 +734,7 @@ test('ANTI-REGRESSION: Herdr commands do not import panel implementation files',
   assert.deepEqual(violations, [], 'production modules must be independent of the standalone Herdr panel');
 });
 
-// The relative specifiers a module loads through a source-bearing static edge, and the literal first arguments of a
-// call on a `createRequire(...)` result, which the root's entry set adds.
-function staticSpecifiers(text, filename) {
-  const found = [];
-  const collect = (node) => {
-    if (node.source?.type === 'Literal' && typeof node.source.value === 'string') found.push(node.source.value);
-  };
-  visitModule(text, filename, { ImportDeclaration: collect, ExportAllDeclaration: collect, ExportNamedDeclaration: collect });
-  return found.filter((specifier) => specifier.startsWith('.'));
-}
-
+// The relative literal first arguments of a call on a `createRequire(...)` result, which the root's entry set adds.
 function requiredSpecifiers(text, filename) {
   const found = [];
   visitModule(text, filename, {
@@ -779,7 +769,7 @@ test('ANTI-REGRESSION: Herdr cleanup and the identity callers never load coordin
       if (visited.has(path)) continue;
       visited.add(path);
       if (path === COORDINATOR) continue;
-      for (const specifier of staticSpecifiers(readFileSync(path, 'utf8'), path)) queue.push(resolve(path, specifier));
+      for (const specifier of relativeSpecifiers(readFileSync(path, 'utf8'), path, { dynamic: false })) queue.push(resolve(path, specifier));
     }
     if (visited.has(COORDINATOR)) violations.push(root);
   }
