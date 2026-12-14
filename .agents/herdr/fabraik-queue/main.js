@@ -27,7 +27,10 @@
 // up, which run `queue.mjs move` with the card's key, the move and the version drawn, as dragging the card between Backlog and Ready to build or to a place within it does, adding the place, and on a Ready to build or In progress
 // card, and in that card's Board sheet, a Show me first switch, which runs `queue.mjs show-first` with the card's key and
 // the state pressed; a Needs you suggestion carries Reject, and Accept beside its scope excerpt, which run
-// `queue.mjs act` drop or keep with the item's key and the version drawn. The inbox's Decisions and Floor controls, the Board strip's last control and the Floor's Open board
+// `queue.mjs act` drop or keep with the item's key and the version drawn. One opened with `{ view: "settings" }` draws the
+// Settings view: it runs `queue.mjs settings-read` as it opens and at each Refresh, and shows the machine's concurrency cap,
+// which Enter saves through `queue.mjs settings-cap`, and the enrolled projects, whose Open settings control switches the
+// scope to that project. The inbox's Decisions, Floor and Settings controls, the Board strip's last control and the Floor's Open board
 // control on a project open their view over the window in Herdr's one window overlay keyed `fabraik-queue-view`, which a
 // later press replaces in place. Inbox Open selects the agent's space, tab and pane. The Decisions runtime controls
 // leave a new or stopped Coordinator's tab handling to the project's locked opener. A view's header shows when it read,
@@ -1227,6 +1230,14 @@ function openView(view, repository, fields = {}) {
   openOverlay({ mod: PANEL_MOD, props: { view, repository, ...fields }, kind: "window", key: "fabraik-queue-view", width: 0.94, height: 0.9 });
 }
 
+// What `queue.mjs settings-read` printed, checked as far as the Settings view draws it: `{ readAt, cap, projects }`, the cap
+// holding a `value` or a `problem`, each project its repository and folder.
+const isSettingsRead = (read) => typeof read?.readAt === "string" && isTime(read.readAt) && typeof read.cap === "object" && read.cap !== null
+  && Array.isArray(read.projects) && read.projects.every((project) => typeof project?.repository === "string" && typeof project.folder === "string");
+// A cap is `off` or a whole number from 1.
+const CAP_VALUE = /^(off|[1-9]\d*)$/;
+const CAP_PROBLEM = "Problem: the cap is a whole number from 1, or off.";
+
 // Whether a loaded cache may be drawn instead of reading again: nothing in it is a problem, unread, repeated, failed or
 // not drawn.
 function cleanRead(cache) {
@@ -1249,6 +1260,9 @@ function young(cache) {
 }
 
 /** @typedef {{ checking?: boolean, reading?: boolean, failure?: string, report?: any }} ReportState What a merge sheet's report read gave; any because the report is parsed JSON that `isReport` checks field by field. */
+/** @typedef {any} SettingsRead The parsed `queue.mjs settings-read` output, which `readSettings` checks field by field; any because it is parsed JSON. */
+/** @typedef {{ read: SettingsRead | null, failure: string | null, reading: boolean, scope: string | null, box: Handle, capRead: string | null,
+ *   saving: boolean, attempt: string | null, receipt: boolean, capProblem: string | null, saveFailure: string | null }} SettingsState The Settings view's state. */
 /** @typedef {any} Handle A focus handle, task or other object Herdr's kit hands the panel, which ships no declarations; any because Herdr's kit has no types. */
 /** @typedef {{ key: string, board: { repository: string }, card: { card: unknown }, from: string | null, rank: unknown, count: number, moves: unknown, places: boolean, at: { x: number, y: number }, pointer: unknown,
  *   over: { column: unknown, bounds: unknown } | null, near: { rank: unknown, bounds: unknown } | null, target: { column: string, before?: unknown, move: unknown } | null }} Drag The Board card being dragged. */
@@ -1257,7 +1271,7 @@ export default class Queue extends View {
   init(_props, cx) {
     this.home = appHome();
     const view = props()?.view;
-    this.view = view === "decisions" || view === "floor" || view === "board" ? view : "panel";
+    this.view = view === "decisions" || view === "floor" || view === "board" || view === "settings" ? view : "panel";
     // The project the Board draws, as its props name it; anything but text names none.
     this.repository = props()?.repository;
     // The overlay this copy is drawn in, or null for the panel in its place in the layout.
@@ -1407,12 +1421,22 @@ export default class Queue extends View {
     /** @type {Set<Handle>} */
     this.watches = new Set();
     this.closed = false;
+    // The Settings view's own state: the latest `settings-read` (null before one lands), why the latest read failed, whether
+    // one runs, the scope drawn (null for This machine, else a project's repository), the cap box with the cap last read or
+    // saved, the cap save in flight, the value it last tried, the receipt of a saved cap, and why a save was refused or failed.
+    // Only the Settings view reads it; another view holds none, which no code of the Settings view's reaches.
+    /** @type {SettingsState} */
+    this.settings = /** @type {SettingsState} */ (this.view === "settings" ? this.newSettings() : null);
     // The panel only loads the saved queue it finds, for its deliver menus. A view opening draws a clean read begun under 30
     // seconds ago, unless its props ask it to read fresh, and otherwise reads the tracker; a read a press began as it
     // loaded, running or ended, answers the opening too.
     cx.spawn(async (cx) => {
       await this.load();
       cx.notify();
+      if (this.view === "settings") {
+        if (!this.closed) this.readSettings(cx);
+        return;
+      }
       if (this.view === "panel" || this.closed || this.reads > 0) return;
       if (props()?.fresh !== true && this.state.kind === "read" && cleanRead(this.state.cache) && young(this.state.cache)) this.readMerges(cx);
       else this.refresh(cx);
@@ -1695,6 +1719,73 @@ export default class Queue extends View {
       cx.notify();
     });
     return read;
+  }
+
+  // The Settings view's state before its first read. The cap box is made here, never while rendering, and Enter in it saves.
+  newSettings() {
+    const settings = { read: null, failure: null, reading: false, scope: null, box: InputState.new({ placeholder: "off or a number" }),
+      capRead: null, saving: false, attempt: null, receipt: false, capProblem: null, saveFailure: null };
+    settings.box.on("submit", (_event, cx) => this.saveCap(cx));
+    return settings;
+  }
+
+  // Runs `queue.mjs settings-read`, which a running read makes no second of. A read that lands keeps the cap box's text where
+  // the owner has changed it since the last read, and a project scope whose project the read no longer lists gives way to
+  // This machine. A failed read keeps the last read.
+  readSettings(cx) {
+    const settings = this.settings;
+    if (settings.reading) return;
+    settings.reading = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const { failure, stdout } = await this.run("settings-read");
+      if (this.closed) return;
+      settings.reading = false;
+      /** @type {SettingsRead | null} */
+      let read = null;
+      if (failure === null) {
+        try {
+          const parsed = JSON.parse(stdout);
+          if (isSettingsRead(parsed)) read = parsed;
+        } catch { /* a read that is no JSON is no settings */ }
+      }
+      settings.failure = failure ?? (read === null ? "the queue printed no settings" : null);
+      if (read !== null) {
+        settings.read = read;
+        if (settings.scope !== null && !read.projects.some((project) => project.repository === settings.scope && project.problem === undefined)) settings.scope = null;
+        if (read.cap.value !== undefined) {
+          const value = String(read.cap.value);
+          if (settings.capRead === null || settings.box.value() === settings.capRead) settings.box.set_value(value);
+          settings.capRead = value;
+        }
+      }
+      cx.notify();
+    });
+  }
+
+  // Saves the cap the box holds, or `value` where Retry sends the one that failed: a value that is neither `off` nor a whole
+  // number from 1 writes nothing and is an inline problem.
+  saveCap(cx, value = this.settings.box.value().trim()) {
+    const settings = this.settings;
+    if (settings.saving) return;
+    settings.receipt = false;
+    settings.saveFailure = null;
+    settings.capProblem = CAP_VALUE.test(value) ? null : CAP_PROBLEM;
+    if (settings.capProblem !== null) {
+      cx.notify();
+      return;
+    }
+    settings.saving = true;
+    settings.attempt = value;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const { failure } = await this.run("settings-cap", value);
+      settings.saving = false;
+      settings.receipt = failure === null;
+      settings.saveFailure = failure;
+      if (failure === null) settings.capRead = value;
+      cx.notify();
+    });
   }
 
   clear(cx) {
@@ -2807,13 +2898,117 @@ export default class Queue extends View {
       .children(state);
   }
 
+  // The middle of the Settings header: its title, a dim bar and what is staged. Nothing can be staged yet, so it reads that
+  // everything is saved.
+  settingsHeader(t) {
+    return h_flex().min_w(0).items_center().gap(10)
+      .child(div().text_size(14).font_semibold().child("Settings"))
+      .child(div().text_color(t.dim).child("|"))
+      .child(div().text_size(13).text_color(t.muted).child("Everything is saved"));
+  }
+
+  // A problem note: a foreground line on the faint tint of `blocked` with a 2 wide `blocked` left edge.
+  problemNote(t, text) {
+    return h_flex().w_full().items_stretch().rounded(4).bg(faint(t, t.blocked)).overflow_hidden()
+      .child(div().flex_none().w(2).bg(t.blocked))
+      .child(problemLine(t, text).flex_1().min_w(0).px(10).py(6).text_size(12));
+  }
+
+  // A scope pill: a segmented button, the current one on `selected` under an `accent` outline and taking no press.
+  scopePill(t, scope, name) {
+    const current = this.settings.scope === scope;
+    return pressedBy(Button.new(`fabraik-queue-scope-${scope ?? "machine"}`).h(28).px(11).flex().items_center().rounded(14).border_1()
+      .border_color(current ? t.accent : t.border).bg(current ? t.selected : t.background).text_size(12.5)
+      .focus((s) => s.border_color(t.foreground)).when(current, (el) => el.accessibility_label(`${name}, current scope`).font_semibold()),
+    current ? null : (_event, cx) => { this.settings.scope = scope; cx.notify(); })
+      .when(!current, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))).child(name);
+  }
+
+  // The Settings view under its header: before a read, its state line; after one, the pinned scope bar over the scrolling
+  // column of the scope drawn, a problem note above the column for each project that could not be read.
+  settingsLines(t) {
+    const { read, scope } = this.settings;
+    const failed = this.readFailure();
+    if (read === null) {
+      return [v_flex().flex_1().min_h(0).px(24).py(20).bg(t.canvas).text_size(13)
+        .child(failed === null ? mutedLine(t, "Reading settings") : this.problemNote(t, `Problem: settings could not be read: ${failed}`))];
+    }
+    const projects = read.projects.filter((project) => project.problem === undefined);
+    const column = () => v_flex().w_full().max_w(760).mx_auto().px(24);
+    const shown = scope === null ? this.machineScope(t, projects) : this.projectScope(t, projects.find((project) => project.repository === scope));
+    return [
+      v_flex().flex_none().bg(t.surface).border_b(1).border_color(t.border)
+        .child(column().py(8).child(h_flex().w_full().flex_wrap().items_center().gap(8)
+          .child(div().text_size(12.5).text_color(t.muted).child("Settings for"))
+          .child(this.scopePill(t, null, "This machine"))
+          .children(projects.map((project) => this.scopePill(t, project.repository, project.folder))))),
+      v_flex().id("fabraik-queue-settings").flex_1().min_h(0).overflow_y_scrollbar().bg(t.canvas).text_size(12.5).line_height(1.4)
+        .child(column().py(16).gap(12)
+          .when(failed !== null, (el) => el.child(problemLine(t, `Refresh failed: ${failed}`).text_size(12)))
+          .children(read.projects.filter((project) => project.problem !== undefined)
+            .map((project) => this.problemNote(t, `Problem: ${project.folder}: ${project.problem}`)))
+          .children(shown)),
+    ];
+  }
+
+  // A section's heading with its 12 muted note.
+  settingsHeading(t, name, note) {
+    return h_flex().items_baseline().gap(8)
+      .child(div().text_size(13).font_semibold().child(name))
+      .child(mutedLine(t, note).text_size(12));
+  }
+
+  // The machine scope: the cap card, then the read-only Enrolled projects card.
+  machineScope(t, projects) {
+    const settings = this.settings;
+    const { cap } = settings.read;
+    const receipt = (bar, ...children) => h_flex().items_stretch().gap(8).child(div().flex_none().w(3).bg(bar)).child(h_flex().items_center().gap(8).py(2).children(children));
+    const label = v_flex().flex_1().min_w(0).gap(3)
+      .child(div().font_semibold().child("Concurrency cap"))
+      .child(mutedLine(t, "Jobs this machine runs at once across enrolled projects: a whole number from 1, or off. Press Enter to save.").text_size(12))
+      .when(settings.capProblem !== null, (el) => el.child(this.problemNote(t, settings.capProblem)))
+      .when(settings.receipt, (el) => el.child(receipt(t.done, div().text_size(12).child("Saved on this machine. Applies at once."))))
+      .when(settings.saveFailure !== null, (el) => el.child(receipt(t.blocked, div().text_size(12).child(`Save failed: ${settings.saveFailure}`),
+        controlButton(t, "fabraik-queue-cap-retry", "Retry", settings.saving ? null : (_event, cx) => this.saveCap(cx, settings.attempt), settings.saving))));
+    const card = (children) => v_flex().w_full().rounded(10).bg(t.raised).border_1().border_color(t.border).children(children);
+    return [
+      mutedLine(t, "Saved on this machine and never committed to a repository."),
+      this.settingsHeading(t, "This machine", "Saves at once, with no Save button."),
+      card([cap.value === undefined
+        ? v_flex().px(12).py(10).child(this.problemNote(t, `Problem: the cap could not be read: ${cap.problem}`))
+        : h_flex().w_full().px(12).py(10).gap(12).items_start()
+          .child(label)
+          .child(Input.new(settings.box).accessibility_label("Concurrency cap").flex_none().w(84).min_h(28).px(8).rounded(6).border_1()
+            .border_color(t.border).bg(t.background).font_family(monoFace()))]),
+      ...(projects.length === 0 ? [] : [
+        this.settingsHeading(t, "Enrolled projects", "The clones this machine coordinates. Read only here."),
+        card(projects.map((project, index) => h_flex().w_full().px(12).py(10).gap(12).items_center()
+          .when(index > 0, (el) => el.border_t(1).border_color(t.border))
+          .child(v_flex().flex_1().min_w(0).gap(2)
+            .child(div().font_semibold().child(project.folder))
+            .when(typeof project.clone === "string", (el) => el.child(mutedLine(t, project.clone).text_size(12)))
+            .when(project.runtimes.length === 1, (el) => el.child(mutedLine(t, `Runs ${COORDINATOR_RUNTIMES.get(project.runtimes[0])} only.`).text_size(12))))
+          .child(controlButton(t, `fabraik-queue-scope-open-${project.repository}`, "Open settings",
+            (_event, cx) => { settings.scope = project.repository; cx.notify(); }).accessibility_label(`Open settings for ${project.folder}`)))),
+      ]),
+    ];
+  }
+
+  // A project's scope: its intro and the Seats heading; the seat list is the seat editor's.
+  projectScope(t, project) {
+    return [
+      mutedLine(t, `${project.folder}'s settings live in its repository on main${typeof project.clone === "string" ? `, cloned at ${project.clone}` : ""}.`),
+      this.settingsHeading(t, "Seats", "Saves to main in one commit."),
+    ];
+  }
+
   // Every view's header: the view tabs, the view's own middle part, then the read time, Refresh and Close. The middle
   // keeps its own size between a left and a right part that grow from the same basis, so it sits centred.
-  viewHeader(t, cache, middle) {
+  viewHeader(t, cache, middle, readAt = cache === null ? null : cache.refreshedAt) {
     return h_flex().flex_none().h(48).px(12).gap(14).items_center().bg(t.surface).border_b(1).border_color(t.border)
       .child(h_flex().flex_1().min_w(0).items_center().child(this.viewTabs(t, cache)))
       .child(h_flex().flex_none().items_center().child(middle))
-      .child(this.headerEnd(t, cache));
+      .child(this.headerEnd(t, readAt));
   }
 
   // The project the Board tab opens from Decisions or the Floor: in Decisions the selected card's, else the first the
@@ -2825,7 +3020,7 @@ export default class Queue extends View {
       ?? [...boarded, ...cache.items.map((item) => item.repository)].find((path) => typeof path === "string");
   }
 
-  // The Decisions, Floor and Board tabs, a segmented control on `canvas`: each opens its view in the one overlay, in place
+  // The Decisions, Floor, Board and Settings tabs, a segmented control on `canvas`: each opens its view in the one overlay, in place
   // of the view showing. The current one is semibold foreground text on `raised` and, off, takes no press; the Board tab is
   // off while it has no project to open. The Decisions tab ends with the waiting count, a monospace chip in done's shade on
   // its tint, once a read is loaded, and draws none while the read has a problem. All are beneath the sheet, so inert,
@@ -2836,6 +3031,7 @@ export default class Queue extends View {
       { view: "decisions", name: "Decisions", count: cache === null || problemTexts(cache).length > 0 ? null : this.waitingCount(cache) },
       { view: "floor", name: "Floor", count: null },
       { view: "board", name: "Board", count: null, off: repository === undefined },
+      { view: "settings", name: "Settings", count: null },
     ];
     return h_flex().flex_none().items_center().p(2).gap(2).bg(t.canvas).border_1().border_color(t.border).rounded(7)
       .children(tabs.map(({ view, name, count, off = false }) => {
@@ -2854,7 +3050,8 @@ export default class Queue extends View {
   // The failed read this view shows until a read succeeds: its own last read's, else the one the saved queue records, as
   // one line of at most 500 characters; null for none.
   readFailure() {
-    const failure = this.refreshFailure ?? (this.state.kind === "read" ? this.state.cache.failedRead : undefined) ?? null;
+    const failure = this.view === "settings" ? this.settings.failure
+      : this.refreshFailure ?? (this.state.kind === "read" ? this.state.cache.failedRead : undefined) ?? null;
     return failure === null ? null : oneLine(failure).slice(0, 500);
   }
 
@@ -2862,15 +3059,16 @@ export default class Queue extends View {
   // a read is loaded; the Refresh icon, which stays on, drawn in working's shade while a read runs and in blocked's while
   // the last read failed and none runs; then, in an overlay, the Close icon. Both are beneath the sheet, so inert, while
   // one is open.
-  headerEnd(t, cache) {
-    const { word = null, icon = null, label } = this.refreshing
+  headerEnd(t, readAt) {
+    const settings = this.view === "settings";
+    const { word = null, icon = null, label } = (settings ? this.settings.reading : this.refreshing)
       ? { word: this.refreshAgain ? "Reading, one more queued" : "Reading", icon: ink(t, t.working), label: this.refreshAgain ? "Refresh, one more read queued" : "Refresh, reading now" }
       : this.readFailure() !== null ? { icon: ink(t, t.blocked), label: "Refresh, the last read failed" } : { label: "Refresh" };
     return h_flex().flex_1().justify_end().items_center().gap(4)
       .when(word !== null, (el) => el.child(div().flex_none().text_size(11).text_color(ink(t, t.working)).child(word)))
-      .when(cache !== null, (el) => el.child(stampLine("Read", cache.refreshedAt).font_family(monoFace()).text_size(11).text_color(t.dim)))
+      .when(readAt !== null, (el) => el.child(stampLine("Read", readAt).font_family(monoFace()).text_size(11).text_color(t.dim)))
       .child(ghostButton(t, VIEW_REFRESH_ID, svg(REFRESH).size(14).flex_none().when(icon !== null, (el) => el.text_color(icon)),
-        this.sheetOpen ? null : (_event, cx) => this.refresh(cx)).w(26).h(26).px(0).rounded(5)
+        this.sheetOpen ? null : (_event, cx) => (settings ? this.readSettings(cx) : this.refresh(cx))).w(26).h(26).px(0).rounded(5)
         .accessibility_label(label))
       .when(this.overlay !== null, (el) => el.child(ghostButton(t, VIEW_CLOSE_ID, svg(X).size(14).flex_none(),
         this.sheetOpen ? null : () => closeOverlay(this.overlay)).w(26).h(26).px(0).rounded(5).accessibility_label("Close overlay")
@@ -3706,6 +3904,12 @@ export default class Queue extends View {
           .children(cache ? lines : []))
         .when(this.sheetOpen || this.sheetClosing, (el) => el.children(this.sheet(t, cache, readAge)));
     }
+    // The Settings view draws its own state, with no queue read to wait on.
+    if (this.view === "settings") {
+      return page
+        .child(this.viewHeader(t, cache, this.settingsHeader(t), this.settings.read?.readAt ?? null))
+        .children(this.settingsLines(t));
+    }
     const viewControl = (view, label) => ghostButton(t, `fabraik-queue-open-${view}`, label, () => openView(view));
     const inbox = this.inboxItems(cx);
     return page
@@ -3715,7 +3919,8 @@ export default class Queue extends View {
           .child(inbox.needs.length > 0 ? `${inbox.needs.length} need you` : "Inbox"))
         .child(h_flex().items_center().gap(2)
           .child(viewControl("decisions", "Decisions"))
-          .child(viewControl("floor", "Floor"))))
+          .child(viewControl("floor", "Floor"))
+          .child(viewControl("settings", "Settings"))))
       .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar().bg(t.canvas).px(10).py(12).gap(16)
         .children(this.inboxLines(t, inbox)));
   }

@@ -5708,7 +5708,7 @@ test('the Floor places every card of every project in the cell of its stage', as
     'columns 2 to 6 hold the five stage names');
   assert.deepEqual(buttonsIn(tree).map((button) => button.elementId).sort(),
     [...ids.map((id) => `${FLOOR_ID}${id}`), `${FLOOR_ID}open-0`, `${FLOOR_ID}open-1`, 'fabraik-queue-view-refresh',
-      ...['decisions', 'floor', 'board'].map((view) => `fabraik-queue-view-tab-${view}`)].sort(),
+      ...['decisions', 'floor', 'board', 'settings'].map((view) => `fabraik-queue-view-tab-${view}`)].sort(),
     "the Floor's buttons are exactly its card and merged tiles, each project's Open board control and its header's tabs and Refresh");
   assert.equal(tileOf('/repos/a@m2').kind, 'button', 'a merged tile is a button');
   assert.deepEqual([...walk(tree)].filter(([node]) => node.keyDown).map(([node]) => node), [tree], "the Floor's one key handler is its root's");
