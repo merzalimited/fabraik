@@ -1648,7 +1648,7 @@ async function runSettings(folder, args, { timeout }) {
     return { missing: false, status: 0, stdout, stderr };
   } catch (error) {
     const failure = /** @type {{ killed?: boolean, code?: unknown, stdout?: string, stderr?: string, message: string }} */ (error);
-    if (failure.killed) throw new Error(TIMED_OUT);
+    if (failure.killed) throw new Error(`the queue reader timed out after ${timeout / 1000} s`);
     return { missing: false, status: typeof failure.code === 'number' ? failure.code : null, stdout: failure.stdout ?? '', stderr: failure.stderr || failure.message };
   }
 }
