@@ -1873,7 +1873,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "56f645e3752add7978ab64d4e4a17d159b47ae9146b6caf7dc487568cbd1e6ad"
+      "sha256": "e034e846826932a4885da2aa49950417a2763362fdea39678c7846757d4024e3"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",
@@ -1913,7 +1913,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "d31dc07929c73c27ff116339acacdb826ac343ef660c3216f6b2ea401129d5eb"
+      "sha256": "5653db5ab7fb8fff356a1585d3b0346f3bd1a5186c46bfdd00d92366b78228b2"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

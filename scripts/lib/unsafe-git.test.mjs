@@ -2802,8 +2802,9 @@ function settingsHoldRepository(t) {
 // A gh double for the settings hold in acme/widgets: pull request 12, also the current branch's, at head `target`, and
 // the commit statuses `statuses` holds by sha, none for any other. `selected` is the repository gh selects where no
 // repository is named, acme/widgets unless given: its pull request 12 is the one `pr view` answers, and an unscoped
-// `repo view` answers it, while a `repo view` naming origin's URL answers acme/widgets.
-const settingsHoldGh = (target, statuses, selected = 'acme/widgets') => (args) => {
+// `repo view` answers it, while a `repo view` naming origin's URL answers acme/widgets. `host` is the GitHub host of the
+// pull request gh selects, github.com, origin's, unless given.
+const settingsHoldGh = (target, statuses, selected = 'acme/widgets', host = 'github.com') => (args) => {
   if (args[0] === 'repo' && args[1] === 'view') {
     const repository = args.includes(ORIGIN_URL) ? 'acme/widgets' : selected;
     return JSON.stringify({ id: repository.toLowerCase() === 'acme/widgets' ? ORIGIN_ID : 'R_other', nameWithOwner: repository, defaultBranchRef: { name: 'main' } });
@@ -2812,7 +2813,7 @@ const settingsHoldGh = (target, statuses, selected = 'acme/widgets') => (args) =
     const fields = args[args.indexOf('--json') + 1].split(',');
     const selectors = args.slice(2).filter((word, at, words) => !word.startsWith('-') && words[at - 1] !== '--json');
     const pull = { number: 12, headRefOid: target, baseRefName: 'main', isCrossRepository: false, state: 'OPEN', headRefName: 'job/7', isDraft: false,
-      headRepository: { id: ORIGIN_ID }, url: `https://github.com/${selected}/pull/12` };
+      headRepository: { id: ORIGIN_ID }, url: `https://${host}/${selected}/pull/12` };
     if (selectors.length === 0 || (selectors.length === 1 && selectors[0] === '12')) {
       return JSON.stringify(Object.fromEntries(fields.filter((field) => field in pull).map((field) => [field, pull[field]])));
     }
@@ -2984,43 +2985,50 @@ const settingsSessions = (repo) => /** @type {[string, (command: string, target:
 // origin, named in any letter case as GitHub names repositories, is admitted. The expected outcomes come from review
 // finding A of card #275 (round 1) and acceptance criterion 2. An outcome reads `admitted` or `refused`, and a refusal
 // caused by a read the double does not answer reads as itself.
+// new behaviour: a repository is its host as well as its owner and name, so a pull request gh selects at
+// https://github.example/acme/widgets, on another GitHub host than origin's github.com/acme/widgets, is refused with the
+// same fixed line. The expected outcomes come from review finding 3 of card #275 (repair pass 1) and gh's own repository
+// form, `-R, --repo [HOST/]OWNER/REPO` in `gh help pr merge`.
 test('ANTI-REGRESSION: a ready or merge refuses with a fixed line where the pull request gh selects lives outside the repository whose fetched main gives the settings policy', (t) => {
   const repo = settingsHoldRepository(t);
   const approved = settingsApproved(repo);
-  const decide = (command, target, selected) => blockReason(command, { ...inJob, cwd: repo.folder },
-    /** @type {object} */ ({ publication: { git: repo.run(repo.folder), exec: settingsHoldGh(target, approved, selected) } }));
-  const rows = /** @type {[string, string, string, string][]} */ ([
-    ['gh pr ready 12', repo.tier2, 'other/widgets', 'refused'],
-    ['gh pr ready', repo.tier2, 'other/widgets', 'refused'],
-    ['gh pr merge --squash 12', repo.tier2, 'other/widgets', 'refused'],
-    [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held, 'other/widgets', 'refused'],
-    ['gh pr ready 12', repo.tier2, 'acme/widgets', 'admitted'],
-    ['gh pr ready 12', repo.tier2, 'ACME/Widgets', 'admitted'],
-    [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held, 'acme/widgets', 'admitted'],
+  const decide = (command, target, selected, host) => blockReason(command, { ...inJob, cwd: repo.folder },
+    /** @type {object} */ ({ publication: { git: repo.run(repo.folder), exec: settingsHoldGh(target, approved, selected, host) } }));
+  const rows = /** @type {[string, string, string, string | undefined, string][]} */ ([
+    ['gh pr ready 12', repo.tier2, 'other/widgets', undefined, 'refused'],
+    ['gh pr ready', repo.tier2, 'other/widgets', undefined, 'refused'],
+    ['gh pr merge --squash 12', repo.tier2, 'other/widgets', undefined, 'refused'],
+    [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held, 'other/widgets', undefined, 'refused'],
+    ['gh pr ready 12', repo.tier2, 'acme/widgets', 'github.example', 'refused'],
+    [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held, 'acme/widgets', 'github.example', 'refused'],
+    ['gh pr ready 12', repo.tier2, 'acme/widgets', undefined, 'admitted'],
+    ['gh pr ready 12', repo.tier2, 'ACME/Widgets', undefined, 'admitted'],
+    [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held, 'acme/widgets', undefined, 'admitted'],
   ]);
   const actual = {};
   const expected = {};
   const refusals = new Set();
-  for (const [command, target, selected, outcome] of rows) {
-    const reason = decide(command, target, selected);
+  for (const [command, target, selected, host, outcome] of rows) {
+    const reason = decide(command, target, selected, host);
     if (reason !== '') refusals.add(reason);
-    const label = `gh selects ${selected}, ${target === repo.held ? 'an approved held head' : 'a Tier 2 head'}: ${command}`;
+    const label = `gh selects ${host === undefined ? '' : `${host}/`}${selected}, ${target === repo.held ? 'an approved held head' : 'a Tier 2 head'}: ${command}`;
     actual[label] = reason === '' ? 'admitted' : /unexpected read/.test(reason) ? reason : 'refused';
     expected[label] = outcome;
   }
   assert.deepEqual(actual, expected);
   assert.equal(refusals.size, 1, `one fixed refusal line: ${[...refusals].join(' | ')}`);
-  assert.doesNotMatch([...refusals][0], /other\/widgets/i, 'the refusal quotes nothing from the reply');
+  assert.doesNotMatch([...refusals][0], /other\/widgets|github\.example/i, 'the refusal quotes nothing from the reply');
 });
 
-// new behaviour: `gh pr merge --disable-auto` only turns a pull request's auto-merge off and merges nothing, so the
-// settings hold never refuses it, in an ordinary session or a plain run, whether its target holds an unapproved settings
-// change or its settings verdict cannot be judged (fetched main unreadable); a merge of the same targets is still held or
-// refused as unreadable, and the repository guard still refuses a --disable-auto aimed at another repository. The
-// expected outcomes come from review finding B of card #275 (round 1) and the plan's guard rule, which holds only a ready
-// and a merge. An outcome reads `held` where the refusal names settings, `unreadable` where it says it cannot judge or
-// read, `other repository` where it names --repo, and otherwise as itself.
-test('ANTI-REGRESSION: gh pr merge --disable-auto is never held by the settings hold, and the repository guard still judges it', (t) => {
+// new behaviour: `gh pr merge --disable-auto` is held like any merge while the pull request it targets holds a settings
+// change past Tier 2 that no owner approval covers, in an ordinary session or a plain run, and is refused as unreadable
+// where its settings verdict cannot be judged (fetched main unreadable), exactly as a merge of the same targets is; the
+// owner cancels such an auto-merge on GitHub. A --disable-auto of a Tier 2 target is admitted, and the repository guard
+// still refuses a --disable-auto aimed at another repository. The expected outcomes come from the owner's answer after
+// repair pass 1 of card #275, which dropped the round 1 exemption so a cancellation is held like any merge. An outcome
+// reads `held` where the refusal names settings, `unreadable` where it says it cannot judge or read, `other repository`
+// where it names --repo, and otherwise as itself.
+test('ANTI-REGRESSION: gh pr merge --disable-auto is held like any merge while a settings change past Tier 2 waits, and the repository guard still judges it', (t) => {
   const repo = settingsHoldRepository(t);
   const unjudgeable = (args) => {
     if (args.includes('refs/remotes/origin/main^{commit}')) throw new Error('fatal: needed a single revision');
@@ -3032,20 +3040,21 @@ test('ANTI-REGRESSION: gh pr merge --disable-auto is never held by the settings 
     if (/(?:^|\s)(?:-R|--repo)\b|another repository|only on this repository/.test(reason)) return 'other repository';
     return /\bsettings\b/.test(reason) ? 'held' : reason;
   };
-  const rows = /** @type {[string, ((args: string[]) => string) | undefined, string, string][]} */ ([
-    ['gh pr merge --disable-auto 12', undefined, 'a held target', 'admitted'],
-    ['gh pr merge 12 --disable-auto', undefined, 'a held target', 'admitted'],
-    ['gh pr merge --disable-auto', undefined, "the current branch's held target", 'admitted'],
-    ['gh pr merge --disable-auto 12', unjudgeable, 'an unjudgeable target', 'admitted'],
-    ['gh pr merge --squash 12', undefined, 'a held target', 'held'],
-    ['gh pr merge --squash 12', unjudgeable, 'an unjudgeable target', 'unreadable'],
-    ['gh pr merge --disable-auto --repo other/thing 12', undefined, 'a held target', 'other repository'],
+  const rows = /** @type {[string, string, ((args: string[]) => string) | undefined, string, string][]} */ ([
+    ['gh pr merge --disable-auto 12', repo.held, undefined, 'a held target', 'held'],
+    ['gh pr merge 12 --disable-auto', repo.held, undefined, 'a held target', 'held'],
+    ['gh pr merge --disable-auto', repo.held, undefined, "the current branch's held target", 'held'],
+    ['gh pr merge --disable-auto 12', repo.held, unjudgeable, 'an unjudgeable target', 'unreadable'],
+    ['gh pr merge --disable-auto 12', repo.tier2, undefined, 'a Tier 2 target', 'admitted'],
+    ['gh pr merge --squash 12', repo.held, undefined, 'a held target', 'held'],
+    ['gh pr merge --squash 12', repo.held, unjudgeable, 'an unjudgeable target', 'unreadable'],
+    ['gh pr merge --disable-auto --repo other/thing 12', repo.held, undefined, 'a held target', 'other repository'],
   ]);
   const actual = {};
   const expected = {};
   for (const [session, decide] of settingsSessions(repo)) {
-    for (const [command, git, label, outcome] of rows) {
-      actual[`${session}, ${label}: ${command}`] = verdict(decide(command, repo.held, settingsHoldGh(repo.held, {}), git));
+    for (const [command, target, git, label, outcome] of rows) {
+      actual[`${session}, ${label}: ${command}`] = verdict(decide(command, target, settingsHoldGh(target, {}), git));
       expected[`${session}, ${label}: ${command}`] = outcome;
     }
   }
@@ -3059,6 +3068,11 @@ test('ANTI-REGRESSION: gh pr merge --disable-auto is never held by the settings 
 // another head is refused too, and a merge without --auto of a pull request with no hold stays admitted unpinned. The
 // expected outcomes come from review finding F of card #275 (round 1) and the owner's answer requiring every auto-merge
 // pinned to the judged commit. A refusal reads as `unpinned` where it names --match-head-commit, and otherwise as itself.
+// new behaviour: --auto and --match-head-commit count only as gh reads them, so `--auto=false` arms nothing and needs
+// no pin, a word that is the value of a value-taking option such as --subject is that option's text, never --auto or
+// a pin, and a real --auto whose only pin is such a value is refused as unpinned. The expected outcomes come from review
+// finding 1 of card #275 (repair pass 1) and gh's own option table, `gh help pr merge`: `--auto[=true|false]`,
+// `-t, --subject text` and `--match-head-commit SHA`, the table PULL_VALUE_FLAGS in unsafe-git.mjs keeps.
 test('ANTI-REGRESSION: every auto-merge is refused unless pinned to the head GitHub reports for the pull request it targets, whatever its settings change', (t) => {
   const repo = settingsHoldRepository(t);
   const approved = settingsApproved(repo);
@@ -3070,6 +3084,10 @@ test('ANTI-REGRESSION: every auto-merge is refused unless pinned to the head Git
     ['no settings change', main, 'gh pr merge --auto --squash', 'unpinned'],
     ['no settings change', main, `gh pr merge --auto --squash --match-head-commit ${main} 12`, 'admitted'],
     ['no settings change', main, 'gh pr merge --squash 12', 'admitted'],
+    ['no settings change', main, 'gh pr merge --auto=false --squash 12', 'admitted'],
+    ['no settings change', main, 'gh pr merge --squash --subject --auto 12', 'admitted'],
+    ['no settings change', main, 'gh pr merge --auto --squash --subject --match-head-commit 12', 'unpinned'],
+    ['no settings change', main, `gh pr merge --auto --squash --subject --match-head-commit=${main} 12`, 'unpinned'],
     ['a Tier 2 change', repo.tier2, 'gh pr merge --auto --squash --delete-branch 12', 'unpinned'],
     ['a Tier 2 change', repo.tier2, `gh pr merge --squash --auto --match-head-commit=${repo.tier2} 12`, 'admitted'],
     ['a Tier 2 change', repo.tier2, `gh pr merge --auto --squash --match-head-commit ${another} 12`, 'unpinned'],
