@@ -1,5 +1,5 @@
 // An adopter and a standalone product build their documentation sites from shared site files and their own documents
-// and profiles. A product can also be built from its root by a builder outside it. Recurring cost: six full builds, one
+// and profiles. A product can also be built from its root by a builder outside it. Recurring cost: eight full builds, one
 // broken-link build that stops before indexing, and early refusals.
 // The site builds use the packages installed in this checkout and skip where those packages are absent.
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { DomUtils, parseDocument } from 'htmlparser2';
@@ -96,6 +96,22 @@ const PROFILE = {
 };
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+const [SEAT_FRONT_MATTER] = /** @type {RegExpMatchArray} */ (readFileSync(path.join(root, '.claude/agents/explorer.md'), 'utf8').match(/^---\n[\s\S]*?\n---\n/));
+const SEAT = `${SEAT_FRONT_MATTER}# Explorer\n\nFinds where a widget's code lives.\n`;
+const CANONICAL = 'octocat/workflow-source';
+const MANIFEST = {
+  canonical: CANONICAL,
+  entries: [
+    { path: '.agents/skills/hello/SKILL.md', sha256: sha256(SKILL) },
+    { path: '.claude/agents/explorer.md', sha256: sha256(SEAT) },
+    { path: '.claude/skills/hello/SKILL.md', sha256: sha256(SKILL) },
+    // The tree runs Claude Code only, so it holds no Codex seat.
+    { path: '.codex/agents/explorer.toml', sha256: '0'.repeat(64) },
+    // The docs site is local, so the tree holds no build workflow.
+    { path: WORKFLOW, sha256: '0'.repeat(64) },
+  ],
+};
+const manifestText = (manifest) => `${JSON.stringify(manifest, null, 2)}\n`;
 const listedPaths = () => JSON.parse(readFileSync(path.join(root, '.agents/factory-manifest.json'), 'utf8')).entries.map((entry) => entry.path);
 
 function sampleWriter(target) {
@@ -122,26 +138,13 @@ function writeSample(target, extraFiles) {
     if (listed.includes(file)) write(file, content);
   }
 
-  const [seatFrontMatter] = /** @type {RegExpMatchArray} */ (readFileSync(path.join(root, '.claude/agents/explorer.md'), 'utf8').match(/^---\n[\s\S]*?\n---\n/));
-  const seat = `${seatFrontMatter}# Explorer\n\nFinds where a widget's code lives.\n`;
   write('.agents/factory-settings.json', `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, docsSite: 'local' }, null, 2)}\n`);
-  write('.agents/factory-manifest.json', `${JSON.stringify({
-    canonical: 'octocat/workflow-source',
-    entries: [
-      { path: '.agents/skills/hello/SKILL.md', sha256: sha256(SKILL) },
-      { path: '.claude/agents/explorer.md', sha256: sha256(seat) },
-      { path: '.claude/skills/hello/SKILL.md', sha256: sha256(SKILL) },
-      // The tree runs Claude Code only, so it holds no Codex seat.
-      { path: '.codex/agents/explorer.toml', sha256: '0'.repeat(64) },
-      // The docs site is local, so the tree holds no build workflow.
-      { path: WORKFLOW, sha256: '0'.repeat(64) },
-    ],
-  }, null, 2)}\n`);
+  write('.agents/factory-manifest.json', manifestText(MANIFEST));
   write('.agents/docs-site.json', `${JSON.stringify(PROFILE, null, 2)}\n`);
   mkdirSync(path.join(target, '.agents/upstream'), { recursive: true });
   write('.agents/skills/hello/SKILL.md', SKILL);
   write('.claude/skills/hello/SKILL.md', SKILL);
-  write('.claude/agents/explorer.md', seat);
+  write('.claude/agents/explorer.md', SEAT);
   write('README.md', '# Widgets\n\nThe widgets handbook.\n');
   write('AGENTS.md', '# Widget agents\n\n<!-- factory-shared:start -->\nShared rules for agents.\n<!-- factory-shared:end -->\n\nRules for this repository.\n');
   write('docs/AI-WORKFLOW-widget.md', '# Widget workflow\n\n## Widget settings\n\nChoose a coil for the widget.\n');
@@ -216,6 +219,8 @@ function committedSample(t, { builderFolder, writeFiles, extraFiles }) {
     GH_CONFIG_DIR: path.join(dir, 'gh'),
     // The linked node_modules would otherwise take the sample's entries into this checkout's webpack cache.
     DOCUSAURUS_NO_PERSISTENT_CACHE: '1',
+    // The generated client configuration and global data are read back from a folder the test knows.
+    DOCUSAURUS_GENERATED_FILES_DIR_NAME: '.docusaurus',
   };
   for (const name of ['FABRAIK_DOCS_PUBLISHED', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN']) delete env[name];
   mkdirSync(env.GH_CONFIG_DIR);
@@ -307,6 +312,65 @@ function assertGuideSearchSection(fragments) {
   const word = guideRecord.content.split(/\s+/).findIndex((entry) => entry.includes('zephyrine'));
   assert.ok(anchor('install-the-widget') <= word && word < anchor('check-the-coil'), 'zephyrine is word ' + word
     + ', outside the install section: ' + JSON.stringify(guideRecord.anchors));
+}
+
+// Every output file and search record as bytes, labelled for a failure message.
+function searchedBytes(out, outputFiles, fragments) {
+  return [
+    ...outputFiles.map((file) => [file, readFileSync(path.join(out, file))]),
+    ...fragments.map((fragment) => [`search record ${fragment.url}`, Buffer.from(JSON.stringify(fragment))]),
+  ];
+}
+
+const namesIn = (searched, names) => searched.flatMap(([file, bytes]) => names.filter((name) => bytes.includes(name)).map((name) => `${file}: ${name}`));
+
+function startingProfile() {
+  const page = fromMarkdown(readFileSync(path.join(root, 'docs/INSTALL-DOCS-SITE.md'), 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const examples = [];
+  const collect = (node) => {
+    if (node.type === 'code' && node.lang === 'json' && node.meta === 'title=".agents/docs-site.json"') examples.push(node.value);
+    for (const child of node.children ?? []) collect(child);
+  };
+  collect(page);
+  assert.equal(examples.length, 1, 'the owner page holds one .agents/docs-site.json example');
+  return parseSiteProfile(examples[0]);
+}
+
+const WORKFLOW_FIELDS = ['sharedPaths', 'vendoredSkills', 'runtimes', 'sharedFrom'];
+
+// Every workflow field with a value, found anywhere in a parsed object.
+function workflowFieldValues(value, where = '$') {
+  if (value === null || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, child]) => {
+    const here = `${where}.${key}`;
+    const filled = WORKFLOW_FIELDS.includes(key) && child !== null && !(Array.isArray(child) && child.length === 0);
+    return filled ? [`${here} = ${JSON.stringify(child)}`] : workflowFieldValues(child, here);
+  });
+}
+
+// What the build hands the browser besides pages: the generated client configuration and the global data.
+async function clientWorkflowFields(target) {
+  const generated = path.join(target, 'docs-site/.docusaurus');
+  const { default: config } = await import(pathToFileURL(path.join(generated, 'docusaurus.config.mjs')).href);
+  const globalData = JSON.parse(readFileSync(path.join(generated, 'globalData.json'), 'utf8'));
+  return [...workflowFieldValues(config, 'config'), ...workflowFieldValues(globalData, 'globalData')];
+}
+
+// A repository build from the install guide's starting profile, which keeps the release pages out and so sends no
+// workflow page; `profile` and `manifest` replace what the test varies, `extraFiles` add to the tree.
+function buildStartingSample(t, { profile, manifest = MANIFEST, extraFiles = {} }) {
+  const { sample, target } = sampleRepository(t, {
+    '.agents/docs-site.json': `${JSON.stringify({ ...startingProfile(), documents: ['README.md', 'handbook/*.md'], ...profile }, null, 2)}\n`,
+    '.agents/factory-manifest.json': manifestText(manifest),
+    'handbook/guide.md': STANDALONE_GUIDE,
+    '.agents/upstream/acme/zephyr-vendored/SKILL.md': SKILL,
+    ...extraFiles,
+  });
+  const build = runSample(sample, 'npm', ['run', 'docs:build']);
+  assert.equal(build.status, 0, build.diagnostic);
+  const out = path.join(target, 'docs-site/build');
+  const outputFiles = siteOutputFiles(out);
+  return { target, out, outputFiles, searched: searchedBytes(out, outputFiles, pagefindFragments(out)) };
 }
 
 test('a sample repository builds its own site with its own pages, links and search', { skip: noSitePackages }, (t) => {
@@ -404,15 +468,37 @@ test('a sample repository builds its own site with its own pages, links and sear
     assert.equal(findAll((element) => element.name === 'details' && element.attribs.id === 'release-menu', document).length, 0, `${file} shows a Releases disclosure`);
     assert.deepEqual(findAll((element) => element.name === 'a', document).map((anchor) => anchor.attribs.href).filter(isHosted), [], `${file} links the hosted site`);
   }
-  const named = [];
-  const searched = [
-    ...outputFiles.map((file) => [file, readFileSync(path.join(out, file))]),
-    ...fragments.map((fragment) => [`search record ${fragment.url}`, Buffer.from(JSON.stringify(fragment))]),
-  ];
-  for (const [file, bytes] of searched) {
-    for (const name of FABRAIK_NAMES) if (bytes.includes(name)) named.push(`${file}: ${name}`);
-  }
-  assert.deepEqual(named, []);
+  assert.deepEqual(namesIn(searchedBytes(out, outputFiles, fragments), FABRAIK_NAMES), []);
+});
+
+test('ANTI-REGRESSION: a repository build whose profile lists only product documents publishes no workflow metadata', { skip: noSitePackages }, async (t) => {
+  // Mutation: send the full fields to the browser (the source notes plugin sets them whole) and this goes red.
+  const { target, outputFiles, searched } = buildStartingSample(t, { profile: { agentsNoteGroups: ['Start'] } });
+  assert.ok(outputFiles.includes('handbook/guide/index.html'), 'the product guide is rendered');
+  const workflowStrings = [CANONICAL, ...MANIFEST.entries.map((entry) => entry.path), 'zephyr-vendored'];
+  assert.deepEqual(namesIn(searched, workflowStrings), []);
+  assert.deepEqual(await clientWorkflowFields(target), []);
+});
+
+test('ANTI-REGRESSION: a repository build whose only noted page is AGENTS.md shows its installed-region note and publishes no canonical repository name', { skip: noSitePackages }, async (t) => {
+  // Mutation: send the canonical name whenever the repository installs shared files, not only where a note shows it, and this goes red.
+  const starting = startingProfile();
+  const { target, out, searched } = buildStartingSample(t, {
+    profile: {
+      documents: ['README.md', 'handbook/*.md', 'AGENTS.md'],
+      sidebar: [...starting.sidebar, { type: 'category', label: 'Rules for agents', items: ['AGENTS'] }],
+      agentsNoteGroups: ['Rules for agents'],
+    },
+    manifest: { ...MANIFEST, entries: [...MANIFEST.entries, { path: 'AGENTS.md', sha256: '0'.repeat(64) }] },
+  });
+  const agents = parseDocument(readFileSync(path.join(out, 'AGENTS/index.html'), 'utf8'));
+  const banner = /** @type {NonNullable<ReturnType<typeof findOne>>} */ (findOne(hasClass('rule-source-banner'), agents));
+  assert.deepEqual(findAll((element) => element.name === 'p', banner).map(text), [
+    'Agents read this page from AGENTS.md.',
+    'A release update replaces the text between the factory-shared markers; edit the rest in AGENTS.md.',
+  ]);
+  assert.deepEqual(namesIn(searched, [CANONICAL]), []);
+  assert.deepEqual((await clientWorkflowFields(target)).filter((field) => !/\.sharedPaths = /.test(field)), []);
 });
 
 test('a standalone docs site builds only its product pages, navigation and search', { skip: noSitePackages }, (t) => {
@@ -731,15 +817,7 @@ test('ANTI-REGRESSION: the central product docs workflow builds only on push, wi
 });
 
 test("the owner page's starting profile is valid and keeps only values the sample repository builds", () => {
-  const page = fromMarkdown(readFileSync(path.join(root, 'docs/INSTALL-DOCS-SITE.md'), 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  const examples = [];
-  const collect = (node) => {
-    if (node.type === 'code' && node.lang === 'json' && node.meta === 'title=".agents/docs-site.json"') examples.push(node.value);
-    for (const child of node.children ?? []) collect(child);
-  };
-  collect(page);
-  assert.equal(examples.length, 1, 'the owner page holds one .agents/docs-site.json example');
-  const example = parseSiteProfile(examples[0]);
+  const example = startingProfile();
   const built = (value, known, field) => assert.ok(known.some((entry) => isDeepStrictEqual(entry, value)),
     `${field} ${JSON.stringify(value)} is not in the sample profile`);
   for (const key of ['title', 'url', 'repository', 'brand']) assert.deepEqual(example[key], PROFILE[key], key);
