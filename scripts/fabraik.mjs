@@ -2,7 +2,7 @@
 // fabraik.mjs - install from this distribution, check/update an installed named release, install the Herdr queue
 // panel or standalone docs builder from a named release, preview a product's docs with its Home's verified builder, set
 // up a Fabraik Home locked to a named release, activate another release in a Home, set up and check this machine's
-// Herdr panel entry and coordinator, or report what ejecting an installed repository's stock files would remove.
+// Herdr panel entry and coordinator, or eject an installed repository's stock files.
 //   init [--target <dir>] [--answers <file>] [--yes]
 //   init --home <tag> [--target <dir>]
 //   check [--target <dir>] [--from <tag>]
@@ -32,7 +32,7 @@
 // Herdr-check: 0 every step done, 1 a step not done, 2 usage, 4 a step unavailable.
 // Herdr-login: the Windows logon opener the Run value starts; 0 the coordinator is open, 2 usage, 4 Herdr did not answer, else the
 // coordinator's own status.
-// Eject: 0 would proceed, 1 refused with nothing changed, 2 usage, 4 the release or Git unavailable.
+// Eject: 0 would proceed or ejected, 1 refused with nothing changed, 2 usage, 4 the release or Git unavailable, or stopped after git rm.
 
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
