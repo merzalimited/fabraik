@@ -21,7 +21,8 @@
   "prose": [
     "docs/",
     "README.md",
-    "GLOSSARY.md"
+    "GLOSSARY.md",
+    "scripts/"
   ],
   "releaseNotes": [
     "docs/releases/"
