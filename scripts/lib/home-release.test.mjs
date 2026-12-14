@@ -29,7 +29,7 @@ import { DELIVERY_ID, DELIVERY_LOCK_LEAF, DELIVERY_ORIGIN, DELIVERY_REPO, delive
 import { runCheck } from './fabraik-check.mjs';
 import * as docsModule from './fabraik-docs.mjs';
 import { runUpdate } from './fabraik-update.mjs';
-import { MANIFEST_PATH, gitEnvironment, honoursFileModes } from './factory-sync.mjs';
+import { MANIFEST_PATH, gitEnvironment, honoursFileModes, longRealpath } from './factory-sync.mjs';
 import { runHomeInit } from './home-init.mjs';
 import { localReadEnv, unbornHead } from './home-release.mjs';
 
@@ -2526,7 +2526,9 @@ test('docs preview gives each invocation its own workspace and removes only its 
     assert.equal(command, 'npm');
     assert.deepEqual(args, ['run', 'docs:open']);
     assert.equal(dirname(dirname(cwd)), parent, 'the workspace sits in the docs-preview folder');
-    assert.equal(root, target);
+    // The preview resolves the product to its long physical path: macOS reaches its temporary folder through a link, and
+    // Windows names it by an 8.3 short name.
+    assert.equal(root, longRealpath(target));
   }
   assert.equal(first.firstIntactDuringSecond, true, 'the first workspace was intact while the second ran');
   assert.equal(first.secondAbsentAfter, true, 'the second workspace was removed as its own run ended');
