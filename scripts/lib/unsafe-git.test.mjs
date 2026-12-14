@@ -2896,6 +2896,55 @@ test('ANTI-REGRESSION: every session marks ready and merges nothing while the pu
   assert.deepEqual(actual, expected);
 });
 
+// new behaviour: in an ordinary session and a plain run, a merge of a held target the owner approved is admitted only when
+// it carries `--match-head-commit` with the head GitHub reports for the target, so a pin to another commit refuses as
+// unpinned, and `gh pr ready` and `gh pr merge` of a pull request the guard cannot read, here a gh double whose `pr view`
+// fails, refuse as unreadable. The expected outcomes come from card #275's acceptance criteria 2 and 3 and the plan's
+// "Design". A refusal reads as `unpinned` where it names --match-head-commit and `unreadable` where it says it cannot read.
+test('ANTI-REGRESSION: a merge pinned to another head, and a ready or merge of a pull request the guard cannot read, is refused', (t) => {
+  const repo = settingsHoldRepository(t);
+  const policy = createHash('sha256').update(`acme/widgets\n${repo.mainBlob('.agents/factory-settings.json')}\n${repo.mainBlob('scripts/lib/runtimes.mjs')}`).digest('hex');
+  const approved = { [repo.held]: JSON.stringify({ sha: repo.held, total_count: 1, statuses: [
+    { context: 'fabraik/owner-settings', state: 'success', target_url: null, description: `Owner approved settings change at policy ${policy}` },
+  ] }) };
+  const unreadableGh = (args) => {
+    if (args[0] === 'pr' && args[1] === 'view') throw new Error('gh: pull request not found');
+    return settingsHoldGh(repo.held, approved)(args);
+  };
+  const verdict = (reason) => {
+    if (reason === '') return 'admitted';
+    if (reason.includes('--match-head-commit')) return 'unpinned';
+    return /cannot read/.test(reason) ? 'unreadable' : reason;
+  };
+  const sessions = /** @type {[string, (command: string, exec: (args: string[]) => string) => string][]} */ ([
+    ['an ordinary session', (command, exec) => blockReason(command, { ...inJob, cwd: repo.folder },
+      /** @type {object} */ ({ publication: { git: repo.run(repo.folder), exec } }))],
+    ['a plain run', (command, exec) => {
+      const reads = { git: repo.run(repo.folder), exec };
+      return pinnedDelivery(command, { localHead: repo.tier2, pullRequest: { headRefOid: repo.held }, settingsReads: reads }, { verified: false }, { options: { publication: reads } }).reason;
+    }],
+  ]);
+  const anotherHead = 'f'.repeat(40);
+  const merge = (head) => `gh pr merge --squash --match-head-commit ${head} 12`;
+  const actual = {};
+  const expected = {};
+  for (const [session, decide] of sessions) {
+    const readable = settingsHoldGh(repo.held, approved);
+    const rows = /** @type {[string, (args: string[]) => string, string][]} */ ([
+      [merge(repo.held), readable, 'admitted'],
+      [merge(anotherHead), readable, 'unpinned'],
+      ['gh pr ready 12', unreadableGh, 'unreadable'],
+      [merge(repo.held), unreadableGh, 'unreadable'],
+    ]);
+    for (const [command, exec, outcome] of rows) {
+      const label = `${session}, ${exec === readable ? 'readable' : 'unreadable'}: ${command}`;
+      actual[label] = verdict(decide(command, exec));
+      expected[label] = outcome;
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
 // new behaviour: the owner's settings approval is the commit status fabraik/owner-settings, so no session, ordinary,
 // plain run or Herdr, writes it through `gh api` in the plain forms the deferral rule reads (any letter case of the
 // context, any field flag, any method but GET), and a Herdr job never runs owner-queue.mjs `approve-settings`, by node
