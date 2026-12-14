@@ -23,16 +23,17 @@ export function sharedFilesFrom(manifestText) {
   return { canonical: manifest.canonical, paths: manifest.entries.map((entry) => entry.path) };
 }
 
-// Docusaurus gives a doc's source as `@site/../<repository path>`, and a document inside the site folder a site-relative
-// `@site/<path>`; any other shape means the generator changed.
-export function repositoryPath(source) {
-  if (typeof source === 'string' && source.startsWith(SITE_SOURCE_PREFIX) && source !== SITE_SOURCE_PREFIX) {
-    return source.slice(SITE_SOURCE_PREFIX.length);
+// Docusaurus gives a doc's source as `sourcePrefix<repository path>`, where the prefix is `@site/` and the root's path
+// from the site folder (`@site/../` for the repository the site sits in), and a document inside the site folder a
+// site-relative `@site/<path>`; any other shape means the generator changed.
+export function repositoryPath(source, sourcePrefix = SITE_SOURCE_PREFIX) {
+  if (typeof source === 'string' && source.startsWith(sourcePrefix) && source !== sourcePrefix) {
+    return source.slice(sourcePrefix.length);
   }
-  if (typeof source === 'string' && source.startsWith(SITE_LOCAL_PREFIX) && source !== SITE_LOCAL_PREFIX && !source.startsWith(SITE_SOURCE_PREFIX)) {
+  if (typeof source === 'string' && source.startsWith(SITE_LOCAL_PREFIX) && source !== SITE_LOCAL_PREFIX && !source.startsWith(sourcePrefix)) {
     return `docs-site/${source.slice(SITE_LOCAL_PREFIX.length)}`;
   }
-  throw new Error(`Unexpected doc source ${JSON.stringify(source)}; expected ${SITE_SOURCE_PREFIX}<repository path> or ${SITE_LOCAL_PREFIX}<site path>`);
+  throw new Error(`Unexpected doc source ${JSON.stringify(source)}; expected ${sourcePrefix}<repository path> or ${SITE_LOCAL_PREFIX}<site path>`);
 }
 
 // A repository other than the manifest's canonical one (`sharedFrom` names it) holds no `src/` original: a release update

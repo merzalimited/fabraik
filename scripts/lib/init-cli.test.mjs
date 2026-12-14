@@ -188,16 +188,18 @@ function scratch(t, options = {}) {
   writeFileSync(publicFile, JSON.stringify(options.public ?? (release?.manifest.canonical === PUBLIC ? publicReplies(release) : {})));
 
   let runCount = 0;
-  // `overrides` change the command's environment; a name given as undefined is left out of it.
-  /** @param {Record<string, string | undefined>} overrides @param {string[]} args */
-  const runWith = (overrides, ...args) => {
+  // `overrides` change the command's environment; a name given as undefined is left out of it. `cwd` is the folder the
+  // command starts in, the scratch run's own where undefined.
+  /** @param {string | undefined} cwd @param {Record<string, string | undefined>} overrides @param {string[]} args */
+  const runIn = (cwd, overrides, ...args) => {
     const callsFile = join(base, `calls-${runCount++}.jsonl`);
     writeFileSync(callsFile, '');
     const childEnv = Object.fromEntries(Object.entries({ ...env, ...overrides, FAKE_RELEASE_CALLS: callsFile }).filter(([, value]) => value !== undefined));
-    const result = spawnSync(process.execPath, [releaseFetchPreload, join(source, 'scripts/fabraik.mjs'), ...args], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv });
+    const result = spawnSync(process.execPath, [releaseFetchPreload, join(source, 'scripts/fabraik.mjs'), ...args], { cwd, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv });
     const transcript = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
     return { ...result, transcript };
   };
+  const runWith = (overrides, ...args) => runIn(undefined, overrides, ...args);
   const run = (...args) => runWith({}, ...args);
   const answersFile = (name, answers) => {
     const path = join(base, name);
@@ -216,7 +218,7 @@ function scratch(t, options = {}) {
   };
   const index = () => git('ls-files', '--stage', '-z');
   const receipt = () => JSON.parse(readFileSync(join(target, MANIFEST), 'utf8')).release;
-  return { base, target, home, env, run, runWith, answersFile, release, git, commit, index, receipt };
+  return { base, target, home, env, run, runWith, runIn, answersFile, release, git, commit, index, receipt };
 }
 
 // Give every folder and file beneath `root` its write bit back, following no link.
@@ -846,10 +848,10 @@ const HOME_FILES = [
 ];
 const HOME_CACHE_ENTRIES = ['.githooks/', '.githooks/home-fixture', 'docs/', 'docs/home-fixture.md', 'scripts/', 'scripts/lib/', 'scripts/lib/home-fixture.mjs'];
 
-/** @param {string} [tag] @param {number} [id] @param {number} [assetId] @param {string} [publishedAt] */
-function homeRelease(tag = HOME_TAG, id = 41, assetId = 410, publishedAt) {
-  const entries = HOME_FILES.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) }));
-  const files = HOME_FILES.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') }));
+/** @param {string} [tag] @param {number} [id] @param {number} [assetId] @param {string} [publishedAt] @param {typeof HOME_FILES} [homeFiles] */
+function homeRelease(tag = HOME_TAG, id = 41, assetId = 410, publishedAt, homeFiles = HOME_FILES) {
+  const entries = homeFiles.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) }));
+  const files = homeFiles.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') }));
   return { ...releaseFixture({ canonical: PUBLIC, entries }, files, tag, id, assetId, publishedAt), commit: HOME_COMMIT };
 }
 
@@ -1718,4 +1720,58 @@ test('fabraik init --home TAG refuses a HEAD that names a tag, not a branch, and
   assert.match(result.stdout, /^init --home: refused \(HEAD names refs\/tags\/v1, not a branch; check out a branch\); nothing was written to the Home\.$/m, report(result));
   assert.equal(fx.git('rev-parse', 'refs/tags/v1'), tag, 'the tag moved');
   assert.deepEqual(homeImage(fx), before);
+});
+
+// The standalone builder package of a version 3 docs release, by hand: its package manifest declares fabraikProductDocs 3
+// and a docs:open script, `open.mjs` holds OPEN, and every other file is one line naming itself.
+const DOCS_OPEN = '// the fixture builder open.mjs\n';
+const DOCS_PACKAGE_PATHS = ['.gitignore', 'build-facts.mjs', 'build.mjs', 'docusaurus.config.mjs', 'open.mjs', 'package-lock.json', 'page-checks.mjs', 'preview.mjs', 'releases.mjs', 'rule-source.mjs', 'search.mjs', 'serve.mjs', 'sidebar-places.mjs', 'sidebars.mjs', 'site-profile.mjs', 'src/components/ReleaseNotice.js', 'src/css/custom.css', 'src/theme/DocItem/Content/index.js', 'src/theme/Footer/index.js', 'src/theme/MDXComponents.js', 'src/theme/Mermaid/index.js', 'src/theme/SearchBar/index.js'];
+const DOCS_NOTICE_PATHS = ['LICENSE', 'COPYRIGHT', 'prism-react-renderer-2.4.1.LICENSE', '.gitattributes'];
+const DOCS_V3_FILES = [
+  ...HOME_FILES,
+  ...DOCS_PACKAGE_PATHS.map((path) => ({ path: `docs-site/${path}`, bytes: path === 'open.mjs' ? DOCS_OPEN : `// ${path}\n` })),
+  { path: 'docs-site/package.json', bytes: '{"name":"fixture-builder","fabraikProductDocs":3,"scripts":{"docs:open":"node open.mjs"}}\n' },
+  ...DOCS_NOTICE_PATHS.map((name) => ({ path: `.agents/licenses/fabraik/${name}`, bytes: `notice ${name}\n` })),
+];
+
+// new behaviour
+test("fabraik docs preview runs Home's verified builder against a relative target and removes its own workspace", { skip: process.platform === 'win32' && 'the stand-in npm is a POSIX script' }, (t) => {
+  const release = homeRelease(HOME_TAG, 41, 410, undefined, DOCS_V3_FILES);
+  const fx = homeScratch(t, release);
+  const setUp = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(setUp.status, 0, report(setUp));
+  const product = join(fx.target, 'projects', 'widgets');
+  mkdirSync(product, { recursive: true });
+  const init = spawnSync('git', ['init', '--quiet', product], { encoding: 'utf8', env: fx.env });
+  assert.equal(init.status, 0, init.stderr);
+  // The stand-in npm records where it ran, with what, and for which product, then exits 9 unless it runs in a folder
+  // holding the version 3 package manifest with a docs:open script and the release's own open.mjs.
+  const fakeNpm = join(fx.base, 'fake-npm');
+  const record = join(fx.base, 'npm-record.json');
+  mkdirSync(fakeNpm);
+  writeFileSync(join(fakeNpm, 'npm'), [
+    `#!${process.execPath}`,
+    "const { readFileSync, writeFileSync } = require('node:fs');",
+    `writeFileSync(${JSON.stringify(record)}, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2), root: process.env.FABRAIK_DOCS_PRODUCT_ROOT }));`,
+    'try {',
+    "  const manifest = JSON.parse(readFileSync('package.json', 'utf8'));",
+    `  if (manifest.scripts?.['docs:open'] === undefined || manifest.fabraikProductDocs !== 3 || readFileSync('open.mjs', 'utf8') !== ${JSON.stringify(DOCS_OPEN)}) process.exit(9);`,
+    '} catch { process.exit(9); }',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const path = Object.keys(fx.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
+
+  const result = fx.runIn(product, { [path]: `${fakeNpm}${delimiter}${fx.env[path]}` }, 'docs', 'preview', '--target', '.');
+  assert.equal(result.status, 0, report(result));
+  const ran = JSON.parse(readFileSync(record, 'utf8'));
+  assert.deepEqual(ran.args, ['run', 'docs:open']);
+  assert.equal(ran.root, realpathSync(product));
+  const previews = join(realpathSync(cacheBase(fx)), 'fabraik', 'docs-preview');
+  assert.equal(dirname(dirname(ran.cwd)), previews, 'the builder ran in a workspace under the docs-preview folder');
+  assert.equal(existsSync(dirname(ran.cwd)), false, 'its workspace is gone afterwards');
+  assert.deepEqual(readdirSync(previews), [], 'the docs-preview folder holds nothing afterwards');
+
+  const extra = fx.runIn(product, {}, 'docs', 'preview', 'extra');
+  assert.equal(extra.status, 2, report(extra));
+  assert.match(extra.stderr, USAGE, report(extra));
 });

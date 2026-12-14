@@ -4,12 +4,11 @@
 import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isProductSite, readSiteProfile } from './site-profile.mjs';
+import { readSiteProfile, siteSource } from './site-profile.mjs';
 import { expandSidebar } from './sidebar-places.mjs';
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
-const repositoryRoot = path.dirname(siteDir);
-const product = isProductSite(siteDir);
+const { root: repositoryRoot, product } = siteSource(siteDir);
 // The Markdown file names directly under a folder, without their extension; the site skips underscore-prefixed files.
 const stems = (dirName) => readdirSync(path.join(repositoryRoot, dirName))
   .filter((file) => file.endsWith('.md') && !file.startsWith('_'))

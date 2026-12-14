@@ -1,6 +1,6 @@
 // Synthetic immutable releases at the gh boundary; no test contacts GitHub.
 // Compaction tables add small Git fixtures and trusted parser loads; the CLI wire adds one refusal subprocess.
-// Standalone extraction adds eight small Git fixtures, three CLI launches and synthetic release reads.
+// Standalone extraction adds nine small Git fixtures, three CLI launches and synthetic release reads.
 import { test } from 'node:test';
 import childProcess, { spawnSync } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
@@ -930,7 +930,7 @@ test('ANTI-REGRESSION: docs version 2 requires and verifies the exact notice inv
     altered.metadata.assets[0].digest = 'sha256:' + hash(altered.bytes);
     await refused(/release hash differs/i, path, altered);
   }
-  for (const marker of ['{"fabraikProductDocs":"2"}\n', '{"fabraikProductDocs":3}\n']) {
+  for (const marker of ['{"fabraikProductDocs":"2"}\n', '{"fabraikProductDocs":4}\n']) {
     await refused(/fabraikProductDocs/i, 'docs-site/package.json', docsRelease(NEXT_TAG, { ...modern, 'package.json': marker }, releaseNotices));
   }
   await refused(/invalid UTF-8 JSON/i, 'docs-site/package.json', docsRelease(NEXT_TAG, { ...modern, 'package.json': '{' }, releaseNotices));
@@ -958,6 +958,26 @@ test('ANTI-REGRESSION: docs version 2 requires and verifies the exact notice inv
     assert.equal(writes.at(-1), join(directory, 'package.json'), tag);
     assert.deepEqual(writes.sort(), Object.keys(files).map((path) => join(directory, path)).sort(), tag);
   }
+});
+
+test('docs extracts a version 3 builder with the version 2 file inventory', async (t) => {
+  const target = docsProduct(t);
+  const before = docsTree(target);
+  const builder = { ...docsPackage(NEXT_TAG), 'package.json': '{"name":"fixture-builder","fabraikProductDocs":3}\n' };
+  // The version 2 notice inventory, written out by hand as this test's own oracle.
+  const notices = {
+    LICENSE: 'Fixture builder licence.\n',
+    COPYRIGHT: 'Fixture builder copyright.\n',
+    'prism-react-renderer-2.4.1.LICENSE': 'Fixture upstream licence.\n',
+    '.gitattributes': '/prism-react-renderer-2.4.1.LICENSE -text\n',
+  };
+  const releaseNotices = Object.fromEntries(Object.entries(notices).map(([path, bytes]) => ['.agents/licenses/fabraik/' + path, bytes]));
+  const replies = updateReplies(docsRelease(TAG, docsPackage(TAG)), docsRelease(NEXT_TAG, builder, releaseNotices));
+
+  const { runDocs } = await import('./fabraik-docs.mjs');
+  const lines = [];
+  assert.equal(await runDocs({ target, tag: NEXT_TAG, exec: fixtureExec(replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assertDocsPackage(target, 'fabraik-docs-' + NEXT_TAG, { ...builder, ...notices }, before);
 });
 
 test('ANTI-REGRESSION: docs refuses unsafe inputs and preserves occupied paths', async (t) => {

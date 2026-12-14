@@ -1,0 +1,46 @@
+name: product documentation build
+
+# The central build a product's own publisher calls. It takes no input and no secret, builds the product at the pushed
+# commit with the builder from this workflow's own pinned commit, and keeps the result as the build output docs-site;
+# whatever publishes it is the product's own.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+cache-mode: none
+
+jobs:
+  build:
+    # Independently reject unintended events if a caller broadens its trigger.
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: fabraik
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+      - run: npm ci --ignore-scripts --prefix fabraik/docs-site
+      - run: npm --prefix fabraik/docs-site run docs:build
+        env:
+          FABRAIK_DOCS_PRODUCT_ROOT: ${{ github.workspace }}/product
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-site
+          path: fabraik/docs-site/build
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

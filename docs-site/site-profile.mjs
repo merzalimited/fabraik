@@ -1,5 +1,6 @@
 // The one reader of a repository's documentation-site profile: the site's name and address, its brand files, the documents
 // it renders and its sidebar. Workflow profiles also name the groups whose pages carry notes for agents.
+import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { validReleaseTag } from './releases.mjs';
@@ -11,10 +12,41 @@ const PRODUCT_KEYS = ['title', 'url', 'repository', 'brand', 'documents', 'sideb
 const WORKFLOW_KEYS = [...PRODUCT_KEYS, 'agentsNoteGroups'];
 const ICON_RELS = ['icon', 'apple-touch-icon'];
 
-export function isProductSite(siteDir) {
+function isProductSite(siteDir) {
   const folder = path.basename(siteDir);
   const prefix = 'fabraik-docs-';
   return folder.startsWith(prefix) && validReleaseTag(folder.slice(prefix.length));
+}
+
+// The tree a site renders and its mode. FABRAIK_DOCS_PRODUCT_ROOT names a product the builder sits outside of, which
+// must be the absolute path of a Git worktree root; unset, the site renders the repository it sits in, as a product
+// when its folder is a standalone package's.
+export function siteSource(siteDir, env = process.env) {
+  const root = env.FABRAIK_DOCS_PRODUCT_ROOT;
+  if (root === undefined) return { root: path.dirname(siteDir), product: isProductSite(siteDir), external: false };
+  let answer;
+  if (path.isAbsolute(root)) {
+    try {
+      answer = execFileSync('git', ['rev-parse', '--is-inside-work-tree', '--show-prefix'], {
+        cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' },
+      });
+    } catch {
+      // A folder that is missing or outside Git is refused below like any other.
+    }
+  }
+  // A .git folder has no prefix either, so only a folder inside a work tree and at its top is a root.
+  const [insideWorkTree, prefix] = answer?.split('\n') ?? [];
+  if (insideWorkTree !== 'true' || prefix !== '') throw new Error(`FABRAIK_DOCS_PRODUCT_ROOT must be the absolute path of a Git worktree root, not ${JSON.stringify(root)}`);
+  return { root, product: true, external: true };
+}
+
+// Docusaurus requests each page as '@site/' plus its path relative to the site folder, which on Windows is absolute when
+// the product is on another drive; webpack's resolver stops at the first alias that matches, so this one must come
+// before '@site'.
+export function withProductDriveAlias(siteDir, root, alias, pathModule) {
+  const relative = pathModule.relative(siteDir, root);
+  if (!pathModule.isAbsolute(relative)) return alias;
+  return { [`@site/${relative.split(pathModule.sep).join('/')}`]: root, ...alias };
 }
 
 function profileRefusal(profilePath) {

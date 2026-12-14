@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // fabraik.mjs - install from this distribution, check/update an installed named release, install the Herdr queue
-// panel or standalone docs builder from a named release, set up a Fabraik Home locked to a named release, activate
-// another release in a Home, or set up and check this machine's Herdr panel entry and coordinator.
+// panel or standalone docs builder from a named release, preview a product's docs with its Home's verified builder, set
+// up a Fabraik Home locked to a named release, activate another release in a Home, or set up and check this machine's
+// Herdr panel entry and coordinator.
 //   init [--target <dir>] [--answers <file>] [--yes]
 //   init --home <tag> [--target <dir>]
 //   check [--target <dir>] [--from <tag>]
 //   update <tag> [--target <dir>] [--from <tag>] [--answers <file>]
 //   update [<tag>] [--target <dir>]          in a Home; with no tag, the newest release by publish time
 //   docs <tag> [--target <dir>]
+//   docs preview [--target <dir>]           for a product inside a Home
 //   herdr <tag> [--repository <dir>]...
 //   herdr-setup [--target <dir>]
 //   herdr-check [--target <dir>]
@@ -23,6 +25,7 @@
 // the hold undecided, 7 held. It takes no --from or --answers.
 // Check: 0 healthy, 1 actionable findings, 2 usage, 4 any category unavailable.
 // Docs: 0 installed, 1 refused without writes, 2 usage, 3 verified no-op, 4 incomplete.
+// Docs preview: 0 the preview ended, 1 refused or the preview failed, 2 usage, 4 Git unreadable or its workspace kept.
 // Herdr: 0 installed, 1 refused without writes, 2 usage, 4 incomplete.
 // Herdr-setup: 0 set up, 1 refused or rolled back, 2 usage, 3 already set up and nothing changed, 4 incomplete.
 // Herdr-check: 0 every step done, 1 a step not done, 2 usage, 4 a step unavailable.
@@ -41,7 +44,7 @@ import { runHomeInit } from './lib/home-init.mjs';
 import { holdsHomeLock } from './lib/home-update.mjs';
 import { runUpdate, validUpdateTags } from './lib/fabraik-update.mjs';
 import { runCheck } from './lib/fabraik-check.mjs';
-import { runDocs } from './lib/fabraik-docs.mjs';
+import { runDocs, runDocsPreview } from './lib/fabraik-docs.mjs';
 import { runHerdr } from './lib/fabraik-herdr.mjs';
 import { askAtTerminal, confirmAtTerminal, parseAnswers } from './lib/init-answers.mjs';
 import { installedTools } from './lib/init-paths.mjs';
@@ -51,7 +54,7 @@ import { CANONICAL, quote, requireReleaseRepository, validReleaseTag } from './l
 
 const distribution = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const USAGE = 'usage: node scripts/fabraik.mjs init [--target <dir>] [--answers <file>] [--yes] | init --home <tag> [--target <dir>] | check [--target <dir>] [--from <tag>] | update <tag> [--target <dir>] [--from <tag>] [--answers <file>] | update [<tag>] [--target <dir>] (in a Home) | docs <tag> [--target <dir>] | herdr <tag> [--repository <dir>]... | herdr-setup [--target <dir>] | herdr-check [--target <dir>] | herdr-login --target <dir> --login <login>';
+const USAGE = 'usage: node scripts/fabraik.mjs init [--target <dir>] [--answers <file>] [--yes] | init --home <tag> [--target <dir>] | check [--target <dir>] [--from <tag>] | update <tag> [--target <dir>] [--from <tag>] [--answers <file>] | update [<tag>] [--target <dir>] (in a Home) | docs <tag> [--target <dir>] | docs preview [--target <dir>] | herdr <tag> [--repository <dir>]... | herdr-setup [--target <dir>] | herdr-check [--target <dir>] | herdr-login --target <dir> --login <login>';
 
 function report(line) {
   if (line.startsWith('usage:')) console.error(line);
@@ -173,6 +176,8 @@ const options = readArguments(process.argv.slice(2));
 if (!options || (options.command === 'init' && options.home === undefined && options.answers === undefined && !process.stdin.isTTY)) {
   console.error(USAGE);
   process.exitCode = 2;
+} else if (options.command === 'docs' && options.tag === 'preview') {
+  process.exitCode = await runDocsPreview({ target: options.target ?? process.cwd(), exec: ghExec, env: process.env, platform: process.platform, home: homedir(), log: report });
 } else if (['update', 'docs', 'herdr'].includes(options.command)) {
   process.exitCode = await releaseCommand(options);
 } else if (options.command === 'herdr-setup') {

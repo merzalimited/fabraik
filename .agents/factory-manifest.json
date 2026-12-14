@@ -1271,11 +1271,11 @@
     },
     {
       "path": "docs-site/build.mjs",
-      "sha256": "026ddc5f51f4fe3a8e425f89fb0b0677e9f3489957b4fbe7198c12c6e86ba920"
+      "sha256": "5026d3bca136fe43340a8f962d98f536e43824fafc3b2820c6182406df178e38"
     },
     {
       "path": "docs-site/docusaurus.config.mjs",
-      "sha256": "c7d8790ba3072feeb087b199a40e459101015e8a6dfe14c7f479b134aaa79d4d"
+      "sha256": "ce59b68e0b2b7d4e5e46bf78673321e941cd21ed688a7c52ea12ab1852e4434b"
     },
     {
       "path": "docs-site/open.mjs",
@@ -1287,7 +1287,7 @@
     },
     {
       "path": "docs-site/package.json",
-      "sha256": "a91ae048c78d8f79ce716ca94fbf9b059d24bd720fbd0b9f7a527394a38b14ce"
+      "sha256": "55e65a3c5f6524c0c99b144fc449c1e12846c134adb693a7936c538a0d126425"
     },
     {
       "path": "docs-site/page-checks.mjs",
@@ -1307,7 +1307,7 @@
     },
     {
       "path": "docs-site/rule-source.mjs",
-      "sha256": "bf69f1c9e585b06a67deccd7a939341fd0a85b97798b62287e0e9525d5da24f2"
+      "sha256": "d83c0bdbdd6f2b7b713d7106aea1bf4eb949c3f5ffeda4b29e912d0f7c3f5bc5"
     },
     {
       "path": "docs-site/search.mjs",
@@ -1323,11 +1323,11 @@
     },
     {
       "path": "docs-site/sidebars.mjs",
-      "sha256": "4d1006794eea762071f7566097a2a17821a0537c189bb1a2b66b0386fde9a5c3"
+      "sha256": "cceefdadd45c4135bb84f03ebbbb6d6a2ce241e39c190d07f1362a2428cb636d"
     },
     {
       "path": "docs-site/site-profile.mjs",
-      "sha256": "e3d6b17017a1f7e412c3d76f6a5cd002fe5098203b7285672d91150935f9aa47"
+      "sha256": "7c6edce6aea868f33db71dea5da4d036c8a830db7b7de8a298cfbe5962534a8e"
     },
     {
       "path": "docs-site/src/components/ReleaseNotice.js",
@@ -1339,7 +1339,7 @@
     },
     {
       "path": "docs-site/src/theme/DocItem/Content/index.js",
-      "sha256": "8d25c682f10fe3e5c7295108bb8cad7ba8b017e92cb963bb00d015a5af0851f8"
+      "sha256": "a93d8670ed846081af12c2068289e7a0c003935488dba9e25af422adf5243331"
     },
     {
       "path": "docs-site/src/theme/Footer/index.js",
