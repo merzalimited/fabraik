@@ -259,8 +259,9 @@ function judge(repo, { base, head, main, policy }) {
         manifestPaths: repo.manifest(tree).entries.map(({ path }) => path),
         policy,
       });
-      // A reached symlink is never read, so it could hide its target's edges: it escalates as an unread large file does.
-      for (const [path, { mode }] of listing) if (mode === '120000' && READABLE.test(path) && chains.has(fold(path))) chains.tooLarge.push(path);
+      // A reached symlink is never read, whatever its name, so it could hide its target's edges: it escalates as an unread
+      // large file does.
+      for (const [path, { mode }] of listing) if (mode === '120000' && chains.has(fold(path))) chains.tooLarge.push(path);
       return chains;
     });
     return closures;
@@ -297,7 +298,6 @@ const isObjectId = (value) => typeof value === 'string' && OBJECT_ID.test(value)
 
 /** @param {string[]} argv @param {NodeJS.ProcessEnv} env @param {Io} [io] */
 export function runGate(argv, env, io = launcherIo(env, { keepRepo: true })) {
-  // Known limit: paths inside a reason's instruction chain are written unescaped; a chain comes from main's tree.
   const say = (reason) => {
     io.stderr(`lane: ${reason}; ${PUSH_ROUTE}\n`);
     return 1;
@@ -316,7 +316,10 @@ export function runGate(argv, env, io = launcherIo(env, { keepRepo: true })) {
     const { policy } = policyAt(repo, remote);
     result = judge(repo, { base: remote, head: local, main: remote, policy });
     if (result.route === 'no-op' || !result.direct) {
-      for (const { path, reason } of result.reasons) io.stderr(`lane: refused ${shownPath(path)}: ${reason}.\n`);
+      for (const { path, reason, chain } of result.reasons) {
+        const shown = chain === undefined ? reason : `instruction: ${chain.map(shownPath).join(' -> ')}`;
+        io.stderr(`lane: refused ${shownPath(path)}: ${shown}.\n`);
+      }
       if (result.route === 'no-op') return say('the whole push makes no change on main, so there is no documentation change to admit');
       io.stderr(`lane: refused; ${PUSH_ROUTE}\n`);
       return 1;

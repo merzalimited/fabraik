@@ -267,8 +267,9 @@ The standing security guarantees, in order of blast radius:
 2. **Consumer integrity**: a consumer receives only manifest-listed bytes, each checked against its fingerprint, with
    only the one difference and the absences "Shared workflow adoption" admits; any other missing or changed
    entry is refused. An install also writes the customer-owned files [docs/INSTALL.md](docs/INSTALL.md) lists, which
-   the manifest never lists. Only the bounded Codex configuration merge and exact stock index-row retirement in
-   [the ownership table](docs/INSTALL-INIT-REFERENCE.md#what-it-writes) let an update change those files.
+   the manifest never lists. Only the bounded Codex configuration merge, exact stock index-row retirement and writing
+   an absent lane policy in [the ownership table](docs/INSTALL-INIT-REFERENCE.md#what-it-writes) let an update change
+   those files.
 3. **Least privilege in continuous integration**: read-only default token, no secret in a workflow except the
    owner-approved `CLOUDFLARE_API_TOKEN`, held and scoped as
    [the credential manual](docs/DOCS-CREDENTIAL.md#the-credential-boundary) says. No persisted checkout credentials,

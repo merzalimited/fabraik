@@ -45,7 +45,7 @@ route `release-notes`: one primary pass. There is no turn-end gate. The local co
 canonical fingerprints; [shared-files](skills/shared-files/SKILL.md#canonical-recording) owns staging, commit order and recovery.
 
 At install an existing shared file must be identical, including when a stopped install is finished. Release updates
-verify the trusted previous release before replacing or removing shared files. Customer-owned files stay intact except for the bounded Codex configuration merge and exact stock index-row retirement in [the ownership table](../docs/INSTALL-INIT-REFERENCE.md#what-it-writes).
+verify the trusted previous release before replacing or removing shared files. Customer-owned files stay intact except for the bounded Codex configuration merge, exact stock index-row retirement and writing an absent lane policy in [the ownership table](../docs/INSTALL-INIT-REFERENCE.md#what-it-writes).
 
 ## Grounding
 

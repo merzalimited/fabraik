@@ -49,6 +49,7 @@ const GUARD_PATHS = new Set([
   '.codex/hooks.json',
   'scripts/lib/runtimes.mjs',
   'scripts/lib/factory-sync.mjs',
+  'scripts/lib/posix-shell.mjs',
   'scripts/lib/check-agents.mjs',
   'scripts/lib/seat-settings.mjs',
 ]);
@@ -282,7 +283,8 @@ export function classify({ diffs, policy, context }) {
   };
   const kinds = new Set();
   const prosePaths = [];
-  const proseEntries = [];
+  // Every claimed prose and inert-asset path: the document change a seat change can be mixed with.
+  const documentEntries = [];
   let lane = 'document';
   let failed = false;
   let reviewOnly = false;
@@ -314,10 +316,8 @@ export function classify({ diffs, policy, context }) {
         const folded = /** @type {string} */ (normalPath(entry.path));
         if (recognizer === guard) note({ path: entry.path, reason: 'a guard-floor path' });
         if (!policy.direct.includes(recognizer.kind)) notDirect.push({ path: entry.path, reason: `${recognizer.kind} is not on this repository's direct route` });
-        if (recognizer === prose) {
-          prosePaths.push(folded);
-          proseEntries.push(entry.path);
-        }
+        if (recognizer === prose) prosePaths.push(folded);
+        if (recognizer === prose || recognizer === inertAsset) documentEntries.push(entry.path);
         if (recognizer === inertAsset && reviewAssetAt(folded, policy)) {
           note({ path: entry.path, reason: 'a review-only asset' });
           reviewOnly = true;
@@ -348,7 +348,7 @@ export function classify({ diffs, policy, context }) {
   const route = routeOf(lane, kindList, prosePaths, policy, empty);
   const mixedSeat = lane === 'document' && route === 'code';
   const onDirectRoute = kindList.every((kind) => policy.direct.includes(kind));
-  if (mixedSeat && onDirectRoute) for (const path of proseEntries) note({ path, reason: 'a seat change mixed with a document change' });
+  if (mixedSeat && onDirectRoute) for (const path of documentEntries) note({ path, reason: 'a seat change mixed with a document change' });
   const direct = !empty && !failed && !reviewOnly && !mixedSeat && onDirectRoute;
   return { lane, route, direct, kinds: kindList, reasons };
 }

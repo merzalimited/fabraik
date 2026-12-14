@@ -228,18 +228,17 @@ const holdsFile = (root, path) => {
 const textAt = (root, path) => (holdsFile(root, path) ? readFileSync(join(root, path), 'utf8') : undefined);
 
 // The sentence refusing the lane policy `bytes` held at `root` where the engine would refuse it, or null where it would
-// read it or there is none: a regular non-executable file of strict UTF-8 that parses. Where the file system keeps no
-// executable bit, the mode is the one the index records, as the gate's mode check reads it.
+// read it or there is none: a regular non-executable file of strict UTF-8 that parses. The mode is the one Git records,
+// as the gate's mode check reads it: a tracked policy's index mode, and for an untracked one the mode `git add` would
+// record, executable only where the file system keeps the owner execute bit.
 export function lanePolicyRefusal(root, bytes, env) {
   if (bytes === undefined) return null;
   const refuse = (cause) => `${LANE_POLICY_PATH}: ${cause}; put it right or move it aside, and run again.`;
-  let executable;
-  if (honoursFileModes(root)) executable = (lstatSync(join(root, LANE_POLICY_PATH)).mode & 0o111) !== 0;
-  else {
-    const indexed = spawnSync('git', ['-C', root, 'ls-files', '--stage', '-z', '--', LANE_POLICY_PATH], { encoding: 'utf8', env });
-    if (indexed.status !== 0) return refuse('its index mode could not be read');
-    executable = indexed.stdout.startsWith('100755 ');
-  }
+  const indexed = spawnSync('git', ['-C', root, 'ls-files', '--stage', '-z', '--', LANE_POLICY_PATH], { encoding: 'utf8', env });
+  if (indexed.status !== 0) return refuse('its index mode could not be read');
+  const executable = indexed.stdout === ''
+    ? honoursFileModes(root) && (lstatSync(join(root, LANE_POLICY_PATH)).mode & 0o100) !== 0
+    : indexed.stdout.startsWith('100755 ');
   if (executable) return refuse('it is not a regular non-executable file');
   try {
     parsePolicy(policyText(bytes, 'it'));

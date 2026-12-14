@@ -325,6 +325,7 @@ const RAW_HTML = /<[A-Za-z/!?]/;
 const UNSAFE_SCHEME = /^(?:javascript|data|vbscript|file):/i;
 // A link destination: after `](`, or after a reference definition's `]:`, past whitespace and an opening `<`. A
 // definition's label may hold single line breaks, never a blank line.
+// Known limit: a label read across a removed code fence or a nested bracket can refuse ordinary prose, which then takes the code route.
 const LINK_DESTINATIONS = [/\]\(\s*<?([^\s)>]*)/g, /^ {0,3}\[(?:[^\]\\\n]|\\.|\n(?![ \t]*\n))+\]:\s*<?([^\s>]*)/gm];
 
 // The lines outside fenced blocks. A backtick fence's info string holds no backtick, and an unclosed fence runs to the

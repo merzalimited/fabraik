@@ -1,12 +1,12 @@
 ---
-description: Update an installed repository to a release you name, so its shared workflow files match that release's verified bytes. Owner files stay intact except for the bounded Codex configuration merge and exact stock index-row retirement.
+description: Update an installed repository to a release you name, so its shared workflow files match that release's verified bytes. Owner files stay intact except for the bounded Codex configuration merge, exact stock index-row retirement and writing an absent lane policy.
 ---
 
 # Update to a named release
 
 Update an installed repository to a release you name, so its shared workflow files match that release's verified
-bytes. Your files stay intact except for the bounded Codex configuration merge and exact stock index-row retirement in
-[the ownership table](INSTALL-INIT-REFERENCE.md#what-it-writes).
+bytes. Your files stay intact except for the bounded Codex configuration merge, exact stock index-row retirement and
+writing an absent lane policy in [the ownership table](INSTALL-INIT-REFERENCE.md#what-it-writes).
 
 ```text title="Usage"
 node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" update "{{TAG}}" [--target "{{TARGET}}"] [--from "{{BASELINE_TAG}}"] [--answers "{{ANSWERS_FILE}}"]
@@ -87,7 +87,7 @@ only proven shared files the release retires or your changed settings leave out.
 
 Update preserves every byte outside `AGENTS.md`'s shared region within that file.
 The project files in [the ownership table](INSTALL-INIT-REFERENCE.md#what-it-writes) stay untouched except for the
-bounded Codex configuration merge and the exact stock guide-row retirement.
+bounded Codex configuration merge, the exact stock guide-row retirement and writing an absent lane policy.
 `.agents/factory-settings.json` and the four carried lint scripts stay untouched.
 Update never imports or directly executes downloaded or target modules, invokes hooks, commits, pushes, or changes Git configuration.
 
@@ -277,8 +277,9 @@ An update applies no other settings change. Make a seat override's or another va
 rendering seat overrides with `node scripts/factory-sync.mjs --render`. Before turning a runtime off, remove its seat
 overrides that way. Where the new `runtimes` value names one runtime, also remove `crossFamilyReview`.
 
-Beyond shared files, update applies [the bounded Codex configuration merge](INSTALL-INIT-REFERENCE.md#codex-compaction-configuration)
-and the exact stock guide-row retirement described in [Change the workflow guide selection](#change-the-workflow-guide-selection).
+Beyond shared files, update applies [the bounded Codex configuration merge](INSTALL-INIT-REFERENCE.md#codex-compaction-configuration),
+the exact stock guide-row retirement described in [Change the workflow guide selection](#change-the-workflow-guide-selection)
+and writing an absent lane policy.
 Other project-file changes and GitHub settings follow by hand:
 
 - **A runtime.** Add or remove its hook folder, `.claude/hooks` or `.codex/hooks`, in the `lint` script of

@@ -1712,11 +1712,13 @@ function readOwedConvergenceChecks(root, base, gitEnv, lane) {
  * `--pre-review`: checks the declared test labels and mutation triplets against the worklog and reports each owed field.
  * @param {{ evidence: string, pending: string, worklog: string | null }} request
  * @param {ReturnType<typeof readGitSnapshot>} before
- * @param {{ cwd: string, env: NodeJS.ProcessEnv, gitEnv: NodeJS.ProcessEnv, lane: Lane, output: Pick<Console, 'log' | 'error'> }} context
+ * @param {{ cwd: string, gitEnv: NodeJS.ProcessEnv, lane: Lane, output: Pick<Console, 'log' | 'error'> }} context
  */
-function runPreReview({ evidence, pending, worklog }, before, { cwd, env, gitEnv, lane, output }) {
+function runPreReview({ evidence, pending, worklog }, before, { cwd, gitEnv, lane, output }) {
   const declaration = readDeclaration(evidence, cwd);
-  if (lane.head !== before.head) throw new InputError(`HEAD moved from the lane's pinned head ${shortHead(lane.head)}; rerun`);
+  // HEAD is read again once the lane has returned, so a commit made while the engine ran is caught.
+  const current = gitRun(cwd, gitEnv, ['rev-parse', '--verify', 'HEAD'])?.trim();
+  if (lane.head !== before.head || current !== lane.head) throw new InputError(`HEAD moved from the lane's pinned head ${shortHead(lane.head)}; rerun`);
   const base = lane.productMain === null ? '' : gitRun(cwd, gitEnv, ['merge-base', lane.productMain, lane.head])?.trim() ?? '';
   if (!COMMIT_RE.test(base)) throw new InputError('unreadable git repository state (no merge base with origin/main)');
   const convergence = readOwedConvergenceChecks(before.root, base, gitEnv, lane);
@@ -1762,7 +1764,7 @@ function runPreReview({ evidence, pending, worklog }, before, { cwd, env, gitEnv
     requiredChecks: owedChecks.map(({ argv }) => ({ argv })),
     allowDirty: false,
     worklogAbsent,
-    verifyCarry: (carry) => verifyGitCarry(before.root, env, carry),
+    verifyCarry: (carry) => verifyGitCarry(before.root, gitEnv, carry),
   });
   if ('unavailable' in convergence) lines.push(`convergence checks: unavailable (${convergence.unavailable})`);
   else {
@@ -1918,10 +1920,10 @@ function parseCliArgs(args) {
 export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = process.env, output = console } = {}) {
   try {
     const opts = parseCliArgs(args);
-    const before = readGitSnapshot(cwd, env);
     const gitEnv = trustedGitEnv(env);
+    const before = readGitSnapshot(cwd, gitEnv);
     const lane = laneOf(before.root, gitEnv);
-    if (opts.preReview) return runPreReview(opts.preReview, before, { cwd, env, gitEnv, lane, output });
+    if (opts.preReview) return runPreReview(opts.preReview, before, { cwd, gitEnv, lane, output });
     const tier = opts.tier ?? lane.floor;
     if (TIERS.indexOf(tier) < TIERS.indexOf(lane.floor)) throw new InputError(`--tier ${tier} is below the lane route ${lane.route}`);
     output.error(lane.summary);
@@ -1939,7 +1941,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
         const home = homeJobOf(root)?.home;
         const fetched = home !== undefined ? readJobPolicy({ cwd: root, home }) : readFetchedSettings({
           git: (gitArgs) => {
-            const out = gitRun(cwd, env, gitArgs);
+            const out = gitRun(cwd, gitEnv, gitArgs);
             if (out === null) throw new Error(`git ${gitArgs[0] ?? ''} failed`);
             return out;
           },
@@ -1964,7 +1966,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
         ...opts.releaseCheck,
         isRepositoryRoot: repositoryRootCheck(root),
       },
-      verifyCarry: (carry) => verifyGitCarry(root, env, carry),
+      verifyCarry: (carry) => verifyGitCarry(root, gitEnv, carry),
     });
 
     const review = !inspectReview
@@ -1976,7 +1978,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
           requestedAttempts: opts.reviewAttempts, needsPair, codexNativeVerified: opts.codexNativeVerified,
         });
 
-    const after = readGitSnapshot(cwd, env);
+    const after = readGitSnapshot(cwd, gitEnv);
     if (after.head !== before.head || after.diff !== before.diff) {
       throw new InputError('repository state changed during read; rerun');
     }
