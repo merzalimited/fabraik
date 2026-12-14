@@ -25,12 +25,13 @@ function git(root, args, input) {
   return run.stdout.trim();
 }
 
-/** A commit of exactly these entries, written straight to the object store with no checkout. @param {string} root @param {{ path: string, mode: string, bytes: string | Buffer }[]} entries */
+/** A commit of exactly these entries, written straight to the object store with no checkout; a Buffer path carries bytes the command line cannot. @param {string} root @param {{ path: string | Buffer, mode: string, bytes: string | Buffer }[]} entries */
 function commitEntries(root, entries) {
   git(root, ['read-tree', '--empty']);
   for (const { path, mode, bytes } of entries) {
     const object = git(root, ['hash-object', '-w', '--stdin'], bytes);
-    git(root, ['update-index', '--add', '--cacheinfo', `${mode},${object},${path}`]);
+    if (typeof path === 'string') git(root, ['update-index', '--add', '--cacheinfo', `${mode},${object},${path}`]);
+    else git(root, ['update-index', '-z', '--index-info'], Buffer.concat([Buffer.from(`${mode} ${object}\t`), path, Buffer.from([0])]));
   }
   return git(root, ['commit-tree', git(root, ['write-tree']), '-m', 'fixture']);
 }
@@ -839,7 +840,7 @@ test('ANTI-REGRESSION: release asset: an object of exactly 64 MiB builds and one
 });
 
 test('release asset: a manifest entry whose blob is missing from the object store is refused by path', () => {
-  // new behaviour: the batched preflight refuses a missing object by its manifest path.
+  // new behaviour: the batched preflight refuses a missing object by the path it reads it under, the source src/assets/missing.bin.
   const missing = 'a blob no other fixture commit writes\n';
   const manifest = { canonical: 'zaingulel/fabraik', entries: [
     { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
@@ -895,8 +896,8 @@ test('release asset: a build whose entries span two size groups reads each group
 });
 
 /**
- * A hook release whose copy, source, AGENTS.md copy and AGENTS.md source are given; null leaves that path out of the commit.
- * @param {{ copy?: { mode: string, bytes: string } | null, source?: { mode: string, bytes: string } | null, agents?: string | null, agentsSource?: string | null }} [parts]
+ * A hook release whose copy, source, AGENTS.md copy and AGENTS.md source are given; null leaves the copy or the AGENTS.md source out of the commit.
+ * @param {{ copy?: { mode: string, bytes: string } | null, source?: { mode: string, bytes: string }, agents?: string, agentsSource?: string | null }} [parts]
  */
 function hookRelease({ copy = { mode: '100755', bytes: HOOK }, source = { mode: '100755', bytes: HOOK }, agents = `# Project\n\nLocal text.\n${SHARED}Local tail.\n`, agentsSource = SHARED } = {}) {
   /** @type {{ path: string, mode: string, bytes: string | Buffer }[]} */
@@ -904,10 +905,10 @@ function hookRelease({ copy = { mode: '100755', bytes: HOOK }, source = { mode: 
     { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(MANIFEST, null, 2)}\n` },
     { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
   ];
-  if (agents !== null) entries.push({ path: 'AGENTS.md', mode: '100644', bytes: agents });
+  entries.push({ path: 'AGENTS.md', mode: '100644', bytes: agents });
   if (agentsSource !== null) entries.push({ path: 'src/AGENTS.md', mode: '100644', bytes: agentsSource });
   if (copy !== null) entries.push({ path: '.githooks/fixture', ...copy });
-  if (source !== null) entries.push({ path: 'src/.githooks/fixture', ...source });
+  entries.push({ path: 'src/.githooks/fixture', ...source });
   return commitEntries(synthetic, entries);
 }
 
@@ -917,6 +918,24 @@ const build = (revision) => () => buildReleaseAsset({ root: synthetic, tag: 'v1.
 test('release asset: refuses a commit whose shared file has no source under src/', () => {
   const revision = hookRelease({ agentsSource: null });
   assert.throws(build(revision), { message: new RegExp(`^src/AGENTS\\.md is absent at ${revision}`) });
+});
+
+test('release asset: refuses a source found only by a lossy decoding of its path name', () => {
+  // new behaviour: a source is looked up by its exact path bytes.
+  const fixture = 'fixture\n';
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [
+    { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+    { path: 'assets/\uFFFD.bin', sha256: hash(fixture) },
+  ] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+    { path: 'AGENTS.md', mode: '100644', bytes: `# Project\n\nLocal text.\n${SHARED}Local tail.\n` },
+    { path: 'src/AGENTS.md', mode: '100644', bytes: SHARED },
+    { path: 'assets/\uFFFD.bin', mode: '100644', bytes: fixture },
+    { path: Buffer.concat([Buffer.from('src/assets/'), Buffer.from([0x80]), Buffer.from('.bin')]), mode: '100644', bytes: fixture },
+  ]);
+  assert.throws(build(revision), { message: new RegExp(`^src/assets/\uFFFD\\.bin is absent at ${revision}`) });
 });
 
 test('release asset: a .claude/skills copy is read from its .agents/skills source, not a src/.claude/skills twin', () => {
@@ -970,6 +989,21 @@ test('release asset: refuses an installed copy whose bytes differ from its manif
 test('release asset: refuses an AGENTS.md whose shared region differs from its manifest-valid source', () => {
   const revision = hookRelease({ agents: `# Project\n<!-- factory-shared:start -->\nOther rules.\n<!-- factory-shared:end -->\n` });
   assert.throws(build(revision), { message: /AGENTS\.md/ });
+});
+
+test("release asset: refuses a source shared region whose bytes differ from AGENTS.md's although both decode to the same text", () => {
+  // new behaviour: the region is certified byte for byte, never through a lossy text decoding.
+  const start = '<!-- factory-shared:start -->\n';
+  const end = '<!-- factory-shared:end -->\n';
+  const replacement = Buffer.from([0xef, 0xbf, 0xbd, 0x0a]);
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [{ path: 'AGENTS.md', region: 'factory-shared', sha256: hash(replacement) }] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+    { path: 'AGENTS.md', mode: '100644', bytes: Buffer.concat([Buffer.from(`# Project\n${start}`), replacement, Buffer.from(end)]) },
+    { path: 'src/AGENTS.md', mode: '100644', bytes: Buffer.concat([Buffer.from(start), Buffer.from([0x80, 0x0a]), Buffer.from(end)]) },
+  ]);
+  assert.throws(build(revision), { message: new RegExp(`^AGENTS\\.md at ${revision} holds a shared region that differs from its source src/AGENTS\\.md`) });
 });
 
 test('release asset: refuses an installed copy whose mode differs from its manifest-valid source', () => {
