@@ -12,7 +12,7 @@ fixed footer saves every staged seat of a project to `main` in one commit.
 - `settings.seats`: a runtime's seat list, its `Changed` chip, the "Changed only (<n>)" filter and the one open seat
   editor with its 3 `accent` bar.
 - `settings.save`: the fixed footer, its batch save, its "Saving to main", saved and failed forms and Retry.
-- `settings.keys`: Esc, the Tab trap and the focus return.
+- `settings.keys`: Esc and the Tab trap, which still work after a press that disables or removes its own control.
 
 ## How to get to it (user POV)
 
@@ -27,8 +27,14 @@ save writes real state:
   check `/proc/<pid>/environ` of the window's pid holds it.
 - A stand-in project `$R/standin-settings`: a clone of the worktree whose `origin` is a bare clone in `$R`, registered
   with `node scripts/fabraik.mjs herdr <tag> --repository <worktree root> --repository $R/standin-settings`. A save
-  then commits to the stand-in's bare origin and never to the real `main`. If `saveToMain` refuses the stand-in,
-  stop and report it.
+  then commits to the stand-in's bare origin and never to the real `main`. Because its origin is no GitHub address,
+  the save takes the adopter route, which Fabraik's own push gate refuses: give the stand-in's `main` one commit that
+  writes `starterDirectDocsGate([])` from `scripts/lib/init-project-files.mjs` to `scripts/gates/pre-push-main`,
+  copies `scripts/lib/init-docs-route.mjs` to `scripts/lib/docs-route.mjs` and removes
+  `scripts/lib/docs-route.test.mjs`, then fetch it into the bare origin's `main`. Set a local `user.name` and
+  `user.email` in the stand-in, since `XDG_CONFIG_HOME=$P/config` hides a git identity kept under `~/.config`. Run the
+  install with `GH_CONFIG_DIR` set to the owner's gh folder, which the same setting hides. If `saveToMain` refuses the
+  stand-in, stop and report it.
 
 The views, each taken in Graphite as the [Board page](board.md) sets the theme, each followed by the accessibility audit
 as [the visual reference](../../resume/references/visual.md#driving-visual-work-and-the-accessibility-audit) says:
@@ -54,8 +60,8 @@ as [the visual reference](../../resume/references/visual.md#driving-visual-work-
   failed: <text>" on the `blocked` bar with Retry and keeps the draft. Restore the bare origin and press Retry; it
   saves. Capture each as `<slice>-settings-failed` and `<slice>-settings-retry`.
 - Esc, Tab and focus: with a seat open, Esc collapses it and focus returns to its Edit; a second Esc closes the overlay.
-  Tab and Shift-Tab wrap at the view's ends and never reach the window behind it. The focus after the overlay closes is
-  recorded as the base build's was.
+  Tab and Shift-Tab wrap at the view's ends and never reach the window behind it. After a pointer Save, Retry, Discard
+  or Reset, Esc still collapses or closes. When the overlay closes, the keyboard stays with Herdr.
 - Check the [Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-view): the footer sits outside the scrolling
   column, so no control, the open editor's turns problem included, is beneath it, and seat names, paths and hashes are in
   the interface font.

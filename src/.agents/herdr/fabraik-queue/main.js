@@ -2344,6 +2344,12 @@ export default class Queue extends View {
     if (!this.sheetClose.is_focused()) this.sheetFocus.focus();
   }
 
+  // A Settings press that disables or removes its own control, Save, Retry, Discard, Reset to default or Open settings,
+  // drops the keyboard with it, leaving Esc and Tab reaching nothing, so the view takes the keyboard as its press starts.
+  takeKeyboardInSettings() {
+    this.settingsFocus.focus();
+  }
+
   // The versioned keys of the queue items of the card the sheet shows.
   sheetKeys(items) {
     const { repository, card } = this.opener;
@@ -3164,7 +3170,7 @@ export default class Queue extends View {
       .when(settings.capProblem !== null, (el) => el.child(this.problemNote(t, settings.capProblem)))
       .when(settings.receipt, (el) => el.child(receipt(t.done, div().text_size(12).child("Saved on this machine. Applies at once."))))
       .when(settings.saveFailure !== null, (el) => el.child(receipt(t.blocked, div().text_size(12).child(`Save failed: ${settings.saveFailure}`),
-        controlButton(t, "fabraik-queue-cap-retry", "Retry", settings.saving ? null : (_event, cx) => this.saveCap(cx, settings.attempt), settings.saving))));
+        controlButton(t, "fabraik-queue-cap-retry", "Retry", settings.saving ? null : (_event, cx) => { this.takeKeyboardInSettings(); this.saveCap(cx, settings.attempt); }, settings.saving))));
     const card = (children) => v_flex().w_full().rounded(10).bg(t.raised).border_1().border_color(t.border).children(children);
     return [
       mutedLine(t, "Saved on this machine and never committed to a repository."),
@@ -3184,7 +3190,7 @@ export default class Queue extends View {
             .when(typeof project.clone === "string", (el) => el.child(mutedLine(t, project.clone).text_size(12)))
             .when(project.runtimes.length === 1, (el) => el.child(mutedLine(t, `Runs ${runtimeName(project.runtimes[0])} only.`).text_size(12))))
           .child(controlButton(t, `fabraik-queue-scope-open-${project.repository}`, "Open settings",
-            (_event, cx) => { settings.scope = project.repository; cx.notify(); }).accessibility_label(`Open settings for ${project.folder}`)))),
+            (_event, cx) => { this.takeKeyboardInSettings(); settings.scope = project.repository; cx.notify(); }).accessibility_label(`Open settings for ${project.folder}`)))),
       ]),
     ];
   }
@@ -3276,7 +3282,7 @@ export default class Queue extends View {
       .child(h_flex().w_full().items_center().gap(8)
         .child(mutedLine(t, `Release default: ${this.seatSummary(project, seat, seat.shipped)}`).flex_1().min_w(0))
         .child(ghostButton(t, `fabraik-queue-seat-reset-${seat.runtime}-${seat.seat}`, "Reset to default",
-          (_event, cx) => this.resetSeat(project, seat, cx), off || atDefault)))
+          (_event, cx) => { this.takeKeyboardInSettings(); this.resetSeat(project, seat, cx); }, off || atDefault)))
       .child(field("Model", toggles("Model", "model", schema.seats[seat.runtime].models, (model) => modelName(seat.runtime, model))))
       .child(field("Effort", toggles("Effort", effort, schema.efforts, effortName)));
     if (!names.includes("maxTurns")) return editor.child(mutedLine(t, `${runtimeName(seat.runtime)} seats carry no turn limit.`));
@@ -3312,7 +3318,7 @@ export default class Queue extends View {
             mutedLine(t, PIN_NOTE).text_size(12)]),
         ...(failed ? [div().text_color(ink(t, t.blocked)).child(`Save failed: ${save.failure}`)] : [])];
     const bar = failed ? t.blocked : saved ? t.done : staged.length > 0 || saving ? ink(t, t.working) : t.border;
-    const press = (_event, cx) => this.saveSeats(project, cx);
+    const press = (_event, cx) => { this.takeKeyboardInSettings(); this.saveSeats(project, cx); };
     const quiet = saving || staged.length === 0;
     return h_flex().w_full().items_stretch().rounded(10).overflow_hidden().bg(t.popover).border_t(1).border_color(t.border)
       .child(div().flex_none().w(3).bg(bar))
@@ -3321,7 +3327,7 @@ export default class Queue extends View {
         .child(failed ? solidButton(t, "fabraik-queue-seats-retry", "Retry", press, saving)
           : solidButton(t, "fabraik-queue-seats-save", `Save ${plural(staged.length, "change")} to main`, press,
             quiet || refused.length > 0))
-        .child(ghostButton(t, "fabraik-queue-seats-discard", "Discard", (_event, cx) => this.discardSeats(project, cx), quiet)));
+        .child(ghostButton(t, "fabraik-queue-seats-discard", "Discard", (_event, cx) => { this.takeKeyboardInSettings(); this.discardSeats(project, cx); }, quiet)));
   }
 
   // Every view's header: the view tabs, the view's own middle part, then the read time, Refresh and Close. The middle
