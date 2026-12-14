@@ -10,16 +10,16 @@ state. This file holds in full only the rules every session needs; every other r
 
 ## Runtime notes
 
-A repository runs Claude Code, Codex or both. Its settings file names which under `runtimes`, and a repository that
-names none runs both. Only the named runtimes' seats, hooks, skill copies and contract file are installed, so a
-sentence here, in a skill or in a charter about a runtime the repository does not run applies to nothing in it.
+A repository runs Claude Code, Codex or both. Its settings file names which under `runtimes`, and a repository
+naming none runs both. Only the named runtimes' seats, hooks, skill copies and contract file are installed, so a
+sentence here, in a skill or in a charter about a runtime it does not run applies to nothing in it.
 
 Claude Code reads this file through `CLAUDE.md`; Codex reads it directly, invokes a skill as `$<name>` and prompts
 before a browser run where the repository supplies `.codex/rules/playwright.rules`. Skills are shared in
 `.agents/skills/` with a byte-identical copy in `.claude/skills/`, and the seats in `.claude/agents/` and
 `.codex/agents/` carry the same charters. The root checkout is the integration checkout: it stays on `main`, and nothing
 is edited, branched, or committed there; the git guard refuses the branching and committing half. Each job gets one
-worktree, never inside another job worktree, and all of the job's work happens there; the `resume` skill says where it
+worktree, never inside another job worktree, and all its work happens there; the `resume` skill says where it
 lives and how the session enters it on each runtime. On Claude Code, an isolated builder edits in a helper worktree,
 `.claude/worktrees/agent-*`, on a `worktree-agent-*` branch or detached; once it is inactive and its work has landed,
 the session retires it with plain `git worktree remove <exact-path>`, never `--force` or `rm -rf`, as
@@ -38,7 +38,7 @@ couple of files to `explorer`. On both runtimes, `architect`, `oracle`, `securit
 exercise their own judgment. By default only `oracle` reaches the costliest Claude model, Fable. On Codex, only `oracle` defaults to Astra.
 `architect` and `security-reviewer` default to Sol. Configured seats and owner overrides govern the
 selection. `shared-files` owns that and any opinion the owner asks for. Every subagent
-is a named seat above, dispatched by its seat name, never a generic, default or unnamed role.
+is a named seat above, dispatched by that name, never a generic, default or unnamed role.
 
 ## Codex model routing
 
@@ -99,37 +99,14 @@ Every rule this file does not hold in full has one home:
 
 ## Owner gates
 
-1. **Work-pick** is the owner's pick of one card under the `resume` skill's "2. Work-pick": the top startable card in
-   `Ready`, or the card the owner names or picks from its table as a full row or a compact line. A manual pick claims directly. The pick approves that card's outcome and
-   acceptance criteria as written and starts the job, unless the `resume` skill's checks under "3. Start the job" do not
-   confirm the card is free. Work-pick needs no second yes or criteria list. The Herdr coordinator takes startable
-   `Ready` cards in board order with no pick. A pre-approved run takes them while fetched `main` settings set
-   `waitForOwner` to `on-screen` or `when-needed`.
-   Owner-directed surfaces are the Surfaces table's `owner-directed` row and need owner direction plus canon or domain
-   validation; sign-off surfaces are its `sign-off` row and need explicit sign-off and a named anti-regression test.
-2. **Push authorisation** is a yes from the owner to deliver finished work, and a job started from a `Ready` card, or
-   a direct local GitHub pick verified as [merging on evidence](.agents/skills/resume/references/merge-on-evidence.md) says,
-   holds it when its evidence does: it delivers push to auto-squash merge with no further yes, unless fetched `main` settings
-   leave `waitForOwner` at `always`, as a missing key does, or one of the wait reasons the `resume` skill lists under
-   "7. Push authorisation" holds, and reports the result with its screenshots after the merge. A Herdr coordinator's job ignores `waitForOwner` on either runtime and follows [the Herdr merge
-   route](.agents/skills/resume/references/herdr-job.md#the-merge-route). It merges the exact reviewed head, or
-   the head a clean final rebase carried that review to, as `Review carried from:` records. Only `show-me-first`
-   waits for owner approval. The owner removes that marker or asks the Herdr coordinator to remove it. Where a Herdr job's only hold is a true review finding the owner deferred, the job raises that marker itself, and the owner's release through the coordinator also records his approval of those findings for the exact commit and review he was shown. A note,
-   comment or menu answer cannot replace that approval. Work that waits
-   names its reason and waits for one yes to its decision card and screenshot; any owner instruction to push is that yes, and it covers
-   the whole deliver sequence with no fresh yes. A material limit missing from the card has not been
-   accepted. The yes also holds in the session it reaches as the queue panel answer the coordinator
-   receives, for the version that answer names, as `resume` says under "7. Push authorisation". `closeout` follows the merge unasked.
-3. **Plan approval** is optional and off unless the repository's settings file holds `"planApproval": true`. Where it
-   is on, it is one yes to the completed plan as presented, given before anything is built, and any owner instruction
-   to build that plan is that yes; silence and elapsed time never are. A change the owner asks for is made and the plan
-   presented again before that yes. Any plan review the card requires stays the agents' own review and no part of this
-   gate, and both gates above keep their meaning. The `resume` skill owns the steps under "4. Plan".
+1. **Work-pick** is the owner's pick of one card under the `resume` skill's "2. Work-pick": the top startable card in `Ready`, or the card the owner names or picks from its table as a full row or a compact line. A manual pick claims directly. The pick approves that card's outcome and acceptance criteria as written and starts the job, unless the `resume` skill's checks under "3. Start the job" do not confirm the card is free. Work-pick needs no second yes or criteria list. The Herdr coordinator takes startable `Ready` cards in board order with no pick. A pre-approved run takes them while fetched `main` settings set `waitForOwner` to `on-screen` or `when-needed`. Owner-directed surfaces are the Surfaces table's `owner-directed` row and need owner direction plus canon or domain validation; sign-off surfaces are its `sign-off` row and need explicit sign-off and a named anti-regression test.
+2. **Push authorisation** is a yes from the owner to deliver finished work, and a job started from a `Ready` card, or a direct local GitHub pick verified as [merging on evidence](.agents/skills/resume/references/merge-on-evidence.md) says, holds it when its evidence does: it delivers push to auto-squash merge with no further yes, unless fetched `main` settings leave `waitForOwner` at `always`, as a missing key does, or one of the wait reasons the `resume` skill lists under "7. Push authorisation" holds, and reports the result with its screenshots after the merge. A Herdr coordinator's job ignores `waitForOwner` on either runtime and follows [the Herdr merge route](.agents/skills/resume/references/herdr-job.md#the-merge-route). It merges the exact reviewed head, or the head a clean final rebase carried that review to, as `Review carried from:` records. Only `show-me-first` waits for owner approval. The owner removes that marker or asks the Herdr coordinator to remove it. Where a Herdr job's only hold is a true review finding the owner deferred, or its pull request holds a settings change past Tier 2, the job raises that marker itself, and the owner's release through the coordinator also records his approval of those findings for the exact commit and review, or of that change for the exact head and base policy, he was shown. A note, comment or menu answer cannot replace that approval. Work that waits names its reason and waits for one yes to its decision card and screenshot; any owner instruction to push is that yes and covers the whole deliver sequence with no fresh yes. A material limit missing from the card has not been accepted. The yes also holds in the session it reaches as the queue panel answer the coordinator receives, for the version that answer names, as `resume` says under "7. Push authorisation". `closeout` follows the merge unasked.
+3. **Plan approval** is optional and off unless the repository's settings file holds `"planApproval": true`. Where it is on, it is one yes to the completed plan as presented, given before anything is built; any owner instruction to build that plan is that yes; silence and elapsed time never are. A change the owner asks for is made and the plan presented again before that yes. Any plan review the card requires stays the agents' own review and no part of this gate, and both gates above keep their meaning. The `resume` skill owns the steps under "4. Plan".
 
 A card's approval, its work-pick or its place in `Ready` that gate one lets a run take, approves every action the card's
 outcome and acceptance criteria need, within any limit the card states as one, such as a number, an amount, an account
 or a place, and the job takes them without asking again. Every other gate, push authorisation included, keeps the answer
-its own rule names; the card's approval lifts no guard and answers no runtime prompt, and it gives the exact-target
+its own rule names; the card's approval lifts no guard and answers no runtime prompt, and gives the exact-target
 approval a destructive action needs only where the card names that target.
 
 An agent acts, then reports. It takes without asking any action that serves its card or its role, that it can itself put

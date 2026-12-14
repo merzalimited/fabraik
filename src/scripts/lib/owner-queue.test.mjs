@@ -119,6 +119,17 @@ function scriptedGit(jobs, dirty = [], digest = '') {
   };
 }
 
+// `run`, with the settings verdict's reads in a job worktree answered in front of it as fetched main and every head
+// holding one unchanged settings file.
+const withUnchangedSettings = (run) => (args) => {
+  const [flag, , global, command] = args;
+  if (flag === '-C' && global === '--no-replace-objects') {
+    if (command === 'rev-parse') return `${'a'.repeat(40)}\n`;
+    if (command === 'ls-tree') return `100644 ${'b'.repeat(40)} .agents/factory-settings.json\n`;
+  }
+  return run(args);
+};
+
 // Saved files by path; a folder lists the files and folders directly inside it, and a missing file or a folder holding
 // none fails as the filesystem does.
 function folder(files) {
@@ -143,7 +154,7 @@ const notFound = () => {
 /** @param {{ page: unknown, details?: unknown, jobs: Record<string, string>, files?: Record<string, string>, dirty?: number[], digest?: string, fileTime?: (path: string) => string, issues?: unknown, items?: unknown, other?: unknown, run?: (args: string[]) => string }} options */
 const read = async ({
   page, details, jobs, files = {}, dirty, digest, fileTime = notFound, issues, items,
-  other = { data: { repository: details } }, run = scriptedGit(jobs, dirty, digest),
+  other = { data: { repository: details } }, run = withUnchangedSettings(scriptedGit(jobs, dirty, digest)),
 }) => {
   const { exec, calls } = boardReadExec({ board: [page], other, issues, items });
   const document = await collect({
@@ -1361,11 +1372,12 @@ function actExec(model) {
 }
 
 // The readers `collect` and `act` share over the model, as the entry point passes them. Its git answers the three
-// fetched-main settings reads from `model.settingText` and `model.settingOid` as `settingsGit` does, and every other read from the jobs.
+// fetched-main settings reads from `model.settingText` and `model.settingOid` as `settingsGit` does, the settings verdict's
+// as `withUnchangedSettings` does, and every other read from the jobs.
 /** @param {Model} model */
 const modelReaders = (model) => {
   const settings = settingsGit({ settingText: model.settingText, settingOid: model.settingOid });
-  const jobs = scriptedGit(model.heads, model.dirty);
+  const jobs = withUnchangedSettings(scriptedGit(model.heads, model.dirty));
   const run = (args) => {
     try {
       return settings(args);
@@ -1597,6 +1609,64 @@ test('ANTI-REGRESSION: a merge card carrying show-me-first waits naming it, and 
     'on-screen, no visual change quoted in a fence': outsideHerdr('on-screen'),
     'when-needed, a card labelled " Show-Me-First "': 'show-me-first',
   });
+});
+
+// new behaviour: a job whose head changes the settings file past Tier 2 against fetched main, with no owner approval at
+// that head, waits naming settings among the holds of every route, as show-me-first does; a Tier 2 tightening holds
+// nothing. Both jobs are real worktrees of one throwaway repository whose main waits only when needed and holds the
+// job base's `runtimes.mjs`; the scripted git answers the queue's own reads and real git every other.
+test('ANTI-REGRESSION: a merge item whose settings change past Tier 2 is unapproved waits naming settings on every route', async (t) => {
+  const HERE = 'Claim: machine-a, Claude Code, 2026-11-02T09:00Z';
+  const main = mkdtempSync(join(tmpdir(), 'owner-queue-settings-main-'));
+  t.after(() => rmSync(main, { recursive: true, force: true }));
+  const settings = '.agents/factory-settings.json';
+  realGit(main, 'init', '-q', '-b', 'main');
+  mkdirSync(join(main, '.agents'));
+  mkdirSync(join(main, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(join(main, settings), '{"version":1,"waitForOwner":"when-needed"}');
+  writeFileSync(join(main, 'scripts', 'lib', 'runtimes.mjs'), readFileSync(new URL('./runtimes.mjs', import.meta.url)));
+  realGit(main, 'add', '.');
+  realGit(main, 'commit', '-q', '-m', 'main');
+  realGit(main, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  // Card `number`'s job worktree, its head changing the settings file to `extra` over main's.
+  const job = (number, extra) => {
+    const worktree = worktreeOf(number);
+    realGit(main, 'worktree', 'add', '-q', '-b', `job/${number}`, worktree);
+    t.after(() => rmSync(worktree, { recursive: true, force: true }));
+    writeFileSync(join(worktree, settings), JSON.stringify({ version: 1, waitForOwner: 'when-needed', ...extra }));
+    realGit(worktree, 'commit', '-q', '-am', 'settings');
+    return realGit(worktree, 'rev-parse', 'HEAD');
+  };
+  const heads = { 275: job(275, { greptile: true }), 276: job(276, { planApproval: true }) };
+  const scripted = scriptedGit(heads);
+  const run = (args) => {
+    try {
+      return scripted(args);
+    } catch {
+      const done = spawnSync('git', args, { cwd: main, encoding: 'utf8', env: gitEnvironment() });
+      if (done.status !== 0) throw new Error(done.stderr);
+      return done.stdout;
+    }
+  };
+  const writeUp = `## Evidence\n\nNo visual change.\n\n<details>\n\n<summary>Decision card</summary>\n\nA card.\n\n</details>\n${CLEAR_PROOF}`;
+  const files = Object.fromEntries(Object.entries(heads).map(([number, head]) => [join(reviewFolder(number, head), 'body.md'), writeUp]));
+  const details = { i275: detail(275, 'Scope of card 275.', [HERE]), i276: detail(276, 'Scope of card 276.', [HERE]) };
+  // No status at either head approves a settings change.
+  const other = (args) => {
+    if (args.join(' ') === `repo view ${BOARD_SLUG} --json id,nameWithOwner`) return { id: 'R_board', nameWithOwner: BOARD_SLUG };
+    const sha = args.map((arg) => /\/commits\/([0-9a-f]{40})\/status\b/.exec(arg)?.[1]).find(Boolean);
+    if (sha !== undefined) return { sha, total_count: 0, statuses: [] };
+    return { data: { repository: details } };
+  };
+  const page = leanBoardPage([card(275, 'A settings change past Tier 2', 'Awaiting push'), card(276, 'A Tier 2 settings tightening', 'Awaiting push')]);
+
+  const { document } = await read({ page, other, jobs: heads, files, run });
+
+  const item = (number, title) => ({ card: number, title, category: 'merge', decisionCard: 'A card.', visual: 'none', head: heads[number], identity: ids(number, heads[number], ['body.md']) });
+  assert.deepEqual(shown(document.items), [
+    { ...item(275, 'A settings change past Tier 2'), reason: 'settings' },
+    item(276, 'A Tier 2 settings tightening'),
+  ]);
 });
 
 // A Home that waits only when needed and its coordinated clone at projects/enrolled, whose queue this is, that waits for
@@ -3587,13 +3657,15 @@ function reportExec({ nodes, comments, labels, events = [], fail }) {
 
 // A git where fetched main's settings file holds `fetchedText` and the merge's first parent's holds `parentText`, or
 // none where it is undefined. It answers readWaitLevel's three reads at fetched main, and the same reads at the first
-// parent however git is asked to name it: `<merge>^`, `<merge>^1`, `<merge>~1` or its sha.
+// parent however git is asked to name it: `<merge>^`, `<merge>^1`, `<merge>~1` or its sha; the merge leaves the
+// settings file as its first parent holds it.
 function mergeGit({ parentText, fetchedText }) {
   const fetched = settingsGit({ settingOid: FETCHED_MAIN, settingText: fetchedText });
   const settings = '.agents/factory-settings.json';
   const names = [`${MERGE}^`, `${MERGE}^1`, `${MERGE}~1`, FIRST_PARENT];
   return (args) => {
     const command = JSON.stringify(args);
+    if (command === JSON.stringify(['--no-replace-objects', 'diff-tree', '-r', '--name-only', `${MERGE}^1`, MERGE, '--', settings])) return '';
     for (const name of names) {
       if (command === JSON.stringify(['rev-parse', '--verify', '--quiet', `${name}^{commit}`])) return `${FIRST_PARENT}\n`;
       if (command === JSON.stringify(['ls-tree', '--full-tree', '--format=%(objectmode)', name, '--', settings])) return parentText === undefined ? '' : '100644\n';
@@ -3732,6 +3804,41 @@ test('967 a merge report says when only its route decides', async () => {
   const failing = clean.replaceAll('Failed: none', 'Failed: the lint step');
   assert.deepEqual(await outcomeAt('when-needed', failing), { outcome: 'disagrees', level: 'when-needed', holds: ['check'] });
   assert.deepEqual(await outcomeAt('when-needed', clean), { outcome: 'nothing', level: 'when-needed' });
+});
+
+// new behaviour: the report cannot read the owner's settings approval a merge needed, so a merge that changed the
+// settings file against its first parent is unread, never `nothing`. Each merge is a real `--no-ff` merge in a
+// throwaway repository whose first parent waits only when needed, read through a git that answers the report's MERGE
+// as that merge's sha; the second merges a change to another file.
+test('a merge report reads as unread where the merge changed the settings file', async (t) => {
+  const settings = '.agents/factory-settings.json';
+  const reportOf = async (path, text) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'owner-queue-report-settings-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    realGit(cwd, 'init', '-q', '-b', 'main');
+    mkdirSync(join(cwd, '.agents'));
+    writeFileSync(join(cwd, settings), levelText('when-needed'));
+    realGit(cwd, 'add', '.');
+    realGit(cwd, 'commit', '-q', '-m', 'first parent');
+    realGit(cwd, 'switch', '-q', '-c', 'job/801');
+    writeFileSync(join(cwd, path), text);
+    realGit(cwd, 'add', '.');
+    realGit(cwd, 'commit', '-q', '-m', 'the merged change');
+    realGit(cwd, 'switch', '-q', 'main');
+    realGit(cwd, 'merge', '-q', '--no-ff', '-m', 'merge', 'job/801');
+    realGit(cwd, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const merge = realGit(cwd, 'rev-parse', 'HEAD');
+    const git = (args) => {
+      const done = spawnSync('git', args.map((arg) => arg.replaceAll(MERGE, merge)), { cwd, encoding: 'utf8', env: gitEnvironment() });
+      if (done.status !== 0) throw new Error(done.stderr);
+      return done.stdout;
+    };
+    return outcomeFields((await reporting({ nodes: associated(ON_SCREEN_BODY, ON_SCREEN_HTML), shots: ON_SCREEN_SHOTS, git })).document);
+  };
+
+  const { outcome, cause } = await reportOf(settings, JSON.stringify({ version: 1, waitForOwner: 'when-needed', planApproval: true }));
+  assert.deepEqual({ outcome, cause }, { outcome: 'unread', cause: 'this merge changed the settings file, whose owner approval this report does not read' });
+  assert.deepEqual(await reportOf('notes.md', 'A note.\n'), { outcome: 'nothing', level: 'when-needed' }, 'a merge leaving the settings file alone');
 });
 
 // The workflow posts `Waiting for you:` at push, which can be before the draft pull request opens (OPENED is 09:00).

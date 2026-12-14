@@ -16,6 +16,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shortAlias } from './board-toolkit-copy.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import * as mergeEvidenceModule from './merge-evidence.mjs';
 import { blockReason, cleanupPermission, CODEX_HERDR_UNAVAILABLE } from './unsafe-git.mjs';
 
 const REASON_ADMIN = 'gh pr merge --admin merges past the required checks: drop --admin so the checks gate the merge';
@@ -1092,11 +1093,10 @@ test('ANTI-REGRESSION: the retired product manager option refuses no publish, an
     'git push origin job/1',
     'gh pr create --draft --title x',
     'gh pr ready 406',
-    'gh pr merge --auto --squash --delete-branch 406',
+    `gh pr merge --auto --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 406`,
   ];
   for (const options of [undefined, { runSession: true }]) {
-    // @ts-expect-error card 770's retired runSession option, passed on purpose to prove it restricts nothing
-    for (const command of publishing) assert.equal(blockReason(command, undefined, options), '', command);
+    for (const command of publishing) assert.equal(blockReason(command, inJob, { ...options, ...CLEAR_PUBLICATION }), '', command);
     // @ts-expect-error card 770's retired runSession option, passed on purpose to prove it restricts nothing
     assert.equal(blockReason('git push --force origin job/1', undefined, options), REASON_PUSH_FORCE);
   }
@@ -1133,10 +1133,12 @@ const PRE_APPROVED = 'a pre-approved run session ';
 const RUN_START = '2026-11-04T12:00:00Z';
 const ORIGIN_URL = 'https://github.com/acme/widgets.git';
 const ORIGIN_ID = 'R_kgDOwidgets';
+// HEAD of job/7 and the head of its pull request 12.
+const HEAD_COMMIT = '5ca1ab1e'.repeat(5);
 const PUSH = 'git push -u origin job/7';
 const CREATE = 'gh pr create --draft --title t --body-file b';
 const READY = 'gh pr ready 12';
-const MERGE = 'gh pr merge --auto --squash --delete-branch 12';
+const MERGE = `gh pr merge --auto --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 12`;
 const DELIVERY = [PUSH, CREATE, READY, MERGE];
 // The run and Herdr push refusals: a push naming any destination but the job's own branch on origin, and a forced refspec.
 const OWN_BRANCH = `${PRE_APPROVED}pushes only its own branch job/7 to origin, naming job/7, refs/heads/job/7 or HEAD as the destination`;
@@ -1150,7 +1152,6 @@ const CHECKED_SQUASH_READ = 'git --no-replace-objects rev-list --parents -n 1 HE
 // The saved write-up of HEAD, in the pull request template's grammar: clear (body B of the plan). It repeats
 // merge-evidence.test.mjs's, since importing a test file would run its tests here too, and adds the Reviewed commit line
 // a Herdr publication reads.
-const HEAD_COMMIT = '5ca1ab1e'.repeat(5);
 const REVIEW_FOLDER = `.claude/worklog/job_7-review-${HEAD_COMMIT}`;
 // An earlier head of job/7, the version an owner answer can name.
 const ANSWERED_COMMIT = 'a11ce5ed'.repeat(5);
@@ -1219,9 +1220,37 @@ const OWN_CLAIM = claimBy('owner', '2026-11-04T12:05:00Z');
  *   pinnedReads?: string[], issue?: Record<string, unknown>, comments?: object[], viewer?: string, repositoryId?: string,
  *   graphqlError?: string, settingOid?: string, answeredAncestor?: boolean, squash?: Partial<SquashFixture>, cwd?: string,
  *   pullBody?: string | Error, platform?: NodeJS.Platform, pushTarget?: string | null, statuses?: Record<string, string>,
- *   bound?: { repositoryId: string, worktree: () => string }
+ *   bound?: { repositoryId: string, worktree: () => string },
+ *   settingsReads?: { git: (args: string[]) => string, exec: (args: string[]) => string }
  * }} PreApprovedFixture
  */
+
+// The settings hold's reads where nothing changes the settings file: fetched main and every head list the same settings
+// entry and every head is local, origin is acme/widgets, and the pull request a ready or merge names, the current
+// branch's 12 where it names none, is that repository's, at HEAD_COMMIT.
+const CLEAR_SETTINGS_READS = {
+  git: (args) => {
+    const call = `git ${args.join(' ')}`;
+    if (call === 'git --no-replace-objects rev-parse --verify --quiet refs/remotes/origin/main^{commit}') return `${'a'.repeat(40)}\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'ls-tree') return `100644 ${'e'.repeat(40)} .agents/factory-settings.json\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'cat-file' && args[2] === '-e') return '';
+    if (call === 'git remote get-url --push --all origin' || call === 'git remote get-url origin') return `${ORIGIN_URL}\n`;
+    throw new Error(`unexpected read: ${call}`);
+  },
+  exec: (args) => {
+    const selectors = args.slice(2, -2);
+    if (args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- ${ORIGIN_URL}`) {
+      return JSON.stringify({ id: ORIGIN_ID, nameWithOwner: 'acme/widgets', defaultBranchRef: { name: 'main' } });
+    }
+    if (args[0] === 'pr' && args[1] === 'view' && args.slice(-2).join(' ') === '--json number,headRefOid,url' && selectors.length <= 1) {
+      const number = /^[1-9]\d*$/.test(selectors[0] ?? '') ? Number(selectors[0]) : 12;
+      return JSON.stringify({ number, headRefOid: HEAD_COMMIT, url: `https://github.com/acme/widgets/pull/${number}` });
+    }
+    throw new Error(`unexpected read: gh ${args.join(' ')}`);
+  },
+};
+// blockReason's options for a session outside a run whose ready or merge targets a pull request with no settings change.
+const CLEAR_PUBLICATION = { publication: CLEAR_SETTINGS_READS };
 
 /**
  * @param {PreApprovedFixture} [fixture]
@@ -1258,6 +1287,7 @@ function preApprovedRun({
   pushTarget = 'origin/job/7',
   statuses,
   bound,
+  settingsReads = CLEAR_SETTINGS_READS,
 } = {}) {
   const calls = [];
   // Given `squash`, its commit defaults to SQUASH_COMMIT, and it sets parents, tree and ORIG_HEAD: ORIG_HEAD is HEAD_COMMIT (null for
@@ -1381,7 +1411,8 @@ function preApprovedRun({
       if (typeof originPush === 'string') return originPush;
       throw Object.assign(new Error(originPush.message), { status: originPush.status });
     }
-    throw new Error(`unexpected read: ${call}`);
+    // Any other read is the settings hold's, answered by `settingsReads`.
+    return settingsReads.git(args);
   };
   const exec = (args) => {
     const call = `gh ${args.join(' ')}`;
@@ -1429,14 +1460,15 @@ function preApprovedRun({
         },
       });
     }
-    throw new Error(`unexpected read: ${call}`);
+    return settingsReads.exec(args);
   };
   return { calls, cwd, preApproved: { start, tracker, boundCard, env, exec, git, executable, listHooks, platform, ...(bound === undefined ? {} : { bound }) } };
 }
 
 const judged = (command, fixture, options = {}) => {
   const run = preApprovedRun(fixture);
-  return { reason: blockReason(command, { ...inJob, cwd: run.cwd }, { preApproved: run.preApproved, ...options }), calls: run.calls };
+  const publication = { git: run.preApproved.git, exec: run.preApproved.exec };
+  return { reason: blockReason(command, { ...inJob, cwd: run.cwd }, { preApproved: run.preApproved, publication, ...options }), calls: run.calls };
 };
 
 test('ANTI-REGRESSION: a project clone with an unset hooks path still publishes the pull request delivery forms on evidence', () => {
@@ -1542,7 +1574,8 @@ const HERDR_MARKS = /** @type {[string, DeliveryMark, string][]} */ ([
   ['Claude Code coordinated', { verified: false, coordinated: true }, ' or main as `git push origin HEAD:main`'],
 ]);
 
-// new behaviour: no shape, flag order, draft stage or chain holds an ordinary publish of the job's own pull request.
+// new behaviour: no shape, flag order, draft stage or chain holds an ordinary publish of the job's own pull request, each
+// merge pinned with --match-head-commit to the head GitHub reports, as every merge is.
 test('a run or Herdr job publishes, readies and merges its own pull request in any ordinary shape, chained commands included', () => {
   const pushes = [
     'git push origin job/7', 'git push origin HEAD', 'git push --set-upstream origin HEAD:job/7', 'git push origin job/7:refs/heads/job/7',
@@ -1550,9 +1583,10 @@ test('a run or Herdr job publishes, readies and merges its own pull request in a
   const creates = ['gh pr create --title t --body b', 'gh pr create --fill'];
   const runRows = [
     ...pushes, ...creates, READY,
-    'gh pr merge --squash 12', 'gh pr merge 12 --squash --delete-branch', 'gh pr merge --merge 12', 'gh pr merge --rebase --auto 12',
+    `gh pr merge --squash --match-head-commit ${HEAD_COMMIT} 12`, `gh pr merge 12 --squash --delete-branch --match-head-commit ${HEAD_COMMIT}`,
+    `gh pr merge --merge --match-head-commit ${HEAD_COMMIT} 12`, `gh pr merge --rebase --auto --match-head-commit ${HEAD_COMMIT} 12`,
     'git push origin job/7 && gh pr create --draft --title t --body b',
-    'gh pr ready 12 && gh pr merge --squash --auto 12',
+    `gh pr ready 12 && gh pr merge --squash --auto --match-head-commit ${HEAD_COMMIT} 12`,
   ];
   const pinned = `--match-head-commit ${HEAD_COMMIT}`;
   const herdrMerges = [
@@ -1584,13 +1618,14 @@ test('a run job may ready or merge another pull request in its own repository', 
   };
   const actual = {};
   for (const [label, pullRequest] of Object.entries(others)) {
-    for (const command of [READY, 'gh pr merge --squash 12', MERGE]) actual[`${label}: ${command}`] = judged(command, { pullRequest }).reason;
+    for (const command of [READY, `gh pr merge --squash --match-head-commit ${HEAD_COMMIT} 12`, MERGE]) actual[`${label}: ${command}`] = judged(command, { pullRequest }).reason;
   }
   assert.deepEqual(actual, Object.fromEntries(Object.keys(actual).map((key) => [key, ''])));
 });
 
 // existing behaviour: --admin merges past the required checks, so every session refuses it with one reason wherever
-// the flag sits and however gh is written, and the same merge without it, or a mention of it as data, passes.
+// the flag sits and however gh is written, and the same merge without it, pinned to the head GitHub reports as every
+// merge is, or a mention of it as data, passes.
 test('ANTI-REGRESSION: an --admin merge is refused in every session', () => {
   const admin = [
     'gh pr merge --admin 493',
@@ -1613,8 +1648,8 @@ test('ANTI-REGRESSION: an --admin merge is refused in every session', () => {
   for (const command of admin) {
     actual[command] = blockReason(command);
     expected[command] = REASON_ADMIN;
-    const without = command.replace(' --admin', '');
-    actual[without] = blockReason(without);
+    const without = command.replace(' --admin', ` --match-head-commit ${HEAD_COMMIT}`);
+    actual[without] = blockReason(without, inJob, CLEAR_PUBLICATION);
     expected[without] = '';
   }
   for (const command of data) {
@@ -1625,7 +1660,7 @@ test('ANTI-REGRESSION: an --admin merge is refused in every session', () => {
   expected['gh pr merge --admin=true 12'] = REASON_ADMIN;
   actual['run: --admin'] = judged('gh pr merge --squash --admin 12').reason;
   expected['run: --admin'] = REASON_ADMIN;
-  actual['run: without it'] = judged('gh pr merge --squash 12').reason;
+  actual['run: without it'] = judged(`gh pr merge --squash --match-head-commit ${HEAD_COMMIT} 12`).reason;
   expected['run: without it'] = '';
   for (const [mark, options] of HERDR_MARKS) {
     actual[`${mark}: --admin`] = pinnedDelivery(`${PINNED_MERGE} --admin`, { pinnedPull: PINNED_PULL }, options).reason;
@@ -1637,9 +1672,9 @@ test('ANTI-REGRESSION: an --admin merge is refused in every session', () => {
 // new behaviour: the unprompted merge forms make the --admin refusal a boundary (AGENTS.md guarantee 1), and the shell
 // hands gh a quoted or escaped --admin as the flag itself, so each spelling is refused in a plain and a run session.
 test('ANTI-REGRESSION: a quoted or escaped --admin merge is refused in every session', () => {
-  const forms = ['gh pr merge --auto --squash --delete-branch 12', `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 12`];
+  const forms = [`gh pr merge --auto --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 12`, `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 12`];
   const spellings = ['"--admin"', String.raw`\--admin`, '--ad""min'];
-  const sessions = { plain: (command) => blockReason(command), run: (command) => judged(command).reason };
+  const sessions = { plain: (command) => blockReason(command, inJob, CLEAR_PUBLICATION), run: (command) => judged(command).reason };
   const actual = {};
   const expected = {};
   for (const [session, judge] of Object.entries(sessions)) {
@@ -1687,7 +1722,7 @@ test('ANTI-REGRESSION: a run or Herdr job acts only in its origin repository, a 
       expected[`${mark}: ${label}`] = 'refused';
     }
   }
-  for (const [label, command] of [['a cd within its own checkout', 'cd src && gh pr merge --squash 12'], ['-C within its own checkout', 'git -C src push origin job/7']]) {
+  for (const [label, command] of [['a cd within its own checkout', `cd src && gh pr merge --squash --match-head-commit ${HEAD_COMMIT} 12`], ['-C within its own checkout', 'git -C src push origin job/7']]) {
     actual[`run: ${label}`] = judged(command, { cwd: own }).reason;
     expected[`run: ${label}`] = '';
   }
@@ -1717,7 +1752,7 @@ test('ANTI-REGRESSION: a ready or merge aimed at another repository is refused i
   // Refused with any reason but an unanswered read, so a read the stand-in does not answer never counts as a refusal.
   const verdict = (reason) => (reason === '' ? 'admitted' : reason.includes('unexpected read') ? reason : 'refused');
   const READY_AT = 'gh pr ready';
-  const MERGE_AT = 'gh pr merge --auto --squash --delete-branch';
+  const MERGE_AT = `gh pr merge --auto --squash --delete-branch --match-head-commit ${HEAD_COMMIT}`;
   const aimed = [READY_AT, MERGE_AT].flatMap((form) => [
     `${form} -R other/repo 12`,
     `${form} --repo other/repo 12`,
@@ -1725,7 +1760,7 @@ test('ANTI-REGRESSION: a ready or merge aimed at another repository is refused i
     `GH_HOST=github.example.com ${form} 12`,
     `${form} https://github.com/other/repo/pull/3`,
   ]);
-  const sessions = { plain: (command) => blockReason(command, inJob), run: (command) => judged(command).reason };
+  const sessions = { plain: (command) => blockReason(command, inJob, CLEAR_PUBLICATION), run: (command) => judged(command).reason };
   const actual = {};
   const expected = {};
   for (const [session, judge] of Object.entries(sessions)) {
@@ -1735,7 +1770,7 @@ test('ANTI-REGRESSION: a ready or merge aimed at another repository is refused i
     }
   }
   for (const command of [`${READY_AT} 12`, `${MERGE_AT} 12`]) {
-    actual[`plain: ${command}`] = verdict(blockReason(command, inJob));
+    actual[`plain: ${command}`] = verdict(blockReason(command, inJob, CLEAR_PUBLICATION));
     expected[`plain: ${command}`] = 'admitted';
   }
   assert.deepEqual(actual, expected);
@@ -1765,15 +1800,21 @@ function homeJudged(command, entries = HOME_JOBS, env = {}) {
     calls += 1;
     return entries;
   };
-  const reason = blockReason(command, inRoot, { homeJobs, env });
+  const reason = blockReason(command, inRoot, { homeJobs, env, ...CLEAR_PUBLICATION });
   return { reason, calls };
 }
 // The substring `text` where the reason holds it, else the whole reason; an expected admission compares the reason whole.
 const naming = (reason, text) => (text !== '' && reason.includes(text) ? text : reason);
 
 // new behaviour: the owner's organisation-owned repository is named in another letter case than the worktree's origin.
+// Every merge is pinned to the head GitHub reports, so the gh stand-in reports the pinned worktree HEAD H1.
 test("ANTI-REGRESSION: a home merge pinned to a home job worktree's HEAD in its origin repository is admitted, for an organisation-owned repository", () => {
-  assert.equal(homeJudged(homeMerge(H1)).reason, '');
+  const exec = (args) => {
+    const reply = CLEAR_SETTINGS_READS.exec(args);
+    return args[0] === 'pr' && args[1] === 'view' ? JSON.stringify({ ...JSON.parse(reply), headRefOid: H1 }) : reply;
+  };
+  const publication = { ...CLEAR_SETTINGS_READS, exec };
+  assert.equal(blockReason(homeMerge(H1), inRoot, { homeJobs: () => HOME_JOBS, env: {}, publication }), '');
 });
 
 // new behaviour: card and pull request numbers repeat across projects, so the pin binds the merge to one worktree, and
@@ -2344,6 +2385,7 @@ function pinnedDelivery(command, fixture, { verified = true, coordinated = false
   };
   const reason = blockReason(command, { ...inJob, cwd: from ?? run.cwd }, {
     appRun,
+    publication: { git: observed(git), exec: observed(run.preApproved.exec) },
     ...options,
     preApproved: {
       ...run.preApproved, ...context, git: observed(git), exec: observed(run.preApproved.exec),
@@ -2397,7 +2439,7 @@ function pinnedMergeCases(t, options) {
     refusals.push({ label, verdict, cause, reads });
   };
   for (const [label, command] of [
-    ['legacy unpinned auto-merge', MERGE],
+    ['legacy unpinned auto-merge', 'gh pr merge --auto --squash --delete-branch 12'],
     ['abbreviated expected head', commandFor(HEAD_COMMIT.slice(0, 12), '12')],
     ['uppercase expected head', commandFor(HEAD_COMMIT.toUpperCase(), '12')],
     ['symbolic expected head', commandFor('HEAD', '12')],
@@ -2438,9 +2480,9 @@ test('929 pins a Codex Herdr pull request merge to the checked head', (t) => {
   assert.ok(pinnedMergeCases(t, {}).includes('git rev-parse --show-toplevel'), 'the verified route reads its bound worktree');
 
   const appRun = { verified: false, appRun: true };
-  assert.equal(pinnedDelivery(MERGE, {}, appRun).reason, '', 'legacy auto-merge');
+  assert.match(pinnedDelivery('gh pr merge --auto --squash --delete-branch 12', {}, appRun).reason, /--match-head-commit/, 'legacy auto-merge');
   assert.equal(pinnedDelivery(PINNED_MERGE, { pinnedPull: PINNED_PULL }, appRun).reason, '', 'pinned merge outside verified Herdr');
-  assert.equal(blockReason(PINNED_MERGE, inJob), '', 'ordinary merge');
+  assert.equal(blockReason(PINNED_MERGE, inJob, CLEAR_PUBLICATION), '', 'ordinary merge');
 });
 
 // existing behaviour: a coordinated Claude Code Herdr job merges as a Codex Herdr job does, only through the pinned merge
@@ -2722,6 +2764,588 @@ test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its
     Object.fromEntries(refused.map((command) => [command, ''])),
     'a session without the Herdr mark',
   );
+});
+
+// A real repository for the settings hold: fetched main holds `MAIN_SETTINGS` and the job base's `scripts/lib/runtimes.mjs`;
+// `tier2` changes the settings file by a Tier 2 tightening (planApproval on), and `earlier` and `held` each by a Tier 4
+// add-on (greptile on), as two commits; the checkout is on job/7 at `tier2`, and `heldCheckout` is a second worktree at
+// `held`. `run(folder)` runs real git there, reads as the guard's injected runners take them.
+const MAIN_SETTINGS = '{"version":1,"waitForOwner":"when-needed"}';
+function settingsHoldRepository(t) {
+  const folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'settings-hold-')));
+  const heldCheckout = realpathSync.native(mkdtempSync(join(tmpdir(), 'settings-hold-worktree-')));
+  t.after(() => {
+    rmSync(heldCheckout, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  });
+  const run = (cwd) => (args) => childProcess.execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnvironment(), stdio: ['ignore', 'pipe', 'pipe'] });
+  const git = (...args) => run(folder)(['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args]).trim();
+  const settingsFile = join(folder, '.agents', 'factory-settings.json');
+  git('init', '-q', '-b', 'main');
+  git('remote', 'add', 'origin', ORIGIN_URL);
+  mkdirSync(join(folder, '.agents'));
+  mkdirSync(join(folder, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(settingsFile, MAIN_SETTINGS);
+  writeFileSync(join(folder, 'scripts', 'lib', 'runtimes.mjs'), readFileSync(new URL('./runtimes.mjs', import.meta.url)));
+  git('add', '.');
+  git('commit', '-q', '-m', 'main');
+  const main = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', main);
+  const commitOn = (settings, note) => {
+    git('checkout', '-q', '--detach', main);
+    writeFileSync(settingsFile, settings);
+    writeFileSync(join(folder, 'note.txt'), note);
+    git('add', '.');
+    git('commit', '-q', '-m', note);
+    return git('rev-parse', 'HEAD');
+  };
+  const greptile = JSON.stringify({ version: 1, waitForOwner: 'when-needed', greptile: true });
+  const tier2 = commitOn(JSON.stringify({ version: 1, waitForOwner: 'when-needed', planApproval: true }), 'tier 2');
+  const earlier = commitOn(greptile, 'earlier');
+  const held = commitOn(greptile, 'held');
+  git('checkout', '-q', '-b', 'job/7', tier2);
+  git('worktree', 'add', '-q', '--detach', heldCheckout, held);
+  const blob = (text) => childProcess.execFileSync('git', ['hash-object', '--stdin'], { cwd: folder, input: text, encoding: 'utf8', env: gitEnvironment() }).trim();
+  return { folder, heldCheckout, run, tier2, earlier, held, blob, mainBlob: (path) => git('rev-parse', `refs/remotes/origin/main:${path}`) };
+}
+
+// A gh double for the settings hold in acme/widgets: pull request 12, also the current branch's, at head `target`, and
+// the commit statuses `statuses` holds by sha, none for any other. `selected` is the repository gh selects where no
+// repository is named, acme/widgets unless given: its pull request 12 is the one `pr view` answers, and an unscoped
+// `repo view` answers it, while a `repo view` naming origin's URL answers acme/widgets. `host` is the GitHub host of the
+// pull request gh selects, github.com, origin's, unless given.
+const settingsHoldGh = (target, statuses, selected = 'acme/widgets', host = 'github.com') => (args) => {
+  if (args[0] === 'repo' && args[1] === 'view') {
+    const repository = args.includes(ORIGIN_URL) ? 'acme/widgets' : selected;
+    return JSON.stringify({ id: repository.toLowerCase() === 'acme/widgets' ? ORIGIN_ID : 'R_other', nameWithOwner: repository, defaultBranchRef: { name: 'main' } });
+  }
+  if (args[0] === 'pr' && args[1] === 'view' && args.includes('--json')) {
+    const fields = args[args.indexOf('--json') + 1].split(',');
+    const selectors = args.slice(2).filter((word, at, words) => !word.startsWith('-') && words[at - 1] !== '--json');
+    const pull = { number: 12, headRefOid: target, baseRefName: 'main', isCrossRepository: false, state: 'OPEN', headRefName: 'job/7', isDraft: false,
+      headRepository: { id: ORIGIN_ID }, url: `https://${host}/${selected}/pull/12` };
+    if (selectors.length === 0 || (selectors.length === 1 && selectors[0] === '12')) {
+      return JSON.stringify(Object.fromEntries(fields.filter((field) => field in pull).map((field) => [field, pull[field]])));
+    }
+  }
+  const status = /^repos\/acme\/widgets\/commits\/([0-9a-f]{40})\/status\?per_page=100$/.exec(args[1] ?? '');
+  if (args[0] === 'api' && status) return statuses[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
+  throw new Error(`unexpected read: gh ${args.join(' ')}`);
+};
+
+// new behaviour: in every session, an ordinary one, a plain run and both Herdr marks, `gh pr ready` (not `--undo`) and
+// `gh pr merge` refuse while the pull request they target, judged at the head GitHub reports for it, holds a settings
+// change past Tier 2 that no owner approval covers, and a merge of an approved change refuses unless it carries
+// `--match-head-commit <that head>`. The approval is the commit status fabraik/owner-settings at that head naming the
+// policy: the SHA-256 of the repository, fetched main's settings blob id and its runtimes.mjs blob id, one per line, so
+// an approval at an earlier head, or under another main settings file or classifier, covers nothing. A ready of a Tier 2
+// target, a merge of one or of an approved change pinned to its head, and `--undo` are admitted, an unpinned merge of
+// either refuses as unpinned as every merge does, and the local HEAD, a Tier 2 commit for the ordinary session and the
+// plain run, never stands in for the target. The expected outcomes come from card #275's acceptance criteria 2
+// and 3 and the tier table at the job base (Tier 2 tightens planApproval; greptile is Tier 4). A refusal reads as
+// `unpinned` where it names --match-head-commit, as `held` where it names settings, and otherwise as itself.
+// new behaviour: gh pr ready's --undo is a boolean flag, whose last value wins and whose `=` value gh reads as true or
+// false, so in every session a ready of a held draft whose final --undo is false marks it ready and is held, and one
+// whose final --undo is true takes it back to draft and is admitted. The expected outcomes come from review finding 3 of
+// card #275's pass 2, gh's ready command (https://github.com/cli/cli/blob/trunk/pkg/cmd/pr/ready/ready.go), which
+// declares --undo with BoolVar, and pflag's boolean value (https://github.com/spf13/pflag/blob/master/bool.go), which
+// parses each value with strconv.ParseBool and keeps the last.
+test('ANTI-REGRESSION: every session marks ready and merges nothing while the pull request it targets holds an unapproved settings change past Tier 2', (t) => {
+  const repo = settingsHoldRepository(t);
+  const policy = ({ settings = repo.mainBlob('.agents/factory-settings.json'), classifier = repo.mainBlob('scripts/lib/runtimes.mjs') } = {}) =>
+    createHash('sha256').update(`acme/widgets\n${settings}\n${classifier}`).digest('hex');
+  const approval = (sha, named) => JSON.stringify({ sha, total_count: 1, statuses: [
+    { context: 'fabraik/owner-settings', state: 'success', target_url: null, description: `Owner approved settings change at policy ${named}` },
+  ] });
+  const current = policy();
+  const verdict = (reason) => {
+    if (reason === '') return 'admitted';
+    if (/cannot be judged|unexpected read/.test(reason)) return reason;
+    if (reason.includes('--match-head-commit')) return 'unpinned';
+    return /\bsettings\b/.test(reason) ? 'held' : reason;
+  };
+  const ready = 'gh pr ready 12';
+  const unpinned = 'gh pr merge --squash 12';
+  const pinned = (head) => `gh pr merge --squash --delete-branch --match-head-commit ${head} 12`;
+  // Each case: its label, the target head, its statuses, and the outcome of a ready, a pinned merge and an unpinned merge.
+  const cases = /** @type {[string, string, Record<string, string>, string, string, string][]} */ ([
+    ['a held target with no approval', repo.held, {}, 'held', 'held', 'held'],
+    ['a held target approved at its head under the current policy', repo.held, { [repo.held]: approval(repo.held, current) }, 'admitted', 'admitted', 'unpinned'],
+    ['a held target approved only at an earlier head', repo.held, { [repo.earlier]: approval(repo.earlier, current) }, 'held', 'held', 'held'],
+    ["a held target approved under another main's settings", repo.held, { [repo.held]: approval(repo.held, policy({ settings: repo.blob('{"version":1,"waitForOwner":"always"}') })) }, 'held', 'held', 'held'],
+    ["a held target approved under another main's classifier", repo.held, { [repo.held]: approval(repo.held, policy({ classifier: repo.blob('export const settingsChangeTiers = () => [];\n') })) }, 'held', 'held', 'held'],
+    ['a Tier 2 target', repo.tier2, {}, 'admitted', 'admitted', 'unpinned'],
+  ]);
+  const undo = ['gh pr ready 12 --undo', 'gh pr ready --undo 12'];
+  // new behaviour: each ready of a held draft with its final --undo value, and its outcome.
+  const undoValues = /** @type {[string, string][]} */ ([
+    ['gh pr ready --undo --undo=false 12', 'held'],
+    ['gh pr ready --undo=false 12', 'held'],
+    ['gh pr ready --undo=true 12', 'admitted'],
+    ['gh pr ready --undo=false --undo 12', 'admitted'],
+  ]);
+  // A Herdr job's saved write-up and published body name the target as their reviewed commit.
+  const reviewed = (head) => edit(CLEAR, `Reviewed commit: ${HEAD_COMMIT}`, `Reviewed commit: ${head}`);
+  const herdrSession = sessionDirectory({}, (remove) => t.after(remove));
+  for (const head of [repo.tier2, repo.earlier, repo.held]) {
+    mkdirSync(join(herdrSession, `.claude/worklog/job_7-review-${head}`), { recursive: true });
+    writeFileSync(join(herdrSession, `.claude/worklog/job_7-review-${head}/body.md`), reviewed(head));
+  }
+  const ordinary = (command, target, statuses, local = repo.folder) => blockReason(command, { ...inJob, cwd: local },
+    /** @type {object} */ ({ publication: { git: repo.run(local), exec: settingsHoldGh(target, statuses) } }));
+  const preApproved = (mark, herdr) => (command, target, statuses) => {
+    const reads = { git: repo.run(repo.folder), exec: settingsHoldGh(target, statuses) };
+    const fixture = herdr
+      ? { cwd: herdrSession, localHead: target, pullBody: reviewed(target), pinnedPull: { ...PINNED_PULL, headRefOid: target, isDraft: command.startsWith('gh pr ready') } }
+      : { localHead: repo.tier2 };
+    return pinnedDelivery(command, { ...fixture, pullRequest: { headRefOid: target }, settingsReads: reads }, mark, { options: { publication: reads } }).reason;
+  };
+  const sessions = /** @type {[string, (command: string, target: string, statuses: Record<string, string>) => string, boolean][]} */ ([
+    ['an ordinary session', ordinary, false],
+    ['a plain run', preApproved({ verified: false }, false), false],
+    ...HERDR_MARKS.map(([mark, options]) => /** @type {[string, (command: string, target: string, statuses: Record<string, string>) => string, boolean]} */ ([mark, preApproved(options, true), true])),
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [session, decide, herdr] of sessions) {
+    for (const [label, target, statuses, readyOutcome, pinnedOutcome, unpinnedOutcome] of cases) {
+      const rows = [[ready, readyOutcome], [pinned(target), pinnedOutcome], ...herdr ? [] : [[unpinned, unpinnedOutcome]]];
+      for (const [command, outcome] of rows) {
+        actual[`${session}, ${label}: ${command}`] = verdict(decide(command, target, statuses));
+        expected[`${session}, ${label}: ${command}`] = outcome;
+      }
+    }
+    for (const command of undo) {
+      actual[`${session}, a held target with no approval: ${command}`] = verdict(decide(command, repo.held, {}));
+      expected[`${session}, a held target with no approval: ${command}`] = 'admitted';
+    }
+    for (const [command, outcome] of undoValues) {
+      actual[`${session}, a held draft with no approval: ${command}`] = verdict(decide(command, repo.held, {}));
+      expected[`${session}, a held draft with no approval: ${command}`] = outcome;
+    }
+  }
+  // The ordinary session names the current branch's pull request by no selector, and its local HEAD is held while the
+  // target is a Tier 2 change.
+  for (const [command, outcome] of [['gh pr ready', 'held'], ['gh pr merge --squash', 'held']]) {
+    actual[`an ordinary session, the current branch's held pull request: ${command}`] = verdict(ordinary(command, repo.held, {}));
+    expected[`an ordinary session, the current branch's held pull request: ${command}`] = outcome;
+  }
+  for (const [command, outcome] of [[ready, 'admitted'], [unpinned, 'unpinned']]) {
+    actual[`an ordinary session, a held local HEAD and a Tier 2 target: ${command}`] = verdict(ordinary(command, repo.tier2, {}, repo.heldCheckout));
+    expected[`an ordinary session, a held local HEAD and a Tier 2 target: ${command}`] = outcome;
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: in an ordinary session and a plain run, a merge of a held target the owner approved is admitted only when
+// it carries `--match-head-commit` with the head GitHub reports for the target, so a pin to another commit refuses as
+// unpinned, and `gh pr ready` and `gh pr merge` of a pull request the guard cannot read, here a gh double whose `pr view`
+// fails, refuse as unreadable. The expected outcomes come from card #275's acceptance criteria 2 and 3 and the plan's
+// "Design". A refusal reads as `unpinned` where it names --match-head-commit and `unreadable` where it says it cannot read.
+test('ANTI-REGRESSION: a merge pinned to another head, and a ready or merge of a pull request the guard cannot read, is refused', (t) => {
+  const repo = settingsHoldRepository(t);
+  const policy = createHash('sha256').update(`acme/widgets\n${repo.mainBlob('.agents/factory-settings.json')}\n${repo.mainBlob('scripts/lib/runtimes.mjs')}`).digest('hex');
+  const approved = { [repo.held]: JSON.stringify({ sha: repo.held, total_count: 1, statuses: [
+    { context: 'fabraik/owner-settings', state: 'success', target_url: null, description: `Owner approved settings change at policy ${policy}` },
+  ] }) };
+  const unreadableGh = (args) => {
+    if (args[0] === 'pr' && args[1] === 'view') throw new Error('gh: pull request not found');
+    return settingsHoldGh(repo.held, approved)(args);
+  };
+  const verdict = (reason) => {
+    if (reason === '') return 'admitted';
+    if (reason.includes('--match-head-commit')) return 'unpinned';
+    return /cannot read/.test(reason) ? 'unreadable' : reason;
+  };
+  const sessions = /** @type {[string, (command: string, exec: (args: string[]) => string) => string][]} */ ([
+    ['an ordinary session', (command, exec) => blockReason(command, { ...inJob, cwd: repo.folder },
+      /** @type {object} */ ({ publication: { git: repo.run(repo.folder), exec } }))],
+    ['a plain run', (command, exec) => {
+      const reads = { git: repo.run(repo.folder), exec };
+      return pinnedDelivery(command, { localHead: repo.tier2, pullRequest: { headRefOid: repo.held }, settingsReads: reads }, { verified: false }, { options: { publication: reads } }).reason;
+    }],
+  ]);
+  const anotherHead = 'f'.repeat(40);
+  const merge = (head) => `gh pr merge --squash --match-head-commit ${head} 12`;
+  const actual = {};
+  const expected = {};
+  for (const [session, decide] of sessions) {
+    const readable = settingsHoldGh(repo.held, approved);
+    const rows = /** @type {[string, (args: string[]) => string, string][]} */ ([
+      [merge(repo.held), readable, 'admitted'],
+      [merge(anotherHead), readable, 'unpinned'],
+      ['gh pr ready 12', unreadableGh, 'unreadable'],
+      [merge(repo.held), unreadableGh, 'unreadable'],
+    ]);
+    for (const [command, exec, outcome] of rows) {
+      const label = `${session}, ${exec === readable ? 'readable' : 'unreadable'}: ${command}`;
+      actual[label] = verdict(decide(command, exec));
+      expected[label] = outcome;
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// The settings approval of `repo`'s held head under its current policy, as the commit statuses settingsHoldGh takes.
+const settingsApproved = (repo) => {
+  const policy = createHash('sha256').update(`acme/widgets\n${repo.mainBlob('.agents/factory-settings.json')}\n${repo.mainBlob('scripts/lib/runtimes.mjs')}`).digest('hex');
+  return { [repo.held]: JSON.stringify({ sha: repo.held, total_count: 1, statuses: [
+    { context: 'fabraik/owner-settings', state: 'success', target_url: null, description: `Owner approved settings change at policy ${policy}` },
+  ] }) };
+};
+
+// The ordinary session and the plain run deciding `command` with the settings hold's reads `git` and `exec` of `repo`,
+// the plain run's own pull request at `target`.
+const settingsSessions = (repo) => /** @type {[string, (command: string, target: string, exec: (args: string[]) => string, git?: (args: string[]) => string) => string][]} */ ([
+  ['an ordinary session', (command, target, exec, git = repo.run(repo.folder)) => blockReason(command, { ...inJob, cwd: repo.folder },
+    /** @type {object} */ ({ publication: { git, exec } }))],
+  ['a plain run', (command, target, exec, git = repo.run(repo.folder)) => {
+    const reads = { git, exec };
+    return pinnedDelivery(command, { localHead: repo.tier2, pullRequest: { headRefOid: target }, settingsReads: reads }, { verified: false }, { options: { publication: reads } }).reason;
+  }],
+]);
+
+// new behaviour: the settings policy binds the repository whose fetched origin/main gives the settings file and the
+// classifier, and gh picks the pull request a bare number names from its own default repository, which a `gh repo
+// set-default` or a second remote can make another one. So an ordinary session's ready or merge refuses, with one fixed
+// line that quotes nothing from the reply, where the pull request gh selects lives in another repository than origin's,
+// even when that pull request's head is a Tier 2 change or an approved held change of origin's; the same pull request in
+// origin, named in any letter case as GitHub names repositories, is admitted. The expected outcomes come from review
+// finding A of card #275 (round 1) and acceptance criterion 2. An outcome reads `admitted` or `refused`, and a refusal
+// caused by a read the double does not answer reads as itself.
+// new behaviour: a repository is its host as well as its owner and name, so a pull request gh selects at
+// https://github.example/acme/widgets, on another GitHub host than origin's github.com/acme/widgets, is refused with the
+// same fixed line. The expected outcomes come from review finding 3 of card #275 (repair pass 1) and gh's own repository
+// form, `-R, --repo [HOST/]OWNER/REPO` in `gh help pr merge`.
+test('ANTI-REGRESSION: a ready or merge refuses with a fixed line where the pull request gh selects lives outside the repository whose fetched main gives the settings policy', (t) => {
+  const repo = settingsHoldRepository(t);
+  const approved = settingsApproved(repo);
+  const decide = (command, target, selected, host) => blockReason(command, { ...inJob, cwd: repo.folder },
+    /** @type {object} */ ({ publication: { git: repo.run(repo.folder), exec: settingsHoldGh(target, approved, selected, host) } }));
+  const rows = /** @type {[string, string, string, string | undefined, string][]} */ ([
+    ['gh pr ready 12', repo.tier2, 'other/widgets', undefined, 'refused'],
+    ['gh pr ready', repo.tier2, 'other/widgets', undefined, 'refused'],
+    [`gh pr merge --squash --match-head-commit ${repo.tier2} 12`, repo.tier2, 'other/widgets', undefined, 'refused'],
+    [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held, 'other/widgets', undefined, 'refused'],
+    ['gh pr ready 12', repo.tier2, 'acme/widgets', 'github.example', 'refused'],
+    [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held, 'acme/widgets', 'github.example', 'refused'],
+    ['gh pr ready 12', repo.tier2, 'acme/widgets', undefined, 'admitted'],
+    ['gh pr ready 12', repo.tier2, 'ACME/Widgets', undefined, 'admitted'],
+    [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held, 'acme/widgets', undefined, 'admitted'],
+  ]);
+  const actual = {};
+  const expected = {};
+  const refusals = new Set();
+  for (const [command, target, selected, host, outcome] of rows) {
+    const reason = decide(command, target, selected, host);
+    if (reason !== '') refusals.add(reason);
+    const label = `gh selects ${host === undefined ? '' : `${host}/`}${selected}, ${target === repo.held ? 'an approved held head' : 'a Tier 2 head'}: ${command}`;
+    actual[label] = reason === '' ? 'admitted' : /unexpected read/.test(reason) ? reason : 'refused';
+    expected[label] = outcome;
+  }
+  // new behaviour: DNS host names are case-insensitive (RFC 4343) and gh reports the pull request URL host in lower case,
+  // so an origin whose fetch URL spells the host in mixed case names the same repository, and the same ready and pinned
+  // merge are admitted, never refused with the fixed other-repository line.
+  for (const mixedCase of ['https://GitHub.com/acme/widgets.git', 'git@GitHub.com:acme/widgets.git']) {
+    repo.run(repo.folder)(['remote', 'set-url', 'origin', mixedCase]);
+    for (const [command, target] of [['gh pr ready 12', repo.tier2], [`gh pr merge --squash --match-head-commit ${repo.held} 12`, repo.held]]) {
+      const reason = decide(command, target, 'acme/widgets', undefined);
+      const label = `origin ${mixedCase}, gh selects acme/widgets: ${command}`;
+      actual[label] = reason === '' ? 'admitted' : reason;
+      expected[label] = 'admitted';
+    }
+  }
+  assert.deepEqual(actual, expected);
+  assert.equal(refusals.size, 1, `one fixed refusal line: ${[...refusals].join(' | ')}`);
+  assert.doesNotMatch([...refusals][0], /other\/widgets|github\.example/i, 'the refusal quotes nothing from the reply');
+});
+
+// new behaviour: `gh pr merge --disable-auto` is held like any merge while the pull request it targets holds a settings
+// change past Tier 2 that no owner approval covers, in an ordinary session or a plain run, and is refused as unreadable
+// where its settings verdict cannot be judged (fetched main unreadable), exactly as a merge of the same targets is; the
+// owner cancels such an auto-merge on GitHub. An unpinned --disable-auto of a Tier 2 target is refused as unpinned, as
+// every merge is, and the repository guard still refuses a --disable-auto aimed at another repository. The expected
+// outcomes come from the owner's answer after repair pass 1 of card #275, which dropped the round 1 exemption so a
+// cancellation is held like any merge, and his answer after pass 2 requiring every merge pinned. An outcome reads `held`
+// where the refusal names settings, `unreadable` where it says it cannot judge or read, `other repository` where it names
+// --repo, `unpinned` where it names --match-head-commit, and otherwise as itself.
+test('ANTI-REGRESSION: gh pr merge --disable-auto is held like any merge while a settings change past Tier 2 waits, and the repository guard still judges it', (t) => {
+  const repo = settingsHoldRepository(t);
+  const unjudgeable = (args) => {
+    if (args.includes('refs/remotes/origin/main^{commit}')) throw new Error('fatal: needed a single revision');
+    return repo.run(repo.folder)(args);
+  };
+  const verdict = (reason) => {
+    if (reason === '') return 'admitted';
+    if (/cannot be judged|cannot read/.test(reason)) return 'unreadable';
+    if (/(?:^|\s)(?:-R|--repo)\b|another repository|only on this repository/.test(reason)) return 'other repository';
+    if (reason.includes('--match-head-commit')) return 'unpinned';
+    return /\bsettings\b/.test(reason) ? 'held' : reason;
+  };
+  const rows = /** @type {[string, string, ((args: string[]) => string) | undefined, string, string][]} */ ([
+    ['gh pr merge --disable-auto 12', repo.held, undefined, 'a held target', 'held'],
+    ['gh pr merge 12 --disable-auto', repo.held, undefined, 'a held target', 'held'],
+    ['gh pr merge --disable-auto', repo.held, undefined, "the current branch's held target", 'held'],
+    ['gh pr merge --disable-auto 12', repo.held, unjudgeable, 'an unjudgeable target', 'unreadable'],
+    ['gh pr merge --disable-auto 12', repo.tier2, undefined, 'a Tier 2 target', 'unpinned'],
+    ['gh pr merge --squash 12', repo.held, undefined, 'a held target', 'held'],
+    ['gh pr merge --squash 12', repo.held, unjudgeable, 'an unjudgeable target', 'unreadable'],
+    ['gh pr merge --disable-auto --repo other/thing 12', repo.held, undefined, 'a held target', 'other repository'],
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [session, decide] of settingsSessions(repo)) {
+    for (const [command, target, git, label, outcome] of rows) {
+      actual[`${session}, ${label}: ${command}`] = verdict(decide(command, target, settingsHoldGh(target, {}), git));
+      expected[`${session}, ${label}: ${command}`] = outcome;
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: GitHub's auto-merge merges whatever head the pull request has once its checks pass, so a later push
+// would ride a merge armed on a judged head. So in an ordinary session and a plain run `gh pr merge --auto` is refused
+// unless it carries `--match-head-commit` with the head GitHub reports for the pull request it targets, in either
+// spelling, whatever that pull request's settings change: none, a Tier 2 change, or an approved held one; a pin to
+// another head is refused too. The expected outcomes come from review finding F of card #275 (round 1) and the owner's
+// answer requiring every auto-merge pinned to the judged commit. A refusal reads as `unpinned` where it names
+// --match-head-commit, and otherwise as itself.
+// new behaviour: --auto and --match-head-commit count only as gh reads them, so `--auto=false` arms nothing, a word that
+// is the value of a value-taking option such as --subject is that option's text, never --auto or a pin, and a real
+// --auto whose only pin is such a value is refused as unpinned. The expected outcomes come from review
+// finding 1 of card #275 (repair pass 1) and gh's own option table, `gh help pr merge`: `--auto[=true|false]`,
+// `-t, --subject text` and `--match-head-commit SHA`, the table PULL_VALUE_FLAGS in unsafe-git.mjs keeps.
+// new behaviour: on a branch whose merge queue is required, gh can arm a merge without --auto while checks are pending,
+// so a merge without --auto is refused as unpinned too, a pull request with no settings change included, an `--auto=false`
+// and a --subject whose value is `--auto` among them, and the same merge pinned to the head GitHub reports is admitted.
+// The expected outcomes come from review finding 2 of card #275's pass 2, gh's own merge manual
+// (https://cli.github.com/manual/gh_pr_merge), and the owner's answer after pass 2 requiring every merge pinned.
+test('ANTI-REGRESSION: every auto-merge is refused unless pinned to the head GitHub reports for the pull request it targets, whatever its settings change', (t) => {
+  const repo = settingsHoldRepository(t);
+  const approved = settingsApproved(repo);
+  const main = repo.run(repo.folder)(['rev-parse', 'refs/remotes/origin/main']).trim();
+  const another = 'f'.repeat(40);
+  const verdict = (reason) => (reason === '' ? 'admitted' : reason.includes('--match-head-commit') ? 'unpinned' : reason);
+  const rows = /** @type {[string, string, string, string][]} */ ([
+    ['no settings change', main, 'gh pr merge --auto --squash 12', 'unpinned'],
+    ['no settings change', main, 'gh pr merge --auto --squash', 'unpinned'],
+    ['no settings change', main, `gh pr merge --auto --squash --match-head-commit ${main} 12`, 'admitted'],
+    ['no settings change', main, 'gh pr merge --squash 12', 'unpinned'],
+    ['no settings change', main, `gh pr merge --squash --match-head-commit ${main} 12`, 'admitted'],
+    ['no settings change', main, 'gh pr merge --auto=false --squash 12', 'unpinned'],
+    ['no settings change', main, 'gh pr merge --squash --subject --auto 12', 'unpinned'],
+    ['no settings change', main, 'gh pr merge --auto --squash --subject --match-head-commit 12', 'unpinned'],
+    ['no settings change', main, `gh pr merge --auto --squash --subject --match-head-commit=${main} 12`, 'unpinned'],
+    ['a Tier 2 change', repo.tier2, 'gh pr merge --auto --squash --delete-branch 12', 'unpinned'],
+    ['a Tier 2 change', repo.tier2, `gh pr merge --squash --auto --match-head-commit=${repo.tier2} 12`, 'admitted'],
+    ['a Tier 2 change', repo.tier2, `gh pr merge --auto --squash --match-head-commit ${another} 12`, 'unpinned'],
+    ['an approved held change', repo.held, 'gh pr merge --auto --squash 12', 'unpinned'],
+    ['an approved held change', repo.held, `gh pr merge --auto --squash --match-head-commit ${repo.held} 12`, 'admitted'],
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [session, decide] of settingsSessions(repo)) {
+    for (const [label, target, command, outcome] of rows) {
+      actual[`${session}, ${label}: ${command}`] = verdict(decide(command, target, settingsHoldGh(target, approved)));
+      expected[`${session}, ${label}: ${command}`] = outcome;
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: gh keeps the last of a repeated flag's values, so a merge naming `--match-head-commit` twice could pass
+// the guard on its first value while GitHub merges under the second, an empty one included, which pins nothing. So in
+// every session, ordinary, plain run and both Herdr marks, a `gh pr merge` carrying --match-head-commit more than once is
+// refused in the spaced, `=` and empty spellings, for an approved held target and a Tier 2 one, while the same merge
+// pinned once to the target's head is admitted. The expected outcomes come from review finding I of card #275 (round 1)
+// and acceptance criterion 2. An outcome reads `admitted` or `refused`, and a refusal caused by a read a double does not
+// answer, or a verdict that cannot be judged, reads as itself.
+test('ANTI-REGRESSION: a merge naming --match-head-commit more than once is refused in every session and spelling', (t) => {
+  const repo = settingsHoldRepository(t);
+  const approved = settingsApproved(repo);
+  // The Herdr job's saved write-up and published body name the target as their reviewed commit, as in the first settings
+  // hold test above, whose fixture is local to it.
+  const reviewed = (head) => edit(CLEAR, `Reviewed commit: ${HEAD_COMMIT}`, `Reviewed commit: ${head}`);
+  const herdrSession = sessionDirectory({}, (remove) => t.after(remove));
+  for (const head of [repo.tier2, repo.held]) {
+    mkdirSync(join(herdrSession, `.claude/worklog/job_7-review-${head}`), { recursive: true });
+    writeFileSync(join(herdrSession, `.claude/worklog/job_7-review-${head}/body.md`), reviewed(head));
+  }
+  const herdr = (options) => (command, target, exec) => {
+    const reads = { git: repo.run(repo.folder), exec };
+    const fixture = { cwd: herdrSession, localHead: target, pullBody: reviewed(target), pinnedPull: { ...PINNED_PULL, headRefOid: target }, pullRequest: { headRefOid: target }, settingsReads: reads };
+    return pinnedDelivery(command, fixture, options, { options: { publication: reads } }).reason;
+  };
+  const sessions = [
+    ...settingsSessions(repo),
+    ...HERDR_MARKS.map(([mark, options]) => /** @type {[string, (command: string, target: string, exec: (args: string[]) => string) => string]} */ ([mark, herdr(options)])),
+  ];
+  const pins = (head) => /** @type {[string, string][]} */ ([
+    [`--match-head-commit ${head}`, 'admitted'],
+    [`--match-head-commit ${head} --match-head-commit ${head}`, 'refused'],
+    [`--match-head-commit ${head} --match-head-commit=${head}`, 'refused'],
+    [`--match-head-commit ${head} --match-head-commit=`, 'refused'],
+    [`--match-head-commit=${head} --match-head-commit=`, 'refused'],
+  ]);
+  const verdict = (reason) => (reason === '' ? 'admitted' : /unexpected read|cannot be judged/.test(reason) ? reason : 'refused');
+  const actual = {};
+  const expected = {};
+  for (const [session, decide] of sessions) {
+    for (const [label, target] of [['an approved held target', repo.held], ['a Tier 2 target', repo.tier2]]) {
+      for (const [pin, outcome] of pins(target)) {
+        const command = `gh pr merge --squash --delete-branch ${pin} 12`;
+        actual[`${session}, ${label}: ${command}`] = verdict(decide(command, target, settingsHoldGh(target, approved)));
+        expected[`${session}, ${label}: ${command}`] = outcome;
+      }
+    }
+  }
+  // new behaviour: only a real --match-head-commit option counts as a pin, so in every session, ordinary, plain run and
+  // both Herdr marks, a merge whose --subject value is the text `--match-head-commit` and which names one real pin to the
+  // target's head is admitted, and the same merge naming two real pins is still refused. The expected outcomes come from
+  // review finding 5 of card #275's pass 2 and gh's own option table, `gh help pr merge`: `-t, --subject text` takes the
+  // next word as its value.
+  for (const [session, decide] of sessions) {
+    for (const [label, target] of [['an approved held target', repo.held], ['a Tier 2 target', repo.tier2]]) {
+      for (const [pin, outcome] of [
+        [`--subject --match-head-commit --match-head-commit ${target}`, 'admitted'],
+        [`--subject --match-head-commit --match-head-commit ${target} --match-head-commit ${target}`, 'refused'],
+      ]) {
+        const command = `gh pr merge --squash --delete-branch ${pin} 12`;
+        actual[`${session}, ${label}: ${command}`] = verdict(decide(command, target, settingsHoldGh(target, approved)));
+        expected[`${session}, ${label}: ${command}`] = outcome;
+      }
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: Antigravity discards a hook that outruns its `timeout`, in seconds, and the call proceeds unjudged
+// (https://antigravity.google/docs/hooks/?tab=cli#timeouts-and-failure-behavior), so the git guard's time limit in
+// .agents/plugins/fabraik-guard/hooks.json exceeds the worst case of the reads the settings hold makes for one ready or
+// merge. The longest path is a ready or pinned merge of an owner-approved held change, which reads every step: each read
+// the settings hold runs through its injected git and gh runners is counted, plus the one classifier run
+// judgeSettingsChange in merge-evidence.mjs starts itself. Each read is bounded by the one timeout merge-evidence.mjs
+// exports as SETTINGS_READ_TIMEOUT_MS for defaultRunner's reads and that classifier run. The expected outcome comes from
+// review finding 4 of card #275's pass 2 and the owner's answer: a guard time limit longer than its reads.
+// The classifier run goes through no injected runner, so it is counted here.
+const CLASSIFIER_RUNS = 1;
+test("ANTI-REGRESSION: the Antigravity guard's time limit exceeds the worst case of the settings hold's reads for one ready or merge", (t) => {
+  const readTimeout = Reflect.get(mergeEvidenceModule, 'SETTINGS_READ_TIMEOUT_MS');
+  assert.ok(typeof readTimeout === 'number' && readTimeout > 0, `merge-evidence.mjs exports SETTINGS_READ_TIMEOUT_MS as a positive number: ${readTimeout}`);
+  const repo = settingsHoldRepository(t);
+  const approved = settingsApproved(repo);
+  let reads = 0;
+  const counted = (read) => (args) => {
+    reads += 1;
+    return read(args);
+  };
+  const readsOf = (command) => {
+    reads = 0;
+    const reason = blockReason(command, { ...inJob, cwd: repo.folder },
+      /** @type {object} */ ({ publication: { git: counted(repo.run(repo.folder)), exec: counted(settingsHoldGh(repo.held, approved)) } }));
+    assert.equal(reason, '', `${command} takes the longest path, judged and admitted`);
+    return reads + CLASSIFIER_RUNS;
+  };
+  const worst = Math.max(readsOf('gh pr ready 12'), readsOf(`gh pr merge --squash --match-head-commit ${repo.held} 12`)) * readTimeout;
+  const hooks = JSON.parse(readFileSync(new URL('../../.agents/plugins/fabraik-guard/hooks.json', import.meta.url), 'utf8'));
+  const [{ timeout }] = hooks['fabraik-git-guard'].PreToolUse.find(({ matcher }) => matcher === 'run_command').hooks;
+  assert.ok(timeout * 1000 > worst, `the guard's hook time limit ${timeout} s exceeds the settings hold's worst case ${worst / 1000} s`);
+});
+
+// new behaviour: a home's enrolled repository can have several home job worktrees, every one of the same origin and so
+// the same fetched main, so a home `gh pr ready --repo` of it is judged for the settings hold in one of them rather than
+// refused for having more than one: a pull request with no settings change is admitted, and one whose reply cannot be
+// read is refused as unreadable, which shows the hold was judged. The expected outcomes come from review finding J of
+// card #275 (round 1): the hold must not refuse the home ready it only judges. The reads answer every home job worktree
+// alike, with origin acme-org/proj. An outcome reads `unreadable` where the refusal says it cannot read, and otherwise
+// `admitted` or the reason itself.
+test('ANTI-REGRESSION: a home ready with two home job worktrees of one origin is judged for the settings hold, not refused', () => {
+  const entries = [
+    { path: join(ROOT, 'worktrees', 'proj', 'job-7'), head: H1, branch: 'refs/heads/job/7', repository: 'Acme-Org/proj' },
+    { path: join(ROOT, 'worktrees', 'proj', 'job-9'), head: H3, branch: 'refs/heads/job/9', repository: 'acme-org/proj' },
+  ];
+  const origin = 'https://github.com/acme-org/proj.git';
+  const git = (args) => {
+    const call = args.join(' ');
+    if (call === '--no-replace-objects rev-parse --verify --quiet refs/remotes/origin/main^{commit}') return `${'a'.repeat(40)}\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'ls-tree') return `100644 ${'e'.repeat(40)} .agents/factory-settings.json\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'cat-file' && args[2] === '-e') return '';
+    if (call === 'remote get-url --push --all origin' || call === 'remote get-url origin') return `${origin}\n`;
+    throw new Error(`unexpected read: git ${call}`);
+  };
+  const exec = (readable) => (args) => {
+    if (args[0] === 'repo' && args[1] === 'view') return JSON.stringify({ id: 'R_proj', nameWithOwner: 'acme-org/proj', defaultBranchRef: { name: 'main' } });
+    if (args[0] === 'pr' && args[1] === 'view' && args.includes('--json')) {
+      if (!readable) throw new Error('gh: pull request not found');
+      const pull = { number: 12, headRefOid: HEAD_COMMIT, baseRefName: 'main', isCrossRepository: false, state: 'OPEN', url: 'https://github.com/acme-org/proj/pull/12' };
+      return JSON.stringify(Object.fromEntries(args[args.indexOf('--json') + 1].split(',').filter((field) => field in pull).map((field) => [field, pull[field]])));
+    }
+    throw new Error(`unexpected read: gh ${args.join(' ')}`);
+  };
+  const decide = (readable) => blockReason('gh pr ready --repo github.com/acme-org/proj 12', inRoot,
+    /** @type {object} */ ({ homeJobs: () => entries, env: {}, publication: { git, exec: exec(readable) } }));
+  const verdict = (reason) => (reason === '' ? 'admitted' : /cannot read/.test(reason) ? 'unreadable' : reason);
+  assert.deepEqual({ readable: verdict(decide(true)), unreadable: verdict(decide(false)) }, { readable: 'admitted', unreadable: 'unreadable' });
+});
+
+// new behaviour: the owner's settings approval is the commit status fabraik/owner-settings, so no session, ordinary,
+// plain run or Herdr, writes it through `gh api` in the plain forms the deferral rule reads (any letter case of the
+// context, any field flag, any method but GET), and its refusal names the verb the owner approves through, settings.mjs
+// `approve-settings`; a Herdr job never runs that verb, by node in either plain spelling or as the script. A GET read, a
+// status of another context, the deferral context outside a Herdr job, a mention of the verb, a settings save, and
+// `approve-settings` in a session without the Herdr mark, which meets the owner's permission prompt instead, stay open.
+// The expected outcomes come from card #275's acceptance criterion 3, the plan's "Who may write" and the owner's answer
+// to review round 1 moving the verb into scripts/settings.mjs. A refusal reads as `refused` where it names settings, and
+// otherwise as itself; a raw write's refusal is also checked for naming the verb.
+test('ANTI-REGRESSION: no session writes the settings approval status raw, and a Herdr job never runs approve-settings', (t) => {
+  const cwd = sessionDirectory({ 'body.md': CLEAR }, (remove) => t.after(remove));
+  const statuses = `repos/acme/widgets/statuses/${HEAD_COMMIT}`;
+  const description = `'description=Owner approved settings change at policy ${'a'.repeat(64)}'`;
+  const rawWrites = [
+    `gh api ${statuses} -f state=success -f context=fabraik/owner-settings -f ${description}`,
+    `gh api ${statuses} -F state=success -F context=fabraik/owner-settings -F ${description}`,
+    `gh api ${statuses} --field state=success --field context=fabraik/owner-settings --field ${description}`,
+    `gh api ${statuses} --raw-field state=success --raw-field context=fabraik/owner-settings --raw-field ${description}`,
+    `gh api ${statuses} -f state=success -f context=FABRAIK/OWNER-SETTINGS -f ${description}`,
+    `gh api -X POST ${statuses} -f context=fabraik/owner-settings`,
+  ];
+  const verb = `approve-settings --pull=12 --head=${HEAD_COMMIT} --base=${'b'.repeat(64)}`;
+  const runsVerb = [`node scripts/settings.mjs ${verb}`, `node ./scripts/settings.mjs ${verb}`, `scripts/settings.mjs ${verb}`];
+  const open = [
+    `gh api -X GET ${statuses} -f context=fabraik/owner-settings`,
+    `gh api --method get ${statuses} -f context=fabraik/owner-settings`,
+    `gh api ${statuses} -f state=success -f context=ci/tests -f 'description=All tests passed'`,
+    'echo scripts/settings.mjs approve-settings 12',
+    'grep approve-settings scripts/settings.mjs',
+    'node --check scripts/settings.mjs approve-settings 12',
+    'node scripts/settings.mjs main waitForOwner=always',
+  ];
+  const deferral = `gh api ${statuses} -f state=success -f context=fabraik/owner-deferral -f 'description=Owner approved 1 deferred finding at review ${'a'.repeat(64)}'`;
+  const verdict = (reason) => (reason === '' ? 'admitted' : /\bsettings\b/.test(reason) ? 'refused' : reason);
+  const sessions = /** @type {[string, (command: string) => string, boolean][]} */ ([
+    ['an ordinary session', (command) => blockReason(command, inJob), false],
+    ['a plain run', (command) => pinnedDelivery(command, { cwd }, { verified: false }).reason, false],
+    ...HERDR_MARKS.map(([mark, options]) => /** @type {[string, (command: string) => string, boolean]} */ ([mark, (command) => pinnedDelivery(command, { cwd }, options).reason, true])),
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [session, decide, herdr] of sessions) {
+    const rows = [
+      ...rawWrites.map((command) => [command, 'refused']),
+      ...runsVerb.map((command) => [command, herdr ? 'refused' : 'admitted']),
+      ...open.map((command) => [command, 'admitted']),
+      ...herdr ? [] : [[deferral, 'admitted']],
+    ];
+    for (const [command, outcome] of rows) {
+      actual[`${session}: ${command}`] = verdict(decide(command));
+      expected[`${session}: ${command}`] = outcome;
+    }
+    for (const command of rawWrites) {
+      actual[`${session}: ${command} names the verb`] = decide(command).includes('settings.mjs approve-settings');
+      expected[`${session}: ${command} names the verb`] = true;
+    }
+  }
+  assert.deepEqual(actual, expected);
 });
 
 test('929 pins a Codex Herdr direct push to the checked squash', (t) => {

@@ -1,8 +1,9 @@
 // Merge-on-evidence policy for a run session's card and origin repository. The board reads reviewHolds before
 // consulting the card's marker. The guard's publishCheck keeps a run session's publish in its own checkout and origin,
 // its push on its own branch, and its ready and merge off a card carrying show-me-first; a Herdr job also readies, merges and pushes main
-// only at the head its review named.
-// Git and GitHub reads are injected at the command boundary and default to a 15 s timeout per read.
+// only at the head its review named. pullSettingsRefusal keeps every session's ready and merge off a pull request whose
+// settings change past Tier 2 the owner has not approved.
+// Git and GitHub reads are injected at the command boundary and default to SETTINGS_READ_TIMEOUT_MS per read.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -14,7 +15,7 @@ import { longRealpath } from './factory-sync.mjs';
 import { jobWorklogDir } from './home-project.mjs';
 import { ghExecutable, gitExecutable } from './posix-shell.mjs';
 import { parseReceipt } from './run-receipt.mjs';
-import { CLAUDE_FALLBACK_MODELS, readSettingsHeader, RUNTIMES } from './runtimes.mjs';
+import { CLAUDE_FALLBACK_MODELS, readSettingsHeader, RUNTIMES, SETTINGS_PATH } from './runtimes.mjs';
 
 // The saved write-up in a job's review folder: its screenshot files, the HTML comments taken out before it is read,
 // and whether its Evidence says there is no visual change.
@@ -35,6 +36,9 @@ const UPLOADED_IMAGE_ALT = /!\[([^\]\n]*)\]\(https:\/\/github\.com\/user-attachm
 const REFUSAL = 'a pre-approved run session ';
 // One GraphQL reply carries up to 100 comment bodies; Node's 1 MiB default would refuse a valid read.
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+// The time limit of each git, gh and classifier read a default runner or the settings verdict makes; the Antigravity
+// guard's hook time limit must exceed the settings hold's reads at this limit, or Antigravity drops the hook unjudged.
+export const SETTINGS_READ_TIMEOUT_MS = 15_000;
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const CARD_LABELS = 'labels(first: 100) { pageInfo { hasNextPage } nodes { name } }';
@@ -177,7 +181,7 @@ export function defaultRunner(file, name, { cwd, env, strictUtf8 = false }) {
   return (args, captureBytes) => {
     if (!file) throw new Error(`found no ${name} in an absolute PATH entry`);
     try {
-      const result = execFileSync(file, args, { cwd, env, encoding: strictUtf8 || captureBytes ? 'buffer' : 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000, maxBuffer: MAX_OUTPUT_BYTES });
+      const result = execFileSync(file, args, { cwd, env, encoding: strictUtf8 || captureBytes ? 'buffer' : 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: SETTINGS_READ_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES });
       if (typeof result === 'string') return result;
       if (strictUtf8) return STRICT_UTF8.decode(result);
       captureBytes?.(result);
@@ -302,6 +306,20 @@ export function readOrigin({ git }) {
   return fetchUrl;
 }
 
+// The GitHub host of origin's fetch URL `fetchUrl`, lower-cased, a host under github.com, such as ssh.github.com, read as
+// github.com as gh normalises it, or undefined for a URL that names no host, such as a local path.
+function originHost(fetchUrl) {
+  let host = /^(?:[^/@:\s]+@)?([^/@:\s]+):(?!\/\/)/.exec(fetchUrl)?.[1];
+  if (host === undefined) {
+    try {
+      host = new URL(fetchUrl).hostname || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return host?.toLowerCase().replace(/^.+\.github\.com$/, 'github.com');
+}
+
 export class OriginLookupUnavailable extends Error {}
 
 // Publication retains its existing remote reads; a prepared origin must still match before provider lookup.
@@ -332,7 +350,7 @@ export function originRepository({ git, exec, origin }) {
     || !isText(defaultBranch) || !/^\S+$/.test(defaultBranch)) {
     throw new OriginLookupUnavailable(INVALID_ORIGIN_REPOSITORY_METADATA);
   }
-  return { id: repository.id, nameWithOwner: repository.nameWithOwner, defaultBranch, origin: fetchUrl };
+  return { id: repository.id, nameWithOwner: repository.nameWithOwner, host: originHost(fetchUrl), defaultBranch, origin: fetchUrl };
 }
 
 // Writes `text` to a file in a fresh temporary folder, passes its path to `write`, and removes the folder after.
@@ -428,8 +446,8 @@ export const showFirstAmong = (card, labels) => {
 };
 
 // The reasons finished work waits for the owner, in the order they are reported: the five a write-up holds, which
-// waitReasons reads, then the two withHolds adds.
-export const WAIT_REASONS = ['check', 'screenshot', 'beyond-card', 'sign-off', 'hard-to-undo', 'on-screen', SHOW_FIRST];
+// waitReasons reads, then the three withHolds adds.
+export const WAIT_REASONS = ['check', 'screenshot', 'beyond-card', 'sign-off', 'hard-to-undo', 'on-screen', 'settings', SHOW_FIRST];
 
 // The line that follows them where fetched main's wait level is always.
 export const EVERY_CARD_WAITS = 'every card waits for you: waitForOwner is always';
@@ -437,13 +455,15 @@ export const EVERY_CARD_WAITS = 'every card waits for you: waitForOwner is alway
 // The write-up's reasons a Herdr job still waits on: the ones the job itself must put right.
 export const HERDR_HOLDS = ['check', 'screenshot'];
 
-// `reasons`, held reasons in WAIT_REASONS order, with what the wait level and the card add: on-screen where the level
-// is on-screen and the work is on screen, SHOW_FIRST where the card carries that marker, then EVERY_CARD_WAITS where
-// the level is always. With `herdr`, for a job a Herdr coordinator started, only the card's marker holds for the
-// owner: of `reasons` only HERDR_HOLDS are kept, and the wait level adds nothing.
-export function withHolds(reasons, { level, onScreen, marked, herdr = false }) {
+// `reasons`, held reasons in WAIT_REASONS order, with what the wait level, the settings verdict and the card add:
+// on-screen where the level is on-screen and the work is on screen, settings where `settingsHeld` says a settings change
+// past Tier 2 is unapproved (settingsOwed), SHOW_FIRST where the card carries that marker, then EVERY_CARD_WAITS where
+// the level is always. With `herdr`, for a job a Herdr coordinator started, only the settings change and the card's
+// marker hold for the owner: of `reasons` only HERDR_HOLDS are kept, and the wait level adds nothing.
+export function withHolds(reasons, { level, onScreen, marked, settingsHeld = false, herdr = false }) {
   const held = new Set(herdr ? [...reasons].filter((reason) => HERDR_HOLDS.includes(reason)) : reasons);
   if (!herdr && level === 'on-screen' && onScreen) held.add('on-screen');
+  if (settingsHeld) held.add('settings');
   if (marked) held.add(SHOW_FIRST);
   const ordered = WAIT_REASONS.filter((reason) => held.has(reason));
   return !herdr && level === 'always' ? [...ordered, EVERY_CARD_WAITS] : ordered;
@@ -622,11 +642,10 @@ export const reviewFingerprint = (body, source) => {
   return createHash('sha256').update(lines.slice(start).join('\n')).digest('hex');
 };
 
-// The owner's approval at `head` as { count, fingerprint }, or null where no status has the deferral context or its
-// latest state is not success. It throws a one-line reason for a reply it cannot trust, so an unreadable approval never
-// reads as given or as absent.
-/** @returns {{ count: bigint, fingerprint: string } | null} */
-export function readDeferralApproval(head, { exec, repository }) {
+// The fields `description` matches of the owner's approval of context `context` at `head`, or null where no status
+// has that context or its latest state is not success. It throws a one-line reason for a reply it cannot trust or a
+// description that does not match, so an unreadable approval never reads as given or as absent.
+function readApproval(head, context, description, { exec, repository }) {
   const unreadable = `the commit status of ${head} is unreadable`;
   let reply;
   try {
@@ -640,12 +659,221 @@ export function readDeferralApproval(head, { exec, repository }) {
     || !statuses.every((status) => isObject(status) && isText(status.context) && STATUS_STATES.includes(status.state))) {
     throw new Error(unreadable);
   }
-  const entries = statuses.filter((status) => status.context.toLowerCase() === DEFERRAL_CONTEXT);
-  if (entries.length > 1) throw new Error(`the commit status of ${head} holds more than one ${DEFERRAL_CONTEXT} entry`);
+  const entries = statuses.filter((status) => status.context.toLowerCase() === context);
+  if (entries.length > 1) throw new Error(`the commit status of ${head} holds more than one ${context} entry`);
   if (entries[0]?.state !== 'success') return null;
-  const fields = isText(entries[0].description) ? DEFERRAL_DESCRIPTION.exec(entries[0].description) : null;
-  if (!fields) throw new Error(`the ${DEFERRAL_CONTEXT} status of ${head} has a malformed description`);
-  return { count: BigInt(fields[1] ?? fields[2]), fingerprint: fields[3] };
+  const fields = isText(entries[0].description) ? description.exec(entries[0].description) : null;
+  if (!fields) throw new Error(`the ${context} status of ${head} has a malformed description`);
+  return fields;
+}
+
+// The owner's approval of deferred findings at `head` as { count, fingerprint }, or null, as readApproval reads it.
+/** @returns {{ count: bigint, fingerprint: string } | null} */
+export function readDeferralApproval(head, runners) {
+  const fields = readApproval(head, DEFERRAL_CONTEXT, DEFERRAL_DESCRIPTION, runners);
+  return fields && { count: BigInt(fields[1] ?? fields[2]), fingerprint: fields[3] };
+}
+
+// The owner's approval of a settings change past Tier 2: a commit status of this context on the approved head, naming
+// the settings policy it approves.
+export const SETTINGS_CONTEXT = 'fabraik/owner-settings';
+const SETTINGS_DESCRIPTION = /^Owner approved settings change at policy ([0-9a-f]{64})$/;
+
+// The settings policy the owner's approval at `head` names, or null, as readApproval reads it, on the host of
+// `repository` where it names one, as origin's does; the queue's configured repository names none.
+/** @param {string} head @param {{ exec: (args: string[]) => string, repository: { nameWithOwner: string, host?: string } }} runners @returns {string | null} */
+export function readSettingsApproval(head, { exec, repository }) {
+  const { host } = repository;
+  const onHost = host === undefined ? exec : (args) => exec([...args, '--hostname', host]);
+  return readApproval(head, SETTINGS_CONTEXT, SETTINGS_DESCRIPTION, { exec: onHost, repository })?.[1] ?? null;
+}
+
+// The classifier fetched main judges a settings change by. A pull request's own copy is never read.
+const CLASSIFIER_PATH = 'scripts/lib/runtimes.mjs';
+const REGULAR_MODES = ['100644', '100755'];
+// One line for every failure, since a git or classifier error can quote the settings bytes it read.
+const SETTINGS_VERDICT_UNAVAILABLE = 'the settings change cannot be judged: fetch origin, then verify .agents/factory-settings.json and scripts/lib/runtimes.mjs on fetched main and at the head';
+// Imports fetched main's classifier, read from stdin with the two settings texts, as one data: module, and prints the
+// tiers it gives as JSON, or "refused" where it refuses the change. It exits 3 where main exports no settingsChangeTiers.
+const CLASSIFIER_LOADER = `let input = '';
+for await (const chunk of process.stdin) input += chunk;
+const { source, before, after } = JSON.parse(input);
+const { settingsChangeTiers } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+if (typeof settingsChangeTiers !== 'function') process.exit(3);
+let tiers;
+try {
+  tiers = settingsChangeTiers(before, after);
+} catch {
+  tiers = 'refused';
+}
+process.stdout.write(JSON.stringify(tiers));`;
+
+// The `{ mode, oid }` of each of `paths` present in the tree of `commit`, read past local replacement objects.
+function treeEntries(git, commit, paths) {
+  const entries = new Map();
+  const listed = git(['--no-replace-objects', 'ls-tree', '--full-tree', '--format=%(objectmode) %(objectname) %(path)', '--end-of-options', commit, '--', ...paths]);
+  for (const line of listed.split('\n').filter(Boolean)) {
+    const [, mode, oid, path] = /^(\d{6}) (\S+) (.+)$/.exec(line) ?? [];
+    if (!paths.includes(path) || !COMMIT.test(oid) || entries.has(path)) throw new Error('unreadable tree entry');
+    entries.set(path, { mode, oid });
+  }
+  return entries;
+}
+
+// The raw change of `head`'s settings file against fetched main's: `none` for the same blob in regular files, both
+// absent included; `held` for an entry that is not a regular file, or a change fetched main's classifier judges past
+// Tier 2 or refuses; otherwise `clear`. A change also gives fetched main's settings blob id (`none` where absent) and
+// classifier blob id, the context its policy binds. Every failure throws SETTINGS_VERDICT_UNAVAILABLE.
+/** @returns {{ change: 'none' } | { change: 'clear' | 'held', settings: string, classifier: string }} */
+function judgeSettingsChange(git, head) {
+  try {
+    const main = git(['--no-replace-objects', 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}']).trim();
+    if (!COMMIT.test(main)) throw new Error('invalid fetched-main object');
+    const atMain = treeEntries(git, main, [SETTINGS_PATH, CLASSIFIER_PATH]);
+    const before = atMain.get(SETTINGS_PATH);
+    const after = treeEntries(git, head, [SETTINGS_PATH]).get(SETTINGS_PATH);
+    const nonregular = [before, after].some((entry) => entry !== undefined && !REGULAR_MODES.includes(entry.mode));
+    if (!nonregular && before?.oid === after?.oid) return { change: 'none' };
+    const classifier = atMain.get(CLASSIFIER_PATH);
+    if (classifier === undefined || !REGULAR_MODES.includes(classifier.mode)) throw new Error('no regular classifier on fetched main');
+    const context = { settings: before?.oid ?? 'none', classifier: classifier.oid };
+    if (nonregular) return { change: 'held', ...context };
+    const text = (entry) => entry && git(['--no-replace-objects', 'cat-file', 'blob', entry.oid]);
+    const input = JSON.stringify({ source: text(classifier), before: text(before), after: text(after) });
+    const tiers = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', CLASSIFIER_LOADER],
+      { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: SETTINGS_READ_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES }));
+    if (tiers === 'refused') return { change: 'held', ...context };
+    if (!Array.isArray(tiers) || !tiers.every((entry) => isObject(entry) && Number.isInteger(entry.tier))) throw new Error('invalid tiers');
+    return { change: tiers.some((entry) => entry.tier >= 3) ? 'held' : 'clear', ...context };
+  } catch {
+    throw new Error(SETTINGS_VERDICT_UNAVAILABLE);
+  }
+}
+
+// The lowercase hex SHA-256 of the repository's name, lower-cased, fetched main's settings blob id and its classifier
+// blob id, one per line: everything beside the head that decides a settings change and its classification.
+const settingsPolicy = (repository, { settings, classifier }) =>
+  createHash('sha256').update(`${repository.nameWithOwner.toLowerCase()}\n${settings}\n${classifier}`).digest('hex');
+
+// The settings verdict of `head` in `repository`: its raw change, as judgeSettingsChange gives it, and the policy an
+// owner's approval of it must name, null where nothing changed.
+/** @param {{ git: (args: string[]) => string, head: string, repository: { nameWithOwner: string } }} input */
+export function settingsVerdict({ git, head, repository }) {
+  const judged = judgeSettingsChange(git, head);
+  return { change: judged.change, policy: judged.change === 'none' ? null : settingsPolicy(repository, judged) };
+}
+
+// Whether `head`'s settings change holds for the owner: `none` or `clear` as its raw change is, `owed` where it is held
+// and no approval at `head` names its policy, `approved` where one does. `repository` gives the pull request's
+// repository and is called only for a held change.
+/** @typedef {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: () => { nameWithOwner: string, host?: string } }} SettingsRunners */
+/** @param {string} head @param {SettingsRunners} runners @returns {'none' | 'clear' | 'owed' | 'approved'} */
+function settingsCoverage(head, { git, exec, repository }) {
+  const judged = judgeSettingsChange(git, head);
+  if (judged.change !== 'held') return judged.change;
+  const origin = repository();
+  return readSettingsApproval(head, { exec, repository: origin }) === settingsPolicy(origin, judged) ? 'approved' : 'owed';
+}
+
+/** @param {string} head @param {SettingsRunners} runners */
+export const settingsOwed = (head, runners) => settingsCoverage(head, runners) === 'owed';
+
+// One line for a pull request gh selects outside origin's repository, quoting nothing from gh's reply.
+const OTHER_REPOSITORY_PULL = "gh pr ready and gh pr merge are judged against origin's fetched main, which gives the settings policy, and gh selects a pull request of another repository here: run gh repo set-default with origin's repository, then retry";
+
+// The guard's settings refusal for `gh pr ready` (kind `ready`, never `--undo`) or `gh pr merge` (kind `merge`) of the
+// pull request `selector` names, the current branch's where it is undefined, judged at the head GitHub reports for it
+// with `git` and `exec` run where the command runs: a pull request gh selects outside origin's repository, its host,
+// owner and name, whose fetched main gives the policy, is refused, a held change the owner's approval at that head does
+// not cover is refused, and any merge is refused unless `pin`, its --match-head-commit, is that head, since gh can arm
+// an auto-merge without --auto where a merge queue is required, so the merge, or the auto-merge when it is armed, is
+// checked against the head judged now (AGENTS.md owner gate 2). '' admits. A read that fails refuses, so a hold it
+// cannot judge never reads as clear.
+/** @param {{ kind: 'ready' | 'merge', selector?: string, pin?: string, git: (args: string[]) => string, exec: (args: string[]) => string }} input */
+export function pullSettingsRefusal({ kind, selector, pin, git, exec }) {
+  const action = kind === 'ready' ? 'gh pr ready marks' : 'gh pr merge merges';
+  let pull;
+  try {
+    pull = JSON.parse(exec(['pr', 'view', ...(selector === undefined ? [] : [selector]), '--json', 'number,headRefOid,url']));
+  } catch {
+    pull = undefined;
+  }
+  const head = pull?.headRefOid;
+  const [, host, selected] = (isText(pull?.url) ? /^https:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/[1-9]\d*$/.exec(pull.url) : null) ?? [];
+  if (!Number.isInteger(pull?.number) || !isText(head) || !COMMIT.test(head) || selected === undefined) {
+    return `${action} nothing whose pull request it cannot read: name an open pull request of this repository`;
+  }
+  let origin;
+  try {
+    origin = originRepository({ git, exec });
+  } catch (error) {
+    return `${action} nothing: ${/** @type {Error} */ (error).message}`;
+  }
+  if (host.toLowerCase() !== origin.host || selected.toLowerCase() !== origin.nameWithOwner.toLowerCase()) return OTHER_REPOSITORY_PULL;
+  try {
+    git(['--no-replace-objects', 'cat-file', '-e', `${head}^{commit}`]);
+  } catch {
+    return `${action} nothing before the head ${head} of pull request #${pull.number} is local, since its settings file is judged there: fetch it`;
+  }
+  let coverage;
+  try {
+    coverage = settingsCoverage(head, { git, exec, repository: () => origin });
+  } catch (error) {
+    return `${action} nothing: ${/** @type {Error} */ (error).message}`;
+  }
+  if (coverage === 'owed') {
+    return `${action} nothing while pull request #${pull.number} holds a settings change past Tier 2 that the owner's approval at its head ${head} does not cover (AGENTS.md owner gate 2)`;
+  }
+  if (kind === 'merge' && pin !== head) {
+    return `gh pr merge, or the auto-merge it can arm, merges whatever head the pull request has when it lands, so it runs only pinned to the head judged now: add --match-head-commit ${head}`;
+  }
+  return '';
+}
+
+/**
+ * Writes the owner's approval of the settings change past Tier 2 that pull request `pull` carries: the commit status
+ * SETTINGS_CONTEXT on `head`, its description naming `base`, the settings policy the owner was shown. The repository is
+ * origin's, as originRepository reads it, and every gh call names it and its host, so gh never acts on a repository it
+ * picks by default or on another GitHub host's repository of the same name. It writes only where the pull request is open there, from the same repository, based on main and at `head`,
+ * the head is local, its settings change is held and `base` is the policy fetched main gives it now. Prints
+ * `pull request #<n>: settings change approved at <head>`, or `already approved` where the latest status at `head`
+ * already names that policy and it wrote nothing. Throws, writing nothing, for any other pull request, head or policy,
+ * an unreadable reply, or a failed write.
+ * @param {{ pull: number, head: string, base: string, git: (args: string[]) => string, exec: (args: string[]) => string, print: (line: string) => void }} request
+ */
+export function approveSettings({ pull, head, base, git, exec, print }) {
+  const repository = originRepository({ git, exec });
+  const { nameWithOwner, host } = repository;
+  if (host === undefined) throw new Error(`origin names no GitHub host for ${nameWithOwner}`);
+  const label = `pull request #${pull}`;
+  let view;
+  try {
+    view = JSON.parse(exec(['pr', 'view', String(pull), '--repo', `${host}/${nameWithOwner}`, '--json', 'number,state,isCrossRepository,baseRefName,headRefOid']));
+  } catch (error) {
+    throw new Error(`${label} cannot be read: ${/** @type {Error} */ (error).message}`);
+  }
+  if (view?.number !== pull || view.state !== 'OPEN') throw new Error(`${label} is not open in ${nameWithOwner}`);
+  if (view.isCrossRepository !== false) throw new Error(`${label} is not from ${nameWithOwner}`);
+  if (view.baseRefName !== 'main') throw new Error(`${label} is not based on main`);
+  if (view.headRefOid !== head) throw new Error(`${label} is at ${view.headRefOid}, not ${head}: ask the owner about its current head`);
+  try {
+    git(['--no-replace-objects', 'cat-file', '-e', `${head}^{commit}`]);
+  } catch {
+    throw new Error(`the head ${head} of ${label} is not local: fetch it`);
+  }
+  const verdict = settingsVerdict({ git, head, repository });
+  if (verdict.change !== 'held') throw new Error(`${label} holds no settings change past Tier 2 at ${head}`);
+  if (verdict.policy !== base) throw new Error(`the settings policy is now ${verdict.policy}, not ${base}: ask the owner about the current policy`);
+  if (readSettingsApproval(head, { exec, repository }) === base) {
+    print(`${label}: settings change already approved at ${head}`);
+    return;
+  }
+  try {
+    exec(['api', `repos/${nameWithOwner}/statuses/${head}`, '--hostname', host, '-f', 'state=success', '-f', `context=${SETTINGS_CONTEXT}`, '-f', `description=Owner approved settings change at policy ${base}`]);
+  } catch (error) {
+    throw new Error(`${label}: the settings approval was not written: ${/** @type {Error} */ (error).message}`);
+  }
+  print(`${label}: settings change approved at ${head}`);
 }
 
 // Whether `approval` names the write-up's deferred count and its review fingerprint. Once any body defers a finding,
@@ -921,35 +1149,39 @@ export function savedIdentity(card, cwd, head, git) {
 // also match for Antigravity or with Greptile off. Work on screen, declared by either copy, waits under screenshot while an image
 // `screenshot-<k> <hash>` of the folder is missing from that body, as unattachedAlt reads it. The work is on screen
 // where the write-up, or given `pull` either copy, does not say no visual change. withHolds adds what wait level
-// `level` and whether the card carries the marker, `marked`, hold, in Herdr mode where `herdr` is set. In Herdr mode a
-// saved write-up that defers a finding reads the owner's approval at HEAD from the origin repository, and every body
-// assessed is judged with it; otherwise no status is read. It throws for a folder with no readable write-up, a head
-// other than HEAD, a published body it cannot fetch, a write-up or published body the assessor cannot read, or an
-// approval reply it cannot trust.
+// `level` and whether the card carries the marker, `marked`, hold, in Herdr mode where `herdr` is set. `settingsHeld` is
+// settingsOwed's verdict on HEAD, which withHolds adds on every route. In Herdr mode a saved write-up that defers a
+// finding reads the owner's approval at HEAD from the origin repository, and every body assessed is judged with it; a
+// settings change past Tier 2 reads the owner's settings approval there on every route; otherwise no status is read. It
+// throws for a folder with no readable write-up, a head other than HEAD, a published body it cannot fetch, a write-up or
+// published body the assessor cannot read, a settings change it cannot judge, or an approval reply it cannot trust.
 /** @typedef {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: ClaudeReviewFallback, herdr?: boolean }} WaitEvidenceOptions */
 
 /** @type {(card, cwd, runners: { git, exec? }, pull, options: WaitEvidenceOptions) =>
- * { reasons: string[], onScreen: boolean, readyStatus?: 'pending' | 'passed' }} */
+ * { reasons: string[], onScreen: boolean, settingsHeld: boolean, readyStatus?: 'pending' | 'passed' }} */
 export function reviewHolds(card, cwd, { git, exec }, pull, { beforeReady, beforeMerge, greptile, claudeReviewFallback, herdr }) {
   const head = git(['rev-parse', 'HEAD']).trim();
   if (pull && pull.headRefOid !== head) throw new Error(`pull request #${pull.number} head ${pull.headRefOid} does not match the checked HEAD ${head}`);
   const signOffFallback = greptile === undefined ? undefined : { greptile, head };
   const assessment = { signOffFallback, head, beforeReady, claudeReviewFallback };
-  const deferral = herdr ? () => readDeferralApproval(head, { exec, repository: originRepository({ git, exec }) }) : undefined;
+  let origin;
+  const repository = () => (origin ??= originRepository({ git, exec }));
+  const deferral = herdr ? () => readDeferralApproval(head, { exec, repository: repository() }) : undefined;
   const saved = savedCard(card, cwd, head, assessment, beforeReady || beforeMerge !== undefined, deferral);
+  const settingsHeld = settingsOwed(head, { git, exec, repository });
   const { reasons, onScreen, postReady } = saved;
-  const checkHeld = { reasons: ['check', ...reasons], onScreen, readyStatus: undefined };
+  const checkHeld = { reasons: ['check', ...reasons], onScreen, settingsHeld, readyStatus: undefined };
   if (beforeReady) return postReady?.status === 'pending' || postReady?.status === 'passed'
-    ? { reasons, onScreen, readyStatus: postReady.status } : checkHeld;
+    ? { reasons, onScreen, settingsHeld, readyStatus: postReady.status } : checkHeld;
   if (beforeMerge !== undefined && postReady?.status !== 'passed') return checkHeld;
   if (beforeMerge === undefined && postReady !== undefined) return checkHeld;
   const number = beforeMerge ?? pull?.number;
-  if (number === undefined) return { reasons, onScreen, readyStatus: undefined };
+  if (number === undefined) return { reasons, onScreen, settingsHeld, readyStatus: undefined };
   const published = beforeMerge === undefined ? publishedBody(number, exec) : postReadyPull(card, number, head, { git, exec });
   if (published === undefined) return checkHeld;
   const merged = pullReviewHolds(saved, published, number, { ...assessment, deferralApproval: saved.deferralApproval }, beforeMerge !== undefined, () =>
     git(['hash-object', '--no-filters', '--', ...saved.screenshots.map((name) => `${saved.folder}/${name}`)]).trim().split(/\r?\n/));
-  return { ...merged, readyStatus: undefined };
+  return { ...merged, settingsHeld, readyStatus: undefined };
 }
 
 function pullReviewHolds(saved, { body: published, bytes }, number, assessment, beforeMerge, screenshotHashes) {
@@ -1150,37 +1382,44 @@ function readPinnedPull(number, origin, exec) {
 
 /** @typedef {{ worktree: string, card: number, repositoryId: string, runStart: string }} CodexDeliveryBinding */
 /** @typedef {{ env?: NodeJS.ProcessEnv, exec?, git?, platform?: NodeJS.Platform, exists?: typeof existsSync, executable?: (path: string) => boolean, listHooks?: (folder: string) => { name: string, file: boolean, executable?: boolean }[] }} PublicationObservations */
-/** @typedef {PublicationObservations & { boundCard?, coordinated?: boolean, appJob?, codexHerdr?: CodexDeliveryBinding, bound?: { repositoryId: string, worktree: () => string }, completeCard?: boolean, pinnedPull?: { number: string, head?: string }, pinnedSource?: string, cwd, repository?: string }} PublicationOptions */
+/** @typedef {PublicationObservations & { boundCard?, coordinated?: boolean, appJob?, codexHerdr?: CodexDeliveryBinding, bound?: { repositoryId: string, worktree: () => string }, completeCard?: boolean, pinnedPull?: { number: string, head?: string }, pinnedSource?: string, undo?: boolean, cwd, repository?: string }} PublicationOptions */
 
 // The guard keeps a run session's publish in its own checkout and origin and its push on its own branch, and refuses a
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
-// push also need the head its review named, and its merge of owner-deferred findings the owner's approval at HEAD.
-// `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
+// push also need the head its review named, its merge of owner-deferred findings the owner's approval at HEAD, and its
+// ready and merge of a settings change past Tier 2 the owner's approval at HEAD (pullSettingsRefusal judges every other
+// session's). `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
 // `repository`, the owner/name a home ready or merge names, gh acts on that repository and `cwd`'s origin must be it.
-// Withdrawal to draft need not satisfy the publication policy.
+// Withdrawal to draft, a ready whose `undo` is true as gh reads its final --undo, need not satisfy the publication policy.
 /** @type {(kind, segment, options: PublicationOptions) => string} */
 export function publishCheck(kind, segment, options) {
   return publicationDecision(kind, segment, options);
 }
 
+// The git and gh runners a publish reads with in `cwd`: an injected `git` receives `cwd` as its second argument, and
+// otherwise git runs past replacement objects for a Herdr job; given `repository`, the owner/name a home form names, gh
+// acts on it on github.com.
+/** @param {{ cwd?: string, env?: NodeJS.ProcessEnv, git?: (args: string[], cwd?: string) => string, exec?: (args: string[]) => string, platform?: NodeJS.Platform, exists?: typeof existsSync, repository?: string, herdr?: boolean, strictUtf8?: boolean }} options */
+export function publicationRunners({ cwd, env = process.env, git, exec, platform = process.platform, exists = existsSync, repository, herdr = false, strictUtf8 = false }) {
+  const lookup = { platform, env, exists };
+  return {
+    git: git ? (args) => git(args, cwd) : defaultRunner(gitExecutable(lookup), 'git.exe', { cwd, env: herdr ? { ...env, GIT_NO_REPLACE_OBJECTS: '1' } : env }),
+    exec: exec ?? defaultRunner(ghExecutable(lookup), 'gh.exe', {
+      cwd, env: repository === undefined ? env : { ...env, GH_HOST: 'github.com', GH_REPO: `github.com/${repository}` }, strictUtf8,
+    }),
+  };
+}
+
 /** @param {string} kind @param {string} segment @param {PublicationOptions} options @returns {string} */
 function publicationDecision(kind, segment, { boundCard, coordinated = false, appJob, codexHerdr, bound, completeCard = false, pinnedPull, pinnedSource,
-  env = process.env, exec, git, platform = process.platform, exists = existsSync, executable = isExecutable, listHooks = readHooks, cwd,
+  undo = false, env = process.env, exec, git, platform = process.platform, exists = existsSync, executable = isExecutable, listHooks = readHooks, cwd,
   repository }) {
   const refuse = (why) => `${REFUSAL}${why}`;
   const named = ['GH_REPO', 'GH_HOST'].find((name) => env[name] !== undefined);
   if (named) return refuse(`publishes nothing with ${named} set: gh would act on what it names, not on origin`);
   try {
-    const lookup = { platform, env, exists };
     const herdr = coordinated || !!codexHerdr;
-    const gitEnv = herdr ? { ...env, GIT_NO_REPLACE_OBJECTS: '1' } : env;
-    const gitPath = git ? null : gitExecutable(lookup);
-    const runners = {
-      git: git ? (args) => git(args, cwd) : defaultRunner(gitPath, 'git.exe', { cwd, env: gitEnv }),
-      exec: exec ?? defaultRunner(ghExecutable(lookup), 'gh.exe', {
-        cwd, env: repository === undefined ? env : { ...env, GH_HOST: 'github.com', GH_REPO: `github.com/${repository}` }, strictUtf8: !!codexHerdr,
-      }),
-    };
+    const runners = publicationRunners({ cwd, env, git, exec, platform, exists, repository, herdr, strictUtf8: !!codexHerdr });
     if (codexHerdr) {
       try {
         const top = runners.git(['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '');
@@ -1266,8 +1505,7 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
       if (refspecs) return refuse(`pushes nothing while remote.origin.push is set, since it can send the push to another branch: ${refspecs.split(/\r?\n/).join(', ')}`);
     }
     // Taking a pull request back to draft reads no card or write-up, so work can always be withdrawn, whatever holds it.
-    const undo = kind === 'ready' && /(?:^|\s)--undo(?:\s|$)/.test(segment);
-    if (kind === 'create' || (kind === 'push' && !direct) || undo) return '';
+    if (kind === 'create' || (kind === 'push' && !direct) || (kind === 'ready' && undo)) return '';
     // The saved write-up sits in the worklog of the worktree top, wherever in the worktree the publish runs.
     const reviewBase = () => (codexHerdr ? codexHerdr.worktree : runners.git(['rev-parse', '--show-toplevel']).replace(/\r?\n$/, ''));
     let heldAction = `${kind === 'ready' ? 'marks ready' : 'merges'} nothing while a wait reason holds for HEAD`;
@@ -1308,6 +1546,11 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
         if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
           return refuse("merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD");
         }
+      }
+      // HEAD's settings change past Tier 2 needs the owner's approval at HEAD of fetched main's policy; the merge is
+      // pinned to HEAD, so GitHub refuses it where the head has moved since this judgement.
+      if (settingsOwed(localHead, { git: runners.git, exec: runners.exec, repository: () => origin })) {
+        return refuse(`${kind === 'ready' ? 'marks ready' : 'merges'} nothing while HEAD holds a settings change past Tier 2 that the owner's approval at HEAD does not cover`);
       }
     }
     let read;

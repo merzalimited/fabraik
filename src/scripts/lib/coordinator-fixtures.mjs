@@ -96,7 +96,7 @@ export function committedRoot(root, git = pinGit, files = {}) {
 // run start, and the prompt it is resumed with.
 export const KEPT_SESSION = '9cfca99b-cf2b-447c-a7c8-bfca98b32db7';
 export const KEPT_RUN = '2026-11-19T12:06:00Z';
-export const RESUME_PROMPT = (card) => `Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs --waits ${card} --herdr; if it still names show-me-first, ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #${card}.`;
+export const RESUME_PROMPT = (card) => `Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs --waits ${card} --herdr; if it still names show-me-first or settings, ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #${card}.`;
 export const keptLabels = (card, { session = KEPT_SESSION, runStart = KEPT_RUN } = {}) => ({ 'fabraik.card': String(card), 'fabraik.role': 'job',
   'fabraik.runstart': runStart, 'fabraik.session': session, 'fabraik.space': 'spproject1', 'herdr.space': 'spproject1', 'herdr.tab': `tbjob${card}` });
 

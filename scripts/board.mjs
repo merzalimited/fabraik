@@ -10,7 +10,7 @@
 //   node scripts/board.mjs --closeout      # the strict proof gate: the scan alone
 //   node scripts/board.mjs --intake <folder>   # the intake summary on stdout, each card's text in <folder>, the outcome on stderr
 //   node scripts/board.mjs --waits <card>  # what holds the card's merge for the owner, from its saved write-up at HEAD and its marker on the board
-//   node scripts/board.mjs --waits <card> --herdr  # the same for a Herdr job, where only check, screenshot and the marker hold
+//   node scripts/board.mjs --waits <card> --herdr  # the same for a Herdr job, where only check, screenshot, settings and the marker hold
 //   node scripts/board.mjs --waits <card> --before-ready  # whether the declared check permits Ready
 //   node scripts/board.mjs --waits <card> --before-merge <pr>  # whether both copies record the same pass for HEAD
 //   node scripts/board.mjs --project <name> [--all]   # from a home, the same listing on its listed project's board
@@ -49,14 +49,15 @@
 // details were not read is marked UNAVAILABLE in the summary, never shown empty.
 //
 // --waits takes a card number, reads fetched main's waitForOwner and Greptile settings and the card's
-// saved write-up at HEAD, then reads the board for the show-me-first marker (markerOf). When a verdict holds, stdout
+// saved write-up at HEAD and judges HEAD's settings change against fetched main's (settingsOwed), then reads the board
+// for the show-me-first marker (markerOf). When a verdict holds, stdout
 // is `waits <card>: ` and the ordered reasons. Otherwise it is `merges <card>`, or
 // `ready <card>: run-before-merge <pending|passed>` with --before-ready. For --before-merge, a saved pass also
 // needs a matching pass in the published body of the named pull request.
-// With --herdr it judges in withHolds' Herdr mode, as the guard does for a Herdr job: only check, screenshot and the
-// marker hold, and the level adds nothing.
+// With --herdr it judges in withHolds' Herdr mode, as the guard does for a Herdr job: only check, screenshot, settings
+// and the marker hold, and the level adds nothing.
 // Exit 0: a completed judgement. 1: a rejected argument, a --project the home cannot resolve or a --worktree it does
-// not register. 2: the level, the write-up or the board is unreadable, or the
+// not register. 2: the level, the write-up, the settings change or the board is unreadable, or the
 // board does not hold the card. The explicit phases report unreadable data with a fixed stderr line.
 //
 // #461: reads the board via the lean GraphQL page query (scripts/lib/board.mjs), not
@@ -160,7 +161,7 @@ async function waitsLine(card, { herdr, beforeReady, beforeMerge }, boardReads, 
   const assessment = reviewHolds(card, checkout, { git, exec }, undefined, { beforeReady, beforeMerge, greptile, claudeReviewFallback, herdr });
   const { items } = await readItems(boardReads);
   const marked = markerOf(card, items.map(normalizeItem));
-  const reasons = withHolds(assessment.reasons, { level, marked, herdr, onScreen: assessment.onScreen });
+  const reasons = withHolds(assessment.reasons, { level, marked, herdr, onScreen: assessment.onScreen, settingsHeld: assessment.settingsHeld });
   if (reasons.length > 0) return `waits ${card}: ${reasons.join('; ')}`;
   return beforeReady ? `ready ${card}: run-before-merge ${assessment.readyStatus}` : `merges ${card}`;
 }

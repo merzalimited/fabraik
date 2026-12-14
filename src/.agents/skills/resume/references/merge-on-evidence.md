@@ -32,8 +32,9 @@ which waits for the owner's yes; `always` holds every card for the owner's yes, 
 means. Any other value, and a settings file still holding the retired run setting it replaced, is refused by name, and
 a level that cannot be read is never `when-needed` or `on-screen`.
 
-**The wait reasons.** Seven reasons hold finished work for the owner. Five are judged from the saved write-up at `HEAD`
-with its HTML comments and fenced code blocks taken out; the other two come from the level and from the card.
+**The wait reasons.** Eight reasons hold finished work for the owner. Five are judged from the saved write-up at `HEAD`
+with its HTML comments and fenced code blocks taken out; `settings` comes from the pull request's settings file, and the
+other two from the level and from the card.
 `WAIT_REASONS` in `scripts/lib/merge-evidence.mjs` holds them, in the order they are reported:
 
 | Reason | Holds when |
@@ -44,14 +45,15 @@ with its HTML comments and fenced code blocks taken out; the other two come from
 | `sign-off` | the saved write-up shows a review line whose tier is `sign-off` |
 | `hard-to-undo` | the saved write-up shows an `Undo:` line reading `hard` |
 | `on-screen` | the level is `on-screen` and the saved write-up does not say "no visual change", so work with a screen change waits even where its screenshot is saved |
+| `settings` | the pull request's settings file differs from fetched main's by a Tier 3, Tier 4, untiered or unknown change that the owner's approval at its head does not cover |
 | `show-me-first` | the card carries the marker, at every level and however clear the write-up |
 
 **The marker.** The owner holds a card for a look before it merges by giving it the `show-me-first` label. A card that
 carries it never merges on its evidence, and a card whose marker cannot be read is not judged clear.
 
 **A Herdr job.** A coordinated Herdr job on either runtime merges a card taken from `Ready` with no owner question,
-including after a repair. Only `check`, `screenshot` and `show-me-first` hold it. A declared check follows [Run before merge](#run-before-merge).
-`waitForOwner`, the review tier (`sign-off` included), `hard-to-undo`, `beyond-card` and `on-screen` hold nothing.
+including after a repair. Only `check`, `screenshot`, `settings` and `show-me-first` hold it. A declared check follows [Run before merge](#run-before-merge).
+`waitForOwner`, the review tier (`sign-off` included), `hard-to-undo`, `beyond-card` and `on-screen` hold nothing. The `settings` hold clears only on the owner's approval of that change, as [A Herdr job](owner-answer.md#a-herdr-job) says.
 `node scripts/board.mjs --waits <card> --herdr` prints that verdict, and the guard reads the marker at the job's
 ready and at its pinned merge. The marker waits for one yes, which is the owner removing the label, himself or
 through the Herdr coordinator on his own message, and that yes carries through every later repair; no note, comment or
@@ -141,10 +143,22 @@ direct start, the owner holds delivery by marking it
 not read, so the owner stops that merge with the Disable auto-merge button on the pull request page. A held card with
 no visual change shows `no visual change` in place of a screenshot, as its decision card already does.
 
-**What the guard checks.** At a run session's `gh pr ready` and `gh pr merge` the guard reads only the card's
-`show-me-first` marker, refusing while the card carries it or its labels cannot be read. For a Herdr job it also
+**What the guard checks.** At a run session's `gh pr ready` and `gh pr merge` the guard reads the card's
+`show-me-first` marker, refusing while the card carries it or its labels cannot be read. In every session, run or not, a
+`gh pr ready` (not `--undo`) and a `gh pr merge` also read the `settings` hold on the pull request they target: the one
+selector the command names, or the current branch's. The guard judges the head GitHub reports for it, which must be
+local, and refuses a settings change past Tier 2 that the owner's approval at that head and policy does not cover. A
+merge, `--auto` or not, must carry `--match-head-commit <that head>`, so GitHub refuses the request where the head has moved since the guard judged it; a push after an auto-merge is armed is not judged again, as below. The
+guard also refuses a raw write of the `fabraik/owner-settings` status in every session and a Herdr job's own
+`approve-settings`. For a Herdr job it also
 refuses unless the pull request's head is `HEAD` and the saved write-up and the published body each name `HEAD` on
-their one `Reviewed commit:` line. At a Herdr merge it also refuses an owner-deferred finding the owner's approval at `HEAD` does not cover, as **The `check` contract** above says. It reads no other wait reason: the session judges those, and only the fresh review and the published body show that the write-up is true.
+their one `Reviewed commit:` line. At a Herdr merge it also refuses an owner-deferred finding the owner's approval at `HEAD` does not cover, as **The `check` contract** above says. It reads no other wait reason than the marker and the settings hold: the session judges those, and only the fresh review and the published body show that the write-up is true.
+
+**What the settings hold does not stop.** Under one shared GitHub login the hold is an accident-catcher: a deliberate bypass, a
+spelling the guard does not read, a write through the web page or the API, or a permission mode that skips prompts is
+not stopped. The hold is judged at ready and at enqueue; a settings change landing on `main` between enqueue and merge is
+not judged again, because the merge queue's required check does not read it. A commit pushed to a pull request after its
+auto-merge is armed is not judged again either.
 
 ## Fallback revalidation
 
@@ -207,7 +221,7 @@ A holding line is `waits <card>: <reasons>`. An unreadable judgement exits 2 wit
 Independent owner holds follow the ordinary approval route. For an explicitly approved ordinary job, a phase verdict
 may still list reasons covered by the approval for that version, such as the fetched `waitForOwner` level. Continue
 only if the verdict exits 0 and every listed reason is independently covered by that approval. A `check`,
-`screenshot` or `show-me-first` hold still stops this route. An approval cannot stand in for a phase verdict or
+`screenshot`, `settings` or `show-me-first` hold still stops this route. An approval cannot stand in for a phase verdict or
 a matching record. Use [Owner answer](owner-answer.md) for the marker wakeup.
 
 If the marker makes the pull request return to draft, keep a matching pass for the same reviewed commit in both

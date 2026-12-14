@@ -161,8 +161,8 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
 ## The merge route
 
 A Herdr job's card came from `Ready`, so on either runtime the job merges with no owner question unless the card
-carries the `show-me-first` marker. Only a failed or missing required check, a missing screenshot and that marker hold
-it. A declared check also holds under [Run before merge](merge-on-evidence.md#run-before-merge). No review
+carries the `show-me-first` marker or its pull request holds a settings change past Tier 2 that the owner has not approved.
+Only a failed or missing required check, a missing screenshot, an unapproved settings change and that marker hold it. A declared check also holds under [Run before merge](merge-on-evidence.md#run-before-merge). No review
 tier, `waitForOwner` level or other wait reason of [merge-on-evidence.md](merge-on-evidence.md) holds it, and
 a repair after a first head starts no question until the **Repair stop** in
 [review-routes.md](review-routes.md#repair-stop) asks one. `node scripts/board.mjs --waits <card> --herdr` prints
@@ -202,7 +202,7 @@ the ordinary verdict.
 5. **Merge the pinned head.** Revalidate any recorded skip for this head. For a declared check, require
    `node scripts/board.mjs --waits <card> --herdr --before-merge <number>` to print `merges <card>` before submitting. Run
    `gh pr merge --squash --delete-branch --match-head-commit <head> <number>` with the literal full head and the pull
-   request number, and no `--auto`. The guard reads the marker at
+   request number, and no `--auto`. The guard reads the marker and the settings hold at
    submission, and GitHub refuses any other head.
 6. **Confirm.** Run `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-pr <number> <head>` (Codex, the
    same command without the pinned path), then release the reservation and run `closeout`.
@@ -221,6 +221,12 @@ defer is deferred to a follow-up card, the job asks the owner before it reserves
    step 2 where the head is unchanged. Where it moved, release the reservation and return to step 1 at the new head, since
    the owner's approval covers only the head and review he was shown. Where the verdict still holds, because he removed
    the marker on the panel alone, tell him that switch does not approve a deferral and ask again.
+
+**A settings change.** Where the verdict names `settings`, the job follows the same three steps with the pull request's
+settings change in place of the deferral: it raises the marker itself, asks as **A settings question** in
+[A Herdr job](owner-answer.md#a-herdr-job) gives, and on `I removed the marker` reruns the verdict. The owner's approval
+covers only the head and base policy he was shown, so a moved head, or a change to fetched main's settings file or
+classifier, returns the job to step 1. A marker removed on the panel alone approves nothing, and the job asks again.
 
 The job holds no reservation while it waits for the owner. The queue route follows the same sequence at its step 1,
 its final fetch and rebase going on to Ready where the head is unchanged and otherwise asking again. The direct route

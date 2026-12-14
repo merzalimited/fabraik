@@ -1,13 +1,17 @@
-// settings.test.mjs — the cap writer and the cap parser of settings-state.mjs, and the cap command scripts/settings.mjs.
+// settings.test.mjs — the cap writer and the cap parser of settings-state.mjs, and the cap command and the settings
+// approval command of scripts/settings.mjs.
 // Refusal texts and file bytes are written out by hand from the card and the plan, never taken from the module.
 
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, closeSync, constants, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gitEnvironment } from './factory-sync.mjs';
+import { installFakeGh } from './fake-gh.mjs';
+import { settingsVerdict } from './merge-evidence.mjs';
 import { isHerdrPath } from './runtimes.mjs';
 import * as settingsState from './settings-state.mjs';
 import { main } from '../settings.mjs';
@@ -467,4 +471,354 @@ test('settings main through --project and --clone saves to the clone\'s main and
   const settings = JSON.parse(git(target.root, 'show', `${landed}:.agents/factory-settings.json`));
   assert.equal(settings.planApproval, true, 'the saved commit holds the change');
   assert.equal(originMain(working.root), working.oid, "the working root's origin main did not move");
+});
+
+// ── the settings approval command ─────────────────────────────────────────────
+
+// The repository every approval fixture has as its origin, github.com/acme/widgets, and its origin URL.
+const APPROVAL_SLUG = 'acme/widgets';
+const APPROVAL_HOST = 'github.com';
+const APPROVAL_REMOTE = `https://${APPROVAL_HOST}/${APPROVAL_SLUG}.git`;
+
+// A real git command in `cwd` under a test committer, its exit asserted 0; its output, trimmed. A copy of
+// owner-queue.test.mjs's, which a tree with Herdr off does not hold.
+const realGit = (cwd, ...args) => {
+  const done = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`);
+  return done.stdout.trim();
+};
+
+// A real repository the approval command runs in, as its own scripts/settings.mjs: this tree's scripts but the tests,
+// copied in untracked, the Herdr add-on's files left out where `herdrFiles` is false, origin `remote`,
+// https://github.com/acme/widgets.git unless given, and fetched main holding the settings text `settings` and this tree's scripts/lib/runtimes.mjs. `changed(text)`
+// commits a settings change on fetched main and returns its head, leaving the checkout at fetched main, and `verdict`
+// is settingsVerdict's for a head.
+function approvalRepository({ settings, herdrFiles, remote = APPROVAL_REMOTE }) {
+  const cwd = realpathSync(folder());
+  cpSync(SCRIPTS, join(cwd, 'scripts'), { recursive: true, filter: (source) => {
+    const name = relative(dirname(SCRIPTS), source).split(sep).join('/');
+    return !name.endsWith('.test.mjs') && (herdrFiles || !isHerdrPath(name));
+  } });
+  const settingsPath = '.agents/factory-settings.json';
+  realGit(cwd, 'init', '-q', '-b', 'main');
+  realGit(cwd, 'remote', 'add', 'origin', remote);
+  mkdirSync(join(cwd, '.agents'));
+  writeFileSync(join(cwd, settingsPath), settings);
+  realGit(cwd, 'add', settingsPath, 'scripts/lib/runtimes.mjs');
+  realGit(cwd, 'commit', '-q', '-m', 'main');
+  realGit(cwd, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const changed = (text) => {
+    writeFileSync(join(cwd, settingsPath), text);
+    realGit(cwd, 'commit', '-q', '-am', text);
+    const head = realGit(cwd, 'rev-parse', 'HEAD');
+    realGit(cwd, 'reset', '-q', '--hard', 'origin/main');
+    return head;
+  };
+  const verdict = (head) => settingsVerdict({ git: (args) => realGit(cwd, ...args), head, repository: { nameWithOwner: APPROVAL_SLUG } });
+  return { cwd, changed, verdict };
+}
+
+// The fake `gh` the approval tests reach through BOARD_TOOLKIT_GH. It answers the repository read, the read of pull
+// request SETTINGS_REPLIES.number (as `pr view`, `pr list` or the REST pull request) and the commit status read of the
+// pull request's head from the SETTINGS_REPLIES JSON, answers a status write to that repository, refuses any other call,
+// and records each call in SETTINGS_CALLS as a read, a write (a status write) or an other (any call it refused). A
+// `pull: null` makes every pull request read fail. An api call's `--hostname <host>` is recorded but does not change
+// which reply it gets, so the host a call names is judged from the record.
+const SETTINGS_GH = String.raw`
+const { appendFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+const { slug, pull, status } = JSON.parse(process.env.SETTINGS_REPLIES);
+const bare = args.filter((arg, at) => arg !== '--hostname' && args[at - 1] !== '--hostname');
+const call = bare.join(' ');
+const view = { number: pull?.number, state: pull?.state, isDraft: false, isCrossRepository: pull?.cross, headRefName: 'job/275', headRefOid: pull?.head, baseRefName: pull?.base, url: 'https://github.com/' + slug + '/pull/' + pull?.number };
+const rest = { number: pull?.number, state: pull?.state.toLowerCase(), draft: false, head: { sha: pull?.head, ref: 'job/275', repo: { full_name: pull?.cross ? 'someone/fork' : slug } }, base: { ref: pull?.base, repo: { full_name: slug } } };
+let reply;
+let kind = 'read';
+if (args[0] === 'repo' && args[1] === 'view') reply = JSON.stringify({ id: 'R_wire', nameWithOwner: slug, defaultBranchRef: { name: 'main' } });
+else if (pull && args[0] === 'pr' && args[1] === 'view') reply = JSON.stringify(view);
+else if (pull && args[0] === 'pr' && args[1] === 'list') reply = JSON.stringify([view]);
+else if (pull && call.startsWith('api repos/' + slug + '/pulls/' + pull.number)) reply = JSON.stringify(rest);
+else if (pull && bare[0] === 'api' && bare.length === 2 && bare[1] === 'repos/' + slug + '/commits/' + pull.head + '/status?per_page=100') reply = JSON.stringify(status);
+else if (args[0] === 'api' && args.some((arg) => arg.startsWith('repos/' + slug + '/statuses/'))) { reply = '{}'; kind = 'write'; }
+else kind = 'other';
+appendFileSync(process.env.SETTINGS_CALLS, JSON.stringify({ kind, args }) + '\n');
+if (reply === undefined) {
+  process.stderr.write('fake gh: unexpected call ' + args.join(' '));
+  process.exitCode = 1;
+} else process.stdout.write(reply);
+`;
+
+// Runs `node scripts/settings.mjs <args>` in `cwd` against `fake`, with `replies` as SETTINGS_REPLIES and `env` added,
+// and returns its exit code and output, the calls it made, and the status writes among them as { endpoint, fields }.
+function runApproval(fake, cwd, args, replies, env = {}) {
+  const calls = fake.newCallsFile();
+  const done = spawnSync(process.execPath, [join(cwd, 'scripts', 'settings.mjs'), ...args], {
+    cwd, encoding: 'utf8', timeout: 30_000, env: fake.env({ SETTINGS_REPLIES: JSON.stringify(replies), SETTINGS_CALLS: calls, ...env }),
+  });
+  const recorded = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+  const FIELD_FLAGS = ['-f', '-F', '--field', '--raw-field'];
+  const statusWrite = (written) => ({
+    endpoint: written.find((arg) => arg.startsWith('repos/')),
+    fields: Object.fromEntries(written.flatMap((arg, at) => (FIELD_FLAGS.includes(written[at - 1]) ? [arg.split(/=(.*)/s, 2)] : []))),
+  });
+  return { code: done.status, stdout: done.stdout, stderr: done.stderr, calls: recorded,
+    writes: recorded.filter(({ kind }) => kind === 'write').map(({ args: written }) => statusWrite(written)) };
+}
+
+// The value gh reads for option `names` in `args`, spaced or after `=`, or undefined where it is absent.
+const optionValue = (args, names) => {
+  const at = args.findIndex((arg) => names.includes(arg) || names.some((name) => arg.startsWith(`${name}=`)));
+  if (at === -1) return undefined;
+  return args[at].includes('=') ? args[at].slice(args[at].indexOf('=') + 1) : args[at + 1];
+};
+
+// Whether every gh call names the origin repository itself, exactly, so gh never acts on a repository it picks by default
+// nor on one whose name merely contains origin's: `repo view` names origin's URL, `pr view` takes origin's repository
+// as its --repo value, with or without a host, and `api` names an endpoint under repos/<origin>/.
+const namesOrigin = (calls) => calls.every(({ args }) => {
+  if (args[0] === 'repo' && args[1] === 'view') return args.includes(APPROVAL_REMOTE);
+  if (args[0] === 'pr' && args[1] === 'view') return new RegExp(`^(?:[^/]+/)?${APPROVAL_SLUG}$`, 'i').test(optionValue(args, ['-R', '--repo']) ?? '');
+  if (args[0] === 'api') return args.some((arg) => arg.toLowerCase().startsWith(`repos/${APPROVAL_SLUG}/`));
+  return false;
+});
+
+// Whether every gh call names origin's host `host`, github.com unless given, so gh never reads or writes another GitHub
+// host's repository of the same name: `repo view` through origin's URL, `pr view` as the host of its --repo value,
+// `[HOST/]OWNER/REPO` in `gh help pr view`, and `api` through `--hostname`, "The GitHub hostname for the request" in
+// `gh help api`.
+const namesOriginHost = (calls, host = APPROVAL_HOST) => calls.every(({ args }) => {
+  if (args[0] === 'repo' && args[1] === 'view') return args.includes(`https://${host}/${APPROVAL_SLUG}.git`);
+  if (args[0] === 'pr' && args[1] === 'view') return optionValue(args, ['-R', '--repo'])?.toLowerCase() === `${host}/${APPROVAL_SLUG}`;
+  if (args[0] === 'api') return optionValue(args, ['--hostname']) === host;
+  return false;
+});
+
+// A refusal: exit 1, nothing on stdout and exactly one line on stderr.
+const oneLineRefusal = ({ code, stdout, stderr }) => code === 1 && stdout === '' && /^[^\n]+\n?$/.test(stderr);
+
+// new behaviour: the owner's approval of a settings change past Tier 2 is the commit status `fabraik/owner-settings` that
+// `node scripts/settings.mjs approve-settings` writes on the pull request head he was shown, its description `Owner
+// approved settings change at policy <64 hex>` naming the policy he was shown. The command runs as a repository's own
+// scripts/settings.mjs in one real repository whose fetched main holds the settings file and the classifier, and whose
+// head holds a Tier 4 settings change. A matching pull request, head and policy writes exactly once, with every gh call
+// naming the origin repository itself; a pull request now at another head, a policy that has moved, a settings change
+// that is clear or absent, a pull request that cannot be read, one from another repository, one not based on main and
+// one that is not open each exit 1 with one line on stderr, writing nothing; a repeat whose approval is already the
+// latest writes nothing; a malformed argument exits 2 with the usage line of the verb before any read. The expected
+// outcomes come from card #275's acceptance criteria 2 and 3, the plan's Design (the status context and description, the
+// writer's order and refusals) and the owner's answer to review round 1 moving the verb into scripts/settings.mjs; the
+// policy is the one settingsVerdict gives for the repository fetched main and the head. The pull request read is fixed
+// only by its answers: every spelling of it the fake accepts gives the same pull request.
+// existing behaviour: every gh call names origin's repository exactly, never one whose name merely contains it, such as
+// acme/widgets-archive. The expected outcome comes from review finding 8 of card #275 (repair pass 1).
+// new behaviour: every gh call also names origin's host, github.com: `pr view --repo github.com/acme/widgets` and
+// `api --hostname github.com`, so gh never acts on another GitHub host's repository of the same name. The expected
+// outcome comes from review finding 3 of card #275 (repair pass 1) and gh's own forms, `-R, --repo [HOST/]OWNER/REPO`
+// in `gh help pr view` and `--hostname string` in `gh help api`.
+// new behaviour: a --pull beyond Number.MAX_SAFE_INTEGER, which a JavaScript number cannot hold exactly, is a malformed
+// argument. The expected outcome comes from review finding 11 of card #275 (repair pass 1).
+test("ANTI-REGRESSION: approve-settings writes the owner's settings approval only for the exact pull request, head and base policy he was shown", (t) => {
+  // The exact-repository check rejects the reads and the write of a repository whose name merely contains origin's.
+  const archive = 'acme/widgets-archive';
+  const sha = 'a'.repeat(40);
+  for (const args of [
+    ['pr', 'view', '913', '--repo', archive, '--json', 'number'],
+    ['pr', 'view', '913', '--repo', `${APPROVAL_HOST}/${archive}`, '--json', 'number'],
+    ['api', `repos/${archive}/commits/${sha}/status?per_page=100`],
+    ['api', `repos/${archive}/statuses/${sha}`, '-f', 'state=success'],
+  ]) assert.equal(namesOrigin([{ args }]), false, `a call naming ${archive}: ${args.join(' ')}`);
+  assert.equal(namesOrigin([{ args: ['pr', 'view', '913', '--repo', `${APPROVAL_HOST}/${APPROVAL_SLUG}`, '--json', 'number'] }]), true, 'a call naming origin');
+  const fake = installFakeGh('settings-approve-', SETTINGS_GH);
+  t.after(() => fake.cleanup());
+  const repository = approvalRepository({ settings: '{"version":1,"herdr":true,"waitForOwner":"when-needed"}', herdrFiles: true });
+  const { cwd } = repository;
+  const none = realGit(cwd, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'no settings change');
+  const clear = repository.changed('{"version":1,"herdr":true,"waitForOwner":"always"}');
+  const held = repository.changed('{"version":1,"herdr":true,"waitForOwner":"when-needed","greptile":true}');
+  const verdicts = { none: repository.verdict(none), clear: repository.verdict(clear), held: repository.verdict(held) };
+  assert.deepEqual([verdicts.none.change, verdicts.clear.change, verdicts.held.change], ['none', 'clear', 'held'], 'the fixture heads');
+  const policy = String(verdicts.held.policy);
+  assert.match(policy, /^[0-9a-f]{64}$/);
+  const MOVED = policy.replace(/^./, (digit) => (digit === '0' ? '1' : '0'));
+  const description = `Owner approved settings change at policy ${policy}`;
+  const otherStatus = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
+  const approvalStatus = { context: 'fabraik/owner-settings', state: 'success', description, target_url: null };
+  const run = (args, /** @type {{ head?: string, pull?: Record<string, unknown> | null, statuses?: object[] }} */ { head = held, pull = {}, statuses = [otherStatus] } = {}) => {
+    const answered = pull === null ? null : { number: 913, state: 'OPEN', cross: false, base: 'main', head, ...pull };
+    return runApproval(fake, cwd, args, { slug: APPROVAL_SLUG, pull: answered, status: { sha: answered?.head ?? head, total_count: statuses.length, statuses } });
+  };
+  const approve = (head, base = policy, pull = /** @type {number | string} */ (913)) => ['approve-settings', `--pull=${pull}`, `--head=${head}`, `--base=${base}`];
+
+  const rows = [
+    { row: 'the exact pull request, head and policy', args: approve(held), code: 0,
+      writes: [{ endpoint: `repos/${APPROVAL_SLUG}/statuses/${held}`, fields: { state: 'success', context: 'fabraik/owner-settings', description } }] },
+    { row: 'a pull request now at another head', args: approve(held), fixture: { pull: { head: clear } }, code: 1 },
+    { row: 'a policy that has moved', args: approve(held, MOVED), code: 1 },
+    { row: 'a settings change that is clear', args: approve(clear), fixture: { head: clear }, code: 1 },
+    { row: 'no settings change', args: approve(none), fixture: { head: none }, code: 1 },
+    { row: 'a pull request that cannot be read', args: approve(held), fixture: { pull: null }, code: 1 },
+    { row: 'a pull request from another repository', args: approve(held), fixture: { pull: { cross: true } }, code: 1 },
+    { row: 'a pull request not based on main', args: approve(held), fixture: { pull: { base: 'release' } }, code: 1 },
+    { row: 'a pull request that is not open', args: approve(held), fixture: { pull: { state: 'CLOSED' } }, code: 1 },
+    { row: 'a repeat whose approval is already the latest', args: approve(held), fixture: { statuses: [otherStatus, approvalStatus] }, code: 0, said: /already approved/ },
+  ];
+  const observed = rows.map(({ row, args, fixture, code: expected }) => {
+    const done = run(args, fixture);
+    return { row, code: done.code, writes: done.writes, said: done.code === 0 ? done.stdout.trim() : undefined,
+      refused: expected === 1 ? oneLineRefusal(done) : done.stderr === '', named: namesOrigin(done.calls), host: namesOriginHost(done.calls) };
+  });
+  // A malformed argument exits 2 with the usage line, which names the verb, before any read.
+  const shapes = [
+    approve(held.slice(1)),
+    approve(held.toUpperCase()),
+    approve(held, policy.slice(1)),
+    approve(held, policy.toUpperCase()),
+    approve(held, policy, 0),
+    approve(held, policy, '013'),
+    approve(held, policy, '9007199254740993'),
+    approve(held, policy, '9'.repeat(310)),
+    ['approve-settings', `--pull=913`, `--head=${held}`],
+    ['approve-settings', `--head=${held}`, `--base=${policy}`],
+    [...approve(held), 'extra'],
+    [...approve(held), `--card=7`],
+  ];
+  const entered = shapes.map((args) => {
+    const { code, stdout, stderr, calls } = run(args);
+    return { args, code, stdout, usage: stderr.split('\n').some((line) => line.startsWith('usage: node scripts/settings.mjs approve-settings')), calls: calls.length };
+  });
+  // One comparison, so a row that fails does not hide a malformed argument that fails.
+  assert.deepEqual({ rows: observed.map(({ said, ...rest }) => rest), shapes: entered }, {
+    rows: rows.map(({ row, code, writes = [] }) => ({ row, code, writes, refused: true, named: true, host: true })),
+    shapes: shapes.map((args) => ({ args, code: 2, stdout: '', usage: true, calls: 0 })),
+  });
+  assert.match(String(observed.at(-1)?.said), /already approved/);
+  assert.ok(observed[0].said, 'the accepted run says it wrote');
+});
+
+// new behaviour: `approve-settings` writes only on the head the pull request still has, and only for a change that is
+// still held. The repository is built as the test above builds it: held is a Tier 4 settings change, moved another one,
+// both held under the same policy, and clear is a change that is not held. A pull request that reports moved while he
+// was shown held is refused by the head comparison alone, since both are real local commits whose change is held; a
+// clear change whose head already carries his approval at the current policy as its latest status is refused, not
+// reported as already approved; the matching held head with no earlier approval writes once. The expected outcomes come
+// from card #275's acceptance criteria 2 and 3, the plan's Design (the writer's order and refusals) and the owner's
+// answer to review round 1 moving the verb into scripts/settings.mjs.
+test("ANTI-REGRESSION: approve-settings refuses a head the pull request has moved from, and a change no longer held despite an earlier approval", (t) => {
+  // The status read is answered for the head named by SETTINGS_STATUS_HEAD, so a run that dropped the head comparison
+  // would read no approval at the head he was shown and write there.
+  const statusFor = "'/commits/' + pull.head + '/status";
+  assert.ok(SETTINGS_GH.includes(statusFor), 'the fake reads the status at the pull request head');
+  const fake = installFakeGh('settings-approve-', SETTINGS_GH.replace(statusFor, "'/commits/' + process.env.SETTINGS_STATUS_HEAD + '/status"));
+  t.after(() => fake.cleanup());
+  const repository = approvalRepository({ settings: '{"version":1,"herdr":true,"waitForOwner":"when-needed"}', herdrFiles: true });
+  const clear = repository.changed('{"version":1,"herdr":true,"waitForOwner":"always"}');
+  const held = repository.changed('{"version":1,"herdr":true,"waitForOwner":"when-needed","greptile":true}');
+  const moved = repository.changed('{"greptile":true,"herdr":true,"version":1,"waitForOwner":"when-needed"}');
+  const verdicts = { clear: repository.verdict(clear), held: repository.verdict(held), moved: repository.verdict(moved) };
+  assert.deepEqual([verdicts.clear.change, verdicts.held.change, verdicts.moved.change], ['clear', 'held', 'held'], 'the fixture heads');
+  const policy = String(verdicts.held.policy);
+  assert.match(policy, /^[0-9a-f]{64}$/);
+  assert.deepEqual([verdicts.moved.policy, verdicts.clear.policy], [policy, policy], 'one policy for every head');
+  const approvalStatus = { context: 'fabraik/owner-settings', state: 'success', description: `Owner approved settings change at policy ${policy}`, target_url: null };
+  const run = (head, /** @type {{ pullHead?: string, statuses?: object[] }} */ { pullHead = head, statuses = [] } = {}) => {
+    const replies = { slug: APPROVAL_SLUG, pull: { number: 913, state: 'OPEN', cross: false, base: 'main', head: pullHead }, status: { sha: head, total_count: statuses.length, statuses } };
+    const done = runApproval(fake, repository.cwd, ['approve-settings', '--pull=913', `--head=${head}`, `--base=${policy}`], replies, { SETTINGS_STATUS_HEAD: head });
+    return { ...done, writes: done.writes.length };
+  };
+  const refusal = ({ code, stdout, stderr, writes }) => ({ code, writes, stdout, oneLine: /^[^\n]+\n?$/.test(stderr) });
+
+  const movedRun = run(held, { pullHead: moved });
+  assert.deepEqual(refusal(movedRun), { code: 1, writes: 0, stdout: '', oneLine: true }, 'the pull request has moved to another held head');
+  assert.match(movedRun.stderr, new RegExp(`is at ${moved}, not ${held}`), 'the head mismatch is the refusal');
+  assert.deepEqual(refusal(run(clear, { statuses: [approvalStatus] })), { code: 1, writes: 0, stdout: '', oneLine: true }, 'a change no longer held, with an earlier approval');
+  const control = run(held);
+  assert.deepEqual({ code: control.code, writes: control.writes, stderr: control.stderr }, { code: 0, writes: 1, stderr: '' }, 'the matching held head writes once');
+});
+
+// new behaviour: the approval command is the settings command every repository has, so it works where the settings turn
+// Herdr off and the Herdr add-on's files, owner-queue.mjs among them, are absent: for a held head at the policy he was
+// shown it writes the approval once, naming the origin repository and its host in every gh call. The expected outcome
+// comes from review finding K of card #275 (round 1), the owner's answer moving the verb into scripts/settings.mjs and,
+// for the host, review finding 3 of card #275 (repair pass 1).
+test('ANTI-REGRESSION: approve-settings writes the approval in a repository whose settings turn Herdr off and that lacks the Herdr add-on\'s files', (t) => {
+  const fake = installFakeGh('settings-approve-', SETTINGS_GH);
+  t.after(() => fake.cleanup());
+  const repository = approvalRepository({ settings: '{"version":1,"herdr":false,"waitForOwner":"when-needed"}', herdrFiles: false });
+  assert.equal(existsSync(join(repository.cwd, 'scripts', 'owner-queue.mjs')), false, 'the Herdr add-on\'s files are absent');
+  const held = repository.changed('{"version":1,"herdr":false,"waitForOwner":"when-needed","greptile":true}');
+  const { change, policy } = repository.verdict(held);
+  assert.equal(change, 'held', 'the fixture head');
+  const replies = { slug: APPROVAL_SLUG, pull: { number: 913, state: 'OPEN', cross: false, base: 'main', head: held }, status: { sha: held, total_count: 0, statuses: [] } };
+  const done = runApproval(fake, repository.cwd, ['approve-settings', '--pull=913', `--head=${held}`, `--base=${policy}`], replies);
+  assert.deepEqual({ code: done.code, stderr: done.stderr, writes: done.writes, named: namesOrigin(done.calls), host: namesOriginHost(done.calls) }, {
+    code: 0, stderr: '', named: true, host: true,
+    writes: [{ endpoint: `repos/${APPROVAL_SLUG}/statuses/${held}`, fields: { state: 'success', context: 'fabraik/owner-settings', description: `Owner approved settings change at policy ${policy}` } }],
+  });
+});
+
+// new behaviour: where origin lives on another GitHub host than github.com, here https://github.example/acme/widgets.git,
+// `approve-settings` names that host in every gh call, `pr view --repo github.example/acme/widgets` and
+// `api --hostname github.example`, and writes the approval there once, so it never reads or writes github.com's
+// acme/widgets. The expected outcome comes from review finding 3 of card #275 (repair pass 1) and gh's own forms,
+// `-R, --repo [HOST/]OWNER/REPO` in `gh help pr view` and `--hostname string` in `gh help api`.
+test("ANTI-REGRESSION: approve-settings names origin's own GitHub host in every gh call where origin is not on github.com", (t) => {
+  const fake = installFakeGh('settings-approve-', SETTINGS_GH);
+  t.after(() => fake.cleanup());
+  const host = 'github.example';
+  const repository = approvalRepository({ settings: '{"version":1,"herdr":false,"waitForOwner":"when-needed"}', herdrFiles: false, remote: `https://${host}/${APPROVAL_SLUG}.git` });
+  const held = repository.changed('{"version":1,"herdr":false,"waitForOwner":"when-needed","greptile":true}');
+  const { change, policy } = repository.verdict(held);
+  assert.equal(change, 'held', 'the fixture head');
+  const replies = { slug: APPROVAL_SLUG, pull: { number: 913, state: 'OPEN', cross: false, base: 'main', head: held }, status: { sha: held, total_count: 0, statuses: [] } };
+  const done = runApproval(fake, repository.cwd, ['approve-settings', '--pull=913', `--head=${held}`, `--base=${policy}`], replies);
+  assert.deepEqual({ code: done.code, stderr: done.stderr, writes: done.writes.length, host: namesOriginHost(done.calls, host) }, {
+    code: 0, stderr: '', writes: 1, host: true,
+  });
+});
+
+// new behaviour: on Windows `approve-settings` starts gh only as the first gh.exe in an absolute PATH entry, the lookup
+// publication uses, never a bare `gh` that Windows' executable search can find in the checkout, so with no gh.exe in an
+// absolute PATH entry and one in the checkout it refuses with the fixed line `found no gh.exe in an absolute PATH entry`
+// and starts nothing but the git.exe its absolute PATH entry holds. The run is a real `node scripts/settings.mjs` whose
+// preload reports the platform as win32, finds git.exe only at C:\Git\cmd, runs that one as this machine's git, and
+// records and refuses every other start, so no gh is ever run. The expected outcome comes from review finding 4 of card
+// #275 (repair pass 1) and the Windows lookup rule posix-shell.mjs documents for sh.exe, git.exe and gh.exe.
+test('ANTI-REGRESSION: approve-settings on Windows starts gh only from an absolute PATH entry, never a gh.exe in the checkout', () => {
+  const repository = approvalRepository({ settings: '{"version":1,"herdr":false,"waitForOwner":"when-needed"}', herdrFiles: false });
+  const { cwd } = repository;
+  const held = repository.changed('{"version":1,"herdr":false,"waitForOwner":"when-needed","greptile":true}');
+  const { change, policy } = repository.verdict(held);
+  assert.equal(change, 'held', 'the fixture head');
+  writeFileSync(join(cwd, 'gh.exe'), '');
+  const starts = join(folder(), 'starts.txt');
+  writeFileSync(starts, '');
+  const preload = 'data:text/javascript,' + encodeURIComponent(`
+import childProcess from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const GIT = 'C:\\\\Git\\\\cmd\\\\git.exe';
+const record = (file) => fs.appendFileSync(${JSON.stringify(starts)}, JSON.stringify(String(file)) + '\\n');
+Object.defineProperty(process, 'platform', { value: 'win32' });
+const exists = fs.existsSync;
+fs.existsSync = (path) => path === GIT || (!/[\\\\/](?:gh|git)\\.exe$/i.test(String(path)) && exists(path));
+const run = childProcess.execFileSync;
+childProcess.execFileSync = (file, args, options) => {
+  record(file);
+  if (file !== GIT) throw Object.assign(new Error('spawnSync ' + file + ' ENOENT'), { code: 'ENOENT' });
+  return run('git', args, { ...options, env: { ...options.env, PATH: ${JSON.stringify(process.env.PATH ?? '')} } });
+};
+for (const name of ['execFile', 'exec', 'execSync', 'spawn', 'spawnSync', 'fork']) {
+  childProcess[name] = (file) => {
+    record(file);
+    throw Object.assign(new Error(name + ' ' + file + ' refused'), { code: 'ENOENT' });
+  };
+}
+syncBuiltinESMExports();
+`);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !['PATH', 'BOARD_TOOLKIT_GH', 'GH_REPO', 'GH_HOST'].includes(name.toUpperCase())));
+  const done = spawnSync(process.execPath, ['--import', preload, join(cwd, 'scripts', 'settings.mjs'), 'approve-settings', '--pull=913', `--head=${held}`, `--base=${policy}`],
+    { cwd, encoding: 'utf8', timeout: 30_000, env: { ...env, PATH: '.;C:\\Git\\cmd' } });
+  const started = [...new Set(readFileSync(starts, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)))];
+  assert.deepEqual({ code: done.status, stdout: done.stdout, stderr: done.stderr, started },
+    { code: 1, stdout: '', stderr: 'found no gh.exe in an absolute PATH entry\n', started: ['C:\\Git\\cmd\\git.exe'] });
 });

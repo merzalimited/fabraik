@@ -189,6 +189,6 @@ read each whole too.
    Code card session carries no deny rules, so no rule behind the guard refuses these forms there. At most auto mode's
    classifier judges them, and it guarantees nothing. The guard judges the push, draft, ready and merge forms alone:
    `gh pr edit --base`, `gh api` and every other GitHub write are not judged. The git settings gh reads to choose a
-   draft's head are not checked, and ready and merge admit any pull request in the repository. Neither guard hook
+   draft's head are not checked, and ready and merge admit any pull request in the repository that holds no settings change past Tier 2 the owner has not approved, which they judge at the pull request's own head. Neither guard hook
    entry sets a timeout, and a Claude Code hook that times out does not block. The guard reads no write-up, except a
    Herdr job's `Reviewed commit:` line, as **What the guard checks** in [merge-on-evidence.md](merge-on-evidence.md) says.

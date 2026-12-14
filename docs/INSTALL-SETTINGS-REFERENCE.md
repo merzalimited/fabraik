@@ -19,6 +19,7 @@ for the owner's yes, except a job a Herdr coordinator starts, which ignores the 
 |---|---|
 | [Keys](#keys) | Every key's accepted values, default when left out and purpose |
 | [Merging on evidence](#merging-on-evidence) | What `on-screen` and `when-needed` let through, and the pages that hold their rules |
+| [Changes past Tier 2](#changes-past-tier-2) | What holds a pull request's settings change for the owner's approval, and what that hold does not stop |
 | [One push destination](#one-push-destination) | The remote configuration a run refuses |
 
 ## Keys
@@ -65,10 +66,33 @@ only the fresh review and the published body show that it is true. A Herdr job i
 `waitForOwner`. See [the Herdr merge route](../.agents/skills/resume/references/herdr-job.md#the-merge-route) for its holds.
 
 - The resume skill's [merge-on-evidence reference](../.agents/skills/resume/references/merge-on-evidence.md) owns the
-  levels, the seven wait reasons and the `node scripts/board.mjs --waits` command, which reads the board for the
+  levels, the eight wait reasons and the `node scripts/board.mjs --waits` command, which reads the board for the
   card's marker. It also owns that command's output lines and exit codes, and what happens at push.
 - The [pre-approved run](../.agents/skills/resume/references/pre-approved-run.md) rules own the launch, the
   enforcement of the setting check and the recovery from it.
+
+## Changes past Tier 2
+
+A settings change that tightens `waitForOwner`, turns `planApproval` on, removes `claudeReviewFallback`, changes
+`supplementalReviewer` or changes a seat override in `seats` is Tier 2, and `main` takes it directly. Every other change, a loosening, an add-on, an untiered
+key or an unknown key included, is past Tier 2 and reaches `main` only through a pull request that carries the owner's
+approval of that exact change. A direct push of it is refused.
+
+A pull request whose settings file differs from fetched `main`'s by such a change holds under the `settings` wait
+reason. `gh pr ready` and `gh pr merge` refuse it in every session, and a Herdr job's merge route holds it with the
+`show-me-first` marker. The owner approves it with `node scripts/settings.mjs approve-settings --pull=<n>
+--head=<40 hex> --base=<64 hex>`, which asks him through the runtime's permission prompt and writes the approval only for
+the pull request, head and base policy he was shown. A new head, or a change to `main`'s settings file or classifier,
+asks again. Every merge, `--auto` or not, names the judged head with `--match-head-commit`.
+
+> This hold is an accident-catcher under one shared GitHub login. The owner and every agent act as the same GitHub
+> account, so GitHub cannot tell the owner's approval from an agent's. It stops a settings change past Tier 2 that a
+> pull request carries by accident, an agent's plainly written raw approval, and a Herdr job's approval of its own
+> change. The approval command asks the owner through the runtime's permission prompt. It does not stop an agent that
+> deliberately bypasses the local hooks or prompts or writes the approval under the owner's account, and a change to
+> `main` after a pull request joins the merge queue is not judged again. A commit pushed to a pull request after its
+> auto-merge is armed is not judged again either. No hardware or keychain signing path exists
+> to make the approval a separate identity.
 
 ## One push destination
 

@@ -21,9 +21,10 @@
 // failing a fact is still a merge item, naming the first fact that failed and the owner's next step. A complete merge item
 // carries `head` and `identity`, the version it was judged on as a waiting line names it, so a deliver menu offers its yes
 // only for the version its job asked about. A merge item carries `reason`, the wait reasons its saved write-up holds, then `on-screen` where fetched main's wait level is on-screen and
-// the work is on screen, then `show-me-first` where the card carries that label, in the order of `WAIT_REASONS`,
+// the work is on screen, then `settings` where the head changes the settings file past Tier 2 against fetched main with
+// no owner approval at that head, then `show-me-first` where the card carries that label, in the order of `WAIT_REASONS`,
 // semicolon-joined, with `every card waits for you: waitForOwner is always` after them where the level is always; a
-// write-up the judge cannot read is a merge item missing that fact, and a level or Home that cannot be read leaves every
+// write-up the judge cannot read, or a settings change it cannot judge, is a merge item missing that fact, and a level or Home that cannot be read leaves every
 // merge item it governs missing it, so no merge is shown clear on a failed read. A question item
 // is a card with a comment beginning Needs owner:, whatever its column. Proposed titles fill the suggested category.
 // The digest lists the last day's merges to origin/main, as the local clone last fetched it.
@@ -65,7 +66,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { assessReviewBody, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { assessReviewBody, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -182,7 +183,7 @@ function recordedVersion(number, cardBody) {
 // proof it was judged on: the job worktree's head and, once the saved write-up passed, the `git hash-object
 // --no-filters` identities of its body.md and then each screenshot in numeric order, comma-separated as a waiting line
 // names them. A complete item carries that proof as its `head` and `identity`.
-function mergeItem({ number, title, labels }, { comments, body: cardBody }, { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings }) {
+function mergeItem({ number, title, labels }, { comments, body: cardBody }, { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings, executor, repository }) {
   const item = { card: number, title, category: 'merge' };
   const proof = {};
   const missing = (fact, next) => ({ item: { ...item, missing: { fact, next } }, proof });
@@ -232,7 +233,13 @@ function mergeItem({ number, title, labels }, { comments, body: cardBody }, { wo
   } catch (error) {
     return missing(cause(error), 'Check the card\'s labels on the board, then refresh the queue.');
   }
-  const held = withHolds(reviewBody.reasons, { level: settings.value.waitForOwner, onScreen: !noVisualChange, marked });
+  let settingsHeld;
+  try {
+    settingsHeld = settingsOwed(head, { git: (args) => run(['-C', worktree, ...args]), exec: executor, repository });
+  } catch (error) {
+    return missing(cause(error), 'Fetch origin, then refresh the queue.');
+  }
+  const held = withHolds(reviewBody.reasons, { level: settings.value.waitForOwner, onScreen: !noVisualChange, marked, settingsHeld });
   if (held.length > 0) {
     const { free, dependent } = splitByRoute(held);
     complete.reason = [...free, ...dependent.length > 0 ? [`outside a Herdr job also: ${dependent.join(', ')}`] : []].join('; ');
@@ -248,7 +255,7 @@ function mergeItem({ number, title, labels }, { comments, body: cardBody }, { wo
 }
 
 // The holds that stop a merge on every route, a Herdr job's included; every other hold stops only a merge outside a Herdr job.
-const ROUTE_FREE_HOLDS = [...HERDR_HOLDS, SHOW_FIRST];
+const ROUTE_FREE_HOLDS = [...HERDR_HOLDS, 'settings', SHOW_FIRST];
 const splitByRoute = (holds) => ({
   free: holds.filter((hold) => ROUTE_FREE_HOLDS.includes(hold)),
   dependent: holds.filter((hold) => !ROUTE_FREE_HOLDS.includes(hold)),
@@ -500,9 +507,9 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
     }
     return settings;
   };
-  const context = { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings };
   let repository;
   const repositoryOf = () => (repository ??= queueRepository(executor, repositoryName));
+  const context = { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings, executor, repository: repositoryOf };
   const items = [];
   const facts = new Map();
   const shown = new Map();
@@ -1102,6 +1109,15 @@ function settingsAtFirstParent(run, sha) {
   }
 }
 
+// Whether merge `sha` changed the settings file against its first parent, read past local replacement objects.
+function changedSettings(run, sha) {
+  try {
+    return run(['--no-replace-objects', 'diff-tree', '-r', '--name-only', `${sha}^1`, sha, '--', SETTINGS_PATH]).trim() !== '';
+  } catch {
+    throw new Error(`whether ${sha} changed the settings file cannot be read: fetch origin, then open the report again`);
+  }
+}
+
 // The names of a card's labels as readCard answers them, or a throw where they cannot all be read. A second copy of
 // cardMarked's check, which the guard-loaded merge-evidence.mjs keeps private.
 function labelNames(number, issue) {
@@ -1145,8 +1161,10 @@ function labelsAtMerge(number, names, merged, { executor, repository }) {
 // Why the merge did or did not wait, from its records: the newest `Waiting for you:` first line its card got from the
 // window's opening to the merge, else the deliver step's judgement run again under the merge's first-parent settings,
 // `nothing` where it holds nothing and `disagrees` where it finds a hold on every route. A fallback without verifiable
-// delivery evidence is unread. For an enrolled project, whose merge was judged under its Home's settings, which this
-// report cannot read, no waiting record is unread and the product's settings are never read. The window opens
+// delivery evidence is unread, and so is a merge that changed the settings file against its first parent, since this
+// report does not read the owner's settings approval it needed. For an enrolled project, whose merge was judged under
+// its Home's settings, which this report cannot read, no waiting record is unread and the product's settings are never
+// read. The window opens
 // at the card's newest `Claim:` comment made no later than the merge, since a card's work starts at its claim, which can
 // come before the pull request opens, and its earlier pull requests' records come before that claim; where there is no
 // such comment it opens with the pull request. The judgement reads the card's labels as they stood at the merge, as the
@@ -1163,6 +1181,7 @@ function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, reposito
   if (waiting !== undefined) return { outcome: 'waited', waiting };
   if (enrolled) return { outcome: 'unread', lasting: true, cause: 'this merge was judged under its Home\'s settings, which this report cannot read' };
   try {
+    if (changedSettings(run, sha)) return { outcome: 'unread', cause: 'this merge changed the settings file, whose owner approval this report does not read' };
     const settings = settingsAtFirstParent(run, sha);
     const { waitForOwner: level, greptile } = settings;
     const claudeReviewFallback = authorizedClaudeReviewFallback(settings);

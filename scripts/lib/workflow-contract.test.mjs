@@ -312,16 +312,36 @@ test('ANTI-REGRESSION the Antigravity guard asks before a settings save in eithe
   passes(call(job, 'node scripts/settings.mjs machine cap=2'), 'the machine cap save');
 });
 
+// The independent oracle is review finding 1 of card #275's pass 2, the owner's answer putting the approval command on
+// Antigravity's prompt list, and the guard's documented contract in scripts/antigravity-guard.mjs: an approval in either
+// plain spelling is answered force_ask naming the exact approval, so the owner accepts each exact change in the
+// coordinator's pane, and the machine cap command still passes through. The arguments are the approval's own form, as
+// the Codex rule's match example writes it. Each case runs the shipped hooks.json command as the guard tests above do.
+// Recurring cost: one disposable main/linked Git fixture and five short node starts.
+// new behaviour
+test('ANTI-REGRESSION the Antigravity guard asks before a settings approval in either spelling and never approves', (t) => {
+  const { root, job, call, passes, asks } = agyGuardFixture(t);
+  const args = `--pull=7 --head=${'a'.repeat(40)} --base=${'b'.repeat(64)}`;
+  for (const approval of [`node scripts/settings.mjs approve-settings ${args}`, `node ./scripts/settings.mjs approve-settings ${args}`]) {
+    for (const [place, cwd] of [['root', root], ['job', job]]) {
+      const reason = asks(call(cwd, approval), `${approval} in the ${place} checkout`);
+      assert.ok(reason.includes(approval), `the ask reason names the exact approval: ${reason}`);
+    }
+  }
+  passes(call(job, 'node scripts/settings.mjs machine cap=2'), 'the machine cap command');
+});
+
 // The independent oracle is the plan's settings-save rule texts and the owner's decision that each ask rule is an
-// accident-catcher: Claude Code and Codex each ask before both spellings of a save to main, and before nothing else.
-// It reads the committed settings and rules files, their sources where this tree authors them, and the manifest.
+// accident-catcher: Claude Code and Codex each ask before both spellings of a save to main, and before nothing else but
+// the settings approval verb, whose entries the test below owns. It reads the committed settings and rules files, their
+// sources where this tree authors them, and the manifest.
 // Recurring cost: a few small file reads.
 // new behaviour
 test('ANTI-REGRESSION both runtimes carry the settings-save ask rule for both spellings', () => {
   const sources = (path) => [path, ...(CANONICAL_ROOT ? [`src/${path}`] : [])];
   if (PRESENT.includes('claude')) {
     for (const path of sources('.claude/settings.json')) {
-      assert.deepEqual(JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).permissions.ask,
+      assert.deepEqual(JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).permissions.ask.filter((entry) => !entry.includes(' approve-settings ')),
         ['Bash(node scripts/settings.mjs main *)', 'Bash(node ./scripts/settings.mjs main *)'], `${path} asks before a save`);
     }
   }
@@ -332,16 +352,53 @@ test('ANTI-REGRESSION both runtimes carry the settings-save ask rule for both sp
   for (const path of sources(rules)) {
     assert.ok(existsSync(resolve(ROOT, path)), `${path} exists`);
     const code = readFileSync(resolve(ROOT, path), 'utf8').split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
-    const lists = (field) => [...code.matchAll(new RegExp(`\\b${field}\\s*=\\s*(\\[[^\\]]*\\])`, 'g'))]
+    const saves = code.split('prefix_rule(').slice(1).filter((rule) => !rule.includes('approve-settings')).join('prefix_rule(');
+    const lists = (field) => [...saves.matchAll(new RegExp(`\\b${field}\\s*=\\s*(\\[[^\\]]*\\])`, 'g'))]
       .map((match) => JSON.parse(match[1].replace(/,\s*\]$/, ']')));
-    const strings = (field) => [...code.matchAll(new RegExp(`\\b${field}\\s*=\\s*"([^"]*)"`, 'g'))].map((match) => match[1]);
-    assert.equal(code.match(/prefix_rule\(/g)?.length, 2, `${path} holds two prefix_rules`);
+    const strings = (field) => [...saves.matchAll(new RegExp(`\\b${field}\\s*=\\s*"([^"]*)"`, 'g'))].map((match) => match[1]);
+    assert.equal(code.match(/prefix_rule\(/g)?.length, 4, `${path} holds four prefix_rules: two saves and two approvals`);
     assert.doesNotMatch(code, /"(allow|forbidden)"/, `${path} neither allows nor forbids`);
     assert.deepEqual(lists('pattern'), [['node', 'scripts/settings.mjs', 'main'], ['node', './scripts/settings.mjs', 'main']], path);
     assert.deepEqual(strings('decision'), ['prompt', 'prompt'], path);
     assert.deepEqual(strings('justification'), [justification, justification], path);
     assert.deepEqual(lists('match'), [['node scripts/settings.mjs main waitForOwner=always'], ['node ./scripts/settings.mjs main waitForOwner=always']], path);
     assert.deepEqual(lists('not_match'), [['node scripts/settings.mjs machine cap=2'], ['node scripts/settings.mjs machine cap=2']], path);
+  }
+});
+
+// The independent oracle is card #275's outcome, the owner's answer admitting the verb with one permission-prompt entry
+// per runtime, and his answer to review round 1 moving the verb into scripts/settings.mjs: Claude Code asks and Codex
+// prompts before both plain spellings of `settings.mjs approve-settings`, and before no owner-queue.mjs spelling, so the
+// owner's click on the exact command is the release. It reads the committed settings and rules files, their sources
+// where this tree authors them. This test owns the approval verb's entries; the test above owns the save's.
+// Recurring cost: a few small file reads.
+// new behaviour
+test('ANTI-REGRESSION both runtimes ask before the settings approval verb in both spellings', () => {
+  const sources = (path) => [path, ...(CANONICAL_ROOT ? [`src/${path}`] : [])];
+  const spellings = ['node scripts/settings.mjs approve-settings', 'node ./scripts/settings.mjs approve-settings'];
+  if (PRESENT.includes('claude')) {
+    for (const path of sources('.claude/settings.json')) {
+      const { ask, allow = [], deny = [] } = JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).permissions;
+      assert.deepEqual(ask.filter((entry) => entry.includes(' approve-settings ')), spellings.map((spelling) => `Bash(${spelling} *)`),
+        `${path} asks before both spellings of the approval and nothing else naming it`);
+      assert.ok(![...allow, ...deny].some((entry) => entry.includes('approve-settings')), `${path} neither allows nor denies approve-settings`);
+    }
+  }
+  if (!PRESENT.includes('codex')) return;
+  const justification = 'A settings approval lets a change past Tier 2 reach main; the owner approves each exact change';
+  for (const path of sources('.codex/rules/settings.rules')) {
+    const code = readFileSync(resolve(ROOT, path), 'utf8').split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
+    const rules = code.split('prefix_rule(').slice(1).filter((rule) => rule.includes('approve-settings'));
+    const field = (rule, name) => rule.match(new RegExp(`\\b${name}\\s*=\\s*(\\[[^\\]]*\\]|"[^"]*")`))?.[1];
+    assert.equal(rules.length, 2, `${path} holds two approve-settings prefix_rules`);
+    assert.deepEqual(rules.map((rule) => JSON.parse(field(rule, 'pattern').replace(/,\s*\]$/, ']'))),
+      spellings.map((spelling) => [...spelling.split(' ')]), path);
+    for (const [at, rule] of rules.entries()) {
+      assert.equal(field(rule, 'decision'), '"prompt"', `${path} prompts for ${spellings[at]}`);
+      assert.equal(field(rule, 'justification'), JSON.stringify(justification), path);
+      assert.deepEqual(JSON.parse(field(rule, 'match').replace(/,\s*\]$/, ']')), [`${spellings[at]} --pull=7 --head=${'a'.repeat(40)} --base=${'b'.repeat(64)}`], path);
+      assert.deepEqual(JSON.parse(field(rule, 'not_match').replace(/,\s*\]$/, ']')), [`${spellings[at].replace('approve-settings', 'machine')} cap=2`], path);
+    }
   }
 });
 
@@ -719,7 +776,7 @@ function assertAdmitsMarkedDeliveryPush(t, runtime) {
 // Oracle: a live native Codex job must have a proven binding before publication, even without launch marks.
 // Recurring cost: one disposable Git fixture and bounded hook starts, no network.
 test('929 recognizes a Herdr child without a launch mark and refuses missing proven binding', { skip: without('codex') || withoutStandInGh }, (t) => {
-  const { dir, hookRaw } = guardFixture(t, 'codex', 'job/7');
+  const { dir, git, hookRaw } = guardFixture(t, 'codex', 'job/7');
   const root = join(dir, 'repo');
   const gh = standInGh(dir);
   const readTerminal = ['get', 't14g', '--json'];
@@ -753,8 +810,16 @@ test('929 recognizes a Herdr child without a launch mark and refuses missing pro
     tool_name: 'Bash', hook_event_name: 'PreToolUse', tool_use_id: 'tool-929', tool_input: { cmd },
   }), { ...nativeEnv, FABRAIK_COORDINATED_JOB: undefined, ...marks });
 
-  const merge = 'gh pr merge --auto --squash --delete-branch 12';
-  const ordinary = run(merge, { HC_TERMINAL_ID: undefined, HC_SESSION: undefined });
+  // The ordinary merge's settings hold, read through its own gh: pull request 12 of origin's o/fixture is at HEAD, whose
+  // settings file is fetched main's.
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'root');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('remote', 'add', 'origin', FIXTURE_ORIGIN);
+  const merge = `gh pr merge --auto --squash --delete-branch --match-head-commit ${git('rev-parse', 'HEAD')} 12`;
+  const ordinaryBin = join(dir, 'ordinary-bin');
+  mkdirSync(ordinaryBin);
+  standInHerdrRead(ordinaryBin, ordinaryBin, 'gh', settingsReads(git('rev-parse', 'HEAD')));
+  const ordinary = run(merge, { HC_TERMINAL_ID: undefined, HC_SESSION: undefined, PATH: ordinaryBin + delimiter + nativeEnv.PATH });
   assert.equal(ordinary.status, 0, ordinary.stderr);
   assert.deepEqual(hcCalls(), [], 'an ordinary Codex session needs no Herdr lookup');
   const harmless = run('git status');
@@ -899,6 +964,17 @@ test('213 a Codex Herdr job whose binding cannot be read never writes its own de
   assert.deepEqual(gh.calls(), [], 'the guard reads nothing from GitHub to judge a status write');
   assert.ok(hcCalls().some((args) => args.join(' ') === readTerminal.join(' ')), 'the hook must read the actual native terminal');
 });
+
+// The origin the settings-hold fixtures give their repository, o/fixture as standInGh reports it.
+const FIXTURE_ORIGIN = 'https://github.com/o/fixture.git';
+
+// The gh replies of the settings hold's reads: pull request 12 of `repository`, at `head`, and `origin`'s repository.
+function settingsReads(head, origin = FIXTURE_ORIGIN, repository = { id: 'R_1', nameWithOwner: 'o/fixture' }) {
+  return [
+    [['pr', 'view', '12', '--json', 'number,headRefOid,url'], { number: 12, headRefOid: head, url: `https://github.com/${repository.nameWithOwner}/pull/12` }],
+    [['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', origin], { ...repository, defaultBranchRef: { name: 'main' } }],
+  ];
+}
 
 function standInHerdrRead(dir, bin, program, replies) {
   const log = join(dir, `${program}-calls.log`);
@@ -1551,7 +1627,7 @@ test('929 refuses unverifiable Codex Herdr bind callbacks', { skip: without('cod
 
 // Herdr's default core exports the terminal address without the isolated core's session variable.
 test('929 preserves ordinary Codex on the default Herdr core', { skip: without('codex') || withoutStandInGh }, (t) => {
-  const { dir, hook } = guardFixture(t, 'codex', 'job/7');
+  const { dir, git, hook } = guardFixture(t, 'codex', 'job/7');
   const root = join(dir, 'repo');
   const gh = standInGh(dir);
   const readTerminal = ['get', 't10', '--json'];
@@ -1559,8 +1635,16 @@ test('929 preserves ordinary Codex on the default Herdr core', { skip: without('
     address: 't10', state: 'live', cwd: root, labels: {},
     foreground: { name: 'codex', argv: ['codex', '--no-daemon'], cwd: root },
   }]]);
-  const merge = 'gh pr merge --auto --squash --delete-branch 12';
-  const env = { PATH: `${gh.bin}${delimiter}${process.env.PATH}`, HC_SESSION: undefined, FABRAIK_COORDINATED_JOB: undefined };
+  // The ordinary merge's settings hold, read through its own gh ahead of the stand-in: pull request 12 of origin's
+  // o/fixture is at HEAD, whose settings file is fetched main's.
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'root');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('remote', 'add', 'origin', FIXTURE_ORIGIN);
+  const merge = `gh pr merge --auto --squash --delete-branch --match-head-commit ${git('rev-parse', 'HEAD')} 12`;
+  const settingsBin = join(dir, 'settings-bin');
+  mkdirSync(settingsBin);
+  standInHerdrRead(settingsBin, settingsBin, 'gh', settingsReads(git('rev-parse', 'HEAD')));
+  const env = { PATH: `${settingsBin}${delimiter}${gh.bin}${delimiter}${process.env.PATH}`, HC_SESSION: undefined, FABRAIK_COORDINATED_JOB: undefined };
   const outside = hook(merge, { ...env, HC_TERMINAL_ID: undefined });
   assert.equal(outside.status, 0, outside.stderr);
   assert.deepEqual(hcCalls(), [], 'an ordinary Codex session outside Herdr needs no native lookup');
@@ -1849,12 +1933,17 @@ function assertHomeMergeBinding(t, runtime) {
   linked(gitlab, 'job/12', join(home, 'worktrees/gitlab/job-12'));
   linked(hostile, 'feature-13', join(hostile, '.claude/worktrees/job-13'));
 
+  const head = git('-C', job7, 'rev-parse', 'HEAD');
+  // The merge's settings hold: pull request 12 is at job 7's HEAD, whose settings file is fetched main's.
+  git('-C', proj, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  standInHerdrRead(dir, bin, 'gh', settingsReads(head, 'https://github.com/acme-org/proj.git', { id: 'R_proj', nameWithOwner: 'acme-org/proj' }));
   // Each start's exit code, and whether its stderr names `text`, or the stderr whole where it does not.
   const start = (command, text = '') => {
-    const run = hookRaw(JSON.stringify(GUARDS[runtime].payload(proj, command)), {});
+    const run = hookRaw(JSON.stringify(GUARDS[runtime].payload(proj, command)), { PATH: `${bin}${delimiter}${process.env.PATH}` });
     return { status: run.status, stderr: text !== '' && run.stderr.includes(text) ? text : run.stderr };
   };
-  const head = git('-C', job7, 'rev-parse', 'HEAD');
   assert.deepEqual({
     pinned: start(`gh pr merge --squash --delete-branch --match-head-commit ${head} --repo github.com/acme-org/proj 12`).status,
     unpinned: start('gh pr merge --squash --delete-branch --repo github.com/acme-org/proj 12', 'match-head-commit'),
@@ -1866,11 +1955,11 @@ function assertHomeMergeBinding(t, runtime) {
   });
 }
 
-test('ANTI-REGRESSION: the real Claude hook admits a pinned home merge only for a linked job worktree of a home clone', { skip: without('claude') }, (t) => {
+test('ANTI-REGRESSION: the real Claude hook admits a pinned home merge only for a linked job worktree of a home clone', { skip: without('claude') || withoutStandInGh }, (t) => {
   assertHomeMergeBinding(t, 'claude');
 });
 
-test('ANTI-REGRESSION: the real Codex hook admits a pinned home merge only for a linked job worktree of a home clone', { skip: without('codex') }, (t) => {
+test('ANTI-REGRESSION: the real Codex hook admits a pinned home merge only for a linked job worktree of a home clone', { skip: without('codex') || withoutStandInGh }, (t) => {
   assertHomeMergeBinding(t, 'codex');
 });
 

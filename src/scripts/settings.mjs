@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// settings.mjs — saves a batch of Tier 2 project settings changes straight to the remote's main, or this machine's Herdr
-// job cap to its lead file.
+// settings.mjs — saves a batch of Tier 2 project settings changes straight to the remote's main, writes the owner's
+// approval of a pull request's settings change past Tier 2, or saves this machine's Herdr job cap to its lead file.
 // `state`: reads the shared cap, fetches origin's main, then prints one JSON line, `{ readAt, cap, schema, project }`: the cap,
 // or `{ "problem": <cause> }` where it cannot be read, the settings schema and fetched main's project settings and seat
 // values. Exit 0 when printed; 1, with only `{ cap }` on stdout, when main cannot be fetched or read, the reason on stderr.
@@ -10,17 +10,25 @@
 // `main`: settings-save.mjs owns the save. Step lines go to stderr; stdout is exactly `Saved to main as <commit>` or
 // `Nothing to save`. Exit 0 when saved or nothing changes; 1 when the batch is refused, the save fails or its landing
 // cannot be confirmed, the reason on stderr.
+// `approve-settings`: approveSettings in merge-evidence.mjs writes the fabraik/owner-settings commit status on <head>
+// only where open pull request <n> of origin's repository is at <head>, based on main, and carries a settings change past
+// Tier 2 whose policy, as fetched main gives it now, is <base>, and not where that approval is already the latest. Exit 0
+// when written or already the latest, the line on stdout; 1 when refused, the reason as one line on stderr.
 // `machine`: the cap, under the coordinator's cap lock, is a whole number from 1, or `off`, which skips the running-place
 // count; a running coordinator applies it at its next start. Exit 0 when saved; 1 when this repository has Herdr off or
 // lacks the Herdr add-on's files, or the save failed, the reason on stdout.
-// Both exit 2 on a bad argument, before any file is read, the reason and usage on stderr.
-// Run: node scripts/settings.mjs state | main <key>=<value|default>... | machine cap=<whole number from 1|off>
+// Each exits 2 on a bad argument, before any file is read, the reason and usage on stderr.
+// Run: node scripts/settings.mjs state | main <key>=<value|default>... | approve-settings --pull=<n>
+//   --head=<40 lowercase hex> --base=<64 lowercase hex> | machine cap=<whole number from 1|off>
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { gitEnvironment } from './lib/factory-sync.mjs';
+import { runGh } from './lib/gh-exec.mjs';
 import { enrolledProject } from './lib/home-project.mjs';
-import { gitExecutable } from './lib/posix-shell.mjs';
+import { approveSettings, defaultRunner } from './lib/merge-evidence.mjs';
+import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
 import { parseChanges, saveToMain } from './lib/settings-save.mjs';
 import { SETTINGS_SCHEMA, leadFilePath, parseCap, readCap, readProjectSettings, writeCap } from './lib/settings-state.mjs';
@@ -28,6 +36,7 @@ import { SETTINGS_SCHEMA, leadFilePath, parseCap, readCap, readProjectSettings, 
 const USAGE = [
   'usage: node scripts/settings.mjs main <key>=<value|default> | seat.<runtime>.<seat>.<setting>=<value|default> ... [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs state [--project=<name> --clone=<path>]',
+  'usage: node scripts/settings.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex>',
   'usage: node scripts/settings.mjs machine cap=<whole number from 1|off>',
 ];
 // The cap lock is a Herdr add-on file, so it is loaded only after the tree's settings turn Herdr on.
@@ -82,6 +91,20 @@ function printState(root, env, print, fetchTimeoutMs) {
   print(JSON.stringify({ readAt: new Date().toISOString(), cap, schema: SETTINGS_SCHEMA, project }));
 }
 
+// The `approve-settings` request, or null for any other shape: a positive pull request number a JavaScript number holds
+// exactly, a head of 40 lowercase hex and a settings policy of 64 lowercase hex, with no other option or operand.
+function readApproval(args) {
+  let values;
+  try {
+    values = parseArgs({ args, options: { pull: { type: 'string' }, head: { type: 'string' }, base: { type: 'string' } }, strict: true, allowPositionals: false }).values;
+  } catch {
+    return null;
+  }
+  const { pull, head, base } = values;
+  if (!/^[1-9]\d*$/.test(pull ?? '') || !Number.isSafeInteger(Number(pull)) || !/^[0-9a-f]{40}$/.test(head ?? '') || !/^[0-9a-f]{64}$/.test(base ?? '')) return null;
+  return { pull: Number(pull), head: /** @type {string} */ (head), base: /** @type {string} */ (base) };
+}
+
 /** @param {string[]} args @param {{ root?: string, env?: NodeJS.ProcessEnv, print?: (line: string) => void, printError?: (line: string) => void, printProgress?: (line: string) => void, enrolled?: (request: { project: string, clone: string }) => { root: string }, loadCapLock?: () => Promise<{ lockMachineCap: (work: () => unknown, env: NodeJS.ProcessEnv) => Promise<unknown> }>, fetchTimeoutMs?: number }} [dependencies] */
 export async function main(args, {
   root = fileURLToPath(new URL('..', import.meta.url)),
@@ -113,6 +136,23 @@ export async function main(args, {
       return 0;
     } catch (error) {
       printError(`settings: ${/** @type {Error} */ (error).message}`);
+      return 1;
+    }
+  }
+  if (args[0] === 'approve-settings') {
+    const request = readApproval(args.slice(1));
+    if (request === null) {
+      usage();
+      return 2;
+    }
+    // gh starts as publication starts it, from an absolute PATH entry on Windows, never from the checkout, unless the
+    // tests' BOARD_TOOLKIT_GH names it.
+    const gh = env.BOARD_TOOLKIT_GH ? (ghArgs) => runGh(ghArgs, env) : defaultRunner(ghExecutable({ env }), 'gh.exe', { cwd: root, env });
+    try {
+      approveSettings({ ...request, git: defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env }), exec: gh, print });
+      return 0;
+    } catch (error) {
+      printError(/** @type {Error} */ (error).message.replace(/\s*[\r\n]+\s*/g, ' '));
       return 1;
     }
   }

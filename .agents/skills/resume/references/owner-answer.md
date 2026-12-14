@@ -30,11 +30,21 @@ session follows as a written rule:
 4. The fixed head holds no `check` reason and no wait reason the answered head did not hold. For a declared
    check use the [Ready verdict](merge-on-evidence.md#before-ready) for this judgement.
 
+**A version held by `settings`.** Such a version is shown only once its draft pull request exists, because the owner
+approves one pull request at one head. Its decision card names the pull request, its full head and the base policy,
+which `approve-settings` needs and the session reads with
+`node --input-type=module -e "import {execFileSync} from 'node:child_process'; import {originRepository, settingsVerdict} from './scripts/lib/merge-evidence.mjs'; const run = (command) => (args) => execFileSync(command, args, {encoding: 'utf8'}); const git = run('git'); console.log(JSON.stringify(settingsVerdict({git, head: process.argv[1], repository: originRepository({git, exec: run('gh')})})))" <head>`,
+which prints `{"change":"held","policy":"<64 hex>"}` and nothing of the settings file. On the owner's yes the session
+runs `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` with those values, and the
+owner approves the command at the runtime's permission prompt; the session then judges the pull request again before
+ready and merges with `--match-head-commit <head>`, as [Deliver](deliver.md) says. A fixed head or a moved policy is
+shown again, so the fix path above never carries `settings`.
+
 ## A Herdr job
 
 A Herdr job reads no card comment, local file or menu answer as approval to merge or defer, on either runtime and at
 every review level. The `show-me-first` marker on its card is the only hold the owner clears, and removing it is the
-only approval, except for a deferral, which **The deferral approval** below covers. The owner removes the marker on the
+only approval, except for a deferral or a settings change, which **The deferral approval** and **The settings approval** below cover. The owner removes the marker on the
 Queue panel's switch or on the tracker, or tells the coordinator to, as [herdr-lead.md](herdr-lead.md) says under
 **Releasing a marked job**; the guard refuses a job's own plainly written attempt with `a Herdr job never clears the
 show-me-first marker: the owner removes it`. The owner's yes to the job's own native question naming the one pass the
@@ -61,10 +71,26 @@ asks one, and adding it again holds again; a deferral asks again on a moved head
   gives. Only after its exit 0 does the coordinator release the marker and relay `I removed the marker`; on any other
   exit it leaves the marker on, runs no `show-first --state=off`, answers nothing and tells the owner what printed. A
   marker removed on the panel alone approves no deferral, and the job asks again.
+- **A settings question.** Where the job's pull request holds a settings change past Tier 2 and `--waits <card> --herdr`
+  names `settings`, the job raises the marker itself and asks the same question with its first answer `I removed the
+  marker`. It names the card, the pull request, the full head and the base policy, which the job reads from the
+  `settings` verdict of its pinned head with the invocation under **A version held by `settings`** above. The guard refuses a job's own plainly written approval with `a Herdr job never
+  approves its own settings change: the owner does`. A moved head, or a change to fetched main's settings file or
+  classifier, asks again.
+- **The settings approval.** On the owner's own message releasing that card, before `show-first --state=off`, the
+  coordinator runs `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` with the
+  values copied from the question the owner answered, never from the current draft. It writes the
+  `fabraik/owner-settings` status on that head and refuses a stale head, a moved policy, a pull request that is not open,
+  from this repository and based on `main`, and one holding no such change; a repeat prints `already approved` and
+  writes nothing. The runtime's permission prompt for that command appears in the coordinator's pane for the owner.
+  For an enrolled project it runs from the project's clone, as [herdr-home.md](herdr-home.md) gives. Only after its
+  exit 0 does the coordinator release the marker and relay `I removed the marker`; on any other exit it leaves the
+  marker on, runs no `show-first --state=off`, answers nothing and tells the owner what printed. A marker removed on
+  the panel alone approves no settings change, and the job asks again.
 - **What the job does with it.** It runs `node scripts/board.mjs --waits <card> --herdr` once. On `merges <card>` it
   carries on to delivery. A declared check uses [Before Ready](merge-on-evidence.md#before-ready) for this
-  judgement, including reuse of a matching same-head pass. On a line still naming `show-me-first` it asks
-  again. It never polls.
+  judgement, including reuse of a matching same-head pass. On a line still naming `show-me-first` or `settings` it
+  raises the marker if the card lacks it and asks again. It never polls.
 - **After a restart.** A job waiting in `Awaiting push` is restarted, and the resumed job runs the same command before
   anything else, then follows [Before Ready](merge-on-evidence.md#before-ready) for a declared check.
 

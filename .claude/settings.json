@@ -12,7 +12,9 @@
     ],
     "ask": [
       "Bash(node scripts/settings.mjs main *)",
-      "Bash(node ./scripts/settings.mjs main *)"
+      "Bash(node ./scripts/settings.mjs main *)",
+      "Bash(node scripts/settings.mjs approve-settings *)",
+      "Bash(node ./scripts/settings.mjs approve-settings *)"
     ]
   },
   "worktree": {

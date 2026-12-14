@@ -36,6 +36,7 @@ stays in the home's space.
 | Root update | home root | `node scripts/coordinator.mjs follow-main --project <name> <local> <origin>` | the entry's clone |
 | Project sweep | home root | `node scripts/coordinator.mjs sweep --project <name>` | the enrolled clone after its six preflight reads and origin check |
 | Deferral approval | the enrolled clone, once its origin matches the entry's repository | `node scripts/owner-queue.mjs approve-deferral --card=<N> --head=<head> --review=<fingerprint>`, before the marker release, which runs only after its exit 0 | the entry's repository |
+| Settings approval | the enrolled clone, once its origin matches the entry's repository | `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>`, before the marker release, which runs only after its exit 0 | the entry's repository |
 | Marker release | home root | `gh issue edit <N> --repo <repository> --remove-label show-me-first`, read back with `gh issue view <N> --repo <repository> --json labels,state`, then `answer-menu` | the project the owner named |
 
 `board.mjs --project` serves the listing modes, `--closeout`, `--intake` and `--waits`;

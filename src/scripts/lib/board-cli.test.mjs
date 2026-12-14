@@ -508,17 +508,21 @@ const WAIT_USAGE = '--waits <card>';
 const WAIT_ALWAYS = 'every card waits for you: waitForOwner is always';
 const WAIT_GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
 
-// A repository whose fetched main holds `settings` (no fetched main when null) and whose review folder of card `card`
-// holds `writeUp` (literal text, a callback for this HEAD, or no folder when null) and, given `screenshot`, a saved screenshot.
-// Returns the folder the command runs in.
-/** @type {(options: { settings: string | null, writeUp: string | ((head: string) => string) | null, card?: number | string, screenshot?: boolean, origin?: string }) => string} */
-function waitsRepository({ settings, writeUp, card = 7, screenshot = false, origin }) {
+// A git command in `folder` under a test committer, its exit asserted 0; its output, trimmed.
+const waitsGit = (folder, ...args) => {
+  const run = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: folder, encoding: 'utf8', env: WAIT_GIT_ENV });
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.trim();
+};
+
+// A repository whose fetched main holds `settings` (no fetched main when null) and, given `mainRuntimes`, that text as
+// its `scripts/lib/runtimes.mjs`; whose HEAD, given `headSettings`, is a commit on main changing the settings file to
+// that text; and whose review folder of card `card` at HEAD holds `writeUp` (literal text, a callback for this HEAD, or
+// no folder when null) and, given `screenshot`, a saved screenshot. Returns the folder the command runs in.
+/** @type {(options: { settings: string | null, writeUp: string | ((head: string) => string) | null, card?: number | string, screenshot?: boolean, origin?: string, mainRuntimes?: string, headSettings?: string }) => string} */
+function waitsRepository({ settings, writeUp, card = 7, screenshot = false, origin, mainRuntimes, headSettings }) {
   const folder = newIntakeFolder();
-  const git = (...args) => {
-    const run = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: folder, encoding: 'utf8', env: WAIT_GIT_ENV });
-    assert.equal(run.status, 0, run.stderr);
-    return run.stdout.trim();
-  };
+  const git = (...args) => waitsGit(folder, ...args);
   git('init', '-q');
   if (origin !== undefined) {
     git('remote', 'add', 'origin', origin);
@@ -526,9 +530,17 @@ function waitsRepository({ settings, writeUp, card = 7, screenshot = false, orig
   }
   mkdirSync(join(folder, '.agents'));
   writeFileSync(join(folder, '.agents', 'factory-settings.json'), settings ?? '{"version":1}');
+  if (mainRuntimes !== undefined) {
+    mkdirSync(join(folder, 'scripts', 'lib'), { recursive: true });
+    writeFileSync(join(folder, 'scripts', 'lib', 'runtimes.mjs'), mainRuntimes);
+  }
   git('add', '.');
   git('commit', '-q', '-m', 'settings');
   if (settings !== null) git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  if (headSettings !== undefined) {
+    writeFileSync(join(folder, '.agents', 'factory-settings.json'), headSettings);
+    git('commit', '-q', '-am', 'head settings');
+  }
   if (writeUp !== null) {
     const head = git('rev-parse', 'HEAD');
     const review = join(folder, '.claude', 'worklog', `job_${card}-review-${head}`);
@@ -796,6 +808,74 @@ test('ANTI-REGRESSION: board waits accepts current saved sign-off fallback for p
     return { label, ...run, boardOnly: readsBoardOnly(calls) };
   });
   assert.deepEqual(observed, rows.map(([label, , stdout]) => ({ label, status: 0, stdout, stderr: '', boardOnly: true })));
+});
+
+// new behaviour: a pull request's settings file differing from fetched main's by a Tier 3, Tier 4, untiered or unknown
+// change holds under `settings` on every route, judged by fetched main's own `runtimes.mjs`, until the commit status
+// fabraik/owner-settings at HEAD approves the policy: the SHA-256 of the repository, main's settings blob id and main's
+// `runtimes.mjs` blob id, one per line. Main holds the job base's tier table (Tier 2 tightens waitForOwner, planApproval
+// and claudeReviewFallback and changes supplementalReviewer; Tier 3 loosens them; every other key is Tier 4; version,
+// deliveryLane, coordinator, externalReviewUnavailable and jobHistory are untiered), or a variant judging
+// supplementalReviewer as Tier 4 where the toolkit's own copy judges it Tier 2. A change that holds nothing reads no status.
+test("ANTI-REGRESSION: board --waits holds a settings change past Tier 2 by fetched main's classifier until the owner's approval covers its repository, head and base policy, on the Herdr verdict too", () => {
+  const origin = 'https://github.com/example/project.git';
+  const settings = waitSettings('when-needed');
+  const changed = (extra) => JSON.stringify({ version: 1, waitForOwner: 'when-needed', ...extra });
+  const baseRuntimes = readFileSync(new URL('./runtimes.mjs', import.meta.url), 'utf8');
+  const tier2Line = "case 'supplementalReviewer': return change(2);";
+  assert.ok(baseRuntimes.includes(tier2Line), 'the job base judges supplementalReviewer as Tier 2');
+  const variantRuntimes = baseRuntimes.replace(tier2Line, "case 'supplementalReviewer': return change(4);");
+  const greptile = changed({ greptile: true });
+  const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+  const blobOf = (folder, text) => {
+    const run = spawnSync('git', ['hash-object', '--stdin'], { cwd: folder, input: text, encoding: 'utf8', env: WAIT_GIT_ENV });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout.trim();
+  };
+  // The policy an approval names: as fetched main stands unless `drift` names another repository, settings text or classifier text.
+  const policyOf = (folder, drift = {}) => sha256([
+    drift.repository ?? 'example/project',
+    drift.settings === undefined ? waitsGit(folder, 'rev-parse', 'refs/remotes/origin/main:.agents/factory-settings.json') : blobOf(folder, drift.settings),
+    drift.runtimes === undefined ? waitsGit(folder, 'rev-parse', 'refs/remotes/origin/main:scripts/lib/runtimes.mjs') : blobOf(folder, drift.runtimes),
+  ].join('\n'));
+  const approval = (policy) => ({
+    context: 'fabraik/owner-settings', state: 'success', target_url: null, description: `Owner approved settings change at policy ${policy}`,
+  });
+  // Each row: its head's settings text (none for no change), main's runtimes.mjs, the statuses at HEAD and at main's
+  // commit as `(folder) => [atHead, atMain]`, whether it runs with --herdr, and the line it prints.
+  /** @type {[string, { headSettings?: string, mainRuntimes?: string, statuses?: (folder: string) => [object[], object[]], herdr?: boolean }, string][]} */
+  const rows = [
+    ['no change', {}, 'merges 7\n'],
+    ['a Tier 2 tightening', { headSettings: changed({ planApproval: true }) }, 'merges 7\n'],
+    ['a Tier 3 loosening', { headSettings: changed({ claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' } }) }, 'waits 7: settings\n'],
+    ['greptile, Tier 4', { headSettings: greptile }, 'waits 7: settings\n'],
+    ['jobHistory, untiered', { headSettings: changed({ jobHistory: true }) }, 'waits 7: settings\n'],
+    ['an unknown key', { headSettings: changed({ colour: 'blue' }) }, 'waits 7: settings\n'],
+    ['corrupt JSON, never echoed', { headSettings: '{"version":1,"waitForOwner":"when-needed", SETTINGS-ECHO-275' }, 'waits 7: settings\n'],
+    ['a mixed Tier 2 and Tier 4 change', { headSettings: changed({ planApproval: true, greptile: true }) }, 'waits 7: settings\n'],
+    ["main's classifier judging supplementalReviewer as Tier 4", { headSettings: changed({ supplementalReviewer: { runtime: 'antigravity' } }), mainRuntimes: variantRuntimes }, 'waits 7: settings\n'],
+    ['an approval at HEAD with the current policy', { headSettings: greptile, statuses: (folder) => [[approval(policyOf(folder))], []] }, 'merges 7\n'],
+    ['an approval at another head', { headSettings: greptile, statuses: (folder) => [[], [approval(policyOf(folder))]] }, 'waits 7: settings\n'],
+    ["an approval under another main's settings", { headSettings: greptile, statuses: (folder) => [[approval(policyOf(folder, { settings: waitSettings('always') }))], []] }, 'waits 7: settings\n'],
+    ["an approval under another main's classifier", { headSettings: greptile, statuses: (folder) => [[approval(policyOf(folder, { runtimes: variantRuntimes }))], []] }, 'waits 7: settings\n'],
+    ['an approval for another repository', { headSettings: greptile, statuses: (folder) => [[approval(policyOf(folder, { repository: 'example/other' }))], []] }, 'waits 7: settings\n'],
+    ['the Herdr verdict', { headSettings: greptile, herdr: true }, 'waits 7: settings\n'],
+  ];
+  const statusRead = (args) => args.some((arg) => /\/commits\/[0-9a-f]{40}\/status\b/.test(arg));
+  const readsNoStatus = ['no change', 'a Tier 2 tightening'];
+  const observed = rows.map(([label, { headSettings, mainRuntimes = baseRuntimes, statuses = () => [[], []], herdr = false }]) => {
+    const folder = waitsRepository({ origin, settings, writeUp: WAIT_CLEAR, mainRuntimes, headSettings });
+    const [head, main] = [waitsGit(folder, 'rev-parse', 'HEAD'), waitsGit(folder, 'rev-parse', 'refs/remotes/origin/main')];
+    const [atHead, atMain] = statuses(folder);
+    const reply = (sha, list) => JSON.stringify({ sha, total_count: list.length, statuses: list });
+    const { calls, ...run } = runWaits(['--waits', '7', ...herdr ? ['--herdr'] : []], folder, {
+      ...waitsBoard([7, []]),
+      FAKE_WAITS_ORIGIN: JSON.stringify({ id: 'R_project', nameWithOwner: 'example/project', defaultBranchRef: { name: 'main' } }),
+      FAKE_WAITS_STATUS: JSON.stringify({ [head]: reply(head, atHead), ...head === main ? {} : { [main]: reply(main, atMain) } }),
+    });
+    return { label, ...run, ...readsNoStatus.includes(label) ? { statusRead: calls.some(statusRead) } : {} };
+  });
+  assert.deepEqual(observed, rows.map(([label, , stdout]) => ({ label, status: 0, stdout, stderr: '', ...readsNoStatus.includes(label) ? { statusRead: false } : {} })));
 });
 
 test('ANTI-REGRESSION: an intake board read that failed, drift and an unavailable card detail exit 2, 3 and 4', async () => {

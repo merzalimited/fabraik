@@ -191,7 +191,8 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    Revalidate any skip before Ready and merge. Use `gh pr ready <pr>` to start continuous integration (CI).
    A Claude Code Herdr job arms the pull request and holds its watch as **Watch a Claude Code Herdr merge** in [deliver-reserve.md](deliver-reserve.md) says before
    [the pinned merge](herdr-job.md#the-merge-route). Other jobs without a declared check run the standalone
-   `gh pr merge --auto --squash --delete-branch <pr>` so GitHub waits for the required `test` check.
+   `gh pr merge --auto --squash --delete-branch --match-head-commit <head> <pr>`, with the pull request's current head the
+   session judged, so GitHub waits for the required `test` check.
    If CI needs a repair, use `gh pr ready <pr> --undo` before pushing; a coordinated job instead releases its
    reservation as **Release while waiting** in [deliver-reserve.md](deliver-reserve.md) says, which orders its return to draft. Complete local repair evidence, settling the
    convergence checks under the Receipt reuse rule, and

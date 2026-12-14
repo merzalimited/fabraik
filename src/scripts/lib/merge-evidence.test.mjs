@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { EVERY_CARD_WAITS, WAIT_REASONS, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
+import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
 import * as homeProject from './home-project.mjs';
 
 /** @param {number} card @param {string} cwd @param {{ git, exec? }} runners @param {object | undefined} pull @param {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: import('./merge-evidence.mjs').ClaudeReviewFallback, level: string, marked: boolean, herdr?: boolean }} options */
@@ -66,7 +67,8 @@ const UNDO_HARD = 'Undo: hard, a published tag cannot be withdrawn.';
 const ONE_FIXED = 'Review: tier=code rounds=1 raised=1 fixed=1 dismissed=0 deferred=0';
 const ONE_DISMISSED = 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=1 deferred=0';
 
-// A temporary review folder of card 7 at HEAD `head`, and the git fake that answers HEAD and hashes its files.
+// A temporary review folder of card 7 at HEAD `head`, and the git fake that answers HEAD, hashes its files and answers
+// the settings verdict's reads as fetched main and HEAD holding one unchanged settings file.
 function reviewFolder(t) {
   const head = '5ca1ab1e'.repeat(5);
   const cwd = mkdtempSync(join(tmpdir(), 'wait-reasons-'));
@@ -75,6 +77,8 @@ function reviewFolder(t) {
   mkdirSync(folder, { recursive: true });
   const git = (args) => {
     if (args.join(' ') === 'rev-parse HEAD') return `${head}\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'rev-parse') return `${'a'.repeat(40)}\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'ls-tree') return `100644 ${'b'.repeat(40)} .agents/factory-settings.json\n`;
     assert.equal(args[0], 'hash-object');
     return args.slice(1).filter((arg) => arg !== '--no-filters' && arg !== '--').map((path) => {
       const bytes = readFileSync(resolve(cwd, path));
@@ -85,7 +89,7 @@ function reviewFolder(t) {
 }
 
 test('a write-up holding none of the five holds nothing, and held reasons come in WAIT_REASONS order', () => {
-  assert.deepEqual(WAIT_REASONS, [...REASONS, 'on-screen', 'show-me-first']);
+  assert.deepEqual(WAIT_REASONS, [...REASONS, 'on-screen', 'settings', 'show-me-first']);
   assert.deepEqual(waitReasons(CLEAR, []), []);
   assert.deepEqual(waitReasons(ON_SCREEN, [SHOT_NAME]), []);
 
@@ -909,4 +913,127 @@ test('coordinator model and effort are read from fetched main', () => {
   assert.deepEqual(readCoordinator({ git: fetchedMainGit(settings({ coordinator: { effort: 'max' } })) }), { runtime: 'claude', model: 'opus', effort: 'max' });
   assert.equal(readWaitLevel({ git: fetchedMainGit(settings({ waitForOwner: 'on-screen', coordinator: { effort: 'low' } })) }), 'on-screen');
   assert.throws(() => readCoordinator({ git: fetchedMainGit(settings({ coordinator: { effort: 'huge' } })) }), /pre-approved run setting unavailable on fetched main/);
+});
+
+// ── the settings verdict ─────────────────────────────────────────────────────
+// `settingsVerdict` judges the settings file of a head against fetched main's in one real repository, whose main holds
+// the job base's own `runtimes.mjs`. Imported at run time, through unknown, so the type check passes before the export
+// exists.
+/** @typedef {{ git: (args: string[]) => string, head: string, repository: { id: string, nameWithOwner: string } }} SettingsVerdictInput */
+const importSettingsVerdict = async () => /** @type {{ settingsVerdict: (input: SettingsVerdictInput) => { change: string, policy: string } }} */ (
+  /** @type {unknown} */ (await import('./merge-evidence.mjs'))).settingsVerdict;
+
+// new behaviour: an entry that is not a regular file holds before any comparison, the verdict reads git's own objects
+// past any local replacement, and a read that fails throws one line that carries none of the bytes it was given.
+test('ANTI-REGRESSION: the settings verdict refuses a nonregular entry, reads past replacement objects and throws a fixed line for an unreadable read', async (t) => {
+  const settingsVerdict = await importSettingsVerdict();
+  const cwd = mkdtempSync(join(tmpdir(), 'settings-verdict-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const run = (...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  /** @type {(args: string[]) => string} */
+  const git = (args) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: environment });
+    if (result.status !== 0) throw new Error(result.stderr);
+    return result.stdout;
+  };
+  const repository = { id: 'R_project', nameWithOwner: 'example/project' };
+  const settingsPath = '.agents/factory-settings.json';
+
+  run('init', '-q', '-b', 'main');
+  mkdirSync(join(cwd, '.agents'));
+  mkdirSync(join(cwd, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(join(cwd, settingsPath), '{"version":1,"waitForOwner":"when-needed"}');
+  writeFileSync(join(cwd, 'scripts', 'lib', 'runtimes.mjs'), readFileSync(new URL('./runtimes.mjs', import.meta.url)));
+  run('add', '.');
+  run('commit', '-q', '-m', 'main');
+  run('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const main = run('rev-parse', 'HEAD');
+  const blob = run('rev-parse', `${main}:${settingsPath}`);
+
+  // A head whose settings entry holds main's own blob under `mode`, so only the entry's mode differs from main's.
+  const entryHead = (mode) => {
+    run('update-index', '--cacheinfo', `${mode},${blob},${settingsPath}`);
+    const commit = run('commit-tree', run('write-tree'), '-p', main, '-m', `settings entry ${mode}`);
+    run('read-tree', main);
+    return commit;
+  };
+  assert.equal(settingsVerdict({ git, head: entryHead('120000'), repository }).change, 'held', 'a symlink entry holds, though its blob is main\'s');
+  assert.equal(settingsVerdict({ git, head: entryHead('100755'), repository }).change, 'none', 'an executable regular file holding main\'s blob is no change');
+
+  // A Tier 4 change (greptile, the tier table's default case), then a local replacement that shows the head as main.
+  writeFileSync(join(cwd, settingsPath), '{"version":1,"waitForOwner":"when-needed","greptile":true}');
+  run('commit', '-q', '-am', 'greptile');
+  const head = run('rev-parse', 'HEAD');
+  run('replace', head, main);
+  assert.equal(run('rev-parse', `${head}:${settingsPath}`), blob, 'the replacement is in force for a reader that does not skip it');
+  assert.equal(settingsVerdict({ git, head, repository }).change, 'held', 'the head\'s own settings change is judged past the replacement');
+
+  const marker = 'SETTINGS-ECHO-275';
+  const failure = (reader) => {
+    try {
+      settingsVerdict({ git: reader, head, repository });
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+    return 'no throw';
+  };
+  const echoing = failure(() => {
+    throw new Error(`fatal: {"version":1,"greptile":true} ${marker}\nsecond line`);
+  });
+  run('update-ref', '-d', 'refs/remotes/origin/main');
+  const noFetchedMain = failure(git);
+  assert.notEqual(echoing, 'no throw', 'a failing reader throws');
+  assert.ok(!echoing.includes('\n') && !echoing.includes(marker) && !echoing.includes('greptile'), `one line without the reader's bytes: ${JSON.stringify(echoing)}`);
+  assert.equal(noFetchedMain, echoing, 'a missing fetched main throws the same fixed line');
+});
+
+// existing behaviour: every subprocess the settings hold starts, defaultRunner's git and gh reads and the settings
+// verdict's classifier run, is bounded by SETTINGS_READ_TIMEOUT_MS, because a hook that runs out of time has its
+// decision discarded. The real execFileSync runs each call; a pass-through stand-in records the options it was given.
+test('every production subprocess of the settings reads passes SETTINGS_READ_TIMEOUT_MS as its time limit', async (t) => {
+  const settingsVerdict = await importSettingsVerdict();
+  const realExecFileSync = childProcess.execFileSync;
+  /** @type {{ file: string, timeout: unknown }[]} */
+  const calls = [];
+  t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
+    calls.push({ file, timeout: options?.timeout });
+    return realExecFileSync(file, args, options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  assert.equal(defaultRunner(process.execPath, 'node', {})(['-e', 'process.stdout.write("read")']), 'read');
+  assert.deepEqual(calls, [{ file: process.execPath, timeout: SETTINGS_READ_TIMEOUT_MS }], 'a git or gh read through defaultRunner');
+
+  // A reader that serves fetched main's settings and real classifier, and a head whose settings turn greptile on.
+  const [main, head, before, after, classifier] = ['1', '2', '3', '4', '5'].map((digit) => digit.repeat(40));
+  const blobs = {
+    [before]: '{"version":1,"waitForOwner":"when-needed"}',
+    [after]: '{"version":1,"waitForOwner":"when-needed","greptile":true}',
+    [classifier]: readFileSync(new URL('./runtimes.mjs', import.meta.url), 'utf8'),
+  };
+  const listing = '--format=%(objectmode) %(objectname) %(path) --end-of-options';
+  /** @type {(args: string[]) => string} */
+  const git = (args) => {
+    const command = args.join(' ');
+    if (command === '--no-replace-objects rev-parse --verify --quiet refs/remotes/origin/main^{commit}') return `${main}\n`;
+    if (command === `--no-replace-objects ls-tree --full-tree ${listing} ${main} -- .agents/factory-settings.json scripts/lib/runtimes.mjs`) {
+      return `100644 ${before} .agents/factory-settings.json\n100644 ${classifier} scripts/lib/runtimes.mjs\n`;
+    }
+    if (command === `--no-replace-objects ls-tree --full-tree ${listing} ${head} -- .agents/factory-settings.json`) return `100644 ${after} .agents/factory-settings.json\n`;
+    const [, oid] = /^--no-replace-objects cat-file blob (\S+)$/.exec(command) ?? [];
+    if (oid in blobs) return blobs[oid];
+    throw new Error(`unexpected git read: ${command}`);
+  };
+  calls.length = 0;
+  assert.equal(settingsVerdict({ git, head, repository: { id: 'R_project', nameWithOwner: 'example/project' } }).change, 'held', 'the real classifier judged the greptile change');
+  assert.deepEqual(calls, [{ file: process.execPath, timeout: SETTINGS_READ_TIMEOUT_MS }], 'the settings verdict\'s classifier run');
 });

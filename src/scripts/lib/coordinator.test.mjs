@@ -3668,7 +3668,7 @@ test('ANTI-REGRESSION: coordinator home: a resumed Home job\'s prompt reads its 
   assert.deepEqual(plainMore, [], plain.lines.join('\n'));
   assert.ok(plainRun.includes('--resume') && plainRun.includes(KEPT_SESSION), plainRun.join(' '));
   assert.equal(plainRun.at(-1), 'Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
-    + '--waits 5 --herdr; if it still names show-me-first, ask again through your question menu with the answer I removed the marker. '
+    + '--waits 5 --herdr; if it still names show-me-first or settings, ask again through your question menu with the answer I removed the marker. '
     + 'Otherwise carry on with card #5.');
 
   // A Home job: card 5's finished session of the enrolled project, bound to its repository, resumes from the Home.
@@ -3689,7 +3689,7 @@ test('ANTI-REGRESSION: coordinator home: a resumed Home job\'s prompt reads its 
   // after the prompt; the prompt is the text before it.
   const [prompt] = run.at(-1).split(' Workflow drift: ');
   assert.equal(prompt, 'Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
-    + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first, `
+    + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first or settings, `
     + 'ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #5.');
 });
 
@@ -6218,9 +6218,30 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     args = /** @type {string[] | undefined} */ (undefined), fetched = /** @type {string | undefined} */ (undefined),
     rulesReply = '', rulesError = /** @type {Error | undefined} */ (undefined), originChanges = /** @type {Partial<typeof repo>} */ ({}),
     output = /** @type {{ log: (line: string) => void, error: (line: string) => void } | undefined} */ (undefined),
-    history = /** @type {string | undefined} */ (undefined) } = {}) => {
+    history = /** @type {string | undefined} */ (undefined), settingsRepository = /** @type {string | undefined} */ (undefined) } = {}) => {
     const { card, number, id, head, entry, additionId, thread } = fixture;
     const job = existingJob ?? world.job(card, { codex: !claude, head, thread, fetched });
+    // The job's git answers each read made past replacement objects, the settings verdict's, in `settingsRepository`, a
+    // real repository holding `head`, where one is given, and otherwise as a head whose settings file is fetched main's;
+    // it answers every other read as the world's job does.
+    const listed = gitFor(fetched ?? settingsText(), [], { root: world.repository, registered: [{ path: job.worktree, branch: `refs/heads/job/${card}`, head }] });
+    const unchangedSettings = (args) => {
+      if (args[1] === 'rev-parse') return `${OID}\n`;
+      if (args[1] === 'ls-tree') return `100644 ${'e'.repeat(40)} .agents/factory-settings.json\n`;
+      throw new Error(`unexpected settings read: ${args.join(' ')}`);
+    };
+    const settingsGit = {
+      gitExec: (args) => {
+        if (args[0] === '--no-replace-objects') {
+          return settingsRepository ? execFileSync('git', args, { cwd: settingsRepository, encoding: 'utf8', env: gitEnvironment() }) : unchangedSettings(args);
+        }
+        if (args[0] === 'remote' && args[1] === 'get-url' && args.at(-1) === 'origin') return DELIVERY_ORIGIN + '\n';
+        if (args[0] === 'rev-parse' && args.includes('--show-toplevel')) return job.worktree + '\n';
+        if (args[0] === 'symbolic-ref' && args.includes('HEAD')) return (args.includes('--short') ? `job/${card}` : `refs/heads/job/${card}`) + '\n';
+        if (args.includes('rev-parse') && args.at(-1) === 'HEAD') return head + '\n';
+        return listed(args);
+      },
+    };
     const launch = pinnedWorld?.pinned(job);
     /** @type {NodeJS.ProcessEnv | undefined} */
     const env = launch?.env;
@@ -6371,7 +6392,7 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     const initialOutput = job.output.length;
     const result = job.run(args ?? [mode, String(number), head, ...[entryId, admissionReceipt].filter(Boolean)], {
       ...launch, ...(history && { env: { HC_TERMINAL_ID: job.address, ...(!claude && { CODEX_THREAD_ID: thread }), ...launch?.env, XDG_STATE_HOME: history } }),
-      ...(output && { output }), ghExec, ghRead: ghExec, lockRecord: noReservation('lock'), readDeliveryLease: noReservation('lease'), watch: noReservation('watch'),
+      ...(output && { output }), ...settingsGit, ghExec, ghRead: ghExec, lockRecord: noReservation('lock'), readDeliveryLease: noReservation('lease'), watch: noReservation('watch'),
       ...(unbound && { readLiveCodexBinding: async () => {
         if (unbound === 'throws') throw new Error('no live Codex job binding');
         return undefined;
@@ -6609,6 +6630,26 @@ test('ANTI-REGRESSION: native queue accepts only a verified pinned Claude job wi
     await run(`the required sweep check reports ${bucket}`, { reports: [checks[0], { ...checks[1], bucket }] },
       1, new RegExp(`required check.*sweep-scope.*${bucket}`, 'i'));
   }
+
+  // new behaviour: the same job whose pinned head changes the settings file by a Tier 4 add-on (greptile on) against
+  // fetched main's, with no owner approval at that head, submits nothing: card #275's acceptance criteria 2 and 3, by
+  // the tier table at the job base.
+  const settingsRepository = mkdtempSync(join(tmpdir(), 'queue-settings-'));
+  t.after(() => rmSync(settingsRepository, { recursive: true, force: true }));
+  committedRoot(settingsRepository, pinGit, {
+    '.agents/factory-settings.json': settingsText(),
+    'scripts/lib/runtimes.mjs': readFileSync(new URL('./runtimes.mjs', import.meta.url), 'utf8'),
+  });
+  writeFileSync(join(settingsRepository, '.agents', 'factory-settings.json'), settingsText({ greptile: true }));
+  pinGit(settingsRepository, 'commit', '-q', '-am', 'greptile');
+  const owed = command({ ...fixture, head: pinGit(settingsRepository, 'rev-parse', 'HEAD') }, { settingsRepository, statuses: {} });
+  const owedExit = await owed.result;
+  const owedOutput = owed.invocationOutput();
+  assert.deepEqual(unexpectedCalls, [], owedOutput);
+  assert.deepEqual({ exit: owedExit, writes: owed.queueCalls.filter(({ operation }) => operation !== 'read') }, { exit: 1, writes: [] }, owedOutput);
+  assert.match(owedOutput, /\bsettings\b/u);
+  assert.doesNotMatch(owedOutput, /cannot be judged|unexpected/u);
+  assertNoReservation();
 });
 
 // new behaviour: readback and withdrawal settle the exact native entry without taking a local delivery lane.
@@ -12497,7 +12538,7 @@ test('coordinator home: an enrolled Codex job resumes its exact thread on its Ho
       assert.ok(labels.includes(expected), `${label}: ${expected} in ${labels.join(' ')}`);
     }
     assert.ok(run.at(-1).includes('Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
-      + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first, `
+      + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first or settings, `
       + 'ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #5.'), `${label}: ${run.at(-1)}`);
     assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
     assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `${label}: the predecessor is removed`);
