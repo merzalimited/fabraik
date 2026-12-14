@@ -12955,19 +12955,145 @@ function codexAnswerCommand(t, home) {
   const commandCanReadTerminal = process.platform !== 'win32';
   const terminalFile = join(home, 'terminal.json');
   const showTerminal = (record) => writeFileSync(terminalFile, JSON.stringify(record));
+  const chiefFile = join(home, 'chief-terminal.json');
+  const showChief = (record) => writeFileSync(chiefFile, JSON.stringify(record));
+  showChief(CHIEF_TERMINAL);
   if (commandCanReadTerminal) {
     const bin = temporaryFolder(t, 'herdr-queue-bin-');
+    const files = { t1: terminalFile, t3: chiefFile };
     const executable = [
       '#!' + process.execPath,
-      "if (process.argv.slice(2).join(' ') !== 'get t1 --json') process.exit(2);",
-      'process.stdout.write(require("node:fs").readFileSync(' + JSON.stringify(terminalFile) + '));',
+      'const files = ' + JSON.stringify(files) + ';',
+      'const [verb, address, flag, ...extra] = process.argv.slice(2);',
+      "if (verb !== 'get' || !Object.hasOwn(files, address) || flag !== '--json' || extra.length > 0) process.exit(2);",
+      'process.stdout.write(require("node:fs").readFileSync(files[address]));',
     ].join('\n');
     writeFileSync(join(bin, 'hc'), executable, { mode: 0o755 });
     env.PATH = bin + delimiter + (env.PATH ?? '');
   }
   const run = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8', env });
-  return { commandCanReadTerminal, showTerminal, run };
+  return { commandCanReadTerminal, showTerminal, showChief, run };
 }
+
+// The home's Chief terminal `t3` as the stand-in hc serves it: live, its process this test's parent and its foreground
+// runtime this test, so a queue command this test spawns descends from Chief's foreground process.
+const CHIEF_TERMINAL = { state: 'live', created_ms: 1_794_999_999_000, pid: process.ppid, foreground: { pid: process.pid, name: 'node' } };
+
+// Expectations from card #368's plan, slice 1 and decisions 3, 5 and 6: the record and audit files, the printed shapes
+// and the frozen messages. The process start is the kernel's Linux proc stat field 22, read here.
+// new behaviour
+test("ANTI-REGRESSION: Chief delegation is off until the owner opens a window bound to Chief's running process, and off again once it expires, is turned off or cannot be read", {
+  skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
+}, (t) => {
+  const { home, state } = temporaryHome(t);
+  const { showChief, run } = codexAnswerCommand(t, home);
+  const recordFile = join(state, 'delegation.json');
+  const auditFile = join(state, 'delegation-audit.jsonl');
+  const readRecord = () => JSON.parse(readFileSync(recordFile, 'utf8'));
+  const auditLines = () => readFileSync(auditFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const HOUR = 60 * 60 * 1000;
+  const printed = (result) => {
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    return JSON.parse(result.stdout);
+  };
+  const refused = (result) => {
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(result.stdout, '');
+    return result.stderr;
+  };
+  const unreadable = /^queue: the Chief delegation record cannot be read: .+; delegation is off\n$/;
+
+  assert.deepEqual(printed(run('delegate', 'status')), { on: false, why: 'never turned on' });
+
+  // Every refused `on` leaves the record and the audit as they were: absent.
+  const future = Date.now() + 8 * HOUR;
+  // A time with no offset is read as local time; at 12 hours ahead it is future and within a day wherever local time is
+  // within 12 hours of UTC, so only the missing offset refuses it.
+  const noOffset = new Date(Date.now() + 12 * HOUR).toISOString().replace(/Z$/, '');
+  for (const until of [noOffset, new Date(Date.now() - HOUR).toISOString(), new Date(Date.now() + 25 * HOUR).toISOString(), 'tomorrow']) {
+    refused(run('delegate', 'on', 't3', until));
+  }
+  showChief({ ...CHIEF_TERMINAL, state: 'exited' });
+  refused(run('delegate', 'on', 't3', new Date(future).toISOString()));
+  showChief({ ...CHIEF_TERMINAL, foreground: { ...CHIEF_TERMINAL.foreground, name: 'bash' } });
+  refused(run('delegate', 'on', 't3', new Date(future).toISOString()));
+  assert.ok(!existsSync(recordFile), 'a refused on writes no record');
+  assert.ok(!existsSync(auditFile), 'a refused on writes no audit');
+  assert.deepEqual(printed(run('delegate', 'status')), { on: false, why: 'never turned on' });
+
+  showChief(CHIEF_TERMINAL);
+  const until = new Date(future).toISOString();
+  const stat = readFileSync(`/proc/${process.pid}/stat`, 'utf8');
+  const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]; // Linux proc stat field 22, counting from field 3.
+  const openedFrom = Date.now();
+  const opened = printed(run('delegate', 'on', 't3', until));
+  const openedTo = Date.now();
+  const window = opened.window;
+  assert.match(window, /^[0-9a-f]{32}$/);
+  assert.deepEqual(opened, { on: true, window, chief: 't3', until: opened.until });
+  assert.equal(Date.parse(opened.until), future);
+  const onRecord = readRecord();
+  assert.ok(onRecord.openedAt >= openedFrom && onRecord.openedAt <= openedTo, 'the window opened during the command');
+  assert.deepEqual({ ...onRecord, chief: { ...onRecord.chief, start: String(onRecord.chief.start) } }, {
+    format: 1, window, state: 'on', chief: { address: 't3', createdMs: 1_794_999_999_000, pid: process.pid, start },
+    openedAt: onRecord.openedAt, until: future,
+  });
+  assert.deepEqual(auditLines().map(({ event, window: id }) => ({ event, window: id })), [{ event: 'opened', window }]);
+
+  const closedFrom = Date.now();
+  const closed = printed(run('delegate', 'off'));
+  const closedTo = Date.now();
+  assert.deepEqual(closed, { on: false, window, closedAt: closed.closedAt });
+  const closedAt = Date.parse(closed.closedAt);
+  assert.ok(closedAt >= closedFrom && closedAt <= closedTo, 'the window closed during the command');
+  assert.deepEqual(readRecord(), { ...onRecord, state: 'off', closedAt });
+  assert.deepEqual(printed(run('delegate', 'status')), { on: false, why: `turned off at ${closed.closedAt}` });
+  assert.deepEqual(auditLines().map(({ event, window: id }) => ({ event, window: id })), [{ event: 'opened', window }, { event: 'closed', window }]);
+
+  // A close the audit cannot take still turns the window off.
+  const second = printed(run('delegate', 'on', 't3', until)).window;
+  assert.notEqual(second, window);
+  const extraLink = join(home, 'audit-link.jsonl');
+  linkSync(auditFile, extraLink);
+  const audit = readFileSync(auditFile, 'utf8');
+  assert.match(refused(run('delegate', 'off')), /^queue: Chief delegation is off, but its close was not recorded in the audit: .+\n$/);
+  const offRecord = readRecord();
+  assert.equal(offRecord.state, 'off');
+  assert.equal(offRecord.window, second);
+  assert.deepEqual(printed(run('delegate', 'status')), { on: false, why: `turned off at ${new Date(offRecord.closedAt).toISOString()}` });
+  assert.equal(readFileSync(auditFile, 'utf8'), audit, 'the refused close appended nothing');
+  rmSync(extraLink);
+
+  const expiredUntil = Date.now() - HOUR;
+  writeFileSync(recordFile, JSON.stringify({ ...onRecord, openedAt: expiredUntil - HOUR, until: expiredUntil }));
+  const expired = printed(run('delegate', 'status'));
+  assert.equal(expired.on, false);
+  const [, expiredAt] = /^expired at (.+)$/.exec(expired.why) ?? [];
+  assert.equal(Date.parse(expiredAt), expiredUntil, expired.why);
+
+  // Each unreadable record is otherwise an open, unexpired window.
+  const elsewhere = join(home, 'elsewhere.json');
+  writeFileSync(elsewhere, JSON.stringify(onRecord));
+  const corrupt = {
+    'bad JSON': () => writeFileSync(recordFile, '{'),
+    'an unknown key': () => writeFileSync(recordFile, JSON.stringify({ ...onRecord, extra: 1 })),
+    'a linked record': () => { rmSync(recordFile); symlinkSync(elsewhere, recordFile); },
+    // Over a mebibyte, the most the queue reads of any menu file.
+    'an oversized record': () => { rmSync(recordFile); writeFileSync(recordFile, JSON.stringify(onRecord) + ' '.repeat(1024 * 1024)); },
+    'a linked folder': () => {
+      const real = join(home, 'queue-real');
+      mkdirSync(real);
+      writeFileSync(join(real, 'delegation.json'), JSON.stringify(onRecord));
+      rmSync(state, { recursive: true });
+      symlinkSync(real, state);
+    },
+  };
+  for (const [name, make] of Object.entries(corrupt)) {
+    make();
+    assert.match(refused(run('delegate', 'status')), unreadable, name);
+  }
+});
 
 function codexJobMenuFixture(t) {
   const home = temporaryFolder(t, 'herdr-queue-home-');
