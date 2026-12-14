@@ -1,11 +1,11 @@
 ---
-description: Configure, replace or revoke the token that publishes the private documentation site.
+description: Configure, replace or revoke the token that publishes the documentation site.
 ---
 
 # Manage the publishing credential
 
 Use this page to configure, replace or revoke `CLOUDFLARE_API_TOKEN`, the token that lets the deployment workflow
-publish the private documentation site. You configure it once, then replace it in a planned rotation or revoke it at
+publish the documentation site. You configure it once, then replace it in a planned rotation or revoke it at
 once if it is compromised. [What the credential can reach](DOCS-SITE.md#what-the-credential-can-reach) lists which jobs and steps
 receive it.
 
@@ -29,7 +29,7 @@ After that sign-off and the planned rule-mismatch denial observation, configure 
 `fabraik-docs-production`. Select Selected branches and tags, and retain exactly one rule: Ref type Branch, pattern
 `main`. There must be no Tag rule or other pattern. Read back the persisted rules before credential entry.
 [GitHub's environment procedure](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
-supports this boundary for private repositories on GitHub Pro. Verify applicable plan support before setup. It gates
+supports this boundary on every public repository, as its environments reference says. It gates
 a job and its environment secrets on the configured rules. Required reviewers and wait timers are not part of this
 configuration.
 
@@ -68,10 +68,9 @@ tell apart and would read whenever the environment lacks its own. No variable na
 either would stand in for the repository's own. The Pages project named for publishing exists in the account named for
 it, with `main` as its production branch. The profile's `url` is the project's own address, `https://` and the project's
 subdomain, whenever the repository has a published release, since each release site's address is built from it;
-otherwise it may also be one of the project's custom domains. A Cloudflare Access sign-in admits only the approved
-readers' emails on the project's address, every address under it and every custom domain. A publishing run checks the
+otherwise it may also be one of the project's custom domains. A publishing run checks the
 environment's rule, the secret's presence, the variables' form and that the Pages project answers the token. It cannot
-see the project's production branch, the profile's address or the Access sign-in, so only this read-back checks them.
+see the project's production branch or the profile's address, so only this read-back checks them.
 Only then set the repository variables, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_PAGES_PROJECT` first and
 `DOCS_SITE_ENVIRONMENT` last, so no step receives the token before all three are set.
 

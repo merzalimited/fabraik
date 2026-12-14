@@ -109,7 +109,6 @@
       "items": [
         "docs/HTML-RENDERING",
         "docs/DOCS-CREDENTIAL",
-        "docs/DOCS-ACCESS",
         "docs/DOCS-SITE",
         "docs/LOCAL-CI",
         ".githooks/README",

@@ -40,7 +40,7 @@ command output this page shows comes from the Fabraik source. The page describes
 does not show them.
 
 Follow this tutorial from the checkout for your selected tag. Phase 1 gives you the checkout.
-For a private release, you can also use the matching [private documentation address](HTML-RENDERING.md#release-addresses).
+For a release the public site's [Releases menu](HTML-RENDERING.md#release-addresses) lists, you can also read its versioned site. Otherwise use the checkout.
 
 ## Phase 1: Get your tools ready
 
@@ -68,7 +68,7 @@ For a private release, you can also use the matching [private documentation addr
    finishes once you enter that code in the browser and approve the access.
 
 3. Clone the Fabraik release. If your tag is available as a public release, use the following command.
-   For a private-only tag, follow the [signed-in clone instructions](INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution).
+   For a tag that is not a public release, ask your distributor.
    Replace `{{TAG}}` in every command.
 
    ```sh title="Terminal"

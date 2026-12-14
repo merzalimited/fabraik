@@ -1,13 +1,12 @@
 ---
-description: Build the documentation site on your own machine, publish an update to the private hosted site, confirm it and recover a failed publication.
+description: Build the documentation site on your own machine, publish an update to the hosted site, confirm it and recover a failed publication.
 ---
 
 # Build and publish the docs site
 
-Use this page to build the docs site locally, publish an update and recover the hosting, so approved readers see
+Use this page to build the docs site locally, publish an update and recover the hosting, so readers see
 current documents. [The documentation site](DOCS-SITE.md) explains how the site is built and what it holds.
-[Manage the publishing credential](DOCS-CREDENTIAL.md) covers the token, and
-[Control who reads the docs site](DOCS-ACCESS.md) covers its readers.
+[Manage the publishing credential](DOCS-CREDENTIAL.md) covers the token.
 
 ## Build and read
 
@@ -43,13 +42,11 @@ For what a build produces and checks, read [How a build works](DOCS-SITE.md#how-
 
 ## Publish and verify an update
 
-The production entry is [private Fabraik documentation](https://fabraik-docs.pages.dev/).
+The production entry is [Fabraik documentation](https://fabraik-docs.pages.dev/).
 Ask the site operator for the private hosting records covering observed configuration, operations and evidence gaps.
 This section and [Manage the publishing credential](DOCS-CREDENTIAL.md) define the publishing route. Their presence
-does not establish activation or successful reading. Before uploading private content,
-[verify protection of every serving address](DOCS-ACCESS.md#protect-every-serving-address) and complete the
-[harmless-content privacy](DOCS-ACCESS.md#collect-live-privacy-evidence) and revocation proofs. Then settle
-accessibility findings and obtain the required settings sign-off.
+does not establish activation or successful reading. Obtain the required settings sign-off before the first
+publication.
 
 Edit the repository documents, build and preview them as [Build and read](#build-and-read) says, and follow the
 approved repository publication route. The [local hosting authority](../AGENTS.md#architecture-seams) and
@@ -57,7 +54,7 @@ approved repository publication route. The [local hosting authority](../AGENTS.m
 [fabraik-docs-deploy.yml](../.github/workflows/fabraik-docs-deploy.yml)'s trusted-main inventory and upload steps. They preserve the
 shared rules.
 
-The publisher runs on pushes to `main` in the original repository while it remains private. It can redeploy the site
+The publisher runs on pushes to `main` in public `merzalimited/fabraik`. It can redeploy the site
 after a repository document changes. A failed deployment does not block a merge because it runs after the push.
 Direct pushes still skip pull-request checks.
 
@@ -67,14 +64,14 @@ For the workflow's jobs and what the deploy job refuses, read
 
 ## Confirm the update
 
-1. Open GitHub Actions > private documentation deployment and inspect the run's build and upload results.
+1. Open GitHub Actions > documentation deployment and inspect the run's build and upload results.
    The upload log names the full built source commit as `Publishing documentation built from <SHA>`; SHA means
    Secure Hash Algorithm. Here the logged value identifies the checked-out Git commit.
 2. In Cloudflare Workers & Pages > `fabraik-docs` > Deployments, open the current production deployment and compare
    its recorded source commit with that log. The workflow sets this metadata from `git rev-parse HEAD`.
-3. Confirm the deployed site through the protected production link with an approved identity. Open one page under a
+3. Confirm the deployed site through the production link in a signed-out browser. Open one page under a
    dot folder, such as `/.agents/skills/resume/SKILL/`, because this check observes production serving of those
-   routes. Record the deployment identifier, source commit and bounded reading and privacy observations in the
+   routes. Record the deployment identifier, source commit and bounded reading observations in the
    private hosting records.
    A local build or configured workflow alone does not establish this external result.
 
@@ -84,19 +81,18 @@ When a public release is available, read its documentation in the [selected tag'
 [Public publication](INSTALL-RELEASE-REFERENCE.md#public-publication) gives the operator's checks for that checkout
 and the matching GitHub release.
 
-Private release sites use `https://<alias>.fabraik-docs.pages.dev`. The alias is the tag in lowercase, with each character
+Release sites use `https://<alias>.fabraik-docs.pages.dev`. The alias is the tag in lowercase, with each character
 that is not a letter or digit written as a dash. Tag `v1.2.3`, for example, gives `https://v1-2-3.fabraik-docs.pages.dev`.
-The wildcard Access application covers these addresses. Ask the site operator for the private configuration read-back.
+Ask the site operator for the private configuration read-back.
 
 To read the documentation of the release you installed, open the Releases menu on any page of the main site and choose
 that release. The release notice on each document page links the menu. A release missing from the menu has no site. The
 releases made before the site existed have none. A release published since the last deployment run gets its site at the
 next run. Until then, the main site keeps the release facts of its last deployment.
 
-Publishing a private release starts no deployment run. The next push to private `main` builds the release site.
-To build it sooner after publication, use Re-run all jobs on the newest `main` run of private documentation
-deployment in GitHub Actions. Then open the release's address with an
-approved identity and read its identity line, which names the release. The main site's Releases menu also lists it. If
+Publishing a release starts no deployment run. The next push to `main` builds the release site.
+To build it sooner after publication, use Re-run all jobs on the newest `main` run of documentation
+deployment in GitHub Actions. Then open the release's address and read its identity line, which names the release. The main site's Releases menu also lists it. If
 the address does not open or the line names another release, read the failed job in the run, then use Re-run all jobs
 again.
 
@@ -117,7 +113,7 @@ does not run, so production keeps its last site until you fix the cause.
 ## Recover a failed publication
 
 A later push to `main` redeploys current `main`, so the next push retries a failed deployment. After correcting the
-cause, to retry sooner, open GitHub Actions > private documentation deployment, select an existing eligible main run
+cause, to retry sooner, open GitHub Actions > documentation deployment, select an existing eligible main run
 and use Re-run all jobs. The checkout still builds current `main`, as
 [How deployment works](DOCS-SITE.md#how-deployment-works) explains.
 [GitHub permits reruns](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
@@ -149,7 +145,7 @@ If the publishing token may be compromised, revoke it first, as
 For content recovery, use Cloudflare Workers & Pages > `fabraik-docs` > Deployments > All deployments. Inspect the
 intended successful production deployment and its source commit, open its three-dot menu, select Rollback to this
 deployment and confirm the target. Preview deployments cannot be rollback targets. Verify the production content and
-record the resulting deployment; both Access applications must remain intact. A rollback changes serving state,
+record the resulting deployment. A rollback changes serving state,
 not repository source, and the next main deployment can replace it. Correct source through the normal publication
 route for a lasting repair.
 [Cloudflare's rollback procedure](https://developers.cloudflare.com/pages/configuration/rollbacks/) grounds this
@@ -162,8 +158,6 @@ recovery route. Record the observed result in the private hosting records.
   work and what its tests prove.
 - [Manage the publishing credential](DOCS-CREDENTIAL.md) configures, replaces or revokes the token that publishes the
   site.
-- [Control who reads the docs site](DOCS-ACCESS.md) protects every serving address, adds or removes readers and
-  collects live privacy evidence.
 - [The design system](DESIGN-SYSTEM.md) holds the tokens and component patterns the site uses.
 - [The documentation standard](DOCUMENTATION-STANDARD.md) says how the documents the site renders are written.
 - [The Fabraik documentation addition](../.agents/DOCUMENTATION.md) adds this repository's writing and page rules.

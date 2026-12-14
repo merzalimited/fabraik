@@ -4,12 +4,11 @@ description: This page explains which files build the documentation site and how
 
 # The documentation site
 
-The documentation site renders the repository's own documents as one private website, each page from its real file.
+The documentation site renders the repository's own documents as one website, each page from its real file.
 This page explains which file owns each part of the site, what hosting costs, why Docusaurus renders it and what its
 tests prove. It matters when you change a site file, weigh the hosting cost or judge what a passing site test shows.
 To build, publish or recover the site, follow [Build and publish the docs site](HTML-RENDERING.md).
-[Manage the publishing credential](DOCS-CREDENTIAL.md) and [Control who reads the docs site](DOCS-ACCESS.md) cover the
-credential and the site's readers.
+[Manage the publishing credential](DOCS-CREDENTIAL.md) covers the credential.
 
 The shared site also builds standalone product documentation without the Fabraik workflow.
 [Set up a standalone site](INSTALL-DOCS-SITE.md#set-up-a-standalone-site) gives the steps.
@@ -132,15 +131,14 @@ Two tests keep the delivery honest. The contract test requires the folder, and t
 
 ## How deployment works
 
-Each job in the private publisher requires a push to `main` in the original `zaingulel/fabraik` repository while
-it is private. These job checks keep publishing tied to that repository even if the workflow trigger changes.
-[Private publisher workflow](../.github/workflows/fabraik-docs-deploy.yml)
+Each job in the publisher requires a push to `main` in the public `merzalimited/fabraik` repository. These job checks keep a fork, another branch, a pull request or a private repository from publishing even if the workflow trigger changes.
+[Publisher workflow](../.github/workflows/fabraik-docs-deploy.yml)
 
 The shared workflow runs separately for Fabraik and adopters with the site set to `online`. On a push to `main` it
 builds the pushed commit without a publishing credential or deployment environment and uploads the `docs-site`
 artifact. [Shared build workflow](../.github/workflows/docs-site-build.yml)
 
-The private publisher serializes production jobs without canceling an active run. The inventory job lists the
+The publisher serializes production jobs without canceling an active run. The inventory job lists the
 release sites the host already serves, and the catalog job reads the published releases. When the workflow stays active and the catalog succeeds,
 the build job builds and checks the main site even if inventory fails or is skipped. It checks out current `main` with every release tag and records the commit it built. It installs the site's
 lockfile dependencies with Node 26.13.1 using `npm ci --ignore-scripts --prefix docs-site` and builds `docs-site/build/`
@@ -182,8 +180,8 @@ code. It also refuses any local image or link target holding `!`, written plainl
 would decode such a target and hand it to webpack as loader syntax. The build refuses any local target with malformed
 percent-encoding too. A target counts as local when the generator judges it local. The refusal therefore also covers
 targets written with a scheme or starting with `//` that the generator still treats as local. Raw HTML in them reaches
-readers' browsers. The build copies the scripts and workflow files that rendered documents link onto the private
-site. An approved reader can therefore open them there without repository permission.
+readers' browsers. The build copies the scripts and workflow files that rendered documents link onto the
+site. A reader can therefore open them there without repository permission.
 
 The publisher builds each release site once, from the release's own tree, on the first eligible push after you
 publish the release. The inventory job lists the successful preview deployments the host already serves. The build job
@@ -212,14 +210,13 @@ account and the Pages project from the repository variables `CLOUDFLARE_ACCOUNT_
 and refuses a missing or malformed value before any request. The token is an environment secret scoped to Account /
 Cloudflare Pages / Edit in the account the repository variable `CLOUDFLARE_ACCOUNT_ID` names. The inventory step uses it only to list
 deployments. Beyond those environment checks, the run token is handed as `GH_TOKEN` only to the catalog step, which
-reads the release list. Each job's actions also receive its own run token. In the catalog and build jobs it reads contents only. In the deploy job, whose actions are setup-node and download-artifact, it reads Actions data only. The Cloudflare token grants Pages editing for that account, not Access
-administration; Access settings use the signed-in dashboard. The account identifier is ordinary configuration, not a
+reads the release list. Each job's actions also receive its own run token. In the catalog and build jobs it reads contents only. In the deploy job, whose actions are setup-node and download-artifact, it reads Actions data only. The Cloudflare token grants Pages editing for that account. The account identifier is ordinary configuration, not a
 secret. The credential exception under [AGENTS.md's Surfaces](../AGENTS.md#surfaces) approves this token and fixes
 where it lives.
 
 ## Hosting cost and evidence
 
-Each successful private publisher run incurs one production deployment, even when only a documentation record
+Each successful publisher run incurs one production deployment, even when only a documentation record
 changes. The deployment
 holds one Actions install of both dependency trees and build, one pinned Wrangler install, one native upload and one
 status lookup. GitHub-hosted minutes
@@ -233,18 +230,15 @@ the catalog, each limited to five minutes. Each release adds one build, one uplo
 minute total from those limits is an estimate, not a measurement. Token custody and rotation, provider settings and
 pinned Wrangler upkeep remain operating work.
 On an eligible push, the shared workflow adds a second hosted build with one catalog job and one site build.
-GitHub bills these jobs as Actions minutes on a private repository.
+Standard GitHub-hosted runners are free for public repositories.
 Consult the operator's private hosting records for the observed plan selection. That observation does not establish
 future pricing or billing.
 
 The local hosting tests inspect parsed workflow boundaries and execute the actual upload block with synthetic command
-and provider fixtures. The live privacy observer checks anonymous and deliberately invalid-session challenges against
-an independently inventoried set of addresses.
-[Collect live privacy evidence](DOCS-ACCESS.md#collect-live-privacy-evidence) says how to run it. Neither the tests
-nor the observer proves successful owner reading or session revocation. Ask the site operator for the private hosting
-records for privacy, activation, provider-owned login accessibility and served-site observations and gaps.
+and provider fixtures. The tests do not prove that the served site reads correctly. Ask the site operator for the private hosting
+records for activation and served-site observations and gaps.
 Mechanical document lint and fresh semantic review supply evidence for this page and the [hosting](HTML-RENDERING.md),
-[credential](DOCS-CREDENTIAL.md) and [access](DOCS-ACCESS.md) manuals, under
+[credential](DOCS-CREDENTIAL.md) manuals, under
 [the testing strategy](TESTING-STRATEGY.md#construction-modes).
 
 ## Renderer choice
@@ -357,6 +351,4 @@ as a one-job review, without adding a crawler or persistent service.
 - [Build and publish the docs site](HTML-RENDERING.md) gives the steps to build, publish and recover the site.
 - [Manage the publishing credential](DOCS-CREDENTIAL.md) gives the steps to configure, replace or revoke the publishing
   token.
-- [Control who reads the docs site](DOCS-ACCESS.md) gives the steps to protect every serving address, change the
-  site's readers and collect live privacy evidence.
 - [The design system](DESIGN-SYSTEM.md) holds the tokens and component patterns the site uses.
