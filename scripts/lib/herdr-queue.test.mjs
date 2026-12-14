@@ -10,12 +10,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
+  appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COLLECTOR_FORMAT, main as queueMain, rank, refresh, waitingMenu as waitingMenuIn } from '../../.agents/herdr/fabraik-queue/queue.mjs';
+import * as queueModule from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { ownerMenu } from './owner-menu.mjs';
 import { FORMAT } from './owner-queue.mjs';
 
@@ -12968,7 +12969,7 @@ function codexAnswerCommand(t, home) {
     env.PATH = bin + delimiter + (env.PATH ?? '');
   }
   const run = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8', env });
-  return { commandCanReadTerminal, showTerminal, showChief, run };
+  return { commandCanReadTerminal, showTerminal, showChief, run, env };
 }
 
 // The home's Chief terminal `t3` as the stand-in hc serves it: live, its process this test's parent and its foreground
@@ -13089,6 +13090,462 @@ test("ANTI-REGRESSION: Chief delegation is off until the owner opens a window bo
     make();
     assert.match(refused(run('delegate', 'status')), unreadable, name);
   }
+});
+
+// --- Chief delegation: the Chief answer path ---
+//
+// Expectations from card #368's plan, slice 2, its decisions 1 to 7 and its threat boundary: the three Class-B templates, the
+// Chief answer record, the audit lines and the frozen messages. In process, the relay reads Chief's terminal and processes
+// through its `readTerminal` and `readProcess` seams and the hook runs on a fake clock; the CLI cases read Linux /proc.
+
+const CHIEF = { address: 't3', createdMs: CHIEF_TERMINAL.created_ms, pid: 4242, start: '777' };
+const CHIEF_WINDOW = 'c4'.repeat(16);
+const HOUR_MS = 60 * 60 * 1000;
+const QUEUE_BUSY = 'the queue is busy: another refresh or Clear held its write lock for 2 s';
+const CALLER_NOT_CHIEF = "only the delegation window's Chief terminal answers as chief";
+const CHIEF_PROCESS_GONE = 'the Chief process that opened the window is no longer running in its terminal';
+const CHIEF_TERMINAL_CHANGED = "Chief's terminal is not the one the window was opened with";
+const EXTRA_PASS_SPENT = "the job's one extra pass is spent";
+// The queue's exports, looked up when a test calls one, so a test of one the queue does not export fails on its own assertion.
+const queueExports = /** @type {Record<string, (options: object) => unknown>} */ (/** @type {unknown} */ (queueModule));
+
+const chiefQuestion = (header, labels, question = `${header}: which way does the job go?`) => ({
+  question, header, multiSelect: false, options: labels.map((label) => ({ label, description: `The job goes with ${label}` })),
+});
+const EXTRA_PASS = chiefQuestion('B extra pass', ['Run one more pass', 'Park the card']);
+const SIMPLIFY = chiefQuestion('B simplify', ['Remove as proposed', 'Park the card']);
+const TRADE_OFF = chiefQuestion('B trade-off', ['Option A', 'Option B']);
+const choose = (q, label) => ({ answers: { [q.question]: { choices: [label] } } });
+const chiefRecord = (askId, body, window = CHIEF_WINDOW) => ({ format: 1, askId, by: 'chief', window, ...body });
+const chiefAllow = (q, label) => ({ hookSpecificOutput: { hookEventName: 'PermissionRequest',
+  decision: { behavior: 'allow', updatedInput: { questions: [q], answers: { [q.question]: `Chief, under Class-B delegation: ${label}` } } } } });
+
+const chiefAuditFile = (state) => join(state, 'delegation-audit.jsonl');
+const chiefAuditText = (state) => (existsSync(chiefAuditFile(state)) ? readFileSync(chiefAuditFile(state), 'utf8') : 'no audit');
+const chiefAudit = (state) => readFileSync(chiefAuditFile(state), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+const appendChiefAudit = (state, line) => appendFileSync(chiefAuditFile(state), `${JSON.stringify({ format: 1, ...line })}\n`);
+
+// Opens Chief's window in the queue folder `state` by hand, as `delegate on` writes it: from an hour before `now` to eight
+// hours after; `fields` override the record.
+function openChiefWindow(state, { now = Date.now(), ...fields } = {}) {
+  const record = { format: 1, window: CHIEF_WINDOW, state: 'on', chief: CHIEF, openedAt: now - HOUR_MS, until: now + 8 * HOUR_MS, ...fields };
+  writeFileSync(join(state, 'delegation.json'), JSON.stringify(record));
+  appendChiefAudit(state, { event: 'opened', window: record.window, chief: CHIEF, openedAt: record.openedAt, until: record.until });
+  return record;
+}
+
+// A queue home, with Chief's window open unless `window` is null; `window` overrides the record.
+function chiefHome(t, window = {}) {
+  const { home, state } = temporaryHome(t);
+  if (window !== null) openChiefWindow(state, window);
+  return { home, state };
+}
+
+// Ask `n` of `terminal` in the home `at`, a `B extra pass` question unless `fields` say otherwise.
+function chiefAsk(at, terminal, n, fields = {}) {
+  const id = writeAsk(at.home, terminal, n, { fields: { questions: [EXTRA_PASS], ...fields } });
+  return { ...at, terminal, id, folder: askFolder(at.home, terminal, id) };
+}
+
+// Herdr's record of Chief's terminal and the processes the relay walks: this test's process runs inside Chief's process
+// 4242, which runs in the terminal's own process 4000.
+const CHIEF_HC = { address: 't3', state: 'live', created_ms: CHIEF.createdMs, pid: 4000, foreground: { pid: CHIEF.pid, name: 'claude' } };
+const CHIEF_TREE = { [process.pid]: { ppid: CHIEF.pid, start: '900' }, [CHIEF.pid]: { ppid: 4000, start: CHIEF.start }, 4000: { ppid: 1, start: '100' } };
+
+// Relays `record` to the ask `askId` of `terminal` in process, as answer-menu run from the terminal `caller`; a null caller
+// leaves the relay to read HC_TERMINAL_ID.
+function relay({ home, terminal = 't1', askId, record, caller = /** @type {string | null} */ ('t3'), chiefTerminal = CHIEF_HC, tree = CHIEF_TREE, seams = {} }) {
+  const options = {
+    home, terminal, askId, payload: JSON.stringify(record), seams, ...(caller !== null && { caller }),
+    readTerminal: (address) => {
+      if (address !== CHIEF.address) throw new Error(`the stand-in has no record of terminal ${address}`);
+      return chiefTerminal;
+    },
+    readProcess: (pid) => tree[pid],
+  };
+  return queueExports.answerMenu(options);
+}
+
+// Asserts that relaying `body` from Chief to the ask `at` publishes it as answer.json after its exact `answered` line.
+function relaysChief(at, q, label, body = choose(q, label)) {
+  const before = chiefAudit(at.state).length;
+  const from = Date.now();
+  assert.doesNotThrow(() => relay({ home: at.home, terminal: at.terminal, askId: at.id, record: chiefRecord(at.id, body) }),
+    `Chief's ${q.header} answer is relayed`);
+  const to = Date.now();
+  const bytes = readFileSync(join(at.folder, 'answer.json'), 'utf8');
+  assert.equal(bytes, `${JSON.stringify(chiefRecord(at.id, body))}\n`);
+  const ask = JSON.parse(readFileSync(join(at.folder, 'ask.json'), 'utf8'));
+  const lines = chiefAudit(at.state).slice(before);
+  const auditedAt = lines[0]?.at;
+  assert.deepEqual(lines, [{ format: 1, event: 'answered', window: CHIEF_WINDOW, at: auditedAt, askId: at.id, terminal: at.terminal,
+    repository: ask.repository, worktree: ask.worktree, card: ask.card, checkpoint: q.header, label, answer: sha256(bytes) }]);
+  assert.ok(auditedAt >= from && auditedAt <= to, 'the answer was audited during the relay');
+}
+
+// Asserts that `run` refuses the ask `at` with `why`, the message after the ask's name or a pattern for the whole message,
+// and writes no answer and no audit line; `name` names the case.
+function refusesUnwritten(at, why, run, name = String(why)) {
+  const audit = chiefAuditText(at.state);
+  assert.throws(run, { message: typeof why === 'string' ? `${at.terminal}/${at.id}: ${why}` : why }, name);
+  assert.ok(!existsSync(join(at.folder, 'answer.json')), `${name}: no answer is written`);
+  assert.equal(chiefAuditText(at.state), audit, `${name}: no audit line is written`);
+}
+const refusedAtAll = (at) => new RegExp(`^${at.terminal}/${at.id}: .+`);
+
+// The job's main checkout is A; any other git call fails.
+const chiefJobGit = (args) => {
+  if (args.join(' ') === 'rev-parse --path-format=absolute --git-common-dir') return `${join(A, '.git')}\n`;
+  throw new Error(`unexpected git ${args.join(' ')}`);
+};
+const chiefBlockedHc = async (args) => ({ code: 0, stdout: JSON.stringify({ address: args[1], state: 'live', status: { app: 'claude-code', state: 'blocked' } }), stderr: '' });
+
+// A Herdr home for the job's hook, by its real path, whose Chief window is open on the hook's fake clock; `window` overrides
+// the record.
+function chiefHookHome(t, window = {}) {
+  const home = realpathSync(temporaryFolder(t, 'herdr-chief-hook-'));
+  const state = join(home, 'fabraik-queue');
+  mkdirSync(state);
+  openChiefWindow(state, { now: MENU_START, ...window });
+  return { home, state };
+}
+
+// Publishes Chief's answer to `ask` in its folder as the relay does: its `answered` line first, then answer.json. `line`
+// overrides the line.
+function publishChief(state, folder, ask, { record, checkpoint, label, line = {} }) {
+  const bytes = `${JSON.stringify(record)}\n`;
+  appendChiefAudit(state, { event: 'answered', window: record.window, at: ask.askedAt, askId: ask.id, terminal: ask.terminal,
+    repository: ask.repository, worktree: ask.worktree, card: ask.card, checkpoint, label, answer: sha256(bytes), ...line });
+  writeFileSync(join(folder, 'answer.json'), bytes);
+}
+
+// Runs the job's PermissionRequest hook on terminal t1 of `hook.home` for `call`. At its first look, Chief's answer that
+// `answer(ask)` gives is published, and at its next look the job's tab ends the ask. `seams` override the hook's. Resolves to
+// the hook's decision, whether it took the answer and why it set the answer aside.
+async function hookOnChief(hook, call, answer, seams = {}) {
+  const store = join(hook.home, 'data', 'fabraik-asks', 't1');
+  let clock = MENU_START;
+  let looks = 0;
+  let folder = '';
+  const options = {
+    env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
+    git: chiefJobGit, hc: chiefBlockedHc, now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+      looks += 1;
+      assert.ok(looks <= 2, 'the hook looked a third time');
+      if (looks === 2) {
+        writeFileSync(join(folder, 'end.json'), `${JSON.stringify(TAB)}\n`);
+        return;
+      }
+      folder = join(store, readdirSync(store)[0]);
+      const ask = JSON.parse(readFileSync(join(folder, 'ask.json'), 'utf8'));
+      publishChief(hook.state, folder, ask, answer(ask));
+    },
+    ...seams,
+  };
+  const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: hook.home, ...call }, options);
+  assert.ok(folder, 'the hook published its ask');
+  const rejected = join(folder, 'rejected.json');
+  return { result, taken: existsSync(join(folder, 'taken.json')),
+    setAside: existsSync(rejected) ? JSON.parse(readFileSync(rejected, 'utf8')).reason : undefined };
+}
+
+// new behaviour
+test("ANTI-REGRESSION: the relay and the job's hook take a Chief answer only for one fixed Class-B checkpoint and leave every Class-A ask waiting", async (t) => {
+  for (const [q, label] of /** @type {const} */ ([[EXTRA_PASS, 'Run one more pass'], [SIMPLIFY, 'Remove as proposed'], [TRADE_OFF, 'Option B']])) {
+    relaysChief(chiefAsk(chiefHome(t), 't1', 1, { questions: [q] }), q, label);
+    const hook = chiefHookHome(t);
+    const taken = await hookOnChief(hook, { tool_name: 'AskUserQuestion', tool_input: { questions: [q] } },
+      (ask) => ({ record: chiefRecord(ask.id, choose(q, label)), checkpoint: q.header, label }));
+    assert.deepEqual(taken.result, chiefAllow(q, label), `the hook takes Chief's ${q.header} answer; set aside: ${taken.setAside}`);
+    assert.ok(taken.taken, `the ${q.header} answer is taken`);
+  }
+
+  // Each Class-A ask: the fields the relay reads, the call the hook holds and the answer Chief gives.
+  const questionCall = (questions) => ({ fields: { questions }, call: { tool_name: 'AskUserQuestion', tool_input: { questions } } });
+  const single = (q, body = /** @type {object} */ (choose(q, q.options[0].label))) => ({ ...questionCall([q]), body });
+  const passLabels = EXTRA_PASS.options.map(({ label }) => label);
+  const credential = 'use ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+  const coordinatorRoot = (hook) => join(hook.home, 'coordinator');
+  /** @type {Record<string, { fields: object, call: object, body: object, coordinator?: boolean, unread?: boolean }>} */
+  const classA = {
+    'an Approve purchase checkpoint': single(chiefQuestion('Purchase', ['Approve purchase', 'Park the card'])),
+    'an untagged Budget question': single(chiefQuestion('Budget', passLabels)),
+    'the header B extra-pass': single(chiefQuestion('B extra-pass', passLabels)),
+    'the label Run two more passes': single(chiefQuestion('B extra pass', ['Run two more passes', 'Park the card'])),
+    'the label I removed the marker': single(chiefQuestion('B simplify', ['I removed the marker', 'Park the card'])),
+    'a Yes, deliver choice': single(chiefQuestion('B trade-off', ['Option A', 'Option B', 'Yes, deliver'])),
+    'two questions': { ...questionCall([EXTRA_PASS, TRADE_OFF]),
+      body: { answers: { ...choose(EXTRA_PASS, 'Run one more pass').answers, ...choose(TRADE_OFF, 'Option A').answers } } },
+    'a multi-select question': single({ ...EXTRA_PASS, multiSelect: true }),
+    'a permission ask': { fields: PERMISSION, call: { tool_name: 'Bash', tool_input: { command: 'npm test' } }, body: { choice: 'Allow once' } },
+    'a plan ask': { fields: { kind: 'plan', toolName: 'ExitPlanMode', questions: undefined, plan: 'Ship it.' },
+      call: { tool_name: 'ExitPlanMode', tool_input: { plan: 'Ship it.' } }, body: { choice: 'Approve plan' } },
+    'a Coordinator ask': { ...single(EXTRA_PASS), coordinator: true,
+      fields: { role: 'coordinator', repository: A, worktree: A, card: undefined, terminalPid: 2401, terminalCreatedMs: 1_794_999_999_000, questions: [EXTRA_PASS] } },
+    'free text': single(EXTRA_PASS, { answers: { [EXTRA_PASS.question]: { text: 'Run one more pass' } } }),
+    'an unread repository': { ...single(EXTRA_PASS), unread: true,
+      fields: { questions: [EXTRA_PASS], repository: undefined, repositoryUnread: 'the job folder is no git checkout' } },
+    'a credential in an option description': single({ ...EXTRA_PASS, options: [{ label: 'Run one more pass', description: credential }, EXTRA_PASS.options[1]] }),
+    'a terminal control in a question': single({ ...EXTRA_PASS, question: 'Run one more pass?\u001b[2J' }),
+  };
+  for (const [name, { fields, call, body, coordinator = false, unread = false }] of Object.entries(classA)) {
+    // The same ask takes an owner's answer from the queue panel, so only Chief's source and the ask's class refuse Chief's.
+    const owner = chiefAsk(chiefHome(t), 't1', 1, fields);
+    assert.doesNotThrow(() => relay({ home: owner.home, askId: owner.id, record: { format: 1, askId: owner.id, by: 'panel', ...body }, caller: 't9' }),
+      `the panel answers ${name}`);
+    const at = chiefAsk(chiefHome(t), 't1', 1, fields);
+    refusesUnwritten(at, refusedAtAll(at), () => relay({ home: at.home, askId: at.id, record: chiefRecord(at.id, body) }), name);
+
+    const hook = chiefHookHome(t);
+    const seams = {};
+    if (coordinator) {
+      const root = coordinatorRoot(hook);
+      mkdirSync(join(root, '.agents'), { recursive: true });
+      writeFileSync(join(root, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, herdr: true }));
+      const reply = (value) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
+      Object.assign(seams, {
+        env: { FABRAIK_COORDINATED_COORDINATOR: '1', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
+        git: (args) => {
+          if (args.join(' ') === 'rev-parse --path-format=absolute --git-common-dir') return `${join(root, '.git')}\n`;
+          throw new Error(`unexpected git ${args.join(' ')}`);
+        },
+        herdrApp: async () => reply({ spaces: [{ id: 'spproject1', name: 'project', folder: root, machine: null,
+          tabs: [{ id: 'tbc', name: 'Coordinator', terminals: [{ terminal: 't1' }] }] }] }),
+        hc: async (args) => reply({ address: args[1], state: 'live', pid: 2401, created_ms: 1_794_999_999_000, argv: ['claude'],
+          foreground: { name: 'claude', pid: 2401 }, status: { app: 'claude-code', kind: 'question', msg: 'answer: a menu', state: 'blocked' }, cwd: root }),
+      });
+    }
+    if (unread) Object.assign(seams, { git: () => { throw new Error('the job folder is no git checkout'); } });
+    const held = await hookOnChief(hook, { ...call, ...(coordinator && { cwd: coordinatorRoot(hook) }) },
+      (ask) => ({ record: chiefRecord(ask.id, body), checkpoint: 'B trade-off', label: 'Option A', line: { card: '857' } }), seams);
+    assert.deepEqual({ result: held.result, taken: held.taken, setAside: typeof held.setAside }, { result: undefined, taken: false, setAside: 'string' },
+      `the hook sets Chief's answer to ${name} aside and the ask waits`);
+  }
+});
+
+// new behaviour
+test("ANTI-REGRESSION: answer-menu takes a Chief answer only from inside the open window's own Chief process and never relays an owner or Coordinator answer from it", (t) => {
+  relaysChief(chiefAsk(chiefHome(t), 't1', 1), EXTRA_PASS, 'Run one more pass');
+  const owner = chiefAsk(chiefHome(t), 't1', 1);
+  const ownerRecord = { format: 1, askId: owner.id, by: 'panel', ...choose(EXTRA_PASS, 'Park the card') };
+  assert.doesNotThrow(() => relay({ home: owner.home, askId: owner.id, record: ownerRecord, caller: 't9' }), "the owner's panel answer is relayed from t9");
+  assert.deepEqual(JSON.parse(readFileSync(join(owner.folder, 'answer.json'), 'utf8')), ownerRecord);
+
+  const now = Date.now();
+  const pick = (id) => chiefRecord(id, choose(EXTRA_PASS, 'Run one more pass'));
+  const refused = {
+    'no window': { window: null },
+    'a closed window': { window: { state: 'off', closedAt: now - 1000 } },
+    'an expired window': { window: { openedAt: now - 9 * HOUR_MS, until: now - HOUR_MS } },
+    'a window id that does not match': { record: (id) => chiefRecord(id, choose(EXTRA_PASS, 'Run one more pass'), 'd5'.repeat(16)) },
+    'caller unset': { relay: { caller: null }, why: CALLER_NOT_CHIEF },
+    'caller t9': { relay: { caller: 't9' }, why: CALLER_NOT_CHIEF },
+    't3 not live': { relay: { chiefTerminal: { ...CHIEF_HC, state: 'exited' } }, why: CHIEF_TERMINAL_CHANGED },
+    'a changed created_ms': { relay: { chiefTerminal: { ...CHIEF_HC, created_ms: CHIEF_HC.created_ms + 1 } }, why: CHIEF_TERMINAL_CHANGED },
+    'a new runtime in the same terminal': { relay: { tree: { ...CHIEF_TREE, [CHIEF.pid]: { ...CHIEF_TREE[CHIEF.pid], start: '778' } } }, why: CHIEF_PROCESS_GONE },
+    "a caller outside Chief's process": { relay: { tree: { ...CHIEF_TREE, [process.pid]: { ppid: 1, start: '900' } } }, why: CHIEF_PROCESS_GONE },
+    'a panel answer from t3': { record: (id) => ({ format: 1, askId: id, by: 'panel', ...choose(EXTRA_PASS, 'Run one more pass') }) },
+    'a Coordinator answer from t3': { record: (id) => ({ format: 1, askId: id, by: 'coordinator', ...choose(EXTRA_PASS, 'Run one more pass') }) },
+  };
+  const environment = process.env.HC_TERMINAL_ID;
+  delete process.env.HC_TERMINAL_ID;
+  try {
+    for (const [name, { window = {}, record = pick, relay: overrides = {}, why }] of Object.entries(refused)) {
+      const at = chiefAsk(chiefHome(t, window), 't1', 1);
+      refusesUnwritten(at, why ?? refusedAtAll(at), () => relay({ home: at.home, askId: at.id, record: record(at.id), ...overrides }), name);
+    }
+  } finally {
+    if (environment !== undefined) process.env.HC_TERMINAL_ID = environment;
+  }
+});
+
+// new behaviour
+test('ANTI-REGRESSION: a Chief answer is audited before it is published and buys at most one extra pass per job', (t) => {
+  const W1 = join('/', 'jobs', 'one', 'job-5');
+  const W2 = join('/', 'jobs', 'two', 'job-5');
+  const job = { card: '5', worktree: W1 };
+  const home = chiefHome(t);
+  const first = chiefAsk(home, 't1', 1, job);
+  relaysChief(first, EXTRA_PASS, 'Run one more pass');
+  const [line] = chiefAudit(home.state).filter(({ event }) => event === 'answered');
+  assert.match(line.window, /^[0-9a-f]{32}$/);
+  assert.match(line.askId, /^[0-9a-f]{32}$/);
+  assert.equal(line.answer, sha256(readFileSync(join(first.folder, 'answer.json'))), 'the audit holds the hash of answer.json');
+
+  const second = chiefAsk(home, 't2', 2, job);
+  refusesUnwritten(second, EXTRA_PASS_SPENT, () => relay({ home: home.home, terminal: 't2', askId: second.id, record: chiefRecord(second.id, choose(EXTRA_PASS, 'Run one more pass')) }));
+  appendChiefAudit(home.state, { event: 'withdrawn', window: CHIEF_WINDOW, askId: first.id, at: Date.now() });
+  relaysChief(chiefAsk(home, 't4', 4, job), EXTRA_PASS, 'Run one more pass');
+  relaysChief(chiefAsk(home, 't5', 5, { ...job, worktree: W2 }), EXTRA_PASS, 'Run one more pass');
+  relaysChief(chiefAsk(home, 't6', 6, { ...job, questions: [SIMPLIFY] }), SIMPLIFY, 'Remove as proposed');
+
+  // An audit the relay cannot read refuses an extra pass, which needs the audit for its cap; the bad line is another job's.
+  const badAudits = {
+    'an answered line whose answer is 32 hex': (state) => appendChiefAudit(state, { event: 'answered', window: CHIEF_WINDOW, at: Date.now(),
+      askId: 'e'.repeat(32), terminal: 't2', repository: A, worktree: W1, card: '6', checkpoint: 'B extra pass', label: 'Run one more pass', answer: '0'.repeat(32) }),
+    'a bare answered line': (state) => appendFileSync(chiefAuditFile(state), '{"format":1,"event":"answered"}\n'),
+    'an oversized audit': (state) => appendFileSync(chiefAuditFile(state), `${' '.repeat(4 * 1024 * 1024)}\n`),
+  };
+  for (const [name, spoil] of Object.entries(badAudits)) {
+    const at = chiefAsk(chiefHome(t), 't1', 1, job);
+    spoil(at.state);
+    refusesUnwritten(at, refusedAtAll(at), () => relay({ home: at.home, askId: at.id, record: chiefRecord(at.id, choose(EXTRA_PASS, 'Run one more pass')) }), name);
+  }
+
+  // The audit swapped for a link to another file between its check and its open takes no line, and no answer is published.
+  const swaps = { 'a hard link': linkSync, 'a symlink': symlinkSync };
+  for (const [name, swap] of Object.entries(swaps)) {
+    const at = chiefAsk(chiefHome(t), 't1', 1, { questions: [TRADE_OFF] });
+    const unrelated = join(at.home, 'unrelated.txt');
+    writeFileSync(unrelated, 'unrelated bytes\n');
+    try {
+      swap(unrelated, join(at.home, 'probe.txt'));
+      rmSync(join(at.home, 'probe.txt'));
+    } catch (error) {
+      // Windows without Developer Mode or administrator rights refuses an unprivileged symlink with EPERM.
+      if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+      t.diagnostic(`${name} cannot be made here, so the audit is not swapped for one`);
+      continue;
+    }
+    let swapped = false;
+    const beforeAppend = () => {
+      rmSync(chiefAuditFile(at.state));
+      swap(unrelated, chiefAuditFile(at.state));
+      swapped = true;
+    };
+    assert.throws(() => relay({ home: at.home, askId: at.id, record: chiefRecord(at.id, choose(TRADE_OFF, 'Option A')), seams: { beforeAppend } }),
+      { message: refusedAtAll(at) }, name);
+    assert.ok(swapped, `the relay swapped the audit for ${name} before its append`);
+    assert.equal(readFileSync(unrelated, 'utf8'), 'unrelated bytes\n', `${name}: the other file keeps its bytes`);
+    assert.ok(!existsSync(join(at.folder, 'answer.json')), `${name}: no answer is published`);
+  }
+
+  // An answer already there is refused before anything is audited.
+  const answered = chiefAsk(chiefHome(t), 't1', 1, { questions: [TRADE_OFF] });
+  const ownerBytes = `${JSON.stringify({ format: 1, askId: answered.id, by: 'panel', ...choose(TRADE_OFF, 'Option A') })}\n`;
+  writeFileSync(join(answered.folder, 'answer.json'), ownerBytes);
+  const answeredAudit = chiefAuditText(answered.state);
+  assert.throws(() => relay({ home: answered.home, askId: answered.id, record: chiefRecord(answered.id, choose(TRADE_OFF, 'Option B')) }),
+    { message: new RegExp(`^t1/${answered.id}: it is already answered`) });
+  assert.equal(readFileSync(join(answered.folder, 'answer.json'), 'utf8'), ownerBytes);
+  assert.equal(chiefAuditText(answered.state), answeredAudit, 'the refused answer is not audited');
+
+  // An answer published between the audit line and the link withdraws the audited answer and keeps the one there.
+  const lost = chiefAsk(chiefHome(t), 't1', 1, { questions: [TRADE_OFF] });
+  const before = chiefAudit(lost.state).length;
+  let landed = false;
+  const beforeLink = () => {
+    writeFileSync(join(lost.folder, 'answer.json'), ownerBytes.replace(answered.id, lost.id));
+    landed = true;
+  };
+  const lostRecord = chiefRecord(lost.id, choose(TRADE_OFF, 'Option B'));
+  assert.throws(() => relay({ home: lost.home, askId: lost.id, record: lostRecord, seams: { beforeLink } }), { message: `t1/${lost.id}: it is already answered` });
+  assert.ok(landed, 'the relay reached its link');
+  assert.equal(readFileSync(join(lost.folder, 'answer.json'), 'utf8'), ownerBytes.replace(answered.id, lost.id), 'the answer already there stays');
+  const lostLines = chiefAudit(lost.state).slice(before);
+  assert.deepEqual(lostLines.map(({ event, window, askId }) => ({ event, window, askId })),
+    [{ event: 'answered', window: CHIEF_WINDOW, askId: lost.id }, { event: 'withdrawn', window: CHIEF_WINDOW, askId: lost.id }]);
+  assert.equal(lostLines[0].answer, sha256(`${JSON.stringify(lostRecord)}\n`));
+  assert.deepEqual(Object.keys(lostLines[1]).sort(), ['askId', 'at', 'event', 'format', 'window']);
+});
+
+// new behaviour
+test("ANTI-REGRESSION: turning delegation off between the relay's unlocked checks and its lock leaves the ask unanswered", (t) => {
+  const at = chiefAsk(chiefHome(t), 't1', 1, { questions: [TRADE_OFF] });
+  let off;
+  const beforeLock = () => {
+    off = spawnSync(process.execPath, [QUEUE, 'delegate', 'off', '--home', at.home], { encoding: 'utf8' });
+  };
+  assert.throws(() => relay({ home: at.home, askId: at.id, record: chiefRecord(at.id, choose(TRADE_OFF, 'Option A')), seams: { beforeLock } }),
+    { message: `t1/${at.id}: delegation is off` });
+  assert.equal(off?.status, 0, off?.stderr);
+  assert.equal(JSON.parse(readFileSync(join(at.state, 'delegation.json'), 'utf8')).state, 'off');
+  assert.ok(!existsSync(join(at.folder, 'answer.json')), 'no answer is published');
+  assert.deepEqual(chiefAudit(at.state).map(({ event }) => event), ['opened', 'closed'], 'no answer is audited');
+});
+
+// new behaviour
+test("ANTI-REGRESSION: turning delegation off and a job's hook taking a Chief answer are ordered by the queue lock", async (t) => {
+  const hook = chiefHookHome(t);
+  const recordState = () => JSON.parse(readFileSync(join(hook.state, 'delegation.json'), 'utf8')).state;
+  let busy = 'the hook never took Chief answer under its lock';
+  let during;
+  const duringTake = () => {
+    try {
+      queueExports.delegateOff({ home: hook.home });
+      busy = 'delegate off ran while the hook held the lock';
+    } catch (error) {
+      busy = /** @type {Error} */ (error).message;
+    }
+    during = recordState();
+  };
+  const taken = await hookOnChief(hook, { tool_name: 'AskUserQuestion', tool_input: { questions: [TRADE_OFF] } },
+    (ask) => ({ record: chiefRecord(ask.id, choose(TRADE_OFF, 'Option A')), checkpoint: 'B trade-off', label: 'Option A' }), { duringTake });
+  assert.deepEqual(taken.result, chiefAllow(TRADE_OFF, 'Option A'), `the hook takes Chief's answer; set aside: ${taken.setAside}`);
+  assert.equal(busy, QUEUE_BUSY, 'delegate off waits out the lock the hook holds');
+  assert.equal(during, 'on', 'the window stays on while the hook takes the answer');
+
+  const from = Date.now();
+  const closed = JSON.parse(String(queueExports.delegateOff({ home: hook.home })));
+  const to = Date.now();
+  assert.deepEqual(closed, { on: false, window: CHIEF_WINDOW, closedAt: closed.closedAt });
+  assert.ok(Date.parse(closed.closedAt) >= from && Date.parse(closed.closedAt) <= to, 'the window closed once the hook let go');
+  assert.equal(recordState(), 'off');
+});
+
+// new behaviour
+test("a Chief relay through waiting-menu and answer-menu reaches the job's waiting hook as Chief's answer", {
+  skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
+}, async (t) => {
+  const home = realpathSync(temporaryHome(t).home);
+  const { env, run } = codexAnswerCommand(t, home);
+  const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
+  assert.equal(opened.status, 0, opened.stderr);
+  const { window } = JSON.parse(opened.stdout);
+  // The relay runs as a child of this test's process, which the stand-in hc names as Chief's foreground process.
+  const fromChief = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8', env: { ...env, HC_TERMINAL_ID: 't3' } });
+  const store = join(home, 'data', 'fabraik-asks', 't1');
+  let looks = 0;
+  let relayed;
+  const options = {
+    env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
+    git: chiefJobGit, hc: chiefBlockedHc, now: () => Date.now(),
+    sleep: async () => {
+      looks += 1;
+      assert.ok(looks <= 2, 'the hook looked a third time');
+      if (looks === 2) {
+        writeFileSync(join(store, readdirSync(store)[0], 'end.json'), `${JSON.stringify(TAB)}\n`);
+        return;
+      }
+      const waiting = fromChief('waiting-menu', 't1');
+      assert.equal(waiting.status, 0, waiting.stderr);
+      const { askId } = JSON.parse(waiting.stdout);
+      relayed = fromChief('answer-menu', 't1', askId, '--answer', JSON.stringify(chiefRecord(askId, choose(EXTRA_PASS, 'Run one more pass'), window)));
+    },
+  };
+  const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions: [EXTRA_PASS] } }, options);
+  assert.equal(relayed?.status, 0, relayed?.stderr);
+  assert.deepEqual(result, chiefAllow(EXTRA_PASS, 'Run one more pass'));
+});
+
+// new behaviour
+test("answer-menu refuses a Chief answer from a terminal other than the window's Chief", {
+  skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
+}, (t) => {
+  const { home, state } = temporaryHome(t);
+  const { env, run } = codexAnswerCommand(t, home);
+  const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
+  assert.equal(opened.status, 0, opened.stderr);
+  const { window } = JSON.parse(opened.stdout);
+  const id = writeAsk(home, 't1', 1, { fields: { questions: [EXTRA_PASS] } });
+  const audit = chiefAuditText(state);
+  const refused = spawnSync(process.execPath, [QUEUE, 'answer-menu', 't1', id, '--answer',
+    JSON.stringify(chiefRecord(id, choose(EXTRA_PASS, 'Run one more pass'), window)), '--home', home], { encoding: 'utf8', env: { ...env, HC_TERMINAL_ID: 't9' } });
+  assert.deepEqual({ status: refused.status, stderr: refused.stderr }, { status: 1, stderr: `queue: t1/${id}: ${CALLER_NOT_CHIEF}\n` });
+  assert.ok(!existsSync(join(askFolder(home, 't1', id), 'answer.json')), 'no answer is published');
+  assert.equal(chiefAuditText(state), audit, 'no answer is audited');
 });
 
 function codexJobMenuFixture(t) {

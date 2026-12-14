@@ -24,7 +24,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -397,8 +397,9 @@ test('a deliver answer taken by a hook killed before it printed leaves no end si
 });
 
 // A Home with an enrolled clone and the job worktree for card 857 under it, the saved card in the Home worklog at the worktree's
-// HEAD and a stale copy in the worktree's own worklog, with real git and the identity the Home card's files give.
-function homeJobFixture(t) {
+// HEAD and a stale copy in the worktree's own worklog, with real git and the identity the Home card's files give. With `other`,
+// the Home also coordinates the project `other`, repositoryId R_other, with its own worktree for card 857.
+function homeJobFixture(t, { other = false } = {}) {
   const base = mkdtempSync(join(realpathSync(tmpdir()), 'owner-menu-home-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
@@ -420,11 +421,23 @@ function homeJobFixture(t) {
   repository(home);
   const clone = join(home, 'projects', 'enrolled');
   repository(clone);
-  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
-    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  const projects = [{ name: 'enrolled', path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }];
+  const otherClone = join(home, 'projects', 'other');
+  if (other) {
+    repository(otherClone);
+    projects.push({ name: 'other', path: otherClone,
+      repository: 'other-owner/other', repositoryId: 'R_other', board: { tracker: 'github', owner: 'other-owner', project: 8 }, coordinated: true });
+  }
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects }));
   const worktree = join(home, 'worktrees', 'enrolled', `job-${CARD}`);
   mkdirSync(dirname(worktree), { recursive: true });
   realGit(clone, 'worktree', 'add', '-q', '-b', `job/${CARD}`, worktree);
+  if (other) {
+    const otherWorktree = join(home, 'worktrees', 'other', `job-${CARD}`);
+    mkdirSync(dirname(otherWorktree), { recursive: true });
+    realGit(otherClone, 'worktree', 'add', '-q', '-b', `job/${CARD}`, otherWorktree);
+  }
   const head = realGit(worktree, 'rev-parse', 'HEAD');
   // The saved card is in the Home worklog; the copy in the product worktree's own worklog holds other bytes.
   const saved = (folder, bodyText) => {
@@ -925,6 +938,132 @@ test('1126 Codex returns the queue answer to the exact native question', async (
     const end = existsSync(fx.file(waited.id, 'end.json')) && fx.json(waited.id, 'end.json');
     assert.notDeepEqual(end, { reason: 'sent-to-codex', via: 'panel' }, reason);
   }
+});
+
+// --- Chief delegation: the job's hook ---
+//
+// Expectations from card #368's plan, slice 2, decisions 1, 2, 5, 6 and 7: the Chief answer record, the audit line the
+// relay writes before publishing it, the value and receipt each runtime receives and the extra-pass cap.
+
+const CHIEF_WINDOW = 'c4'.repeat(16);
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+const chiefQuestion = (header, labels, question = `${header}: which way does the job go?`) => ({
+  question, header, multiSelect: false, options: labels.map((label) => ({ label, description: `The job goes with ${label}` })),
+});
+const EXTRA_PASS = chiefQuestion('B extra pass', ['Run one more pass', 'Park the card']);
+const SIMPLIFY = chiefQuestion('B simplify', ['Remove as proposed', 'Park the card']);
+const chiefAuditFile = (fx) => join(fx.home, 'fabraik-queue', 'delegation-audit.jsonl');
+const chiefAllowed = (q, label) => decided({ behavior: 'allow',
+  updatedInput: { questions: [q], answers: { [q.question]: `Chief, under Class-B delegation: ${label}` } } });
+// Why the hook set the answer to ask `id` aside, for a failure message.
+const setAsideWhy = (fx, id) => (id && existsSync(fx.file(id, 'rejected.json')) ? fx.json(id, 'rejected.json').reason : 'nothing was set aside');
+// A step in which the job's tab answers ask `ask`.
+const tabEnds = (fx, ask) => () => writeFileSync(fx.file(ask.id, 'end.json'), `${JSON.stringify({ reason: "answered in the job's tab" })}\n`);
+
+// Opens Chief's window in the Herdr home of `fx` by hand, as `delegate on` writes it, until 30 minutes past the fake clock's
+// start; `fields` override the record.
+function openChiefWindow(fx, fields = {}) {
+  mkdirSync(join(fx.home, 'fabraik-queue'), { recursive: true });
+  const record = { format: 1, window: CHIEF_WINDOW, state: 'on', chief: { address: 't3', createdMs: COORDINATOR_CREATED_MS, pid: 4242, start: '777' },
+    openedAt: START - 60_000, until: START + 1_800_000, ...fields };
+  writeFileSync(join(fx.home, 'fabraik-queue', 'delegation.json'), JSON.stringify(record));
+  appendFileSync(chiefAuditFile(fx), `${JSON.stringify({ format: 1, event: 'opened', window: record.window, chief: record.chief, openedAt: record.openedAt, until: record.until })}\n`);
+}
+
+// The `answered` line the relay writes for Chief's pick `label` of `q` for the ask `ask` and the answer bytes `bytes`; `line`
+// overrides it.
+const chiefLine = (fx, ask, q, label, bytes, line = {}) => `${JSON.stringify({ format: 1, event: 'answered', window: CHIEF_WINDOW,
+  at: fx.state.clock, askId: ask.id, terminal: ask.terminal, repository: ask.repository, worktree: ask.worktree, card: ask.card,
+  checkpoint: q.header, label, answer: sha256(bytes), ...line })}\n`;
+
+// Publishes Chief's pick `label` of `q` for ask `id` as the relay does, its audit line first and then answer.json, keyed by
+// the question's `key`. `window` is the answer's window, `line` overrides the audit line and `audit: false` leaves it out.
+function chiefAnswer(fx, id, q, label, { window = CHIEF_WINDOW, line = {}, audit = true, key = 'question' } = {}) {
+  const record = { format: 1, askId: id, by: 'chief', window, answers: { [q[key]]: { choices: [label] } } };
+  const bytes = `${JSON.stringify(record)}\n`;
+  if (audit) appendFileSync(chiefAuditFile(fx), chiefLine(fx, fx.json(id, 'ask.json'), q, label, bytes, { window, ...line }));
+  writeFileSync(fx.file(id, 'answer.json'), bytes);
+}
+
+// new behaviour
+test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open window, its matching audit line and an unspent extra pass", async (t) => {
+  const fx = menuFixture(t);
+  openChiefWindow(fx);
+  const pass = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [EXTRA_PASS] }), (ask) => [
+    () => chiefAnswer(fx, ask.id, EXTRA_PASS, 'Run one more pass'), tabEnds(fx, ask),
+  ]);
+  assert.deepEqual(pass.result, chiefAllowed(EXTRA_PASS, 'Run one more pass'), `set aside: ${setAsideWhy(fx, pass.id)}`);
+  assert.ok(existsSync(fx.file(pass.id, 'taken.json')), 'the extra pass is taken');
+  const simplify = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [SIMPLIFY] }), (ask) => [
+    () => chiefAnswer(fx, ask.id, SIMPLIFY, 'Remove as proposed'), tabEnds(fx, ask),
+  ]);
+  assert.deepEqual(simplify.result, chiefAllowed(SIMPLIFY, 'Remove as proposed'), `a simplify after the extra pass; set aside: ${setAsideWhy(fx, simplify.id)}`);
+
+  const asides = {
+    'no audit line': { answer: { audit: false } },
+    'a hash mismatch': { answer: { line: { answer: sha256('other bytes') } } },
+    'a window id that does not match': { answer: { window: 'd5'.repeat(16) } },
+    'the window off before the look': { window: { state: 'off', closedAt: START - 1000 } },
+    'the clock at the window end': { late: true },
+    'an earlier extra pass for the job': { earlier: true, reason: "the job's one extra pass is spent" },
+  };
+  for (const [name, { answer = {}, window = {}, late = false, earlier = false, reason }] of Object.entries(asides)) {
+    const aside = menuFixture(t);
+    openChiefWindow(aside, window);
+    const waited = await waitOn(aside, permissionRequest(aside.worktree, 'AskUserQuestion', { questions: [EXTRA_PASS] }), (ask) => [
+      () => {
+        if (late) aside.state.clock = START + 1_800_000;
+        if (earlier) {
+          appendFileSync(chiefAuditFile(aside), chiefLine(aside, { ...aside.json(ask.id, 'ask.json'), id: 'e'.repeat(32) }, EXTRA_PASS, 'Run one more pass', 'an earlier answer'));
+        }
+        chiefAnswer(aside, ask.id, EXTRA_PASS, 'Run one more pass', answer);
+      },
+      refusedIn(aside, ask), tabEnds(aside, ask),
+    ]);
+    assert.equal(waited.result, undefined, `${name}: the ask waits on`);
+    if (reason) assert.equal(aside.json(waited.id, 'rejected.json').reason, reason, name);
+  }
+
+  // Two jobs of card 857 at one Home root, in different projects, each take their own extra pass.
+  const pair = menuFixture(t);
+  const job = homeJobFixture(t, { other: true });
+  openChiefWindow(pair);
+  const git = (args) => job.realGit(job.home, ...args);
+  for (const [repository, project] of [['R_enrolled', 'enrolled'], ['R_other', 'other']]) {
+    const asked = await waitOn(pair, permissionRequest(job.home, 'AskUserQuestion', { questions: [EXTRA_PASS] }), (ask) => [
+      () => chiefAnswer(pair, ask.id, EXTRA_PASS, 'Run one more pass'), tabEnds(pair, ask),
+    ], (input, seams) => ownerMenu(input, { ...seams, git, env: { ...seams.env, PRE_APPROVED_RUN_REPO: repository } }));
+    assert.equal(realpathSync.native(pair.json(asked.id, 'ask.json').worktree), realpathSync.native(join(job.home, 'worktrees', project, `job-${CARD}`)),
+      `the ask names the ${project} job's worktree, not the Home`);
+    assert.deepEqual(asked.result, chiefAllowed(EXTRA_PASS, 'Run one more pass'), `${project}: set aside: ${setAsideWhy(pair, asked.id)}`);
+  }
+});
+
+// new behaviour
+test("ANTI-REGRESSION: a Codex job's held question takes a Chief answer only while its window is open and marks it as Chief's", async (t) => {
+  const question = { id: 'extra-pass', header: 'B extra pass', question: 'Run one more repair pass?',
+    options: [{ label: 'Run one more pass', description: 'One more repair round' }, { label: 'Park the card', description: 'Stop and park it' }] };
+  const fx = codexMenuFixture(t, 'job');
+  openChiefWindow(fx);
+  const waited = await waitOn(fx, codexInput(fx.cwd, [question]), (ask) => [
+    () => chiefAnswer(fx, ask.id, question, 'Run one more pass', { key: 'id' }),
+    () => { fx.state.clock = START + 86_340_000; },
+  ]);
+  assert.deepEqual(fx.writes, [{ hookSpecificOutput: {
+    hookEventName: 'PreToolUse', permissionDecision: 'deny',
+    permissionDecisionReason: 'Chief answered a delegated Class-B checkpoint in Fabraik Queue: {"answers":{"extra-pass":{"answers":["Run one more pass"]}}}',
+  } }], `set aside: ${setAsideWhy(fx, waited.id)}`);
+  assert.deepEqual(fx.json(waited.id, 'end.json'), { reason: 'sent-to-codex', via: 'chief' });
+
+  const off = codexMenuFixture(t, 'job');
+  openChiefWindow(off, { state: 'off', closedAt: START - 1000 });
+  const refused = await waitOn(off, codexInput(off.cwd, [question]), (ask) => [
+    () => chiefAnswer(off, ask.id, question, 'Run one more pass', { key: 'id' }),
+    refusedIn(off, ask),
+    () => { off.state.clock = START + 86_340_000; },
+  ]);
+  assert.deepEqual(off.writes, [], 'a closed window sends Codex nothing');
+  assert.ok(!existsSync(off.file(refused.id, 'taken.json')), 'the answer is not taken');
 });
 
 // new behaviour
