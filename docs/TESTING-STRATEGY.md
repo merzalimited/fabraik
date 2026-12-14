@@ -207,10 +207,11 @@ site comparison that fails after the rest of the classification succeeded report
 
 `reach` also reports `suites`, once its classification step has accepted the event: a merge group with an invalid base
 or a checkout that is not its head fails `reach`, and so `test`, before any `suites` decision. On a ready pull request
-or merge group targeting `main`, it then takes the merge-base of the fetched `main` and the tested commit, the commit
-every job checks out, unpacks `scripts/lane.mjs` and `scripts/lib/` from that `main` commit with `git archive`, outside
-the checkout, and runs that engine's `verdict --json` from it to the tested commit. The classifier, its lane policy and
-the judged change therefore come from `main` and the exact tree under test, and an earlier queued group not yet on
+or merge group targeting `main`, it then pins the fetched `main` commit, unpacks `scripts/lane.mjs` and `scripts/lib/`
+from that commit with `git archive`, outside the checkout, and runs that engine's `verdict --json` from it to the tested
+commit, the commit every job checks out; the engine reads its lane policy from the same pinned commit and diffs from its
+merge-base with the tested commit. The classifier, its lane policy and the judged change therefore come from `main` and
+the exact tree under test, and an earlier queued group not yet on
 `main` is judged as part of the change. It reports `suites=inert`, with a notice, only for a verdict holding exactly its
 six keys and route `inert`, lane `document`, inert kinds and a policy digest, bound to that `main` commit and the tested
 commit. Any other base, a missing `main` or engine, a checkout that is not the tested commit, a failed run or any other

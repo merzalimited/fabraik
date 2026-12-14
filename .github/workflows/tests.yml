@@ -147,8 +147,8 @@ jobs:
             engine=$(mktemp -d "$RUNNER_TEMP/lane-engine.XXXXXX")
             if [[ ! "${MERGE_SHA:-}" =~ ^[0-9a-f]{40}$ || "$MERGE_SHA" != "$(git rev-parse HEAD)" ]]; then
               decision='full: the checkout is not the tested merge commit'
-            elif ! pin=$(git merge-base refs/remotes/origin/main "$MERGE_SHA" 2>/dev/null); then
-              decision='full: no commit on main is an ancestor of the tested commit'
+            elif ! pin=$(git rev-parse --verify "refs/remotes/origin/main^{commit}" 2>/dev/null); then
+              decision='full: the fetched main could not be read'
             elif ! git cat-file -e "$pin:scripts/lane.mjs" 2>/dev/null; then
               decision='full: main holds no lane engine'
             elif ! git archive --format=tar "$pin" scripts/lane.mjs scripts/lib | tar -x -C "$engine"; then
@@ -173,7 +173,7 @@ jobs:
             suites=inert
             echo "::notice::Only the documentation check runs: the lane engine on main judged every change inert."
           else
-            echo "::notice::Every suite runs (${decision#full: })."
+            echo "::notice::The standard suite rules apply (${decision#full: })."
           fi
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
       - name: Select the native Windows runner

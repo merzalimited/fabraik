@@ -165,9 +165,10 @@ probe passes. [Queue delivery card #1332](https://github.com/zaingulel/fabraik/i
    GitHub entry IDs. Match each entry to its pull request, reviewed head and GitHub timeline addition event. Record
    both distinct synthetic group revisions and their `merge_group` runs. For each group, require
    an accepted `test` and an accepted, runner-free `sweep-scope` skip
-   on that group's revision. Record run and job links, conclusions and actual runner labels and images for
-   `reach`, all eight shard jobs and `test`; a merge group on `suites=full` always runs both Windows shards. Require GitHub-hosted
-   runners for all executed jobs and retain the successful Windows hook step on the group that reaches it.
+   on that group's revision. Record run and job links and conclusions for every job; record actual runner labels and images for each
+   job that ran, which on `suites=inert` are `reach`, `docs_check` and `test`, with every shard job's conclusion `skipped`,
+   and on `suites=full` are `reach`, all eight shard jobs and `test`, a merge group on `suites=full` always running both
+   Windows shards; require GitHub-hosted runners for all executed jobs and retain the successful Windows hook step on the group that reaches it.
    [Merge group workflow event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group) ·
    [Workflow job evidence](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run)
 5. Use the recorded entries and admission receipts to confirm both exact merges. Retain the numbered pull requests,
