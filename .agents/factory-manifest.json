@@ -711,7 +711,7 @@
     },
     {
       "path": ".claude/settings.json",
-      "sha256": "3e70fa57a1ac30957a1b56c95b6c722da519db64539d6c2735bdd7a071b76d5c"
+      "sha256": "ea440ff920e811fdb5a2e59cdf5bd4d23a57bd897ce9b9179224673591e10662"
     },
     {
       "path": ".claude/skills/accessibility-review/SKILL.md",
@@ -1207,7 +1207,7 @@
     },
     {
       "path": ".codex/rules/settings.rules",
-      "sha256": "ae1d30c8128620f9cf1f2beee14c9f702919bc8d38064f52a6d16d097c76bb13"
+      "sha256": "0129293e1cc8890861e57c4038f88d4248c1d4eb4a6c01a4577e58255d29b58f"
     },
     {
       "path": ".githooks/.gitattributes",
@@ -1437,7 +1437,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "86bb31a7069329f0a18b02433ee47423077321fbecfd273b3c8952724b759e48"
+      "sha256": "eaa51b3c935e065e81ec308a3d2b09bd8f689fad4b3b68b867bcfaafea2780c3"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1753,7 +1753,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "6bc13fe2e3a17756e251b438788955ee890e981063510bae30f2c454bcd92bab"
+      "sha256": "43a003531ae6781505df937e71122a61babaf2c146bd0e291ab19a37a5407362"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
@@ -1909,11 +1909,11 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "2af07a85d2da40a2d5898833c52fa63511a7acdd7c34861e85f0d362a7957f8c"
+      "sha256": "18773f3574e2ec29f5791d8aed11fc974f37e4339496f137383a2f736e20b9e3"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "57bf8df41b102903953b0c66e0f176ce585c1765ce1a61443d6448c86ecc05f6"
+      "sha256": "d31dc07929c73c27ff116339acacdb826ac343ef660c3216f6b2ea401129d5eb"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "b3cf12a457f3eef1d62fceaf6bb4910723445888d25ade5a28855a3de4003ec0"
+      "sha256": "6ffd4e8082f3392a70115320480cf1ec28e7d4ce76e0919146ccd8a2f43f266a"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
@@ -1946,7 +1946,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "87af1f9bc30c5379d6335eeb5a6e0ee566449e091213ef3a234e85a66f1303ca",
+      "sha256": "d2cf000e15b491566cf76fb9d2676ab781ed7a75b664fc74f1d62eb9650058ac",
       "executable": true
     },
     {
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "scripts/settings.mjs",
-      "sha256": "6261215fe2d56a35a32364071caf9e62b8594b849c4567930a845bcc96d63d5f"
+      "sha256": "9260c5c0ae5a56d873553c8381b8eb3cddfb87928453b6d5a44ebebd66d5a03c"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",

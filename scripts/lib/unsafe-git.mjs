@@ -59,21 +59,27 @@
 //                                value `context=` the owner-deferral context in any letter case, and
 //                                the `approve-deferral` form of scripts/owner-queue.mjs; read and
 //                                judged as the show-me-first rule above.
-//   gh pr ready (not --undo) / gh pr merge of a pull request holding a settings change past Tier 2
+//   gh pr ready (not --undo) / gh pr merge (not --disable-auto) of a pull request holding a settings
+//   change past Tier 2, and any gh pr merge --auto
 //                            -> in every session, refused while the owner's approval at the head GitHub
-//                                reports for the pull request it targets does not cover the change, and
-//                                a merge of an approved change refused unless its --match-head-commit is
-//                                that head (pullSettingsRefusal in merge-evidence.mjs). The target is the
-//                                command's one positional word, past the values of -b, --body, -F,
-//                                --body-file, -t, --subject, --match-head-commit, -A, --author-email, -R
-//                                and --repo, or the current branch's pull request where it has none; more
-//                                than one, a directory the walk cannot resolve, a head that is not local
-//                                and a read that fails refuse. A Herdr job's is judged by publishCheck at
-//                                its verified HEAD instead
+//                                reports for the pull request it targets does not cover the change, a
+//                                merge of an approved change refused unless its --match-head-commit is
+//                                that head, and an --auto merge of any pull request refused unless its
+//                                --match-head-commit is that head (pullSettingsRefusal in
+//                                merge-evidence.mjs). The target is the command's one positional word,
+//                                past the values of -b, --body, -F, --body-file, -t, --subject,
+//                                --match-head-commit, -A, --author-email, -R and --repo, or the current
+//                                branch's pull request where it has none; more than one, a pull request
+//                                of a repository other than origin's, a directory the walk cannot
+//                                resolve, a head that is not local and a read that fails refuse. A home
+//                                session is judged in its first matching home job worktree. A Herdr
+//                                job's is judged by publishCheck at its verified HEAD instead
+//   gh pr merge naming --match-head-commit more than once
+//                            -> in every session, refused: gh merges under the last one
 //   a raw write of the owner's settings approval
 //                            -> in every session, `gh api` on a repository's `statuses/<sha>` with a
 //                                field value `context=` the owner-settings context, read as the deferral
-//                                rule below reads its context; a Herdr job also never runs owner-queue.mjs
+//                                rule below reads its context; a Herdr job also never runs settings.mjs
 //                                `approve-settings`, read as that rule reads `approve-deferral`, while
 //                                any other session meets the owner's permission prompt there
 //   a Herdr job's command that turns on Chief delegation
@@ -202,10 +208,16 @@ const HOME_CREATE = new RegExp(String.raw`^gh pr create --repo ${HOME_REPOSITORY
 const PINNED_PUSH = new RegExp(String.raw`^git push --no-follow-tags origin (${COMMIT_TEXT})\^\{object\}:refs/heads/main$`);
 const NEVER_CLEARS_MARKER = `a Herdr job never clears the ${SHOW_FIRST} marker: the owner removes it`;
 const NEVER_APPROVES_DEFERRAL = 'a Herdr job never approves its own deferred findings: the owner does';
-const NEVER_WRITES_SETTINGS_APPROVAL = `no session writes the ${SETTINGS_CONTEXT} status raw: the owner approves a settings change past Tier 2 through owner-queue.mjs approve-settings and its permission prompt (AGENTS.md owner gate 2)`;
+const NEVER_WRITES_SETTINGS_APPROVAL = `no session writes the ${SETTINGS_CONTEXT} status raw: the owner approves a settings change past Tier 2 through settings.mjs approve-settings and its permission prompt (AGENTS.md owner gate 2)`;
 const NEVER_APPROVES_SETTINGS = 'a Herdr job never approves its own settings change: the owner does';
-// The value-taking flags of `gh pr ready` and `gh pr merge`, whose values are never the pull request they target.
+// The value-taking flags of `gh pr ready` and `gh pr merge`, whose values are never the pull request they target. Known
+// limit: a shell-escaped space inside such a value splits it, so the merge reads as naming more than one pull request and
+// is refused (AGENTS.md guarantee 1).
 const PULL_VALUE_FLAGS = ['-b', '--body', '-F', '--body-file', '-t', '--subject', '--match-head-commit', '-A', '--author-email', '-R', '--repo'];
+// gh keeps the last of a repeated flag's values, so a second --match-head-commit, an empty one included, would merge
+// under a value the guard did not judge.
+const PIN_WORD = /(?:^|\s)--match-head-commit(?=[=\s]|$)/g;
+const REASON_PINS = 'gh pr merge names --match-head-commit more than once, and gh merges under the last, which the guard does not judge: name it once, with the full head';
 const NEVER_DELEGATES = 'a Herdr job never turns on Chief delegation: the owner does';
 const REASON_HOME_CODEX_UNPROVEN = "a home's Codex job runs nothing but its bind until its binding, launch marks and native roster placement are proven, so it never claims, starts or works as another job (AGENTS.md guarantee 1)";
 const REASON_HOME_CODEX_WORKTREE = "a home's Codex job commits and does other branch work only in the job worktree it is bound to, with every `cd` and `-C` landing inside it (AGENTS.md guarantee 1)";
@@ -302,11 +314,12 @@ const writesStatus = (segment, context) => {
       && word.slice('context='.length).toLowerCase() === context);
 };
 
-// Whether a segment runs owner-queue.mjs `verb`, by `node` with the script as its first argument or by the script path
-// itself.
-const runsOwnerQueue = (segment, verb) => {
+// Whether a segment runs the script `name` with `verb`, by `node` with the script as its first argument or by the script
+// path itself.
+const runsScript = (segment, name, verb) => {
   const script = /(?:^|\/)node$/.test(segment[0] ?? '') ? 1 : 0;
-  return /(?:^|\/)owner-queue\.mjs$/.test(segment[script] ?? '')
+  const path = segment[script] ?? '';
+  return (path === name || path.endsWith(`/${name}`))
     && segment.slice(script + 1).find((word) => !word.startsWith('-')) === verb;
 };
 
@@ -314,7 +327,7 @@ const runsOwnerQueue = (segment, verb) => {
 // deferred findings: a status write of DEFERRAL_CONTEXT, or a segment that runs owner-queue.mjs `approve-deferral`. An
 // accident-catcher (AGENTS.md guarantee 1). Known limit: a context sent through `--input`, a glued field flag, a glued
 // method flag, a node option before the script and other spellings it does not read.
-const approvesDeferral = (segments) => segments.some((segment) => writesStatus(segment, DEFERRAL_CONTEXT) || runsOwnerQueue(segment, 'approve-deferral'));
+const approvesDeferral = (segments) => segments.some((segment) => writesStatus(segment, DEFERRAL_CONTEXT) || runsScript(segment, 'owner-queue.mjs', 'approve-deferral'));
 
 // Whether a Herdr job's command, split into `segments` as clearsMarker takes them, turns on Chief delegation: a segment
 // that runs the Queue panel's queue.mjs `delegate on`, its operands read as clearsMarker reads them. An accident-catcher
@@ -529,7 +542,7 @@ export function blockReason(cmd, checkout, {
   }
   if (segments.some((segment) => writesStatus(segment, SETTINGS_CONTEXT))) return NEVER_WRITES_SETTINGS_APPROVAL;
   if (herdrJob || herdrTerminal) {
-    if (segments.some((segment) => runsOwnerQueue(segment, 'approve-settings'))) return NEVER_APPROVES_SETTINGS;
+    if (segments.some((segment) => runsScript(segment, 'settings.mjs', 'approve-settings'))) return NEVER_APPROVES_SETTINGS;
     if (clearsMarker(segments)) return NEVER_CLEARS_MARKER;
     if (approvesDeferral(segments)) return NEVER_APPROVES_DEFERRAL;
     if (turnsOnDelegation(segments)) return NEVER_DELEGATES;
@@ -727,15 +740,20 @@ export function blockReason(cmd, checkout, {
     const invocation = (merge ? GH_PR_MERGE : GH_PR_READY).exec(plainRaw);
     if (!invocation) return refuse('names a pull request the guard cannot read');
     const words = plainRaw.slice(invocation.index + invocation[0].length).replace(REDIRECTION, ' ').trim().split(/\s+/).filter(Boolean);
+    // Turning auto-merge off merges nothing.
+    if (merge && words.includes('--disable-auto')) return '';
     const targets = words.filter((word, at) => !word.startsWith('-') && !PULL_VALUE_FLAGS.includes(words[at - 1]));
     if (targets.length > 1) return refuse(`names more than one pull request: ${targets.join(' ')}`);
     const pinAt = words.findIndex((word) => word === '--match-head-commit' || word.startsWith('--match-head-commit='));
     const pin = pinAt === -1 ? undefined : words[pinAt].includes('=') ? words[pinAt].slice(words[pinAt].indexOf('=') + 1) : words[pinAt + 1];
-    const place = publishDirectory(s, home);
+    // Every home job worktree a home form matched has its origin, and so its fetched main; otherRepositoryReason has
+    // refused one that matched none.
+    const place = home ? { cwd: home.matches[0].path } : publishDirectory(s, home);
     if (place.why !== undefined) return refuse(place.why);
+    const auto = words.some((word) => word === '--auto' || word.startsWith('--auto='));
     try {
       const runners = publicationRunners({ cwd: place.cwd, env, git: publication.git, exec: publication.exec, repository: home?.repository });
-      return pullSettingsRefusal({ kind: merge ? 'merge' : 'ready', selector: targets[0], pin, ...runners });
+      return pullSettingsRefusal({ kind: merge ? 'merge' : 'ready', selector: targets[0], pin, auto, ...runners });
     } catch (error) {
       return refuse(`cannot read it: ${/** @type {Error} */ (error).message}`);
     }
@@ -767,6 +785,7 @@ export function blockReason(cmd, checkout, {
       return "git filter-branch rewrites history";
     }
     if (GH_PR_MERGE.test(raw) && ADMIN.test(plainRaw)) return REASON_ADMIN;
+    if (GH_PR_MERGE.test(raw) && (plainRaw.match(PIN_WORD) ?? []).length > 1) return REASON_PINS;
     const home = homeWorktrees(raw);
     // A publish meets every rule above before the run session's own refusals.
     return worktreeReason(s, plain) || (preApproved && publishes ? boundedReason(s, raw, home) : '') || otherRepositoryReason(raw, plainRaw, home)

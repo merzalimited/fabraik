@@ -758,25 +758,37 @@ function settingsCoverage(head, { git, exec, repository }) {
 /** @param {string} head @param {SettingsRunners} runners */
 export const settingsOwed = (head, runners) => settingsCoverage(head, runners) === 'owed';
 
+// One line for a pull request gh selects outside origin's repository, quoting nothing from gh's reply.
+const OTHER_REPOSITORY_PULL = "gh pr ready and gh pr merge are judged against origin's fetched main, which gives the settings policy, and gh selects a pull request of another repository here: run gh repo set-default with origin's repository, then retry";
+
 // The guard's settings refusal for `gh pr ready` (kind `ready`, never `--undo`) or `gh pr merge` (kind `merge`) of the
 // pull request `selector` names, the current branch's where it is undefined, judged at the head GitHub reports for it
-// with `git` and `exec` run where the command runs: a held change the owner's approval at that head does not cover is
-// refused, and a merge of an approved one unless `pin`, its --match-head-commit, is that head, so a later push cannot
-// ride the approval (AGENTS.md owner gate 2). '' admits. A read that fails refuses, so a hold it cannot judge never
-// reads as clear.
-/** @param {{ kind: 'ready' | 'merge', selector?: string, pin?: string, git: (args: string[]) => string, exec: (args: string[]) => string }} input */
-export function pullSettingsRefusal({ kind, selector, pin, git, exec }) {
+// with `git` and `exec` run where the command runs: a pull request gh selects outside origin's repository, whose fetched
+// main gives the policy, is refused, a held change the owner's approval at that head does not cover is refused, and a
+// merge of an approved one, or any merge with `auto`, its --auto, unless `pin`, its --match-head-commit, is that head,
+// so a later push cannot ride the approval or the armed auto-merge (AGENTS.md owner gate 2). '' admits. A read that
+// fails refuses, so a hold it cannot judge never reads as clear.
+/** @param {{ kind: 'ready' | 'merge', selector?: string, pin?: string, auto?: boolean, git: (args: string[]) => string, exec: (args: string[]) => string }} input */
+export function pullSettingsRefusal({ kind, selector, pin, auto = false, git, exec }) {
   const action = kind === 'ready' ? 'gh pr ready marks' : 'gh pr merge merges';
   let pull;
   try {
-    pull = JSON.parse(exec(['pr', 'view', ...(selector === undefined ? [] : [selector]), '--json', 'number,headRefOid']));
+    pull = JSON.parse(exec(['pr', 'view', ...(selector === undefined ? [] : [selector]), '--json', 'number,headRefOid,url']));
   } catch {
     pull = undefined;
   }
   const head = pull?.headRefOid;
-  if (!Number.isInteger(pull?.number) || !isText(head) || !COMMIT.test(head)) {
+  const selected = isText(pull?.url) ? /^https:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/[1-9]\d*$/.exec(pull.url)?.[1] : undefined;
+  if (!Number.isInteger(pull?.number) || !isText(head) || !COMMIT.test(head) || selected === undefined) {
     return `${action} nothing whose pull request it cannot read: name an open pull request of this repository`;
   }
+  let origin;
+  try {
+    origin = originRepository({ git, exec });
+  } catch (error) {
+    return `${action} nothing: ${/** @type {Error} */ (error).message}`;
+  }
+  if (selected.toLowerCase() !== origin.nameWithOwner.toLowerCase()) return OTHER_REPOSITORY_PULL;
   try {
     git(['--no-replace-objects', 'cat-file', '-e', `${head}^{commit}`]);
   } catch {
@@ -784,18 +796,63 @@ export function pullSettingsRefusal({ kind, selector, pin, git, exec }) {
   }
   let coverage;
   try {
-    let origin;
-    coverage = settingsCoverage(head, { git, exec, repository: () => (origin ??= originRepository({ git, exec })) });
+    coverage = settingsCoverage(head, { git, exec, repository: () => origin });
   } catch (error) {
     return `${action} nothing: ${/** @type {Error} */ (error).message}`;
   }
   if (coverage === 'owed') {
     return `${action} nothing while pull request #${pull.number} holds a settings change past Tier 2 that the owner's approval at its head ${head} does not cover (AGENTS.md owner gate 2)`;
   }
-  if (coverage === 'approved' && kind === 'merge' && pin !== head) {
-    return `gh pr merge merges an owner-approved settings change only pinned to the approved head: add --match-head-commit ${head}`;
+  if (kind === 'merge' && pin !== head) {
+    if (auto) return `gh pr merge --auto merges whatever head the pull request has once its checks pass, so it arms only pinned to the head judged now: add --match-head-commit ${head}`;
+    if (coverage === 'approved') return `gh pr merge merges an owner-approved settings change only pinned to the approved head: add --match-head-commit ${head}`;
   }
   return '';
+}
+
+/**
+ * Writes the owner's approval of the settings change past Tier 2 that pull request `pull` carries: the commit status
+ * SETTINGS_CONTEXT on `head`, its description naming `base`, the settings policy the owner was shown. The repository is
+ * origin's, as originRepository reads it, and every gh call names it, so gh never acts on a repository it picks by
+ * default. It writes only where the pull request is open there, from the same repository, based on main and at `head`,
+ * the head is local, its settings change is held and `base` is the policy fetched main gives it now. Prints
+ * `pull request #<n>: settings change approved at <head>`, or `already approved` where the latest status at `head`
+ * already names that policy and it wrote nothing. Throws, writing nothing, for any other pull request, head or policy,
+ * an unreadable reply, or a failed write.
+ * @param {{ pull: number, head: string, base: string, git: (args: string[]) => string, exec: (args: string[]) => string, print: (line: string) => void }} request
+ */
+export function approveSettings({ pull, head, base, git, exec, print }) {
+  const repository = originRepository({ git, exec });
+  const { nameWithOwner } = repository;
+  const label = `pull request #${pull}`;
+  let view;
+  try {
+    view = JSON.parse(exec(['pr', 'view', String(pull), '--repo', nameWithOwner, '--json', 'number,state,isCrossRepository,baseRefName,headRefOid']));
+  } catch (error) {
+    throw new Error(`${label} cannot be read: ${/** @type {Error} */ (error).message}`);
+  }
+  if (view?.number !== pull || view.state !== 'OPEN') throw new Error(`${label} is not open in ${nameWithOwner}`);
+  if (view.isCrossRepository !== false) throw new Error(`${label} is not from ${nameWithOwner}`);
+  if (view.baseRefName !== 'main') throw new Error(`${label} is not based on main`);
+  if (view.headRefOid !== head) throw new Error(`${label} is at ${view.headRefOid}, not ${head}: ask the owner about its current head`);
+  try {
+    git(['--no-replace-objects', 'cat-file', '-e', `${head}^{commit}`]);
+  } catch {
+    throw new Error(`the head ${head} of ${label} is not local: fetch it`);
+  }
+  const verdict = settingsVerdict({ git, head, repository });
+  if (verdict.change !== 'held') throw new Error(`${label} holds no settings change past Tier 2 at ${head}`);
+  if (verdict.policy !== base) throw new Error(`the settings policy is now ${verdict.policy}, not ${base}: ask the owner about the current policy`);
+  if (readSettingsApproval(head, { exec, repository }) === base) {
+    print(`${label}: settings change already approved at ${head}`);
+    return;
+  }
+  try {
+    exec(['api', `repos/${nameWithOwner}/statuses/${head}`, '-f', 'state=success', '-f', `context=${SETTINGS_CONTEXT}`, '-f', `description=Owner approved settings change at policy ${base}`]);
+  } catch (error) {
+    throw new Error(`${label}: the settings approval was not written: ${/** @type {Error} */ (error).message}`);
+  }
+  print(`${label}: settings change approved at ${head}`);
 }
 
 // Whether `approval` names the write-up's deferred count and its review fingerprint. Once any body defers a finding,

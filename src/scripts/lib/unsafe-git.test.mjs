@@ -1092,7 +1092,7 @@ test('ANTI-REGRESSION: the retired product manager option refuses no publish, an
     'git push origin job/1',
     'gh pr create --draft --title x',
     'gh pr ready 406',
-    'gh pr merge --auto --squash --delete-branch 406',
+    `gh pr merge --auto --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 406`,
   ];
   for (const options of [undefined, { runSession: true }]) {
     for (const command of publishing) assert.equal(blockReason(command, inJob, { ...options, ...CLEAR_PUBLICATION }), '', command);
@@ -1132,10 +1132,12 @@ const PRE_APPROVED = 'a pre-approved run session ';
 const RUN_START = '2026-11-04T12:00:00Z';
 const ORIGIN_URL = 'https://github.com/acme/widgets.git';
 const ORIGIN_ID = 'R_kgDOwidgets';
+// HEAD of job/7 and the head of its pull request 12.
+const HEAD_COMMIT = '5ca1ab1e'.repeat(5);
 const PUSH = 'git push -u origin job/7';
 const CREATE = 'gh pr create --draft --title t --body-file b';
 const READY = 'gh pr ready 12';
-const MERGE = 'gh pr merge --auto --squash --delete-branch 12';
+const MERGE = `gh pr merge --auto --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 12`;
 const DELIVERY = [PUSH, CREATE, READY, MERGE];
 // The run and Herdr push refusals: a push naming any destination but the job's own branch on origin, and a forced refspec.
 const OWN_BRANCH = `${PRE_APPROVED}pushes only its own branch job/7 to origin, naming job/7, refs/heads/job/7 or HEAD as the destination`;
@@ -1149,7 +1151,6 @@ const CHECKED_SQUASH_READ = 'git --no-replace-objects rev-list --parents -n 1 HE
 // The saved write-up of HEAD, in the pull request template's grammar: clear (body B of the plan). It repeats
 // merge-evidence.test.mjs's, since importing a test file would run its tests here too, and adds the Reviewed commit line
 // a Herdr publication reads.
-const HEAD_COMMIT = '5ca1ab1e'.repeat(5);
 const REVIEW_FOLDER = `.claude/worklog/job_7-review-${HEAD_COMMIT}`;
 // An earlier head of job/7, the version an owner answer can name.
 const ANSWERED_COMMIT = 'a11ce5ed'.repeat(5);
@@ -1224,20 +1225,25 @@ const OWN_CLAIM = claimBy('owner', '2026-11-04T12:05:00Z');
  */
 
 // The settings hold's reads where nothing changes the settings file: fetched main and every head list the same settings
-// entry and every head is local, and the pull request a ready or merge names, the current branch's 12 where it names
-// none, is at HEAD_COMMIT.
+// entry and every head is local, origin is acme/widgets, and the pull request a ready or merge names, the current
+// branch's 12 where it names none, is that repository's, at HEAD_COMMIT.
 const CLEAR_SETTINGS_READS = {
   git: (args) => {
     const call = `git ${args.join(' ')}`;
     if (call === 'git --no-replace-objects rev-parse --verify --quiet refs/remotes/origin/main^{commit}') return `${'a'.repeat(40)}\n`;
     if (args[0] === '--no-replace-objects' && args[1] === 'ls-tree') return `100644 ${'e'.repeat(40)} .agents/factory-settings.json\n`;
     if (args[0] === '--no-replace-objects' && args[1] === 'cat-file' && args[2] === '-e') return '';
+    if (call === 'git remote get-url --push --all origin' || call === 'git remote get-url origin') return `${ORIGIN_URL}\n`;
     throw new Error(`unexpected read: ${call}`);
   },
   exec: (args) => {
     const selectors = args.slice(2, -2);
-    if (args[0] === 'pr' && args[1] === 'view' && args.slice(-2).join(' ') === '--json number,headRefOid' && selectors.length <= 1) {
-      return JSON.stringify({ number: /^[1-9]\d*$/.test(selectors[0] ?? '') ? Number(selectors[0]) : 12, headRefOid: HEAD_COMMIT });
+    if (args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- ${ORIGIN_URL}`) {
+      return JSON.stringify({ id: ORIGIN_ID, nameWithOwner: 'acme/widgets', defaultBranchRef: { name: 'main' } });
+    }
+    if (args[0] === 'pr' && args[1] === 'view' && args.slice(-2).join(' ') === '--json number,headRefOid,url' && selectors.length <= 1) {
+      const number = /^[1-9]\d*$/.test(selectors[0] ?? '') ? Number(selectors[0]) : 12;
+      return JSON.stringify({ number, headRefOid: HEAD_COMMIT, url: `https://github.com/acme/widgets/pull/${number}` });
     }
     throw new Error(`unexpected read: gh ${args.join(' ')}`);
   },
@@ -1575,9 +1581,9 @@ test('a run or Herdr job publishes, readies and merges its own pull request in a
   const creates = ['gh pr create --title t --body b', 'gh pr create --fill'];
   const runRows = [
     ...pushes, ...creates, READY,
-    'gh pr merge --squash 12', 'gh pr merge 12 --squash --delete-branch', 'gh pr merge --merge 12', 'gh pr merge --rebase --auto 12',
+    'gh pr merge --squash 12', 'gh pr merge 12 --squash --delete-branch', 'gh pr merge --merge 12', `gh pr merge --rebase --auto --match-head-commit ${HEAD_COMMIT} 12`,
     'git push origin job/7 && gh pr create --draft --title t --body b',
-    'gh pr ready 12 && gh pr merge --squash --auto 12',
+    `gh pr ready 12 && gh pr merge --squash --auto --match-head-commit ${HEAD_COMMIT} 12`,
   ];
   const pinned = `--match-head-commit ${HEAD_COMMIT}`;
   const herdrMerges = [
@@ -1662,7 +1668,7 @@ test('ANTI-REGRESSION: an --admin merge is refused in every session', () => {
 // new behaviour: the unprompted merge forms make the --admin refusal a boundary (AGENTS.md guarantee 1), and the shell
 // hands gh a quoted or escaped --admin as the flag itself, so each spelling is refused in a plain and a run session.
 test('ANTI-REGRESSION: a quoted or escaped --admin merge is refused in every session', () => {
-  const forms = ['gh pr merge --auto --squash --delete-branch 12', `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 12`];
+  const forms = [`gh pr merge --auto --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 12`, `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 12`];
   const spellings = ['"--admin"', String.raw`\--admin`, '--ad""min'];
   const sessions = { plain: (command) => blockReason(command, inJob, CLEAR_PUBLICATION), run: (command) => judged(command).reason };
   const actual = {};
@@ -1742,7 +1748,7 @@ test('ANTI-REGRESSION: a ready or merge aimed at another repository is refused i
   // Refused with any reason but an unanswered read, so a read the stand-in does not answer never counts as a refusal.
   const verdict = (reason) => (reason === '' ? 'admitted' : reason.includes('unexpected read') ? reason : 'refused');
   const READY_AT = 'gh pr ready';
-  const MERGE_AT = 'gh pr merge --auto --squash --delete-branch';
+  const MERGE_AT = `gh pr merge --auto --squash --delete-branch --match-head-commit ${HEAD_COMMIT}`;
   const aimed = [READY_AT, MERGE_AT].flatMap((form) => [
     `${form} -R other/repo 12`,
     `${form} --repo other/repo 12`,
@@ -2423,7 +2429,7 @@ function pinnedMergeCases(t, options) {
     refusals.push({ label, verdict, cause, reads });
   };
   for (const [label, command] of [
-    ['legacy unpinned auto-merge', MERGE],
+    ['legacy unpinned auto-merge', 'gh pr merge --auto --squash --delete-branch 12'],
     ['abbreviated expected head', commandFor(HEAD_COMMIT.slice(0, 12), '12')],
     ['uppercase expected head', commandFor(HEAD_COMMIT.toUpperCase(), '12')],
     ['symbolic expected head', commandFor('HEAD', '12')],
@@ -2464,7 +2470,7 @@ test('929 pins a Codex Herdr pull request merge to the checked head', (t) => {
   assert.ok(pinnedMergeCases(t, {}).includes('git rev-parse --show-toplevel'), 'the verified route reads its bound worktree');
 
   const appRun = { verified: false, appRun: true };
-  assert.equal(pinnedDelivery(MERGE, {}, appRun).reason, '', 'legacy auto-merge');
+  assert.match(pinnedDelivery('gh pr merge --auto --squash --delete-branch 12', {}, appRun).reason, /--match-head-commit/, 'legacy auto-merge');
   assert.equal(pinnedDelivery(PINNED_MERGE, { pinnedPull: PINNED_PULL }, appRun).reason, '', 'pinned merge outside verified Herdr');
   assert.equal(blockReason(PINNED_MERGE, inJob, CLEAR_PUBLICATION), '', 'ordinary merge');
 });
