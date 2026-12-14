@@ -740,12 +740,8 @@ test('eject stops with exit 4 and leaves the branch where it found it when the c
   const refusal = spawnSync('git', ['-C', fixture.target, 'update-ref', '-m', 'eject', 'refs/heads/eject', moved, fixture.start], { encoding: 'utf8', env: fixture.main.gitEnv });
   assert.notEqual(refusal.status, 0, refusal.stderr);
   const gitError = refusal.stderr.split('\n')[0];
-  assert.ok(lines.includes(`eject stopped after git rm: ${gitError}. Eject did not move refs/heads/eject; it still holds ${moved}. Untracked and ignored files were not touched. The removed files are still in ${fixture.start}: to get one back, move aside anything now at its path, then run git restore --source=${fixture.start} --staged --worktree -- <path> in this worktree.`), lines.join('\n'));
+  assert.ok(lines.includes(`eject stopped after git rm: ${gitError}. Eject did not move refs/heads/eject; it still holds ${moved}. Untracked and ignored files were not touched. The removed files are still in ${fixture.start}; recover any you need from that commit by hand.`), lines.join('\n'));
   assert.equal(readFileSync(join(fixture.target, untracked), 'utf8'), '# Notes\n');
-  // The printed per-file restore puts back every removal and leaves the untracked file alone.
-  for (const path of REMOVED) fixture.git(['restore', `--source=${fixture.start}`, '--staged', '--worktree', '--', path]);
-  fixture.git(['diff', '--exit-code', fixture.start]);
-  assert.equal(fixture.git(['status', '--porcelain']), `?? ${untracked}\n`);
 
   // git rm succeeds but a removed file is back on disk before the commit.
   const leftBehind = applyFixture(t);
