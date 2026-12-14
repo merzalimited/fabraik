@@ -26,11 +26,12 @@ the session retires it with plain `git worktree remove <exact-path>`, never `--f
 [the parallel slices reference](.agents/skills/resume/references/parallel-slices.md) says.
 
 The session that talks to the owner coordinates: it plans the cards that need no architect, hands every edit to a
-builder seat, settles reviews, and delivers; it never builds, except two changes it makes itself. One is wording-only: a
-change that touches no code, test, hook, guard or setting, and whose every replacement sentence the reviewed plan fixes
-word for word before any edit. The other is mechanical as the `builder-lite` charter defines it, touches only files the
-session has already read in this job, and is proven by one run of the slice's check; a failed run or a `strict-tdd`
-claim sends the slice to a builder seat through the usual handoff. Residual judgment that would make a handoff
+builder seat, settles reviews, and delivers; it never builds, except three changes it makes itself. One is
+wording-only: a change that touches no code, test, hook, guard or setting, and whose every replacement sentence the
+reviewed plan fixes word for word before any edit. Another is mechanical as the `builder-lite` charter defines it,
+touches only files the session has already read in this job, and is proven by one run of the slice's check; a failed
+run or a `strict-tdd` claim sends the slice to a builder seat. The third is inert content.
+Residual judgment that would make a handoff
 unreliable is resolved in the plan or the slice is split smaller. The session sends its own discovery wider than a
 couple of files to `explorer`. On both runtimes, `architect`, `oracle`, `security-reviewer`, `reviewer` and
 `reviewer-supplemental` send their own bounded discovery only to `explorer`, await its completed findings privately and
@@ -249,7 +250,7 @@ For private Fabraik sessions on the laptop, [Runner lifecycle](docs/LOCAL-CI.md#
 | sign-off | The trust perimeter; its review holds no Herdr job for a Ready card, which waits only for `show-me-first` |
 | security review | The trust perimeter: the git guards and runtime hooks, the permission allow list, workflow triggers and token permissions, the install, release update and manifest integrity path, secret custody, the sweep and triage manuals' scope table, landing rule, stop rules and permitted-actions lists; the guide: [workflow/AI-WORKFLOW.md](workflow/AI-WORKFLOW.md) |
 | hard to undo | What a later commit and release update cannot put right: a GitHub setting or ruleset; a secret once it has reached a commit, a pull request, a log or a URL; and anything an adopter would have to repair itself because a release update does not carry the correction, its product tail, profile file, gates and GitHub settings among them. A wrong shared file is not hard to undo: its correction reaches every adopter through a later release each adopter applies. A later commit or release update cannot repair a published immutable release asset or tag. Fabraik migrates no data |
-| wide reach | Beyond the shared files: this file outside its shared region, this table included; `.agents/REPOSITORY.md`; and the instruction documents, which are the documents `scripts/lib/docs-route.mjs` refuses by name |
+| wide reach | Beyond the shared files: this file outside its shared region, this table included; `.agents/REPOSITORY.md`; and the instruction documents, which are the documents the lane engine's instruction graph reaches |
 
 The standing security guarantees, in order of blast radius:
 

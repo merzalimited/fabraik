@@ -22,11 +22,12 @@ the session retires it with plain `git worktree remove <exact-path>`, never `--f
 [the parallel slices reference](.agents/skills/resume/references/parallel-slices.md) says.
 
 The session that talks to the owner coordinates: it plans the cards that need no architect, hands every edit to a
-builder seat, settles reviews, and delivers; it never builds, except two changes it makes itself. One is wording-only: a
-change that touches no code, test, hook, guard or setting, and whose every replacement sentence the reviewed plan fixes
-word for word before any edit. The other is mechanical as the `builder-lite` charter defines it, touches only files the
-session has already read in this job, and is proven by one run of the slice's check; a failed run or a `strict-tdd`
-claim sends the slice to a builder seat through the usual handoff. Residual judgment that would make a handoff
+builder seat, settles reviews, and delivers; it never builds, except three changes it makes itself. One is
+wording-only: a change that touches no code, test, hook, guard or setting, and whose every replacement sentence the
+reviewed plan fixes word for word before any edit. Another is mechanical as the `builder-lite` charter defines it,
+touches only files the session has already read in this job, and is proven by one run of the slice's check; a failed
+run or a `strict-tdd` claim sends the slice to a builder seat. The third is inert content.
+Residual judgment that would make a handoff
 unreliable is resolved in the plan or the slice is split smaller. The session sends its own discovery wider than a
 couple of files to `explorer`. On both runtimes, `architect`, `oracle`, `security-reviewer`, `reviewer` and
 `reviewer-supplemental` send their own bounded discovery only to `explorer`, await its completed findings privately and
