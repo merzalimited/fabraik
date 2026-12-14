@@ -804,5 +804,9 @@ A board whose creation failed part way or went unconfirmed gets neither line; it
 
 - [Install the workflow](INSTALL-WORKFLOW.md#after-it-runs) lists the steps after init runs, among them turning on
   auto-merge. Its last step names the starter pages that check reports blank.
+- Once the `test` check has reported on the install pull request, run the
+  [`github-settings` skill](../.agents/skills/github-settings/SKILL.md) from the repository root. It reports each
+  GitHub setting Fabraik relies on as matching or not, with the recommended value and why, changes a merge setting only
+  after your yes to that change and reads it back afterwards, and shows the branch ruleset commands for you to run.
 - [Check an install](INSTALL-CHECK.md) reports what an installed copy still needs.
 - [Settings file reference](INSTALL-SETTINGS-REFERENCE.md) lists every settings key with its default and what it does.
