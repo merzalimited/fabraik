@@ -552,3 +552,57 @@ test('ANTI-REGRESSION lane gate: a failed or malformed Git read at any step refu
     }
   }
 });
+
+// new behaviour
+test('ANTI-REGRESSION lane: an instruction that reaches a symlink escalates every prose change', (t) => {
+  const repo = repository(t);
+  // The symlink is staged by its blob, so the fixture needs no file system that honours symlinks.
+  repo.write('AGENTS.md', 'Read [the handbook](.agents/handbook.md).\n');
+  repo.write('docs/handbook.md', 'handbook\n');
+  const link = repo.git(['hash-object', '-w', '--stdin'], '../docs/handbook.md').stdout.toString().trim();
+  repo.command('update-index', '--add', '--cacheinfo', `120000,${link},.agents/handbook.md`);
+  repo.command('add', 'AGENTS.md', 'docs/handbook.md');
+  repo.command('-c', 'commit.gpgSign=false', 'commit', '-qm', 'handbook');
+  const main = repo.command('rev-parse', 'HEAD');
+  repo.write('docs/handbook.md', 'handbook, edited\n');
+  repo.command('add', 'docs/handbook.md');
+  repo.command('-c', 'commit.gpgSign=false', 'commit', '-qm', 'edit');
+  const head = repo.command('rev-parse', 'HEAD');
+
+  const result = launch(repo.root, ['verdict', '--json', '--main', main, '--head', head]);
+  assert.equal(result.status, 0, result.stderr);
+  const verdict = JSON.parse(result.stdout);
+  assert.notEqual(verdict.lane, 'document', result.stdout);
+  assert.equal(verdict.direct, false, result.stdout);
+  assert.ok(verdict.reasons.some(({ path }) => path === 'docs/handbook.md'), result.stdout);
+});
+
+// new behaviour
+test('ANTI-REGRESSION lane verdict: an inherited GIT_DIR never redirects the judged repository', (t) => {
+  const repo = repository(t);
+  const head = repo.commit({ 'docs/guide.md': 'guide\n' });
+  const other = repository(t);
+  const args = ['verdict', '--json', '--main', repo.base, '--head', head, '--repo', repo.root];
+
+  const plain = launch(repo.root, args);
+  assert.equal(plain.status, 0, plain.stderr);
+  const redirected = launch(repo.root, args, { ...cleanEnv(), GIT_DIR: join(other.root, '.git') });
+  assert.equal(redirected.status, 0, redirected.stderr);
+  assert.deepEqual(JSON.parse(redirected.stdout), JSON.parse(plain.stdout));
+});
+
+// new behaviour
+test('lane gate: a refused path holding a newline prints one escaped line', async (t) => {
+  const repo = repository(t);
+  const path = 'docs/a\nb.md';
+  // Staged by its blob, so the fixture needs no file system that admits a newline in a name.
+  const blob = repo.git(['hash-object', '-w', '--stdin'], 'note\n').stdout.toString().trim();
+  repo.command('update-index', '--add', '--cacheinfo', `100644,${blob},${path}`);
+  repo.command('-c', 'commit.gpgSign=false', 'commit', '-qm', 'newline');
+  const head = repo.command('rev-parse', 'HEAD');
+
+  const result = await gate(repo.base, head, repo.git);
+  refused(result, /lane: refused/);
+  assert.ok(result.stderr.includes(JSON.stringify(path).slice(1, -1)), result.stderr);
+  for (const line of result.stderr.split('\n').filter(Boolean)) assert.match(line, /^lane: /, `a raw newline splits a refusal: ${JSON.stringify(result.stderr)}`);
+});

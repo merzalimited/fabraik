@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 import { classify } from './lane/classify.mjs';
-import { svgRefusal } from './lane/content.mjs';
+import { proseRefusal, svgRefusal } from './lane/content.mjs';
 import { parsePolicy } from './lane/policy.mjs';
 
 // The fixtures, policy and blob store below repeat lane-classify.test.mjs's: the plan gives S1 no shared fixture module.
@@ -253,8 +253,10 @@ test('ANTI-REGRESSION lane: prose with invalid UTF-8, NUL, bidi controls, raw HT
     ['a file: link', '[x](file:///etc/passwd)\n'],
     ['a javascript: reference definition', '[r]: javascript:x\n'],
     ['an upper-case data: reference definition', '[r]: DATA:x\n'],
+    ['a javascript: reference definition with a multiline label', '[foo\nbar]: javascript:alert(1)\n'],
   ];
   for (const [name, content] of refused) assert.equal(laneOf('docs/note.md', content), 'code', name);
+  assert.equal(proseRefusal(Buffer.from('[foo\nbar]: javascript:alert(1)\n')), 'a link with an unsafe scheme: javascript', 'a label may hold a single line break');
   for (const code of bidi) {
     assert.equal(laneOf('docs/note.md', `a${String.fromCodePoint(code)}b\n`), 'code', `bidi control U+${code.toString(16).padStart(4, '0')}`);
   }

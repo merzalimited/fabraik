@@ -2122,6 +2122,50 @@ test('ANTI-REGRESSION job-evidence: a Home lock whose digest is not sha256: and 
   });
 });
 
+// new behaviour
+test('ANTI-REGRESSION job-evidence: a Home lock that is not strict UTF-8 is refused with exit 2, its digest valid', (t) => {
+  const { base, home, worktree, git } = homeJob(t, 'home-lock-bytes-', { home: {}, clone: {} });
+  commitNote(git, worktree);
+  const cacheBase = join(base, 'cache');
+  const env = { ...process.env, HOME: join(base, 'user'), USERPROFILE: join(base, 'user'), XDG_CACHE_HOME: cacheBase, LOCALAPPDATA: cacheBase };
+  // The tag holds one 0xff byte, which no UTF-8 sequence begins with; the rest of the lock is valid.
+  const text = renderLock({ ...HOME_LOCK, tag: 'v1.4.0-X' });
+  const lock = Buffer.from(text);
+  lock[text.indexOf('-X') + 1] = 0xff;
+  writeFiles(home, { '.agents/lane-policy.json': HOME_LANE_POLICY });
+  writeFileSync(join(home, '.agents', 'fabraik-lock.json'), lock);
+  git(home, 'add', '.agents/fabraik-lock.json', '.agents/lane-policy.json');
+  git(home, 'commit', '-q', '-m', 'lock with a 0xff byte');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'code'], '', env);
+
+  assert.equal(run.status, EXIT_INVALID, said(run));
+  assert.match(run.stderr, /the lock is not UTF-8 JSON/);
+});
+
+// new behaviour
+test('ANTI-REGRESSION job-evidence: a Home checkout the Home refuses starts no product engine', (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-refused-', { home: {}, clone: {} });
+  const cacheEnv = lockHomeLane(git, home, base);
+  // The entry keeps its repositoryId but is no longer coordinated, which the Home refuses.
+  const list = JSON.parse(readFileSync(join(home, '.agents', 'home-projects.json'), 'utf8'));
+  list.projects[0].coordinated = false;
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify(list));
+  const marker = join(base, 'product-engine-ran');
+  // The archive takes scripts/lib beside the launcher, so the stub needs that folder to unpack.
+  writeFiles(clone, { 'scripts/lane.mjs': stubEngine({ marker }), 'scripts/lib/stub.mjs': '' });
+  git(clone, 'add', 'scripts/lane.mjs', 'scripts/lib/stub.mjs');
+  git(clone, 'commit', '-q', '-m', 'product engine');
+  git(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  commitNote(git, worktree);
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'code'], '', { ...process.env, ...cacheEnv });
+
+  assert.equal(existsSync(marker), false, "the product's own engine never runs for a refused Home checkout");
+  assert.equal(run.status, EXIT_INVALID, said(run));
+});
+
 // Fixtures for `--pre-review`: a worklog of one mutation triplet (pass, red, restored on lines 1 to 3) and a declaration file.
 const PRE_TITLE = 'foo works when set';
 const PRE_COMMAND = ['node', '--test', '--test-name-pattern=foo works', 'scripts/lib/x.test.mjs'];
@@ -2648,4 +2692,17 @@ test('ANTI-REGRESSION job-evidence: the lane runs on pinned object IDs under a s
   const argv = JSON.parse(readFileSync(record, 'utf8'));
   assert.equal(argv[argv.indexOf('--main') + 1], bound.git('rev-parse', 'origin/main'));
   assert.equal(argv[argv.indexOf('--head') + 1], bound.head);
+});
+
+// new behaviour
+test('ANTI-REGRESSION job-evidence: a replacement object cannot shrink the paths an inert change owes checks for', () => {
+  const fixture = {
+    ...makeGitFixture('pre-review-replaced', { engine: true, mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: convergenceStrategy(INERT_BLOCK) }, branchFiles: DOCS_CHANGE }),
+    evidence: join(scratch, 'pre-review-replaced-evidence.json'),
+  };
+  fixture.git('replace', 'HEAD', fixture.git('rev-parse', 'origin/main'));
+
+  const result = runPreReview(fixture, NO_CHECKS_DECLARED);
+  const report = `${result.lines.join('\n')}\n${result.stderr}`;
+  assert.ok(reported(result, 'npm run lint:docs', 'owed'), report);
 });

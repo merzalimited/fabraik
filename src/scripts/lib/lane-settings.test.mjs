@@ -126,7 +126,7 @@ const ADOPTER = policyOf({
   instructionRoots: ['docs/LOCAL-CI.md'],
   citations: [],
 });
-const FABRAIK = policyOf({
+const FABRAIK_FIELDS = {
   schema: 1,
   direct: ['settings-save', 'seat-setting'],
   settingsSave: 'seat-files',
@@ -136,7 +136,8 @@ const FABRAIK = policyOf({
   releaseNotes: ['docs/releases/'],
   instructionRoots: [],
   citations: [],
-});
+};
+const FABRAIK = policyOf(FABRAIK_FIELDS);
 
 const MD1 = 'note\n';
 const verdictOf = ({ lane, route, direct }) => ({ lane, route, direct });
@@ -391,6 +392,11 @@ test('lane: a setting-only seat change alone is route seat-only, and beside iner
   const beside = judgeFabraik({ ...recordedSeat(CLAUDE_RETUNED), 'docs/note.md': MD1 });
   assert.deepEqual(verdictOf(beside), { lane: 'document', route: 'code', direct: false });
   assert.deepEqual(beside.kinds, ['seat-setting', 'prose']);
+
+  const proseDirect = policyOf({ ...FABRAIK_FIELDS, direct: ['settings-save', 'seat-setting', 'prose'] });
+  const mixed = judgeTrees(FABRAIK_BASE, edit(FABRAIK_BASE, { ...recordedSeat(CLAUDE_RETUNED), 'docs/note.md': MD1 }), proseDirect);
+  assert.deepEqual({ route: mixed.route, direct: mixed.direct }, { route: 'code', direct: false }, 'a code-routed mix is never direct, whatever kinds the policy takes directly');
+  assert.ok(mixed.reasons.some(({ reason }) => reason === 'a seat change mixed with a document change'), JSON.stringify(mixed.reasons));
 });
 
 // ---- the seat rules: which seat, source and manifest changes are a setting-only seat change ----

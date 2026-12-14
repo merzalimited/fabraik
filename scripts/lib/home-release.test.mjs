@@ -29,7 +29,7 @@ import { DELIVERY_ID, DELIVERY_LOCK_LEAF, DELIVERY_ORIGIN, DELIVERY_REPO, delive
 import { runCheck } from './fabraik-check.mjs';
 import * as docsModule from './fabraik-docs.mjs';
 import { runUpdate } from './fabraik-update.mjs';
-import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
+import { MANIFEST_PATH, gitEnvironment, honoursFileModes } from './factory-sync.mjs';
 import { runHomeInit } from './home-init.mjs';
 import { localReadEnv, unbornHead } from './home-release.mjs';
 
@@ -522,6 +522,28 @@ test('init --home writes the Home lane policy with a default product policy when
   assert.equal(refusedRun.status, 1, reply(refusedRun));
   assert.ok(refusedRun.lines.some((line) => refused.test(line)), reply(refusedRun));
   assert.deepEqual(snapshot(unset.target), before);
+
+  // A policy the engine would refuse for its bytes or its mode is refused as an invalid one is, before anything is written.
+  const validText = `${JSON.stringify(expected, null, 2)}\n`;
+  const notUtf8 = Buffer.from(validText.replace('"README.md"', '"READXME.md"'));
+  notUtf8[notUtf8.indexOf('READXME') + 4] = 0xff;
+  for (const [what, bytes, executable] of /** @type {[string, Buffer | string, boolean][]} */ ([
+    ['a policy holding a 0xff byte', notUtf8, false],
+    ['an executable policy', validText, true],
+  ])) {
+    const fx = home(t, { lock: null, cache: false });
+    setIdentity(fx);
+    mkdirSync(join(fx.target, '.agents'));
+    writeFileSync(join(fx.target, POLICY), bytes);
+    // Where the file system keeps no executable bit, the gate's check reads the mode from the index.
+    if (executable && honoursFileModes(fx.target)) chmodSync(join(fx.target, POLICY), 0o755);
+    else if (executable) assert.equal(spawnSync('git', ['-C', fx.target, 'add', '--chmod=+x', POLICY], { env: gitEnvironment() }).status, 0);
+    const untouched = snapshot(fx.target);
+    const run = await initHome(fx);
+    assert.equal(run.status, 1, `${what}: ${reply(run)}`);
+    assert.ok(run.lines.some((line) => refused.test(line)), `${what}: ${reply(run)}`);
+    assert.deepEqual(snapshot(fx.target), untouched, what);
+  }
 
   // A valid policy the Home already holds is kept as it stands.
   const own = home(t, { lock: null, cache: false });

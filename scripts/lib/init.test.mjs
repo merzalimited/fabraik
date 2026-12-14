@@ -3913,13 +3913,23 @@ test("init keeps an existing gate and helper, writes the lane policy where absen
 test('init refuses a lane policy the engine cannot parse', async (t) => {
   const refusal = /\.agents\/lane-policy\.json: .+; put it right or move it aside, and run again\./;
   const unknownKey = lanePolicyText([]).replace('"schema": 1,', '"schema": 1,\n  "extra": true,');
-  for (const [what, bytes, cause] of /** @type {[string, string, RegExp][]} */ ([
+  // A valid policy whose one string holds a 0xff byte, which no UTF-8 sequence begins with.
+  const notUtf8 = Buffer.from(lanePolicyText([]).replace('"README.md"', '"READXME.md"'));
+  notUtf8[notUtf8.indexOf('READXME') + 4] = 0xff;
+  for (const [what, bytes, cause, executable = false] of /** @type {[string, string | Buffer, RegExp, boolean?][]} */ ([
     ['text that is not JSON', 'not json', /JSON/],
     ['a policy with a key the engine does not know', unknownKey, /extra/],
+    ['a policy holding a 0xff byte', notUtf8, /UTF-8/],
+    ['an executable policy', lanePolicyText([]), /executable/, true],
   ])) {
     for (const gate of [undefined, oldWrapper([])]) {
       const fx = fixture(t);
       write(fx.target, LANE_POLICY, bytes);
+      // Where the file system keeps no executable bit, the gate's check reads the mode from the index.
+      if (executable && honoursFileModes(fx.target)) chmodSync(join(fx.target, LANE_POLICY), 0o755);
+      else if (executable) {
+        assert.equal(spawnSync('git', ['-C', fx.target, 'add', '--chmod=+x', LANE_POLICY], { env: fx.env }).status, 0);
+      }
       if (gate !== undefined) {
         write(fx.target, 'scripts/gates/pre-push-main', gate);
         write(fx.target, HELPER, OLD_HELPER);

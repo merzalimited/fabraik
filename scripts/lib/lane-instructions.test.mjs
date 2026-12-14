@@ -297,3 +297,18 @@ test('ANTI-REGRESSION lane: a prose path named only in a workflow or TOML root i
     assert.equal(set.has(path), false, `${path} is named only in a JSON root, which names paths as data`);
   }
 });
+
+// new behaviour
+test('lane: an angle-bracket destination with a space and a path with an uppercase extension reach their targets', () => {
+  const set = closure({
+    'AGENTS.md': '[Guide](<docs/Release Guide.md>)\n\nSee `docs/RULES.MD`.\n',
+    '.github/workflows/x.yml': 'steps:\n  - run: cat docs/CRED.MD\n',
+    'docs/Release Guide.md': '',
+    'docs/RULES.MD': '',
+    'docs/CRED.MD': '',
+  });
+
+  assert.deepEqual(chainOf(set, 'docs/Release Guide.md'), ['agents.md', 'docs/release guide.md'], 'an angle-bracket destination is read whole to its closing >, its space included');
+  assert.deepEqual(chainOf(set, 'docs/RULES.MD'), ['agents.md', 'docs/rules.md'], 'a path token with an uppercase .MD extension is an edge');
+  assert.deepEqual(chainOf(set, 'docs/CRED.MD'), ['.github/workflows/x.yml', 'docs/cred.md'], 'a workflow path token with an uppercase .MD extension is an edge');
+});
