@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // fabraik.mjs - install from this distribution, check/update an installed named release, install the Herdr queue
 // panel or standalone docs builder from a named release, preview a product's docs with its Home's verified builder, set
-// up a Fabraik Home locked to a named release, activate another release in a Home, or set up and check this machine's
-// Herdr panel entry and coordinator.
+// up a Fabraik Home locked to a named release, activate another release in a Home, set up and check this machine's
+// Herdr panel entry and coordinator, or report what ejecting an installed repository's stock files would remove.
 //   init [--target <dir>] [--answers <file>] [--yes]
 //   init --home <tag> [--target <dir>]
 //   check [--target <dir>] [--from <tag>]
@@ -14,6 +14,7 @@
 //   herdr-setup [--target <dir>]
 //   herdr-check [--target <dir>]
 //   herdr-login --target <dir> --login <login>
+//   eject [--dry-run] [--target <dir>] [--from <tag>]
 // Init validates this copy before reading answers, and fetches only the configured board and, for a fresh install from
 // a copy at a release tag, that published release.
 // Check is noninteractive and validates canonical release assets before release-relative observations.
@@ -31,6 +32,7 @@
 // Herdr-check: 0 every step done, 1 a step not done, 2 usage, 4 a step unavailable.
 // Herdr-login: the Windows logon opener the Run value starts; 0 the coordinator is open, 2 usage, 4 Herdr did not answer, else the
 // coordinator's own status.
+// Eject: 0 would proceed, 1 refused with nothing changed, 2 usage, 4 the release or Git unavailable.
 
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
@@ -44,6 +46,7 @@ import { runHomeInit } from './lib/home-init.mjs';
 import { holdsHomeLock } from './lib/home-update.mjs';
 import { runUpdate, validUpdateTags } from './lib/fabraik-update.mjs';
 import { runCheck } from './lib/fabraik-check.mjs';
+import { runEject } from './lib/fabraik-eject.mjs';
 import { runDocs, runDocsPreview } from './lib/fabraik-docs.mjs';
 import { runHerdr } from './lib/fabraik-herdr.mjs';
 import { askAtTerminal, confirmAtTerminal, parseAnswers } from './lib/init-answers.mjs';
@@ -54,33 +57,34 @@ import { CANONICAL, quote, requireReleaseRepository, validReleaseTag } from './l
 
 const distribution = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const USAGE = 'usage: node scripts/fabraik.mjs init [--target <dir>] [--answers <file>] [--yes] | init --home <tag> [--target <dir>] | check [--target <dir>] [--from <tag>] | update <tag> [--target <dir>] [--from <tag>] [--answers <file>] | update [<tag>] [--target <dir>] (in a Home) | docs <tag> [--target <dir>] | docs preview [--target <dir>] | herdr <tag> [--repository <dir>]... | herdr-setup [--target <dir>] | herdr-check [--target <dir>] | herdr-login --target <dir> --login <login>';
+const USAGE = 'usage: node scripts/fabraik.mjs init [--target <dir>] [--answers <file>] [--yes] | init --home <tag> [--target <dir>] | check [--target <dir>] [--from <tag>] | update <tag> [--target <dir>] [--from <tag>] [--answers <file>] | update [<tag>] [--target <dir>] (in a Home) | docs <tag> [--target <dir>] | docs preview [--target <dir>] | herdr <tag> [--repository <dir>]... | herdr-setup [--target <dir>] | herdr-check [--target <dir>] | herdr-login --target <dir> --login <login> | eject [--dry-run] [--target <dir>] [--from <tag>]';
 
 function report(line) {
   if (line.startsWith('usage:')) console.error(line);
   else console.log(line);
 }
 
-/** @typedef {{ command: string, tag?: string, target?: string, answers?: string, from?: string, home?: string, repository?: string[], login?: string, yes?: boolean }} Arguments */
+/** @typedef {{ command: string, tag?: string, target?: string, answers?: string, from?: string, home?: string, repository?: string[], login?: string, yes?: boolean, 'dry-run'?: boolean }} Arguments */
 
 /** @param {string[]} argv @returns {Arguments | undefined} */
 function readArguments(argv) {
   try {
     /** @type {import('node:util').ParseArgsOptionsConfig} */
-    const options = { target: { type: 'string' }, answers: { type: 'string' }, from: { type: 'string' }, home: { type: 'string' }, repository: { type: 'string', multiple: true }, login: { type: 'string' }, yes: { type: 'boolean' } };
+    const options = { target: { type: 'string' }, answers: { type: 'string' }, from: { type: 'string' }, home: { type: 'string' }, repository: { type: 'string', multiple: true }, login: { type: 'string' }, yes: { type: 'boolean' }, 'dry-run': { type: 'boolean' } };
     const { values: parsed, positionals, tokens = [] } = parseArgs({ args: argv, options, allowPositionals: true, tokens: true });
     const values = /** @type {Omit<Arguments, 'command' | 'tag'>} */ (parsed);
     const [command, tag] = positionals;
     const named = tokens.flatMap((token) => token.kind === 'option' && token.name !== 'repository' ? [token.name] : []);
     // The tag is optional to update only in a Home, which releaseCommand decides once the target is known.
-    if (!(command === 'update' ? [1, 2] : [['docs', 'herdr'].includes(command) ? 2 : 1]).includes(positionals.length) || !['init', 'check', 'update', 'docs', 'herdr', 'herdr-setup', 'herdr-check', 'herdr-login'].includes(command) || new Set(named).size !== named.length || Object.values(values).flat().some((value) => value === '' || String(value).startsWith('--'))) return undefined;
+    if (!(command === 'update' ? [1, 2] : [['docs', 'herdr'].includes(command) ? 2 : 1]).includes(positionals.length) || !['init', 'check', 'update', 'docs', 'herdr', 'herdr-setup', 'herdr-check', 'herdr-login', 'eject'].includes(command) || new Set(named).size !== named.length || Object.values(values).flat().some((value) => value === '' || String(value).startsWith('--'))) return undefined;
     if (command === 'herdr' ? values.target !== undefined || values.from !== undefined || values.answers !== undefined : values.repository !== undefined) return undefined;
     if (['docs', 'herdr-setup', 'herdr-check', 'herdr-login'].includes(command) && (values.from !== undefined || values.answers !== undefined)) return undefined;
     if (command === 'herdr-login' ? values.target === undefined || !isGitHubLogin(values.login) : values.login !== undefined) return undefined;
     if (command === 'init' && values.from !== undefined) return undefined;
     if (command !== 'init' && values.yes !== undefined) return undefined;
     if (values.home !== undefined && (command !== 'init' || values.answers !== undefined || values.yes !== undefined || !validReleaseTag(values.home))) return undefined;
-    if (command === 'check' && values.answers !== undefined) return undefined;
+    if (['check', 'eject'].includes(command) && values.answers !== undefined) return undefined;
+    if (command !== 'eject' && values['dry-run'] !== undefined) return undefined;
     return { ...values, command, tag };
   } catch {
     return undefined;
@@ -198,6 +202,8 @@ if (!options || (options.command === 'init' && options.home === undefined && opt
     report(`init --home: refused (${quote(/** @type {Error} */ (error).message)}); nothing was written. Restore the distribution's ${MANIFEST_PATH} and retry.`);
   }
   process.exitCode = canonical === undefined ? 1 : await runHomeInit({ target: options.target ?? process.cwd(), tag: options.home, canonical, exec: ghExec, log: report, env: process.env, platform: process.platform, home: homedir() });
+} else if (options.command === 'eject') {
+  process.exitCode = await runEject({ target: options.target ?? process.cwd(), from: options.from, dryRun: options['dry-run'] === true, exec: ghExec, log: report, env: process.env, platform: process.platform });
 } else if (options.command === 'check') {
   process.exitCode = await runCheck({ target: options.target ?? process.cwd(), from: options.from, exec: ghExec, log: report, env: process.env, platform: process.platform, home: homedir() });
 } else {
