@@ -1732,8 +1732,12 @@
       "sha256": "de3a522950c860defdeedd95c9be7d423b1afde2affccdf6b12b4aca68544f0f"
     },
     {
+      "path": "scripts/lib/lane-settings.test.mjs",
+      "sha256": "af2c1f9b43581a37fda55390cfe0c2576c3747c1d29f0bed1720cee37119179c"
+    },
+    {
       "path": "scripts/lib/lane/classify.mjs",
-      "sha256": "e9bd4a79e737260ce018b28797fadccc9d980a28d80a06d1724690d5e2c0e623"
+      "sha256": "273605b1bb08b880959ed005df53d316eb50b3dcca0fbcc05f0b1ae3f4f27fb1"
     },
     {
       "path": "scripts/lib/lane/content.mjs",
@@ -1746,6 +1750,10 @@
     {
       "path": "scripts/lib/lane/policy.mjs",
       "sha256": "5a94b326c0f7403a09837224863972dd0c27bcf4428de393da783a43379a0686"
+    },
+    {
+      "path": "scripts/lib/lane/settings.mjs",
+      "sha256": "87a2156352883061372c399088ff927f0f8d9ae7093e015eeef09ddf4236deb0"
     },
     {
       "path": "scripts/lib/local-retro.mjs",

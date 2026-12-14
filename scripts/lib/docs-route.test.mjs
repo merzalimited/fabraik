@@ -542,8 +542,8 @@ function withScratchRemote(fn) {
     ok(root, ['init', '-q', '-b', 'main', repo]);
     executable(join(repo, '.githooks/pre-push'), readFileSync(join(ROOT, '.githooks/pre-push'), 'utf8'));
     executable(join(repo, 'scripts/gates/pre-push-main'), readFileSync(join(ROOT, 'scripts/gates/pre-push-main'), 'utf8'));
-    mkdirSync(join(repo, 'scripts/lib'), { recursive: true });
-    for (const module of ['scripts/lib/docs-route.mjs', 'scripts/lib/check-agents.mjs', 'scripts/lib/runtimes.mjs', 'scripts/lib/seat-settings.mjs']) {
+    mkdirSync(join(repo, 'scripts/lib/lane'), { recursive: true });
+    for (const module of ['scripts/lib/docs-route.mjs', 'scripts/lib/check-agents.mjs', 'scripts/lib/runtimes.mjs', 'scripts/lib/seat-settings.mjs', 'scripts/lib/factory-sync.mjs', 'scripts/lib/posix-shell.mjs', 'scripts/lib/lane/settings.mjs']) {
       writeFileSync(join(repo, module), readFileSync(join(ROOT, module), 'utf8'));
     }
     // A fixture manifest: the real one sits outside the Windows hook lane's reach pattern.
@@ -627,8 +627,8 @@ function gateOverFakeGit({ listStatus, effectStatus = 0, manifest, path = 'docs/
       '',
     ].join('\n'));
     executable(join(root, 'scripts/gates/pre-push-main'), readFileSync(join(ROOT, 'scripts/gates/pre-push-main'), 'utf8'));
-    mkdirSync(join(root, 'scripts/lib'));
-    for (const module of ['scripts/lib/docs-route.mjs', 'scripts/lib/check-agents.mjs', 'scripts/lib/runtimes.mjs', 'scripts/lib/seat-settings.mjs']) {
+    mkdirSync(join(root, 'scripts/lib/lane'), { recursive: true });
+    for (const module of ['scripts/lib/docs-route.mjs', 'scripts/lib/check-agents.mjs', 'scripts/lib/runtimes.mjs', 'scripts/lib/seat-settings.mjs', 'scripts/lib/factory-sync.mjs', 'scripts/lib/posix-shell.mjs', 'scripts/lib/lane/settings.mjs']) {
       writeFileSync(join(root, module), readFileSync(join(ROOT, module), 'utf8'));
     }
     mkdirSync(join(root, '.agents'));

@@ -5,7 +5,10 @@
 //
 // `diffs` is every per-parent diff, then the aggregate diff last, each `{ base, head, entries }`. An entry is the one
 // shape parseRawDiff returns. `policy` is a parsed and selected policy (policy.mjs). `context` supplies
-// readBlob(id), instructionChain(foldedPath), manifestAt(commit), foldCollision(commit, path) and settingsAt(commit).
+// readBlob(id), instructionChain(foldedPath), manifestAt(commit), foldCollision(commit, path), settingsAt(commit) and
+// entryAt(commit, path). settingsAt gives the settings file's text as the moved judge decodes it, undefined where the
+// commit has none and null where it is not a regular non-executable file; entryAt gives `{ mode, oid }` for a path in
+// the commit's tree or undefined where it has none, with the bytes through readBlob(oid).
 // Malformed input throws; an entry of the right shape whose path is unsafe is `code`, never a throw.
 //
 // Recognizers claim entries in registry order, each seeing only what the earlier ones left. An unclaimed entry, a
@@ -14,6 +17,7 @@
 // callers use; direct is the policy's answer for the direct route, kept separate from both.
 
 import { proseRefusal, rasterRefusal, svgRefusal } from './content.mjs';
+import { seatSetting, settingsSave } from './settings.mjs';
 
 // The one command whose NUL-terminated output parseRawDiff reads; every judged diff uses it.
 //   git --no-replace-objects -c core.quotePath=false diff-tree -r -z --raw --no-renames --no-abbrev --ignore-submodules=none <a> <b>
@@ -232,8 +236,8 @@ const prose = {
   },
 };
 
-// The one ordered registry. The settings recognizers join it between `guard` and `inert-asset`.
-const RECOGNIZERS = [guard, inertAsset, prose];
+// The one ordered registry.
+const RECOGNIZERS = [guard, settingsSave, seatSetting, inertAsset, prose];
 
 function checkDiffs(diffs) {
   if (!Array.isArray(diffs) || diffs.length === 0) throw new Error('classify needs a nonempty list of diffs');
