@@ -1461,7 +1461,7 @@
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
-      "sha256": "f90846c5be6a7253f0f0ab92d326866bb42920d23687e38b067952ccfd111360"
+      "sha256": "79de04611f1298380decda2acf381ba119d7578ce05877e7f5522585c2414f91"
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "c9372d993be61c081225f4d0a36ce49519ebd46cc96520b72a6aea4a79167eff"
+      "sha256": "577f78bc9bd7699293798fe7b1122c906048cf5f95ba316318c3f858b86bc683"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1533,7 +1533,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "6fa38efb44096bcd736f1f0d9b47704ff053727837c06c9df6e5e4d90a25c9ce"
+      "sha256": "f352d04c91b1d72709ba7692bace2ca7710501abdb314424ade4e610b5f1717b"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",
@@ -1741,7 +1741,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "8c1ff2c26f7474803d46ea8bdcee703314a76ce5ae4b787422024667c24942ee"
+      "sha256": "dbdd64cda789c4c805917b4d510788d49329fa73d10dff65ca40d746da34815e"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",

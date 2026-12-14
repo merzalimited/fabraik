@@ -1099,7 +1099,7 @@ test('review pair whose every seat is owed records no review', {
   assert.deepEqual(readdirSync(fixture.state), [], 'a run whose every seat is owed recorded a review');
 });
 
-test('review pair command: refuses a missing plan, an unreadable settled or context file and a non-numeric issue before any launch', () => {
+test('review pair command: refuses a missing plan, an unreadable settled or context file and an issue that is not a positive card number before any launch', () => {
   const fixture = makeFixture('input-refusals');
   const missing = join(fixture.repo, '.claude', 'worklog', 'no-such-file.md');
   /** @type {[string, string[], string?][]} */
@@ -1108,7 +1108,9 @@ test('review pair command: refuses a missing plan, an unreadable settled or cont
     ['unreadable settled', pairArgs(fixture).map((arg, index, all) => (all[index - 1] === '--settled' ? missing : arg)), missing],
     ['unreadable context', pairArgs(fixture, '--context', missing)],
     ['non-numeric issue', pairArgs(fixture).map((arg) => (arg === '1190' ? 'abc' : arg))],
-    ['malformed native key', pairArgs(fixture, '--card', fixture.plan).map((arg) => (arg === '1190' ? 'ENG-0' : arg))],
+    ['zero issue', pairArgs(fixture).map((arg) => (arg === '1190' ? '0' : arg))],
+    ['issue beyond the safe integers', pairArgs(fixture).map((arg) => (arg === '1190' ? '9007199254740993' : arg))],
+    ['issue key with a card', pairArgs(fixture, '--card', fixture.plan).map((arg) => (arg === '1190' ? 'ENG-123' : arg))],
   ];
   for (const [name, args, named] of cases) {
     const result = runCommand(fixture, args);

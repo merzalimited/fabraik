@@ -658,7 +658,7 @@ test('runCommand reports a child killed by a signal as failed', { skip: process.
 test('each invalid argument exits 2 with usage and no external call', async (t) => {
   const s = scenario(t);
   const invalid = [
-    [], ['0'], ['023'], ['abc'], ['eng-1'], ['ENG-0'], ['23', '24'], ['23', '--force'], ['23', '--scratch'],
+    [], ['0'], ['023'], ['abc'], ['eng-1'], ['ENG-0'], ['ENG-1'], ['23', '24'], ['23', '--force'], ['23', '--scratch'],
     ['23', '--scratch', 'relative/path'], ['23', '--scratch', '/fixture/x/'], ['23', '--scratch', '/fixture/../x'],
     ['23', '--scratch', '/fixture/a\nb'], ['23', '--outer-folder'], ['23', '--outer-folder', 'relative/path'],
     ['23', '--record'], ['23', '--record', 'relative/path'], ['23', '--record', '/fixture/x/'], ['23', '--record', '/fixture/../x'],

@@ -2706,9 +2706,9 @@ for (const [form, value] of [['\\n', '/scratch/a\nclaim: none'], ['\\r', '/scrat
   });
 }
 
-test('intakeCardFileName: a card number or an identifier names a file, a hostile id names none', () => {
-  for (const id of [612, 'ENG-12', 'AB-7']) assert.equal(intakeCardFileName(id), `${id}.txt`, String(id));
-  for (const id of [0, 1.5, -3, Number.MAX_SAFE_INTEGER + 1, '../x', 'a/b', 'ENG-0', '612', '', undefined]) {
+test('intakeCardFileName: a card number names a file, an identifier or a hostile id names none', () => {
+  for (const id of [612]) assert.equal(intakeCardFileName(id), `${id}.txt`, String(id));
+  for (const id of ['ENG-12', 'AB-7', 0, 1.5, -3, Number.MAX_SAFE_INTEGER + 1, '../x', 'a/b', 'ENG-0', '612', '', undefined]) {
     assert.equal(intakeCardFileName(id), null, String(id));
   }
   // The file of a card whose id names none carries a null name for the command to turn into an unavailable card.

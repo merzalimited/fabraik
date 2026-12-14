@@ -1712,6 +1712,7 @@ test('the draft wait exits 2 with its usage before any gh call unless given exac
     ['--draft', 'main'], ['--draft', 'feature/job/7'], ['--draft', 'job/7', '8'], ['--draft=job/7'], ['job/7'],
     ['job/7', '--draft'], ['--draft', '--draft'],
     ['--draft', 'job/eng-1'], ['--draft', 'job/ENG-0'], ['--draft', 'job/ENG-'], ['--draft', 'job/-1'], ['--draft', 'job/ENG-1/x'],
+    ['--draft', 'job/ENG-1'],
   ]) {
     const run = await waitDraft([[0, '[{"number":12}]']], args);
     assert.equal(run.status, 2, JSON.stringify(args));

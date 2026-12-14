@@ -597,7 +597,10 @@ test('ANTI-REGRESSION: board --waits prints each reason the saved write-up of th
   const folder = waitsRepository({ settings: whenNeeded, writeUp: WAIT_CLEAR });
   const rejected = /** @type {[string, string[]][]} */ ([
     ['no card', ['--waits']],
-    ['a card that is neither a number nor an identifier', ['--waits', 'abc']],
+    ['a card that is not a number', ['--waits', 'abc']],
+    ['an identifier', ['--waits', 'ABC-7']],
+    ['zero', ['--waits', '0']],
+    ['beyond the safe integers', ['--waits', '9007199254740993']],
     ['two cards', ['--waits', '7', '8']],
     ['another mode beside it', ['--waits', '7', '--intake', newIntakeFolder()]],
   ]);
