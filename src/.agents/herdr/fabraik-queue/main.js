@@ -747,7 +747,7 @@ function floorStage(card) {
   if (card.title.startsWith(PROPOSED)) return "suggested";
   return COLUMN_STAGES.get(card.column) ?? null;
 }
-const floorRef = (id) => (typeof id === "number" ? `#${id}` : id);
+const floorRef = (id) => `#${id}`;
 const floorTitle = (title) => (title.startsWith(PROPOSED) ? title.slice(PROPOSED.length) : title);
 const isToday = (iso) => new Date(iso).toDateString() === localDate();
 

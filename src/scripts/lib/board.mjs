@@ -1319,9 +1319,8 @@ export function intakeCardFiles({ candidates, claims, details }) {
   });
 }
 
-// The account that posted a comment and the comment's address, or that the tracker's read gives neither.
+// The account that posted a comment and the comment's address.
 function postedByLine(source) {
-  if (source === undefined) return "posted by: not given by this tracker's read";
   return oneLine(`posted by: ${source.login === null ? 'no account' : `@${source.login}`} ${source.url}`);
 }
 
@@ -1336,17 +1335,14 @@ function openingCommentLines(label, opening, { comments, commentSources, comment
     heading,
     ...found.flatMap(({ comment, index }) => [
       `--- comment ${commentCount - comments.length + index + 1} of ${commentCount} ---`,
-      postedByLine(commentSources?.[index]),
+      postedByLine(commentSources[index]),
       ...cardText(comment),
     ]),
   ];
 }
 
-// The comments that hold a card for the owner and those that returned it. A tracker whose comments
-// carry a metadata line before the text sets `ownerQuestions` to the advisory it prints instead of
-// counts it cannot make.
+// The comments that hold a card for the owner and those that returned it.
 function heldCommentLines(detail) {
-  if (detail.ownerQuestions !== undefined) return [`owner questions: ${detail.ownerQuestions}`];
   return [
     ...openingCommentLines('owner questions', 'Needs owner:', detail),
     ...openingCommentLines('returned comments', 'Returned:', detail),
@@ -1393,7 +1389,6 @@ const FENCE_LEFT_OPEN = 'a code fence is left open';
 const HTML_BLOCK = 'an HTML block comes before the section ends';
 const UNDERLINED_HEADING = 'an underlined heading may start or end the section';
 const CONTAINED_HEADING = 'a heading inside a list or quote may start the section';
-const HTML_BODY = 'not extracted from an HTML body';
 
 // A section's lines without the blank lines around them.
 function sectionLines(section) {
@@ -1411,9 +1406,7 @@ function sectionEnd(lines, fenced, start) {
 }
 
 // The What to build section as `{ lines }`, its lines without the blank lines around them (none where the card
-// text has none), or `{ unread }`, the reason it cannot be read: the detail's own `whatToBuild` when its tracker
-// extracts it (a native document has no Markdown headings to find), the reason in its `whatToBuildUnread` when it
-// cannot, else the body's lines after its heading up to the next heading of the same or a higher level (an empty
+// text has none), or `{ unread }`, the reason it cannot be read: the body's lines after its heading up to the next heading of the same or a higher level (an empty
 // heading of that level included). The scanner cannot tell whether an HTML block swallows a heading, whether a
 // setext heading is the section's own or ends it, or whether a What to build heading inside a list item or
 // block quote starts the section, so a body with an HTML block at or before the section's last line, an
@@ -1422,9 +1415,6 @@ function sectionEnd(lines, fenced, start) {
 // body. HTML blocks and underlined headings are read through their list and quote prefixes, so one inside a list
 // item or block quote counts too.
 export function whatToBuildSection(detail) {
-  if (Object.hasOwn(detail, 'whatToBuildUnread')) return { unread: detail.whatToBuildUnread };
-  if (Object.hasOwn(detail, 'whatToBuild')) return detail.whatToBuild === null ? { lines: [] } : sectionLines(detail.whatToBuild.split(LINE_BREAK));
-  if (detail.bodyFormat === 'html') return { unread: HTML_BODY };
   const bodyText = detail.body.split(LINE_BREAK);
   const { fenced, left } = fencedLines(bodyText);
   if (left) return { unread: FENCE_LEFT_OPEN };
@@ -1469,12 +1459,11 @@ function summarySection(card, detail, file, directory) {
   ];
 }
 
-// The one line saying which order the document gives the pickable columns: `readyOrder` is null where the tracker's
-// read keeps no column order, else `{ unplaced }`, the numbers of Ready cards the listing gave no place.
+// The one line saying which order the document gives the pickable columns: `readyOrder` is `{ unplaced }`, the
+// numbers of Ready cards the listing gave no place.
 function readyOrderLine(readyOrder) {
   const [backlog, ready] = PICKABLE_STATUSES;
   const follows = `${backlog} follows by card number.`;
-  if (readyOrder === null) return `${ready} order: by card number, as this tracker's read keeps no column order; ${follows}`;
   const left = readyOrder.unplaced.length === 0
     ? ''
     : `, then ${readyOrder.unplaced.map(cardRef).join(', ')}, which GitHub's project listing left out, so their place is unknown`;
@@ -1535,10 +1524,9 @@ export function isContentUnresolved(i) {
   return (i.content?.number ?? null) == null && !NUMBERLESS_CONTENT_TYPES.has(i.content?.__typename);
 }
 
-// An open blocker holds its card; a closed one frees it only when closed as completed. A closed
-// blocker with no stateReason key at all (trackers that record no close reasons) frees it too. The
-// GitHub reader always writes the key, so a GitHub issue closed with no recorded reason still holds.
-const holdsCard = (b) => b.state === 'OPEN' || (b.state === 'CLOSED' && 'stateReason' in b && b.stateReason !== 'COMPLETED');
+// An open blocker holds its card; a closed one frees it only when closed as completed, so a GitHub issue
+// closed with no recorded reason still holds.
+const holdsCard = (b) => b.state === 'OPEN' || (b.state === 'CLOSED' && b.stateReason !== 'COMPLETED');
 
 // Flatten a raw board item to the fields the board rules judge a card on. Only the
 // blockers that still hold the card survive: every caller asks the same question of

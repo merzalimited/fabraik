@@ -1260,7 +1260,7 @@ export async function main(args = process.argv.slice(2), {
     if (supplementalFallback) output.log(supplementalFallback);
     // The job's review begins with its first seat launch, so a run whose every seat is owed records nothing.
     if (running.some((entry) => !entry.owedExit)) {
-      recordJobEvent('review', { root: cwd, ...(/^[1-9]\d*$/.test(options.issue) && { issue: Number(options.issue) }) });
+      recordJobEvent('review', { root: cwd, issue: Number(options.issue) });
     }
     // Every selected seat starts before any is awaited, and no relay is read until all have exited.
     const exits = await Promise.all(running.map((entry) => entry.owedExit ?? (entry.directContext

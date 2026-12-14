@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "049e499f75803553af9b182d48883a46078cfe09fb48fe9207bbe75d08d054ed"
+      "sha256": "d63ff16b11729d5bde7d6e7693e8d9572dda6f73dce9c2ef63fbb847c18a00e6"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -1497,11 +1497,11 @@
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "bc148c134f7ea5506f36f6da93b985ab77d41c2c3f7de40db6fea288ada68198"
+      "sha256": "b8cd38b2be1fb301fa10c0896295101adf10d498b310ef09eb99e1f061a42c82"
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "c6558113be054c4127fb510cbf6e1e9adf32cbbab66e5376737ab6850e560aca"
+      "sha256": "6f6519b2de06c8c2ac5347b5d8abdb7a5614d6f61ef4c227c989aeb71cd6794f"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1809,7 +1809,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "951b665f9f8225ab3c12860d799a2e8c8ff4696c6e086696146ea249689287ee"
+      "sha256": "5637afd78f83dec440a4a8a2867e25e519cf4344af0dff7eb21dc086a14c4c4b"
     },
     {
       "path": "scripts/lib/review-result.mjs",
