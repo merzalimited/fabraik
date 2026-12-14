@@ -313,63 +313,60 @@ test('ANTI-REGRESSION the Antigravity guard asks before a settings save in eithe
 });
 
 // The independent oracle is the plan's settings-save rule texts and the owner's decision that each ask rule is an
-// accident-catcher: Claude Code and Codex each ask before both spellings of a save to main, and before nothing else.
-// It reads the committed settings and rules files, their sources where this tree authors them, and the manifest.
+// accident-catcher: Claude Code and Codex each ask before both spellings of a save to main, and before nothing else but
+// the settings approval verb, whose entries the test below owns. It reads the committed settings and rules files, their
+// sources where this tree authors them, and the manifest.
 // Recurring cost: a few small file reads.
 // new behaviour
 test('ANTI-REGRESSION both runtimes carry the settings-save ask rule for both spellings', () => {
   const sources = (path) => [path, ...(CANONICAL_ROOT ? [`src/${path}`] : [])];
   if (PRESENT.includes('claude')) {
     for (const path of sources('.claude/settings.json')) {
-      assert.deepEqual(JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).permissions.ask,
-        ['Bash(node scripts/settings.mjs main *)', 'Bash(node ./scripts/settings.mjs main *)',
-          'Bash(node scripts/owner-queue.mjs approve-settings *)', 'Bash(node ./scripts/owner-queue.mjs approve-settings *)'], `${path} asks before a save and a settings approval`);
+      assert.deepEqual(JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).permissions.ask.filter((entry) => !entry.includes(' approve-settings ')),
+        ['Bash(node scripts/settings.mjs main *)', 'Bash(node ./scripts/settings.mjs main *)'], `${path} asks before a save`);
     }
   }
   const rules = '.codex/rules/settings.rules';
   assert.ok(readManifest(ROOT).entries.some(({ path }) => path === rules), `the manifest lists ${rules}`);
   if (!PRESENT.includes('codex')) return;
   const justification = 'A settings save pushes to main; the owner approves each exact change';
-  const approvalJustification = 'A settings approval lets a change past Tier 2 reach main; the owner approves each exact change';
-  const approvalMatch = (script) => `node ${script} approve-settings --pull=7 --head=${'a'.repeat(40)} --base=${'b'.repeat(64)}`;
   for (const path of sources(rules)) {
     assert.ok(existsSync(resolve(ROOT, path)), `${path} exists`);
     const code = readFileSync(resolve(ROOT, path), 'utf8').split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
-    const lists = (field) => [...code.matchAll(new RegExp(`\\b${field}\\s*=\\s*(\\[[^\\]]*\\])`, 'g'))]
+    const saves = code.split('prefix_rule(').slice(1).filter((rule) => !rule.includes('approve-settings')).join('prefix_rule(');
+    const lists = (field) => [...saves.matchAll(new RegExp(`\\b${field}\\s*=\\s*(\\[[^\\]]*\\])`, 'g'))]
       .map((match) => JSON.parse(match[1].replace(/,\s*\]$/, ']')));
-    const strings = (field) => [...code.matchAll(new RegExp(`\\b${field}\\s*=\\s*"([^"]*)"`, 'g'))].map((match) => match[1]);
-    assert.equal(code.match(/prefix_rule\(/g)?.length, 4, `${path} holds four prefix_rules`);
+    const strings = (field) => [...saves.matchAll(new RegExp(`\\b${field}\\s*=\\s*"([^"]*)"`, 'g'))].map((match) => match[1]);
+    assert.equal(code.match(/prefix_rule\(/g)?.length, 4, `${path} holds four prefix_rules: two saves and two approvals`);
     assert.doesNotMatch(code, /"(allow|forbidden)"/, `${path} neither allows nor forbids`);
-    assert.deepEqual(lists('pattern'), [['node', 'scripts/settings.mjs', 'main'], ['node', './scripts/settings.mjs', 'main'],
-      ['node', 'scripts/owner-queue.mjs', 'approve-settings'], ['node', './scripts/owner-queue.mjs', 'approve-settings']], path);
-    assert.deepEqual(strings('decision'), ['prompt', 'prompt', 'prompt', 'prompt'], path);
-    assert.deepEqual(strings('justification'), [justification, justification, approvalJustification, approvalJustification], path);
-    assert.deepEqual(lists('match'), [['node scripts/settings.mjs main waitForOwner=always'], ['node ./scripts/settings.mjs main waitForOwner=always'],
-      [approvalMatch('scripts/owner-queue.mjs')], [approvalMatch('./scripts/owner-queue.mjs')]], path);
-    assert.deepEqual(lists('not_match'), [['node scripts/settings.mjs machine cap=2'], ['node scripts/settings.mjs machine cap=2'],
-      ['node scripts/owner-queue.mjs approve-deferral --card=7'], ['node ./scripts/owner-queue.mjs approve-deferral --card=7']], path);
+    assert.deepEqual(lists('pattern'), [['node', 'scripts/settings.mjs', 'main'], ['node', './scripts/settings.mjs', 'main']], path);
+    assert.deepEqual(strings('decision'), ['prompt', 'prompt'], path);
+    assert.deepEqual(strings('justification'), [justification, justification], path);
+    assert.deepEqual(lists('match'), [['node scripts/settings.mjs main waitForOwner=always'], ['node ./scripts/settings.mjs main waitForOwner=always']], path);
+    assert.deepEqual(lists('not_match'), [['node scripts/settings.mjs machine cap=2'], ['node scripts/settings.mjs machine cap=2']], path);
   }
 });
 
-// The independent oracle is card #275's outcome and the owner's answer admitting the verb with one permission-prompt entry
-// per runtime: Claude Code asks and Codex prompts before both plain spellings of `approve-settings`, so the owner's click
-// on the exact command is the release. It reads the committed settings and rules files, their sources where this tree
-// authors them. The settings-save entries are pinned by the test above; this one pins the approval verb's.
+// The independent oracle is card #275's outcome, the owner's answer admitting the verb with one permission-prompt entry
+// per runtime, and his answer to review round 1 moving the verb into scripts/settings.mjs: Claude Code asks and Codex
+// prompts before both plain spellings of `settings.mjs approve-settings`, and before no owner-queue.mjs spelling, so the
+// owner's click on the exact command is the release. It reads the committed settings and rules files, their sources
+// where this tree authors them. This test owns the approval verb's entries; the test above owns the save's.
 // Recurring cost: a few small file reads.
 // new behaviour
 test('ANTI-REGRESSION both runtimes ask before the settings approval verb in both spellings', () => {
   const sources = (path) => [path, ...(CANONICAL_ROOT ? [`src/${path}`] : [])];
-  const spellings = ['node scripts/owner-queue.mjs approve-settings', 'node ./scripts/owner-queue.mjs approve-settings'];
+  const spellings = ['node scripts/settings.mjs approve-settings', 'node ./scripts/settings.mjs approve-settings'];
   if (PRESENT.includes('claude')) {
     for (const path of sources('.claude/settings.json')) {
       const { ask, allow = [], deny = [] } = JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).permissions;
-      for (const spelling of spellings) {
-        assert.ok(ask.includes(`Bash(${spelling} *)`), `${path} asks before ${spelling}`);
-        assert.ok(![...allow, ...deny].some((entry) => entry.includes('approve-settings')), `${path} neither allows nor denies ${spelling}`);
-      }
+      assert.deepEqual(ask.filter((entry) => entry.includes(' approve-settings ')), spellings.map((spelling) => `Bash(${spelling} *)`),
+        `${path} asks before both spellings of the approval and nothing else naming it`);
+      assert.ok(![...allow, ...deny].some((entry) => entry.includes('approve-settings')), `${path} neither allows nor denies approve-settings`);
     }
   }
   if (!PRESENT.includes('codex')) return;
+  const justification = 'A settings approval lets a change past Tier 2 reach main; the owner approves each exact change';
   for (const path of sources('.codex/rules/settings.rules')) {
     const code = readFileSync(resolve(ROOT, path), 'utf8').split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
     const rules = code.split('prefix_rule(').slice(1).filter((rule) => rule.includes('approve-settings'));
@@ -379,8 +376,9 @@ test('ANTI-REGRESSION both runtimes ask before the settings approval verb in bot
       spellings.map((spelling) => [...spelling.split(' ')]), path);
     for (const [at, rule] of rules.entries()) {
       assert.equal(field(rule, 'decision'), '"prompt"', `${path} prompts for ${spellings[at]}`);
+      assert.equal(field(rule, 'justification'), JSON.stringify(justification), path);
       assert.deepEqual(JSON.parse(field(rule, 'match').replace(/,\s*\]$/, ']')), [`${spellings[at]} --pull=7 --head=${'a'.repeat(40)} --base=${'b'.repeat(64)}`], path);
-      assert.deepEqual(JSON.parse(field(rule, 'not_match').replace(/,\s*\]$/, ']')), [`${spellings[at].replace('approve-settings', 'approve-deferral')} --card=7`], path);
+      assert.deepEqual(JSON.parse(field(rule, 'not_match').replace(/,\s*\]$/, ']')), [`${spellings[at].replace('approve-settings', 'machine')} cap=2`], path);
     }
   }
 });
