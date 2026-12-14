@@ -388,12 +388,16 @@ steps in this order, each as its own commit or pull request, so any one can be r
    pull request of its own. Eject does not look for a retained file that still uses a removed one; your product's own checks in step 3 find
    it.
 2. Enrol the repository in the home as [Install a home repository](#install-a-home-repository) describes, and prove one
-   merge delivered through the home before you eject.
+   merge delivered through the home before you eject. Before that merge, where the repository's
+   `.agents/lane-policy.json` differs from the stock starter, copy its locations, instruction roots and citations into a
+   `products.<name>` entry of the home's `.agents/lane-policy.json` in a reviewed home pull request: a home job reads only
+   the home's policy.
 3. In a job worktree the home makes for the repository, run `git remote set-head origin --auto`, then
    eject with `--dry-run`, as [Eject to zero-copy](INSTALL-UPDATE.md#eject-to-zero-copy) shows, and read every `keep` and `refuse` line. Fix each refusal and rerun until it exits 0 and
    reports that the apply preconditions hold. Run eject again without `--dry-run`, which commits the removal of the
-   stock files and the record on the branch. Add a second commit that removes the shared section of `AGENTS.md` and
-   the settings file, and corrects each retained link to a removed file. Run the product's own checks on this tree.
+   stock files and the record on the branch. Add a second commit that removes the shared section of `AGENTS.md`,
+   the settings file and the customer-owned direct-docs route eject keeps (`scripts/gates/pre-push-main`,
+   `.agents/lane-policy.json` and the `docs-route.mjs` helper an older install wrote), and corrects each retained link to a removed file. Run the product's own checks on this tree.
 4. Prove the rollback on that branch: revert the reviewed edit and then the eject commit with `git revert --no-edit
    <commit>`, check the stock files are back, and revert those reverts to return to the migrated tree.
 5. Merge the pull request through the home.
