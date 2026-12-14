@@ -910,3 +910,80 @@ test('coordinator model and effort are read from fetched main', () => {
   assert.equal(readWaitLevel({ git: fetchedMainGit(settings({ waitForOwner: 'on-screen', coordinator: { effort: 'low' } })) }), 'on-screen');
   assert.throws(() => readCoordinator({ git: fetchedMainGit(settings({ coordinator: { effort: 'huge' } })) }), /pre-approved run setting unavailable on fetched main/);
 });
+
+// ── the settings verdict ─────────────────────────────────────────────────────
+// `settingsVerdict` judges the settings file of a head against fetched main's in one real repository, whose main holds
+// the job base's own `runtimes.mjs`. Imported at run time, through unknown, so the type check passes before the export
+// exists.
+/** @typedef {{ git: (args: string[]) => string, head: string, repository: { id: string, nameWithOwner: string } }} SettingsVerdictInput */
+const importSettingsVerdict = async () => /** @type {{ settingsVerdict: (input: SettingsVerdictInput) => { change: string, policy: string } }} */ (
+  /** @type {unknown} */ (await import('./merge-evidence.mjs'))).settingsVerdict;
+
+// new behaviour: an entry that is not a regular file holds before any comparison, the verdict reads git's own objects
+// past any local replacement, and a read that fails throws one line that carries none of the bytes it was given.
+test('ANTI-REGRESSION: the settings verdict refuses a nonregular entry, reads past replacement objects and throws a fixed line for an unreadable read', async (t) => {
+  const settingsVerdict = await importSettingsVerdict();
+  const cwd = mkdtempSync(join(tmpdir(), 'settings-verdict-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const run = (...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  /** @type {(args: string[]) => string} */
+  const git = (args) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: environment });
+    if (result.status !== 0) throw new Error(result.stderr);
+    return result.stdout;
+  };
+  const repository = { id: 'R_project', nameWithOwner: 'example/project' };
+  const settingsPath = '.agents/factory-settings.json';
+
+  run('init', '-q', '-b', 'main');
+  mkdirSync(join(cwd, '.agents'));
+  mkdirSync(join(cwd, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(join(cwd, settingsPath), '{"version":1,"waitForOwner":"when-needed"}');
+  writeFileSync(join(cwd, 'scripts', 'lib', 'runtimes.mjs'), readFileSync(new URL('./runtimes.mjs', import.meta.url)));
+  run('add', '.');
+  run('commit', '-q', '-m', 'main');
+  run('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const main = run('rev-parse', 'HEAD');
+  const blob = run('rev-parse', `${main}:${settingsPath}`);
+
+  // A head whose settings entry holds main's own blob under `mode`, so only the entry's mode differs from main's.
+  const entryHead = (mode) => {
+    run('update-index', '--cacheinfo', `${mode},${blob},${settingsPath}`);
+    const commit = run('commit-tree', run('write-tree'), '-p', main, '-m', `settings entry ${mode}`);
+    run('read-tree', main);
+    return commit;
+  };
+  assert.equal(settingsVerdict({ git, head: entryHead('120000'), repository }).change, 'held', 'a symlink entry holds, though its blob is main\'s');
+  assert.equal(settingsVerdict({ git, head: entryHead('100755'), repository }).change, 'none', 'an executable regular file holding main\'s blob is no change');
+
+  // A Tier 4 change (greptile, the tier table's default case), then a local replacement that shows the head as main.
+  writeFileSync(join(cwd, settingsPath), '{"version":1,"waitForOwner":"when-needed","greptile":true}');
+  run('commit', '-q', '-am', 'greptile');
+  const head = run('rev-parse', 'HEAD');
+  run('replace', head, main);
+  assert.equal(run('rev-parse', `${head}:${settingsPath}`), blob, 'the replacement is in force for a reader that does not skip it');
+  assert.equal(settingsVerdict({ git, head, repository }).change, 'held', 'the head\'s own settings change is judged past the replacement');
+
+  const marker = 'SETTINGS-ECHO-275';
+  const failure = (reader) => {
+    try {
+      settingsVerdict({ git: reader, head, repository });
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+    return 'no throw';
+  };
+  const echoing = failure(() => {
+    throw new Error(`fatal: {"version":1,"greptile":true} ${marker}\nsecond line`);
+  });
+  run('update-ref', '-d', 'refs/remotes/origin/main');
+  const noFetchedMain = failure(git);
+  assert.notEqual(echoing, 'no throw', 'a failing reader throws');
+  assert.ok(!echoing.includes('\n') && !echoing.includes(marker) && !echoing.includes('greptile'), `one line without the reader's bytes: ${JSON.stringify(echoing)}`);
+  assert.equal(noFetchedMain, echoing, 'a missing fetched main throws the same fixed line');
+});
