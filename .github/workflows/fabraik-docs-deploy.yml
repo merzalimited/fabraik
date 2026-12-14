@@ -1,4 +1,4 @@
-name: private documentation deployment
+name: documentation deployment
 
 on:
   push:
@@ -15,8 +15,8 @@ jobs:
   inventory:
     # Lists the release sites the host already serves, so each release site is built once. It runs no checkout and no
     # action, and its listing step alone holds the Cloudflare token.
-    # Each job checks eligibility independently to keep publishing private even if the workflow trigger broadens.
-    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Each job checks eligibility independently, so a fork, another branch, a pull request or a private repository never publishes even if the workflow trigger broadens.
+    if: github.repository == 'merzalimited/fabraik' && github.event.repository.private == false && github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: ${{ vars.DOCS_SITE_ENVIRONMENT }}
     # The run token reads Actions data only, which holds the environment's deployment rules.
     permissions:
@@ -110,7 +110,7 @@ jobs:
   catalog:
     # Reads the published releases with the run token, which in this job only this step is handed as GH_TOKEN; it runs
     # only main's own modules.
-    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'merzalimited/fabraik' && github.event.repository.private == false && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -133,7 +133,7 @@ jobs:
     # contents only, and its actions (checkout and setup-node) receive it.
     # It still builds and checks the main site after a failed or skipped inventory. Release sites and the artifact
     # wait for a successful inventory.
-    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.catalog.result == 'success'
+    if: github.repository == 'merzalimited/fabraik' && github.event.repository.private == false && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.catalog.result == 'success'
     needs: [inventory, catalog]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -176,7 +176,7 @@ jobs:
           retention-days: 1
   deploy:
     needs: [build, inventory, catalog]
-    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'merzalimited/fabraik' && github.event.repository.private == false && github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: ${{ vars.DOCS_SITE_ENVIRONMENT }}
     permissions:
       actions: read
