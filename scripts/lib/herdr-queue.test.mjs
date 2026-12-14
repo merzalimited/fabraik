@@ -10376,7 +10376,7 @@ test('a previous Side Sheet exit cannot end a newer exit', async (t) => {
 // Settings view (card #104, plan S3). The stub exec prints what `queue.mjs settings-read`, `settings-cap` and `settings-save`
 // print, written by hand from the plan: the read is `{ readAt, cap: {value}|{problem}, projects: [...] }` and a cap save
 // prints its line on success or fails with its text on stderr. The copy is the plan's Visual direction and the Settings
-// section of docs/DESIGN-SYSTEM-VIEWS.md.
+// section of DESIGN-SYSTEM-VIEWS.md.
 const SETTINGS_VIEW = { view: 'settings' };
 const SETTINGS_OLDER = 'its Fabraik release has no settings reader; update it to read its settings here';
 const SETTINGS_SCHEMA = { efforts: ['low', 'medium', 'high', 'xhigh', 'max'], waitLevels: [], claudeFallbackModels: [], seats: { claude: { models: ['opus'], settings: ['model', 'effort', 'maxTurns'] } } };
