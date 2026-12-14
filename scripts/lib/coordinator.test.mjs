@@ -6218,9 +6218,22 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     args = /** @type {string[] | undefined} */ (undefined), fetched = /** @type {string | undefined} */ (undefined),
     rulesReply = '', rulesError = /** @type {Error | undefined} */ (undefined), originChanges = /** @type {Partial<typeof repo>} */ ({}),
     output = /** @type {{ log: (line: string) => void, error: (line: string) => void } | undefined} */ (undefined),
-    history = /** @type {string | undefined} */ (undefined) } = {}) => {
+    history = /** @type {string | undefined} */ (undefined), settingsRepository = /** @type {string | undefined} */ (undefined) } = {}) => {
     const { card, number, id, head, entry, additionId, thread } = fixture;
     const job = existingJob ?? world.job(card, { codex: !claude, head, thread, fetched });
+    // Given `settingsRepository`, a real repository holding `head`, the job's git answers each read made past replacement
+    // objects there and every other read as the world's job does.
+    const listed = settingsRepository && gitFor(fetched ?? settingsText(), [], { root: world.repository, registered: [{ path: job.worktree, branch: `refs/heads/job/${card}`, head }] });
+    const settingsGit = listed && {
+      gitExec: (args) => {
+        if (args[0] === '--no-replace-objects') return execFileSync('git', args, { cwd: settingsRepository, encoding: 'utf8', env: gitEnvironment() });
+        if (args[0] === 'remote' && args[1] === 'get-url' && args.at(-1) === 'origin') return DELIVERY_ORIGIN + '\n';
+        if (args[0] === 'rev-parse' && args.includes('--show-toplevel')) return job.worktree + '\n';
+        if (args[0] === 'symbolic-ref' && args.includes('HEAD')) return (args.includes('--short') ? `job/${card}` : `refs/heads/job/${card}`) + '\n';
+        if (args.includes('rev-parse') && args.at(-1) === 'HEAD') return head + '\n';
+        return listed(args);
+      },
+    };
     const launch = pinnedWorld?.pinned(job);
     /** @type {NodeJS.ProcessEnv | undefined} */
     const env = launch?.env;
@@ -6371,7 +6384,7 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     const initialOutput = job.output.length;
     const result = job.run(args ?? [mode, String(number), head, ...[entryId, admissionReceipt].filter(Boolean)], {
       ...launch, ...(history && { env: { HC_TERMINAL_ID: job.address, ...(!claude && { CODEX_THREAD_ID: thread }), ...launch?.env, XDG_STATE_HOME: history } }),
-      ...(output && { output }), ghExec, ghRead: ghExec, lockRecord: noReservation('lock'), readDeliveryLease: noReservation('lease'), watch: noReservation('watch'),
+      ...(output && { output }), ...settingsGit, ghExec, ghRead: ghExec, lockRecord: noReservation('lock'), readDeliveryLease: noReservation('lease'), watch: noReservation('watch'),
       ...(unbound && { readLiveCodexBinding: async () => {
         if (unbound === 'throws') throw new Error('no live Codex job binding');
         return undefined;
@@ -6609,6 +6622,26 @@ test('ANTI-REGRESSION: native queue accepts only a verified pinned Claude job wi
     await run(`the required sweep check reports ${bucket}`, { reports: [checks[0], { ...checks[1], bucket }] },
       1, new RegExp(`required check.*sweep-scope.*${bucket}`, 'i'));
   }
+
+  // new behaviour: the same job whose pinned head changes the settings file by a Tier 4 add-on (greptile on) against
+  // fetched main's, with no owner approval at that head, submits nothing: card #275's acceptance criteria 2 and 3, by
+  // the tier table at the job base.
+  const settingsRepository = mkdtempSync(join(tmpdir(), 'queue-settings-'));
+  t.after(() => rmSync(settingsRepository, { recursive: true, force: true }));
+  committedRoot(settingsRepository, pinGit, {
+    '.agents/factory-settings.json': settingsText(),
+    'scripts/lib/runtimes.mjs': readFileSync(new URL('./runtimes.mjs', import.meta.url), 'utf8'),
+  });
+  writeFileSync(join(settingsRepository, '.agents', 'factory-settings.json'), settingsText({ greptile: true }));
+  pinGit(settingsRepository, 'commit', '-q', '-am', 'greptile');
+  const owed = command({ ...fixture, head: pinGit(settingsRepository, 'rev-parse', 'HEAD') }, { settingsRepository, statuses: {} });
+  const owedExit = await owed.result;
+  const owedOutput = owed.invocationOutput();
+  assert.deepEqual(unexpectedCalls, [], owedOutput);
+  assert.deepEqual({ exit: owedExit, writes: owed.queueCalls.filter(({ operation }) => operation !== 'read') }, { exit: 1, writes: [] }, owedOutput);
+  assert.match(owedOutput, /\bsettings\b/u);
+  assert.doesNotMatch(owedOutput, /cannot be judged|unexpected/u);
+  assertNoReservation();
 });
 
 // new behaviour: readback and withdrawal settle the exact native entry without taking a local delivery lane.

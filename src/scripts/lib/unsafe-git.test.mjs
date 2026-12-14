@@ -1219,7 +1219,8 @@ const OWN_CLAIM = claimBy('owner', '2026-11-04T12:05:00Z');
  *   pinnedReads?: string[], issue?: Record<string, unknown>, comments?: object[], viewer?: string, repositoryId?: string,
  *   graphqlError?: string, settingOid?: string, answeredAncestor?: boolean, squash?: Partial<SquashFixture>, cwd?: string,
  *   pullBody?: string | Error, platform?: NodeJS.Platform, pushTarget?: string | null, statuses?: Record<string, string>,
- *   bound?: { repositoryId: string, worktree: () => string }
+ *   bound?: { repositoryId: string, worktree: () => string },
+ *   settingsReads?: { git: (args: string[]) => string, exec: (args: string[]) => string }
  * }} PreApprovedFixture
  */
 
@@ -1258,6 +1259,7 @@ function preApprovedRun({
   pushTarget = 'origin/job/7',
   statuses,
   bound,
+  settingsReads,
 } = {}) {
   const calls = [];
   // Given `squash`, its commit defaults to SQUASH_COMMIT, and it sets parents, tree and ORIG_HEAD: ORIG_HEAD is HEAD_COMMIT (null for
@@ -1381,6 +1383,8 @@ function preApprovedRun({
       if (typeof originPush === 'string') return originPush;
       throw Object.assign(new Error(originPush.message), { status: originPush.status });
     }
+    // Given `settingsReads`, any other read is the settings hold's, answered there.
+    if (settingsReads) return settingsReads.git(args);
     throw new Error(`unexpected read: ${call}`);
   };
   const exec = (args) => {
@@ -1429,6 +1433,7 @@ function preApprovedRun({
         },
       });
     }
+    if (settingsReads) return settingsReads.exec(args);
     throw new Error(`unexpected read: ${call}`);
   };
   return { calls, cwd, preApproved: { start, tracker, boundCard, env, exec, git, executable, listHooks, platform, ...(bound === undefined ? {} : { bound }) } };
@@ -2722,6 +2727,205 @@ test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its
     Object.fromEntries(refused.map((command) => [command, ''])),
     'a session without the Herdr mark',
   );
+});
+
+// A real repository for the settings hold: fetched main holds `MAIN_SETTINGS` and the job base's `scripts/lib/runtimes.mjs`;
+// `tier2` changes the settings file by a Tier 2 tightening (planApproval on), and `earlier` and `held` each by a Tier 4
+// add-on (greptile on), as two commits; the checkout is on job/7 at `tier2`, and `heldCheckout` is a second worktree at
+// `held`. `run(folder)` runs real git there, reads as the guard's injected runners take them.
+const MAIN_SETTINGS = '{"version":1,"waitForOwner":"when-needed"}';
+function settingsHoldRepository(t) {
+  const folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'settings-hold-')));
+  const heldCheckout = realpathSync.native(mkdtempSync(join(tmpdir(), 'settings-hold-worktree-')));
+  t.after(() => {
+    rmSync(heldCheckout, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  });
+  const run = (cwd) => (args) => childProcess.execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnvironment(), stdio: ['ignore', 'pipe', 'pipe'] });
+  const git = (...args) => run(folder)(['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args]).trim();
+  const settingsFile = join(folder, '.agents', 'factory-settings.json');
+  git('init', '-q', '-b', 'main');
+  git('remote', 'add', 'origin', ORIGIN_URL);
+  mkdirSync(join(folder, '.agents'));
+  mkdirSync(join(folder, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(settingsFile, MAIN_SETTINGS);
+  writeFileSync(join(folder, 'scripts', 'lib', 'runtimes.mjs'), readFileSync(new URL('./runtimes.mjs', import.meta.url)));
+  git('add', '.');
+  git('commit', '-q', '-m', 'main');
+  const main = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', main);
+  const commitOn = (settings, note) => {
+    git('checkout', '-q', '--detach', main);
+    writeFileSync(settingsFile, settings);
+    writeFileSync(join(folder, 'note.txt'), note);
+    git('add', '.');
+    git('commit', '-q', '-m', note);
+    return git('rev-parse', 'HEAD');
+  };
+  const greptile = JSON.stringify({ version: 1, waitForOwner: 'when-needed', greptile: true });
+  const tier2 = commitOn(JSON.stringify({ version: 1, waitForOwner: 'when-needed', planApproval: true }), 'tier 2');
+  const earlier = commitOn(greptile, 'earlier');
+  const held = commitOn(greptile, 'held');
+  git('checkout', '-q', '-b', 'job/7', tier2);
+  git('worktree', 'add', '-q', '--detach', heldCheckout, held);
+  const blob = (text) => childProcess.execFileSync('git', ['hash-object', '--stdin'], { cwd: folder, input: text, encoding: 'utf8', env: gitEnvironment() }).trim();
+  return { folder, heldCheckout, run, tier2, earlier, held, blob, mainBlob: (path) => git('rev-parse', `refs/remotes/origin/main:${path}`) };
+}
+
+// A gh double for the settings hold in acme/widgets: pull request 12, also the current branch's, at head `target`, and
+// the commit statuses `statuses` holds by sha, none for any other.
+const settingsHoldGh = (target, statuses) => (args) => {
+  if (args[0] === 'repo' && args[1] === 'view') return JSON.stringify({ id: ORIGIN_ID, nameWithOwner: 'acme/widgets', defaultBranchRef: { name: 'main' } });
+  if (args[0] === 'pr' && args[1] === 'view' && args.includes('--json')) {
+    const fields = args[args.indexOf('--json') + 1].split(',');
+    const selectors = args.slice(2).filter((word, at, words) => !word.startsWith('-') && words[at - 1] !== '--json');
+    const pull = { number: 12, headRefOid: target, baseRefName: 'main', isCrossRepository: false, state: 'OPEN', headRefName: 'job/7', isDraft: false, headRepository: { id: ORIGIN_ID } };
+    if (selectors.length === 0 || (selectors.length === 1 && selectors[0] === '12')) {
+      return JSON.stringify(Object.fromEntries(fields.filter((field) => field in pull).map((field) => [field, pull[field]])));
+    }
+  }
+  const status = /^repos\/acme\/widgets\/commits\/([0-9a-f]{40})\/status\?per_page=100$/.exec(args[1] ?? '');
+  if (args[0] === 'api' && status) return statuses[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
+  throw new Error(`unexpected read: gh ${args.join(' ')}`);
+};
+
+// new behaviour: in every session, an ordinary one, a plain run and both Herdr marks, `gh pr ready` (not `--undo`) and
+// `gh pr merge` refuse while the pull request they target, judged at the head GitHub reports for it, holds a settings
+// change past Tier 2 that no owner approval covers, and a merge of an approved change refuses unless it carries
+// `--match-head-commit <that head>`. The approval is the commit status fabraik/owner-settings at that head naming the
+// policy: the SHA-256 of the repository, fetched main's settings blob id and its runtimes.mjs blob id, one per line, so
+// an approval at an earlier head, or under another main settings file or classifier, covers nothing. A Tier 2 target,
+// an approved and pinned merge, and `--undo` are admitted, and the local HEAD, a Tier 2 commit for the ordinary session
+// and the plain run, never stands in for the target. The expected outcomes come from card #275's acceptance criteria 2
+// and 3 and the tier table at the job base (Tier 2 tightens planApproval; greptile is Tier 4). A refusal reads as
+// `unpinned` where it names --match-head-commit, as `held` where it names settings, and otherwise as itself.
+test('ANTI-REGRESSION: every session marks ready and merges nothing while the pull request it targets holds an unapproved settings change past Tier 2', (t) => {
+  const repo = settingsHoldRepository(t);
+  const policy = ({ settings = repo.mainBlob('.agents/factory-settings.json'), classifier = repo.mainBlob('scripts/lib/runtimes.mjs') } = {}) =>
+    createHash('sha256').update(`acme/widgets\n${settings}\n${classifier}`).digest('hex');
+  const approval = (sha, named) => JSON.stringify({ sha, total_count: 1, statuses: [
+    { context: 'fabraik/owner-settings', state: 'success', target_url: null, description: `Owner approved settings change at policy ${named}` },
+  ] });
+  const current = policy();
+  const verdict = (reason) => {
+    if (reason === '') return 'admitted';
+    if (/cannot be judged|unexpected read/.test(reason)) return reason;
+    if (reason.includes('--match-head-commit')) return 'unpinned';
+    return /\bsettings\b/.test(reason) ? 'held' : reason;
+  };
+  const ready = 'gh pr ready 12';
+  const unpinned = 'gh pr merge --squash 12';
+  const pinned = (head) => `gh pr merge --squash --delete-branch --match-head-commit ${head} 12`;
+  // Each case: its label, the target head, its statuses, and the outcome of a ready, a pinned merge and an unpinned merge.
+  const cases = /** @type {[string, string, Record<string, string>, string, string, string][]} */ ([
+    ['a held target with no approval', repo.held, {}, 'held', 'held', 'held'],
+    ['a held target approved at its head under the current policy', repo.held, { [repo.held]: approval(repo.held, current) }, 'admitted', 'admitted', 'unpinned'],
+    ['a held target approved only at an earlier head', repo.held, { [repo.earlier]: approval(repo.earlier, current) }, 'held', 'held', 'held'],
+    ["a held target approved under another main's settings", repo.held, { [repo.held]: approval(repo.held, policy({ settings: repo.blob('{"version":1,"waitForOwner":"always"}') })) }, 'held', 'held', 'held'],
+    ["a held target approved under another main's classifier", repo.held, { [repo.held]: approval(repo.held, policy({ classifier: repo.blob('export const settingsChangeTiers = () => [];\n') })) }, 'held', 'held', 'held'],
+    ['a Tier 2 target', repo.tier2, {}, 'admitted', 'admitted', 'admitted'],
+  ]);
+  const undo = ['gh pr ready 12 --undo', 'gh pr ready --undo 12'];
+  // A Herdr job's saved write-up and published body name the target as their reviewed commit.
+  const reviewed = (head) => edit(CLEAR, `Reviewed commit: ${HEAD_COMMIT}`, `Reviewed commit: ${head}`);
+  const herdrSession = sessionDirectory({}, (remove) => t.after(remove));
+  for (const head of [repo.tier2, repo.earlier, repo.held]) {
+    mkdirSync(join(herdrSession, `.claude/worklog/job_7-review-${head}`), { recursive: true });
+    writeFileSync(join(herdrSession, `.claude/worklog/job_7-review-${head}/body.md`), reviewed(head));
+  }
+  const ordinary = (command, target, statuses, local = repo.folder) => blockReason(command, { ...inJob, cwd: local },
+    /** @type {object} */ ({ publication: { git: repo.run(local), exec: settingsHoldGh(target, statuses) } }));
+  const preApproved = (mark, herdr) => (command, target, statuses) => {
+    const reads = { git: repo.run(repo.folder), exec: settingsHoldGh(target, statuses) };
+    const fixture = herdr
+      ? { cwd: herdrSession, localHead: target, pullBody: reviewed(target), pinnedPull: { ...PINNED_PULL, headRefOid: target, isDraft: command.startsWith('gh pr ready') } }
+      : { localHead: repo.tier2 };
+    return pinnedDelivery(command, { ...fixture, pullRequest: { headRefOid: target }, settingsReads: reads }, mark, { options: { publication: reads } }).reason;
+  };
+  const sessions = /** @type {[string, (command: string, target: string, statuses: Record<string, string>) => string, boolean][]} */ ([
+    ['an ordinary session', ordinary, false],
+    ['a plain run', preApproved({ verified: false }, false), false],
+    ...HERDR_MARKS.map(([mark, options]) => /** @type {[string, (command: string, target: string, statuses: Record<string, string>) => string, boolean]} */ ([mark, preApproved(options, true), true])),
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [session, decide, herdr] of sessions) {
+    for (const [label, target, statuses, readyOutcome, pinnedOutcome, unpinnedOutcome] of cases) {
+      const rows = [[ready, readyOutcome], [pinned(target), pinnedOutcome], ...herdr ? [] : [[unpinned, unpinnedOutcome]]];
+      for (const [command, outcome] of rows) {
+        actual[`${session}, ${label}: ${command}`] = verdict(decide(command, target, statuses));
+        expected[`${session}, ${label}: ${command}`] = outcome;
+      }
+    }
+    for (const command of undo) {
+      actual[`${session}, a held target with no approval: ${command}`] = verdict(decide(command, repo.held, {}));
+      expected[`${session}, a held target with no approval: ${command}`] = 'admitted';
+    }
+  }
+  // The ordinary session names the current branch's pull request by no selector, and its local HEAD is held while the
+  // target is a Tier 2 change.
+  for (const [command, outcome] of [['gh pr ready', 'held'], ['gh pr merge --squash', 'held']]) {
+    actual[`an ordinary session, the current branch's held pull request: ${command}`] = verdict(ordinary(command, repo.held, {}));
+    expected[`an ordinary session, the current branch's held pull request: ${command}`] = outcome;
+  }
+  for (const command of [ready, unpinned]) {
+    actual[`an ordinary session, a held local HEAD and a Tier 2 target: ${command}`] = verdict(ordinary(command, repo.tier2, {}, repo.heldCheckout));
+    expected[`an ordinary session, a held local HEAD and a Tier 2 target: ${command}`] = 'admitted';
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: the owner's settings approval is the commit status fabraik/owner-settings, so no session, ordinary,
+// plain run or Herdr, writes it through `gh api` in the plain forms the deferral rule reads (any letter case of the
+// context, any field flag, any method but GET), and a Herdr job never runs owner-queue.mjs `approve-settings`, by node
+// or as the script. A GET read, a status of another context, the deferral context outside a Herdr job, a mention of the
+// verb, and `approve-settings` in a session without the Herdr mark, which meets the owner's permission prompt instead,
+// stay open. The expected outcomes come from card #275's acceptance criterion 3 and the plan's "Who may write". A
+// refusal reads as `refused` where it names settings, and otherwise as itself.
+test('ANTI-REGRESSION: no session writes the settings approval status raw, and a Herdr job never runs approve-settings', (t) => {
+  const cwd = sessionDirectory({ 'body.md': CLEAR }, (remove) => t.after(remove));
+  const statuses = `repos/acme/widgets/statuses/${HEAD_COMMIT}`;
+  const description = `'description=Owner approved settings change at policy ${'a'.repeat(64)}'`;
+  const rawWrites = [
+    `gh api ${statuses} -f state=success -f context=fabraik/owner-settings -f ${description}`,
+    `gh api ${statuses} -F state=success -F context=fabraik/owner-settings -F ${description}`,
+    `gh api ${statuses} --field state=success --field context=fabraik/owner-settings --field ${description}`,
+    `gh api ${statuses} --raw-field state=success --raw-field context=fabraik/owner-settings --raw-field ${description}`,
+    `gh api ${statuses} -f state=success -f context=FABRAIK/OWNER-SETTINGS -f ${description}`,
+    `gh api -X POST ${statuses} -f context=fabraik/owner-settings`,
+  ];
+  const verb = `approve-settings --pull=12 --head=${HEAD_COMMIT} --base=${'b'.repeat(40)}`;
+  const runsVerb = [`node scripts/owner-queue.mjs ${verb}`, `node ./scripts/owner-queue.mjs ${verb}`, `scripts/owner-queue.mjs ${verb}`];
+  const open = [
+    `gh api -X GET ${statuses} -f context=fabraik/owner-settings`,
+    `gh api --method get ${statuses} -f context=fabraik/owner-settings`,
+    `gh api ${statuses} -f state=success -f context=ci/tests -f 'description=All tests passed'`,
+    'echo scripts/owner-queue.mjs approve-settings 12',
+    'grep approve-settings scripts/owner-queue.mjs',
+    'node --check scripts/owner-queue.mjs approve-settings 12',
+  ];
+  const deferral = `gh api ${statuses} -f state=success -f context=fabraik/owner-deferral -f 'description=Owner approved 1 deferred finding at review ${'a'.repeat(64)}'`;
+  const verdict = (reason) => (reason === '' ? 'admitted' : /\bsettings\b/.test(reason) ? 'refused' : reason);
+  const sessions = /** @type {[string, (command: string) => string, boolean][]} */ ([
+    ['an ordinary session', (command) => blockReason(command, inJob), false],
+    ['a plain run', (command) => pinnedDelivery(command, { cwd }, { verified: false }).reason, false],
+    ...HERDR_MARKS.map(([mark, options]) => /** @type {[string, (command: string) => string, boolean]} */ ([mark, (command) => pinnedDelivery(command, { cwd }, options).reason, true])),
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [session, decide, herdr] of sessions) {
+    const rows = [
+      ...rawWrites.map((command) => [command, 'refused']),
+      ...runsVerb.map((command) => [command, herdr ? 'refused' : 'admitted']),
+      ...open.map((command) => [command, 'admitted']),
+      ...herdr ? [] : [[deferral, 'admitted']],
+    ];
+    for (const [command, outcome] of rows) {
+      actual[`${session}: ${command}`] = verdict(decide(command));
+      expected[`${session}: ${command}`] = outcome;
+    }
+  }
+  assert.deepEqual(actual, expected);
 });
 
 test('929 pins a Codex Herdr direct push to the checked squash', (t) => {
