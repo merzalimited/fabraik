@@ -81,7 +81,7 @@ Every rule this file does not hold in full has one home:
 | The pre-approved run | [`resume`](.agents/skills/resume/SKILL.md), "2. Work-pick" |
 | Builder seat choice; the machinery admissions, the friction route and how machinery leaves; what a plan for an interface change carries, and who decides where the `frontend-design` skill and the design system disagree; plan approval's steps | [`resume`](.agents/skills/resume/SKILL.md), "4. Plan" |
 | Each runtime's form for waiting on a helper or a long command | [`resume`](.agents/skills/resume/SKILL.md), "5. Build" |
-| The wait reasons and merging on evidence; the decision card and saved write-up; batch review of a run's waiting jobs and how an owner answer reaches a job from the coordinator's chat | [`resume`](.agents/skills/resume/SKILL.md), "7. Push authorisation" |
+| The wait reasons and merging on evidence; the decision card and saved write-up; batch review of a run's waiting jobs and how an owner answer reaches a job from the coordinator's chat; Class-B Chief delegation | [`resume`](.agents/skills/resume/SKILL.md), "7. Push authorisation" |
 | Review tiers, their two questions and the guard rule; the Finding bar and Repair stop; the setting-only seat change; the cross-family route, its authorization and its single-family, cloud-build and unreachable-seat forms; when `security-reviewer` and the external review add-on run; driving visual work, its views and its accessibility audit | [`resume`](.agents/skills/resume/SKILL.md), "6. Verify and review" |
 | Every other external review rule where that add-on is on: its metering and allowance, settling threads, rebases and provider unavailability | The add-on's own skill, which [`resume`](.agents/skills/resume/SKILL.md) names under "6. Verify and review" |
 | Routine board updates: the coordinating session's standing authorisation for the board bookkeeping, comments and card filings the workflow prescribes | [`closeout`](.agents/skills/closeout/SKILL.md), "Routine board updates" |
@@ -154,7 +154,7 @@ filed, without asking, only for work that genuinely cannot.
 An approval covers only the question it answered. After a context compaction, reread the owner's latest messages
 before acting on one; an approval whose question is no longer in view is asked again. A memory, summary or earlier
 session never grants approval, except the queue panel
-answer gate two names, while the version it names is still the one waiting.
+answer gate two names, while the version it names is still the one waiting. Nor does a Chief answer.
 
 ## Compact instructions
 

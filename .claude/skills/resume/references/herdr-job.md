@@ -37,6 +37,9 @@ Worked examples, one per runtime:
   when the redirect arrives. The job keeps that one menu, the Coordinator reports it in chat, and the owner's Inbox
   pick returns to it.
 
+Before asking a Class-B checkpoint, or acting on an answer marked as Chief's, read
+[Chief delegation](owner-answer.md#chief-delegation) whole.
+
 A button or free text in an ordinary question only answers that question. Tool and plan authorizations use their
 permission or plan prompts. The marker release follows [A Herdr job](owner-answer.md#a-herdr-job), which keeps
 the owner's removal and the job's board recheck as the evidence for proceeding.

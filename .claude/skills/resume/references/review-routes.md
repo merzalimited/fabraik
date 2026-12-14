@@ -329,12 +329,17 @@ An owner yes renews nothing. Past the cap only a yes to one named pass buys it: 
 deferral approval buys none, and an owner's approval of optional machinery adds no acceptance criterion. Where the cap
 is spent and work still needs a pass, the job asks the owner for one named pass or recommends parking the card.
 
+Besides that yes, a Chief answer of `Run one more pass` to a `B extra pass` checkpoint, as
+[Chief delegation](owner-answer.md#chief-delegation) says, buys one pass past the cap, once per job, and only while no
+pass has been non-converging.
+
 A pass is non-converging when it raises a true finding of a kind neither the first review nor an earlier pass raised.
 When the second pass, or a named pass after it, still leaves true findings, no further pass runs: judge them. Where the
 job is non-converging, or most passes' true findings land on code, tests or a refusal the job added that the card's
 acceptance criteria do not name, stop repairing and recommend to the owner, never more repair, either parking the card
 or the smallest design without such additions that still meets every acceptance criterion and keeps every required test
-and constraint, saying what it gives up. The job builds the owner's pick, and findings it removes are settled by
+and constraint, saying what it gives up. A job may ask that design as a `B simplify` checkpoint only within the rule
+[Chief delegation](owner-answer.md#chief-delegation) gives. The job builds the owner's pick, and findings it removes are settled by
 removal; where the removal is a repair **Repair** sends to a reviewer seat, it stays unsettled until a re-check the
 owner directs has run. Otherwise the session settles a remaining finding itself as **Repair** says, or simplifies its
 claim by cutting it and linking its owning rule, only where the result needs no pass. Every other remaining finding goes

@@ -239,7 +239,7 @@
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
-      "sha256": "caf8848c259247ca4ef52f11284af6a7ac562d9225b1cc6b2bcc3d052778fba4"
+      "sha256": "c1e27997e3fa17d0678f90dde3ed7f6f6022ac76519abb18083f480709dd009d"
     },
     {
       "path": ".agents/skills/resume/references/card-session.md",
@@ -287,15 +287,15 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "b34755f92bc13159257447b91f09fb921fcc8eefc99b5b40763a30fd929b639d"
+      "sha256": "c8718f6e6b6c2e441a77b8d7488c183fe21f5c43840a54a2b976152520625572"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "76999520968d6b52baf25de8222003791253ff90d8886db8fe932b1438df124a"
+      "sha256": "f67864a83852373095c894104a840b137569c10638bf6ad2b891de8a5adb9e2e"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "1442b9b1227f9d94428910d6c28767de85e36d5d72894ff699683b822371b4e0"
+      "sha256": "600359ec52fcffa8f3d86d006bc2976e9f969d43890f1d8deecdeda42b6c7014"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "a07c156a57cfcfdfb4ebbd25c4e6b754e8c044ca88a84f17931a69a3183ca873"
+      "sha256": "6e2a641635a922f5e206ffec0e0fcddeef066f9baea5276da64bafb2a5664002"
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "7807471654d77161a1bc1a8bffe9dd6e0f9645ce2407a37a0a01d525dbaee27c"
+      "sha256": "8753b375208e27aa391ff9c4f92e880782e0bbbeb9394ea6399f381ae88d8edf"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -907,7 +907,7 @@
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
-      "sha256": "caf8848c259247ca4ef52f11284af6a7ac562d9225b1cc6b2bcc3d052778fba4"
+      "sha256": "c1e27997e3fa17d0678f90dde3ed7f6f6022ac76519abb18083f480709dd009d"
     },
     {
       "path": ".claude/skills/resume/references/card-session.md",
@@ -955,15 +955,15 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "b34755f92bc13159257447b91f09fb921fcc8eefc99b5b40763a30fd929b639d"
+      "sha256": "c8718f6e6b6c2e441a77b8d7488c183fe21f5c43840a54a2b976152520625572"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "76999520968d6b52baf25de8222003791253ff90d8886db8fe932b1438df124a"
+      "sha256": "f67864a83852373095c894104a840b137569c10638bf6ad2b891de8a5adb9e2e"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "1442b9b1227f9d94428910d6c28767de85e36d5d72894ff699683b822371b4e0"
+      "sha256": "600359ec52fcffa8f3d86d006bc2976e9f969d43890f1d8deecdeda42b6c7014"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -995,7 +995,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "a07c156a57cfcfdfb4ebbd25c4e6b754e8c044ca88a84f17931a69a3183ca873"
+      "sha256": "6e2a641635a922f5e206ffec0e0fcddeef066f9baea5276da64bafb2a5664002"
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
@@ -1047,7 +1047,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "7807471654d77161a1bc1a8bffe9dd6e0f9645ce2407a37a0a01d525dbaee27c"
+      "sha256": "8753b375208e27aa391ff9c4f92e880782e0bbbeb9394ea6399f381ae88d8edf"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",
@@ -1251,7 +1251,7 @@
     {
       "path": "AGENTS.md",
       "region": "factory-shared",
-      "sha256": "31b5bbcfe4853ddabffdf40279d83a80bf1624a736ada62bd9af16901ef76521"
+      "sha256": "98890b7a74b4cd856bd9d8365b36b9c353a09ea25d3e41ce6e684508545a8d39"
     },
     {
       "path": "CLAUDE.md",
