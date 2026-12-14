@@ -412,15 +412,12 @@ as a reviewed edit in the eject pull request.
 The stop after `git rm` prints `eject stopped after git rm: <Git's error>`, names the branch and the commit it still
 holds, and means eject removed files but could not commit them, and changed nothing further. The branch did not move,
 and every removed file is still in the commit eject started from. A removed file left on disk after `git rm` also
-stops it here. Eject did not touch untracked or ignored files. The message gives the command that restores the
-removed files, `git restore --source=<start> --staged --worktree :/`, with `<start>` the commit eject started from.
-Run it in that worktree, then run eject again. Never discard the worktree, which can hold files Git does not track.
+stops it here. Eject did not touch untracked or ignored files. The message gives `git restore --source=<start> --staged --worktree :/`, with `<start>` the commit eject started from. It returns every tracked file to that commit, so run it in that worktree before you change anything else, then run eject again. Never discard the worktree, which can hold files Git does not track.
 
 ### Roll back
 
 To undo a committed eject, run `git revert --no-edit <commit>` with the commit eject printed. It restores the tracked
-bytes and Git modes (644 or 755), but not local permission bits such as 0600. To roll back a completed migration,
-revert its commits newest first: the reviewed edit, then the eject commit.
+bytes and Git modes (644 or 755), but not local permission bits such as 0600. To roll back a whole migration, follow [Migrate an installed repository to zero-copy](INSTALL-WORKFLOW.md#migrate-an-installed-repository-to-zero-copy).
 
 ## Next steps
 

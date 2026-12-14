@@ -101,7 +101,7 @@ async function loadBaseline({ root, from, exec }) {
     throw refused(`${MANIFEST_PATH} is not a valid release record (an entry, path, canonical or seatDefaults field breaks its rule); restore the record from the installed release`);
   }
   const extra = Object.keys(JSON.parse(recordBytes.toString('utf8'))).filter((field) => !RECORD_FIELDS.includes(field));
-  if (extra.length) throw refused(`${MANIFEST_PATH} carries fields no release writes (${extra.map(quote).join(', ')}); restore the record from the installed release`);
+  if (extra.length) throw refused(`${MANIFEST_PATH} carries a field no release writes; restore the record from the installed release`);
   requireReleaseRepository(local.canonical);
   let previous;
   try {
@@ -199,8 +199,7 @@ function sharedRegion(root, path) {
   try { text = readRegular(root, path).toString('utf8'); } catch (error) {
     return `unavailable: ${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message}`;
   }
-  const lines = text.split('\n');
-  if (!lines.includes(REGION_START) && !lines.includes(REGION_END)) return 'absent';
+  if (!text.includes(REGION_START) && !text.includes(REGION_END)) return 'absent';
   try { regionText(text, path); } catch (error) { return `unavailable: ${/** @type {Error} */ (error).message}`; }
   return 'present; remove it in the eject pull request as a reviewed edit';
 }
@@ -260,7 +259,7 @@ function applyEject({ git, root, start, branch, tag, stock, deletion, index, blo
     const detail = /** @type {{ detail?: string }} */ (error).detail ?? /** @type {Error} */ (error).message;
     let current;
     try { current = git(['rev-parse', '--verify', `${branch}^{commit}`]).text; } catch (readError) { current = `a commit Git could not read (${/** @type {{ detail?: string }} */ (readError).detail})`; }
-    log(`eject stopped after git rm: ${detail}. Eject did not move ${branch}; it still holds ${current}. Untracked and ignored files were not touched. To restore the removed files, run git restore --source=${start} --staged --worktree :/ in this worktree.`);
+    log(`eject stopped after git rm: ${detail}. Eject did not move ${branch}; it still holds ${current}. Untracked and ignored files were not touched. To restore the removed files, run git restore --source=${start} --staged --worktree :/ in this worktree before you change anything else; it returns every tracked file to ${start}.`);
     return 4;
   };
   try {
@@ -329,8 +328,9 @@ async function ejectRepository({ target, from, dryRun, exec, log, env, platform,
     // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, the typed root goes to Git -C and sameDirectory and anchors every file read
     root = realpathSync(resolve(target));
   } catch (error) { throw refused(`the target cannot be read (${/** @type {NodeJS.ErrnoException} */ (error).code}); name the top folder of a Git worktree with --target DIR`); }
+  // The empty hooks folder is the working directory, so a relative PATH entry never resolves inside the target.
   let cleared;
-  try { cleared = gitEnvironment(undefined, { executable, env, cwd: root, platform, spawnSync: spawn }); } catch (error) { throw unavailable(/** @type {Error} */ (error).message); }
+  try { cleared = gitEnvironment(undefined, { executable, env, cwd: hooks, platform, spawnSync: spawn }); } catch (error) { throw unavailable(/** @type {Error} */ (error).message); }
   const git = ejectGit({ executable, root, hooks, env: { ...cleared, GIT_OPTIONAL_LOCKS: '0' }, spawn });
   const top = git(['rev-parse', '--show-toplevel'], { allow: [0, 128] });
   if (top.status !== 0 || !sameDirectory(top.text, root)) throw refused('the target is not the top folder of a Git worktree; name it with --target DIR');
