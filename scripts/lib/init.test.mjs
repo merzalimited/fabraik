@@ -198,6 +198,234 @@ const lanePolicyText = (standards) => `${JSON.stringify({
   instructionRoots: ['docs/LOCAL-CI.md', ...standards],
   citations: [],
 }, null, 2)}\n`;
+
+// An existing install's direct route as the release before the lane engine wrote it: the starter wrapper naming the
+// standards its answers linked, and the helper the wrapper runs, both byte for byte, inlined from the base commit.
+const HELPER = 'scripts/lib/docs-route.mjs';
+const HELPER_KEPT_LINE = `${HELPER}: kept; this release's gate runs the shared lane engine instead. In one pull request, replace scripts/gates/pre-push-main with this release's starter gate, keep .agents/lane-policy.json, adding to its instructionRoots any path your current gate names, and delete this helper.`;
+const oldWrapper = (linked) => [
+  '#!/bin/sh',
+  'if [ "$#" -ne 2 ]; then',
+  '  echo "docs-route: exactly two object IDs are required; use the pull request route." >&2',
+  '  exit 1',
+  'fi',
+  'if ! command -v node >/dev/null 2>&1; then',
+  '  echo "docs-route: Node.js is required; install it and retry or use the pull request route." >&2',
+  '  exit 1',
+  'fi',
+  `exec node scripts/lib/docs-route.mjs "$1" "$2"${linked.map((path) => ` '${path}'`).join('')}`,
+  '',
+].join('\n');
+const OLD_HELPER = [
+  '// The customer-owned direct route admits documentation paths and settings saves only. A settings save is a change to',
+  '// the settings file, a regular non-executable file on the pushed side and absent or one on the parent, which the workflow\'s settings reader reads',
+  '// on both sides and whose pushed side is the settings save\'s own serialization, which changes at least one setting,',
+  '// whose every changed setting is Tier 2 by settingsChangeTiers in runtimes.mjs and whose other changed paths, with their bytes and modes, are exactly the seats',
+  '// and manifest renderedSeats in factory-sync.mjs renders from the new settings over the parent commit. Its refusals',
+  '// quote nothing of the settings file.',
+  'import { spawnSync } from \'node:child_process\';',
+  'import { createHash } from \'node:crypto\';',
+  'import { MANIFEST_PATH, parseManifest, readManifest, renderedSeats } from \'./factory-sync.mjs\';',
+  'import { settingsChangeTiers, SETTINGS_PATH } from \'./runtimes.mjs\';',
+  'import { parseSettings, seatsRecord } from \'./seat-settings.mjs\';',
+  '',
+  'const ROOT_DOCUMENTS = new Set([\'README.md\', \'GLOSSARY.md\']);',
+  'const EXTENSIONS = new Set([\'md\', \'txt\', \'png\', \'jpg\', \'jpeg\', \'gif\', \'svg\', \'webp\', \'mp4\', \'mov\', \'webm\', \'pdf\']);',
+  'const INSTRUCTION_DOCUMENTS = [',
+  '  \'docs/CODING-STANDARDS.md\',',
+  '  \'docs/TESTING-STRATEGY.md\',',
+  '  \'docs/DESIGN-SYSTEM.md\',',
+  '  \'docs/ISSUE-TRACKER.md\',',
+  '  \'docs/DOC-SWEEP.md\',',
+  '  \'docs/SWEEP-TRIAGE.md\',',
+  '  \'docs/LOCAL-CI.md\',',
+  '  \'docs/packs/cli-infra.md\',',
+  '  \'docs/packs/ui-web.md\',',
+  '  \'docs/packs/api-data.md\',',
+  '  \'docs/packs/typescript.md\',',
+  '  \'docs/packs/python.md\',',
+  '];',
+  'const folded = (path) => path.normalize(\'NFC\').toLowerCase();',
+  '',
+  'function normalPath(path) {',
+  '  // eslint-disable-next-line no-control-regex -- Path validation must reject control bytes, including NUL.',
+  '  return typeof path === \'string\' && !/[\\\\:\\u0000-\\u001f\\u007f]/.test(path)',
+  '    && !path.split(\'/\').some((segment) => [\'\', \'.\', \'..\', \'.git\'].includes(segment.toLowerCase()));',
+  '}',
+  '',
+  'export function docsRouteRefusals(paths, manifestPaths, excludedDocuments = []) {',
+  '  const shared = new Set(manifestPaths.map(folded));',
+  '  const instructions = new Set([...INSTRUCTION_DOCUMENTS, ...excludedDocuments].map(folded));',
+  '  return paths.flatMap((path) => {',
+  '    let reason;',
+  '    if (!normalPath(path)) reason = \'not a normal relative path\';',
+  '    else if (!ROOT_DOCUMENTS.has(path) && !path.startsWith(\'docs/\')) reason = \'outside the documentation locations\';',
+  '    else if (!EXTENSIONS.has(path.match(/\\.([^./]+)$/)?.[1].toLowerCase())) reason = \'not a documentation or media file type\';',
+  '    // The five pack pages init writes are instruction pages; other documentation under docs/packs is admitted.',
+  '    else if (instructions.has(folded(path)) || /^(agents|claude)\\.md$/i.test(path.split(\'/\').at(-1))) reason = \'an instruction document\';',
+  '    else if (shared.has(folded(path))) reason = \'a shared factory file\';',
+  '    return reason ? [{ path, reason }] : [];',
+  '  });',
+  '}',
+  '',
+  'const REGULAR_MODES = [\'100644\', \'100755\'];',
+  '',
+  '// Git\'s object ID of a blob holding `data`, in the hash its object IDs of `length` characters use.',
+  'const blobId = (data, length) => createHash(length === 40 ? \'sha1\' : \'sha256\').update(`blob ${data.length}\\0`).update(data).digest(\'hex\');',
+  '',
+  '/**',
+  ' * The refusals of a change from `parent` to `commit` that touches the settings file, whose changed paths are `paths`;',
+  ' * none admits it as a settings save. `entryAt(commit, path)` gives a path\'s { mode, oid } at a commit or undefined',
+  ' * where it has none, `bytesOf(path, oid)` its exact bytes where they are UTF-8 text, and `blobOf(oid)` its bytes as',
+  ' * they are, since a seat\'s charter need not be UTF-8.',
+  ' */',
+  'function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf, blobOf }) {',
+  '  const refused = (reason) => [{ path: SETTINGS_PATH, reason }];',
+  '  const texts = [];',
+  '  for (const [side, at] of [[\'before\', parent], [\'after\', commit]]) {',
+  '    const entry = entryAt(at, SETTINGS_PATH);',
+  '    if (entry && entry.mode !== \'100644\') return refused(`not a regular non-executable file on the ${side} side`);',
+  '    texts.push(entry && bytesOf(SETTINGS_PATH, entry.oid).toString(\'utf8\'));',
+  '  }',
+  '  if (texts[1] === undefined) return refused(\'the after side has no settings file, which the settings save always writes\');',
+  '  const overrides = [];',
+  '  for (const [side, text] of [[\'before\', texts[0]], [\'after\', texts[1]]]) {',
+  '    try {',
+  '      overrides.push(JSON.stringify(seatsRecord(parseSettings(text, SETTINGS_PATH).seats)));',
+  '    } catch {',
+  '      return refused(`the ${side} side is not a settings file this copy of the shared workflow reads`);',
+  '    }',
+  '  }',
+  '  if (texts[1] !== `${JSON.stringify(JSON.parse(texts[1]), null, 2)}\\n`) return refused(\'the after side is not in the form the settings save writes\');',
+  '  let tiers;',
+  '  try {',
+  '    tiers = settingsChangeTiers(texts[0], texts[1]);',
+  '  } catch (error) {',
+  '    return refused(/** @type {Error} */ (error).message);',
+  '  }',
+  '  // The tiers compare the raw seats objects, so seats count as changed only where a stored override changed.',
+  '  if (overrides[0] === overrides[1]) tiers = tiers.filter(({ key }) => key !== \'seats\');',
+  '  if (tiers.length === 0) return refused(\'the settings file changes no setting\');',
+  '  const beyond = tiers.find(({ tier }) => tier !== 2);',
+  '  if (beyond) return refused(`${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save`);',
+  '',
+  '  const manifestEntry = entryAt(parent, MANIFEST_PATH);',
+  '  if (manifestEntry?.mode !== \'100644\') return refused(\'the parent commit has no regular manifest to render the seats by\');',
+  '  const manifestText = bytesOf(MANIFEST_PATH, manifestEntry.oid).toString(\'utf8\');',
+  '  let render;',
+  '  try {',
+  '    render = renderedSeats({',
+  '      manifest: parseManifest(manifestText, MANIFEST_PATH),',
+  '      settingsText: texts[1],',
+  '      read: (path) => {',
+  '        const entry = entryAt(parent, path);',
+  '        if (!entry || !REGULAR_MODES.includes(entry.mode)) throw new Error(`${path} is not a regular file at the parent commit`);',
+  '        return { data: blobOf(entry.oid), mode: entry.mode };',
+  '      },',
+  '    });',
+  '  } catch {',
+  '    return refused(\'its seats cannot be rendered over the parent commit\');',
+  '  }',
+  '  const expected = new Map(render.files);',
+  '  if (render.manifestText !== manifestText) expected.set(MANIFEST_PATH, { data: Buffer.from(render.manifestText), mode: \'100644\' });',
+  '  const others = paths.filter((path) => path !== SETTINGS_PATH);',
+  '  return [...new Set([...others, ...expected.keys()])].flatMap((path) => {',
+  '    const want = expected.get(path);',
+  '    const entry = others.includes(path) ? entryAt(commit, path) : undefined;',
+  '    if (want && entry && entry.mode === want.mode && entry.oid === blobId(want.data, entry.oid.length)) return [];',
+  '    return [{ path, reason: want ? \'not the seat or manifest the settings render\' : \'beside the settings file, a path the settings do not render\' }];',
+  '  });',
+  '}',
+  '',
+  'export function runDirectDocsGate(remoteSha, localSha, excludedDocuments = [], { git, manifestPaths }) {',
+  '  try {',
+  '    const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;',
+  '    if (!objectId.test(remoteSha) || !objectId.test(localSha) || remoteSha.length !== localSha.length) {',
+  '      throw new Error(\'two full hexadecimal object IDs of matching length are required\');',
+  '    }',
+  '    if (/^0+$/.test(remoteSha)) throw new Error(\'creating main is never a direct push\');',
+  '    if (/^0+$/.test(localSha)) throw new Error(\'deleting main is never a direct push\');',
+  '    if (remoteSha.toLowerCase() === localSha.toLowerCase()) throw new Error(\'the push carries no new commits\');',
+  '    if (!Array.isArray(manifestPaths) || !manifestPaths.every(normalPath)) throw new Error(\'malformed manifest paths\');',
+  '    if (!Array.isArray(excludedDocuments) || !excludedDocuments.every(normalPath)) throw new Error(\'malformed linked instruction paths\');',
+  '    // A read of `bytes` asks the runner for the output as a Buffer rather than UTF-8 text.',
+  '    const readGit = (args, refusal, bytes = false) => {',
+  '      const result = git([\'--no-replace-objects\', ...args], bytes);',
+  '      if (result.status !== 0 || result.error || result.signal || (bytes ? !Buffer.isBuffer(result.stdout) : typeof result.stdout !== \'string\')) {',
+  '        throw new Error(`${refusal}: ${result.error?.message || result.stderr?.trim() || result.signal || `Git exit ${result.status}`}`);',
+  '      }',
+  '      return result.stdout;',
+  '    };',
+  '    const entryAt = (commit, path) => {',
+  '      const output = readGit([\'ls-tree\', \'-z\', \'--full-tree\', commit, \'--\', path], \'reading a tree entry failed\');',
+  '      if (!output) return undefined;',
+  '      const [, mode, oid, listed] = output.match(/^(\\d{6}) \\w+ ([0-9a-f]+)\\t([^\\0]*)\\0$/) ?? [];',
+  '      if (listed !== path || oid.length !== localSha.length) throw new Error(\'malformed or truncated tree entry listing\');',
+  '      return { mode, oid };',
+  '    };',
+  '    // Git\'s output reaches this gate as UTF-8 text, so bytes are exact only where they hash back to their object ID.',
+  '    const bytesOf = (path, oid) => {',
+  '      const data = Buffer.from(readGit([\'cat-file\', \'blob\', oid], \'reading a file failed\'), \'utf8\');',
+  '      if (blobId(data, oid.length) !== oid) throw new Error(`${path} is not UTF-8 text, so it cannot be compared byte for byte`);',
+  '      return data;',
+  '    };',
+  '    const blobOf = (oid) => readGit([\'cat-file\', \'blob\', oid], \'reading a file failed\', true);',
+  '    readGit([\'merge-base\', \'--is-ancestor\', remoteSha, localSha], \'the push is not a fast-forward of main or Git could not check it\');',
+  '    const listing = readGit([\'rev-list\', \'--parents\', `${remoteSha}..${localSha}`], \'listing pushed commits failed\');',
+  '    if (!listing) throw new Error(\'the push carries no new commits\');',
+  '    if (!listing.endsWith(\'\\n\')) throw new Error(\'malformed or truncated pushed commit listing\');',
+  '    const commits = listing.slice(0, -1).split(\'\\n\').map((line) => line.split(\' \'));',
+  '    if (commits.some((row) => row.length < 2 || row.some((id) => !objectId.test(id) || id.length !== localSha.length))) {',
+  '      throw new Error(\'malformed pushed commit or parent object IDs\');',
+  '    }',
+  '    let changed = false;',
+  '    for (const [commit, ...parents] of commits) {',
+  '      // A merge may restore code from its first parent while rolling back another parent.',
+  '      for (const parent of parents) {',
+  '        const output = readGit([\'diff-tree\', \'--no-commit-id\', \'--name-only\', \'-r\', \'-z\', \'--no-renames\', \'--ignore-submodules=none\', parent, commit, \'--\'], \'listing changed paths failed\');',
+  '        if (output && !output.endsWith(\'\\0\')) throw new Error(\'malformed or truncated changed path listing\');',
+  '        const paths = output ? output.slice(0, -1).split(\'\\0\') : [];',
+  '        if (paths.some((path) => !path)) throw new Error(\'malformed changed path listing\');',
+  '        const refusals = paths.includes(SETTINGS_PATH)',
+  '          ? settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf, blobOf })',
+  '          : docsRouteRefusals(paths, manifestPaths, excludedDocuments);',
+  '        if (refusals.length) throw new Error(refusals.map(({ path, reason }) => `refused ${JSON.stringify(path)}: ${reason}`).join(\'\\n\'));',
+  '        changed ||= paths.length > 0;',
+  '      }',
+  '    }',
+  '    if (!changed) throw new Error(\'the push carries no documentation change\');',
+  '    const treeAt = (revision) => {',
+  '      const output = readGit([\'rev-parse\', \'--verify\', revision], \'reading a tree failed\');',
+  '      if (!output.endsWith(\'\\n\') || !objectId.test(output.slice(0, -1)) || output.length !== localSha.length + 1) {',
+  '        throw new Error(\'malformed or truncated tree object ID\');',
+  '      }',
+  '      return output;',
+  '    };',
+  '    if (treeAt(`${localSha}^{tree}`) !== treeAt(\'HEAD^{tree}\')) throw new Error(\'the pushed commit is not the checked-out content\');',
+  '    readGit([\'diff\', \'--quiet\', \'--ignore-submodules=none\', \'--\'], \'the working tree has uncommitted changes or Git could not check it\');',
+  '    readGit([\'diff\', \'--cached\', \'--quiet\', \'--ignore-submodules=none\', \'--\'], \'the index has uncommitted changes or Git could not check it\');',
+  '    return { status: 0, diagnostics: [] };',
+  '  } catch (error) {',
+  '    return { status: 1, diagnostics: [`docs-route: ${/** @type {Error} */ (error).message}; use the pull request route.`] };',
+  '  }',
+  '}',
+  '',
+  'if (import.meta.main) {',
+  '  try {',
+  '    const [remoteSha, localSha, ...excludedDocuments] = process.argv.slice(2);',
+  '    const manifestPaths = readManifest(process.cwd()).entries.map(({ path }) => path);',
+  '    const result = runDirectDocsGate(remoteSha, localSha, excludedDocuments, {',
+  '      git: (args, bytes) => (bytes ? spawnSync(\'git\', args) : spawnSync(\'git\', args, { encoding: \'utf8\' })),',
+  '      manifestPaths,',
+  '    });',
+  '    for (const diagnostic of result.diagnostics) console.error(diagnostic);',
+  '    process.exitCode = result.status;',
+  '  } catch (error) {',
+  '    console.error(`docs-route: ${/** @type {Error} */ (error).message}; use the pull request route.`);',
+  '    process.exitCode = 1;',
+  '  }',
+  '}',
+].join('\n') + '\n';
 const pathsOf = (items) => items.map((item) => item.path);
 
 // The parser closeout cleanup loads, by the paths this repository's manifest lists, so an install proves what every
@@ -3434,7 +3662,8 @@ test('installer and installed contract agree on the same repository shape exampl
 
 test('direct docs installation is write-once, decline-safe, and executable', async (t) => {
   const gate = 'scripts/gates/pre-push-main';
-  const customerPolicy = '{"customer": true}\n';
+  // A policy the engine reads, which init keeps: a held policy it cannot parse is refused where the gate is installed.
+  const customerPolicy = lanePolicyText(['docs/own-standard.md']);
   for (const directDocs of [true, false]) {
     const fx = fixture(t);
     write(fx.target, gate, '#!/bin/sh\nexit 99\n');
@@ -3544,6 +3773,7 @@ test('direct docs installation refuses unsafe paths and lane policy collisions b
   const cases = /** @type {[string, (fx: Fixture) => void, RegExp][]} */ ([
     ['gate directory', (fx) => mkdirSync(join(fx.target, gate), { recursive: true }), /pre-push-main/],
     ['policy directory', (fx) => mkdirSync(join(fx.target, LANE_POLICY), { recursive: true }), /lane-policy\.json/],
+    ['corrupt policy', (fx) => write(fx.target, LANE_POLICY, 'not json'), /\.agents\/lane-policy\.json: .+; put it right or move it aside, and run again\./],
     ['linked parent', (fx) => {
       mkdirSync(join(fx.base, 'outside'));
       mkdirSync(join(fx.target, 'scripts'));
@@ -3610,6 +3840,100 @@ test('direct docs installation refuses unsafe paths and lane policy collisions b
   assert.deepEqual(treeDigest(fx.target), before);
   assert.equal((await command(fx, answersFor(), [projectReply(7)])).code, 0);
   assert.equal(indexMode(fx, gate), '100755');
+});
+
+// new behaviour: the oracle is the plan's kept line, the starter gate and policy bytes written out by hand, and the verdict
+// of the lane gate on the pushes the old helper's rules differ on, after the three-file pull request the line names.
+test("init keeps an existing gate and helper, writes the lane policy where absent, and names the three-file pull request; after it the old helper's pdf and linked-page pushes are refused", async (t) => {
+  const gate = 'scripts/gates/pre-push-main';
+  const standard = 'docs/team-code.md';
+  const own = oldWrapper([standard]);
+
+  const fx = fixture(t);
+  write(fx.target, standard, '# Our coding standard\n\nSee the [team notes](team-notes.md).\n');
+  write(fx.target, 'docs/team-notes.md', '# Team notes\n');
+  write(fx.target, gate, own);
+  chmodSync(join(fx.target, gate), 0o755);
+  write(fx.target, HELPER, OLD_HELPER);
+  const run = await command(fx, answersFor({ codingStandards: standard }), [projectReply(BOARD.project)]);
+  const output = run.lines.join('\n');
+  assert.equal(run.code, 0, output);
+  assert.equal(read(fx.target, gate), own);
+  assert.equal(read(fx.target, HELPER), OLD_HELPER);
+  assert.equal(read(fx.target, LANE_POLICY), lanePolicyText([standard]));
+  assert.ok(run.lines.some((line) => line.startsWith(`${gate}: kept, it is your own gate; its behavior is unverified.`)), output);
+  assert.ok(run.lines.includes(HELPER_KEPT_LINE), output);
+
+  // No gate and a helper: the starter gate and the policy are written, and the helper is kept with the same line.
+  const bare = fixture(t);
+  write(bare.target, HELPER, OLD_HELPER);
+  const second = await command(bare, answersFor(), [projectReply(BOARD.project)]);
+  assert.equal(second.code, 0, second.lines.join('\n'));
+  assert.equal(read(bare.target, gate), STARTER_GATE);
+  assert.equal(read(bare.target, LANE_POLICY), lanePolicyText([]));
+  assert.equal(read(bare.target, HELPER), OLD_HELPER);
+  assert.ok(second.lines.includes(HELPER_KEPT_LINE), second.lines.join('\n'));
+
+  // The existing install holds the engine and the policy on main; the pull request then replaces the gate and deletes the helper.
+  const env = { ...fx.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@test.dev', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@test.dev' };
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', fx.target, '-c', 'commit.gpgSign=false', ...args], { encoding: 'utf8', env });
+    assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  cpSync(join(REPOSITORY, 'scripts/lane.mjs'), join(fx.target, 'scripts/lane.mjs'));
+  cpSync(join(REPOSITORY, 'scripts/lib'), join(fx.target, 'scripts/lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+  git('add', '--all');
+  git('commit', '-q', '-m', 'the install');
+  write(fx.target, gate, STARTER_GATE);
+  chmodSync(join(fx.target, gate), 0o755);
+  rmSync(join(fx.target, HELPER));
+  git('add', '--all');
+  git('commit', '-q', '-m', 'the three-file pull request');
+  const main = git('rev-parse', 'HEAD');
+
+  const judge = (what, files) => {
+    for (const [path, text] of Object.entries(files)) write(fx.target, path, text);
+    git('add', '--all');
+    git('commit', '-q', '-m', what);
+    const judged = spawnSync('sh', [gate, main, git('rev-parse', 'HEAD')], { cwd: fx.target, encoding: 'utf8', env });
+    git('reset', '--hard', '-q', main);
+    return judged;
+  };
+  for (const [what, path, text] of [['a pdf', 'docs/manual.pdf', '%PDF-1.4\n%%EOF\n'], ['a page the standard links', 'docs/team-notes.md', '# Team notes\n\nEdited.\n']]) {
+    const refused = judge(what, { [path]: text });
+    assert.equal(refused.status, 1, `${what}: ${refused.stdout}${refused.stderr}`);
+    assert.ok(refused.stderr.includes(`lane: refused ${path}: `), `${what}: ${refused.stderr}`);
+  }
+  const admitted = judge('plain prose', { 'docs/guide.md': '# Guide\n\nPlain prose.\n' });
+  assert.equal(admitted.status, 0, `${admitted.stdout}${admitted.stderr}`);
+});
+
+// new behaviour: the oracle is the plan's refusal sentence, the calls GitHub received and the tree before and after.
+test('init refuses a lane policy the engine cannot parse', async (t) => {
+  const refusal = /\.agents\/lane-policy\.json: .+; put it right or move it aside, and run again\./;
+  const unknownKey = lanePolicyText([]).replace('"schema": 1,', '"schema": 1,\n  "extra": true,');
+  for (const [what, bytes, cause] of /** @type {[string, string, RegExp][]} */ ([
+    ['text that is not JSON', 'not json', /JSON/],
+    ['a policy with a key the engine does not know', unknownKey, /extra/],
+  ])) {
+    for (const gate of [undefined, oldWrapper([])]) {
+      const fx = fixture(t);
+      write(fx.target, LANE_POLICY, bytes);
+      if (gate !== undefined) {
+        write(fx.target, 'scripts/gates/pre-push-main', gate);
+        write(fx.target, HELPER, OLD_HELPER);
+      }
+      const before = treeDigest(fx.base);
+      const run = await command(fx, CREATING, []);
+      const output = run.lines.join('\n');
+      assert.equal(run.code, 1, `${what}: ${output}`);
+      assert.deepEqual(run.calls, [], what);
+      assert.match(output, refusal, what);
+      assert.match(output, cause, what);
+      assert.deepEqual(treeDigest(fx.base), before, what);
+    }
+  }
 });
 
 const SETTINGS_MOVED = '.agents/factory-settings.json changed after the settings were shown';
@@ -3923,35 +4247,23 @@ test('a second run keeps a customised pack page byte for byte, names it as kept,
   assert.ok(lines.includes('docs/packs/python.md: kept, it is your own file.'), output);
 });
 
-test("ANTI-REGRESSION: a second run under the default gate keeps a helper that differs from the release's and names how to carry the release's refusal into it, and names nothing for a helper that matches", async (t) => {
-  const helper = 'scripts/lib/docs-route.mjs';
-  const notice = `${helper}: kept, it is your own file and differs from this release's helper, which keeps pack pages and the other instruction pages off the direct route. Compare it with the release's scripts/lib/init-docs-route.mjs and carry that refusal into yours through a pull request.`;
+test("ANTI-REGRESSION: a second run under the default gate keeps any helper byte for byte, whether or not it is the base's, and names the three-file pull request for it", async (t) => {
   const first = answersFor({ directDocs: true, packs: ['python'] });
   const second = answersFor({ directDocs: true, packs: ['python', 'cli-infra'] });
+  for (const held of [OLD_HELPER, '// an older helper\n']) {
+    const fx = packFixture(t);
+    await install(fx, first);
+    write(fx.target, HELPER, held);
+    const gate = read(fx.target, 'scripts/gates/pre-push-main');
 
-  const release = readFileSync(new URL('./init-docs-route.mjs', import.meta.url));
-  const fx = packFixture(t);
-  write(fx.source, 'scripts/lib/init-docs-route.mjs', release);
-  await install(fx, first);
-  const older = '// an older helper\n';
-  write(fx.target, helper, older);
-  const gate = read(fx.target, 'scripts/gates/pre-push-main');
-
-  const { code, lines } = await command(fx, second, [projectReply(BOARD.project)]);
-  const output = lines.join('\n');
-  assert.equal(code, 0, output);
-  assert.ok(readFileSync(join(fx.target, 'docs/packs/cli-infra.md')).equals(packTemplate('cli-infra')));
-  assert.equal(read(fx.target, helper), older);
-  assert.equal(read(fx.target, 'scripts/gates/pre-push-main'), gate);
-  assert.ok(lines.includes(notice), output);
-
-  const control = packFixture(t);
-  write(control.source, 'scripts/lib/init-docs-route.mjs', release);
-  await install(control, first);
-  write(control.target, helper, release);
-  const again = await command(control, second, [projectReply(BOARD.project)]);
-  assert.equal(again.code, 0, again.lines.join('\n'));
-  assert.ok(!again.lines.some((line) => line.startsWith(`${helper}: kept`)), again.lines.join('\n'));
+    const { code, lines } = await command(fx, second, [projectReply(BOARD.project)]);
+    const output = lines.join('\n');
+    assert.equal(code, 0, output);
+    assert.ok(readFileSync(join(fx.target, 'docs/packs/cli-infra.md')).equals(packTemplate('cli-infra')));
+    assert.equal(read(fx.target, HELPER), held);
+    assert.equal(read(fx.target, 'scripts/gates/pre-push-main'), gate);
+    assert.ok(lines.includes(HELPER_KEPT_LINE), output);
+  }
 });
 
 test('ANTI-REGRESSION: a second run under the default gate names no kept helper where the helper has been deleted', async (t) => {
