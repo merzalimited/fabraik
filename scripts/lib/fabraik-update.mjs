@@ -18,8 +18,8 @@ import { extractMarkdownLinks, resolveLinkTarget } from './doc-lint-links.mjs';
 import { manualSecurityLinkTargets } from './init-manual.mjs';
 import { parseSettings, seatsRecord } from './seat-settings.mjs';
 import { holdsHomeLock, runHomeUpdate } from './home-update.mjs';
-import { herdrSetupLine, sameDirectory } from './init.mjs';
-import { CODEX_CONFIG_NORMALIZATION_NOTICE, CODEX_CONFIG_PATH, mergeCodexCompaction } from './init-project-files.mjs';
+import { DIRECT_DOCS_GATE, LANE_POLICY_PATH, herdrSetupLine, sameDirectory } from './init.mjs';
+import { CODEX_CONFIG_NORMALIZATION_NOTICE, CODEX_CONFIG_PATH, mergeCodexCompaction, starterLanePolicy } from './init-project-files.mjs';
 
 const fold = (value) => value.normalize('NFC').toLowerCase();
 const DELIVERY_LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
@@ -370,7 +370,10 @@ export function planUpdate({ target, previous, next, expectedManifest }) {
   const after = rendered(next, current, `remove the named retired seat override from ${SETTINGS_PATH}, run node scripts/factory-sync.mjs --render, commit the resulting settings/seat/manifest, then retry the update`);
   if (!isDeepStrictEqual(local.seatDefaults, before.defaults)) throw new Error('seatDefaults differs from trusted old rendering; restore committed settings and render seat overrides with node scripts/factory-sync.mjs --render, then retry');
   const codex = current.runtimes.includes('codex');
-  const paths = [...new Set([...(codex ? [CODEX_CONFIG_PATH] : []), ...[...previous.manifest.entries, ...next.manifest.entries].map(({ path }) => path), MANIFEST_PATH, SETTINGS_PATH])];
+  // A gate this release runs reads the lane policy, so one that is absent is written; a present one is never changed.
+  // The update keeps no standards answers, so the starter policy names no linked document.
+  const writesPolicy = lstatSync(join(root, DIRECT_DOCS_GATE), { throwIfNoEntry: false })?.isFile() === true && capture(root, LANE_POLICY_PATH) === null;
+  const paths = [...new Set([...(codex ? [CODEX_CONFIG_PATH] : []), ...(writesPolicy ? [LANE_POLICY_PATH] : []), ...[...previous.manifest.entries, ...next.manifest.entries].map(({ path }) => path), MANIFEST_PATH, SETTINGS_PATH])];
   for (const path of paths) for (const other of paths) if (path !== other && (fold(path) === fold(other) || fold(path).startsWith(`${fold(other)}/`))) throw new Error(`${path}: old/new path collision with ${other}; use a release with compatible paths`);
   const captured = new Map();
   for (const path of paths) {
@@ -440,6 +443,7 @@ export function planUpdate({ target, previous, next, expectedManifest }) {
     if (!prior || !prior.data.equals(data) || modeChanged) writes.push({ path: entry.path, data, mode, prior, entry });
   }
   if (codexWrite) writes.push(codexWrite);
+  if (writesPolicy) writes.push({ path: LANE_POLICY_PATH, data: Buffer.from(starterLanePolicy([])), mode: 0o644, prior: undefined });
   // Inspect shared bytes first so an edited rendered seat reports its diff before the cleanliness refusal.
   if (proof.status) {
     const retiredStatus = retiredPaths.size ? pathStatus(root, [...retiredPaths]) : '';

@@ -323,8 +323,9 @@ const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
 const RAW_HTML = /<[A-Za-z/!?]/;
 const UNSAFE_SCHEME = /^(?:javascript|data|vbscript|file):/i;
-// A link destination: after `](`, or after a reference definition's `]:`, past whitespace and an opening `<`.
-const LINK_DESTINATIONS = [/\]\(\s*<?([^\s)>]*)/g, /^ {0,3}\[(?:[^\]\\\n]|\\.)+\]:\s*<?([^\s>]*)/gm];
+// A link destination: after `](`, or after a reference definition's `]:`, past whitespace and an opening `<`. A
+// definition's label may hold single line breaks, never a blank line.
+const LINK_DESTINATIONS = [/\]\(\s*<?([^\s)>]*)/g, /^ {0,3}\[(?:[^\]\\\n]|\\.|\n(?![ \t]*\n))+\]:\s*<?([^\s>]*)/gm];
 
 // The lines outside fenced blocks. A backtick fence's info string holds no backtick, and an unclosed fence runs to the
 // end of the text.

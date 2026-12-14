@@ -73,13 +73,13 @@ function seatRefusalReason(kind, path, { before, after }) {
   return null;
 }
 
-export function seatOf(path) {
+function seatOf(path) {
   const installed = path.startsWith(SOURCE_ROOT) ? path.slice(SOURCE_ROOT.length) : path;
   const kind = SEAT_KINDS.find((candidate) => candidate.path.test(installed));
   return kind ? { installed, kind } : null;
 }
 
-export function seatPairRefusalReason({ installed, kind }, blobs) {
+function seatPairRefusalReason({ installed, kind }, blobs) {
   const copy = blobs(installed);
   const source = blobs(`${SOURCE_ROOT}${installed}`);
   if (source.before !== copy.before || source.after !== copy.after) return 'a seat file whose source and installed copy differ';
@@ -106,7 +106,7 @@ function manifestRefusalReason(blob, admittedSeats) {
  * `{ before, after }`, each side the file's text at that commit or null where it is not a regular non-executable file;
  * it is asked only for a seat file, its source and the manifest.
  */
-export function seatPathRefusals(paths, blobs, otherReason) {
+function seatPathRefusals(paths, blobs, otherReason) {
   const seatReasons = new Map();
   for (const path of paths) {
     const seat = seatOf(path);
@@ -130,7 +130,7 @@ export function seatPathRefusals(paths, blobs, otherReason) {
  * in the plain form with maxTurns a safe integer. A pushed manifest that is absent, unparsable, holds no entry
  * list or no entry for a seat gives false; a failed read of it throws, as in `seatPathRefusals`.
  */
-export function settingOnlySeatChange(paths, blobs) {
+function settingOnlySeatChange(paths, blobs) {
   const seats = paths.map(seatOf);
   if (!seats.some(Boolean) || paths.some((path, i) => !seats[i] && path !== MANIFEST_PATH)) return false;
   const pushedManifest = blobs(MANIFEST_PATH).after;
@@ -167,7 +167,7 @@ function keepsSettings(installed, before, after) {
  * The refusals of the companions of a settings save: none admits them, that is, they are a setting-only seat change.
  * `blobs` is as in `seatPathRefusals`.
  */
-export function companionRefusals(companions, blobs) {
+function companionRefusals(companions, blobs) {
   if (companions.length === 0 || settingOnlySeatChange(companions, blobs)) return [];
   return companions.map((path) => ({ path, reason: COMPANION_REASON }));
 }
@@ -206,7 +206,7 @@ function unreadSettingsSide(before, after) {
  * Why a change to the settings file is no settings save, or null where it is one. Each side is the file's text at
  * that commit, undefined where the commit has none and null where its entry is not a regular non-executable file.
  */
-export function settingsRefusalReason({ before, after }) {
+function settingsRefusalReason({ before, after }) {
   if (before === null || after === null) return `not a regular non-executable file on the ${before === null ? 'before' : 'after'} side`;
   if (after === undefined) return 'the after side has no settings file, which the settings save always writes';
   const unread = unreadSettingsSide(before, after);
@@ -226,7 +226,7 @@ export function settingsRefusalReason({ before, after }) {
 const REGULAR_MODES = ['100644', '100755'];
 
 // Git's object ID of a blob holding `data`, in the hash its object IDs of `length` characters use.
-export const blobId = (data, length) => createHash(length === 40 ? 'sha1' : 'sha256').update(`blob ${data.length}\0`).update(data).digest('hex');
+const blobId = (data, length) => createHash(length === 40 ? 'sha1' : 'sha256').update(`blob ${data.length}\0`).update(data).digest('hex');
 
 /**
  * The refusals of a change from `parent` to `commit` that touches the settings file, whose changed paths are `paths`;
@@ -235,7 +235,7 @@ export const blobId = (data, length) => createHash(length === 40 ? 'sha1' : 'sha
  * { mode, oid } at a commit or undefined where it has none, `bytesOf(path, oid)` its exact bytes where they are UTF-8
  * text, and `blobOf(oid)` its bytes as they are, since a seat's charter need not be UTF-8.
  */
-export function settingsSaveRefusals(paths, parent, commit, { settingsAt, entryAt, bytesOf, blobOf }) {
+function settingsSaveRefusals(paths, parent, commit, { settingsAt, entryAt, bytesOf, blobOf }) {
   const refused = (reason) => [{ path: SETTINGS_PATH, reason }];
   const texts = [];
   for (const [side, at] of [['before', parent], ['after', commit]]) {

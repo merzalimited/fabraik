@@ -9,7 +9,8 @@
 // entryAt(commit, path). settingsAt gives the settings file's text as the moved judge decodes it, undefined where the
 // commit has none and null where it is not a regular non-executable file; entryAt gives `{ mode, oid }` for a path in
 // the commit's tree or undefined where it has none, with the bytes through readBlob(oid). An optional `tooLarge` lists
-// the instruction files too large to read on any judged tree; while it holds one, every prose path is refused.
+// the instruction files left unread on any judged tree, too large or a symlink; while it holds one, every prose path
+// is refused.
 // Malformed input throws; an entry of the right shape whose path is unsafe is `code`, never a throw.
 //
 // Recognizers claim entries in registry order, each seeing only what the earlier ones left. An unclaimed entry, a
@@ -39,9 +40,18 @@ const SOURCE_PREFIX = 'src/';
 const ASSET_EXTENSIONS = new Set(['svg', 'png', 'jpg', 'jpeg', 'gif', 'webp']);
 const PROSE_EXTENSIONS = new Set(['md', 'txt']);
 
-// The guard floor, folded: the lane engine and its policy, the gates, the hooks and the workflows. A path matches
-// as written or with `src/` stripped.
-const GUARD_PATHS = new Set(['scripts/lane.mjs', '.agents/lane-policy.json', '.claude/settings.json', '.codex/hooks.json']);
+// The guard floor, folded: the lane engine, its imports and its policy, the gates, the hooks and the workflows. A path
+// matches as written or with `src/` stripped.
+const GUARD_PATHS = new Set([
+  'scripts/lane.mjs',
+  '.agents/lane-policy.json',
+  '.claude/settings.json',
+  '.codex/hooks.json',
+  'scripts/lib/runtimes.mjs',
+  'scripts/lib/factory-sync.mjs',
+  'scripts/lib/check-agents.mjs',
+  'scripts/lib/seat-settings.mjs',
+]);
 const GUARD_FOLDERS = [
   'scripts/lib/lane/',
   'scripts/gates/',
@@ -226,7 +236,7 @@ const prose = {
       const folded = /** @type {string} */ (normalPath(entry.path));
       if (!PROSE_EXTENSIONS.has(extensionOf(folded)) || !inLocation(folded, policy.prose) || !plainFile(entry)) continue;
       if (context.tooLarge?.length) {
-        refusals.push({ path: entry.path, reason: 'instruction file too large to read' });
+        refusals.push({ path: entry.path, reason: 'an instruction file the lane cannot read, too large or a symlink' });
         continue;
       }
       const chain = context.instructionChain(folded);
@@ -272,6 +282,7 @@ export function classify({ diffs, policy, context }) {
   };
   const kinds = new Set();
   const prosePaths = [];
+  const proseEntries = [];
   let lane = 'document';
   let failed = false;
   let reviewOnly = false;
@@ -303,7 +314,10 @@ export function classify({ diffs, policy, context }) {
         const folded = /** @type {string} */ (normalPath(entry.path));
         if (recognizer === guard) note({ path: entry.path, reason: 'a guard-floor path' });
         if (!policy.direct.includes(recognizer.kind)) notDirect.push({ path: entry.path, reason: `${recognizer.kind} is not on this repository's direct route` });
-        if (recognizer === prose) prosePaths.push(folded);
+        if (recognizer === prose) {
+          prosePaths.push(folded);
+          proseEntries.push(entry.path);
+        }
         if (recognizer === inertAsset && reviewAssetAt(folded, policy)) {
           note({ path: entry.path, reason: 'a review-only asset' });
           reviewOnly = true;
@@ -331,8 +345,12 @@ export function classify({ diffs, policy, context }) {
   const empty = diffs[diffs.length - 1].entries.length === 0;
   if (empty) lane = higher(lane, 'code');
   const kindList = RECOGNIZERS.map(({ kind }) => kind).filter((kind) => kinds.has(kind));
-  const direct = !empty && !failed && !reviewOnly && kindList.every((kind) => policy.direct.includes(kind));
-  return { lane, route: routeOf(lane, kindList, prosePaths, policy, empty), direct, kinds: kindList, reasons };
+  const route = routeOf(lane, kindList, prosePaths, policy, empty);
+  const mixedSeat = lane === 'document' && route === 'code';
+  const onDirectRoute = kindList.every((kind) => policy.direct.includes(kind));
+  if (mixedSeat && onDirectRoute) for (const path of proseEntries) note({ path, reason: 'a seat change mixed with a document change' });
+  const direct = !empty && !failed && !reviewOnly && !mixedSeat && onDirectRoute;
+  return { lane, route, direct, kinds: kindList, reasons };
 }
 
 function routeOf(lane, kinds, prosePaths, policy, empty) {

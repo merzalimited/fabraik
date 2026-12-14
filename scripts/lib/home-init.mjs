@@ -45,22 +45,22 @@ export function readLock(root) {
   return parseLock(bytes);
 }
 
-// Throws the refusal sentence where the Home holds a lane policy the engine cannot parse; an absent policy passes.
-function judgePolicy(root) {
+// Throws the refusal sentence where the Home holds a lane policy the engine would refuse; an absent policy passes.
+function judgePolicy(root, env) {
   if (lstatSync(join(root, LANE_POLICY_PATH), { throwIfNoEntry: false }) === undefined) return;
-  const refusal = lanePolicyRefusal(readRegular(root, LANE_POLICY_PATH).toString('utf8'));
+  const refusal = lanePolicyRefusal(root, readRegular(root, LANE_POLICY_PATH), env);
   if (refusal !== null) throw new Error(refusal);
 }
 
 // Judges the Home file at `path` that this run did not publish, which it adopts only if it is valid.
-function judgeWinner(root, path, release) {
+function judgeWinner(root, path, release, env) {
   if (path === LOCK_PATH) {
     const problem = lockProblem(parseLock(readRegular(root, LOCK_PATH)), release);
     if (problem !== null) throw new Error(problem);
   } else if (path === PROJECT_LIST_PATH) {
     homeRepositories(root);
   } else if (path === LANE_POLICY_PATH) {
-    judgePolicy(root);
+    judgePolicy(root, env);
   } else {
     settingsWithSeats(readSettingsFile(root), release.manifest);
   }
@@ -111,7 +111,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     homeRepositories(root);
     settingsText = readSettingsFile(root);
     readSettingsHeader(settingsText, SETTINGS_PATH);
-    judgePolicy(root);
+    judgePolicy(root, env);
     gitDir = git(['rev-parse', '--absolute-git-dir']).trim();
     head = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', env }).stdout.trim();
     // A detached HEAD passes (exit 1); a HEAD naming a ref outside refs/heads/ is no branch to commit the lock to.
@@ -202,7 +202,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
       }
     }
     // Every Home path this run did not publish is judged against the release before anything is committed, whoever wrote it. A file edited after this judgement and before the commit is a known race limit.
-    for (const [path] of files) if (!published.includes(path)) judgeWinner(root, path, release);
+    for (const [path] of files) if (!published.includes(path)) judgeWinner(root, path, release, env);
   } catch (error) {
     const stagingLine = staging === undefined ? undefined : removeStaging();
     if (published.length === 0) refuse(message(error));

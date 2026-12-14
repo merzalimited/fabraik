@@ -26,7 +26,7 @@ import { parseArgs } from 'node:util';
 import { escapeReceiptField, worklogFileName } from '../run-log.mjs';
 import { parseReceiptAnyScope } from './run-receipt.mjs';
 import { longRealpath } from './factory-sync.mjs';
-import { homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
+import { admittedHomeJob, homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
 import { readFetchedSettings } from './merge-evidence.mjs';
 import { isNativeAgentPath, timestamp } from './review-pair-native.mjs';
@@ -1466,10 +1466,10 @@ const LOCK_PATH = '.agents/fabraik-lock.json';
 const LOCK_LIMIT = 4096;
 const LOCK_DIGEST = /^sha256:[0-9a-f]{64}$/;
 
-/** @typedef {{ route: string, floor: Tier, summary: string, productMain: string | null }} Lane */
+/** @typedef {{ route: string, floor: Tier, summary: string, productMain: string | null, head: string }} Lane */
 
-/** @param {string} cause @returns {Lane} */
-const unavailableLane = (cause) => ({ route: 'unavailable', floor: 'code', summary: `Lane: unavailable (${cause})`, productMain: null });
+/** @param {string} cause @param {{ productMain: string | null, head: string }} pins @returns {Lane} */
+const unavailableLane = (cause, pins) => ({ route: 'unavailable', floor: 'code', summary: `Lane: unavailable (${cause})`, ...pins });
 
 /**
  * The release cache folder of a Home's lock digest: the platform rule of `cacheRoot` in home-release.mjs, which a shared
@@ -1488,10 +1488,9 @@ function releaseFolder(env, digest) {
   return join(base, 'fabraik', 'releases', digest.replace(':', '-'));
 }
 
-/** The digest of the lock at `spec`: init and check validate the rest of it. @param {string} bytes @param {string} spec */
-function lockDigest(bytes, spec) {
+/** The digest of the lock at `spec`: init and check validate the rest of it. @param {Buffer} raw @param {string} spec */
+function lockDigest(raw, spec) {
   const fail = (cause) => new InputError(`${spec}: ${cause}`);
-  const raw = Buffer.from(bytes);
   if (raw.length > LOCK_LIMIT) throw fail(`the lock is larger than ${LOCK_LIMIT} bytes`);
   /** @type {unknown} */
   let record;
@@ -1521,7 +1520,8 @@ function unpackEngine(root, env, productMain, scratch) {
 /**
  * The lane route of the job at `root`, as the engine on fetched main judges it: a Home job's engine is the release cache
  * its Home's locked main names, never `FABRAIK_WORKFLOW_ROOT`. Every Git call runs under the scrubbed `env`, and the engine
- * gets full object IDs, pinned once; a verdict bound to other IDs is refused. No engine is the `unavailable` route.
+ * gets full object IDs, pinned once; a verdict bound to other IDs is refused. No engine is the `unavailable` route. A
+ * checkout at a Home project's position that the Home refuses throws before any engine is chosen.
  * @param {string} root @param {NodeJS.ProcessEnv} env the environment `trustedGitEnv` returned
  * @returns {Lane}
  */
@@ -1530,10 +1530,16 @@ function laneOf(root, env) {
   const productMain = pin(root, 'origin/main');
   const head = pin(root, 'HEAD');
   if (!isCommitId(head)) throw new InputError('unreadable git repository state (HEAD)');
-  if (!isCommitId(productMain)) return unavailableLane('origin/main is not fetched');
-  const job = homeJobOf(root);
+  let job;
+  try {
+    job = admittedHomeJob(root);
+  } catch (error) {
+    throw new InputError(messageOf(error));
+  }
+  const pins = { productMain: isCommitId(productMain) ? productMain : null, head };
+  if (!isCommitId(productMain)) return unavailableLane('origin/main is not fetched', pins);
   const homeMain = job === null ? null : pin(job.home, 'origin/main');
-  if (job !== null && !isCommitId(homeMain)) return unavailableLane("the Home's origin/main is not fetched");
+  if (job !== null && !isCommitId(homeMain)) return unavailableLane("the Home's origin/main is not fetched", pins);
 
   const scratch = mkdtempSync(join(tmpdir(), 'job-evidence-lane-'));
   try {
@@ -1542,15 +1548,16 @@ function laneOf(root, env) {
     let release = null;
     if (job === null) {
       folder = unpackEngine(root, env, productMain, scratch);
-      if (folder === null) return unavailableLane('fetched main holds no scripts/lane.mjs');
+      if (folder === null) return unavailableLane('fetched main holds no scripts/lane.mjs', pins);
     } else {
       const spec = `${homeMain}:${LOCK_PATH}`;
-      if (gitRun(job.home, env, ['cat-file', '-e', spec]) === null) return unavailableLane(`the Home's main holds no ${LOCK_PATH}`);
-      const bytes = gitRun(job.home, env, ['show', spec]);
-      if (bytes === null) throw new InputError(`${spec} is unreadable`);
-      release = lockDigest(bytes, spec);
+      if (gitRun(job.home, env, ['cat-file', '-e', spec]) === null) return unavailableLane(`the Home's main holds no ${LOCK_PATH}`, pins);
+      // Read as bytes, so the lock's strict UTF-8 check sees what the Home holds.
+      const shown = spawnSync('git', ['show', spec], { cwd: job.home, env });
+      if (shown.error || shown.status !== 0) throw new InputError(`${spec} is unreadable`);
+      release = lockDigest(shown.stdout, spec);
       folder = releaseFolder(env, release);
-      if (!existsSync(join(folder, LANE_ENGINE))) return unavailableLane(`the release cache ${folder} holds no scripts/lane.mjs`);
+      if (!existsSync(join(folder, LANE_ENGINE))) return unavailableLane(`the release cache ${folder} holds no scripts/lane.mjs`, pins);
     }
 
     const pinned = { main: productMain, head, ...(job === null ? {} : { policyMain: homeMain }) };
@@ -1583,6 +1590,7 @@ function laneOf(root, env) {
       route,
       floor: ROUTE_FLOOR[route],
       productMain,
+      head,
       summary: `Lane: ${verdict.lane} route=${route} main=${productMain} head=${head} policy=${binding.policy}` +
         (release === null ? '' : ` homeMain=${homeMain} release=${release}`),
     };
@@ -1672,12 +1680,13 @@ export function owedConvergenceChecks(strategyText, changedPaths, inertRoute = f
 }
 
 /**
- * Reads the testing strategy and the paths the branch changed since its merge base, and derives the owed convergence
- * checks; an absent strategy is `unavailable`, never "nothing owed". Under route `inert` the strategy is the one on fetched
- * main, read under the scrubbed `gitEnv`, never the worktree's; any other route reads `<root>/docs/TESTING-STRATEGY.md`.
- * @param {string} root @param {string} base @param {NodeJS.ProcessEnv} env @param {NodeJS.ProcessEnv} gitEnv @param {Lane} lane
+ * Reads the testing strategy and the paths the branch changed between the merge base and the lane's pinned head, and
+ * derives the owed convergence checks; an absent strategy is `unavailable`, never "nothing owed". Under route `inert` the
+ * strategy is the one on fetched main, never the worktree's; any other route reads `<root>/docs/TESTING-STRATEGY.md`.
+ * Every Git read runs under the scrubbed `gitEnv`, so a replacement object cannot shrink the changed paths.
+ * @param {string} root @param {string} base @param {NodeJS.ProcessEnv} gitEnv @param {Lane} lane
  */
-function readOwedConvergenceChecks(root, base, env, gitEnv, lane) {
+function readOwedConvergenceChecks(root, base, gitEnv, lane) {
   const inertRoute = lane.route === 'inert';
   let strategy;
   if (inertRoute) {
@@ -1694,8 +1703,8 @@ function readOwedConvergenceChecks(root, base, env, gitEnv, lane) {
       throw new InputError(`testing strategy ${strategyPath} is unreadable (${messageOf(error)})`);
     }
   }
-  const changed = gitRun(root, env, ['diff', '-z', '--name-only', '--no-renames', base, 'HEAD']);
-  if (changed === null) throw new InputError(`unreadable changed paths between ${shortHead(base)} and HEAD`);
+  const changed = gitRun(root, gitEnv, ['diff', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', base, lane.head]);
+  if (changed === null) throw new InputError(`unreadable changed paths between ${shortHead(base)} and ${shortHead(lane.head)}`);
   return owedConvergenceChecks(strategy, changed.split('\0').filter((path) => path !== ''), inertRoute);
 }
 
@@ -1707,9 +1716,10 @@ function readOwedConvergenceChecks(root, base, env, gitEnv, lane) {
  */
 function runPreReview({ evidence, pending, worklog }, before, { cwd, env, gitEnv, lane, output }) {
   const declaration = readDeclaration(evidence, cwd);
-  const base = gitRun(cwd, env, ['merge-base', 'origin/main', 'HEAD'])?.trim() ?? '';
+  if (lane.head !== before.head) throw new InputError(`HEAD moved from the lane's pinned head ${shortHead(lane.head)}; rerun`);
+  const base = lane.productMain === null ? '' : gitRun(cwd, gitEnv, ['merge-base', lane.productMain, lane.head])?.trim() ?? '';
   if (!COMMIT_RE.test(base)) throw new InputError('unreadable git repository state (no merge base with origin/main)');
-  const convergence = readOwedConvergenceChecks(before.root, base, env, gitEnv, lane);
+  const convergence = readOwedConvergenceChecks(before.root, base, gitEnv, lane);
   const { parsedLog, worklogAbsent } = loadWorklog(before.root, before.branch, worklog, cwd);
   const receiptAt = new Map(parsedLog.receipts.map((receipt) => [receipt.line, receipt]));
   const triplets = declaration.mutations.map((mutation, index) => {

@@ -8,7 +8,8 @@
 //                               is a failed Git read, a malformed diff record or an invalid policy, exit 2 a usage error.
 //
 // runGate(argv, env, io) and runVerdict(argv, env, io) return the exit code. `io` is { git, stdout, stderr }, where
-// git(args, input?) returns spawnSync's result with Buffer output; the default runs real Git under trustedGitEnv(env).
+// git(args, input?) returns spawnSync's result with Buffer output; the default runs real Git under trustedGitEnv(env),
+// keeping the hook's GIT_DIR and GIT_WORK_TREE for the gate alone.
 // Each command judges every introduced commit against each of its parents, then the whole change; the policy is the
 // lane policy at main, an absent one the empty policy. Every Git call turns replacement objects off, and every output
 // is parsed strictly, so a failed or truncated read refuses rather than judging less.
@@ -40,30 +41,35 @@ const PUSH_ROUTE = 'use the pull request route.';
 const fold = (path) => path.normalize('NFC').toLowerCase();
 // A message as one line, so each refusal stays one `lane:` line.
 const oneLine = (text) => text.trim().replace(/\s*\n\s*/g, ' ');
+// eslint-disable-next-line no-control-regex -- a path holding a control character would break its refusal line
+const CONTROL = /[\u0000-\u001f\u007f]/;
+// A path as one safe line: escaped where it holds a control character.
+const shownPath = (path) => (CONTROL.test(path) ? JSON.stringify(path) : path);
 
-/** The environment real Git runs under: none of Git's repository-scoped variables but GIT_DIR and GIT_WORK_TREE, which
- * name the judged repository as the hook sets them, and replacement objects off. */
-export function trustedGitEnv(env) {
+/** The environment real Git runs under: none of Git's repository-scoped variables, and replacement objects off. With
+ * `keepRepo`, which only the gate passes, GIT_DIR and GIT_WORK_TREE stay, naming the judged repository as the hook sets
+ * them; anywhere else an inherited one would redirect the judged repository. */
+export function trustedGitEnv(env, { keepRepo = false } = {}) {
   const listed = spawnSync('git', ['rev-parse', '--local-env-vars'], { env, encoding: 'utf8' });
   if (listed.status !== 0 || !listed.stdout.endsWith('\n')) {
     throw new Error(`git rev-parse --local-env-vars failed (${listed.error?.message ?? (oneLine(listed.stderr ?? '') || `exit ${listed.status ?? listed.signal}`)})`);
   }
   const trusted = { ...env };
   for (const name of listed.stdout.split('\n').filter(Boolean)) delete trusted[name];
-  for (const name of ['GIT_DIR', 'GIT_WORK_TREE']) if (env[name] !== undefined) trusted[name] = env[name];
+  if (keepRepo) for (const name of ['GIT_DIR', 'GIT_WORK_TREE']) if (env[name] !== undefined) trusted[name] = env[name];
   return { ...trusted, GIT_NO_REPLACE_OBJECTS: '1' };
 }
 
 /** @typedef {{ status: number | null, stdout: Buffer, stderr: Buffer | string, error?: Error, signal?: string | null }} GitResult */
 /** @typedef {{ git: (args: string[], input?: string) => GitResult, stdout: (text: string) => void, stderr: (text: string) => void }} Io */
 
-/** @returns {Io} */
-function launcherIo(env) {
+/** @param {NodeJS.ProcessEnv} env @param {{ keepRepo?: boolean }} [options] @returns {Io} */
+function launcherIo(env, options) {
   /** @type {Record<string, string | undefined> | undefined} */
   let trusted;
   return {
     git: (args, input) => {
-      trusted ??= trustedGitEnv(env);
+      trusted ??= trustedGitEnv(env, options);
       return spawnSync('git', args, { env: trusted, input, maxBuffer: MAX_OUTPUT });
     },
     stdout: (text) => process.stdout.write(text),
@@ -195,6 +201,19 @@ function repository(git, length, folder) {
 }
 
 /**
+ * The text of lane policy bytes as the engine decodes them: strict UTF-8, any byte-order mark kept so the parse refuses
+ * it. Bytes that are not UTF-8 throw `<label> is not UTF-8 text`.
+ * @param {Buffer} bytes @param {string} label
+ */
+export function policyText(bytes, label) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error(`${label} is not UTF-8 text`);
+  }
+}
+
+/**
  * The policy at `commit`: the empty policy where it holds none, else the parsed file, selected for `product` where one
  * is named.
  * @param {ReturnType<typeof repository>} repo
@@ -206,13 +225,7 @@ function policyAt(repo, commit, product) {
   if (entry === undefined) return { policy: EMPTY_POLICY, digest: policyDigest(null, product) };
   if (entry.mode !== '100644') throw new Error(`${LANE_POLICY} at ${commit} is not a regular non-executable file`);
   const bytes = repo.blob(entry.oid);
-  let text;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    throw new Error(`${LANE_POLICY} at ${commit} is not UTF-8 text`);
-  }
-  const parsed = parsePolicy(text);
+  const parsed = parsePolicy(policyText(bytes, `${LANE_POLICY} at ${commit}`));
   return { policy: product === undefined ? parsed : selectPolicy(parsed, product), digest: policyDigest(bytes, product) };
 }
 
@@ -237,7 +250,7 @@ function judge(repo, { base, head, main, policy }) {
       const listing = repo.listing(tree);
       const readable = [...listing].filter(([path, { mode }]) => READABLE.test(path) && REGULAR_MODES.includes(mode));
       repo.prefetch(readable.map(([, { oid }]) => oid));
-      return instructionSet({
+      const chains = instructionSet({
         paths: [...listing.keys()],
         readText: (path) => {
           const entry = listing.get(path);
@@ -246,6 +259,9 @@ function judge(repo, { base, head, main, policy }) {
         manifestPaths: repo.manifest(tree).entries.map(({ path }) => path),
         policy,
       });
+      // A reached symlink is never read, so it could hide its target's edges: it escalates as an unread large file does.
+      for (const [path, { mode }] of listing) if (mode === '120000' && READABLE.test(path) && chains.has(fold(path))) chains.tooLarge.push(path);
+      return chains;
     });
     return closures;
   };
@@ -280,7 +296,8 @@ function judge(repo, { base, head, main, policy }) {
 const isObjectId = (value) => typeof value === 'string' && OBJECT_ID.test(value);
 
 /** @param {string[]} argv @param {NodeJS.ProcessEnv} env @param {Io} [io] */
-export function runGate(argv, env, io = launcherIo(env)) {
+export function runGate(argv, env, io = launcherIo(env, { keepRepo: true })) {
+  // Known limit: paths inside a reason's instruction chain are written unescaped; a chain comes from main's tree.
   const say = (reason) => {
     io.stderr(`lane: ${reason}; ${PUSH_ROUTE}\n`);
     return 1;
@@ -299,7 +316,7 @@ export function runGate(argv, env, io = launcherIo(env)) {
     const { policy } = policyAt(repo, remote);
     result = judge(repo, { base: remote, head: local, main: remote, policy });
     if (result.route === 'no-op' || !result.direct) {
-      for (const { path, reason } of result.reasons) io.stderr(`lane: refused ${path}: ${reason}.\n`);
+      for (const { path, reason } of result.reasons) io.stderr(`lane: refused ${shownPath(path)}: ${reason}.\n`);
       if (result.route === 'no-op') return say('the whole push makes no change on main, so there is no documentation change to admit');
       io.stderr(`lane: refused; ${PUSH_ROUTE}\n`);
       return 1;

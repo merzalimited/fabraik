@@ -18,11 +18,12 @@ const PROSE = /\.(?:md|txt)$/;
 const CONFIGURATION = /\.(?:ya?ml|toml)$/;
 const SCHEME = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 
-const INLINE_LINK = /\]\(\s*<?([^\s)>]+)/g;
-const DEFINITION = /^ {0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gm;
+// An angle-bracket destination is read whole to its closing `>`, so it may hold a space.
+const INLINE_LINK = /\]\(\s*(?:<([^<>\n]+)>|<?([^\s)>]+))/g;
+const DEFINITION = /^ {0,3}\[[^\]]+\]:\s*(?:<([^<>\n]+)>|<?(\S+?)>?(?:\s|$))/gm;
 const IMPORT = /(?:^|\s)@([^\s`]+)/g;
 // eslint-disable-next-line no-useless-escape -- the bracket class lists the delimiters a path token stops at
-const TOKEN = /[^\s`()<>\[\]"'|,;]+\.(?:md|txt)(?![A-Za-z0-9_])/g;
+const TOKEN = /[^\s`()<>\[\]"'|,;]+\.(?:md|txt)(?![A-Za-z0-9_])/gi;
 
 const fold = (path) => path.normalize('NFC').toLowerCase();
 const SOURCE_PREFIX = 'src/';
@@ -61,7 +62,7 @@ function targets(text, configuration) {
   const found = new Set();
   const patterns = configuration ? [TOKEN] : [INLINE_LINK, DEFINITION, IMPORT, TOKEN];
   for (const pattern of patterns) {
-    for (const match of text.matchAll(pattern)) found.add((match[1] ?? match[0]).replace(/^@/, ''));
+    for (const match of text.matchAll(pattern)) found.add((match[1] ?? match[2] ?? match[0]).replace(/^@/, ''));
   }
   return [...found].filter((target) => !SCHEME.test(target));
 }

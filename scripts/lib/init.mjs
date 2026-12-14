@@ -89,6 +89,7 @@ import {
 } from './init-project-files.mjs';
 import { featureSummary, settingsSummary } from './init-features.mjs';
 import { SETTINGS_PATH, checkContained, coordinatorRuntimesOf, isRecord, kindOf, leftOutCause, readSettingsHeader, treeSettings } from './runtimes.mjs';
+import { policyText } from './lane/command.mjs';
 import { parsePolicy } from './lane/policy.mjs';
 import { parseSettings } from './seat-settings.mjs';
 
@@ -107,7 +108,7 @@ const WORKFLOW_PATH = '.github/workflows/tests.yml';
 const LOCK_PATH = '.agents/fabraik-lock.json';
 const IGNORE_PATH = '.gitignore';
 const ATTRIBUTES_PATH = '.gitattributes';
-const DIRECT_DOCS_GATE = 'scripts/gates/pre-push-main';
+export const DIRECT_DOCS_GATE = 'scripts/gates/pre-push-main';
 const DIRECT_DOCS_HELPER = 'scripts/lib/docs-route.mjs';
 export const LANE_POLICY_PATH = '.agents/lane-policy.json';
 const CUSTOMER_GATE_ENTRY = { path: DIRECT_DOCS_GATE, executable: true };
@@ -226,14 +227,25 @@ const holdsFile = (root, path) => {
 
 const textAt = (root, path) => (holdsFile(root, path) ? readFileSync(join(root, path), 'utf8') : undefined);
 
-// The sentence refusing a lane policy the engine cannot parse, or null where the text parses or there is none.
-export function lanePolicyRefusal(text) {
-  if (text === undefined) return null;
+// The sentence refusing the lane policy `bytes` held at `root` where the engine would refuse it, or null where it would
+// read it or there is none: a regular non-executable file of strict UTF-8 that parses. Where the file system keeps no
+// executable bit, the mode is the one the index records, as the gate's mode check reads it.
+export function lanePolicyRefusal(root, bytes, env) {
+  if (bytes === undefined) return null;
+  const refuse = (cause) => `${LANE_POLICY_PATH}: ${cause}; put it right or move it aside, and run again.`;
+  let executable;
+  if (honoursFileModes(root)) executable = (lstatSync(join(root, LANE_POLICY_PATH)).mode & 0o111) !== 0;
+  else {
+    const indexed = spawnSync('git', ['-C', root, 'ls-files', '--stage', '-z', '--', LANE_POLICY_PATH], { encoding: 'utf8', env });
+    if (indexed.status !== 0) return refuse('its index mode could not be read');
+    executable = indexed.stdout.startsWith('100755 ');
+  }
+  if (executable) return refuse('it is not a regular non-executable file');
   try {
-    parsePolicy(text);
+    parsePolicy(policyText(bytes, 'it'));
     return null;
   } catch (error) {
-    return `${LANE_POLICY_PATH}: ${/** @type {Error} */ (error).message}; put it right or move it aside, and run again.`;
+    return refuse(/** @type {Error} */ (error).message);
   }
 }
 
@@ -644,7 +656,8 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
   judgePackage(read, target, answers, blocked, refusals);
   const codexConfig = judgeCodexConfig(target, answers, blocked, refusals);
   if (answers.directDocs !== false) {
-    const policyRefusal = blocked.has(LANE_POLICY_PATH) ? null : lanePolicyRefusal(textAt(target, LANE_POLICY_PATH));
+    const policyBytes = !blocked.has(LANE_POLICY_PATH) && holdsFile(target, LANE_POLICY_PATH) ? readFileSync(join(target, LANE_POLICY_PATH)) : undefined;
+    const policyRefusal = lanePolicyRefusal(target, policyBytes, env);
     if (policyRefusal !== null) refusals.push(policyRefusal);
     if (!blocked.has(DIRECT_DOCS_GATE) && textAt(target, DIRECT_DOCS_GATE) === starterDirectDocsGate() && !honoursFileModes(target)) {
       const indexed = spawnSync('git', ['-C', target, 'ls-files', '--stage', '-z', '--', DIRECT_DOCS_GATE], { encoding: 'utf8', env });

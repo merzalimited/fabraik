@@ -510,7 +510,7 @@ test('lane: the engine loads from an archive of scripts/lane.mjs and scripts/lib
 });
 
 // new behaviour
-test('ANTI-REGRESSION lane: an instruction file too large to read sends every prose change to code', async (t) => {
+test('ANTI-REGRESSION lane: an an instruction file the lane cannot read, too large or a symlink sends every prose change to code', async (t) => {
   const small = repository(t);
   const smallMain = small.commit({ 'docs/LOCAL-CI.md': 'Run the checks.\n' });
   assert.deepEqual(await gate(smallMain, small.commit({ 'docs/guide.md': 'guide\n' }), small.git), ADMITTED, 'the control, an instruction within the read cap');
@@ -518,7 +518,7 @@ test('ANTI-REGRESSION lane: an instruction file too large to read sends every pr
   const large = repository(t);
   const largeMain = large.commit({ 'docs/LOCAL-CI.md': `${'a'.repeat(1024 * 1024)}\n` });
   const result = await gate(largeMain, large.commit({ 'docs/guide.md': 'guide\n' }), large.git);
-  refused(result, /lane: refused docs\/guide\.md: instruction file too large to read\./);
+  refused(result, /lane: refused docs\/guide\.md: an instruction file the lane cannot read, too large or a symlink\./);
 });
 
 // new behaviour

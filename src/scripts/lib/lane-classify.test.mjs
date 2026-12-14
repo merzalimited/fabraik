@@ -250,7 +250,7 @@ test('ANTI-REGRESSION lane: the engine, launcher, policy, gates, hooks and workf
     'add an executable gate',
   );
   assert.deepEqual(
-    verdictOf(judge(['scripts/lib/runtimes.mjs', 'src/scripts/lib/runtimes.mjs'].map((path) => modify(path, 'export {};\n', 'export const x = 1;\n')))),
+    verdictOf(judge(['scripts/lib/runtimes.mjs'].flatMap((path) => [path, `src/${path}`]).map((path) => modify(path, 'export {};\n', 'export const x = 1;\n')))),
     SIGN_OFF,
     'a module the direct gate imports, with its src copy',
   );

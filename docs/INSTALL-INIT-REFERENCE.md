@@ -460,7 +460,8 @@ Installation and the installed contract test use the same heading, table-row and
 [`scripts/lib/repository-shape.mjs`](../src/scripts/lib/repository-shape.mjs).
 
 These files belong to the project, and the manifest never lists them. Updates leave them untouched except for the
-bounded Codex configuration merge and exact stock index-row retirement in their rows.
+bounded Codex configuration merge, exact stock index-row retirement and the lane policy an update writes where
+absent, in their rows.
 
 | File | Where it is absent | Where it is present |
 |---|---|---|
@@ -479,8 +480,8 @@ bounded Codex configuration merge and exact stock index-row retirement in their 
 | `.gitattributes` | The one line `* text=auto eol=lf` | Kept, with a notice |
 | `.codex/config.toml` | With Codex selected, written with the two root settings in [Codex compaction configuration](#codex-compaction-configuration) | Owner-controlled. Init and named-release update apply only the bounded merge in that section. Claude-only runs neither inspect nor alter it |
 | `.codex/rules/playwright.rules` | Written only for a web interface where Codex runs | Must hold, whole, the two rules this command writes; init refuses anything else |
-| `scripts/gates/pre-push-main` | With `directDocs` enabled, written last as an executable shell wrapper over `node scripts/lane.mjs gate`, mode `0755` | Init preserves an existing regular gate without executing either; its behavior is unverified |
-| `.agents/lane-policy.json` | The lane policy for your answers, written where absent on install and update | Kept; init refuses one the lane engine cannot parse |
+| `scripts/gates/pre-push-main` | With `directDocs` enabled, written last as an executable shell wrapper over `node scripts/lane.mjs gate`, mode `0755` | Init preserves an existing regular gate without executing it; its behavior is unverified |
+| `.agents/lane-policy.json` | With `directDocs` enabled, the lane policy for your answers, written where absent on install and on update | Kept; init refuses one the lane engine would refuse |
 
 The starter pages hold the marker `<!-- fabraik-starter:blank -->` and sentences that begin "Starter:". Where no hooks
 path is in effect, the command also sets `core.hooksPath` to `.githooks` in the repository's own git configuration.
@@ -711,7 +712,7 @@ by an answer, only where nothing else refused. So it can appear on the run after
 | `package.json` is not valid JSON, or its `prepare` script is neither `git config core.hooksPath .githooks` nor that line followed by ` \|\| true`, or it holds an `eslint` that names a source (such as `npm:eslint@^9.0.0`, `file:../eslint` or `github:eslint/eslint`) and no `@eslint/js` | Make `prepare` one of the two lines and move other work to a script of another name; add `@eslint/js` to `devDependencies` at the version of that `eslint` |
 | With the documentation sweep on, a parser package (`htmlparser2`, `mdast-util-from-markdown`, `mdast-util-gfm`, `micromark-extension-gfm` or `nunjucks`) is under `devDependencies` of `package.json` and not under `dependencies`: the message reads `package.json: "<name>" is under "devDependencies", and the sweep-scope workflow installs only "dependencies" with npm ci --omit=dev, so nothing was written. Move it to "dependencies" and run again.` | Move the package to `dependencies` and run again |
 | With the documentation sweep on, `package.json` holds a value under `dependencies` for `htmlparser2`, `mdast-util-from-markdown`, `mdast-util-gfm` or `micromark-extension-gfm` that differs from the pin of this copy: the message reads `package.json: "<name>" is "<held>", and the sweep-scope check's four parsers are pinned at the versions it was tested with, so nothing was written. Set "<name>" to "<pin>" under "dependencies" and run again.` | Set the package to the pin the message names and run again |
-| `.agents/lane-policy.json` cannot be parsed by the lane engine | Put it right or move it aside, and run again |
+| `.agents/lane-policy.json` is one the lane engine would refuse | Put it right or move it aside, and run again |
 | A hooks path other than `.githooks` is in effect, set in the repository, the user or the system configuration | Unset it there, or move those hooks into `.githooks`, and run again |
 | The file system does not support hard links | Install on a file system that does, and run again |
 | A file the install reads or writes changed, appeared or became a link or a hard link after init read it, a staged file or the installed manifest failed its check, an index row or `core.hooksPath` changed since it was read, the index records another mode than the plan gives, or the run was interrupted. The message reads `The install was refused and the previous files were restored: <cause>.` | Read the cause, such as `<path> changed since it was read, so it was not overwritten`, `<path> appeared since the preflight, so it was not overwritten; move it aside`, `<path> is a symlink that appeared since the preflight, so nothing was written through it; remove the link`, `<path> is hard-linked, so it was not overwritten; replace the link with an independent file` or `interrupted by <signal>`. Put it right and run again |
