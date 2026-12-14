@@ -549,29 +549,27 @@ test("each board carries its repository's real folder, its last-day merges whate
   ]);
 });
 
-// Linear keys its cards `ENG-12`, Jira `PROJ-7` and Azure Boards `AB-5`; a card's blockers carry the same keys, and its
-// place in the column stays a number.
-test('a board keyed by issue keys is recorded with its keys, and its place stays a number', async (t) => {
+// A board's cards and their blockers are GitHub issue numbers, positive integers; a board holding any other card or
+// blocker, an issue key such as `ENG-12` included, is unreadable on its own, and a card's place in the column stays a number.
+test("a board whose card or blocker is not a positive integer is unreadable on its own, and a card's place stays a number", async (t) => {
   const root = temporaryFolder(t, 'herdr-queue-repos-');
-  const names = ['linear', 'jira', 'azure', 'emptycard', 'objectcard', 'emptyblocker', 'textplace'];
+  const names = ['numbered', 'keyedcard', 'keyedblocker', 'emptycard', 'objectcard', 'emptyblocker', 'textplace'];
   for (const name of names) mkdirSync(join(root, name));
-  const keyed = (key, fields) => ({
-    card: key, title: `title ${key}`, column: 'Ready', order: 1, blockers: [], claim: null, waitsOn: null, ...fields,
+  const boardEntry = (card, fields) => ({
+    card, title: `title ${card}`, column: 'Ready', order: 1, blockers: [], claim: null, waitsOn: null, ...fields,
   });
-  const linearCards = [
-    keyed('ENG-12', { blockers: ['ENG-3'], claim: { machine: 'other-host', runtime: 'Claude Code' }, waitsOn: 'question' }),
-    { card: 'ENG-13', title: 'title ENG-13', column: 'Ready', order: 2, blockers: [], unread: 'comments unavailable' },
+  const numberedCards = [
+    boardEntry(12, { blockers: [3], claim: { machine: 'other-host', runtime: 'Claude Code' }, waitsOn: 'question' }),
+    { card: 13, title: 'title 13', column: 'Ready', order: 2, blockers: [], unread: 'comments unavailable' },
   ];
-  const jiraCards = [keyed('PROJ-7', { blockers: ['PROJ-2', 'PROJ-5'] })];
-  const azureCards = [keyed('AB-5', { blockers: ['AB-1'] })];
   const boards = {
-    linear: { cards: linearCards },
-    jira: { cards: jiraCards },
-    azure: { cards: azureCards },
-    emptycard: { cards: [keyed('')] },
-    objectcard: { cards: [keyed({ key: 'ENG-1' })] },
-    emptyblocker: { cards: [keyed('ENG-1', { blockers: [''] })] },
-    textplace: { cards: [keyed('ENG-1', { order: '1' })] },
+    numbered: { cards: numberedCards },
+    keyedcard: { cards: [boardEntry('ENG-12')] },
+    keyedblocker: { cards: [boardEntry(7, { blockers: ['PROJ-2'] })] },
+    emptycard: { cards: [boardEntry('')] },
+    objectcard: { cards: [boardEntry({ key: 'ENG-1' })] },
+    emptyblocker: { cards: [boardEntry(1, { blockers: [''] })] },
+    textplace: { cards: [boardEntry(1, { order: '1' })] },
   };
   const { home, cache } = releasedHome(t, names.map((name) => join(root, name)));
 
@@ -584,12 +582,9 @@ test('a board keyed by issue keys is recorded with its keys, and its place stays
   const notBoard = 'its board is not a board document';
   const entry = (name) => ({ repository: join(root, name), folder: realpathSync(join(root, name)), merged: [] });
   assert.deepEqual(withoutProblems(cache().boards), [
-    {
-      ...entry('linear'),
-      cards: linearCards,
-    },
-    { ...entry('jira'), cards: jiraCards },
-    { ...entry('azure'), cards: azureCards },
+    { ...entry('numbered'), cards: numberedCards },
+    { ...entry('keyedcard'), unreadable: notBoard },
+    { ...entry('keyedblocker'), unreadable: notBoard },
     { ...entry('emptycard'), unreadable: notBoard },
     { ...entry('objectcard'), unreadable: notBoard },
     { ...entry('emptyblocker'), unreadable: notBoard },
@@ -597,15 +592,13 @@ test('a board keyed by issue keys is recorded with its keys, and its place stays
   ]);
 });
 
-test('queue items keyed by issue keys are recorded with their keys', async (t) => {
+test("a queue item whose card is not a positive integer makes its repository's queue unreadable", async (t) => {
   const root = temporaryFolder(t, 'herdr-queue-repos-');
-  const names = ['linear', 'jira', 'azure', 'emptycard', 'objectcard', 'zerocard'];
+  const names = ['numbered', 'keyed', 'emptycard', 'objectcard', 'zerocard'];
   for (const name of names) mkdirSync(join(root, name));
-  // One category apiece, so the ranking by category alone orders them and no two keys are compared.
   const items = {
-    linear: [{ card: 'ENG-12', title: 'eng', category: 'question', question: 'Which one?' }],
-    jira: [{ card: 'PROJ-7', title: 'proj', category: 'failure', reason: 'tests red' }],
-    azure: [{ card: 'AB-5', title: 'ab', category: 'suggested' }],
+    numbered: [{ card: 12, title: 'numbered', category: 'question', question: 'Which one?' }],
+    keyed: [{ card: 'ENG-12', title: 'eng', category: 'question', question: 'Which one?' }],
     emptycard: [{ card: '', title: 'empty', category: 'question', question: 'Which one?' }],
     objectcard: [{ card: { key: 'ENG-1' }, title: 'object', category: 'question', question: 'Which one?' }],
     zerocard: [{ card: 0, title: 'zero', category: 'question', question: 'Which one?' }],
@@ -620,16 +613,12 @@ test('queue items keyed by issue keys are recorded with their keys', async (t) =
 
   assert.deepEqual(
     cache().items.map(({ key, card, title, category }) => ({ key, card, title, category })),
-    [
-      { key: `${join(root, 'linear')}#ENG-12`, card: 'ENG-12', title: 'eng', category: 'question' },
-      { key: `${join(root, 'azure')}#AB-5`, card: 'AB-5', title: 'ab', category: 'suggested' },
-      { key: `${join(root, 'jira')}#PROJ-7`, card: 'PROJ-7', title: 'proj', category: 'failure' },
-    ],
+    [{ key: `${join(root, 'numbered')}#12`, card: 12, title: 'numbered', category: 'question' }],
   );
-  // A card that is neither an issue key nor a positive integer still makes its repository's queue unreadable.
+  // A card that is not a positive integer, an issue key such as `ENG-12` included, makes its repository's queue unreadable.
   assert.deepEqual(
     cache().problems,
-    ['emptycard', 'objectcard', 'zerocard'].map((name) => `${name}: the queue reader failed: its output is not a queue document`),
+    ['keyed', 'emptycard', 'objectcard', 'zerocard'].map((name) => `${name}: the queue reader failed: its output is not a queue document`),
   );
 });
 
@@ -1351,7 +1340,7 @@ test('refresh prints the identifier it saved as the cache\'s readId, and each re
 // `act <key> <action> <version> [<reply>]` hands a panel answer to the repository's own queue reader. The stub reader
 // prints its document when run with no argument and, with arguments, records them and the folder it ran in, so a
 // refusal is seen as nothing recorded.
-test('queue act refuses an unknown key, an item without a version and any other argument shape', (t) => {
+test('queue act refuses an unknown key, an item without a version, an item whose card is not a positive integer and any other argument shape', (t) => {
   const version = 'c'.repeat(64);
   const repository = temporaryFolder(t, 'herdr-queue-repo-');
   const record = join(repository, 'acts.jsonl');
@@ -1367,7 +1356,7 @@ test('queue act refuses an unknown key, an item without a version and any other 
     `else process.stdout.write(${JSON.stringify(JSON.stringify(document))});`,
     '',
   ].join('\n'));
-  const { home } = releasedHome(t, [repository]);
+  const { home, state } = releasedHome(t, [repository]);
   const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args], { encoding: 'utf8' });
   const forwarded = () => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
   const refreshed = queue('refresh', '--home', home);
@@ -1406,6 +1395,15 @@ test('queue act refuses an unknown key, an item without a version and any other 
   const yes = queue('act', key, 'yes', version, '--home', home);
   assert.deepEqual({ status: yes.status, stderr: yes.stderr }, { status: 2, stderr: QUEUE_USAGE }, 'yes is not an act action');
   assert.equal(forwarded().length, 1, 'a refused yes runs no queue reader');
+
+  // A saved cache whose item names a card that is not a GitHub issue number is refused before any reader runs.
+  const cachePath = join(state, 'queue.json');
+  const saved = JSON.parse(readFileSync(cachePath, 'utf8'));
+  writeFileSync(cachePath, JSON.stringify({ ...saved, items: saved.items.map((item) => (item.key === key ? { ...item, card: 'ENG-7' } : item)) }));
+  const keyed = queue('act', key, 'park', version, '--home', home);
+  assert.equal(keyed.status, 1, keyed.stderr);
+  assert.ok(keyed.stderr.includes(`${key}: the cached item's card is not a GitHub issue number`), keyed.stderr);
+  assert.equal(forwarded().length, 1, 'an item whose card is not a GitHub issue number runs no queue reader');
 });
 
 // A merge answer goes to the coordinator, so its reader verb is `relay`; a question answer and a merge put aside keep `act`.
@@ -2513,8 +2511,8 @@ test('a kept reports folder that is a link fails the refresh and the report and 
   assert.equal(existsSync(old), true, 'the file outside the Herdr home is untouched by the report');
 });
 
-// The cache keeps a board whose cards' `version` is 64 lowercase hex or absent, whose cards' `showFirst` is absent, a boolean or exactly `{ unread: <text> }`, and whose `moves` and `places`
-// are each a boolean or absent; a board with any other value in any is unreadable on its own, and its repository's items
+// The cache keeps a board whose cards' `version` is 64 lowercase hex or absent, whose cards' `showFirst` is absent, a boolean or exactly `{ unread: <text> }`, whose `moves` is true or absent
+// and whose `places` is a boolean or absent; a board with any other value in any is unreadable on its own, and its repository's items
 // still show. A card's `answered` key, which older readers still send, is ignored whatever its value.
 test('a board whose card version, answered marker, moves or places flag or show-me-first marker is malformed is unreadable while its items still show', async (t) => {
   const root = temporaryFolder(t, 'herdr-queue-repos-');
@@ -2558,7 +2556,7 @@ test('a board whose card version, answered marker, moves or places flag or show-
     { name: basename(repository), ...(unreadable === undefined ? { cards, moves, places } : { unreadable }) }
   ));
   assert.deepEqual(entries, names.map((name) => (
-    ['versioned', 'plain', 'marked', 'answeredtrue', 'answeredyes', 'answeredfalse', 'placed'].includes(name)
+    ['versioned', 'marked', 'answeredtrue', 'answeredyes', 'answeredfalse', 'placed'].includes(name)
       ? { name, cards: boards[name].cards, moves: boards[name].moves, places: boards[name].places }
       : { name, unreadable: notBoard }
   )));
@@ -8545,6 +8543,14 @@ test('a queue cache whose waiting item names no repository is unreadable, so the
   assert.deepEqual(boardColumns(tree), [], 'no column is drawn');
 });
 
+test('a queue cache whose waiting card is not a positive integer is unreadable, so the Board says so instead of drawing it', async () => {
+  const boards = [boardOf('a', [boardCard(7, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' })])];
+  const tree = (await boardScene('/repos/a', { ...panelCache([queueItem('merge', 'ENG-7', { version: versionOf(7) })]), boards })).render();
+  const line = 'Queue cache unreadable: an entry is not one this view can read';
+  assert.ok(strings(tree).includes(line), `the Board says the cache is unreadable: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(boardColumns(tree), [], 'no column is drawn');
+});
+
 test('a refused Board move names its reason on its card', async () => {
   for (const [name, card, label] of [['Move card 1 to Ready', 1, 'Move to Ready'], ['Move card 4 back to Backlog', 4, 'Back to Backlog'], ['Move card 6 up to place 1', 6, 'Move up']]) {
     const refusal = `card ${card} changed since the panel drew it: refresh the queue`;
@@ -8558,20 +8564,22 @@ test('a refused Board move names its reason on its card', async () => {
   }
 });
 
-test("the Board offers no move where its project's moves, order or card details are not read, and still offers Back to Backlog where only the order is not", async () => {
+test("the Board offers no move where its project's moves, order or card details are not read, draws a board whose moves flag is false as unreadable, and still offers Back to Backlog where only the order is not", async () => {
   // Every card carries a version, so each refusal below stands on its own guard.
   const offered = async (cards, fields) => (await boardScene('/repos/a', moveCache(cards, fields))).render();
   const full = await offered(MOVE_CARDS);
   named(full, 'Move card 1 to Ready');
   assert.deepEqual(moveNames(full), ['Move card 1 to Ready', 'Move card 4 back to Backlog', 'Move card 6 back to Backlog', 'Move card 6 up to place 1'],
     'a GitHub board offers its moves, none on the proposal or the card in progress, and no Move up on rank 1');
-  for (const line of [NOT_GITHUB, OLD_READER]) assert.ok(!strings(full).includes(line), `a GitHub board draws no "${line}"`);
+  assert.ok(!strings(full).includes(OLD_READER), `a GitHub board draws no "${OLD_READER}"`);
 
-  for (const [why, fields, line] of [['a board on another tracker', { moves: false }, NOT_GITHUB], ['a board from a reader that predates moves', { moves: undefined }, OLD_READER]]) {
-    const tree = await offered(MOVE_CARDS, fields);
-    assert.ok(strings(tree).includes(line), `${why}: ${line} is drawn: ${strings(tree).join(' | ')}`);
-    assert.deepEqual(moveNames(tree), [], `${why}: no move is offered`);
-  }
+  const oldReader = await offered(MOVE_CARDS, { moves: undefined });
+  assert.ok(strings(oldReader).includes(OLD_READER), `a board from a reader that predates moves: ${OLD_READER} is drawn: ${strings(oldReader).join(' | ')}`);
+  assert.deepEqual(moveNames(oldReader), [], 'a board from a reader that predates moves: no move is offered');
+  const movesFalse = await offered(MOVE_CARDS, { moves: false });
+  assert.ok(strings(movesFalse).includes(UNREADABLE_ENTRY), `a board whose moves flag is false: ${UNREADABLE_ENTRY} is drawn: ${strings(movesFalse).join(' | ')}`);
+  assert.deepEqual(boardColumns(movesFalse), [], 'a board whose moves flag is false: no column is drawn');
+  assert.deepEqual(moveNames(movesFalse), [], 'a board whose moves flag is false: no move is offered');
   assert.deepEqual(moveNames(await offered(MOVE_CARDS, { orderUnread: 'the order file was not readable' })),
     ['Move card 4 back to Backlog', 'Move card 6 back to Backlog'], 'an order not read: no Move to Ready and no Move up, Back to Backlog stays');
   const unread = MOVE_CARDS.map((card) => (card.card === 4 ? { ...card, unread: 'its details were not read' } : card));
