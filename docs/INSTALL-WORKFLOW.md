@@ -378,6 +378,27 @@ says how such a project gets its required `sweep-scope` check. Install the home 
 
 A project job under a home starts as [the home job reference](../.agents/skills/resume/references/home-job.md) says.
 
+### Migrate an installed repository to zero-copy
+
+A repository installed with its own Fabraik files can move to a home's workflow, so its clone carries none. Do the
+steps in this order, each as its own commit or pull request, so any one can be reverted.
+
+1. Find which stock files the repository's own checks use. Copy each module they import to a path
+   of your own and repoint its users, and remove any use of a stock file from `package.json` and the workflows, in a
+   pull request of its own. Eject refuses a retained file that still uses a removed one.
+2. In a clone of the repository, run `git remote set-head origin --auto` and create a linked worktree on a new branch
+   with `git worktree add`.
+3. In that worktree, run `fabraik eject --dry-run` and read every `keep` and `refuse` line. Fix each refusal and rerun
+   until it exits 0 and reports that the apply preconditions hold.
+4. Run `fabraik eject` without `--dry-run`. It commits the removal of the stock files and the record on the branch.
+5. Add a second commit that removes the shared section of `AGENTS.md` and the settings file, and corrects each retained
+   link to a removed file. Run the product's own checks on this tree.
+6. Enrol the repository in the home as the steps above describe, and merge the pull request through the home.
+
+To roll back before or after the merge, revert the migration's commits newest first: the reviewed edit, then the eject
+commit, each with `git revert --no-edit <commit>`. [Eject to zero-copy](INSTALL-UPDATE.md#eject-to-zero-copy) gives the
+verdicts, the exit codes and what to do after a stop.
+
 ### The sweep-scope check for a zero-copy product
 
 A zero-copy product carries no Fabraik file. It gets the required `sweep-scope` check from Fabraik's central workflow

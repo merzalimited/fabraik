@@ -348,6 +348,86 @@ the row is absent from all three views, no index write is needed. Run the update
 removed with the rest of the update or put back with it. A later change to `docs/README.md` is left as it stands and
 named under exit 4. Review the affected paths and Git index after the update and run `check`.
 
+## Eject to zero-copy
+
+Eject removes the Fabraik stock files from an installed repository, so the repository runs on a Home's workflow and
+carries no Fabraik file. It removes only files it proves equal to the installed release, commits the removal and
+changes nothing else.
+
+```text title="Usage"
+node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" eject [--dry-run] [--target "{{TARGET}}"] [--from "{{BASELINE_TAG}}"]
+```
+
+`{{BASELINE_TAG}}` names the installed release, which only a repository without a release record needs, as
+[Run the update](#run-the-update) says for an update.
+
+Run the dry run first. It runs in any checkout, prints one verdict line per path, the cause of each refusal and a
+summary, lists every path eject would remove, and changes nothing. It also reports whether the real run could start in
+that checkout, so it shows a missing worktree or branch before you make one.
+
+| Verdict | Meaning |
+|---|---|
+| `remove` | A stock file whose bytes in `HEAD`, the index and on disk equal the release, with the release's Git mode |
+| `remove record` | `.agents/factory-manifest.json`, which must be a regular file equal in all three views and match the release |
+| `keep manual` | `AGENTS.md`, which eject never edits whole; the dry run says whether its shared region is present |
+| `keep customer-owned` | A file the install writes for you, and the settings file |
+| `keep custom` | Another file under a folder that holds a stock file |
+| `left out` | A stock path your settings leave out, which must be absent everywhere |
+| `refuse modified` | A stock file that differs from the release in any view |
+| `refuse ambiguous` | A stock file that is missing, untracked, not a regular file, a case-folded twin of another path or behind a link, or a left-out path that exists |
+| `refuse dependent` | A retained file that still uses a removed file, as the next section says |
+
+Eject refuses, with exit 1 and nothing changed, on any `refuse` verdict, on a record or seat defaults that differ from
+the release, on a modified tracked file outside the stock set, on a Git operation in progress, on a skip-worktree or
+assume-unchanged mark, on a Home and on the canonical repository. Stock files you edited are never overwritten or
+removed: restore them to the release or move your change to a file of your own, commit, and run the dry run again.
+
+### What still uses a removed file
+
+A retained script ending in `.mjs`, `.js` or `.cjs` that names a removed file in a quoted relative `import`, `from` or
+`require`, a `package.json` or workflow file that names a removed path, and a `package.json` `prepare` script that sets
+`core.hooksPath` to a folder the removal empties, each give `refuse dependent`. Copy the module you still need to a
+path of your own and repoint its users, or remove the use, in a commit of its own, then retry. The check reads text. A
+specifier built at run time is not seen, so your product's own checks on the eject pull request are what catch one.
+
+### Run it
+
+Apply runs only where all of these hold, and the dry run says which one fails:
+
+- The checkout is a linked worktree made for the eject (`git worktree add`), never the main checkout.
+- The branch is neither `main` nor the default branch. When the default branch is unknown, the dry run says so; run
+  `git remote set-head origin --auto` and retry.
+- `HEAD` is on a branch, not detached.
+- Nothing else writes to the worktree while eject runs. Eject checks the files, the index, `HEAD` and the branch again
+  just before it removes anything and refuses if one moved, but a write between that check and its commit is not
+  protected.
+
+Eject then removes the files with `git rm`, commits that removal on the branch with the message `Eject Fabraik stock
+files of <tag>` and prints the commit. It runs none of the hooks or file monitors the checkout configures, and it
+leaves Git configuration alone: a `core.hooksPath` that points at a removed folder stays set, and the dry run prints
+it.
+
+Eject does not edit `AGENTS.md`. Remove its shared section, the settings file and any retained link to a removed file
+as a reviewed edit in the eject pull request.
+
+| Eject exit | Meaning and next action |
+|---|---|
+| 0 | The dry run found no refusal, even where apply could not run in that checkout, or the eject committed the removal |
+| 1 | Refused with nothing changed. Follow the printed cause and retry |
+| 2 | Usage error, such as `--answers`, which eject does not take, or an invalid `--from` tag. Correct the arguments |
+| 4 | The release or Git is unavailable, with nothing changed; or eject stopped after `git rm` |
+
+The stop after `git rm` prints `eject stopped after git rm: <Git's error>`, names the branch and the commit it still
+holds, and means eject removed files but could not commit them, and changed nothing further. The branch did not move,
+and every removed file is still in the commit eject started from. The worktree holds only eject's removals. Discard it
+and run eject again in a fresh worktree.
+
+### Roll back
+
+To undo a committed eject, run `git revert --no-edit <commit>` with the commit eject printed. It restores the tracked
+bytes and Git modes (644 or 755), but not local permission bits such as 0600. To roll back a completed migration,
+revert its commits newest first: the reviewed edit, then the eject commit.
+
 ## Next steps
 
 - [Check an install](INSTALL-CHECK.md) shows whether the update left the install healthy.
