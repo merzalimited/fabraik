@@ -436,7 +436,7 @@ test('settings: --project and --clone target the enrolled clone for state and ma
 });
 
 // Card #104 review repair, evidence E1: a save through the pair lands on the clone's origin main, not the working root's.
-// existing behaviour
+// new behaviour
 test('settings main through --project and --clone saves to the clone\'s main and leaves the working root\'s main', async () => {
   const target = checkoutWith('on-screen');
   const working = checkoutWith('on-screen');

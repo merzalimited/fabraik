@@ -1805,6 +1805,11 @@ test('queue settings-read refuses an incoherent reader document as that project\
     turnCapZero: withProject({ seats: [oracle({}, { turnCap: 0 })] }),
     schemaTurnCapZero: JSON.stringify({ ...document, schema: { ...STUB_SCHEMA, seats: { ...STUB_SCHEMA.seats,
       claude: { ...STUB_SCHEMA.seats.claude, turnCaps: { oracle: 0, 'security-reviewer': 150 } } } } }),
+    // Claim V: a seat outside the project's runtimes, a runtime listed twice, and shipped values the schema refuses.
+    seatRuntimeNotInProject: withProject({ runtimes: ['claude'] }),
+    projectRuntimeTwice: withProject({ runtimes: ['claude', 'codex', 'codex'] }),
+    claudeSeatNoShippedTurns: withProject({ seats: [claudeStubSeat('oracle', { model: 'opus', effort: 'high' }, {}, [], 90), stubSeats(60)[1]] }),
+    shippedModelOutsideSchema: withProject({ seats: [oracle({ model: 'gpt-6-sol' }), stubSeats(60)[1]] }),
   };
   const good = join(base, 'good');
   installSettingsReader(good, record, [{ command: 'state', stdout: stubState({ cap: 3 }) }]);
@@ -1882,6 +1887,32 @@ test('queue settings-read names each project by its folder, an enrolled clone by
     "the clone is still read through its Home, in the Home's folder");
 });
 
+// Card #104 simplify, claim R: a registered Home whose roster cannot be read is still read for its own settings, and carries
+// the cause the queue gives every other read of that Home as `rosterProblem`.
+// new behaviour
+test('queue settings-read names a Home whose project roster cannot be read', (t) => {
+  const route = homeRoute(t);
+  const base = route.base;
+  const record = join(base, 'settings.jsonl');
+  const productRecord = join(base, 'product-settings.jsonl');
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'),
+    { projects: { format: 1, projects: 'not a list' } }));
+  installSettingsReader(route.homeRepository, record, [{ command: 'state', stdout: stubState({ cap: 7 }) }]);
+  installSettingsReader(route.clone, productRecord, [{ command: 'state', stdout: stubState({ cap: 9 }) }]);
+  const { home } = releasedHome(t, [route.homeRepository]);
+
+  const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const [project, ...others] = JSON.parse(read.stdout).projects;
+  assert.deepEqual(others, [], 'the clone the roster would enroll is not read');
+  assert.deepEqual({ repository: project.repository, seats: project.seats, rosterProblem: project.rosterProblem }, {
+    repository: route.homeRepository,
+    seats: stubSeats(60),
+    rosterProblem: 'its project roster could not be read: its output is not a project roster',
+  }, "the Home's own settings are drawn beside its roster's cause");
+  assert.deepEqual(recordedCalls(productRecord), [], "the enrolled product's own script is never run");
+});
+
 test('queue settings-save runs only in a listed repository, routes an enrolled clone through its Home, and returns the commit', (t) => {
   const route = homeRoute(t);
   const base = route.base;
@@ -1933,6 +1964,45 @@ test('queue settings-save runs only in a listed repository, routes an enrolled c
   assert.equal(elsewhere.stdout, '');
   assert.ok(elsewhere.stderr.includes(`the machine record does not list ${unlisted}`), elsewhere.stderr);
   assert.equal(recordedCalls(record).length, before, 'an unlisted repository runs no settings reader');
+});
+
+// Card #104 simplify, claim W: a writer that confirmed its save on main and then failed its cleanup printed its receipt and
+// exited 1; the save landed, so the queue reports it saved, with the first line of the writer's stderr as its warning.
+// new behaviour
+test('queue settings-save reports a save the writer confirmed before a cleanup failure, with its warning', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  const COMMIT = 'c3'.repeat(20);
+  const WARNING = 'settings: the private ref refs/fabraik/settings-save could not be removed';
+  installSettingsReader(listed, record, [
+    { command: 'main', status: 1, stdout: `Saved to main as ${COMMIT}\n`, stderr: `${WARNING}\nsettings: remove it by hand\n` },
+  ]);
+  const { home } = releasedHome(t, [listed]);
+
+  const saved = spawnSync(process.execPath, [QUEUE, 'settings-save', listed, 'seat.claude.oracle.model=opus', '--home', home], { encoding: 'utf8' });
+  assert.deepEqual({ status: saved.status, saved: saved.stdout === '' ? undefined : JSON.parse(saved.stdout) },
+    { status: 0, saved: { saved: COMMIT, warning: WARNING } }, saved.stderr);
+});
+
+// Card #104 simplify, claim C: the cap is saved through the reader that serves the first registered repository, so a
+// clone a Home enrolls has its cap saved by the Home's own script, never by a script in the clone.
+// new behaviour
+test('queue settings-cap saves the cap through the Home that enrolls the first registered repository', (t) => {
+  const route = homeRoute(t);
+  const base = route.base;
+  const record = join(base, 'settings.jsonl');
+  const productRecord = join(base, 'product-settings.jsonl');
+  const replies = [{ command: 'machine', arg: 'cap=4', stdout: 'The cap is saved and applies at once.\n' }];
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
+  installSettingsReader(route.homeRepository, record, replies);
+  installSettingsReader(route.clone, productRecord, replies);
+  const { home } = releasedHome(t, [route.clone, route.homeRepository]);
+
+  const set = spawnSync(process.execPath, [QUEUE, 'settings-cap', '4', '--home', home], { encoding: 'utf8' });
+  assert.deepEqual({ status: set.status, stdout: set.stdout }, { status: 0, stdout: 'The cap is saved and applies at once.\n' }, set.stderr);
+  assert.deepEqual(settingsCalls(record), [settingsCall(['machine', 'cap=4'], route.homeRepository)], "the Home's script saves the cap");
+  assert.deepEqual(recordedCalls(productRecord), [], "the enrolled clone's own script is never run");
 });
 
 test('queue settings-cap and settings-save refuse malformed operands with the usage before running anything', (t) => {
@@ -11090,34 +11160,58 @@ test('a failed Refresh keeps the project\'s last read and its drafts and says Re
   assert.ok(draws(tree, ORACLE_STAGED), "the project's last read and its draft are still drawn");
 });
 
-// Claim F.
+// Claim S. One settings read runs at a time: no Refresh starts a second, no save reads during a read, and a save that
+// lands reads main once when it ends.
 // new behaviour
-test('a save that lands during a read is read again when the read ends', async () => {
+test('Settings runs one read at a time: Refresh and Save are off while a read runs, Refresh is off while a save runs, and a save reads once when it ends', async () => {
   let main = seatRead();
   /** @type {Promise<void> | null} */
-  let gate = null;
+  let readGate = null;
+  /** @type {Promise<void> | null} */
+  let saveGate = null;
   /** @type {() => void} */
-  let open = () => {};
+  let openRead = () => {};
+  /** @type {() => void} */
+  let openSave = () => {};
   const host = await settingsScene(async () => {
     const printed = main;
-    if (gate !== null) await gate;
+    if (readGate !== null) await readGate;
     return readReply(printed);
-  }, undefined, savedReply);
+  }, undefined, async () => {
+    if (saveGate !== null) await saveGate;
+    return savedReply();
+  });
+  const takesNoPress = (node) => node.click === null || isDisabled(node);
   await stageOracle(host);
 
-  // The Refresh reads main before the save lands, and ends after it.
-  gate = new Promise((resolve) => { open = resolve; });
+  readGate = new Promise((resolve) => { openRead = resolve; });
   const refreshing = host.click(refreshControl(host.render()));
   await nextTurn();
-  gate = null;
+  let tree = host.render();
+  const header = readHeader(tree);
+  assert.ok(header.before.includes('Reading'), `the header says a read runs: ${header.before.join(' | ')}`);
+  assert.equal(header.label, 'Refresh, reading now', 'Refresh is labelled as reading now');
+  assert.ok(takesNoPress(refreshControl(tree)), 'Refresh takes no press while a read runs');
+  assert.ok(takesNoPress(saveControl(tree)), 'Save takes no press while a read runs');
+  readGate = null;
+  openRead();
+  await refreshing;
+  await settleTurns();
+  const reads = commandsOf(host, 'settings-read').length;
+  assert.equal(reads, 2, 'the opening read and the Refresh');
+
+  saveGate = new Promise((resolve) => { openSave = resolve; });
   main = withOracle({ override: { maxTurns: 60, effort: 'medium' }, changed: ['maxTurns', 'effort'] });
   const saving = press(host, saveControl(host.render()));
+  await nextTurn();
+  tree = host.render();
+  assert.ok(takesNoPress(refreshControl(tree)), 'Refresh takes no press while a save runs');
+  saveGate = null;
+  openSave();
+  await saving;
   await settleTurns();
-  open();
-  await Promise.all([refreshing, saving]);
-  await settleTurns();
+  assert.equal(commandsOf(host, 'settings-read').length, reads + 1, 'the save reads main once when it ends');
   assert.equal(seatSummaryOf(host, 'oracle'), 'Fable, medium, 60 turns', 'the seat shows main after the save');
-  assert.equal(commandsOf(host, 'settings-read').length, 3, 'the opening read, the Refresh and one more after it');
 });
 
 // Claim G.
@@ -11183,6 +11277,83 @@ test('the cap and Turns boxes are outlined in muted, and save receipts and failu
   await stageOracle(unanswered);
   await press(unanswered, saveControl(unanswered.render()));
   assert.equal(roleOf(unanswered.render(), NOT_CONFIRMED), 'alert', 'Save not confirmed is an alert');
+});
+
+// Claim P. A draft is what the owner changed from main; once main holds it, it is no draft, so a later move of main is
+// shown as main's and stages nothing.
+// new behaviour
+test('a draft main confirms is dropped, so a later Refresh that moves main stages nothing and shows main\'s value', async () => {
+  let main = seatRead();
+  const host = await settingsScene(() => readReply(main));
+  await stageOracle(host);
+  host.type(turnsBox(host.render()), '50');
+  // Another save puts the owner's draft on main.
+  main = withOracle({ override: { maxTurns: 50, effort: 'medium' }, changed: ['maxTurns', 'effort'] });
+  await press(host, refreshControl(host.render()));
+  assert.ok(footerLines(host.render()).includes('Nothing to save'), `main holds the draft: ${footerLines(host.render()).join(' | ')}`);
+  // A later save moves oracle on again.
+  main = withOracle({ override: { maxTurns: 75, effort: 'low' }, changed: ['maxTurns', 'effort'] });
+  await press(host, refreshControl(host.render()));
+  const tree = host.render();
+  assert.ok(footerLines(tree).includes('Nothing to save'), `nothing is staged: ${footerLines(tree).join(' | ')}`);
+  assert.ok(draws(tree, 'Everything is saved'), 'the header reads Everything is saved');
+  assert.equal(seatSummaryOf(host, 'oracle'), 'Fable, low, 75 turns', "the seat shows main's values");
+  assert.equal(turnsBox(tree).state.value(), '75', "the open seat's Turns box follows main");
+});
+
+// Claim W. `settings-save` prints `{"saved":"<commit>","warning":"<line>"}` for a save the writer confirmed on main and then
+// failed to clean up after.
+// new behaviour
+test('a save confirmed with a cleanup warning shows the saved receipt and the warning as a problem note', async () => {
+  const WARNING = 'settings: the private ref refs/fabraik/settings-save could not be removed';
+  let main = seatRead();
+  const host = await settingsScene(() => readReply(main), undefined,
+    () => ({ code: 0, stdout: `${JSON.stringify({ saved: REPAIR_COMMIT, warning: WARNING })}\n`, stderr: '' }));
+  await stageOracle(host);
+  main = withOracle({ override: { maxTurns: 60, effort: 'medium' }, changed: ['maxTurns', 'effort'] });
+  await press(host, saveControl(host.render()));
+  await settleTurns();
+  const tree = host.render();
+  const lines = footerLines(tree);
+  assert.ok(lines.includes('Saved to main as a1b2c3d'), `the footer draws the receipt: ${lines.join(' | ')}`);
+  assert.ok(lines.includes(`Problem: ${WARNING}`), `the warning is a problem note under the receipt: ${lines.join(' | ')}`);
+  assert.ok(lines.indexOf(`Problem: ${WARNING}`) > lines.indexOf('Saved to main as a1b2c3d'), 'the note comes after the receipt');
+  assert.ok(!draws(tree, ORACLE_STAGED) && draws(tree, 'Everything is saved'), 'the saved drafts are cleared');
+});
+
+// Claim R. A Home whose roster cannot be read carries `rosterProblem`, and the clones it enrolls are missing from the read.
+// new behaviour
+test('an unreadable Home roster shows a problem note and keeps the projects it hid with their drafts', async () => {
+  const CAUSE = 'its project roster could not be read: its output is not a project roster';
+  const CLONE = '/repos/home/projects/flowgauge';
+  const home = seatProject('home');
+  let main = seatRead([home, seatProject('flowgauge', { repository: CLONE, clone: CLONE })]);
+  const host = await settingsScene(() => readReply(main));
+  await stageOracle(host);
+  main = seatRead([{ ...home, rosterProblem: CAUSE }]);
+  await press(host, refreshControl(host.render()));
+  let tree = host.render();
+  assert.ok(linesOf(tree).includes(`Refresh failed: flowgauge: ${CAUSE}`), `the hidden project says its Refresh failed: ${linesOf(tree).join(' | ')}`);
+  assert.ok(draws(tree, '1 not saved in flowgauge') && draws(tree, ORACLE_STAGED), "the hidden project's last read and its draft are kept");
+  await press(host, control(tree, 'This machine'));
+  tree = host.render();
+  assert.ok(problemLines(tree).includes(`Problem: home: ${CAUSE}`), `the machine scope names the Home's roster problem: ${problemLines(tree).join(' | ')}`);
+});
+
+// Claim N. The Enrolled projects card shows each project's path in muted at 12: an enrolled clone's clone path, else the
+// repository's own.
+// new behaviour
+test('every enrolled project shows its path: a clone its clone path, a registered repository its own', async () => {
+  const host = await settingsScene(settingsReadOf({ projects: [
+    settingsProject('flowgauge', { clone: '/clones/flowgauge' }),
+    settingsProject('RentCottage'),
+  ] }));
+  const tree = host.render();
+  for (const path of ['/clones/flowgauge', '/repos/RentCottage']) {
+    const drawn = [...walk(tree)].map(([node]) => node).filter((node) => node.kids.includes(path));
+    assert.equal(drawn.length, 1, `${path} is drawn once`);
+    assert.deepEqual([called(drawn[0], 'text_color').at(-1)?.[0], called(drawn[0], 'text_size').at(-1)?.[0]], ['muted', 12], `${path} is muted at 12`);
+  }
 });
 
 // Keys and focus (card #104, plan S5). The expectations are written by hand from the card's "Esc collapses open seat then
