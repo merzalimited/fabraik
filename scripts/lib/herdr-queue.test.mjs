@@ -553,7 +553,8 @@ test("each board carries its repository's real folder, its last-day merges whate
 // blocker, an issue key such as `ENG-12` included, is unreadable on its own, and a card's place in the column stays a number.
 test("a board whose card or blocker is not a positive integer is unreadable on its own, and a card's place stays a number", async (t) => {
   const root = temporaryFolder(t, 'herdr-queue-repos-');
-  const names = ['numbered', 'keyedcard', 'keyedblocker', 'emptycard', 'objectcard', 'emptyblocker', 'textplace'];
+  const names = ['numbered', 'keyedcard', 'keyedblocker', 'emptycard', 'objectcard', 'emptyblocker', 'textplace',
+    'zerocard', 'negativeblocker'];
   for (const name of names) mkdirSync(join(root, name));
   const boardEntry = (card, fields) => ({
     card, title: `title ${card}`, column: 'Ready', order: 1, blockers: [], claim: null, waitsOn: null, ...fields,
@@ -570,6 +571,8 @@ test("a board whose card or blocker is not a positive integer is unreadable on i
     objectcard: { cards: [boardEntry({ key: 'ENG-1' })] },
     emptyblocker: { cards: [boardEntry(1, { blockers: [''] })] },
     textplace: { cards: [boardEntry(1, { order: '1' })] },
+    zerocard: { cards: [boardEntry(0)] },
+    negativeblocker: { cards: [boardEntry(1, { blockers: [-2] })] },
   };
   const { home, cache } = releasedHome(t, names.map((name) => join(root, name)));
 
@@ -589,6 +592,8 @@ test("a board whose card or blocker is not a positive integer is unreadable on i
     { ...entry('objectcard'), unreadable: notBoard },
     { ...entry('emptyblocker'), unreadable: notBoard },
     { ...entry('textplace'), unreadable: notBoard },
+    { ...entry('zerocard'), unreadable: notBoard },
+    { ...entry('negativeblocker'), unreadable: notBoard },
   ]);
 });
 
@@ -1371,14 +1376,19 @@ test('queue act refuses an unknown key, an item without a version, an item whose
   assert.deepEqual({ status: yes.status, stderr: yes.stderr }, { status: 2, stderr: QUEUE_USAGE }, 'yes is not an act action');
   assert.equal(forwarded().length, 1, 'a refused yes runs no queue reader');
 
-  // A saved cache whose item names a card that is not a GitHub issue number is refused before any reader runs.
+  // A saved cache whose item names a card that is not a positive GitHub issue number is refused before any reader runs.
   const cachePath = join(state, 'queue.json');
   const saved = JSON.parse(readFileSync(cachePath, 'utf8'));
-  writeFileSync(cachePath, JSON.stringify({ ...saved, items: saved.items.map((item) => (item.key === key ? { ...item, card: 'ENG-7' } : item)) }));
-  const keyed = queue('act', key, 'park', version, '--home', home);
-  assert.equal(keyed.status, 1, keyed.stderr);
-  assert.ok(keyed.stderr.includes(`${key}: the cached item's card is not a GitHub issue number`), keyed.stderr);
-  assert.equal(forwarded().length, 1, 'an item whose card is not a GitHub issue number runs no queue reader');
+  for (const card of ['ENG-7', 0, -7]) {
+    const label = JSON.stringify(card);
+    const items = saved.items.map((item) => (item.key === key ? { ...item, card } : item));
+    writeFileSync(cachePath, JSON.stringify({ ...saved, items }));
+    const keyed = queue('act', key, 'park', version, '--home', home);
+    const refusal = `${key}: the cached item's card is not a GitHub issue number`;
+    assert.equal(keyed.status, 1, `${label}: ${keyed.stderr}`);
+    assert.ok(keyed.stderr.includes(refusal), `${label}: ${keyed.stderr}`);
+    assert.equal(forwarded().length, 1, `an item whose card is ${label} runs no queue reader`);
+  }
 });
 
 // A merge answer goes to the coordinator, so its reader verb is `relay`; a question answer and a merge put aside keep `act`.
@@ -8508,11 +8518,16 @@ test('a queue cache whose waiting item names no repository is unreadable, so the
 });
 
 test('a queue cache whose waiting card is not a positive integer is unreadable, so the Board says so instead of drawing it', async () => {
-  const boards = [boardOf('a', [boardCard(7, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' })])];
-  const tree = (await boardScene('/repos/a', { ...panelCache([queueItem('merge', 'ENG-7', { version: versionOf(7) })]), boards })).render();
-  const line = 'Queue cache unreadable: an entry is not one this view can read';
-  assert.ok(strings(tree).includes(line), `the Board says the cache is unreadable: ${strings(tree).join(' | ')}`);
-  assert.deepEqual(boardColumns(tree), [], 'no column is drawn');
+  for (const card of ['ENG-7', 0, -7]) {
+    const boards = [boardOf('a', [boardCard(7, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' })])];
+    const cache = { ...panelCache([queueItem('merge', card, { version: versionOf(7) })]), boards };
+    const tree = (await boardScene('/repos/a', cache)).render();
+    const line = 'Queue cache unreadable: an entry is not one this view can read';
+    const label = JSON.stringify(card);
+    const drawn = strings(tree).join(' | ');
+    assert.ok(strings(tree).includes(line), `${label}: the Board says the cache is unreadable: ${drawn}`);
+    assert.deepEqual(boardColumns(tree), [], `${label}: no column is drawn`);
+  }
 });
 
 test('a refused Board move names its reason on its card', async () => {
