@@ -16,19 +16,24 @@ cloud session: each write waits on the owner's own yes to that change.
 ## Before reading
 
 1. Run `gh repo view --json nameWithOwner,viewerPermission` and have the owner confirm the repository it names. Where
-   it names another, such as a fork's parent, run `gh repo set-default OWNER/REPO` as
-   [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) says, then this step again. Every `{owner}` and
-   `{repo}` below is the one `gh` fills in from that default.
-2. Run `git fetch origin main` and check that `git remote get-url origin` names that same repository. Where it does
-   not, rows 5 and 9, which read `origin/main`, are `unknown`, naming the repository `origin` points to.
-3. Where `viewerPermission` is not `ADMIN`, rows 2, 4, 5 and 6 read `unknown: needs an administrator's read`, since
+   they name another, such as a fork's parent, run `gh repo view OWNER/REPO --json nameWithOwner,viewerPermission` for
+   the one they name instead of running `gh repo set-default`. Every command below names that confirmed repository as
+   `OWNER/REPO` and never relies on `gh`'s default repository. Run with `GH_HOST` unset so each `gh api` call reaches
+   github.com; where `GH_HOST` names another host, every row is `unknown`.
+2. Where `viewerPermission` is not `ADMIN`, rows 2, 4, 5 and 6 read `unknown: needs an administrator's read`, since
    GitHub gives the bypass list and deploy keys only to an administrator. The run then reports every row and offers
    nothing.
+3. Read the settings file with
+   `gh api -H "Accept: application/vnd.github.raw" "repos/OWNER/REPO/contents/.agents/factory-settings.json?ref=main"`,
+   a 404 meaning `main` holds none. Where `main` holds none, the install has not merged: read the settings file and the
+   workflows from the install pull request's head commit, row 3's `headRefOid`, with `?ref=<headRefOid>`, and the report
+   names which commit it read. List the workflows with `gh api "repos/OWNER/REPO/contents/.github/workflows?ref=<ref>"`
+   and read each raw the same way; `<ref>` is `main` or that commit.
 
 ## Settings file values
 
-Read `git show origin/main:.agents/factory-settings.json`; where `origin/main` holds no such file, every key takes its
-default. `docSweep`, `herdr` and `deliveryLane` are each absent or a JSON boolean. Absent, `docSweep` means the sweep
+Read the settings file as step 3 says; where it holds none, every key takes its default. `docSweep`, `herdr` and
+`deliveryLane` are each absent or a JSON boolean. Absent, `docSweep` means the sweep
 is on and `herdr` means the add-on is off, as
 [Repository settings and requirements](../shared-files/SKILL.md#repository-settings-and-requirements) says, and
 `deliveryLane` means `true`. Any other value, or a file that is not one JSON object, makes each row that reads it
@@ -38,17 +43,17 @@ is on and `herdr` means the add-on is off, as
 
 | Row | Setting | Read | Matches when | Action |
 |---|---|---|---|---|
-| 1 | Private repository, default branch `main` | `gh repo view --json visibility,defaultBranchRef` | `visibility` is `PRIVATE` and the default branch is `main`, as "What a repository needs" in [Repository settings and requirements](../shared-files/SKILL.md#repository-settings-and-requirements) says | Report; the owner changes it in GitHub |
-| 2 | Administrator bypass holders | `gh api --paginate "repos/{owner}/{repo}/collaborators?permission=admin"` and `gh api --paginate "repos/{owner}/{repo}/keys"` | The whole administrator list is the one login the owner names as the repository's owner, and no key has `read_only` false, as [Administrator bypass](../shared-files/SKILL.md#administrator-bypass) says | Report each extra administrator and each write key for the owner to remove in GitHub |
-| 3 | `test` check reported | The owner names the install pull request; `gh pr view <pr> --json baseRefName,headRefOid` confirms base `main`; then `gh api "repos/{owner}/{repo}/commits/<headRefOid>/check-runs?check_name=test"` | A run whose `app.slug` is `github-actions` | Report; mark the pull request ready, as the steps init printed after install say |
-| 4 | `main: required checks` | `gh api --paginate "repos/{owner}/{repo}/rulesets"`, then `gh api "repos/{owner}/{repo}/rulesets/<id>"` for each ruleset whose `source` is this repository and that targets `refs/heads/main` | Exactly one such ruleset holds the target, enforcement, conditions, administrator bypass (actor 5, `always`) and the `test` entry with `integration_id` 15368 and the strict policy that the first command in [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) sends. Report any extra rule it holds without judging it | Report the planned state, the first command in [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) and the ruleset rule below. Until row 2 matches, recommend removing the extra administrators and write keys before any ruleset grants the bypass; until row 3 matches, recommend reporting `test` first |
-| 5 | `sweep-scope` required | The row 4 ruleset, and `docSweep` from the settings file | Where the sweep is on, that ruleset holds `{ "context": "sweep-scope", "integration_id": 15368 }`; where it is off, it holds no `sweep-scope` entry | Report the planned state, the `sweep-scope` procedure in [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) and the ruleset rule below |
-| 6 | `main: no force-push or deletion` | As row 4 | Exactly one repository ruleset holds `non_fast_forward` and `deletion` with an empty bypass list, as the second command in [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) sends | As row 4, with the second command |
-| 7 | Allow squash merging | `gh api "repos/{owner}/{repo}" --jq .allow_squash_merge` | `true`: every delivery merges with `--squash`, as [the deliver step](../resume/references/deliver.md) and [the merge route](../resume/references/herdr-job.md#the-merge-route) run it | Offer `gh repo edit --enable-squash-merge` |
-| 8 | Allow auto-merge | `gh api "repos/{owner}/{repo}" --jq .allow_auto_merge` | `true`: [the deliver step](../resume/references/deliver.md) queues `gh pr merge --auto`, which GitHub refuses while the setting is off | Offer `gh repo edit --enable-auto-merge` |
-| 9 | Merge queue, only where `herdr` is `true` | `gh api --paginate --slurp "repos/{owner}/{repo}/rules/branches/main"` | No `merge_queue` rule; or exactly one, with `merge_method` `SQUASH`, `deliveryLane` `false`, and a workflow under `.github/workflows/` on `origin/main` that reports `test` and lists `merge_group` among its triggers, the route [Choose the delivery route](../resume/references/herdr-job.md#choose-the-delivery-route) defines | Report |
+| 1 | Private repository, default branch `main` | `gh repo view OWNER/REPO --json visibility,defaultBranchRef` | `visibility` is `PRIVATE` and the default branch is `main`, as "What a repository needs" in [Repository settings and requirements](../shared-files/SKILL.md#repository-settings-and-requirements) says | Report; the owner changes it in GitHub |
+| 2 | Administrator bypass holders | `gh api --paginate "repos/OWNER/REPO/collaborators?permission=admin"` and `gh api --paginate "repos/OWNER/REPO/keys"` | The whole administrator list is the one login the owner names as the repository's owner, and no key has `read_only` false, as [Administrator bypass](../shared-files/SKILL.md#administrator-bypass) says | Report each extra administrator and each write key for the owner to remove in GitHub |
+| 3 | `test` check reported | The owner names the install pull request; `gh pr view <pr> --repo OWNER/REPO --json baseRefName,headRefOid` confirms base `main`; then `gh api "repos/OWNER/REPO/commits/<headRefOid>/check-runs?check_name=test"` | A run whose `app.slug` is `github-actions` | Report; mark the pull request ready, as the steps init printed after install say |
+| 4 | `main: required checks` | `gh api --paginate "repos/OWNER/REPO/rulesets"`, then `gh api "repos/OWNER/REPO/rulesets/<id>"` for every listed ruleset whose `source` is `OWNER/REPO` and whose `target` is `branch`; keep those whose `conditions` include `refs/heads/main`, since the list carries no conditions | Exactly one kept ruleset holds a `required_status_checks` rule, and it has `enforcement` `active`, the conditions the first command in [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) sends, a bypass list that is exactly the one entry `{ "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }`, and the `test` entry with `integration_id` 15368 and the strict policy. Report any extra rule it holds without judging it | Where no ruleset has this purpose, report the first command in [Branch rulesets](../shared-files/SKILL.md#branch-rulesets), shown with `OWNER/REPO` in place of `{owner}/{repo}`. Where one exists and differs, report each differing field and the edit route for the `sweep-scope` entry in [Branch rulesets](../shared-files/SKILL.md#branch-rulesets): read that ruleset, send it back through `gh api --method PUT "repos/OWNER/REPO/rulesets/<id>" --input -` with only those fields changed, and read it again; the ruleset rule below applies. Until row 2 matches, recommend removing the extra administrators and write keys before any ruleset grants the bypass; until row 3 matches, recommend reporting `test` first |
+| 5 | `sweep-scope` required | The row 4 ruleset, and `docSweep` from the settings file | Where the sweep is on, that ruleset holds `{ "context": "sweep-scope", "integration_id": 15368 }`; where it is off, it holds no `sweep-scope` entry. Where the sweep is on and step 3 read the install pull request's head, or `main` holds no `.github/workflows/sweep-scope.yml`, the row reads `waits: add sweep-scope once the workflow on main reports it` | Report the planned state, the `sweep-scope` procedure in [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) and the ruleset rule below |
+| 6 | `main: no force-push or deletion` | As row 4 | Exactly one kept ruleset holds `non_fast_forward` and `deletion`, with `enforcement` `active`, conditions including `refs/heads/main` and an empty bypass list, as the second command in [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) sends | As row 4, with the second command |
+| 7 | Allow squash merging | `gh api "repos/OWNER/REPO" --jq .allow_squash_merge` | `true`: every delivery merges with `--squash`, as [the deliver step](../resume/references/deliver.md) and [the merge route](../resume/references/herdr-job.md#the-merge-route) run it | Offer `gh repo edit OWNER/REPO --enable-squash-merge` |
+| 8 | Allow auto-merge | `gh api "repos/OWNER/REPO" --jq .allow_auto_merge` | `true`: [the deliver step](../resume/references/deliver.md) queues `gh pr merge --auto`, which GitHub refuses while the setting is off. Where row 9 matches with exactly one `merge_queue` rule, the row reads `not needed: main merges through the native queue`, since on that route no session queues `gh pr merge --auto`, as [Delivery](../resume/references/deliver.md#delivery) says | Offer `gh repo edit OWNER/REPO --enable-auto-merge`, except where the row reads `not needed`, which offers nothing |
+| 9 | Merge queue, only where `herdr` is `true` | `gh api --paginate --slurp "repos/OWNER/REPO/rules/branches/main"` | No `merge_queue` rule; or exactly one, with `merge_method` `SQUASH`, `deliveryLane` `false`, and a workflow under `.github/workflows/` on the ref step 3 reads that reports `test` and lists `merge_group` among its triggers, the route [Choose the delivery route](../resume/references/herdr-job.md#choose-the-delivery-route) defines | Report |
 
-Where `herdr` is not `true`, row 9 reads `not checked: the Herdr add-on is off`.
+Where `herdr` is `false` or absent, row 9 reads `not checked: the Herdr add-on is off`.
 
 A ruleset is a guard with no file, so this skill writes none: its change needs the owner's sign-off of the planned
 state and then a reviewed commit recording the state read back, bypass list included, as the guard rule under

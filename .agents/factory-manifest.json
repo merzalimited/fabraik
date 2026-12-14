@@ -1935,11 +1935,11 @@
     },
     {
       "path": ".agents/skills/github-settings/SKILL.md",
-      "sha256": "83cfae4ca1235b1c4c1b736a29871cb19977ecb2d056164721883cd03763fd93"
+      "sha256": "d0a1acb443879de9d7eeea2b38338c440742388021a5d0d6880ec0ac191757d3"
     },
     {
       "path": ".claude/skills/github-settings/SKILL.md",
-      "sha256": "83cfae4ca1235b1c4c1b736a29871cb19977ecb2d056164721883cd03763fd93"
+      "sha256": "d0a1acb443879de9d7eeea2b38338c440742388021a5d0d6880ec0ac191757d3"
     },
     {
       "path": ".agents/skills/create-verification-skill/SKILL.md",
