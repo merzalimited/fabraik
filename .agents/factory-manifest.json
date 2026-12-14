@@ -175,7 +175,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "ac6ac5333ac4dda93bd8fcbd0f82258dcc3b8b426e512ed90e6e5968f4371253"
+      "sha256": "cc95857d1f8bac505d38d1218b5c976bc0fbb93ba32e3d508a6063cefa1000b7"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -843,7 +843,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "ac6ac5333ac4dda93bd8fcbd0f82258dcc3b8b426e512ed90e6e5968f4371253"
+      "sha256": "cc95857d1f8bac505d38d1218b5c976bc0fbb93ba32e3d508a6063cefa1000b7"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",

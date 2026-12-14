@@ -1,6 +1,6 @@
 ---
 name: verify-fabraik-queue
-description: "Drive the Fabraik Queue panel (its Inbox and the Decisions, Floor and Board views) in a private, headless Herdr window, through the panel's own controls, and capture proof. Use when a change affects the queue panel, its views or their reads, or when the visual verification row sends you here."
+description: "Drive the Fabraik Queue panel (its Inbox and the Decisions, Floor, Board and Settings views) in a private, headless Herdr window, through the panel's own controls, and capture proof. Use when a change affects the queue panel, its views or their reads, or when the visual verification row sends you here."
 ---
 
 # Verify the Fabraik Queue panel
@@ -88,7 +88,7 @@ Never use `ydotool` or anything else that writes kernel input (uinput): it reach
   `wtype -M ctrl v -m ctrl`, Ctrl+Shift+V with `wtype -M ctrl -M shift v -m shift -m ctrl` and Shift+Insert with
   `wtype -M shift -k Insert -m shift`. Select a box's text with `wtype -M ctrl a -m ctrl` and delete it with
   `wtype -k BackSpace`.
-- **Read state:** private `herdr-app status` lists open overlays: the Decisions, Floor and Board views are the
+- **Read state:** private `herdr-app status` lists open overlays: the Decisions, Floor, Board and Settings views are the
   overlay `fabraik-queue`.
 - Wait for a view's read before judging it. An overlay draws its saved read at once and reads the board again as it
   opens. That read has finished when no "Reading" word stands before the header's read time and no

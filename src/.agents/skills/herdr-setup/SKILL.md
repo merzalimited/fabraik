@@ -63,7 +63,7 @@ On any other system, follow Herdr's documentation for starting the core at login
 ## 3. Install the queue panel
 
 The queue panel is the Inbox, opened from its button beside Files. It lists who needs the owner and what is running,
-read from Herdr, and opens Decisions, Floor and Board over the window for the repositories it reads. Install it once per
+read from Herdr, and opens Decisions, Floor, Board and Settings over the window for the repositories it reads. Install it once per
 machine, naming every repository on the machine that the panel reads:
 
 ```sh

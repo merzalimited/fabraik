@@ -1,11 +1,11 @@
 ---
-description: Install the Herdr add-on's queue panel on this machine from a named release, so Herdr shows an Inbox of what your agents wait on. The panel also shows the Decisions, Floor and Board views of every repository it reads.
+description: Install the Herdr add-on's queue panel on this machine from a named release, so Herdr shows an Inbox of what your agents wait on. The panel also shows the Decisions, Floor, Board and Settings views of every repository it reads.
 ---
 
 # Install the queue panel
 
 Install the Herdr add-on's queue panel on this machine from a named release, so Herdr shows an Inbox of what your
-agents wait on. The panel also shows the Decisions, Floor and Board views of every repository it reads.
+agents wait on. The panel also shows the Decisions, Floor, Board and Settings views of every repository it reads.
 
 ```text title="Usage"
 node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" herdr "{{TAG}}" [--repository "{{REPOSITORY}}"]...

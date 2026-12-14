@@ -1,5 +1,5 @@
 ---
-description: The Decisions, Floor and Board views the Herdr queue panel draws over the window.
+description: The Decisions, Floor, Board and Settings views the Herdr queue panel draws over the window.
 ---
 
 # Design system: views over the window
