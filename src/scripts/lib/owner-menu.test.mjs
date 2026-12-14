@@ -1024,6 +1024,20 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
     if (reason) assert.equal(aside.json(waited.id, 'rejected.json').reason, reason, name);
   }
 
+  // An earlier extra pass whose audit line was withdrawn does not spend the job's one extra pass.
+  const withdrawn = menuFixture(t);
+  openChiefWindow(withdrawn);
+  const retaken = await waitOn(withdrawn, permissionRequest(withdrawn.worktree, 'AskUserQuestion', { questions: [EXTRA_PASS] }), (ask) => [
+    () => {
+      const earlier = { ...withdrawn.json(ask.id, 'ask.json'), id: 'e'.repeat(32) };
+      appendFileSync(chiefAuditFile(withdrawn), chiefLine(withdrawn, earlier, EXTRA_PASS, 'Run one more pass', 'an earlier answer'));
+      appendFileSync(chiefAuditFile(withdrawn), `${JSON.stringify({ format: 1, event: 'withdrawn', window: CHIEF_WINDOW, askId: earlier.id })}\n`);
+      chiefAnswer(withdrawn, ask.id, EXTRA_PASS, 'Run one more pass');
+    }, tabEnds(withdrawn, ask),
+  ]);
+  assert.deepEqual(retaken.result, chiefAllowed(EXTRA_PASS, 'Run one more pass'), `a withdrawn earlier extra pass; set aside: ${setAsideWhy(withdrawn, retaken.id)}`);
+  assert.ok(existsSync(withdrawn.file(retaken.id, 'taken.json')), 'the extra pass is taken');
+
   // Two jobs of card 857 at one Home root, in different projects, each take their own extra pass.
   const pair = menuFixture(t);
   const job = homeJobFixture(t, { other: true });
