@@ -73,7 +73,9 @@
 //                                --undo is read as gh reads it, its last value winning, so only a final
 //                                true --undo is a withdrawal; more than one, a pull request of a repository or host other than
 //                                origin's, a directory the walk cannot
-//                                resolve, a head that is not local and a read that fails refuse. A home
+//                                resolve, a head that is not local and a read that fails refuse.
+//                                A quoted empty argument, such as --body '', is dropped, so the word after
+//                                it is read as its value: a known limit that only refuses (--body= is read). A home
 //                                session is judged in its first matching home job worktree. A Herdr
 //                                job's is judged by publishCheck at its verified HEAD instead
 //   gh pr merge naming --match-head-commit more than once

@@ -1548,7 +1548,7 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
         }
       }
       // HEAD's settings change past Tier 2 needs the owner's approval at HEAD of fetched main's policy; the merge is
-      // already pinned to HEAD, so a later push cannot ride it.
+      // pinned to HEAD, so GitHub refuses it where the head has moved since this judgement.
       if (settingsOwed(localHead, { git: runners.git, exec: runners.exec, repository: () => origin })) {
         return refuse(`${kind === 'ready' ? 'marks ready' : 'merges'} nothing while HEAD holds a settings change past Tier 2 that the owner's approval at HEAD does not cover`);
       }

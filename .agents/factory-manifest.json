@@ -323,7 +323,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "e3a4aff45519bf808788faf4a06832604a76bfcd1081b95407116244908620a4"
+      "sha256": "f019b7b0d8bb6cb231328edc2be27a0c0777e34987257049b86431ad3b0dc164"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -991,7 +991,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "e3a4aff45519bf808788faf4a06832604a76bfcd1081b95407116244908620a4"
+      "sha256": "f019b7b0d8bb6cb231328edc2be27a0c0777e34987257049b86431ad3b0dc164"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
@@ -1437,7 +1437,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "796f754ef5f7ead86deea79d787c937173ee667388779c30ab83d06201b4b69f"
+      "sha256": "da908280d84faec9e00a4703e4150746779edc3e9994579ae9b16121ebdef734"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1909,7 +1909,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "ae14e0fb52b95f0abbf8e02328013df23cd4a99dbe465731d5127a236a5fd768"
+      "sha256": "6ebeeff4eb29b0f92fc4df4cd00c33b2aa752f903d9ed2bea34d356095dd7862"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
