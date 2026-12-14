@@ -1,0 +1,408 @@
+// A synthetic immutable release at the gh boundary; no test contacts GitHub.
+// Recurring cost: about thirty small Git fixtures and one CLI subprocess.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gitEnvironment, recordIndexModes, REGION_START, REGION_END } from './factory-sync.mjs';
+import { installFakeGh } from './fake-gh.mjs';
+import { attestationReply, releaseFetchPreload, releaseReplies } from '../integration/init-fixture.mjs';
+
+// Loaded inside each test, by URL so the type check holds while the module is absent and each test fails on its own.
+const loadEject = () => import(new URL('./fabraik-eject.mjs', import.meta.url).href);
+
+const hash = (data) => createHash('sha256').update(data).digest('hex');
+const CANONICAL = 'zaingulel/fabraik';
+const TAG = '0.1.0-fixture.1';
+const REGION = 'Shared rules.\n';
+const MANIFEST_PATH = '.agents/factory-manifest.json';
+const SETTINGS_PATH = '.agents/factory-settings.json';
+const HOOK_PATH = '.githooks/fixture';
+const DEMO_PATH = '.agents/skills/demo/SKILL.md';
+const STOCK_MODULE = 'scripts/lib/stock.mjs';
+const SEAT_PATH = '.codex/agents/builder.toml';
+const GREPTILE_PATH = '.agents/skills/greptile/SKILL.md';
+const SHARED_SEAT = 'model = "gpt-6.1-sol"\nmodel_reasoning_effort = "medium"\ndeveloper_instructions = """Build the approved plan."""\n';
+const RENDERED_SEAT = 'model = "gpt-6-luna"\nmodel_reasoning_effort = "medium"\ndeveloper_instructions = """Build the approved plan."""\n';
+const APP = 'console.log("product");\n';
+
+// The release's file entries; AGENTS.md carries only its shared region.
+const RELEASED = {
+  'CLAUDE.md': '@AGENTS.md\n',
+  [HOOK_PATH]: 'console.log("hook");\n',
+  [STOCK_MODULE]: 'export const stock = 1;\n',
+  [DEMO_PATH]: '# Demo skill\n',
+  '.agents/templates/[x].md': '# Stock template\n',
+  [SEAT_PATH]: SHARED_SEAT,
+  [GREPTILE_PATH]: '# Greptile skill\n',
+};
+const ENTRIES = [
+  { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+  ...Object.entries(RELEASED).map(([path, data]) => ({ path, sha256: hash(data), ...(path === HOOK_PATH ? { executable: true } : {}) })),
+];
+const PAYLOAD = JSON.stringify({ format: 1, tag: TAG, renderer: 1, decisions: ['Keep customer files.'], requiredSettings: [], manifest: { canonical: CANONICAL, entries: ENTRIES },
+  files: [{ path: 'AGENTS.md', base64: Buffer.from(REGION).toString('base64') }, ...Object.entries(RELEASED).map(([path, data]) => ({ path, base64: Buffer.from(data).toString('base64') }))] });
+const REPLIES = releaseReplies([{ canonical: CANONICAL, tag: TAG, bytes: PAYLOAD, commit: 'c'.repeat(40) }]);
+const RECEIPT = { tag: TAG, id: 10, assetId: 100, digest: `sha256:${hash(PAYLOAD)}` };
+const RECORD = { canonical: CANONICAL, entries: ENTRIES, release: RECEIPT, seatDefaults: { codex: { builder: { model: 'gpt-6.1-sol' } } } };
+
+// The adopter tree: every released path but the Greptile one, which "greptile": false leaves out, the seat rendered with
+// its settings override, and the adopter's own files.
+const TREE = {
+  'AGENTS.md': `# Customer\n${REGION_START}\n${REGION}${REGION_END}\nCustomer rules.\n`,
+  ...Object.fromEntries(Object.entries(RELEASED).filter(([path]) => path !== GREPTILE_PATH)),
+  [SEAT_PATH]: RENDERED_SEAT,
+  [SETTINGS_PATH]: '{"version":1,"greptile":false,"seats":{"codex":{"builder":{"model":"gpt-6-luna"}}}}\n',
+  '.agents/REPOSITORY.md': '# Profile\n',
+  '.agents/skills/custom/SKILL.md': '# Custom skill\n',
+  '.agents/templates/x.md': '# Custom template\n',
+  'app.js': APP,
+  'scripts/own/stock.mjs': 'export const stock = 2;\n',
+  'scripts/own-user.mjs': "import { stock } from './own/stock.mjs';\nconsole.log(stock);\n",
+  'package.json': '{"name":"eject-fixture","private":true,"scripts":{"test":"node --test"}}\n',
+};
+
+// Hand-written verdicts for the fixture as built. A path not named here may only be kept as custom or go unreported.
+const VERIFIED = {
+  'CLAUDE.md': 'remove',
+  [HOOK_PATH]: 'remove',
+  [STOCK_MODULE]: 'remove',
+  [DEMO_PATH]: 'remove',
+  '.agents/templates/[x].md': 'remove',
+  [SEAT_PATH]: 'remove',
+  [MANIFEST_PATH]: 'remove record',
+  'AGENTS.md': 'keep manual',
+  [GREPTILE_PATH]: 'left out',
+  [SETTINGS_PATH]: 'keep customer-owned',
+  '.agents/REPOSITORY.md': 'keep customer-owned',
+  'package.json': 'keep customer-owned',
+  '.agents/skills/custom/SKILL.md': 'keep custom',
+  '.agents/templates/x.md': 'keep custom',
+  'scripts/own/stock.mjs': 'keep custom',
+  'scripts/own-user.mjs': 'keep custom',
+};
+// Longest first, so a "remove record" line is never read as "remove".
+const VERDICTS = ['keep customer-owned', 'refuse ambiguous', 'refuse dependent', 'refuse modified', 'remove record', 'keep manual', 'keep custom', 'left out', 'remove'];
+
+/** Each "<verdict> <path>" line, as a map from path to verdict. @param {string[]} lines */
+function verdicts(lines) {
+  const found = new Map();
+  for (const line of lines) {
+    const verdict = VERDICTS.find((word) => line.startsWith(`${word} `));
+    if (verdict === undefined) continue;
+    const path = line.slice(verdict.length + 1);
+    assert.ok(!found.has(path), `two verdicts for ${path}:\n${lines.join('\n')}`);
+    found.set(path, verdict);
+  }
+  return found;
+}
+/** @param {string[]} lines @param {Record<string, string>} expected */
+function assertVerdicts(lines, expected) {
+  const found = verdicts(lines);
+  assert.deepEqual(Object.fromEntries(Object.keys(expected).map((path) => [path, found.get(path)])), expected, lines.join('\n'));
+  assert.deepEqual([...found].filter(([path, verdict]) => !Object.hasOwn(expected, path) && verdict !== 'keep custom'), [], lines.join('\n'));
+}
+/** A refusal before any per-path verdict. @param {{ status: number, lines: string[] }} result @param {number} code */
+function assertRefusedWhole({ status, lines }, code) {
+  assert.equal(status, code, lines.join('\n'));
+  assert.ok(lines.length > 0, 'a refusal names its cause');
+  assert.deepEqual([...verdicts(lines)], [], lines.join('\n'));
+}
+
+// The same walk as fabraik-installation.test.mjs's, which that test file does not export; .git included.
+function snapshot(root) {
+  const files = {};
+  const walk = (path) => {
+    for (const name of readdirSync(join(root, path)).sort()) {
+      const relative = path ? `${path}/${name}` : name;
+      const full = join(root, relative); const stat = lstatSync(full);
+      if (stat.isDirectory()) walk(relative);
+      else files[relative] = `${stat.mode}:${stat.isSymbolicLink() ? readlinkSync(full) : hash(readFileSync(full))}`;
+    }
+  };
+  walk(''); return files;
+}
+
+const releaseExec = ({ gh, attested }) => (args) => {
+  if (args[0] === 'release') return attestationReply(args, attested);
+  if (args[0] === 'api' && Object.hasOwn(gh, args[1])) return gh[args[1]];
+  throw new Error(`unexpected gh call: ${JSON.stringify(args)}`);
+};
+
+/**
+ * A committed adopter repository on `trunk` with no remote. `files` adds or replaces paths, null removing one, and
+ * `record` rewrites the committed manifest.
+ * @param {import('node:test').TestContext} t
+ * @param {{ files?: Record<string, string | null>, record?: (record: Record<string, unknown>) => Record<string, unknown> }} [options]
+ */
+function ejectFixture(t, { files = {}, record = (value) => value } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fabraik-eject-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = join(root, 'target');
+  const isolation = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'absent-global-config') };
+  const gitEnv = { ...gitEnvironment(), ...isolation, GIT_OPTIONAL_LOCKS: '0', GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
+  /** @param {string[]} args @param {string} [input] */
+  const git = (args, input) => {
+    const run = spawnSync('git', ['-C', target, ...args], { encoding: 'utf8', env: gitEnv, input });
+    assert.equal(run.status, 0, run.stderr); return run.stdout;
+  };
+  const init = spawnSync('git', ['init', '--quiet', '--initial-branch=trunk', target], { encoding: 'utf8', env: gitEnv });
+  assert.equal(init.status, 0, init.stderr);
+  // Full-tree snapshots require no asynchronous Git housekeeping.
+  git(['config', 'maintenance.auto', 'false']);
+  git(['config', 'commit.gpgSign', 'false']);
+  const put = (path, data) => { mkdirSync(dirname(join(target, path)), { recursive: true }); writeFileSync(join(target, path), data); };
+  const commit = (message) => { git(['add', '--all']); git(['commit', '--quiet', '-m', message]); };
+  const tree = { ...TREE, [MANIFEST_PATH]: JSON.stringify(record(structuredClone(RECORD))), ...files };
+  for (const [path, data] of Object.entries(tree)) if (data !== null) put(path, data);
+  chmodSync(join(target, HOOK_PATH), 0o755);
+  recordIndexModes(target, ENTRIES.filter((entry) => typeof tree[entry.path] === 'string'));
+  commit('Install the fixture release');
+  assert.equal(git(['status', '--porcelain']), '');
+  return {
+    root, target, git, put,
+    env: { ...process.env, ...isolation },
+    state: () => ({ files: snapshot(target), head: git(['rev-parse', 'HEAD']), index: git(['ls-files', '--stage', '-z']) }),
+    /** @param {(options: Record<string, unknown>) => Promise<number>} runEject @param {Record<string, unknown>} [overrides] */
+    async run(runEject, overrides = {}) {
+      const lines = [];
+      const status = await runEject({ target, dryRun: true, exec: releaseExec(REPLIES), log: (line) => lines.push(line), env: this.env, platform: process.platform, ...overrides });
+      return { status, lines };
+    },
+  };
+}
+
+test('eject dry run lists every verified stock file and the record, keeps the manual, customer-owned and custom files, and writes nothing', async (t) => {
+  const installed = ejectFixture(t);
+  // The disk keeps no executable bit where Git is told not to honour it; the index still records 100755.
+  const modeless = ejectFixture(t);
+  modeless.git(['config', 'core.fileMode', 'false']);
+  chmodSync(join(modeless.target, HOOK_PATH), 0o644);
+  assert.match(modeless.git(['ls-files', '--stage', '--', HOOK_PATH]), /^100755 /);
+  assert.equal(modeless.git(['status', '--porcelain']), '');
+  const { runEject } = await loadEject();
+  for (const fixture of [installed, modeless]) {
+    const before = fixture.state();
+    const { status, lines } = await fixture.run(runEject);
+    assert.equal(status, 0, lines.join('\n'));
+    assertVerdicts(lines, VERIFIED);
+    assert.deepEqual(fixture.state(), before);
+  }
+});
+
+test('eject dry run refuses a stock file modified on disk, staged only, only in HEAD behind a clean filter, or with a changed executable bit, naming the path', async (t) => {
+  const disk = ejectFixture(t);
+  disk.put(DEMO_PATH, '# Demo skill, edited on disk\n');
+
+  const staged = ejectFixture(t);
+  const edited = staged.git(['hash-object', '-w', '--stdin'], 'edited\n').trim();
+  staged.git(['update-index', '--cacheinfo', `100644,${edited},CLAUDE.md`]);
+  assert.equal(staged.git(['rev-parse', ':CLAUDE.md']).trim(), edited);
+  assert.equal(staged.git(['cat-file', 'blob', 'HEAD:CLAUDE.md']), RELEASED['CLAUDE.md']);
+  assert.equal(readFileSync(join(staged.target, 'CLAUDE.md'), 'utf8'), RELEASED['CLAUDE.md']);
+
+  // HEAD and the index hold "edited", the disk the expected rendering, and the clean filter makes Git report no change.
+  const filtered = ejectFixture(t);
+  const attributes = join(filtered.target, filtered.git(['rev-parse', '--git-path', 'info/attributes']).trim());
+  mkdirSync(dirname(attributes), { recursive: true });
+  writeFileSync(attributes, `${SEAT_PATH} filter=fx\n`);
+  filtered.git(['config', 'filter.fx.clean', 'cat >/dev/null; echo edited']);
+  filtered.git(['add', '--renormalize', '--', SEAT_PATH]);
+  filtered.git(['commit', '--quiet', '-m', 'Commit the seat behind a clean filter']);
+  assert.equal(filtered.git(['cat-file', 'blob', `HEAD:${SEAT_PATH}`]), 'edited\n');
+  assert.equal(filtered.git(['cat-file', 'blob', `:${SEAT_PATH}`]), 'edited\n');
+  assert.equal(readFileSync(join(filtered.target, SEAT_PATH), 'utf8'), RENDERED_SEAT);
+  assert.equal(filtered.git(['status', '--porcelain']), '');
+
+  const mode = ejectFixture(t);
+  mode.git(['update-index', '--chmod=-x', '--', HOOK_PATH]);
+  // Windows does not expose the disk executable bit, so only the index changes there.
+  if (process.platform !== 'win32') chmodSync(join(mode.target, HOOK_PATH), 0o644);
+  assert.match(mode.git(['ls-files', '--stage', '--', HOOK_PATH]), /^100644 /);
+
+  const { runEject } = await loadEject();
+  for (const [fixture, path] of /** @type {[ReturnType<typeof ejectFixture>, string][]} */ ([[disk, DEMO_PATH], [staged, 'CLAUDE.md'], [filtered, SEAT_PATH], [mode, HOOK_PATH]])) {
+    const before = fixture.state();
+    const { status, lines } = await fixture.run(runEject);
+    assert.equal(status, 1, lines.join('\n'));
+    assertVerdicts(lines, { ...VERIFIED, [path]: 'refuse modified' });
+    assert.deepEqual(fixture.state(), before);
+  }
+});
+
+test('eject dry run refuses a missing stock file, a left-out path occupied in any view, an untracked stock file, an untracked record, a link and a case-fold twin as ambiguous', async (t) => {
+  /** @type {[ReturnType<typeof ejectFixture>, string][]} */
+  const cases = [];
+  const missing = ejectFixture(t, { files: { [STOCK_MODULE]: null } });
+  cases.push([missing, STOCK_MODULE]);
+
+  const leftOutOnDisk = ejectFixture(t);
+  leftOutOnDisk.put(GREPTILE_PATH, RELEASED[GREPTILE_PATH]);
+  const leftOutInIndex = ejectFixture(t);
+  const blob = leftOutInIndex.git(['hash-object', '-w', '--stdin'], RELEASED[GREPTILE_PATH]).trim();
+  leftOutInIndex.git(['update-index', '--add', '--cacheinfo', `100644,${blob},${GREPTILE_PATH}`]);
+  const leftOutInHead = ejectFixture(t, { files: { [GREPTILE_PATH]: RELEASED[GREPTILE_PATH] } });
+  leftOutInHead.git(['rm', '--quiet', '--', GREPTILE_PATH]);
+  assert.equal(existsSync(join(leftOutInHead.target, GREPTILE_PATH)), false);
+  cases.push([leftOutOnDisk, GREPTILE_PATH], [leftOutInIndex, GREPTILE_PATH], [leftOutInHead, GREPTILE_PATH]);
+
+  const untrackedStock = ejectFixture(t);
+  untrackedStock.git(['rm', '--quiet', '--cached', '--', DEMO_PATH]);
+  untrackedStock.git(['commit', '--quiet', '-m', 'Untrack the demo skill']);
+  const untrackedRecord = ejectFixture(t);
+  untrackedRecord.git(['rm', '--quiet', '--cached', '--', MANIFEST_PATH]);
+  untrackedRecord.git(['commit', '--quiet', '-m', 'Untrack the record']);
+  cases.push([untrackedStock, DEMO_PATH], [untrackedRecord, MANIFEST_PATH]);
+
+  // A stock file replaced by a link to identical bytes, and a stock folder replaced by a link to an identical folder.
+  const linked = ejectFixture(t);
+  rmSync(join(linked.target, STOCK_MODULE));
+  linked.put('scripts/lib/stock-real.mjs', RELEASED[STOCK_MODULE]);
+  symlinkSync('stock-real.mjs', join(linked.target, STOCK_MODULE), 'file');
+  const linkedParent = ejectFixture(t);
+  mkdirSync(join(linkedParent.target, 'elsewhere'));
+  renameSync(join(linkedParent.target, '.agents/skills/demo'), join(linkedParent.target, 'elsewhere/demo'));
+  symlinkSync(join(linkedParent.target, 'elsewhere/demo'), join(linkedParent.target, '.agents/skills/demo'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal(readFileSync(join(linkedParent.target, DEMO_PATH), 'utf8'), RELEASED[DEMO_PATH]);
+  cases.push([linked, STOCK_MODULE], [linkedParent, DEMO_PATH]);
+
+  const twin = ejectFixture(t);
+  // A disk that folds case cannot hold a twin; the fixture's app.js answers to APP.JS there.
+  if (existsSync(join(twin.target, 'APP.JS'))) t.diagnostic('case-fold twin case not run: this disk folds case');
+  else {
+    twin.put('.agents/skills/demo/skill.md', '# Twin\n');
+    cases.push([twin, DEMO_PATH]);
+  }
+
+  const { runEject } = await loadEject();
+  for (const [fixture, path] of cases) {
+    const before = fixture.state();
+    const { status, lines } = await fixture.run(runEject);
+    assert.equal(status, 1, lines.join('\n'));
+    assertVerdicts(lines, { ...VERIFIED, [path]: 'refuse ambiguous' });
+    assert.deepEqual(fixture.state(), before);
+  }
+});
+
+test('ANTI-REGRESSION: eject refuses a manifest whose entry set differs from the attested release or that carries an extra field, so a product file is never classified stock', async (t) => {
+  const extraEntry = ejectFixture(t, { record: (value) => ({ ...value, entries: [...ENTRIES, { path: 'app.js', sha256: hash(APP) }] }) });
+  const extraField = ejectFixture(t, { record: (value) => ({ ...value, note: 'adopter field' }) });
+  const { runEject } = await loadEject();
+  for (const fixture of [extraEntry, extraField]) {
+    const before = fixture.state();
+    const result = await fixture.run(runEject);
+    assertRefusedWhole(result, 1);
+    assert.doesNotMatch(result.lines.join('\n'), /^remove app\.js$/m);
+    assert.deepEqual(fixture.state(), before);
+  }
+});
+
+test('eject refuses a receipt that differs from the release, an unverifiable release (exit 4), a dirty non-stock tracked file, a skip-worktree mark, a pending merge with an unchanged tree, a Home, the canonical repository and, on win32, a PATH with no absolute git.exe (exit 4)', async (t) => {
+  /** @type {[ReturnType<typeof ejectFixture>, number, Record<string, unknown>][]} */
+  const cases = [];
+  cases.push([ejectFixture(t, { record: (value) => ({ ...value, release: { ...RECEIPT, id: 11 } }) }), 1, {}]);
+
+  const pristine = ejectFixture(t);
+  cases.push([pristine, 4, { exec: () => { throw new Error('gh: HTTP 401: Bad credentials'); } }]);
+
+  const dirty = ejectFixture(t);
+  dirty.put('app.js', 'console.log("edited product");\n');
+  cases.push([dirty, 1, {}]);
+
+  const marked = ejectFixture(t);
+  marked.git(['update-index', '--skip-worktree', '--', 'app.js']);
+  assert.match(marked.git(['ls-files', '-v', '--', 'app.js']), /^S app\.js/);
+  cases.push([marked, 1, {}]);
+
+  const merging = ejectFixture(t);
+  const side = merging.git(['commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Side commit with the same tree']).trim();
+  merging.git(['merge', '--quiet', '--no-ff', '--no-commit', side]);
+  assert.equal(existsSync(join(merging.target, merging.git(['rev-parse', '--git-path', 'MERGE_HEAD']).trim())), true);
+  assert.equal(merging.git(['status', '--porcelain']), '');
+  cases.push([merging, 1, {}]);
+
+  cases.push([ejectFixture(t, { files: { '.agents/fabraik-lock.json': '{}\n' } }), 1, {}]);
+
+  for (const origin of ['https://github.com/merzalimited/fabraik.git', 'git@github.com:zaingulel/fabraik.git']) {
+    const canonical = ejectFixture(t);
+    canonical.git(['remote', 'add', 'origin', origin]);
+    cases.push([canonical, 1, {}]);
+  }
+
+  const { runEject } = await loadEject();
+  for (const [fixture, code, overrides] of cases) {
+    const before = fixture.state();
+    assertRefusedWhole(await fixture.run(runEject, overrides), code);
+    assert.deepEqual(fixture.state(), before);
+  }
+  const before = pristine.state();
+  const relativeOnly = Object.fromEntries(Object.entries(pristine.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
+  const windows = await pristine.run(runEject, { platform: 'win32', env: { ...relativeOnly, PATH: 'tools;relative\\bin' } });
+  assertRefusedWhole(windows, 4);
+  assert.match(windows.lines.join('\n'), /local Git is unavailable/);
+  assert.deepEqual(pristine.state(), before);
+});
+
+test('eject keeps a seat rendered with its settings override as stock and refuses one edited beyond the render', async (t) => {
+  const rendered = ejectFixture(t);
+  const beyond = ejectFixture(t, { files: { [SEAT_PATH]: RENDERED_SEAT.replace('"medium"', '"high"') } });
+  const { runEject } = await loadEject();
+  for (const [fixture, status, verdict] of /** @type {[ReturnType<typeof ejectFixture>, number, string][]} */ ([[rendered, 0, 'remove'], [beyond, 1, 'refuse modified']])) {
+    const before = fixture.state();
+    const result = await fixture.run(runEject);
+    assert.equal(result.status, status, result.lines.join('\n'));
+    assertVerdicts(result.lines, { ...VERIFIED, [SEAT_PATH]: verdict });
+    assert.deepEqual(fixture.state(), before);
+  }
+});
+
+test('eject dry run refuses a retained file importing a removed module, a workflow or package script naming a removed path, and a prepare line arming an emptied hooks folder, and keeps a product copy imported from its own path', async (t) => {
+  const workflow = 'name: check\non: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/lib/stock.mjs\n';
+  const cases = /** @type {[ReturnType<typeof ejectFixture>, string][]} */ ([
+    [ejectFixture(t, { files: { 'scripts/product.mjs': "import './lib/stock.mjs';\n" } }), 'scripts/product.mjs'],
+    [ejectFixture(t, { files: { '.github/workflows/check.yml': workflow } }), '.github/workflows/check.yml'],
+    [ejectFixture(t, { files: { 'package.json': '{"name":"eject-fixture","private":true,"scripts":{"hook":"node .githooks/fixture"}}\n' } }), 'package.json'],
+    [ejectFixture(t, { files: { 'package.json': '{"name":"eject-fixture","private":true,"scripts":{"prepare":"git config core.hooksPath .githooks || true"}}\n' } }), 'package.json'],
+  ]);
+  const { runEject } = await loadEject();
+  for (const [fixture, path] of cases) {
+    const before = fixture.state();
+    const { status, lines } = await fixture.run(runEject);
+    assert.equal(status, 1, lines.join('\n'));
+    // scripts/own-user.mjs imports its own scripts/own/stock.mjs, which shares only a name with the removed module.
+    assertVerdicts(lines, { ...VERIFIED, [path]: 'refuse dependent' });
+    assert.deepEqual(fixture.state(), before);
+  }
+});
+
+test('node scripts/fabraik.mjs eject --dry-run reports the verdicts and leaves HEAD, index and files unchanged', (t) => {
+  const fixture = ejectFixture(t);
+  const fake = installFakeGh('fabraik-eject-gh-', `const args = process.argv.slice(2);
+const attest = (() => {
+  const { readFileSync } = require('node:fs'); const { createHash } = require('node:crypto'); const { isAbsolute } = require('node:path');
+  return ${attestationReply};
+})();
+const replies = JSON.parse(process.env.FAKE_REPLIES);
+if (args[0] === 'release') {
+  try { process.stdout.write(attest(args, JSON.parse(process.env.FAKE_ATTESTED))); } catch (error) { process.stderr.write(error.message); process.exitCode = 2; }
+} else if (args[0] === 'api' && Object.hasOwn(replies, args[1])) process.stdout.write(replies[args[1]]);
+else { process.stderr.write('unexpected gh invocation'); process.exitCode = 2; }`);
+  t.after(() => fake.cleanup());
+  const publicReplies = join(fixture.root, 'public-replies.json');
+  const fetchCalls = join(fixture.root, 'fetch-calls.ndjson');
+  writeFileSync(publicReplies, '{}');
+  writeFileSync(fetchCalls, '');
+  const env = fake.env({ ...fixture.env, FAKE_REPLIES: JSON.stringify(REPLIES.gh), FAKE_ATTESTED: JSON.stringify(REPLIES.attested), FAKE_PUBLIC_RELEASE: publicReplies, FAKE_RELEASE_CALLS: fetchCalls });
+  const cli = fileURLToPath(new URL('../fabraik.mjs', import.meta.url));
+  const before = fixture.state();
+  const run = spawnSync(process.execPath, [releaseFetchPreload, cli, 'eject', '--dry-run', '--target', fixture.target], { encoding: 'utf8', env });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stderr, '');
+  assertVerdicts(run.stdout.split('\n'), VERIFIED);
+  assert.equal(readFileSync(fetchCalls, 'utf8'), '');
+  assert.deepEqual(fixture.state(), before);
+});
