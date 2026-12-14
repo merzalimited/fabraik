@@ -1533,7 +1533,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "fae11c88aaadc96bc87695cc167d77e6eecb39ea20fc9910032f916997c9d94f"
+      "sha256": "7a35312e8f05412f37dea0f9edec69b8ae551d0089b9ae0a5efe37c4464104de"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",
@@ -1741,7 +1741,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "0411609ad144032dde915af4cac568dded52fcb935e4b0f1ac395b52b887aee1"
+      "sha256": "989fd91110a6f659281f5af22a8c2780dbdf48cf9365faf0ed56897a9ed89bc5"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",

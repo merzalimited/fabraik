@@ -1700,7 +1700,8 @@ test('the draft wait exits 1 naming each number when more than one pull request 
 
 test('the draft wait exits 2 with its usage before any gh call unless given exactly --draft and a job branch', async () => {
   for (const args of [
-    ['--draft'], ['--draft', '7'], ['--draft', 'job/0'], ['--draft', 'job/07'], ['--draft', 'job/7x'], ['--draft', 'job/'],
+    ['--draft'], ['--draft', '7'], ['--draft', 'job/0'], ['--draft', 'job/07'],
+    ['--draft', 'job/9007199254740993'], ['--draft', 'job/7x'], ['--draft', 'job/'],
     ['--draft', 'main'], ['--draft', 'feature/job/7'], ['--draft', 'job/7', '8'], ['--draft=job/7'], ['job/7'],
     ['job/7', '--draft'], ['--draft', '--draft'],
     ['--draft', 'job/eng-1'], ['--draft', 'job/ENG-0'], ['--draft', 'job/ENG-'], ['--draft', 'job/-1'], ['--draft', 'job/ENG-1/x'],
