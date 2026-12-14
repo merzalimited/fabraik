@@ -938,6 +938,19 @@ test('release asset: refuses a source found only by a lossy decoding of its path
   assert.throws(build(revision), { message: new RegExp(`^src/assets/\uFFFD\\.bin is absent at ${revision}`) });
 });
 
+test('release asset: refuses an installed copy found only by dropping a byte order mark from its path name', () => {
+  // new behaviour: a leading byte order mark stays part of the path name.
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(MANIFEST, null, 2)}\n` },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+    { path: '\uFEFFAGENTS.md', mode: '100644', bytes: `# Project\n\nLocal text.\n${SHARED}Local tail.\n` },
+    { path: 'src/AGENTS.md', mode: '100644', bytes: SHARED },
+    { path: '.githooks/fixture', mode: '100755', bytes: HOOK },
+    { path: 'src/.githooks/fixture', mode: '100755', bytes: HOOK },
+  ]);
+  assert.throws(build(revision), { message: new RegExp(`^AGENTS\\.md is absent at ${revision}`) });
+});
+
 test('release asset: a .claude/skills copy is read from its .agents/skills source, not a src/.claude/skills twin', () => {
   const skill = 'Fixture skill.\n';
   const manifest = { canonical: 'zaingulel/fabraik', entries: [
