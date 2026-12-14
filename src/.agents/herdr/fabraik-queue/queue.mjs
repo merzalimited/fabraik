@@ -2068,9 +2068,10 @@ function heldMenuItem({ ask, terminal, replacement, stuck, words, source, taken,
   const generation = heldGenerationProblem(ask, terminal);
   if (replacement === HELD_MENU_TIE) unread(replacement);
   if (replacement === undefined && terminal?.report?.state === 'working' && generation !== undefined) unread(generation);
-  if (rejected !== undefined) return undelivered(rejected.reason);
-  if (taken && words === undefined) return undelivered(`the ${heldName(ask)} hook recorded a take without an answer`);
   const problem = replacement ?? (stuck ? 'an ask record is not a regular file' : generation ?? heldWaitProblem(ask, terminal?.report));
+  // A set-aside answer on a question that still waits leaves it answerable by the owner, the reason shown.
+  if (rejected !== undefined) return { ...undelivered(rejected.reason), answerable: !taken && problem === undefined };
+  if (taken && words === undefined) return undelivered(`the ${heldName(ask)} hook recorded a take without an answer`);
   if (words !== undefined) return problem === undefined ? { ...given, delivery: 'queued' } : undelivered(problem);
   if (problem !== undefined) return undefined;
   return { ...item, answerable: true, ...(ask.role === 'job' && ask.toolName === 'request_user_input' && { deadline: ask.deadline }) };
@@ -2147,7 +2148,7 @@ function menuItem(ask, folder, { superseded, replacement, stuck, terminal, probl
     return words === undefined ? undefined : undelivered(`the ${session} did not take it: ${end.reason}`);
   }
   if (answer === undefined && !taken) {
-    if (rejected !== undefined) return undelivered(`the ${session}'s hook set it aside: ${rejected.reason}`);
+    if (rejected !== undefined) return { ...undelivered(`the ${session}'s hook set it aside: ${rejected.reason}`), answerable: !superseded && !stuck && alive && blocked };
     return superseded || stuck || !alive || !blocked ? undefined : { ...item, answerable: true };
   }
   if (terminal === undefined) return undelivered(`the ${session}'s session is gone`);
