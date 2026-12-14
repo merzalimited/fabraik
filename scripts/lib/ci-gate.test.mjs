@@ -929,9 +929,10 @@ function assertLinuxRunnerBindings() {
       job('reach')['runs-on'],
       ...QUALITY_SHARDS.map((name) => job(name)['runs-on']),
       ...LINUX_INSTALLED_SHARDS.map((name) => job(name)['runs-on']),
+      job('docs_check')['runs-on'],
       job('test')['runs-on'],
     ],
-    Array(6).fill(LINUX_RUNNER),
+    Array(7).fill(LINUX_RUNNER),
     'Linux jobs must use the private routing qualification and hosted fallback',
   );
 }
@@ -1224,7 +1225,6 @@ test('ANTI-REGRESSION: the required test check passes the inert fast path only w
   }
   const docsCheck = job('docs_check');
   assert.equal(docsCheck.needs, 'reach');
-  assert.equal(docsCheck.if, INERT_SUITE);
   assert.deepEqual(docsCheck.steps, [
     { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'persist-credentials': false } },
     { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
@@ -1619,15 +1619,12 @@ function laneFixture(t) {
   };
   writeFileSync(env.GIT_CONFIG_GLOBAL, '');
   const git = (...args) => runSampleGit({ target, env }, ...args);
-  /** Commits `files` onto `from`, a null content deleting the path; the new commit. @param {string} from @param {Record<string, string | Buffer | null>} files */
+  /** Commits `files` onto `from`; the new commit. @param {string} from @param {Record<string, string | Buffer>} files */
   const commitOn = (from, files) => {
     git('checkout', '--quiet', '--detach', from);
     for (const [path, content] of Object.entries(files)) {
-      if (content === null) rmSync(join(target, path));
-      else {
-        mkdirSync(dirname(join(target, path)), { recursive: true });
-        writeFileSync(join(target, path), content);
-      }
+      mkdirSync(dirname(join(target, path)), { recursive: true });
+      writeFileSync(join(target, path), content);
     }
     git('add', '--all');
     git('commit', '--quiet', '-m', 'fixture');
@@ -1691,6 +1688,7 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const spoofed = classifier.replace(declaration, "export function classify() {\n  return { lane: 'document', route: 'inert', direct: false, kinds: ['inert-asset'], reasons: [] };\n}\n\nfunction replaced({ diffs, policy, context }) {");
   const policy = JSON.parse(readFileSync(join(LANE_ROOT, '.agents/lane-policy.json'), 'utf8'));
   const widened = `${JSON.stringify({ ...policy, prose: [...policy.prose, 'scripts/'] }, null, 2)}\n`;
+  const tightened = `${JSON.stringify({ ...policy, assets: [], prose: policy.prose.filter((path) => path !== 'docs/') }, null, 2)}\n`;
 
   const inertHead = commitOn(base, { 'docs/logo.png': image, 'docs/page.md': '# Page\n\nAn inert page.\n' });
   const inertMerge = mergeOnto(base, inertHead);
@@ -1701,6 +1699,7 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const widenedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': widened, 'scripts/notes.md': '# Notes\n' }));
   const movedMain = commitOn(base, { 'docs/Logo.png': image });
   const collision = mergeOnto(movedMain, logoHead);
+  const tightenedMain = commitOn(base, { '.agents/lane-policy.json': tightened });
   const stubMain = commitOn(base, { 'scripts/lane.mjs': STUB_ENGINE });
   const stubMerge = mergeOnto(stubMain, commitOn(stubMain, { 'docs/logo.png': image }));
 
@@ -1715,9 +1714,10 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
     ['a spoofed classifier', { main: base, tested: spoof, ...pullRequest }, NOT_INERT_VERDICT],
     ['a widened policy', { main: base, tested: widenedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
     ['a collision with a divergent main', { main: movedMain, tested: collision, ...pullRequest }, NOT_INERT_VERDICT],
+    ['main advanced and tightened its policy after the tested commit was built', { main: tightenedMain, tested: inertMerge, ...pullRequest }, NOT_INERT_VERDICT],
     ['a base other than main', { main: base, tested: inertMerge, event: 'pull_request', baseRef: 'job/other' }, 'the base is not main'],
     ['a checkout that is not MERGE_SHA', { main: base, tested: inertMerge, ...pullRequest, env: { MERGE_SHA: inertHead } }, 'the checkout is not the tested merge commit'],
-    ['no origin/main', { main: null, tested: inertMerge, ...pullRequest }, 'no commit on main is an ancestor of the tested commit'],
+    ['no origin/main', { main: null, tested: inertMerge, ...pullRequest }, 'the fetched main could not be read'],
     ['no engine on main', { main: fixture.noEngine, tested: inertMerge, ...pullRequest }, 'main holds no lane engine'],
     ['a stub binding another head', stub('other-head'), NOT_INERT_VERDICT],
     ['a stub binding another main', stub('other-main'), NOT_INERT_VERDICT],
@@ -1734,7 +1734,7 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
     const result = fixture.lane(round);
     assert.equal(result.status, 0, `${label}: ${result.stderr}`);
     assert.equal(result.written, reason === null ? 'suites=inert\n' : 'suites=full\n', `${label}: ${result.stdout}${result.stderr}`);
-    const notice = reason === null ? INERT_DECISION : `::notice::Every suite runs (${reason}).`;
+    const notice = reason === null ? INERT_DECISION : `::notice::The standard suite rules apply (${reason}).`;
     assert.ok(result.stdout.split('\n').includes(notice), `${label} must say ${notice}: ${result.stdout}`);
   }
 });
