@@ -25,14 +25,19 @@ export function trustedSeatDefaults(settingsText, previous) {
   return defaults;
 }
 
-// The baseline is the release the manifest records, or --from TAG when no record exists, attested by loadRelease.
+// A refusal of the local record or of --from, as against a failure of the release itself.
+const localRefusal = (message) => Object.assign(new Error(message), { refusal: true });
+
+// The baseline is the release the manifest records, or --from TAG when no record exists, attested by loadRelease. Every
+// error it throws because of the local record or --from carries `refusal: true`.
 export async function trustedRelease({ local, from, exec }) {
-  const receipt = local.release === undefined ? undefined : validateReceipt(local.release);
-  if (receipt && from !== undefined && from !== receipt.tag) throw new Error('--from disagrees with the recorded release tag');
+  let receipt;
+  try { receipt = local.release === undefined ? undefined : validateReceipt(local.release); } catch (error) { throw localRefusal(/** @type {Error} */ (error).message); }
+  if (receipt && from !== undefined && from !== receipt.tag) throw localRefusal('--from disagrees with the recorded release tag');
   const tag = receipt?.tag ?? from;
-  if (!tag) throw new Error('no installed release baseline; supply --from TAG for the release originally installed');
+  if (!tag) throw localRefusal('no installed release baseline; supply --from TAG for the release originally installed');
   const previous = await loadRelease({ tag, exec, canonical: local.canonical });
-  if (receipt && !isDeepStrictEqual(receipt, previous.metadata)) throw new Error('release record differs from canonical release metadata; restore the release record');
+  if (receipt && !isDeepStrictEqual(receipt, previous.metadata)) throw localRefusal('release record differs from canonical release metadata; restore the release record');
   return previous;
 }
 

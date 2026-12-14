@@ -7,10 +7,10 @@ import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, posix, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { trustedRelease, trustedSeatDefaults } from './fabraik-check.mjs';
+import { readRegular, trustedRelease, trustedSeatDefaults } from './fabraik-check.mjs';
 import { collision } from './fabraik-update.mjs';
 import { CANONICAL, quote, requireReleaseRepository, validReleaseTag } from './fabraik-release.mjs';
-import { MANIFEST_PATH, gitEnvironment, isGithubRepository, parseManifest, regionText, renderSeat, settingsWithSeats } from './factory-sync.mjs';
+import { MANIFEST_PATH, REGION_END, REGION_START, gitEnvironment, isGithubRepository, parseManifest, regionText, renderSeat, settingsWithSeats } from './factory-sync.mjs';
 import { LOCK_PATH } from './home-release.mjs';
 import { CARRIED_PATHS, CUSTOMER_PATHS, sameDirectory, sameEntries } from './init.mjs';
 import { gitExecutable } from './posix-shell.mjs';
@@ -25,9 +25,9 @@ const SCRIPT = /\.(?:mjs|js|cjs)$/;
 const SPECIFIER = /\b(?:from|import|require)\s*\(?\s*(['"])([^'"\n]+)\1/g;
 // The files a require of a specifier without its extension can reach.
 const RESOLUTIONS = ['', '.js', '.cjs', '.mjs', '/index.js'];
-// trustedRelease refuses a record that disagrees with the release it loaded with this message, and gives every other
-// failure of the release itself; eject refuses the first (exit 1) and reports the others unavailable (exit 4).
-const RECORD_DIFFERS = 'release record differs from canonical release metadata';
+// A removed path is named only whole: after the start of the text, whitespace, a quote, a backtick, =, ( or ./, and
+// before the end of the text, whitespace, a quote, a backtick or one of ) ; , ] }.
+const namesWhole = (text, path) => new RegExp(`(?<=^|[\\s'"\`=(]|\\./)${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s'"\`);,\\]}])`).test(text);
 
 const failure = (status, message) => Object.assign(new Error(message), { status });
 const refused = (message) => failure(1, message);
@@ -103,7 +103,11 @@ async function loadBaseline({ root, from, exec }) {
   if (!stat) throw refused(`${MANIFEST_PATH} is missing, so there is no installed release to eject`);
   if (!stat.isFile()) throw refused(`${MANIFEST_PATH} is not a regular file (${kindOf(stat)})`);
   const recordBytes = readFileSync(join(root, MANIFEST_PATH));
-  const local = parseManifest(recordBytes.toString('utf8'), MANIFEST_PATH);
+  // The readers' messages quote the values they refuse, so eject names only the file and its rule set.
+  let local;
+  try { local = parseManifest(recordBytes.toString('utf8'), MANIFEST_PATH); } catch {
+    throw refused(`${MANIFEST_PATH} is not a valid release record (an entry, path, canonical or seatDefaults field breaks its rule); restore the record from the installed release`);
+  }
   const extra = Object.keys(JSON.parse(recordBytes.toString('utf8'))).filter((field) => !RECORD_FIELDS.includes(field));
   if (extra.length) throw refused(`${MANIFEST_PATH} carries fields no release writes (${extra.map(quote).join(', ')}); restore the record from the installed release`);
   requireReleaseRepository(local.canonical);
@@ -111,12 +115,20 @@ async function loadBaseline({ root, from, exec }) {
   try {
     previous = await trustedRelease({ local, from, exec });
   } catch (error) {
-    const { message } = /** @type {Error} */ (error);
-    throw (message.startsWith(RECORD_DIFFERS) ? refused : unavailable)(`release baseline: ${message}`);
+    // trustedRelease marks a refusal of the record or of --from; any other failure is the release's own.
+    const { message, refusal } = /** @type {Error & { refusal?: boolean }} */ (error);
+    throw (refusal ? refused : unavailable)(`release baseline: ${message}`);
   }
   if (!sameEntries(local.entries, previous.manifest.entries)) throw refused(`${MANIFEST_PATH} lists entries that differ from the attested release ${previous.metadata.tag}; restore the record from that release`);
   const settingsText = readSettingsFile(root);
-  if (!isDeepStrictEqual(local.seatDefaults, trustedSeatDefaults(settingsText, previous))) throw refused(`${MANIFEST_PATH} seatDefaults differ from the trusted rendering; run node scripts/factory-sync.mjs --render, commit, then retry`);
+  let seatDefaults;
+  try {
+    readSettingsHeader(settingsText, SETTINGS_PATH);
+    seatDefaults = trustedSeatDefaults(settingsText, previous);
+  } catch {
+    throw refused(`${SETTINGS_PATH} is not a valid settings file (a key, value or seat override breaks its rule); put the settings file right, then retry`);
+  }
+  if (!isDeepStrictEqual(local.seatDefaults, seatDefaults)) throw refused(`${MANIFEST_PATH} seatDefaults differ from the trusted rendering; run node scripts/factory-sync.mjs --render, commit, then retry`);
   return { previous, recordBytes, settingsText };
 }
 
@@ -132,6 +144,9 @@ function classifyEject({ root, previous, recordBytes, settingsText, head, index,
   const overrides = settingsWithSeats(settingsText, previous.manifest).seats;
   /** @type {Map<string, { verdict: string, cause?: string }>} */
   const verdicts = new Map();
+  // Each folded tracked path's spellings in HEAD and the index; a second spelling names the same file on a disk that folds case.
+  const spellings = new Map();
+  for (const tracked of new Set([...head.keys(), ...index.keys()])) spellings.set(tracked.toLowerCase(), [...(spellings.get(tracked.toLowerCase()) ?? []), tracked]);
   const occupied = (path) => {
     if (head.has(path) || index.has(path)) return true;
     // A parent that is a file or cannot be read leaves the path's state unknown, which is never read as absent.
@@ -141,6 +156,8 @@ function classifyEject({ root, previous, recordBytes, settingsText, head, index,
   /** The cause that stops `path` matching `expected`, as [verdict, cause], or null. @param {string} path @param {Buffer} expected @param {string} [mode] */
   const proof = (path, expected, mode) => {
     try { checkContained(root, path); collision(root, path); } catch (error) { return ['refuse ambiguous', /** @type {Error} */ (error).message]; }
+    const alias = spellings.get(path.toLowerCase())?.find((other) => other !== path);
+    if (alias !== undefined) return ['refuse ambiguous', `${quote(alias)} in HEAD or the index names the same file on a case-folding disk`];
     const committed = head.get(path); const staged = index.get(path);
     const stat = lstatSync(join(root, path), { throwIfNoEntry: false });
     if (!committed && !staged && !stat) return ['refuse ambiguous', 'missing from HEAD, the index and the disk'];
@@ -182,8 +199,8 @@ function classifyEject({ root, previous, recordBytes, settingsText, head, index,
 
 /**
  * Each retained tracked file that names a path in the deletion set, with the path it names: a script's relative
- * specifier, a workflow's or package.json's text, or a package.json prepare script setting core.hooksPath to a folder
- * the deletion empties.
+ * specifier without its query or fragment, a workflow's or package.json's text naming the path whole, or a package.json
+ * prepare script setting core.hooksPath to a folder the deletion empties.
  * @param {{ stock: Set<string>, deletion: Set<string>, index: Map<string, { mode: string, object: string }>, blobs: Map<string, Buffer> }} state
  */
 function dependents({ stock, deletion, index, blobs }) {
@@ -195,23 +212,41 @@ function dependents({ stock, deletion, index, blobs }) {
     if (SCRIPT.test(path)) {
       for (const [, , specifier] of text.matchAll(SPECIFIER)) {
         if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue;
-        const target = posix.normalize(posix.join(posix.dirname(path), specifier));
+        // Node resolves a specifier as a URL, so a query or fragment names the same module.
+        const target = posix.normalize(posix.join(posix.dirname(path), specifier.replace(/[?#].*$/s, '')));
         const removed = RESOLUTIONS.map((ending) => `${target}${ending}`).find((candidate) => deletion.has(candidate));
         if (removed) { found.set(path, `imports ${removed}`); break; }
       }
       continue;
     }
     if (path !== 'package.json' && !path.startsWith('.github/workflows/')) continue;
-    const named = [...deletion].find((removed) => text.includes(removed));
+    const named = [...deletion].find((removed) => namesWhole(text, removed));
     if (named) { found.set(path, `names ${named}`); continue; }
     if (path !== 'package.json') continue;
     let prepare;
     try { prepare = JSON.parse(text)?.scripts?.prepare; } catch { /* a package.json that does not parse has no prepare to read */ }
-    const folder = typeof prepare === 'string' ? /core\.hooksPath[\s=]+(['"]?)([^\s'";&|]+)\1/.exec(prepare)?.[2].replace(/^\.\//, '').replace(/\/+$/, '') : undefined;
+    const spelled = typeof prepare === 'string' ? /core\.hooksPath[\s=]+(['"]?)([^\s'";&|]+)\1/.exec(prepare)?.[2] : undefined;
+    const folder = spelled === undefined ? undefined : posix.normalize(spelled).replace(/\/+$/, '');
     const held = folder ? [...index.keys()].filter((tracked) => tracked.startsWith(`${folder}/`)) : [];
     if (held.length && held.every((tracked) => deletion.has(tracked))) found.set(path, `prepare sets core.hooksPath to ${folder}, which eject empties`);
   }
   return found;
+}
+
+/**
+ * The manual's shared region as eject reports it: absent only from a readable regular file with neither marker, and
+ * unavailable when the manual is not a regular file or cannot be read, or its markers are not one start before one end.
+ * @param {string} root @param {string} path
+ */
+function sharedRegion(root, path) {
+  let text;
+  try { text = readRegular(root, path).toString('utf8'); } catch (error) {
+    return `unavailable: ${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message}`;
+  }
+  const lines = text.split('\n');
+  if (!lines.includes(REGION_START) && !lines.includes(REGION_END)) return 'absent';
+  try { regionText(text, path); } catch (error) { return `unavailable: ${/** @type {Error} */ (error).message}`; }
+  return 'present; remove it in the eject pull request as a reviewed edit';
 }
 
 /**
@@ -311,7 +346,11 @@ export async function runEject({ target, from, dryRun = false, exec, log, env, p
   if (from !== undefined && !validReleaseTag(from)) { log('usage: --from must name a numbered release tag'); return 2; }
   const executable = gitExecutable({ platform, env });
   if (executable === null) { log('eject unavailable: local Git is unavailable; put the folder holding git.exe on PATH as an absolute path, then retry; nothing was changed'); return 4; }
-  const hooks = mkdtempSync(join(tmpdir(), 'fabraik-eject-hooks-'));
+  let hooks;
+  try { hooks = mkdtempSync(join(tmpdir(), 'fabraik-eject-hooks-')); } catch (error) {
+    log(`eject unavailable: temporary folder: ${/** @type {NodeJS.ErrnoException} */ (error).code}; nothing was changed`);
+    return 4;
+  }
   try {
     return await ejectRepository({ target, from, dryRun, exec, log, env, platform, executable, hooks, faults, spawn });
   } catch (error) {
@@ -319,7 +358,8 @@ export async function runEject({ target, from, dryRun = false, exec, log, env, p
     log(`eject ${status === 4 ? 'unavailable' : 'refused'}: ${message}; nothing was changed`);
     return status;
   } finally {
-    rmSync(hooks, { recursive: true, force: true });
+    // A cleanup failure never replaces the result eject already reached.
+    try { rmSync(hooks, { recursive: true, force: true }); } catch (error) { log(`note: the empty hooks folder ${quote(hooks)} could not be removed (${/** @type {NodeJS.ErrnoException} */ (error).code}); remove it by hand`); }
   }
 }
 
@@ -363,11 +403,7 @@ async function ejectRepository({ target, from, dryRun, exec, log, env, platform,
   const counts = new Map();
   for (const [, { verdict }] of sorted) counts.set(verdict, (counts.get(verdict) ?? 0) + 1);
   log(`summary: ${[...counts].map(([verdict, count]) => `${count} ${verdict}`).join(', ')}`);
-  for (const entry of previous.manifest.entries) if ('region' in entry) {
-    let present = false;
-    try { regionText(readFileSync(join(root, entry.path), 'utf8'), entry.path); present = true; } catch { /* a manual without readable markers holds no shared region */ }
-    log(`${entry.path} shared region: ${present ? 'present; remove it in the eject pull request as a reviewed edit' : 'absent'}`);
-  }
+  for (const entry of previous.manifest.entries) if ('region' in entry) log(`${entry.path} shared region: ${sharedRegion(root, entry.path)}`);
   const hooksPath = git(['config', '--show-scope', '--get-all', 'core.hooksPath'], { allow: [0, 1] }).text.split('\n')
     .map((line) => line.split('\t')).filter(([scope, value]) => scope !== 'command' && value !== undefined);
   for (const [scope, value] of hooksPath) log(`core.hooksPath is set to ${quote(value)} in the ${scope} configuration; eject leaves Git configuration unchanged`);
