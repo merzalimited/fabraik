@@ -37,7 +37,7 @@ and "When you can", with the projects and their Coordinators in a dock at its fo
 beside the rail; `j` and `k` move the selection. Each view reads the tracker on its own. A view that opens within 30 seconds of the start of a clean
 read draws that read with its "Read at" time and skips the tracker read; a Board so opened still reads its merge
 reports. A clean read is one with no problem line, no board or part of a board it could not read, and no failed read
-recorded after it; a tracker with no owner-set order is no problem. Any other view reads the tracker as it opens,
+recorded after it. Any other view reads the tracker as it opens,
 even while another view's read still runs. Such a view shows no change made since its read, a move made in another
 view included, until Refresh, and every answer and move still checks the card's live state before it writes. Refresh
 stays pressable while a read runs, with "Reading" before the read time. A press then queues one more read in that
@@ -89,8 +89,8 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
   place of its claim and what it waits on, so its claim is not known.
 - **Unnamed sources.** When a queue source such as worktrees fails, the board names that source. A card with no
   named wait may still be waiting.
-- **Place in the column.** Only a GitHub board read that left no card out gives a card its place. Other trackers, and a
-  read that recovered omitted cards, give no place, and the board says why.
+- **Place in the column.** Only a board read that left no card out gives a card its place. A read that recovered
+  omitted cards gives no place, and the board says why.
 - **Enrolled projects.** The panel shows an enrolled project's cards and merge report and gives it the controls any
   project has: answer, put aside, undo, move, Show me first and relay. Each runs the Home's `owner-queue.mjs` with
   `--project` and `--clone`, in the Home and never in the clone, and writes to the board and repository the Home lists

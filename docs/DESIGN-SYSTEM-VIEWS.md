@@ -707,7 +707,6 @@ percent on a dragged card while a column would take it, as on a disabled button.
 | More than three merges | The newest three and every merge whose record does not add up, then "Show all <n> merges" in the column's footer; every merge and "Show fewer" once pressed |
 | A hidden merge not checked | "Not every hidden merge has been checked, so one whose record does not add up may be among them" under the Merged header while the column shows fewer |
 | A card's details or a source not read | "Not every card was read, so more may be waiting on you" under the Needs you header, with no count and no "Nothing waiting on you"; its waiting items still draw |
-| A tracker that offers no moves | "Moves and Show me first not offered: the panel changes cards only on a GitHub board; change them in your tracker" once above the columns, in `muted`, and no move control or switch |
 | A reader that predates moves | "Moves and Show me first not offered: this project's queue reader predates them" once above the columns, in `muted`, and no move control or switch |
 | A blocked Ready card with no order read | Its blocked note, with no badge and no "Blocked" chip |
 | A move running | "Working" on the pressed control, and every move control off |

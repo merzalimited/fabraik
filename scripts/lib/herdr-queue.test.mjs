@@ -120,12 +120,12 @@ test('items rank by tier, then category, then repository and card', () => {
     {
       repository: A,
       items: [
-        { card: 9, title: 'a9', category: 'merge', decisionCard: 'Ship it.', visual: 'none' },
+        { card: 12, title: 'a12', category: 'merge', decisionCard: 'Ship it.', visual: 'none' },
         { card: 6, title: 'a6', category: 'failure', reason: 'tests red' },
-        { card: 3, title: 'a3', category: 'question', question: 'Which one?' },
+        { card: 7, title: 'a7', category: 'question', question: 'Which one?' },
         { category: 'problem', problem: 'corrupt lead record 7.txt' },
         { card: 2, title: 'Proposed: a2', category: 'suggested' },
-        { card: 5, title: 'a5', category: 'merge', decisionCard: 'Ship it.', visual: 'none' },
+        { card: 3, title: 'a3', category: 'merge', decisionCard: 'Ship it.', visual: 'none' },
         { card: 4, title: 'a4', category: 'usage-limit', reason: 'limit' },
       ],
       digest: [
@@ -149,8 +149,8 @@ test('items rank by tier, then category, then repository and card', () => {
 
   assert.deepEqual(rank(repositories).map((entry) => entry.key), [
     `${A}!corrupt lead record 7.txt`,
-    `${A}#5`, `${A}#9`, `${B}#1`,
-    `${A}#3`, `${B}#2`,
+    `${A}#3`, `${A}#12`, `${B}#1`,
+    `${A}#7`, `${B}#2`,
     `${A}#4`, `${B}#3`,
     `${A}#2`, `${B}#7`,
     `${A}#6`, `${B}#5`,
@@ -620,31 +620,6 @@ test("a queue item whose card is not a positive integer makes its repository's q
     cache().problems,
     ['keyed', 'emptycard', 'objectcard', 'zerocard'].map((name) => `${name}: the queue reader failed: its output is not a queue document`),
   );
-});
-
-// The order `compareCardIds` (scripts/lib/tracker.mjs) gives: team text, then the number by value.
-test('keyed queue items in one repository and category are ordered by team, then number', async (t) => {
-  const root = temporaryFolder(t, 'herdr-queue-repos-');
-  const keyed = join(root, 'keyed');
-  const numbered = join(root, 'numbered');
-  for (const folder of [keyed, numbered]) mkdirSync(folder);
-  const question = (card) => ({ card, title: `t${card}`, category: 'question', question: 'Which one?' });
-  const items = {
-    keyed: ['ENG-10', 'ENG-9', 'ABC-3', 'ENG-100'].map(question),
-    numbered: [12, 3].map(question),
-  };
-  const { home, cache } = releasedHome(t, [keyed, numbered]);
-
-  await refresh({
-    home,
-    runCollector: (repository) => collectorDocument({ items: items[basename(repository)] }),
-    terminals: NO_TERMINALS,
-  });
-
-  assert.deepEqual(cache().items.map((item) => item.key), [
-    ...['ABC-3', 'ENG-9', 'ENG-10', 'ENG-100'].map((card) => `${keyed}#${card}`),
-    ...[3, 12].map((card) => `${numbered}#${card}`),
-  ]);
 });
 
 test('a cache too large with boards drops the boards first and keeps the queue', async (t) => {
@@ -3004,14 +2979,11 @@ test("panel controls match each item's category and send its key, version and ac
   // The Decisions send is the solid button whose word is Send (plan S3 `answerBox`, frozen test 4); it is pressed by its label.
   const boxed = { responses: ['Put aside', 'Send'], boxes: [MERGE_PLACEHOLDER] };
   const unboxed = { responses: ['Put aside'], boxes: [] };
-  const linearMerge = queueItem('merge', 'ENG-7', { version: versionOf(7) });
   /** @type {{ why: string, item: ReturnType<typeof queueItem>, responses: string[], boxes: string[], texts?: string[], answerLabel?: string, answer?: string, press?: string, expected?: string[] }[]} */
   const rows = [
     { why: 'a merge answered by the send control', item: merge(), ...boxed, answerLabel: 'Answer to card 5', answer: 'yes',
       texts: [CARRY_LINE], press: sendName(5), expected: ['act', keyOf(5), 'answer', versionOf(5), 'yes'] },
     { why: 'a merge put aside', item: merge(), ...boxed, texts: [CARRY_LINE], ...parkMerge },
-    { why: 'a Linear merge answered by the send control', item: linearMerge, responses: ['Put aside', 'Send'], boxes: [MERGE_PLACEHOLDER],
-      answerLabel: 'Answer to card ENG-7', answer: 'yes', texts: [CARRY_LINE], press: sendName('ENG-7'), expected: ['act', keyOf('ENG-7'), 'answer', versionOf(7), 'yes'] },
     { why: 'a merge missing its proof', item: merge({ decisionCard: undefined, missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }), ...unboxed,
       texts: ['Proof missing: screenshot unreadable. Reopen the job session.', UNREAD_VERSION_LINE], ...parkMerge },
     { why: 'a question explicitly answerable by an older queue reader', item: queueItem('question', 6, { answerable: true }), responses: ['Send'], boxes: ['Your answer for a'],
@@ -5426,7 +5398,7 @@ function floorStageBoards() {
         { sha: 'm1', at: localTime(11, 23, 59), subject: 'Old one (#11)' },
       ],
     }),
-    floorBoard('b', { cards: [floorCard('ENG-4', 'Keyed', 'Ready', { blockers: ['ENG-2'] })] }),
+    floorBoard('b', { cards: [floorCard(4, 'Keyed', 'Ready', { blockers: [2] })] }),
   ];
 }
 
@@ -5449,11 +5421,11 @@ test('the Floor places every card of every project in the cell of its stage', as
       ['Merge awaiting your yes', '#5', 'Ship it'],
       ['New', '00:01', 'Merged one (#10)'],
     ],
-    [['b', 'Nothing for you', 'Open board →'], [], ['ENG-4', 'Keyed', 'Blocked: waits for ENG-2'], [], [], []],
+    [['b', 'Nothing for you', 'Open board →'], [], ['#4', 'Keyed', 'Blocked: waits for 2'], [], [], []],
   ], "each card in its project's row and its stage's cell in board order; Backlog, a null column and yesterday's merge are not drawn");
 
   const tiles = floorTiles(tree);
-  const ids = ['/repos/a#1', '/repos/a#2', '/repos/a#8', '/repos/a#3', '/repos/a#4', '/repos/a#9', '/repos/a#5', '/repos/a@m2', '/repos/b#ENG-4'];
+  const ids = ['/repos/a#1', '/repos/a#2', '/repos/a#8', '/repos/a#3', '/repos/a#4', '/repos/a#9', '/repos/a#5', '/repos/a@m2', '/repos/b#4'];
   assert.deepEqual(tiles.map((tile) => tile.elementId).sort(), ids.map((id) => `${FLOOR_ID}${id}`).sort(), 'every tile has its id, once');
   const tileOf = (id) => tiles.find((tile) => tile.elementId === `${FLOOR_ID}${id}`);
   for (const [id, tooltip] of [
@@ -5658,8 +5630,8 @@ test('a view opening within 30 seconds of a clean read draws it with its read ti
   }
 });
 
-// new behaviour: only a read with nothing unread, repeated or failed since is reused; an order is judged unread unless the
-// tracker carries no owner-set order. Expectations from card #327's narrowed criterion 2, "a snapshot with any problem is
+// new behaviour: only a read with nothing unread, repeated or failed since is reused, and any order not read is unread.
+// Expectations from card #327's narrowed criterion 2, "a snapshot with any problem is
 // never treated as clean", and the plan's clean-read rules.
 test('a read with any problem, unread or repeated part, malformed boards, a recorded failure, or no trusted start is read again on opening', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
@@ -5669,13 +5641,9 @@ test('a read with any problem, unread or repeated part, malformed boards, a reco
   const withBoard = (fields) => readOfAge(1000, { boards: [floorBoard('a', { cards: [building()], ...fields })] });
   const withCard = (fields) => withBoard({ cards: [floorCard(5, 'Ship it', 'In progress', { order: 1, ...fields })] });
   const ORDER_UNREAD = 'the order file was not readable';
-  // The word an older repository's collector still sends for a board with no owner-set order (owner-queue.mjs no longer
-  // emits it).
-  const NO_ORDER = 'this tracker\'s board carries no owner-set order';
   const { worktree, ...unmatched } = building();
   const { merged, ...unmerged } = floorBoard('a', { cards: [building()] });
   for (const [why, cache, reads, unreadable = false] of [
-    ['a tracker with no owner-set order', withBoard({ moves: false, places: false, orderUnread: NO_ORDER }), 0],
     ['nothing unread', withBoard({}), 0],
     ['a problem line', readOfAge(1000, { problems: ['the machine record is unreadable'] }), 1],
     ['a machine-wide problem alone', readOfAge(1000, { machineProblems: ['Machine record unreadable'] }), 1],
@@ -7515,9 +7483,6 @@ if (process.argv.at(-1) === 'claude') {
   const single = await scene({ runtime: 'codex', installed: ['codex'] });
   assert.ok(strings(single.render()).includes('Saved default: Codex'));
   assert.deepEqual(enabled(single.render()), [codex]);
-  const nonGitHub = await expandedScene({ ...panelCache([]), boards: [{ repository, folder: repository, cards: [], moves: false, places: false }] });
-  await refuses(nonGitHub);
-  assert.doesNotMatch(strings(nonGitHub.render()).join('\n'), /Saved default|Choose for this session/);
 
   const legacy = await expandedScene(await refreshWith(() => collectorDocument({ board: { ...github, coordinator: undefined } })));
   await refuses(legacy, /Saved default unavailable\. Refresh after updating this project's Fabraik release\./);
@@ -8436,7 +8401,6 @@ test("the Board shows the build order as not read, with no badge, where the cach
 // lines and guards are written by hand from the plan's Moves and Move run contract and each fixture's own columns and
 // places, never read off the panel. Each card carries its own version, so a neighbour's sent in its place would show.
 const MOVED_TO_READY = 'Moved to Ready; the board confirms on its next read';
-const NOT_GITHUB = 'Moves and Show me first not offered: the panel changes cards only on a GitHub board; change them in your tracker';
 const OLD_READER = "Moves and Show me first not offered: this project's queue reader predates them";
 const PLACES_OLD_READER = "Dragging a card within Ready to build not offered: this project's queue reader predates it";
 const MOVE_NAME = /^Move card \S+ (to Ready|back to Backlog|up to place \d+)$/;
@@ -8594,7 +8558,6 @@ test("a GitHub board from a reader that predates places says once that dragging 
   assert.equal(colourOf(tree, PLACES_OLD_READER), 'muted', 'the line is muted');
   for (const [why, cache] of [
     ['a default board', moveCache()],
-    ['a board on another tracker', moveCache(MOVE_CARDS, { moves: false, places: undefined })],
     ['a board from a reader that predates moves', moveCache(MOVE_CARDS, { moves: undefined, places: undefined })],
   ]) {
     const other = (await boardScene('/repos/a', cache)).render();
@@ -9387,7 +9350,6 @@ test('only a card with a move control that is on drags', async () => {
   const unread = MOVE_CARDS.map((card) => (card.card === 4 ? { ...card, unread: 'its details were not read' } : card));
   for (const [why, tree, cards] of [
     ['a GitHub board', await drawn(MOVE_CARDS), [1, 4, 6]],
-    ['a board on another tracker', await drawn(MOVE_CARDS, { moves: false }), []],
     ['an order not read', await drawn(MOVE_CARDS, { orderUnread: 'the order file was not readable' }), [4, 6]],
     ['card 4 not read', await drawn(unread), [1, 6]],
   ]) assert.deepEqual(draggable(tree), cards, `${why}: the cards that drag`);
@@ -9530,17 +9492,16 @@ test('ANTI-REGRESSION: a Board card shows Show me first as its read holds it, sa
   assert.ok(![...walk(merging)].some(([found]) => called(found, 'border_t').length > 0 && [...walk(found)].some(([kid]) => kid === queued)),
     'the In review note is in the card body, not its footer');
   assert.equal(queuedNotes(tree).length, 1, 'only the In review card says a queued merge is not stopped');
-  for (const line of [NOT_GITHUB, OLD_READER, SHOW_FIRST_OLD_READER]) assert.ok(!strings(tree).includes(line), `a board whose cards all carry their marker draws no "${line}"`);
+  for (const line of [OLD_READER, SHOW_FIRST_OLD_READER]) assert.ok(!strings(tree).includes(line), `a board whose cards all carry their marker draws no "${line}"`);
 
   for (const [why, cards, fields, line, switches] of /** @type {[string, object[], object, string, number[]][]} */ ([
-    ['a board on another tracker', SHOW_CARDS, { moves: false }, NOT_GITHUB, []],
     ['a reader that predates moves', SHOW_CARDS, { moves: undefined }, OLD_READER, []],
     ['a reader that predates Show me first on one card', markedAs(4, undefined), {}, SHOW_FIRST_OLD_READER, [6, 7, 8]],
   ])) {
     const notes = (await boardScene('/repos/a', moveCache(cards, fields))).render();
     assert.ok(strings(notes).includes(line), `${why}: ${line} is drawn: ${strings(notes).join(' | ')}`);
     assert.equal(colourOf(notes, line), 'muted', `${why}: the line is muted`);
-    for (const other of [NOT_GITHUB, OLD_READER, SHOW_FIRST_OLD_READER].filter((text) => text !== line)) {
+    for (const other of [OLD_READER, SHOW_FIRST_OLD_READER].filter((text) => text !== line)) {
       assert.ok(!strings(notes).includes(other), `${why}: no "${other}"`);
     }
     assert.deepEqual(switchesIn(notes).map(labelOf).sort(), switches.map((card) => `Show me first for card ${card}, ${card === 6 || card === 7 ? 'off' : 'on'}`), `${why}: the switches drawn`);
