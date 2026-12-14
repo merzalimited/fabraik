@@ -10,18 +10,24 @@
 // (pass, red and restored run-log lines) against the worklog before any reviewer starts, one line per owed field.
 // It also derives the convergence checks the branch's changed paths owe from the `json title="Convergence paths"`
 // block in docs/TESTING-STRATEGY.md; a check whose backticked command `--pending` names is deferred, not owed.
+//
+// Every run but the usage errors asks the lane engine on fetched main (a Home job's, the release its Home's locked main
+// names) for the route of the branch, on pinned object IDs under a scrubbed Git environment, and prints the binding as a
+// `Lane:` line. A `--tier` below the route's floor is refused; only route `inert` narrows the convergence checks, by the
+// block of the strategy on fetched main. Known limit: this file starts the trusted engine and is itself unverified.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync,
   openSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { escapeReceiptField, worklogFileName } from '../run-log.mjs';
 import { parseReceiptAnyScope } from './run-receipt.mjs';
 import { longRealpath } from './factory-sync.mjs';
 import { homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
+import { trustedGitEnv } from './lane/command.mjs';
 import { readFetchedSettings } from './merge-evidence.mjs';
 import { isNativeAgentPath, timestamp } from './review-pair-native.mjs';
 import {
@@ -1447,6 +1453,144 @@ function mutationProblems(test, pass, red, restored) {
   return { problems, unchecked: patterns.length === 0, redUnchecked };
 }
 
+/** @typedef {'document' | 'code' | 'sign-off'} Tier */
+/** @type {Tier[]} */
+const TIERS = ['document', 'code', 'sign-off'];
+// The lowest review tier each route the engine returns allows; an unavailable lane allows `code`.
+/** @type {Record<string, Tier>} */
+const ROUTE_FLOOR = { inert: 'document', 'seat-only': 'document', 'release-notes': 'code', code: 'code', 'no-op': 'code', 'sign-off': 'sign-off' };
+const VERDICT_KEYS = ['binding', 'direct', 'kinds', 'lane', 'reasons', 'route'];
+const LANE_ENGINE = join('scripts', 'lane.mjs');
+const STRATEGY_PATH = 'docs/TESTING-STRATEGY.md';
+const LOCK_PATH = '.agents/fabraik-lock.json';
+const LOCK_LIMIT = 4096;
+const LOCK_DIGEST = /^sha256:[0-9a-f]{64}$/;
+
+/** @typedef {{ route: string, floor: Tier, summary: string, productMain: string | null }} Lane */
+
+/** @param {string} cause @returns {Lane} */
+const unavailableLane = (cause) => ({ route: 'unavailable', floor: 'code', summary: `Lane: unavailable (${cause})`, productMain: null });
+
+/**
+ * The release cache folder of a Home's lock digest: the platform rule of `cacheRoot` in home-release.mjs, which a shared
+ * file cannot import because adopters do not receive it.
+ * @param {NodeJS.ProcessEnv} env @param {string} digest
+ */
+function releaseFolder(env, digest) {
+  let base;
+  if (process.platform === 'win32') {
+    if (!env.LOCALAPPDATA) throw new InputError('LOCALAPPDATA is not set, so the release cache has no home');
+    base = env.LOCALAPPDATA;
+  } else {
+    base = process.platform === 'darwin' ? join(homedir(), 'Library', 'Caches') : env.XDG_CACHE_HOME || join(homedir(), '.cache');
+  }
+  if (!isAbsolute(base)) throw new InputError(`the release cache base ${base} is not an absolute path`);
+  return join(base, 'fabraik', 'releases', digest.replace(':', '-'));
+}
+
+/** The digest of the lock at `spec`: init and check validate the rest of it. @param {string} bytes @param {string} spec */
+function lockDigest(bytes, spec) {
+  const fail = (cause) => new InputError(`${spec}: ${cause}`);
+  const raw = Buffer.from(bytes);
+  if (raw.length > LOCK_LIMIT) throw fail(`the lock is larger than ${LOCK_LIMIT} bytes`);
+  /** @type {unknown} */
+  let record;
+  try {
+    record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+  } catch {
+    throw fail('the lock is not UTF-8 JSON');
+  }
+  if (!isRecord(record)) throw fail('the lock must hold one JSON object');
+  if (typeof record.digest !== 'string' || !LOCK_DIGEST.test(record.digest)) throw fail('the lock digest must be sha256: and 64 lowercase hex digits');
+  return record.digest;
+}
+
+/** The engine on `productMain` unpacked into a new folder of `scratch`, or null where that commit holds none. */
+function unpackEngine(root, env, productMain, scratch) {
+  if (gitRun(root, env, ['cat-file', '-e', `${productMain}:scripts/lane.mjs`]) === null) return null;
+  const archive = join(scratch, 'engine.tar');
+  const folder = join(scratch, 'engine');
+  mkdirSync(folder);
+  if (gitRun(root, env, ['archive', '--format=tar', '-o', archive, productMain, 'scripts/lane.mjs', 'scripts/lib']) === null ||
+      spawnSync('tar', ['-xf', archive, '-C', folder]).status !== 0) {
+    throw new InputError(`cannot unpack the lane engine from fetched main ${shortHead(productMain)}`);
+  }
+  return folder;
+}
+
+/**
+ * The lane route of the job at `root`, as the engine on fetched main judges it: a Home job's engine is the release cache
+ * its Home's locked main names, never `FABRAIK_WORKFLOW_ROOT`. Every Git call runs under the scrubbed `env`, and the engine
+ * gets full object IDs, pinned once; a verdict bound to other IDs is refused. No engine is the `unavailable` route.
+ * @param {string} root @param {NodeJS.ProcessEnv} env the environment `trustedGitEnv` returned
+ * @returns {Lane}
+ */
+function laneOf(root, env) {
+  const pin = (cwd, ref) => gitRun(cwd, env, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])?.trim() ?? null;
+  const productMain = pin(root, 'origin/main');
+  const head = pin(root, 'HEAD');
+  if (!isCommitId(head)) throw new InputError('unreadable git repository state (HEAD)');
+  if (!isCommitId(productMain)) return unavailableLane('origin/main is not fetched');
+  const job = homeJobOf(root);
+  const homeMain = job === null ? null : pin(job.home, 'origin/main');
+  if (job !== null && !isCommitId(homeMain)) return unavailableLane("the Home's origin/main is not fetched");
+
+  const scratch = mkdtempSync(join(tmpdir(), 'job-evidence-lane-'));
+  try {
+    let folder;
+    /** @type {string | null} */
+    let release = null;
+    if (job === null) {
+      folder = unpackEngine(root, env, productMain, scratch);
+      if (folder === null) return unavailableLane('fetched main holds no scripts/lane.mjs');
+    } else {
+      const spec = `${homeMain}:${LOCK_PATH}`;
+      if (gitRun(job.home, env, ['cat-file', '-e', spec]) === null) return unavailableLane(`the Home's main holds no ${LOCK_PATH}`);
+      const bytes = gitRun(job.home, env, ['show', spec]);
+      if (bytes === null) throw new InputError(`${spec} is unreadable`);
+      release = lockDigest(bytes, spec);
+      folder = releaseFolder(env, release);
+      if (!existsSync(join(folder, LANE_ENGINE))) return unavailableLane(`the release cache ${folder} holds no scripts/lane.mjs`);
+    }
+
+    const pinned = { main: productMain, head, ...(job === null ? {} : { policyMain: homeMain }) };
+    const run = spawnSync(process.execPath, [
+      join(folder, LANE_ENGINE), 'verdict', '--json', '--repo', root, '--main', productMain, '--head', head,
+      ...(job === null ? [] : ['--policy-repo', job.home, '--policy-main', /** @type {string} */ (homeMain), '--product', job.entry.name]),
+    ], { cwd: root, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    if (run.error || run.status !== 0) {
+      throw new InputError(`the lane engine failed (${run.error?.message ?? `exit ${run.status ?? run.signal}`}): ${run.stderr.trim()}`);
+    }
+    /** @type {unknown} */
+    let verdict;
+    try {
+      verdict = JSON.parse(run.stdout);
+    } catch {
+      throw new InputError('the lane engine printed no JSON verdict');
+    }
+    const binding = isRecord(verdict) ? verdict.binding : null;
+    if (!isRecord(verdict) || Object.keys(verdict).sort().join() !== VERDICT_KEYS.join() || !isRecord(binding) ||
+        Object.keys(binding).sort().join() !== [...Object.keys(pinned), 'policy'].sort().join() ||
+        typeof verdict.lane !== 'string' || !TIERS.includes(/** @type {Tier} */ (verdict.lane)) ||
+        typeof verdict.route !== 'string' || !Object.hasOwn(ROUTE_FLOOR, verdict.route) || typeof binding.policy !== 'string') {
+      throw new InputError('the lane engine printed a verdict of the wrong shape');
+    }
+    for (const [field, id] of Object.entries(pinned)) {
+      if (binding[field] !== id) throw new InputError(`the lane engine judged ${field} ${binding[field]}, not ${id}`);
+    }
+    const { route } = verdict;
+    return {
+      route,
+      floor: ROUTE_FLOOR[route],
+      productMain,
+      summary: `Lane: ${verdict.lane} route=${route} main=${productMain} head=${head} policy=${binding.policy}` +
+        (release === null ? '' : ` homeMain=${homeMain} release=${release}`),
+    };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 const CONVERGENCE_FENCE = '```json title="Convergence paths"';
 const MATCHER_KEYS = ['prefixes', 'suffixes', 'paths'];
 
@@ -1473,11 +1617,12 @@ const matchesPath = ({ prefixes = [], suffixes = [], paths = [] }, path) =>
  * array of `{ argv, owedWhen, notOwedWhen? }` entries. A path matching `owedWhen` owes the check; otherwise one matching
  * `notOwedWhen` does not; otherwise, where `notOwedWhen` exists, it is `uncovered` and owes the check until investigated.
  * `owedWhen: "always"` owes the check on every head. Checks keep block order and paths keep input order.
- * @param {string} strategyText @param {string[]} changedPaths
+ * Under `inertRoute` only an entry with an `inert` key owes its check: `true` for any change, a matcher for the paths it matches.
+ * @param {string} strategyText @param {string[]} changedPaths @param {boolean} [inertRoute]
  * @returns {{ unavailable: string } | { checks: { argv: string[], owed: boolean, owedBy: string[], uncovered: string[] }[] }}
  * @throws {Error} `convergence block: <problem>` for a malformed block or more than one block
  */
-export function owedConvergenceChecks(strategyText, changedPaths) {
+export function owedConvergenceChecks(strategyText, changedPaths, inertRoute = false) {
   const lines = strategyText.split(/\r?\n/);
   const starts = lines.flatMap((line, index) => (line === CONVERGENCE_FENCE ? [index] : []));
   if (starts.length === 0) return { unavailable: `the testing strategy has no ${CONVERGENCE_FENCE.slice(3)} block` };
@@ -1498,21 +1643,27 @@ export function owedConvergenceChecks(strategyText, changedPaths) {
       const field = `entry ${index + 1}`;
       if (!isRecord(entry)) throw new Error(`convergence block: ${field} must be an object`);
       for (const key of Object.keys(entry)) {
-        if (!['argv', 'owedWhen', 'notOwedWhen'].includes(key)) throw new Error(`convergence block: ${field} has unknown key "${key}"`);
+        if (!['argv', 'owedWhen', 'notOwedWhen', 'inert'].includes(key)) throw new Error(`convergence block: ${field} has unknown key "${key}"`);
       }
-      const { argv, owedWhen, notOwedWhen } = entry;
+      const { argv, owedWhen, notOwedWhen, inert } = entry;
       if (!Array.isArray(argv) || argv.length === 0 || !argv.every((arg) => typeof arg === 'string' && arg !== '')) {
         throw new Error(`convergence block: ${field}.argv must be a non-empty array of non-empty strings`);
       }
       const key = JSON.stringify(argv);
       if (seen.has(key)) throw new Error(`convergence block: ${field}.argv duplicates an earlier entry's (${formatCommand(argv)})`);
       seen.add(key);
-      if (owedWhen === 'always') {
-        if (notOwedWhen !== undefined) throw new Error(`convergence block: ${field}.notOwedWhen cannot sit beside owedWhen "always"`);
-        return { argv, owed: true, owedBy: [], uncovered: [] };
+      if (owedWhen === 'always' && notOwedWhen !== undefined) {
+        throw new Error(`convergence block: ${field}.notOwedWhen cannot sit beside owedWhen "always"`);
       }
-      const owes = readMatcher(owedWhen, `${field}.owedWhen`);
+      const owes = owedWhen === 'always' ? null : readMatcher(owedWhen, `${field}.owedWhen`);
       const excludes = notOwedWhen === undefined ? null : readMatcher(notOwedWhen, `${field}.notOwedWhen`);
+      if (inert !== undefined && inert !== true && !isRecord(inert)) throw new Error(`convergence block: ${field}.inert must be true or a matcher`);
+      const inertMatcher = isRecord(inert) ? readMatcher(inert, `${field}.inert`) : null;
+      if (inertRoute) {
+        const owedBy = inert === true ? changedPaths : changedPaths.filter((path) => inertMatcher !== null && matchesPath(inertMatcher, path));
+        return { argv, owed: owedBy.length > 0, owedBy, uncovered: [] };
+      }
+      if (owes === null) return { argv, owed: true, owedBy: [], uncovered: [] };
       const owedBy = changedPaths.filter((path) => matchesPath(owes, path));
       const uncovered = excludes ? changedPaths.filter((path) => !matchesPath(owes, path) && !matchesPath(excludes, path)) : [];
       return { argv, owed: owedBy.length > 0 || uncovered.length > 0, owedBy, uncovered };
@@ -1521,35 +1672,44 @@ export function owedConvergenceChecks(strategyText, changedPaths) {
 }
 
 /**
- * Reads `<root>/docs/TESTING-STRATEGY.md` and the paths the branch changed since its merge base, and derives the owed
- * convergence checks; an absent strategy is `unavailable`, never "nothing owed".
- * @param {string} root @param {string} base @param {NodeJS.ProcessEnv} env
+ * Reads the testing strategy and the paths the branch changed since its merge base, and derives the owed convergence
+ * checks; an absent strategy is `unavailable`, never "nothing owed". Under route `inert` the strategy is the one on fetched
+ * main, read under the scrubbed `gitEnv`, never the worktree's; any other route reads `<root>/docs/TESTING-STRATEGY.md`.
+ * @param {string} root @param {string} base @param {NodeJS.ProcessEnv} env @param {NodeJS.ProcessEnv} gitEnv @param {Lane} lane
  */
-function readOwedConvergenceChecks(root, base, env) {
-  const strategyPath = join(root, 'docs', 'TESTING-STRATEGY.md');
+function readOwedConvergenceChecks(root, base, env, gitEnv, lane) {
+  const inertRoute = lane.route === 'inert';
   let strategy;
-  try {
-    strategy = readFileSync(strategyPath, 'utf8');
-  } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return { unavailable: 'docs/TESTING-STRATEGY.md is absent' };
-    throw new InputError(`testing strategy ${strategyPath} is unreadable (${messageOf(error)})`);
+  if (inertRoute) {
+    const spec = `${lane.productMain}:${STRATEGY_PATH}`;
+    if (gitRun(root, gitEnv, ['cat-file', '-e', spec]) === null) return { unavailable: `${STRATEGY_PATH} is absent on fetched main` };
+    strategy = gitRun(root, gitEnv, ['show', spec]);
+    if (strategy === null) throw new InputError(`testing strategy ${spec} is unreadable`);
+  } else {
+    const strategyPath = join(root, STRATEGY_PATH);
+    try {
+      strategy = readFileSync(strategyPath, 'utf8');
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return { unavailable: `${STRATEGY_PATH} is absent` };
+      throw new InputError(`testing strategy ${strategyPath} is unreadable (${messageOf(error)})`);
+    }
   }
   const changed = gitRun(root, env, ['diff', '-z', '--name-only', '--no-renames', base, 'HEAD']);
   if (changed === null) throw new InputError(`unreadable changed paths between ${shortHead(base)} and HEAD`);
-  return owedConvergenceChecks(strategy, changed.split('\0').filter((path) => path !== ''));
+  return owedConvergenceChecks(strategy, changed.split('\0').filter((path) => path !== ''), inertRoute);
 }
 
 /**
  * `--pre-review`: checks the declared test labels and mutation triplets against the worklog and reports each owed field.
  * @param {{ evidence: string, pending: string, worklog: string | null }} request
  * @param {ReturnType<typeof readGitSnapshot>} before
- * @param {{ cwd: string, env: NodeJS.ProcessEnv, output: Pick<Console, 'log' | 'error'> }} context
+ * @param {{ cwd: string, env: NodeJS.ProcessEnv, gitEnv: NodeJS.ProcessEnv, lane: Lane, output: Pick<Console, 'log' | 'error'> }} context
  */
-function runPreReview({ evidence, pending, worklog }, before, { cwd, env, output }) {
+function runPreReview({ evidence, pending, worklog }, before, { cwd, env, gitEnv, lane, output }) {
   const declaration = readDeclaration(evidence, cwd);
   const base = gitRun(cwd, env, ['merge-base', 'origin/main', 'HEAD'])?.trim() ?? '';
   if (!COMMIT_RE.test(base)) throw new InputError('unreadable git repository state (no merge base with origin/main)');
-  const convergence = readOwedConvergenceChecks(before.root, base, env);
+  const convergence = readOwedConvergenceChecks(before.root, base, env, gitEnv, lane);
   const { parsedLog, worklogAbsent } = loadWorklog(before.root, before.branch, worklog, cwd);
   const receiptAt = new Map(parsedLog.receipts.map((receipt) => [receipt.line, receipt]));
   const triplets = declaration.mutations.map((mutation, index) => {
@@ -1562,7 +1722,7 @@ function runPreReview({ evidence, pending, worklog }, before, { cwd, env, output
   });
 
   let owed = 0;
-  const lines = [`pre-review: head ${before.head} base ${base}`];
+  const lines = [`pre-review: head ${before.head} base ${base}`, lane.summary];
   /** @param {string} field @param {string} reason */
   const refuse = (field, reason) => {
     owed += 1;
@@ -1694,8 +1854,8 @@ function parseCliArgs(args) {
   if (!publishLines.every(isLineNumber) || new Set(publishLines).size !== publishLines.length) {
     throw new InputError('--publish-receipt requires distinct positive worklog line numbers');
   }
-  const tier = values.tier ?? 'code';
-  if (!['document', 'code', 'sign-off'].includes(tier)) {
+  const { tier } = values;
+  if (tier !== undefined && !TIERS.includes(/** @type {Tier} */ (tier))) {
     throw new InputError(`invalid --tier "${tier}"\n${JOB_EVIDENCE_USAGE}`);
   }
   const format = values.format ?? 'text';
@@ -1721,7 +1881,7 @@ function parseCliArgs(args) {
     publishLines,
     releaseCheck: parseReleaseCheck(values['release-check']),
     allowDirty: values['allow-dirty'],
-    tier: /** @type {'document' | 'code' | 'sign-off'} */ (tier),
+    tier: /** @type {Tier | undefined} */ (tier),
     checks: parseChecks(values.check, values['no-checks']),
     noVisualChange: values['no-visual-change'],
     worklog: values.worklog ?? null,
@@ -1749,7 +1909,12 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
   try {
     const opts = parseCliArgs(args);
     const before = readGitSnapshot(cwd, env);
-    if (opts.preReview) return runPreReview(opts.preReview, before, { cwd, env, output });
+    const gitEnv = trustedGitEnv(env);
+    const lane = laneOf(before.root, gitEnv);
+    if (opts.preReview) return runPreReview(opts.preReview, before, { cwd, env, gitEnv, lane, output });
+    const tier = opts.tier ?? lane.floor;
+    if (TIERS.indexOf(tier) < TIERS.indexOf(lane.floor)) throw new InputError(`--tier ${tier} is below the lane route ${lane.route}`);
+    output.error(lane.summary);
     const root = before.root;
     const isClean = before.status === '';
 
@@ -1797,7 +1962,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       : !isClean
         ? { status: 'owed', reason: 'working tree is dirty; pull request review evidence requires a clean tree', seats: [], attempts: [], evidencedSupplementalOutage: null }
         : inspectReviews({
-          root, branch: before.branch, head: before.head, tier: opts.tier,
+          root, branch: before.branch, head: before.head, tier,
           requestedAttempts: opts.reviewAttempts, needsPair, codexNativeVerified: opts.codexNativeVerified,
         });
 
@@ -1820,10 +1985,10 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
     let reviewLine = null;
 
     if (review.status === 'reusable') {
-      const seatRounds = opts.tier === 'document' && review.seats.length === 0 ? 1 : review.seats.length;
+      const seatRounds = tier === 'document' && review.seats.length === 0 ? 1 : review.seats.length;
       const rawFindings = review.seats.reduce((sum, s) => sum + (s.verdict?.findings.length ?? 0), 0);
       reviewLine = buildReviewLine({
-        tier: opts.tier,
+        tier,
         rounds: seatRounds + opts.extraRounds + (opts.greptileRounds ?? 0),
         rawFindings,
         fixed: opts.fixed,

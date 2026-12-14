@@ -268,17 +268,23 @@ For `node scripts/job-evidence.mjs --pre-review`, the block below lists the path
   },
   {
     "argv": ["npm", "run", "test:scripts"],
-    "owedWhen": "always"
+    "owedWhen": "always",
+    "inert": {"prefixes": ["docs/releases/"]}
   },
   {
     "argv": ["npm", "run", "lint:docs"],
     "owedWhen": {
       "prefixes": ["docs/", "docs-site/", ".codex/agents/", "src/.codex/agents/"],
       "suffixes": [".md"]
-    }
+    },
+    "inert": true
   }
 ]
 ```
+
+Where `job-evidence` computes the lane route `inert`, only the entries whose `"inert"` key matches the change are
+owed, read from this file on the fetched `main`: `true` matches any change, and an object matches as `owedWhen`
+does.
 
 No path is ruled out for the script or documentation checks. `test:installed` constructs six fresh installations
 per platform: five sample installs, plus a separate Git-hook install with dependencies. It also upgrades four

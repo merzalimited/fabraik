@@ -1705,11 +1705,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "77e91fd9cf61abd8a85f6033f2f494e10d26569e3b0ae776dcfcdec639b2c836"
+      "sha256": "3273b8c5b27b08e08e2be729a2b7a04e7ba0c054c3c5790f9cd1cc3193064e9e"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "6ac2378e18485fb2ba2292dcfc372265f7505e299f86aace7c5f3f1052c42ed2"
+      "sha256": "ee2dc073793bff9ca16701baa86d8261c2ca0b2f37b68f372f732f8b6d0e9d2d"
     },
     {
       "path": "scripts/lib/job-history.golden.jsonl",

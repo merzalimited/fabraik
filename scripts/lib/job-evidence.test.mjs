@@ -21,7 +21,6 @@ import {
 } from './job-evidence.mjs';
 import { assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
 import { longRealpath } from './factory-sync.mjs';
-import { renderLock } from './home-release.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../job-evidence.mjs', import.meta.url));
 const RUN_LOG = fileURLToPath(new URL('../run-log.mjs', import.meta.url));
@@ -1977,6 +1976,7 @@ function homeJob(t, prefix, { home: homeSettings, clone: cloneSettings }) {
   return { base, home, clone, worktree, git };
 }
 
+const renderLock = ({ canonical, tag, commit, id, assetId, digest }) => `${JSON.stringify({ version: 1, canonical, tag, commit, id, assetId, digest }, null, 2)}\n`;
 const HOME_LOCK = { canonical: 'merzalimited/fabraik', tag: 'v1.4.0', commit: '0123456789abcdef0123456789abcdef01234567', id: 41, assetId: 410, digest: `sha256:${'ab'.repeat(32)}` };
 const HOME_LANE_POLICY = `${JSON.stringify({
   schema: 1, direct: [], settingsSave: 'render', assets: [], reviewAssets: [], prose: [], releaseNotes: [], instructionRoots: [], citations: [],
