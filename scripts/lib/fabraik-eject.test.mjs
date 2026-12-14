@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, posix } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitEnvironment, recordIndexModes, REGION_START, REGION_END } from './factory-sync.mjs';
 import { installFakeGh } from './fake-gh.mjs';
@@ -86,7 +86,7 @@ const VERIFIED = {
   'scripts/own-user.mjs': 'keep custom',
 };
 // Longest first, so a "remove record" line is never read as "remove".
-const VERDICTS = ['keep customer-owned', 'refuse ambiguous', 'refuse dependent', 'refuse modified', 'remove record', 'keep manual', 'keep custom', 'left out', 'remove'];
+const VERDICTS = ['keep customer-owned', 'refuse ambiguous', 'refuse modified', 'remove record', 'keep manual', 'keep custom', 'left out', 'remove'];
 
 /** Each "<verdict> <path>" line, as a map from path to verdict. @param {string[]} lines */
 function verdicts(lines) {
@@ -522,49 +522,6 @@ test('eject keeps a seat rendered with its settings override as stock and refuse
     const result = await fixture.run(runEject);
     assert.equal(result.status, status, result.lines.join('\n'));
     assertVerdicts(result.lines, { ...VERIFIED, [SEAT_PATH]: verdict });
-    assert.deepEqual(fixture.state(), before);
-  }
-});
-
-test('eject dry run refuses a retained file importing a removed module, a workflow or package script naming a removed path, and a prepare line arming an emptied hooks folder, and keeps a product copy imported from its own path', async (t) => {
-  const workflow = 'name: check\non: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/lib/stock.mjs\n';
-  const cases = /** @type {[ReturnType<typeof ejectFixture>, string][]} */ ([
-    [ejectFixture(t, { files: { 'scripts/product.mjs': "import './lib/stock.mjs';\n" } }), 'scripts/product.mjs'],
-    [ejectFixture(t, { files: { '.github/workflows/check.yml': workflow } }), '.github/workflows/check.yml'],
-    [ejectFixture(t, { files: { 'package.json': '{"name":"eject-fixture","private":true,"scripts":{"hook":"node .githooks/fixture"}}\n' } }), 'package.json'],
-    [ejectFixture(t, { files: { 'package.json': '{"name":"eject-fixture","private":true,"scripts":{"prepare":"git config core.hooksPath .githooks || true"}}\n' } }), 'package.json'],
-  ]);
-  const { runEject } = await loadEject();
-  for (const [fixture, path] of cases) {
-    const before = fixture.state();
-    const { status, lines } = await fixture.run(runEject);
-    assert.equal(status, 1, lines.join('\n'));
-    // scripts/own-user.mjs imports its own scripts/own/stock.mjs, which shares only a name with the removed module.
-    assertVerdicts(lines, { ...VERIFIED, [path]: 'refuse dependent' });
-    assert.deepEqual(fixture.state(), before);
-  }
-
-  // A workflow naming a longer path that only begins with a removed one depends on nothing eject removes.
-  const longer = ejectFixture(t, { files: { '.github/workflows/check.yml': workflow.replace('stock.mjs\n', 'stock.mjs.backup\n') } });
-  const longerBefore = longer.state();
-  const kept = await longer.run(runEject);
-  assert.equal(kept.status, 0, kept.lines.join('\n'));
-  assertVerdicts(kept.lines, VERIFIED);
-  assert.deepEqual(longer.state(), longerBefore);
-
-  // A specifier's query resolves to the module without it, as Node resolves the URL; a hooks folder spelled through
-  // its own parent is the same folder.
-  assert.equal(new URL('./lib/stock.mjs?reload', 'file:///repository/scripts/product.mjs').pathname, `/repository/${STOCK_MODULE}`);
-  assert.equal(posix.normalize('./.githooks/../.githooks'), '.githooks');
-  const spelled = /** @type {[ReturnType<typeof ejectFixture>, string][]} */ ([
-    [ejectFixture(t, { files: { 'scripts/product.mjs': "import './lib/stock.mjs?reload';\n" } }), 'scripts/product.mjs'],
-    [ejectFixture(t, { files: { 'package.json': '{"name":"eject-fixture","private":true,"scripts":{"prepare":"git config core.hooksPath ./.githooks/../.githooks"}}\n' } }), 'package.json'],
-  ]);
-  for (const [fixture, path] of spelled) {
-    const before = fixture.state();
-    const { status, lines } = await fixture.run(runEject);
-    assert.equal(status, 1, lines.join('\n'));
-    assertVerdicts(lines, { ...VERIFIED, [path]: 'refuse dependent' });
     assert.deepEqual(fixture.state(), before);
   }
 });

@@ -375,20 +375,11 @@ that checkout, so it shows a missing worktree or branch before you make one.
 | `left out` | A stock path your settings leave out, which must be absent everywhere |
 | `refuse modified` | A stock file that differs from the release in any view |
 | `refuse ambiguous` | A stock file that is missing, untracked, not a regular file, a case-folded twin of another path, a path whose other-case spelling is also tracked, or behind a link, or a left-out path that exists |
-| `refuse dependent` | A retained file that still uses a removed file, as the next section says |
 
 Eject refuses, with exit 1 and nothing changed, on any `refuse` verdict, on a record or seat defaults that differ from
 the release, on a record or settings file that is malformed (the message names the file and never quotes its contents), on a modified tracked file outside the stock set, on a Git operation in progress, on a skip-worktree or
 assume-unchanged mark, on a Home and on the canonical repository. Stock files you edited are never overwritten or
 removed: restore them to the release or move your change to a file of your own, commit, and run the dry run again.
-
-### What still uses a removed file
-
-A retained script ending in `.mjs`, `.js` or `.cjs` that names a removed file in a quoted relative `import`, `from` or
-`require`, a `package.json` or workflow file that names a removed path, and a `package.json` `prepare` script that sets
-`core.hooksPath` to a folder the removal empties, each give `refuse dependent`. Copy the module you still need to a
-path of your own and repoint its users, or remove the use, in a commit of its own, then retry. The check reads text. A
-specifier built at run time is not seen, so your product's own checks on the eject pull request are what catch one.
 
 ### Run it
 

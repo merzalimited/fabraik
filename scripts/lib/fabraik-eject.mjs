@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, posix, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readRegular, trustedRelease, trustedSeatDefaults } from './fabraik-check.mjs';
 import { collision } from './fabraik-update.mjs';
@@ -20,14 +20,6 @@ const RECORD_FIELDS = ['canonical', 'entries', 'release', 'seatDefaults'];
 const OPERATIONS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'BISECT_LOG', 'sequencer'];
 const KEPT = new Set([...CUSTOMER_PATHS, ...CARRIED_PATHS, SETTINGS_PATH]);
 const REGULAR = ['100644', '100755'];
-const SCRIPT = /\.(?:mjs|js|cjs)$/;
-// A quoted specifier after from, import, import( or require(; a computed specifier is not seen.
-const SPECIFIER = /\b(?:from|import|require)\s*\(?\s*(['"])([^'"\n]+)\1/g;
-// The files a require of a specifier without its extension can reach.
-const RESOLUTIONS = ['', '.js', '.cjs', '.mjs', '/index.js'];
-// A removed path is named only whole: after the start of the text, whitespace, a quote, a backtick, =, ( or ./, and
-// before the end of the text, whitespace, a quote, a backtick or one of ) ; , ] }.
-const namesWhole = (text, path) => new RegExp(`(?<=^|[\\s'"\`=(]|\\./)${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s'"\`);,\\]}])`).test(text);
 
 const failure = (status, message) => Object.assign(new Error(message), { status });
 const refused = (message) => failure(1, message);
@@ -198,42 +190,6 @@ function classifyEject({ root, previous, recordBytes, settingsText, head, index,
 }
 
 /**
- * Each retained tracked file that names a path in the deletion set, with the path it names: a script's relative
- * specifier without its query or fragment, a workflow's or package.json's text naming the path whole, or a package.json
- * prepare script setting core.hooksPath to a folder the deletion empties.
- * @param {{ stock: Set<string>, deletion: Set<string>, index: Map<string, { mode: string, object: string }>, blobs: Map<string, Buffer> }} state
- */
-function dependents({ stock, deletion, index, blobs }) {
-  const found = new Map();
-  for (const [path, { mode, object }] of index) {
-    if (stock.has(path) || !REGULAR.includes(mode)) continue;
-    const text = blobs.get(object)?.toString('utf8');
-    if (text === undefined) continue;
-    if (SCRIPT.test(path)) {
-      for (const [, , specifier] of text.matchAll(SPECIFIER)) {
-        if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue;
-        // Node resolves a specifier as a URL, so a query or fragment names the same module.
-        const target = posix.normalize(posix.join(posix.dirname(path), specifier.replace(/[?#].*$/s, '')));
-        const removed = RESOLUTIONS.map((ending) => `${target}${ending}`).find((candidate) => deletion.has(candidate));
-        if (removed) { found.set(path, `imports ${removed}`); break; }
-      }
-      continue;
-    }
-    if (path !== 'package.json' && !path.startsWith('.github/workflows/')) continue;
-    const named = [...deletion].find((removed) => namesWhole(text, removed));
-    if (named) { found.set(path, `names ${named}`); continue; }
-    if (path !== 'package.json') continue;
-    let prepare;
-    try { prepare = JSON.parse(text)?.scripts?.prepare; } catch { /* a package.json that does not parse has no prepare to read */ }
-    const spelled = typeof prepare === 'string' ? /core\.hooksPath[\s=]+(['"]?)([^\s'";&|]+)\1/.exec(prepare)?.[2] : undefined;
-    const folder = spelled === undefined ? undefined : posix.normalize(spelled).replace(/\/+$/, '');
-    const held = folder ? [...index.keys()].filter((tracked) => tracked.startsWith(`${folder}/`)) : [];
-    if (held.length && held.every((tracked) => deletion.has(tracked))) found.set(path, `prepare sets core.hooksPath to ${folder}, which eject empties`);
-  }
-  return found;
-}
-
-/**
  * The manual's shared region as eject reports it: absent only from a readable regular file with neither marker, and
  * unavailable when the manual is not a regular file or cannot be read, or its markers are not one start before one end.
  * @param {string} root @param {string} path
@@ -389,11 +345,9 @@ async function ejectRepository({ target, from, dryRun, exec, log, env, platform,
 
   const wanted = new Set();
   for (const path of stock) for (const view of [head.get(path), index.get(path)]) if (view && REGULAR.includes(view.mode)) wanted.add(view.object);
-  for (const [path, { mode, object }] of index) if (!stock.has(path) && REGULAR.includes(mode) && (SCRIPT.test(path) || path === 'package.json' || path.startsWith('.github/workflows/'))) wanted.add(object);
   const blobs = readBlobs(git, wanted);
 
   const { verdicts, deletion } = classifyEject({ root, previous, recordBytes, settingsText, head, index, blobs, honoursModes: fileMode.status !== 0 || fileMode.text !== 'false' });
-  for (const [path, cause] of dependents({ stock, deletion, index, blobs })) verdicts.set(path, { verdict: 'refuse dependent', cause: `${cause}, which eject removes or empties; repoint or remove that use in a commit of its own, then retry` });
 
   const sorted = [...verdicts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   // Apply's commit lists the paths it removes, so only the dry run prints them.

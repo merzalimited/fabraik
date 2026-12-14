@@ -385,7 +385,8 @@ steps in this order, each as its own commit or pull request, so any one can be r
 
 1. Find which stock files the repository's own checks use. Copy each module they import to a path
    of your own and repoint its users, and remove any use of a stock file from `package.json` and the workflows, in a
-   pull request of its own. Eject refuses a retained file that still uses a removed one.
+   pull request of its own. Eject does not look for a retained file that still uses a removed one; your product's own checks in step 3 find
+   it.
 2. Enrol the repository in the home as [Install a home repository](#install-a-home-repository) describes, and prove one
    merge delivered through the home before you eject.
 3. In a job worktree the home makes for the repository, run `git remote set-head origin --auto`, then
