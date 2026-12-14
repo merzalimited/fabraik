@@ -3193,8 +3193,8 @@ async function reload(host, items) {
 }
 
 const nameOf = (button) => textOf(button).trim();
-// The panel's controls that open the Decisions view and the Floor over the window.
-const VIEW_BUTTONS = ['fabraik-queue-open-decisions', 'fabraik-queue-open-floor'];
+// The panel's controls that open the Decisions view, the Floor and the Settings view over the window.
+const VIEW_BUTTONS = ['fabraik-queue-open-decisions', 'fabraik-queue-open-floor', 'fabraik-queue-open-settings'];
 const strings = (tree) => [...walk(tree)].flatMap(([node]) => node.kids.filter((kid) => typeof kid === 'string'));
 const nodesOf = (tree, kind) => [...walk(tree)].map(([node]) => node).filter((node) => node.kind === kind);
 // What the stub exec was asked to run: queue.mjs with `args`, then `--home`.
@@ -3764,7 +3764,7 @@ test('a view shows when it read as a clock time, with the date when that was not
 // the one overlay. The expected overlay calls are the owner's decision 1 and the plan's shared-header paragraph: the key
 // `fabraik-queue-view`, the tab's name as `props.view`, and for the Board the Board's own project, else the selected card's
 // project (the first waiting card is selected as Decisions opens), else the first project the read lists.
-const VIEW_TABS = ['Decisions', 'Floor', 'Board'];
+const VIEW_TABS = ['Decisions', 'Floor', 'Board', 'Settings'];
 const tabsOf = (tree) => VIEW_TABS.map((name) => {
   const found = buttonsIn(tree).filter((button) => nameOf(button).split(' ')[0] === name || labelOf(button)?.split(',')[0] === name);
   assert.equal(found.length, 1, `one ${name} tab is drawn, found ${found.length}`);
@@ -3780,6 +3780,7 @@ test("every view's header carries the Decisions, Floor and Board tabs, the curre
     { name: 'Decisions', current: 'Decisions', props: { view: 'decisions' }, board: '/repos/acme/api' },
     { name: 'the Floor', current: 'Floor', props: { view: 'floor' }, board: '/repos/other/web' },
     { name: 'the Board', current: 'Board', props: { view: 'board', repository: '/repos/acme/api' }, board: '/repos/acme/api' },
+    { name: 'Settings', current: 'Settings', props: { view: 'settings' }, board: '/repos/other/web' },
   ];
   for (const scene of scenes) {
     const host = await loadPanel(OK, scene.props);
@@ -10372,6 +10373,133 @@ test('a previous Side Sheet exit cannot end a newer exit', async (t) => {
   assert.ok(!hasShade(cleaned), 'the newer cleanup removes the shade');
 });
 
+// Settings view (card #104, plan S3). The stub exec prints what `queue.mjs settings-read`, `settings-cap` and `settings-save`
+// print, written by hand from the plan: the read is `{ readAt, cap: {value}|{problem}, projects: [...] }` and a cap save
+// prints its line on success or fails with its text on stderr. The copy is the plan's Visual direction and the Settings
+// section of docs/DESIGN-SYSTEM-VIEWS.md.
+const SETTINGS_VIEW = { view: 'settings' };
+const SETTINGS_OLDER = 'its Fabraik release has no settings reader; update it to read its settings here';
+const SETTINGS_SCHEMA = { efforts: ['low', 'medium', 'high', 'xhigh', 'max'], waitLevels: [], claudeFallbackModels: [], seats: { claude: { models: ['opus'], settings: ['model', 'effort', 'maxTurns'] } } };
+const settingsProject = (folder, fields) => ({ repository: `/repos/${folder}`, folder, clone: null, runtimes: ['claude', 'codex'], schema: SETTINGS_SCHEMA, seats: [], ...fields });
+const settingsReadOf = (fields) => ({ readAt: '2026-12-14T14:02:00.000Z', cap: { value: 'off' }, projects: [settingsProject('flowgauge')], ...fields });
+
+// A Settings view that has started, its exec printing `read` for settings-read and `cap` for settings-cap (a function of the
+// value, so a test changes the reply between presses).
+async function settingsScene(read, /** @type {(value: string) => ExecResult} */ cap = () => ({ code: 0, stdout: 'The cap is saved and applies at once.\n', stderr: '' })) {
+  const host = await loadPanel((program, args) => {
+    if (args[1] === 'settings-read') return { code: 0, stdout: JSON.stringify(read), stderr: '' };
+    if (args[1] === 'settings-cap') return cap(args[2]);
+    return OK;
+  }, SETTINGS_VIEW, { lifecycle: true });
+  host.setCache(panelCache([]));
+  await host.started();
+  return host;
+}
+const commandsOf = (host, name) => ran(host).filter(({ args }) => args[1] === name);
+// Every drawn line of text, its spans joined.
+const linesOf = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => node.kids.some((kid) => typeof kid === 'string')).map(flatText);
+const problemLines = (tree) => linesOf(tree).filter((line) => line.startsWith('Problem:'));
+
+// new behaviour
+test("the Inbox's Settings control and the Settings tab open the settings view in the one overlay", async () => {
+  const inbox = await loadPanel(OK);
+  await inbox.click(named(inbox.render(), 'Settings'));
+  assert.deepEqual(inbox.overlays, [viewSpec('settings', undefined)], "the Inbox's Settings control opens the Settings view in the one keyed overlay");
+  assert.deepEqual(inbox.runs.filter(([run]) => SPACE_COMMANDS.includes(run)), [], 'the control makes no space or tab');
+
+  const host = await settingsScene(settingsReadOf());
+  const tabs = tabsOf(host.render());
+  assert.equal(tabs[3].click, null, 'the current tab, Settings, takes no press');
+  assert.ok(labelOf(tabs[3])?.endsWith('current view'), `the Settings tab is marked current: ${labelOf(tabs[3])}`);
+  assert.equal(commandsOf(host, 'settings-read').length, 1, 'opening the view reads the settings once');
+  assert.deepEqual(commandsOf(host, 'settings-read')[0], queueCall('settings-read'), 'the read is settings-read with the home');
+  assert.ok(strings(host.render()).includes('Everything is saved'), 'with no draft staged the header middle reads Everything is saved');
+
+  // Refresh reads again, with no 30 second reuse of the read just made.
+  await host.click(named(host.render(), 'Refresh'));
+  assert.equal(commandsOf(host, 'settings-read').length, 2, 'a Refresh press reads the settings again');
+
+  await host.click(tabsOf(host.render())[1]);
+  assert.deepEqual(host.overlays, [viewSpec('floor', undefined)], 'the Floor tab opens the Floor in the same overlay');
+});
+
+// new behaviour
+test('the machine scope saves the cap at once with its receipt, refuses a bad cap inline and offers Retry after a failed save', async () => {
+  /** @type {() => ExecResult} */
+  let reply = () => ({ code: 0, stdout: 'The cap is saved and applies at once.\n', stderr: '' });
+  const host = await settingsScene(settingsReadOf({ cap: { value: 3 } }), () => reply());
+  const [box] = nodesOf(host.render(), 'input');
+  assert.ok(box, 'the machine scope draws the cap box');
+  assert.equal(box.state.value(), '3', 'the cap box holds the cap that was read');
+  assert.ok(!buttonsIn(host.render()).some((button) => /^Save\b/.test(nameOf(button))), 'the cap has no Save button');
+
+  // A value that is neither `off` nor a whole number from 1 writes nothing and shows an inline problem.
+  for (const bad of ['0', 'on', '01', '1.5', '']) {
+    host.type(box, bad);
+    await host.task(() => host.emit(box, 'submit'));
+    assert.deepEqual(commandsOf(host, 'settings-cap'), [], `Enter on "${bad}" runs no settings-cap`);
+    assert.equal(problemLines(host.render()).length, 1, `Enter on "${bad}" shows one inline Problem: note`);
+  }
+
+  // Enter saves at once and the receipt reads as the plan says.
+  host.type(box, '5');
+  await host.task(() => host.emit(box, 'submit'));
+  assert.deepEqual(commandsOf(host, 'settings-cap'), [queueCall('settings-cap', '5')], 'Enter alone saves the cap through settings-cap');
+  assert.ok(strings(host.render()).includes('Saved on this machine. Applies at once.'), 'the receipt is drawn');
+  assert.deepEqual(problemLines(host.render()), [], 'a saved cap leaves no problem note');
+
+  // A failed save names the writer's text and offers Retry, which runs the same save again.
+  reply = () => ({ code: 1, stdout: '', stderr: 'This repository has Herdr turned off.\n' });
+  host.type(box, 'off');
+  await host.task(() => host.emit(box, 'submit'));
+  assert.ok(strings(host.render()).includes('Save failed: This repository has Herdr turned off.'), `the failure is drawn: ${strings(host.render()).join(' | ')}`);
+  assert.ok(!strings(host.render()).includes('Saved on this machine. Applies at once.'), 'a failed save leaves no receipt');
+  reply = () => ({ code: 0, stdout: 'The cap is saved and applies at once.\n', stderr: '' });
+  await host.click(named(host.render(), 'Retry'));
+  assert.deepEqual(commandsOf(host, 'settings-cap').slice(1), [queueCall('settings-cap', 'off'), queueCall('settings-cap', 'off')], 'Retry saves the same cap again');
+  assert.ok(strings(host.render()).includes('Saved on this machine. Applies at once.'), 'the retried save draws the receipt');
+});
+
+// new behaviour
+test("Enrolled projects show each clone path and Open settings switches to that project's scope", async () => {
+  const host = await settingsScene(settingsReadOf({ projects: [
+    settingsProject('flowgauge', { clone: '/clones/flowgauge' }),
+    settingsProject('RentCottage', { runtimes: ['codex'] }),
+  ] }));
+  const tree = host.render();
+  assert.ok(linesOf(tree).some((line) => line.includes('/clones/flowgauge')), 'the enrolled clone path is drawn');
+  assert.ok(linesOf(tree).includes('Runs Codex only.'), 'a project with one runtime says so');
+  const opens = buttonsIn(tree).filter((button) => nameOf(button) === 'Open settings');
+  assert.equal(opens.length, 2, 'each project has an Open settings control');
+  assert.ok(buttonsIn(tree).find((button) => nameOf(button) === 'This machine')?.click === null, 'the machine scope is current at first');
+
+  await host.click(opens[0]);
+  const after = host.render();
+  assert.equal(buttonsIn(after).find((button) => nameOf(button) === 'flowgauge')?.click, null, "the project's pill is now the current scope");
+  assert.notEqual(buttonsIn(after).find((button) => nameOf(button) === 'This machine')?.click, null, 'the machine pill takes a press again');
+  assert.ok(linesOf(after).includes('Saves to main in one commit.'), "the project's scope opens on Seats");
+  assert.deepEqual(nodesOf(after, 'input'), [], "the machine scope's cap box is not drawn in a project's scope");
+});
+
+// new behaviour
+test('the Settings view names each unread project, an older release and an unreadable cap as problem lines', async () => {
+  const host = await settingsScene(settingsReadOf({
+    cap: { problem: 'the first registered repository is not read as a project of its own' },
+    projects: [
+      settingsProject('flowgauge'),
+      { repository: '/repos/oldie', folder: 'oldie', problem: SETTINGS_OLDER },
+      { repository: '/repos/broken', folder: 'broken', problem: 'settings: the reader failed' },
+    ],
+  }));
+  const tree = host.render();
+  const lines = problemLines(tree);
+  assert.equal(lines.length, 3, `one problem line each for the cap and the two unread projects: ${lines.join(' | ')}`);
+  assert.ok(lines.some((line) => line.includes('the first registered repository is not read as a project of its own')), 'the unreadable cap is a problem line');
+  assert.ok(lines.some((line) => line.includes('oldie') && line.includes(SETTINGS_OLDER)), 'an older release is a problem line naming the project');
+  assert.ok(lines.some((line) => line.includes('broken') && line.includes('settings: the reader failed')), 'an unread project is a problem line naming the project');
+  assert.deepEqual(nodesOf(tree, 'input'), [], 'no cap box is drawn for a cap that was not read');
+});
+
 // Views over the window. The expectations are written by hand from card #858's criteria 1 and 5 (the workflow makes no
 // space; a view opens over the window and closes with Esc, leaving sessions as they were) and Herdr's overlay contract in
 // herdr.d.ts: a window overlay is dragged by any press its mod does not stop, takes no keyboard unless the mod focuses
@@ -10379,7 +10507,7 @@ test('a previous Side Sheet exit cannot end a newer exit', async (t) => {
 test("the panel's Decisions and Floor controls and the Floor's Open board open one overlay over the window and make no space or tab", async () => {
   const panel = await loadPanel(OK);
   const controls = buttonsIn(panel.render()).filter((button) => VIEW_BUTTONS.includes(button.elementId));
-  assert.deepEqual(controls.map(nameOf), ['Decisions', 'Floor'], 'the panel draws a Decisions and a Floor control');
+  assert.deepEqual(controls.map(nameOf), ['Decisions', 'Floor', 'Settings'], 'the panel draws a Decisions, a Floor and a Settings control');
   // The plan's Visual direction makes both ghost controls: a 1 px outline in foreground plus the clear alpha "00" at rest.
   for (const control of controls) {
     assert.deepEqual([called(control, 'h').at(-1), called(control, 'border_1').length, called(control, 'border_color').at(-1)], [[24], 1, ['foreground00']],
@@ -10387,8 +10515,9 @@ test("the panel's Decisions and Floor controls and the Floor's Open board open o
   }
   await panel.click(named(panel.render(), 'Decisions'));
   await panel.click(named(panel.render(), 'Floor'));
-  assert.deepEqual(panel.overlays, [viewSpec('decisions', undefined), viewSpec('floor', undefined)],
-    'each opens its view in the one keyed window overlay, so Floor takes the place of Decisions');
+  await panel.click(named(panel.render(), 'Settings'));
+  assert.deepEqual(panel.overlays, [viewSpec('decisions', undefined), viewSpec('floor', undefined), viewSpec('settings', undefined)],
+    'each opens its view in the one keyed window overlay, so Floor takes the place of Decisions and Settings the place of Floor');
 
   const floor = await floorScene({ ...panelCache([]), boards: [floorBoard('a'), floorBoard('b')] });
   await floor.click(named(floor.render(), 'Open the b board'));
