@@ -3946,6 +3946,30 @@ test('init refuses a lane policy the engine cannot parse', async (t) => {
   }
 });
 
+// The oracle for the two tests below is Git's own rule for the mode it records: a tracked file's index mode, and an
+// untracked file's owner execute bit alone.
+// new behaviour
+test('init refuses a tracked lane policy committed executable whose working bit is cleared', (t) => {
+  const fx = fixture(t);
+  write(fx.target, LANE_POLICY, lanePolicyText([]));
+  const gitIn = (...args) => assert.equal(spawnSync('git', ['-C', fx.target, ...args], { env: fx.env }).status, 0, args.join(' '));
+  gitIn('add', '--chmod=+x', LANE_POLICY);
+  gitIn('-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false', 'commit', '-q', '-m', 'policy');
+  chmodSync(join(fx.target, LANE_POLICY), 0o644);
+  assert.equal(indexMode(fx, LANE_POLICY), '100755', 'Git records the policy as executable');
+  const { refusals } = check(fx, answersFor());
+  assert.ok(refusals.some((line) => /\.agents\/lane-policy\.json: .*executable.*; put it right or move it aside, and run again\./.test(line)), `refusals: ${JSON.stringify(refusals)}`);
+});
+
+// new behaviour
+test('init accepts an untracked lane policy whose only execute bit is the group one', async (t) => {
+  const fx = fixture(t);
+  write(fx.target, LANE_POLICY, lanePolicyText([]));
+  chmodSync(join(fx.target, LANE_POLICY), 0o654);
+  await install(fx, answersFor());
+  assert.equal(read(fx.target, LANE_POLICY), lanePolicyText([]));
+});
+
 const SETTINGS_MOVED = '.agents/factory-settings.json changed after the settings were shown';
 const MOVED_SENTENCE = `${SETTINGS_MOVED}, so nothing was installed. Run again to see the settings as they now stand.`;
 const ANSWERS_MOVED_SENTENCE = '.agents/factory-settings.json changed while the answers were being read, so nothing was installed. Run again to answer against the settings as they now stand.';

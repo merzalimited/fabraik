@@ -2032,12 +2032,17 @@ const LANE_POLICY_FILE = { '.agents/lane-policy.json': FIXTURE_LANE_POLICY };
 const DOCS_CHANGE = { 'docs/note.md': 'note\n' };
 
 // A stand-in for `scripts/lane.mjs` that prints a verdict echoing the IDs it is given, `head` aside where given, and
-// records that it ran at `marker` and the arguments it got at `record`.
-const stubEngine = ({ marker = '', record = '', head = '' }) => [
+// records that it ran at `marker` and the arguments it got at `record`. With `moveHead` it commits once in the judged
+// repository while it runs, so HEAD moves after the lane pinned it.
+const stubEngine = ({ marker = '', record = '', head = '', moveHead = false }) => [
+  "import { execFileSync } from 'node:child_process';",
   "import { writeFileSync } from 'node:fs';",
   "const at = (name) => process.argv[process.argv.indexOf(name) + 1];",
   ...(marker === '' ? [] : [`writeFileSync(${JSON.stringify(marker)}, 'ran');`]),
   ...(record === '' ? [] : [`writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv.slice(2)));`]),
+  ...(moveHead
+    ? ["execFileSync('git', ['-C', at('--repo'), '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false', 'commit', '-q', '--allow-empty', '-m', 'moved']);"]
+    : []),
   `const binding = { main: at('--main'), head: ${head === '' ? "at('--head')" : JSON.stringify(head)}, policy: 'none' };`,
   "process.stdout.write(`${JSON.stringify({ lane: 'document', route: 'inert', direct: false, kinds: ['prose'], reasons: [], binding })}\\n`);",
 ].join('\n') + '\n';
@@ -2705,4 +2710,28 @@ test('ANTI-REGRESSION job-evidence: a replacement object cannot shrink the paths
   const result = runPreReview(fixture, NO_CHECKS_DECLARED);
   const report = `${result.lines.join('\n')}\n${result.stderr}`;
   assert.ok(reported(result, 'npm run lint:docs', 'owed'), report);
+});
+
+// new behaviour
+test('ANTI-REGRESSION job-evidence: an inherited GIT_DIR and GIT_WORK_TREE never select the checkout it reports, its first snapshot included', () => {
+  const intended = makeGitFixture('scrubbed-intended');
+  const other = makeGitFixture('scrubbed-other', { branchFiles: { 'scripts/lib/other.mjs': 'export const other = 2;\n' } });
+  assert.notEqual(intended.head, other.head, 'the two checkouts hold different heads');
+  const run = runCli(intended.dir, ['--checks-only', '--no-checks'], '', { ...process.env, GIT_DIR: join(other.dir, '.git'), GIT_WORK_TREE: other.dir });
+  const heads = run.stdout.split('\n').filter((line) => line.startsWith('Head: ')).map((line) => line.split(' ')[1]);
+  assert.deepEqual(heads, [intended.head], said(run));
+});
+
+// new behaviour
+test('ANTI-REGRESSION pre-review: a HEAD that moves after the lane pins it exits 2 and never reports ready', () => {
+  const fixture = {
+    ...makeGitFixture('pre-review-moved', { mainFiles: { 'scripts/lane.mjs': stubEngine({ moveHead: true }) } }),
+    evidence: join(scratch, 'pre-review-moved-evidence.json'),
+  };
+  const result = runPreReview(fixture, NO_CHECKS_DECLARED);
+  assert.notEqual(fixture.git('rev-parse', 'HEAD'), fixture.head, 'the engine moved HEAD while it ran');
+  const report = `${result.lines.join('\n')}\n${result.stderr}`;
+  assert.equal(result.status, EXIT_INVALID, report);
+  assert.match(result.stderr, /HEAD moved/, report);
+  assert.ok(!result.lines.includes('pre-review: ready'), report);
 });

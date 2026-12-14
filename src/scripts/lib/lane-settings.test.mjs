@@ -397,6 +397,14 @@ test('lane: a setting-only seat change alone is route seat-only, and beside iner
   const mixed = judgeTrees(FABRAIK_BASE, edit(FABRAIK_BASE, { ...recordedSeat(CLAUDE_RETUNED), 'docs/note.md': MD1 }), proseDirect);
   assert.deepEqual({ route: mixed.route, direct: mixed.direct }, { route: 'code', direct: false }, 'a code-routed mix is never direct, whatever kinds the policy takes directly');
   assert.ok(mixed.reasons.some(({ reason }) => reason === 'a seat change mixed with a document change'), JSON.stringify(mixed.reasons));
+
+  // An inert asset beside the seat change is a document change too, and carries the same reason.
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="#000"/></svg>';
+  const assetDirect = policyOf({ ...FABRAIK_FIELDS, direct: ['settings-save', 'seat-setting', 'inert-asset'] });
+  const withAsset = judgeTrees(FABRAIK_BASE, edit(FABRAIK_BASE, { ...recordedSeat(CLAUDE_RETUNED), 'docs/logo.svg': svg }), assetDirect);
+  assert.deepEqual({ route: withAsset.route, direct: withAsset.direct }, { route: 'code', direct: false }, JSON.stringify(withAsset));
+  assert.deepEqual(withAsset.kinds, ['seat-setting', 'inert-asset']);
+  assert.ok(hasReason(withAsset, 'docs/logo.svg', /^a seat change mixed with a document change$/), JSON.stringify(withAsset.reasons));
 });
 
 // ---- the seat rules: which seat, source and manifest changes are a setting-only seat change ----

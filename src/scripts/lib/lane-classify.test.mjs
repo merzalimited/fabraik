@@ -3,11 +3,15 @@
 // parser and the policy parse refuse what the plan's fixed shapes exclude.
 //
 // Every fixture is hand-written here, never read from the repository: the manifest, the instruction chains and the
-// policies are the oracle. The context answers from those fixtures alone; it folds paths with NFC and lower case.
+// policies are the oracle. The context answers from those fixtures alone; it folds paths with NFC and lower case. The
+// one read of the repository is the guard floor's import walk, which lists the modules the lane launcher loads.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
 import { classify, parseRawDiff } from './lane/classify.mjs';
 import { EMPTY_POLICY, parsePolicy, policyDigest, selectPolicy } from './lane/policy.mjs';
@@ -274,6 +278,31 @@ test('ANTI-REGRESSION lane: the engine, launcher, policy, gates, hooks and workf
   const unguarded = ['scripts/lib/lane-notes.mjs', 'scripts/lanes.mjs', 'scripts/gatesx/pre-push-main', '.githooksx/pre-push', 'AGENTS.md'];
   for (const path of unguarded) assert.deepEqual(verdictOf(judge([add(path, 'x\n')])), CODE, `add ${path}`);
   assert.deepEqual(verdictOf(judge([add('docs/scripts/gates/pre-push.md', MD1)])), INERT, 'a guarded name inside docs/');
+});
+
+// The static imports of a module: `import ... from`, `export ... from` and a bare `import`, relative specifiers only.
+const RELATIVE_IMPORT = /\bfrom\s*['"](\.\.?\/[^'"]+)['"]|^\s*import\s*['"](\.\.?\/[^'"]+)['"]/gm;
+
+// new behaviour
+test('ANTI-REGRESSION lane: every module the lane launcher statically imports, and its src copy, is sign-off', () => {
+  // The folder holding `scripts/`: the repository root, or `src/` for the source copy of this file.
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const launcher = join(root, 'scripts', 'lane.mjs');
+  const reached = new Set();
+  const queue = [launcher];
+  while (queue.length > 0) {
+    const file = /** @type {string} */ (queue.shift());
+    if (reached.has(file)) continue;
+    reached.add(file);
+    for (const match of readFileSync(file, 'utf8').matchAll(RELATIVE_IMPORT)) queue.push(join(dirname(file), match[1] ?? match[2]));
+  }
+  const modules = [...reached].map((file) => relative(root, file).split('\\').join('/')).sort();
+  assert.ok(modules.includes('scripts/lib/lane/command.mjs'), `the walk reaches the engine: ${modules.join(', ')}`);
+  for (const path of modules) {
+    for (const spelling of [path, `src/${path}`]) {
+      assert.deepEqual(verdictOf(judge([modify(spelling, 'export {};\n', 'export const x = 1;\n')])), SIGN_OFF, `modify ${spelling}`);
+    }
+  }
 });
 
 test('lane: recognizers claim in order, the lane is the highest rank, direct is separate, and the route is inert, release-notes, code, sign-off or no-op', () => {

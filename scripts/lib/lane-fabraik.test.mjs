@@ -1,7 +1,8 @@
 // lane-fabraik.test.mjs — Fabraik's own lane tests, kept out of the shared manifest: the pages the retired hand lists
 // named are instructions under the lane engine's instruction graph, in Fabraik's tree and in a fresh install; Fabraik's
-// gate is the starter gate; and Fabraik's direct route, under its own lane policy, admits only a settings save or a
-// setting-only seat change, judged by the lane engine on main.
+// gate is the starter gate; Fabraik's lane policy, read from the working tree, caps each review asset at 1 MiB; and
+// Fabraik's direct route, under its own lane policy, admits only a settings save or a setting-only seat change, judged
+// by the lane engine on main.
 //
 // The two lists below are the oracle, copied verbatim from the helpers the lane engine replaced:
 // `scripts/lib/docs-route.mjs` (INSTRUCTION_DOCUMENTS) and the base's `scripts/lib/init-docs-route.mjs`
@@ -35,6 +36,7 @@ import { fileURLToPath } from 'node:url';
 import { regionText } from './factory-sync.mjs';
 import { starterIndex } from './init-documents.mjs';
 import { starterDirectDocsGate } from './init-project-files.mjs';
+import { classify } from './lane/classify.mjs';
 import { instructionSet } from './lane/instructions.mjs';
 import { parsePolicy } from './lane/policy.mjs';
 import { fixtureShell } from './posix-shell.mjs';
@@ -147,6 +149,29 @@ test("ANTI-REGRESSION lane: every page the retired hand lists named is an instru
 // new behaviour
 test("lane: Fabraik's gate is byte-identical to the starter gate", () => {
   assert.equal(readFileSync(join(ROOT, 'scripts/gates/pre-push-main'), 'utf8'), starterDirectDocsGate());
+});
+
+// new behaviour: the policy is absent at the job base; the oracle is the 1 MiB cap the plan fixes, 1048576 bytes.
+test("ANTI-REGRESSION lane: Fabraik's lane policy caps each review asset at 1 MiB, and one byte over at a review-asset path is code", () => {
+  const MIB = 1048576;
+  const policy = parsePolicy(readFileSync(join(ROOT, '.agents/lane-policy.json'), 'utf8'));
+  assert.ok(policy.reviewAssets.length > 0, 'the policy names review assets');
+  const oversized = Buffer.alloc(MIB + 1);
+  const context = {
+    readBlob: () => oversized,
+    instructionChain: () => null,
+    manifestAt: () => ({ entries: [] }),
+    foldCollision: () => false,
+    settingsAt: () => undefined,
+    entryAt: () => undefined,
+  };
+  for (const { path, maxBytes } of policy.reviewAssets) {
+    assert.equal(maxBytes, MIB, path);
+    const diff = { base: '1'.repeat(40), head: '3'.repeat(40), entries: [{ status: 'A', oldMode: '000000', newMode: '100644', oldId: '0'.repeat(40), newId: '4'.repeat(40), path }] };
+    const result = classify({ diffs: [diff, diff], policy, context });
+    assert.deepEqual({ lane: result.lane, route: result.route, direct: result.direct }, { lane: 'code', route: 'code', direct: false }, path);
+    assert.ok(result.reasons.some((reason) => reason.path === path && reason.reason === `larger than its review cap of ${MIB} bytes`), JSON.stringify(result.reasons));
+  }
 });
 
 // ---- Fabraik's direct route, through the hook and the gate on a scratch remote's main ----

@@ -575,6 +575,29 @@ test('ANTI-REGRESSION lane: an instruction that reaches a symlink escalates ever
   assert.notEqual(verdict.lane, 'document', result.stdout);
   assert.equal(verdict.direct, false, result.stdout);
   assert.ok(verdict.reasons.some(({ path }) => path === 'docs/handbook.md'), result.stdout);
+
+  // An extensionless alias is never read either, so it escalates as a Markdown-named link does.
+  const alias = repository(t);
+  alias.write('AGENTS.md', 'Read [the handbook](.agents/handbook).\n');
+  alias.write('docs/handbook.md', 'handbook\n');
+  const aliasLink = alias.git(['hash-object', '-w', '--stdin'], '../docs/handbook.md').stdout.toString().trim();
+  alias.command('update-index', '--add', '--cacheinfo', `120000,${aliasLink},.agents/handbook`);
+  alias.command('add', 'AGENTS.md', 'docs/handbook.md');
+  alias.command('-c', 'commit.gpgSign=false', 'commit', '-qm', 'handbook');
+  const aliasMain = alias.command('rev-parse', 'HEAD');
+  alias.write('docs/handbook.md', 'handbook, edited\n');
+  alias.command('add', 'docs/handbook.md');
+  alias.command('-c', 'commit.gpgSign=false', 'commit', '-qm', 'edit');
+  const aliasHead = alias.command('rev-parse', 'HEAD');
+
+  const aliased = launch(alias.root, ['verdict', '--json', '--main', aliasMain, '--head', aliasHead]);
+  assert.equal(aliased.status, 0, aliased.stderr);
+  const aliasVerdict = JSON.parse(aliased.stdout);
+  assert.equal(aliasVerdict.direct, false, aliased.stdout);
+  assert.ok(
+    aliasVerdict.reasons.some(({ path, reason }) => path === 'docs/handbook.md' && reason === 'an instruction file the lane cannot read, too large or a symlink'),
+    aliased.stdout,
+  );
 });
 
 // new behaviour
@@ -605,4 +628,22 @@ test('lane gate: a refused path holding a newline prints one escaped line', asyn
   refused(result, /lane: refused/);
   assert.ok(result.stderr.includes(JSON.stringify(path).slice(1, -1)), result.stderr);
   for (const line of result.stderr.split('\n').filter(Boolean)) assert.match(line, /^lane: /, `a raw newline splits a refusal: ${JSON.stringify(result.stderr)}`);
+
+  // An instruction the push introduces, whose name holds a newline, links a prose file the push changes: the chain
+  // that refuses the prose file names it, and stays on one line.
+  const chained = repository(t);
+  const instruction = '.agents/a\nb.md';
+  const linking = chained.git(['hash-object', '-w', '--stdin'], 'Read [the guide](docs/guide.md).\n').stdout.toString().trim();
+  chained.command('update-index', '--add', '--cacheinfo', `100644,${linking},${instruction}`);
+  chained.write('docs/guide.md', 'guide\n');
+  chained.command('add', 'docs/guide.md');
+  chained.command('-c', 'commit.gpgSign=false', 'commit', '-qm', 'linked');
+  const chainedHead = chained.command('rev-parse', 'HEAD');
+
+  const chainResult = await gate(chained.base, chainedHead, chained.git);
+  refused(chainResult, /lane: refused docs\/guide\.md: instruction: /);
+  assert.ok(chainResult.stderr.includes(JSON.stringify(instruction).slice(1, -1)), chainResult.stderr);
+  for (const line of chainResult.stderr.split('\n').filter(Boolean)) {
+    assert.match(line, /^lane: /, `a raw newline in an instruction chain splits a refusal: ${JSON.stringify(chainResult.stderr)}`);
+  }
 });

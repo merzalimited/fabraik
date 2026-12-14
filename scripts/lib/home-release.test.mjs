@@ -573,6 +573,46 @@ test('init --home writes the Home lane policy with a default product policy when
   assert.equal(spawnSync('git', ['-C', racing.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() }).stdout, '', 'nothing is committed');
 });
 
+// The oracle for the two tests below is Git's own rule for the mode it records: a tracked file's index mode, and an
+// untracked file's owner execute bit alone.
+const HOME_POLICY_TEXT = '{"schema":1,"direct":[],"settingsSave":"render","assets":[],"reviewAssets":[],"prose":[],"releaseNotes":[],"instructionRoots":[],"citations":[]}\n';
+/** @param {import('node:test').TestContext} t @param {ReturnType<typeof home>} fx */
+async function homeInit(t, fx) {
+  const lines = [];
+  const status = await runHomeInit({ target: fx.target, tag: TAG, canonical: CANONICAL, exec: serve(t), log: (line) => lines.push(line), env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user });
+  return { status, lines, text: lines.join('\n') };
+}
+
+// new behaviour
+test('init --home refuses a tracked lane policy committed executable whose working bit is cleared', async (t) => {
+  const POLICY = '.agents/lane-policy.json';
+  const fx = home(t, { lock: null, cache: false });
+  setIdentity(fx);
+  mkdirSync(join(fx.target, '.agents'));
+  writeFileSync(join(fx.target, POLICY), HOME_POLICY_TEXT);
+  const git = homeGit(fx);
+  git('add', '--chmod=+x', POLICY);
+  git('-c', 'commit.gpgSign=false', 'commit', '-q', '-m', 'policy');
+  chmodSync(join(fx.target, POLICY), 0o644);
+  assert.match(git('ls-files', '--stage', '--', POLICY), /^100755 /, 'Git records the policy as executable');
+  const run = await homeInit(t, fx);
+  assert.equal(run.status, 1, reply(run));
+  assert.ok(run.lines.some((line) => /^init --home: refused \(\.agents\/lane-policy\.json: .*executable.*; put it right or move it aside, and run again\.\); nothing was written to the Home\.$/.test(line)), reply(run));
+});
+
+// new behaviour
+test('init --home accepts an untracked lane policy whose only execute bit is the group one', async (t) => {
+  const POLICY = '.agents/lane-policy.json';
+  const fx = home(t, { lock: null, cache: false });
+  setIdentity(fx);
+  mkdirSync(join(fx.target, '.agents'));
+  writeFileSync(join(fx.target, POLICY), HOME_POLICY_TEXT);
+  chmodSync(join(fx.target, POLICY), 0o654);
+  const run = await homeInit(t, fx);
+  assert.equal(run.status, 0, reply(run));
+  assert.equal(readFileSync(join(fx.target, POLICY), 'utf8'), HOME_POLICY_TEXT);
+});
+
 test('home check: a lock HEAD does not track is refused with the command that commits it and exits 1', async (t) => {
   const exec = serve(t);
   const fx = home(t, { committed: null });
