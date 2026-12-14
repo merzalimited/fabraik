@@ -195,7 +195,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -1546,8 +1546,152 @@ async function readerSource(home, key, repository, { write }) {
     if (index !== -1) throw new Error(`${key}: not read, as its Home's project roster could not be read: ${rosters[index]?.unread}`);
   }
   if (source === undefined) throw new Error(`${key}: the machine record does not list ${repository}`);
-  const { via } = source;
+  return sourceTarget(source);
+}
+
+// The folder whose scripts serve `source` and the arguments naming it there, as `readerSource` returns them.
+/** @param {Source} source */
+function sourceTarget({ repository, via }) {
   return { folder: via?.home ?? repository, pair: via === undefined ? [] : [`--project=${via.name}`, `--clone=${repository}`] };
+}
+
+const SETTINGS_OLDER_RELEASE = 'its Fabraik release has no settings reader; update it to read its settings here';
+const SETTINGS_NO_DOCUMENT = 'its settings reader printed no settings document';
+const NAME = /^[a-z][a-z0-9-]*$/;
+const SETTING_NAME = /^[A-Za-z]\w*$/;
+const VALUE = /^[A-Za-z0-9][\w.-]*$/;
+const CAP_OPERAND = /^(off|[1-9]\d*)$/;
+const CHANGE = /^seat\.([a-z][a-z0-9-]*)\.([a-z][a-z0-9-]*)\.([A-Za-z]\w*)=([A-Za-z0-9][\w.-]*)$/;
+const SAVED = /^Saved to main as ([0-9a-f]{40}|[0-9a-f]{64})$/;
+const isName = (value) => isString(value) && NAME.test(value);
+const isSettingName = (value) => isString(value) && SETTING_NAME.test(value);
+const isValueText = (value) => isString(value) && VALUE.test(value);
+const isTurns = (value) => value === null || Number.isSafeInteger(value);
+const isSetting = (name, value) => (name === 'maxTurns' ? isTurns(value) : isValueText(value));
+const isSettingMap = (value) => isObject(value) && Object.entries(value).every(([name, entry]) => isSettingName(name) && isSetting(name, entry));
+
+// The one seat of a reader's document `seat`, less its `path` and any other field, or undefined where it breaks the format.
+function settingsSeat(seat) {
+  if (!isObject(seat) || !isName(seat.runtime) || !isName(seat.seat) || !isSettingMap(seat.shipped) || !isSettingMap(seat.override)
+    || !listOf(seat.changed, isSettingName) || (Object.hasOwn(seat, 'turnCap') && !isTurns(seat.turnCap))) return undefined;
+  const { runtime, seat: name, shipped, override, changed } = seat;
+  return { runtime, seat: name, shipped, override, changed, ...(Object.hasOwn(seat, 'turnCap') ? { turnCap: seat.turnCap } : {}) };
+}
+
+// The schema of a reader's document `schema`, or undefined where it breaks the format.
+function settingsSchema(schema) {
+  if (!isObject(schema) || !isObject(schema.seats) || !listOf(schema.efforts, isValueText) || !listOf(schema.waitLevels, isValueText)
+    || !listOf(schema.claudeFallbackModels, isValueText)) return undefined;
+  const runtimes = Object.entries(schema.seats);
+  const caps = ({ turnCaps }) => turnCaps === undefined || (isObject(turnCaps) && Object.entries(turnCaps).every(([seat, cap]) => isName(seat) && Number.isSafeInteger(cap)));
+  if (!runtimes.every(([runtime, entry]) => isName(runtime) && isObject(entry) && listOf(entry.models, isValueText)
+    && listOf(entry.settings, isSettingName) && caps(entry))) return undefined;
+  const { efforts, waitLevels, claudeFallbackModels, seats } = schema;
+  return { efforts, waitLevels, claudeFallbackModels, seats };
+}
+
+// The checked fields of the document `text` a reader's `state` printed, or undefined where it breaks the format.
+function settingsDocument(text) {
+  let document;
+  try {
+    document = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(document) || !isObject(document.project) || !(document.cap === 'off' || Number.isSafeInteger(document.cap))
+    || !listOf(document.project.runtimes, isName) || !Array.isArray(document.project.seats)) return undefined;
+  const schema = settingsSchema(document.schema);
+  const seats = document.project.seats.map(settingsSeat);
+  if (schema === undefined || seats.includes(undefined)) return undefined;
+  return { cap: document.cap, runtimes: document.project.runtimes, schema, seats };
+}
+
+// What `<folder>/scripts/settings.mjs <args>` ended with, run in `folder` with no shell: its `status` (null where it did not
+// exit), `stdout` and `stderr`, or `missing` where the folder has no settings reader. It throws where the reader timed out.
+async function runSettings(folder, args) {
+  const script = join(folder, 'scripts', 'settings.mjs');
+  if (!existsSync(script)) return { missing: true, status: null, stdout: '', stderr: '' };
+  try {
+    const { stdout, stderr } = await execFileAsync(process.execPath, [script, ...args], {
+      cwd: folder, timeout: COLLECTOR_TIMEOUT_MS, maxBuffer: COLLECTOR_MAX_BUFFER, windowsHide: true,
+    });
+    return { missing: false, status: 0, stdout, stderr };
+  } catch (error) {
+    const failure = /** @type {{ killed?: boolean, code?: unknown, stdout?: string, stderr?: string, message: string }} */ (error);
+    if (failure.killed) throw new Error(TIMED_OUT);
+    return { missing: false, status: typeof failure.code === 'number' ? failure.code : null, stdout: failure.stdout ?? '', stderr: failure.stderr || failure.message };
+  }
+}
+
+// One source's settings: its checked document with the cap it printed, or its problem line.
+async function readSettings(source) {
+  const { repository, withheld } = source;
+  const { folder, pair } = sourceTarget(source);
+  const unread = (problem) => ({ project: { repository, folder, problem }, cap: { problem } });
+  if (withheld !== undefined) return unread(withheld);
+  try {
+    const run = await runSettings(folder, ['state', ...pair]);
+    if (run.missing || run.status === 2) return unread(SETTINGS_OLDER_RELEASE);
+    if (run.status !== 0) return unread(oneLine(run.stderr));
+    const document = settingsDocument(run.stdout);
+    if (document === undefined) return unread(SETTINGS_NO_DOCUMENT);
+    const { cap, ...settings } = document;
+    return { project: { repository, folder, clone: source.via === undefined ? null : repository, ...settings }, cap: { value: cap } };
+  } catch (error) {
+    return unread(oneLine(/** @type {Error} */ (error).message));
+  }
+}
+
+/**
+ * Prints, as JSON, the time it read, the machine's cap as the first registered repository's reader gives it, and each
+ * source a refresh selects with the seats of its own `scripts/settings.mjs state` (an enrolled clone's through its Home with
+ * `--project` and `--clone`, as `readerSource` says), run in parallel; a source whose reader is older, fails or prints a
+ * document of the wrong shape is its one problem line, the others still drawn. It throws where no repository is registered.
+ */
+async function settingsRead({ home }) {
+  const { repositories, problems } = readRecord(statePaths(home), home);
+  if (repositories.length === 0) throw new Error(problems[0]);
+  const sources = await selectSources(repositories, runRosterProcess);
+  const read = await Promise.all(sources.map(readSettings));
+  const lead = read.find(({ project }) => project.repository === repositories[0]);
+  const cap = lead?.cap ?? { problem: 'the first registered repository is not read as a project of its own' };
+  return JSON.stringify({ readAt: new Date().toISOString(), cap, projects: read.map(({ project }) => project) });
+}
+
+// The line `stderr` and `stdout` of a failed settings run give: its `settings:` lines on stderr, else what it printed.
+function settingsFailure({ missing, stdout, stderr }) {
+  if (missing) return SETTINGS_OLDER_RELEASE;
+  const lines = stderr.split('\n').filter((line) => line.startsWith('settings:'));
+  return oneLine(lines.length === 0 ? stderr || stdout : lines.join(' '));
+}
+
+/**
+ * Saves the machine's Herdr job cap through the first registered repository's `scripts/settings.mjs machine` and prints
+ * its line. It throws that reader's reason where it fails, and its refusal where the repository has no settings reader.
+ */
+async function settingsCap({ home, value }) {
+  const [repository] = readRecord(statePaths(home), home).repositories;
+  if (repository === undefined) throw new Error('the machine record lists no repository');
+  const run = await runSettings(repository, ['machine', `cap=${value}`]);
+  if (run.status !== 0) throw new Error(run.stdout.trim() === '' ? settingsFailure(run) : oneLine(run.stdout));
+  return run.stdout.trim();
+}
+
+/**
+ * Saves the seat `changes` to main through the `scripts/settings.mjs main` that serves `repository` (a clone a registered
+ * Home enrolls through that Home with `--project` and `--clone`, as `readerSource` says), and prints `{"saved":"<commit>"}`,
+ * or `{"saved":null}` where nothing changed. It throws, running no settings reader but the registered Homes' roster reads, where
+ * the machine record does not list the repository, as `readerSource` says, and throws the reader's `settings:` lines where it
+ * refuses or fails.
+ */
+async function settingsSave({ home, repository, changes }) {
+  const { folder, pair } = await readerSource(home, 'settings-save', repository, { write: true });
+  const run = await runSettings(folder, ['main', ...changes, ...pair]);
+  if (run.status !== 0) throw new Error(settingsFailure(run));
+  const line = run.stdout.trim();
+  const saved = SAVED.exec(line);
+  if (saved === null && line !== 'Nothing to save') throw new Error(`its settings reader printed no save receipt: ${oneLine(line)}`);
+  return JSON.stringify({ saved: saved === null ? null : saved[1] });
 }
 
 // Throws, running nothing, where the machine record does not list `repository`, the one `key` names.
@@ -2855,6 +2999,9 @@ const COMMANDS = {
   'answer-menu': ({ home, operands: [terminal, askId, , payload] }) => answerMenu({ home, terminal, askId, payload }),
   'open-coordinator': ({ home, operands: [repository, runtime] }) => openCoordinator({ home, repository, runtime }),
   delegate: ({ home, operands: [verb, ...rest] }) => DELEGATE[verb]({ home, operands: rest }),
+  'settings-read': settingsRead,
+  'settings-cap': ({ home, operands: [value] }) => settingsCap({ home, value }),
+  'settings-save': ({ home, operands: [repository, ...changes] }) => settingsSave({ home, repository, changes }),
 };
 
 const isValue = (value) => Boolean(value) && !value.startsWith('--');
@@ -2867,7 +3014,9 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // `<repository>#<card>` key and `on` or `off`; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
 // name, a 32-hex ask id and `--answer` with the answer record as JSON; `notify` only an optional `--initialize`;
 // `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
-// end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone.
+// end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone;
+// `settings-read` nothing; `settings-cap` `off` or a whole number from 1; `settings-save` the registered repository and one
+// or more `seat.<runtime>.<seat>.<setting>=<value>` changes whose parts start with no `-`.
 const OPERANDS = {
   notify: (operands) => operands.length === 0 || (operands.length === 1 && operands[0] === '--initialize'),
   refresh: ([terminals, ...extra]) => !terminals?.startsWith('-') && extra.length === 0,
@@ -2892,6 +3041,9 @@ const OPERANDS = {
     if (verb === 'digest') return (terminal === undefined || MENU_ASK_ID.test(terminal)) && end === undefined;
     return (verb === 'off' || verb === 'status') && terminal === undefined;
   },
+  'settings-read': (operands) => operands.length === 0,
+  'settings-cap': ([value, ...extra]) => CAP_OPERAND.test(value ?? '') && extra.length === 0,
+  'settings-save': ([repository, ...changes]) => isValue(repository) && changes.length > 0 && changes.every((change) => CHANGE.test(change)),
 };
 
 export async function main(argv = process.argv.slice(2)) {
