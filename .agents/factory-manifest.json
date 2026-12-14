@@ -1873,7 +1873,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "4d15248d67ea8c240730db0cdc1258ddc6f4df510a2fd329af687152bda1a44f"
+      "sha256": "7cda6930eb2b749741466f2aba7a9c16f485a48da4a5f2edb1c242692b7422da"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",

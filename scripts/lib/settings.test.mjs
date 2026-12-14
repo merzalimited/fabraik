@@ -394,7 +394,7 @@ function checkoutWith(waitForOwner) {
   for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@test.dev'], ['commit.gpgsign', 'false']]) git(root, 'config', key, value);
   git(root, 'remote', 'add', 'origin', origin);
   git(root, 'push', '-q', 'origin', 'HEAD:main');
-  return { root, oid: git(root, 'rev-parse', 'HEAD') };
+  return { root, oid: git(root, 'rev-parse', 'HEAD'), env };
 }
 
 // new behaviour
@@ -440,20 +440,26 @@ test('settings: --project and --clone target the enrolled clone for state and ma
 test('settings main through --project and --clone saves to the clone\'s main and leaves the working root\'s main', async () => {
   const target = checkoutWith('on-screen');
   const working = checkoutWith('on-screen');
-  // As checkoutWith runs git: a variable such as GIT_DIR a hook sets would point git at another repository.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
-  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: target.env, encoding: 'utf8' });
   const originMain = (root) => git(root, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0];
   const printed = [];
   const errors = [];
-  const code = await main(['main', 'planApproval=true', '--project=flowgauge', `--clone=${target.root}`], {
-    root: working.root,
-    env: { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() },
-    enrolled: () => ({ root: target.root }),
-    print: (line) => printed.push(line),
-    printError: (line) => errors.push(line),
-    printProgress: () => {},
-  });
+  // The in-process save spawns git from process.env, which would otherwise inherit the runner's global git configuration.
+  const runnerEnv = process.env;
+  process.env = target.env;
+  let code;
+  try {
+    code = await main(['main', 'planApproval=true', '--project=flowgauge', `--clone=${target.root}`], {
+      root: working.root,
+      env: { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() },
+      enrolled: () => ({ root: target.root }),
+      print: (line) => printed.push(line),
+      printError: (line) => errors.push(line),
+      printProgress: () => {},
+    });
+  } finally {
+    process.env = runnerEnv;
+  }
   assert.equal(code, 0, [...printed, ...errors].join('\n'));
   const landed = originMain(target.root);
   assert.notEqual(landed, target.oid, "the clone's origin main moved");
