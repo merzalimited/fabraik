@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { childSuiteCounts, installSample, runSample, runSampleGit } from './init-fixture.mjs';
 
 // The hook proof runs in the sweep-on profile, where a few tests depend on the installed profile and so are not
@@ -16,7 +17,30 @@ const PROFILE_TESTS = [
   ]],
   ['scripts/lib/doc-lint-links.test.mjs', ['repo-pass: the delivered documentation verdict has zero findings across all four blocking scans']],
 ];
-test('installed Git hooks permit and refuse real commits and local pushes', (t) => {
+
+/** A PNG chunk: its length, type, data and the CRC over type and data. */
+function pngChunk(type, data) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, crc]);
+}
+
+// A one-pixel 8-bit greyscale PNG, valid to its IEND chunk.
+const PNG_HEADER = Buffer.alloc(13);
+PNG_HEADER.writeUInt32BE(1, 0);
+PNG_HEADER.writeUInt32BE(1, 4);
+PNG_HEADER[8] = 8;
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  pngChunk('IHDR', PNG_HEADER),
+  pngChunk('IDAT', deflateSync(Buffer.from([0, 0]))),
+  pngChunk('IEND', Buffer.alloc(0)),
+]);
+
+test('installed Git hooks permit and refuse real commits and local pushes', async (t) => {
   const sample = installSample(t, 'both-greptile', { docSweep: true });
   const git = runSampleGit.bind(null, sample);
   // One read-only npm-config process per platform preserves the native cache even for direct Node runs.
@@ -91,10 +115,59 @@ test('installed Git hooks permit and refuse real commits and local pushes', (t) 
   assert.doesNotMatch(output, /pre-push: node --test/);
   assert.equal(git('--git-dir', sample.remote, 'rev-parse', 'refs/heads/main'), docsHead);
   git('restore', '--', 'scripts/lib');
+
+  // new behaviour
+  await t.test('ANTI-REGRESSION installed lane gate: pdf, a scripted SVG, a PNG with a trailing byte, an executable page and a page a standard links are refused, and plain prose still reaches main', () => {
+    const refuse = (what, path, base) => {
+      git('add', '--all');
+      git('commit', '--quiet', '-m', what);
+      const refused = runSample(sample, 'git', ['push', 'origin', 'HEAD:refs/heads/main']);
+      assert.notEqual(refused.status, 0, `${what}: ${refused.diagnostic}`);
+      assert.ok((refused.stdout + refused.stderr).includes(`lane: refused ${path}: `), `${what}: ${refused.diagnostic}`);
+      assert.equal(git('--git-dir', sample.remote, 'rev-parse', 'refs/heads/main'), base, what);
+      git('reset', '--hard', '--quiet', base);
+    };
+    writeFileSync(join(sample.target, 'docs/manual.pdf'), '%PDF-1.4\n%%EOF\n');
+    refuse('a pdf', 'docs/manual.pdf', docsHead);
+    writeFileSync(join(sample.target, 'docs/chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>\n');
+    refuse('a scripted SVG', 'docs/chart.svg', docsHead);
+    writeFileSync(join(sample.target, 'docs/pixel.png'), Buffer.concat([PNG, Buffer.from([0])]));
+    refuse('a PNG with a trailing byte', 'docs/pixel.png', docsHead);
+    // The mode is set on disk and in the index, so the commit records it on every platform and the checkout stays clean.
+    writeFileSync(join(sample.target, 'docs/run.md'), '# Run\n\nRun the checks.\n');
+    chmodSync(join(sample.target, 'docs/run.md'), 0o755);
+    git('add', 'docs/run.md');
+    git('update-index', '--chmod=+x', 'docs/run.md');
+    refuse('an executable page', 'docs/run.md', docsHead);
+
+    // A standard gains a link to the notes through a pull request, represented as before by native object transfer.
+    const standards = join(sample.target, 'docs/CODING-STANDARDS.md');
+    writeFileSync(standards, `${readFileSync(standards, 'utf8')}\nSee the [team notes](team-notes.md).\n`);
+    writeFileSync(join(sample.target, 'docs/team-notes.md'), '# Team notes\n');
+    git('add', '--all');
+    git('commit', '--quiet', '-m', 'Link the team notes from the standards');
+    const linkedHead = git('rev-parse', 'HEAD');
+    git('--git-dir', sample.remote, 'fetch', '--no-tags', sample.target, linkedHead);
+    git('--git-dir', sample.remote, 'update-ref', 'refs/heads/main', linkedHead);
+    writeFileSync(join(sample.target, 'docs/team-notes.md'), '# Team notes\n\nEdited.\n');
+    refuse('a page a standard links', 'docs/team-notes.md', linkedHead);
+
+    writeFileSync(join(sample.target, 'docs/guide.md'), '# Guide\n\nPlain prose.\n');
+    git('add', '--all');
+    git('commit', '--quiet', '-m', 'Plain prose');
+    const proseHead = git('rev-parse', 'HEAD');
+    const admitted = runSample(sample, 'git', ['push', 'origin', 'HEAD:refs/heads/main']);
+    assert.equal(admitted.status, 0, admitted.diagnostic);
+    assert.equal(git('--git-dir', sample.remote, 'rev-parse', 'refs/heads/main'), proseHead);
+  });
+  // The rewrite rows below start again from the documented project on both sides.
+  git('reset', '--hard', '--quiet', docsHead);
+  git('--git-dir', sample.remote, 'update-ref', 'refs/heads/main', docsHead);
+
   for (const [what, files] of /** @type {[string, Record<string, string>][]} */ ([
     ['code', { 'scripts/customer-code.mjs': 'export const answer = 42;\n' }],
     ['mixed code and docs', { 'scripts/customer-code.mjs': 'export const answer = 42;\n', 'README.md': '# Mixed change\n' }],
-    ['helper rewrite', { 'scripts/lib/docs-route.mjs': 'process.exit(0);\n' }],
+    ['policy rewrite', { '.agents/lane-policy.json': '{"schema":1}\n' }],
     ['gate rewrite', { 'scripts/gates/pre-push-main': '#!/bin/sh\nexit 0\n' }],
   ])) {
     for (const [path, text] of Object.entries(files)) writeFileSync(join(sample.target, path), text);
@@ -102,7 +175,7 @@ test('installed Git hooks permit and refuse real commits and local pushes', (t) 
     git('commit', '--quiet', '-m', what);
     const refused = runSample(sample, 'git', ['push', 'origin', 'HEAD:refs/heads/main']);
     assert.notEqual(refused.status, 0, refused.diagnostic);
-    assert.match(refused.stdout + refused.stderr, /docs-route: refused/);
+    assert.match(refused.stdout + refused.stderr, /lane: refused/);
     assert.doesNotMatch(refused.stdout + refused.stderr, /pre-push: node --test/);
     assert.equal(git('--git-dir', sample.remote, 'rev-parse', 'refs/heads/main'), docsHead, what);
     git('reset', '--hard', '--quiet', docsHead);

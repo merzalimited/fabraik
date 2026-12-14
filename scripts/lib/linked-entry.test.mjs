@@ -1,5 +1,5 @@
 // linked-entry.test.mjs — shared and Fabraik commands run through a linked repository behave as direct runs.
-// Recurring cost: 48 short node processes and fixture setup; no network.
+// Recurring cost: 46 short node processes and fixture setup; no network.
 // Run: node --test scripts/lib/linked-entry.test.mjs
 
 import { test } from 'node:test';
@@ -29,12 +29,12 @@ const COMMANDS = [
   'docs-site/build-releases.mjs',
 ];
 
-function run(base, path, cwd) {
+function run(base, path, cwd, args = ['--no-such-option']) {
   // The published list is removed so build-releases refuses on its missing list whatever the caller's environment. A
   // copied environment keeps each name's own case, and Windows matches names in any case, so every ASCII spelling goes;
   // a non-Unicode /i never folds a non-ASCII letter such as ſ onto an ASCII one, so a distinct name is kept.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^FABRAIK_DOCS_PUBLISHED$/i.test(name)));
-  const r = spawnSync(process.execPath, [join(base, path), '--no-such-option'], {
+  const r = spawnSync(process.execPath, [join(base, path), ...args], {
     cwd,
     input: '',
     encoding: 'utf8',
@@ -94,14 +94,13 @@ test('linked entry: Fabraik commands report direct-run refusals', async (t) => {
     symlinkSync(fixture, fixtureLink, 'junction');
     const cases = [
       { path: 'scripts/doc-lint.mjs', base: fixture, linked: fixtureLink, status: 1, diagnostic: 'is not valid JSON' },
-      { path: 'scripts/lib/docs-route.mjs', base: root, linked: link, status: 1, diagnostic: 'no changed paths to admit' },
+      { path: 'scripts/lane.mjs', args: ['gate'], base: root, linked: link, status: 1, diagnostic: 'lane: exactly two object IDs are required' },
       { path: 'scripts/lib/factory-commit.mjs', base: root, linked: link, status: 2, diagnostic: 'usage: factory-commit.mjs' },
-      { path: 'scripts/lib/init-docs-route.mjs', base: root, linked: link, status: 1, diagnostic: 'cannot read .agents/factory-manifest.json' },
     ];
-    for (const { path, base, linked, status, diagnostic } of cases) {
+    for (const { path, args, base, linked, status, diagnostic } of cases) {
       await t.test(path, () => {
-        const direct = run(base, path, cwd);
-        const throughLink = run(linked, path, cwd);
+        const direct = run(base, path, cwd, args);
+        const throughLink = run(linked, path, cwd, args);
         const shown = `direct: ${JSON.stringify(direct)}\nlinked: ${JSON.stringify(throughLink)}`;
         assert.equal(direct.status, status, `canonical status\n${shown}`);
         assert.equal(direct.stdout, '', `canonical stdout\n${shown}`);

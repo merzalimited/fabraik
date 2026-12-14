@@ -1,10 +1,10 @@
 // settings-save.test.mjs — the settings save `node scripts/settings.mjs main <changes>`, driven as a child process
-// against a scratch bare remote whose main carries Fabraik's REAL push gate, scripts/lib/docs-route.mjs and the modules
-// they load, or an adopter's stock gate as an install writes it, and the REAL .githooks/pre-push. The scratch checkout's scripts/ is a copy of this repository's own, so
+// against a scratch bare remote whose main carries Fabraik's REAL lane gate, its lane policy and the lane engine it runs,
+// or an adopter's starter gate and lane policy as an install writes them, and the REAL .githooks/pre-push. The scratch checkout's scripts/ is a copy of this repository's own, so
 // the command under test is the one beside this file.
 //
 // Fabraik-only and outside the manifest: an adopter's gate differs or is absent, so a wire test through Fabraik's
-// gate cannot run in an installed suite. docs-route.test.mjs exports no scratch-remote helper, so this file keeps its
+// gate cannot run in an installed suite. lane-fabraik.test.mjs exports no scratch-remote helper, so this file keeps its
 // own.
 //
 // Seat texts, settings texts, refusal wording and expected bytes are written out by hand from the plan, never read
@@ -38,6 +38,22 @@ const NO_SHELL = 'a POSIX shell is required: install Git for Windows';
 const SETTINGS_PATH = '.agents/factory-settings.json';
 const MANIFEST_PATH = '.agents/factory-manifest.json';
 const GATE_PATH = 'scripts/gates/pre-push-main';
+const LANE_POLICY_PATH = '.agents/lane-policy.json';
+// The policy an install writes for answers that name no standard, written out by hand.
+const ADOPTER_POLICY = `${JSON.stringify({
+  schema: 1,
+  direct: ['settings-save', 'inert-asset', 'prose'],
+  settingsSave: 'render',
+  assets: ['docs/'],
+  reviewAssets: [
+    { path: '.agents/herdr-logo.png', maxBytes: 1048576 },
+    { path: '.agents/herdr-logo.svg', maxBytes: 1048576 },
+  ],
+  prose: ['docs/', 'README.md', 'GLOSSARY.md'],
+  releaseNotes: [],
+  instructionRoots: ['docs/LOCAL-CI.md'],
+  citations: [],
+}, null, 2)}\n`;
 const CLAUDE_SEAT = '.claude/agents/explorer.md';
 const CODEX_SEAT = '.codex/agents/explorer.toml';
 const CANONICAL = 'owner/canonical';
@@ -51,7 +67,7 @@ const RUN_AGAIN = 'run it again';
 // Text only git, a hook or the gate prints, which the save never passes on.
 const RAW_GIT = /Preparing worktree|HEAD is now at|fatal:|hint:|pre-push|remote:|^To |Everything up-to-date/m;
 
-// A further copy of the seat fixtures in docs-route.test.mjs, which exports none. Each seat repeats a setting line in
+// A further copy of the seat fixtures in lane-settings.test.mjs, which exports none. Each seat repeats a setting line in
 // its instructions, where a retune must leave it alone.
 const CLAUDE = [
   '---',
@@ -153,13 +169,16 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
     ok(root, ['init', '-q', '--bare', '-b', 'main', remote]);
     ok(root, ['init', '-q', '-b', 'main', repo]);
     cpSync(join(ROOT, 'scripts'), join(repo, 'scripts'), { recursive: true, filter: (source) => !source.endsWith('.test.mjs') });
-    if (gate === 'real') chmodSync(join(repo, GATE_PATH), 0o755);
-    else if (gate === 'adopter') {
-      // What an install with the direct route writes: the stock helper copied whole, then its wrapper.
-      cpSync(join(ROOT, 'scripts/lib/init-docs-route.mjs'), join(repo, 'scripts/lib/docs-route.mjs'));
-      write(join(repo, GATE_PATH), starterDirectDocsGate([]), 0o755);
-      // What an installed adopter has: a lint script on main, which the pre-push hook runs because the stock helper
-      // admits without `setting-only`, and an ignored node_modules holding eslint, which the hook looks for first.
+    // The copy holds the lane launcher and every module under scripts/lib, which the gate on main runs.
+    if (gate === 'real') {
+      chmodSync(join(repo, GATE_PATH), 0o755);
+      write(join(repo, LANE_POLICY_PATH), readFileSync(join(ROOT, LANE_POLICY_PATH)));
+    } else if (gate === 'adopter') {
+      // What an install with the direct route writes: the starter gate over the lane command and the adopter policy.
+      write(join(repo, GATE_PATH), starterDirectDocsGate(), 0o755);
+      write(join(repo, LANE_POLICY_PATH), ADOPTER_POLICY);
+      // What an installed adopter has: a lint script on main, which the pre-push hook runs where the gate admits
+      // without `setting-only`, and an ignored node_modules holding eslint, which the hook looks for first.
       write(join(repo, 'package.json'), `${JSON.stringify({ name: 'adopter', private: true, scripts: { lint: 'node -e ""' } }, null, 2)}\n`);
       write(join(repo, 'node_modules/.bin/eslint'), '#!/bin/sh\nexit 0\n', 0o755);
       write(join(repo, '.git/info/exclude'), 'node_modules/\n');
@@ -531,7 +550,7 @@ test('a stale adopter gate refusal names replacing its helper through a pull req
     const result = save('planApproval=true');
     assert.equal(result.status, 1, output(result));
     assert.ok(output(result).includes(NOTHING_SAVED), output(result));
-    assert.ok(output(result).includes('if main\'s push gate predates the settings save, replace its helper with the current release\'s stock helper through a pull request, or add the settings case to a custom gate'), output(result));
+    assert.ok(output(result).includes('replace the gate with this release\'s starter gate through a pull request'), output(result));
     assert.ok(!output(result).includes('which replaces'), output(result));
     assert.equal(remoteMain(), before);
     assertNothingLeft('a stale gate refusal');
