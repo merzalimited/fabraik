@@ -397,7 +397,8 @@ Apply runs only where all of these hold, and the dry run says which one fails:
 - The checkout is a linked worktree made for the eject (`git worktree add`), never the main checkout.
 - The branch is neither `main` nor the default branch. When the default branch is unknown, the dry run says so; run
   `git remote set-head origin --auto` and retry.
-- `HEAD` is on a branch, not detached.
+- `HEAD` is on a local branch (`refs/heads/`), not detached, and the repository holds no replacement ref
+  (`refs/replace/`); eject refuses both.
 - Nothing else writes to the worktree while eject runs. Eject checks the files, the index, `HEAD` and the branch again
   just before it removes anything and refuses if one moved, but a write between that check and its commit is not
   protected.
@@ -419,8 +420,10 @@ as a reviewed edit in the eject pull request.
 
 The stop after `git rm` prints `eject stopped after git rm: <Git's error>`, names the branch and the commit it still
 holds, and means eject removed files but could not commit them, and changed nothing further. The branch did not move,
-and every removed file is still in the commit eject started from. The worktree holds only eject's removals. Discard it
-and run eject again in a fresh worktree.
+and every removed file is still in the commit eject started from. A removed file left on disk after `git rm` also
+stops it here. Eject did not touch untracked or ignored files. The message gives the command that restores the
+removed files, `git restore --source=<start> --staged --worktree :/`, with `<start>` the commit eject started from.
+Run it in that worktree, then run eject again. Never discard the worktree, which can hold files Git does not track.
 
 ### Roll back
 

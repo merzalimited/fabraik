@@ -386,14 +386,18 @@ steps in this order, each as its own commit or pull request, so any one can be r
 1. Find which stock files the repository's own checks use. Copy each module they import to a path
    of your own and repoint its users, and remove any use of a stock file from `package.json` and the workflows, in a
    pull request of its own. Eject refuses a retained file that still uses a removed one.
-2. In a clone of the repository, run `git remote set-head origin --auto` and create a linked worktree on a new branch
-   with `git worktree add`.
-3. In that worktree, run `fabraik eject --dry-run` and read every `keep` and `refuse` line. Fix each refusal and rerun
-   until it exits 0 and reports that the apply preconditions hold.
-4. Run `fabraik eject` without `--dry-run`. It commits the removal of the stock files and the record on the branch.
-5. Add a second commit that removes the shared section of `AGENTS.md` and the settings file, and corrects each retained
-   link to a removed file. Run the product's own checks on this tree.
-6. Enrol the repository in the home as the steps above describe, and merge the pull request through the home.
+2. Enrol the repository in the home as [Install a home repository](#install-a-home-repository) describes, and prove one
+   merge delivered through the home before you eject.
+3. In a job worktree the home makes for the repository, run `git remote set-head origin --auto`, then
+   `fabraik eject --dry-run`, and read every `keep` and `refuse` line. Fix each refusal and rerun until it exits 0 and
+   reports that the apply preconditions hold. Run `fabraik eject` without `--dry-run`, which commits the removal of the
+   stock files and the record on the branch. Add a second commit that removes the shared section of `AGENTS.md` and
+   the settings file, and corrects each retained link to a removed file. Run the product's own checks on this tree.
+4. Prove the rollback on that branch: revert the reviewed edit and then the eject commit with `git revert --no-edit
+   <commit>`, check the stock files are back, and revert those reverts to return to the migrated tree.
+5. Merge the pull request through the home.
+6. Check for an old standalone coordinator startup entry that still launches a coordinator from the repository itself,
+   and retire it, so the home's coordinator is the only one.
 
 To roll back before or after the merge, revert the migration's commits newest first: the reviewed edit, then the eject
 commit, each with `git revert --no-edit <commit>`. [Eject to zero-copy](INSTALL-UPDATE.md#eject-to-zero-copy) gives the
