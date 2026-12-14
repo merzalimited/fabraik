@@ -25,6 +25,17 @@
 //
 //   node queue.mjs open-coordinator <repository> <claude|codex|antigravity> --home <dir>
 //                                                ask a registered project to open its Coordinator for this session
+//   node queue.mjs delegate on <terminal> <until> --home <dir>
+//                                                open a Chief delegation window bound to the Chief process running in
+//                                                `<terminal>` until `<until>`, ISO 8601 with an offset, at most 24 hours ahead
+//   node queue.mjs delegate <off|status> --home <dir>
+//                                                close the Chief delegation window, or print whether one is open
+//   node queue.mjs delegate check <terminal> --home <dir>
+//                                                print the open window and the Class-B ask waiting in `<terminal>` for the
+//                                                Coordinator to forward to Chief, once the window's Chief is proved
+//   node queue.mjs delegate digest [<window>] --home <dir>
+//                                                print the newest Chief delegation window, or `<window>`, with each Chief
+//                                                answer it audited and what the runtime's own receipt proves of its delivery
 //
 // Exit 0: done. 1: it could not (the reason is one line on stderr). 2: any other argument shape, refused before any
 // read or write. 5: the project's Coordinator is already open. The panel's state is under <home>/fabraik-queue/:
@@ -122,10 +133,25 @@
 // left, and one that does not parse names nothing and goes at a day. A `reports` or `shots` that is a link or a file fails
 // refresh and report.
 //
-// One write lock, the directory `<home>/fabraik-queue/write.lock`, serialises the writes of refresh, clear-digest and report: a refresh holds
-// it from the end of the collectors through writing the cache and pruning the shots and kept reports, `clear-digest` for its whole run.
+// One write lock, the directory `<home>/fabraik-queue/write.lock`, serialises the writes of refresh, clear-digest, report and
+// delegate: a refresh holds it from the end of the collectors through writing the cache and pruning the shots and kept
+// reports, `clear-digest` and `delegate on` and `off` for their whole run, and `answer-menu` while it audits and publishes
+// a Chief answer. A job's owner-menu hook takes the same lock to take a Chief answer, so turning delegation off and that
+// take are ordered.
 // A lock held for under a minute is waited for up to 2 s, then the command fails writing nothing; an older one is left
 // by a crashed command and is removed.
+//
+// The Chief delegation window is the record `<home>/fabraik-queue/delegation.json` and the append-only audit
+// `delegation-audit.jsonl` beside it. A record that is linked, oversized, malformed or in a linked folder reads as off,
+// and the command fails naming its cause. `on` appends `opened` before it writes the record, and `off` writes the record
+// off before it appends `closed`, so no window is ever on without its audit line. Linux only: the window binds to the
+// Chief process through /proc, so elsewhere `on` refuses and delegation stays off.
+//
+// `answer-menu` relays a Chief answer, `"by": "chief"` with the open window's id, only to one fixed Class-B checkpoint
+// (`CHIEF_CHECKPOINTS`) and only from inside the window's own Chief process. Under the write lock it rechecks the window
+// and Chief, refuses a job's second extra pass, appends the `answered` line holding the SHA-256 of the exact answer bytes,
+// and only then links `answer.json`, appending `withdrawn` where that link fails. It never relays an owner or Coordinator
+// answer from Chief's terminal.
 //
 // Order: `problem` items (such as an unreadable machine record), then tier 1 (merge awaiting a
 // yes, blocking question, usage-limit stop), then tier 2 (suggested card, unrecovered failure), then tier 3, the
@@ -137,7 +163,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync,
-  utimesSync, writeFileSync, readSync,
+  utimesSync, writeFileSync, writeSync, readSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
@@ -169,7 +195,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -252,6 +278,9 @@ function statePaths(home) {
     shots: join(folder, 'shots'),
     reports: join(folder, 'reports'),
     lock: join(folder, 'write.lock'),
+    folder,
+    delegation: join(folder, 'delegation.json'),
+    audit: join(folder, 'delegation-audit.jsonl'),
   };
 }
 
@@ -1936,9 +1965,10 @@ function menuJoined(q, entry) {
 function menuAnswerWords(ask, record) {
   if (!isObject(record) || record.format !== 1) throw new Error('the answer is not a format 1 record');
   if (record.askId !== ask.id) throw new Error('the answer names another ask');
-  if (record.by !== 'panel' && record.by !== 'coordinator') throw new Error('the answer names no panel or coordinator');
+  if (!['panel', 'coordinator', 'chief'].includes(record.by)) throw new Error('the answer names no panel, coordinator or Chief');
+  if (record.by === 'chief' && !(isString(record.window) && MENU_ASK_ID.test(record.window))) throw new Error("Chief's answer names no delegation window");
   if (ask.kind === 'question') {
-    menuOnlyKeys(record, ['format', 'askId', 'by', 'answers'], 'the answer');
+    menuOnlyKeys(record, ['format', 'askId', 'by', 'answers', ...(record.by === 'chief' ? ['window'] : [])], 'the answer');
     if (!isObject(record.answers)) throw new Error('the answer holds no answers record');
     const keys = ask.questions.map((q) => menuQuestionKey(ask, q));
     menuOnlyKeys(record.answers, keys, 'the answers record');
@@ -2038,20 +2068,24 @@ function heldMenuItem({ ask, terminal, replacement, stuck, words, source, taken,
   const generation = heldGenerationProblem(ask, terminal);
   if (replacement === HELD_MENU_TIE) unread(replacement);
   if (replacement === undefined && terminal?.report?.state === 'working' && generation !== undefined) unread(generation);
-  if (rejected !== undefined) return undelivered(rejected.reason);
-  if (taken && words === undefined) return undelivered(`the ${heldName(ask)} hook recorded a take without an answer`);
   const problem = replacement ?? (stuck ? 'an ask record is not a regular file' : generation ?? heldWaitProblem(ask, terminal?.report));
+  // A set-aside answer on a question that still waits leaves it answerable by the owner, the reason shown.
+  if (rejected !== undefined) return { ...undelivered(rejected.reason), answerable: !taken && problem === undefined };
+  if (taken && words === undefined) return undelivered(`the ${heldName(ask)} hook recorded a take without an answer`);
   if (words !== undefined) return problem === undefined ? { ...given, delivery: 'queued' } : undelivered(problem);
   if (problem !== undefined) return undefined;
   return { ...item, answerable: true, ...(ask.role === 'job' && ask.toolName === 'request_user_input' && { deadline: ask.deadline }) };
 }
 
+// Herdr's `hc get` record of the terminal `address`; throws the command's or the parse's error.
+const hcTerminal = (address) => JSON.parse(execFileSync('hc', ['get', address, '--json'], {
+  encoding: 'utf8', timeout: MENU_TERMINAL_TIMEOUT_MS, maxBuffer: MENU_ASK_MAX, stdio: ['ignore', 'pipe', 'pipe'],
+}));
+
 function checkCurrentHeldMenu(ask) {
   let terminal;
   try {
-    terminal = JSON.parse(execFileSync('hc', ['get', ask.terminal, '--json'], {
-      encoding: 'utf8', timeout: MENU_TERMINAL_TIMEOUT_MS, maxBuffer: MENU_ASK_MAX, stdio: ['ignore', 'pipe', 'pipe'],
-    }));
+    terminal = hcTerminal(ask.terminal);
   } catch (error) {
     const { code, status } = /** @type {NodeJS.ErrnoException & { status?: number }} */ (error);
     throw new Error(`${ask.terminal}/${ask.id}: the live ${heldName(ask)} terminal could not be read (${code ?? (status ? `terminal read exit ${status}` : 'invalid JSON')})`);
@@ -2114,7 +2148,7 @@ function menuItem(ask, folder, { superseded, replacement, stuck, terminal, probl
     return words === undefined ? undefined : undelivered(`the ${session} did not take it: ${end.reason}`);
   }
   if (answer === undefined && !taken) {
-    if (rejected !== undefined) return undelivered(`the ${session}'s hook set it aside: ${rejected.reason}`);
+    if (rejected !== undefined) return { ...undelivered(`the ${session}'s hook set it aside: ${rejected.reason}`), answerable: !superseded && !stuck && alive && blocked };
     return superseded || stuck || !alive || !blocked ? undefined : { ...item, answerable: true };
   }
   if (terminal === undefined) return undelivered(`the ${session}'s session is gone`);
@@ -2220,6 +2254,10 @@ function menuGone(pid) {
   }
 }
 
+// Whether `record` is an object holding exactly `expected`'s keys and values, in any order.
+const sameEntries = (record, expected) => isObject(record)
+  && JSON.stringify(Object.entries(record).sort()) === JSON.stringify(Object.entries(expected).sort());
+
 // Whether the job recorded its answer as delivered or applied in its tab. A held question's receipt must match the validated answer.
 function menuSettled(ask, folder) {
   if (ask.kind === 'permission') return false;
@@ -2231,8 +2269,7 @@ function menuSettled(ask, folder) {
       menuAnswerWords(ask, answer);
       return heldSentReceipt(ask, end, answer.by);
     }
-    const expected = end?.reason === 'delivered' ? { reason: 'delivered', via: 'panel' } : { reason: "answered in the job's tab" };
-    return isObject(end) && JSON.stringify(Object.entries(end).sort()) === JSON.stringify(Object.entries(expected).sort());
+    return sameEntries(end, end?.reason === 'delivered' ? { reason: 'delivered', via: 'panel' } : { reason: "answered in the job's tab" });
   } catch {
     return false;
   }
@@ -2306,9 +2343,12 @@ function waitingMenuJson({ home, terminal }) {
 /**
  * Writes `payload`, the answer record as JSON, as the `answer.json` of the ask `askId` of `terminal`, only where that exact ask
  * still waits, as `waitingAsk` checks. The answer is checked as the hook checks it, then created where none is, by a link from
- * a staged file, so two answers cannot both land. It throws, writing nothing, where any of that fails.
+ * a staged file, so two answers cannot both land. It throws, writing nothing, where any of that fails. A Chief answer is
+ * relayed by `relayChief`; `caller` is the terminal the relay runs in, and an owner or Coordinator answer from the delegation
+ * record's Chief terminal is refused. The seams `readTerminal`, `readProcess`, `now` and `seams` serve `relayChief`.
  */
-export function answerMenu({ home, terminal, askId, payload }) {
+export function answerMenu({ home, terminal, askId, payload, caller = process.env.HC_TERMINAL_ID, readTerminal = hcTerminal,
+  readProcess: processOf = readProcess, now = Date.now, seams = {} }) {
   const folder = menuFolder(home, terminal, askId);
   const refuse = (why) => new Error(`${terminal}/${askId}: ${why}`);
   let ask = waitingAsk(home, terminal, askId);
@@ -2328,6 +2368,14 @@ export function answerMenu({ home, terminal, askId, payload }) {
   }
   try {
     menuAnswerWords(ask, record);
+    if (record.by === 'chief') return relayChief({ home, folder, ask, record, caller, readTerminal, processOf, now, seams });
+    // Refused so Chief cannot pass its own pick off as the owner's or the Coordinator's, open window or closed: the caller is
+    // the recorded Chief terminal at its address and creation time. An unreadable record or terminal refuses too, while a
+    // later terminal given Chief's old address answers.
+    const chief = caller === undefined ? undefined : readDelegation(statePaths(home).delegation)?.chief;
+    if (chief !== undefined && chief.address === caller && recordedChiefTerminal(chief, readTerminal)) {
+      throw new Error(`the delegation window's Chief terminal cannot relay a ${record.by} answer as the owner's or the Coordinator's`);
+    }
   } catch (error) {
     throw refuse(/** @type {NodeJS.ErrnoException} */ (error).message);
   }
@@ -2342,6 +2390,467 @@ export function answerMenu({ home, terminal, askId, payload }) {
   }
 }
 
+const DELEGATION_RECORD_MAX = MENU_ASK_MAX;
+const DELEGATION_WINDOW_MAX_MS = 24 * 60 * 60 * 1000;
+const AUDIT_LINE_MAX = 2 * 1024;
+const AUDIT_MAX = 4 * 1024 * 1024;
+const ANCESTRY_STEPS = 64;
+const DELEGATION_KEYS = ['format', 'window', 'state', 'chief', 'openedAt', 'until'];
+const CHIEF_KEYS = ['address', 'createdMs', 'pid', 'start'];
+const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const NEEDS_LINUX = 'Chief delegation needs Linux, where the Chief process can be proved; delegation stays off';
+// Mirrors INTERACTIVE_SHELLS in scripts/lib/herdr-roster.mjs; queue.mjs is standalone. A shell in the foreground means no
+// runtime is running in the terminal.
+const INTERACTIVE_SHELLS = new Set(['bash', 'dash', 'fish', 'ksh', 'sh', 'zsh']);
+
+const CALLER_NOT_CHIEF = "only the delegation window's Chief terminal answers as chief";
+const CHIEF_PROCESS_GONE = 'the Chief process that opened the window is no longer running in its terminal';
+const CHIEF_TERMINAL_CHANGED = "Chief's terminal is not the one the window was opened with";
+const EXTRA_PASS = 'B extra pass';
+const EXTRA_PASS_SPENT = "the job's one extra pass is spent";
+// The Class-B checkpoints Chief may answer, each a header and its exact choices. Mirrors CHIEF_CHECKPOINTS in
+// scripts/lib/owner-menu.mjs, which takes the answer by the same table; queue.mjs is standalone.
+const CHIEF_CHECKPOINTS = {
+  [EXTRA_PASS]: ['Run one more pass', 'Park the card'],
+  'B simplify': ['Remove as proposed', 'Park the card'],
+  'B trade-off': ['Option A', 'Option B'],
+};
+// C0, DEL, C1 and the bidirectional controls, which could make a checkpoint read differently from its bytes.
+// eslint-disable-next-line no-control-regex -- matching control characters is this pattern's purpose
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
+const isoTime = (ms) => new Date(ms).toISOString();
+const isProcessId = (value) => Number.isSafeInteger(value) && value > 0;
+const delegationUnread = (cause) => `the Chief delegation record cannot be read: ${cause}; delegation is off`;
+const isWindowId = (value) => isString(value) && MENU_ASK_ID.test(value);
+const isTerminalName = (value) => isString(value) && MENU_TERMINAL.test(value);
+const isCardNumber = (value) => isString(value) && POSITIVE_WHOLE.test(value);
+// A repository or worktree path Chief's checkpoint may name: 1 to 200 printable ASCII characters holding no credential.
+const isCheckpointPlace = (value) => isString(value) && /^[\x20-\x7e]{1,200}$/.test(value) && redact(value) === value;
+const CHIEF_FIELDS = {
+  address: isTerminalName,
+  createdMs: Number.isSafeInteger,
+  pid: isProcessId,
+  start: (value) => isString(value) && POSITIVE_WHOLE.test(value),
+};
+const isChief = (chief) => isObject(chief) && Object.keys(chief).every((key) => CHIEF_KEYS.includes(key))
+  && CHIEF_KEYS.every((key) => CHIEF_FIELDS[key](chief[key]));
+
+// The parent and start time of the process `pid`, or undefined where it is gone, is another user's or the platform has
+// no /proc. Mirrors the stat parse of `codexProcess` in scripts/lib/process-inspection.mjs; queue.mjs is standalone.
+function readProcess(pid) {
+  const proc = `/proc/${pid}`;
+  let stat;
+  try {
+    if (statSync(proc).uid !== process.getuid?.()) return undefined;
+    stat = readFileSync(join(proc, 'stat'), 'utf8');
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return { ppid: Number(fields[1]), start: fields[19] }; // Linux proc stat fields 4 and 22, counting from field 3.
+}
+
+// Whether `ancestor` is `pid` or one of its parents, followed at most 64 steps and never past pid 1, each read by `processOf`.
+function descendsFrom(pid, ancestor, processOf = readProcess) {
+  for (let step = 0, current = pid; step <= ANCESTRY_STEPS && current > 1; step += 1) {
+    if (current === ancestor) return true;
+    current = processOf(current)?.ppid ?? 0;
+  }
+  return false;
+}
+
+// The Chief process running in `address`: Herdr's live terminal record, its foreground not a shell and a descendant of the
+// terminal's own process, with that foreground's start time, so a later runtime in the same terminal is told apart.
+function provenChief(address) {
+  let terminal;
+  try {
+    terminal = hcTerminal(address);
+  } catch (error) {
+    const { code, status } = /** @type {NodeJS.ErrnoException & { status?: number }} */ (error);
+    throw new Error(`Chief's terminal ${address} could not be read (${code ?? (status ? `terminal read exit ${status}` : 'invalid JSON')})`);
+  }
+  if (!isObject(terminal) || terminal.state !== 'live') throw new Error(`Chief's terminal ${address} is not live`);
+  const { created_ms: createdMs, pid, foreground } = terminal;
+  if (!Number.isSafeInteger(createdMs) || !isProcessId(pid) || !isObject(foreground) || !isProcessId(foreground.pid) || !isString(foreground.name)) {
+    throw new Error(`Herdr's record of Chief's terminal ${address} does not name its process and foreground`);
+  }
+  const name = foreground.name.replace(/^-/, '');
+  if (INTERACTIVE_SHELLS.has(name)) throw new Error(`no runtime runs in Chief's terminal ${address}: its foreground is the shell ${name}`);
+  const start = readProcess(foreground.pid)?.start;
+  if (start === undefined || !descendsFrom(foreground.pid, pid)) {
+    throw new Error(`the process running in Chief's terminal ${address} cannot be proved to be that terminal's own`);
+  }
+  return { address, createdMs, pid: foreground.pid, start };
+}
+
+// The paths of the delegation record and audit, refusing a queue folder that is a link or a file.
+function delegationPaths(home) {
+  const paths = statePaths(home);
+  try {
+    requireRealFolder(paths.folder);
+  } catch (error) {
+    throw new Error(delegationUnread(/** @type {NodeJS.ErrnoException} */ (error).message));
+  }
+  return paths;
+}
+
+// The delegation record: undefined where none was ever written, or throws why it cannot be read, which reads as off.
+function readDelegation(path) {
+  try {
+    const stats = lstatSync(path, { throwIfNoEntry: false });
+    if (stats === undefined) return undefined;
+    const record = JSON.parse(readMenuFile(path, DELEGATION_RECORD_MAX, singleLinkMenuStats(path, stats)));
+    if (!isObject(record)) throw new Error('it is not a JSON object');
+    menuOnlyKeys(record, record.state === 'off' ? [...DELEGATION_KEYS, 'closedAt'] : DELEGATION_KEYS, 'it');
+    const { chief } = record;
+    if (!isObject(chief)) throw new Error('its chief is missing or invalid');
+    menuOnlyKeys(chief, CHIEF_KEYS, 'its chief');
+    const valid = {
+      format: record.format === 1,
+      window: isWindowId(record.window),
+      state: record.state === 'on' || record.state === 'off',
+      ...Object.fromEntries(CHIEF_KEYS.map((key) => [`chief ${key}`, CHIEF_FIELDS[key](chief[key])])),
+      openedAt: Number.isSafeInteger(record.openedAt),
+      until: Number.isSafeInteger(record.until),
+      closedAt: record.state === 'on' || Number.isSafeInteger(record.closedAt),
+    };
+    const wrong = Object.keys(valid).find((field) => !valid[field]);
+    if (wrong !== undefined) throw new Error(`its ${wrong} is missing or invalid`);
+    return record;
+  } catch (error) {
+    throw new Error(delegationUnread(/** @type {NodeJS.ErrnoException} */ (error).message));
+  }
+}
+
+function delegationStatus(record) {
+  if (record === undefined) return { on: false, why: 'never turned on' };
+  if (record.state === 'off') return { on: false, why: `turned off at ${isoTime(record.closedAt)}` };
+  if (Date.now() >= record.until) return { on: false, why: `expired at ${isoTime(record.until)}` };
+  return { on: true, window: record.window, chief: record.chief.address, until: isoTime(record.until) };
+}
+
+// Appends one line to the audit through a descriptor proved to be the single-link regular file `lstat` saw, or a new
+// empty one, so a link swapped in between never takes the line. Runs under the write lock in a folder proved real;
+// `beforeOpen` runs between the check and the open.
+function appendAudit(path, entry, beforeOpen = () => {}) {
+  const line = `${JSON.stringify({ format: 1, ...entry })}\n`;
+  const bytes = Buffer.byteLength(line);
+  if (bytes > AUDIT_LINE_MAX) throw new Error(`the audit line is over ${AUDIT_LINE_MAX} bytes`);
+  const seen = lstatSync(path, { throwIfNoEntry: false });
+  if (seen !== undefined) {
+    if (!seen.isFile()) throw new Error(`${basename(path)} is not a regular file`);
+    singleLinkMenuStats(path, seen);
+    if (seen.size + bytes > AUDIT_MAX) throw new Error(`${basename(path)} would be over ${AUDIT_MAX} bytes`);
+  }
+  beforeOpen();
+  const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.nlink !== 1
+        || (seen === undefined ? opened.size !== 0 : opened.dev !== seen.dev || opened.ino !== seen.ino)) {
+      throw new Error(`${basename(path)} changed while it was opened`);
+    }
+    writeSync(fd, line);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Each audit line's fields after `format` and `event`, by event, with their checks.
+const AUDIT_EVENTS = {
+  opened: { window: isWindowId, chief: isChief, openedAt: Number.isSafeInteger, until: Number.isSafeInteger },
+  closed: { window: isWindowId, at: Number.isSafeInteger },
+  answered: {
+    window: isWindowId, at: Number.isSafeInteger, askId: isWindowId, terminal: isTerminalName, repository: isCheckpointPlace,
+    worktree: isCheckpointPlace, card: isCardNumber, checkpoint: (value) => isString(value) && Object.hasOwn(CHIEF_CHECKPOINTS, value),
+    label: isString, answer: (value) => isString(value) && SHA256_HEX.test(value),
+  },
+  withdrawn: { window: isWindowId, askId: isWindowId, at: Number.isSafeInteger },
+};
+
+// The audit's lines, none where it was never written, or throws why it cannot be read: a link, oversize, an unfinished last
+// line or a line that is not one of AUDIT_EVENTS whole.
+function readAudit(path) {
+  const unread = (cause) => new Error(`the Chief delegation audit cannot be read: ${cause}`);
+  const stats = lstatSync(path, { throwIfNoEntry: false });
+  if (stats === undefined) return [];
+  let text;
+  try {
+    text = readMenuFile(path, AUDIT_MAX, singleLinkMenuStats(path, stats));
+  } catch (error) {
+    throw unread(/** @type {NodeJS.ErrnoException} */ (error).message);
+  }
+  const lines = text.split('\n');
+  if (lines.pop() !== '') throw unread(`line ${lines.length + 1}: it is unfinished`);
+  return lines.map((entry, index) => {
+    try {
+      if (Buffer.byteLength(entry) + 1 > AUDIT_LINE_MAX) throw new Error(`it is over ${AUDIT_LINE_MAX} bytes`);
+      const line = JSON.parse(entry);
+      if (!isObject(line) || line.format !== 1 || !Object.hasOwn(AUDIT_EVENTS, line.event)) throw new Error('it is no audit event');
+      const fields = AUDIT_EVENTS[line.event];
+      menuOnlyKeys(line, ['format', 'event', ...Object.keys(fields)], 'it');
+      const wrong = Object.keys(fields).find((field) => !fields[field](line[field]));
+      if (wrong !== undefined) throw new Error(`its ${wrong} is missing or invalid`);
+      if (line.event === 'answered' && !CHIEF_CHECKPOINTS[line.checkpoint].includes(line.label)) throw new Error('its label is not one of its checkpoint');
+      return line;
+    } catch (error) {
+      throw unread(`line ${index + 1}: ${/** @type {NodeJS.ErrnoException} */ (error).message}`);
+    }
+  });
+}
+
+const classA = (why) => new Error(`Chief answers only a Class-B checkpoint, and ${why}`);
+
+// The one question of `ask` where it is a Class-B checkpoint, or throws why the ask is Class A and stays the owner's: a job's
+// one single-choice question whose header and exact choices are a CHIEF_CHECKPOINTS row, its text free of credentials and
+// control characters, its card and checkout read and plain.
+function checkpointQuestion(ask) {
+  if (ask.kind !== 'question' || ask.role === 'coordinator') throw classA('this is no job question');
+  if (!Array.isArray(ask.questions) || ask.questions.length !== 1 || ask.questions[0].multiSelect !== false) {
+    throw classA('this ask is not one single-choice question');
+  }
+  const [q] = ask.questions;
+  const labels = Object.hasOwn(CHIEF_CHECKPOINTS, q.header) ? CHIEF_CHECKPOINTS[q.header] : undefined;
+  if (labels === undefined || JSON.stringify(q.options.map((option) => option.label)) !== JSON.stringify(labels)) {
+    throw classA('its header and choices match no checkpoint template');
+  }
+  const texts = [q.question, q.header, ...q.options.flatMap((option) => [option.label, option.description ?? ''])];
+  if (texts.some((value) => !isString(value) || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
+    throw classA('its text holds a credential or a control character');
+  }
+  if (!isCardNumber(ask.card) || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree)
+      || ask.repositoryUnread !== undefined || ask.versionUnread !== undefined) {
+    throw classA('its card or checkout is unread or not plain');
+  }
+  return q;
+}
+
+// The Class-B checkpoint `record` answers for `ask`, `{ checkpoint, label }`, or throws why not: the ask's checkpointQuestion
+// answered by one of its choices and no text. Mirrors `chiefCheckpoint` in scripts/lib/owner-menu.mjs, so the relay and the
+// job's hook give one verdict.
+function chiefCheckpoint(ask, record) {
+  const q = checkpointQuestion(ask);
+  const entry = record.answers[menuQuestionKey(ask, q)];
+  if (Object.keys(entry).join() !== 'choices' || entry.choices.length !== 1) throw classA('Chief may pick only one of its choices');
+  return { checkpoint: q.header, label: entry.choices[0] };
+}
+
+// The window `current` where it is on, unexpired at `now()` and the one `record` names, or throws why not.
+function openWindow(current, record, now) {
+  if (current === undefined || current.state === 'off') throw new Error('delegation is off');
+  if (now() >= current.until) throw new Error(`the delegation window expired at ${isoTime(current.until)}`);
+  if (current.window !== record.window) throw new Error('the answer names another delegation window than the open one');
+  return current;
+}
+
+// Chief's terminal `chief.address` as `readTerminal` reads it, or throws unless it is still the live one the window was
+// opened with.
+function liveChiefTerminal(chief, readTerminal) {
+  let terminal;
+  try {
+    terminal = readTerminal(chief.address);
+  } catch (error) {
+    const { code, status } = /** @type {NodeJS.ErrnoException & { status?: number }} */ (error);
+    throw new Error(`Chief's terminal ${chief.address} could not be read (${code ?? (status ? `terminal read exit ${status}` : 'invalid JSON')})`);
+  }
+  if (!isObject(terminal) || terminal.state !== 'live' || terminal.created_ms !== chief.createdMs) throw new Error(CHIEF_TERMINAL_CHANGED);
+  return terminal;
+}
+
+// Whether the terminal at `chief.address`, as `readTerminal` reads it, is the one the window recorded; an unreadable one
+// counts as it.
+function recordedChiefTerminal(chief, readTerminal) {
+  try {
+    return readTerminal(chief.address)?.created_ms === chief.createdMs;
+  } catch {
+    return true;
+  }
+}
+
+// Throws unless this process runs in the window's Chief terminal `chief.address`, that terminal is still the live one the
+// window was opened with, and this process descends from the Chief process, which still has its recorded start time.
+function proveChiefCaller(chief, caller, readTerminal, processOf) {
+  if (caller !== chief.address) throw new Error(CALLER_NOT_CHIEF);
+  liveChiefTerminal(chief, readTerminal);
+  if (processOf(chief.pid)?.start !== chief.start || !descendsFrom(process.pid, chief.pid, processOf)) throw new Error(CHIEF_PROCESS_GONE);
+}
+
+// Whether `lines` hold another ask's extra pass for `ask`'s job, keyed by its repository, worktree and card, that was not
+// withdrawn.
+function extraPassSpent(lines, ask) {
+  const withdrawn = (line) => lines.some((other) => other.event === 'withdrawn' && other.window === line.window && other.askId === line.askId);
+  return lines.some((line) => line.event === 'answered' && line.checkpoint === EXTRA_PASS && line.askId !== ask.id
+    && line.repository === ask.repository && line.worktree === ask.worktree && line.card === ask.card && !withdrawn(line));
+}
+
+// Relays Chief's answer `record` to the waiting `ask` in `folder`: outside the lock its class, window and caller are checked,
+// then under the write lock the window and caller again and the extra-pass cap, its `answered` line is appended and only
+// then `answer.json` linked. A failed link appends `withdrawn`. The seams `beforeLock`, `beforeAppend` and `beforeLink` run
+// at those steps.
+function relayChief({ home, folder, ask, record, caller, readTerminal, processOf, now, seams }) {
+  const { beforeLock = () => {}, beforeAppend = () => {}, beforeLink = () => {} } = seams;
+  const verdict = chiefCheckpoint(ask, record);
+  const paths = delegationPaths(home);
+  proveChiefCaller(openWindow(readDelegation(paths.delegation), record, now).chief, caller, readTerminal, processOf);
+  beforeLock();
+  requireRealFolder(paths.folder);
+  withWriteLock(paths.lock, () => {
+    proveChiefCaller(openWindow(readDelegation(paths.delegation), record, now).chief, caller, readTerminal, processOf);
+    if (verdict.checkpoint === EXTRA_PASS && extraPassSpent(readAudit(paths.audit), ask)) throw new Error(EXTRA_PASS_SPENT);
+    const bytes = `${JSON.stringify(record)}\n`;
+    const staged = join(folder, `answer.json.${randomUUID()}.tmp`);
+    writeFileSync(staged, bytes, { flag: 'wx' });
+    try {
+      appendAudit(paths.audit, { event: 'answered', window: record.window, at: now(), askId: ask.id, terminal: ask.terminal,
+        repository: ask.repository, worktree: ask.worktree, card: ask.card, ...verdict, answer: sha256(bytes) }, beforeAppend);
+      beforeLink();
+      try {
+        linkSync(staged, join(folder, 'answer.json'));
+      } catch (error) {
+        const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
+        let unwithdrawn = '';
+        try {
+          appendAudit(paths.audit, { event: 'withdrawn', window: record.window, askId: ask.id, at: now() });
+        } catch (failure) {
+          unwithdrawn = `, and its audited answer could not be withdrawn: ${/** @type {NodeJS.ErrnoException} */ (failure).message}`;
+        }
+        throw new Error(`${code === 'EEXIST' ? 'it is already answered' : message}${unwithdrawn}`);
+      }
+    } finally {
+      unlinkSync(staged);
+    }
+  });
+}
+
+// Turns the open window `record` off, then audits the close; a close the audit refuses still leaves the window off.
+function closeWindow(paths, record) {
+  const closedAt = Date.now();
+  writeJson(paths.delegation, { ...record, state: 'off', closedAt });
+  try {
+    appendAudit(paths.audit, { event: 'closed', window: record.window, at: closedAt });
+  } catch (error) {
+    throw new Error(`Chief delegation is off, but its close was not recorded in the audit: ${/** @type {NodeJS.ErrnoException} */ (error).message}`);
+  }
+  return closedAt;
+}
+
+// Opens a window for the Chief process in `terminal` until `end`; a window already open is closed first.
+function delegateOn({ home, terminal, end }) {
+  if (process.platform !== 'linux') throw new Error(NEEDS_LINUX);
+  const until = ISO_WITH_OFFSET.test(end) ? Date.parse(end) : NaN;
+  if (Number.isNaN(until)) throw new Error(`the window's end ${end} is not an ISO 8601 time with an offset, such as 2026-12-15T07:00:00+00:00`);
+  const now = Date.now();
+  if (until <= now) throw new Error(`the window's end ${isoTime(until)} is not in the future`);
+  if (until - now > DELEGATION_WINDOW_MAX_MS) throw new Error(`the window's end ${isoTime(until)} is more than 24 hours ahead`);
+  const chief = provenChief(terminal);
+  // A Herdr home whose queue never ran has no queue folder yet; the window makes it, then proves it real.
+  try {
+    mkdirSync(statePaths(home).folder);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+  }
+  const paths = delegationPaths(home);
+  return withWriteLock(paths.lock, () => {
+    const current = readDelegation(paths.delegation);
+    if (current?.state === 'on') closeWindow(paths, current);
+    const window = randomUUID().replaceAll('-', '');
+    const openedAt = Date.now();
+    try {
+      appendAudit(paths.audit, { event: 'opened', window, chief, openedAt, until });
+    } catch (error) {
+      throw new Error(`the window was not opened, because its audit line could not be written: ${/** @type {NodeJS.ErrnoException} */ (error).message}`);
+    }
+    const record = { format: 1, window, state: 'on', chief, openedAt, until };
+    writeJson(paths.delegation, record);
+    return JSON.stringify(delegationStatus(record));
+  });
+}
+
+/** Turns Chief's delegation window off under the write lock, printing the window and when it closed. */
+export function delegateOff({ home }) {
+  const paths = delegationPaths(home);
+  // A home with no queue folder never had a window, nor a lock to take.
+  if (lstatSync(paths.folder, { throwIfNoEntry: false }) === undefined) return JSON.stringify(delegationStatus(undefined));
+  return withWriteLock(paths.lock, () => {
+    const record = readDelegation(paths.delegation);
+    if (record === undefined) return JSON.stringify(delegationStatus(record));
+    const closedAt = record.state === 'on' ? closeWindow(paths, record) : record.closedAt;
+    return JSON.stringify({ on: false, window: record.window, closedAt: isoTime(closedAt) });
+  });
+}
+
+// What the Coordinator forwards to Chief: the open window and the Class-B ask waiting in `terminal`, printed only where the
+// window's Chief terminal is still the live one, its process still the recorded one and below that terminal's own; it throws
+// why not, so a Class-A ask, a closed window or a replaced Chief forwards nothing.
+function delegateCheck({ home, terminal }) {
+  if (process.platform !== 'linux') throw new Error(NEEDS_LINUX);
+  const current = readDelegation(delegationPaths(home).delegation);
+  const { window, chief } = openWindow(current, { window: current?.window }, Date.now);
+  const chiefTerminal = liveChiefTerminal(chief, hcTerminal);
+  if (readProcess(chief.pid)?.start !== chief.start || !descendsFrom(chief.pid, chiefTerminal.pid)) throw new Error(CHIEF_PROCESS_GONE);
+  const ask = waitingAsk(home, terminal, JSON.parse(waitingMenuJson({ home, terminal })).askId);
+  const checkpoint = checkpointQuestion(ask).header;
+  return JSON.stringify({ window, chief: chief.address, terminal, askId: ask.id, card: ask.card, checkpoint });
+}
+
+// What the runtime's own receipt proves about the Chief answer `line` audited: `delivered` only where the folder's answer
+// still hashes to the audited one and `end.json` holds exactly the keys and values of the receipt of the ask's runtime,
+// `taken, delivery unconfirmed` where it was taken without that receipt, `withdrawn` for an attempt whose link failed,
+// `not delivered` for an answer never taken, and `delivery unknown` where the ask's folder cannot be read as the Inbox
+// reads it.
+function chiefDelivery(home, line, withdrawn) {
+  if (withdrawn) return 'withdrawn';
+  const folder = menuFolder(home, line.terminal, line.askId);
+  const bytes = (name, max) => {
+    const path = join(folder, name);
+    const stats = lstatSync(path, { throwIfNoEntry: false });
+    return stats === undefined ? undefined : readMenuFile(path, max, singleLinkMenuStats(path, stats));
+  };
+  try {
+    const ask = readMenuAsk(line.terminal, line.askId, folder);
+    const answer = bytes('answer.json', MENU_ANSWER_MAX);
+    if (answer === undefined || sha256(answer) !== line.answer || bytes('taken.json', MENU_ASK_MAX) === undefined) return 'not delivered';
+    const end = bytes('end.json', MENU_ASK_MAX);
+    const receipt = end === undefined ? undefined : JSON.parse(end);
+    const delivered = isHeldMenu(ask) ? heldSentReceipt(ask, receipt, 'chief') : sameEntries(receipt, { reason: 'delivered', via: 'panel' });
+    return delivered ? 'delivered' : 'taken, delivery unconfirmed';
+  } catch {
+    return 'delivery unknown';
+  }
+}
+
+// The morning digest of the Chief delegation window `window`, or the newest one in the audit: its header and one line per
+// Chief answer in audit order. The audit is read whole first, so an invalid line prints nothing.
+function delegateDigest({ home, window }) {
+  const paths = delegationPaths(home);
+  const lines = readAudit(paths.audit);
+  const opened = window === undefined ? lines.findLast((line) => line.event === 'opened')
+    : lines.find((line) => line.event === 'opened' && line.window === window);
+  if (opened === undefined) throw new Error(window === undefined ? 'no Chief delegation window was ever opened' : `the Chief delegation audit holds no window ${window}`);
+  const own = lines.filter((line) => line.window === opened.window);
+  const record = own.some((line) => line.event === 'closed') ? undefined : readDelegation(paths.delegation);
+  const closedAt = own.find((line) => line.event === 'closed')?.at ?? (record?.window === opened.window && record.state === 'off' ? record.closedAt : undefined);
+  const answers = own.filter((line) => line.event === 'answered');
+  const count = answers.length === 0 ? 'no delegated decisions' : `${answers.length} delegated decision${answers.length === 1 ? '' : 's'}`;
+  const header = `Chief delegation window ${opened.window} from ${isoTime(opened.openedAt)} to ${isoTime(opened.until)}`
+    + `${closedAt === undefined ? '' : `, closed at ${isoTime(closedAt)}`}: ${count}`;
+  return [header, ...answers.map((line) => {
+    const withdrawn = own.some((other) => other.event === 'withdrawn' && other.askId === line.askId);
+    return `${isoTime(line.at)} ${line.repository} card #${line.card} ${line.checkpoint}: ${line.label} (${chiefDelivery(home, line, withdrawn)})`;
+  })].join('\n');
+}
+
+const DELEGATE = {
+  digest: ({ home, operands: [window] }) => delegateDigest({ home, window }),
+  on: ({ home, operands: [terminal, end] }) => delegateOn({ home, terminal, end }),
+  off: delegateOff,
+  status: ({ home }) => JSON.stringify(delegationStatus(readDelegation(delegationPaths(home).delegation))),
+  check: ({ home, operands: [terminal] }) => delegateCheck({ home, terminal }),
+};
+
 const COMMANDS = {
   notify: ({ home, operands }) => operands.length === 0 ? notificationTick({ home }) : initializeNotifications({ home }),
   refresh: ({ home, operands: [terminals] }) => refresh({ home, terminals }),
@@ -2355,6 +2864,7 @@ const COMMANDS = {
   'waiting-menu': ({ home, operands: [terminal] }) => waitingMenu({ home, terminal }),
   'answer-menu': ({ home, operands: [terminal, askId, , payload] }) => answerMenu({ home, terminal, askId, payload }),
   'open-coordinator': ({ home, operands: [repository, runtime] }) => openCoordinator({ home, repository, runtime }),
+  delegate: ({ home, operands: [verb, ...rest] }) => DELEGATE[verb]({ home, operands: rest }),
 };
 
 const isValue = (value) => Boolean(value) && !value.startsWith('--');
@@ -2366,7 +2876,8 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // 64 lowercase hex and, for `place` only, a place number; `report` a `<repository>@<sha>` key, the sha 40 or 64 lowercase hex; `show-first` a
 // `<repository>#<card>` key and `on` or `off`; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
 // name, a 32-hex ask id and `--answer` with the answer record as JSON; `notify` only an optional `--initialize`;
-// `open-coordinator` the registered project path and a runtime.
+// `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
+// end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone.
 const OPERANDS = {
   notify: (operands) => operands.length === 0 || (operands.length === 1 && operands[0] === '--initialize'),
   refresh: ([terminals, ...extra]) => !terminals?.startsWith('-') && extra.length === 0,
@@ -2385,6 +2896,12 @@ const OPERANDS = {
   'answer-menu': ([terminal, askId, flag, payload, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && MENU_ASK_ID.test(askId ?? '')
     && flag === '--answer' && isString(payload) && extra.length === 0,
   'open-coordinator': ([repository, runtime, ...extra]) => isValue(repository) && COORDINATOR_RUNTIMES.includes(runtime) && extra.length === 0,
+  delegate: ([verb, terminal, end, ...extra]) => {
+    if (verb === 'on') return MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && isValue(end) && extra.length === 0;
+    if (verb === 'check') return MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && end === undefined;
+    if (verb === 'digest') return (terminal === undefined || MENU_ASK_ID.test(terminal)) && end === undefined;
+    return (verb === 'off' || verb === 'status') && terminal === undefined;
+  },
 };
 
 export async function main(argv = process.argv.slice(2)) {

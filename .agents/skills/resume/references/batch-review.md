@@ -26,7 +26,7 @@ approves anything.
    the tracker, as [A Herdr job](owner-answer.md#a-herdr-job) says, and the job merges on its own.
    Each parked job gets one line with its question, which the owner answers in chat. For a waiting merge, the
    panel's answer box, sent by Enter or its send arrow, sends the owner's words to the coordinator's chat and writes
-   nothing to the card, as **A queue panel answer** in [herdr-lead.md](herdr-lead.md) says. The panel also records the
+   nothing to the card, as [A queue panel answer](owner-answer.md#a-queue-panel-answer) says. The panel also records the
    owner's choices to park a merge or keep or drop a suggested card. The owner can give those answers here too.
 2. **Show,** one job at a time, lowest card first: the card's newest `Waiting for you:` line, then the decision card as
    the Chat presentation rule says, from that folder's `body.md`, each screenshot inline, the head and content identity

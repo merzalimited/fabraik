@@ -8,8 +8,8 @@ A Home Chief is an optional advisor session in its own tab at your home's root. 
 outside the execution loop: what a waiting job's question means, whether a review is going round in circles, or how to
 shape an idea into a card. The Coordinator keeps running jobs, and Chief starts, claims and merges nothing.
 
-Chief is off until you add it. It adds no script, setting, seat or `AGENTS.md` line, and a home without it works as
-before. You need a home installed as [Install a home repository](INSTALL-WORKFLOW.md#install-a-home-repository)
+Chief is off until you add it. Adding it changes no script, setting, seat or `AGENTS.md` line, and a home without it
+works as before. Overnight delegation is a separate, opt-in step you take afterwards. You need a home installed as [Install a home repository](INSTALL-WORKFLOW.md#install-a-home-repository)
 describes, with the Herdr add-on running its Coordinator.
 
 ## Add the Chief tab
@@ -44,8 +44,8 @@ start the runtime again in the `Chief` tab as step 3 says.
 |---|---|---|
 | What does it run? | Jobs: it starts, follows and closes them | Nothing: it reads and advises |
 | What wakes it? | Job notes, claims and board changes | Your messages only |
-| Where does a job ask you? | In that job's own question menu | Chief asks nothing on a job's behalf |
-| Does a message from it answer a job? | Only as the owner-gate rules allow | No: the job still waits for your answer |
+| Where does a job ask you? | In that job's own question menu | Chief asks nothing on a job's behalf; in an overnight window it answers a fixed Class-B checkpoint there |
+| Does a message from it answer a job? | Only as the owner-gate rules allow | No, except a Class-B checkpoint in your overnight window; every other question still waits for you |
 
 Three workflow rules set these boundaries, and the charter repeats them so Chief keeps to them:
 
@@ -59,6 +59,25 @@ Three workflow rules set these boundaries, and the charter repeats them so Chief
 - Each owner decision has one menu, the job's own, as
   [the Herdr job reference](../.agents/skills/resume/references/herdr-job.md#owner-questions) says. Chief explains a
   waiting question, and you answer an ordinary one in that job's menu or in the Queue Inbox.
+
+## Overnight delegation
+
+By default every question a job asks waits for you, so the queue stalls until morning. You can instead open a window in
+which Chief answers three fixed engineering checkpoints, `B extra pass`, `B simplify` and `B trade-off`, while every
+other question stays yours, as [the owner answer reference](../.agents/skills/resume/references/owner-answer.md#chief-delegation)
+says. Money, guards, GitHub settings, external writes, releases, destructive actions, the `show-me-first` marker and
+security deferrals are never delegated. It works only on Linux: elsewhere it refuses to turn on and nothing changes.
+
+1. Turn it on. Tell the Coordinator in your own words which tab is Chief and when the window ends, at most 24 hours
+   ahead. It runs `delegate on` for that tab and the end you gave. A job cannot turn it on.
+2. Confirm it. Ask the Coordinator for `delegate status`. It prints `"on":true`, the window and its end, or says why it is
+   off. A window that expires, is turned off or cannot be read is off.
+3. Read the digest. At the end of the window, or when you turn it off, the Coordinator reports each Chief answer with the
+   job, the checkpoint, the choice and whether the job's runtime confirmed delivery.
+4. Turn it off any time by telling the Coordinator, which closes the window at once.
+
+Chief answers from its own tab, because the queue checks that the answer comes from the Chief process that opened the
+window. If you restart Chief or its tab changes, the window no longer accepts its answers: open a new one.
 
 ## The starter charter
 
@@ -106,6 +125,9 @@ the owner's interests, not to agreeing with the owner.
 
 - Never run `resume` or pick work, and never claim, start or resume a job, close a tab or move a claimed
   card, unless the owner explicitly asks, so the Coordinator never meets a change it did not make.
+- In an open delegation window, answer only a forwarded `B extra pass`, `B simplify` or `B trade-off` checkpoint, with
+  one of the offered labels, from your own tab. Leave any question that is not plainly in-card engineering to the
+  owner, and never answer an owner gate.
 - Never release a job, answer an owner gate or remove a `show-me-first` marker, even when asked: the home's
   `AGENTS.md` keeps those for the owner. Tell the owner to answer an ordinary question in the job's own question menu
   or the Queue Inbox, and to release a marked job by telling the Coordinator.

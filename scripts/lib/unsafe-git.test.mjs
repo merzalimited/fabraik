@@ -2641,6 +2641,36 @@ test('ANTI-REGRESSION: a Herdr job never clears the show-me-first marker in its 
   assert.equal(pinnedDelivery('gh issue edit 7 --remove-label show-me-first', { cwd }, { verified: false }).reason, '', 'a session without the Herdr mark');
 });
 
+// new behaviour: only the owner turns on Chief delegation, so a Herdr job's plainly written `delegate on` of the queue
+// script, by relative or absolute path, is refused with one message, while the other delegate commands (status, off,
+// check, digest) stay open. This is an accident-catcher (AGENTS.md guarantee 1): a spelling the guard does not read is
+// a known limit, not a finding.
+test('ANTI-REGRESSION: a Herdr job never turns on Chief delegation in its plain forms', (t) => {
+  const NEVER = 'a Herdr job never turns on Chief delegation: the owner does';
+  const cwd = sessionDirectory({ 'body.md': CLEAR }, (remove) => t.after(remove));
+  const marks = [
+    ['a coordinated Claude Code job', { verified: false, coordinated: true }],
+    ['a Codex Herdr job', {}],
+  ];
+  const queue = '.agents/herdr/fabraik-queue/queue.mjs';
+  const absolute = `/home/owner/project/${queue}`;
+  const refused = [
+    `node ${queue} delegate on t3 2026-12-15T07:00:00Z --home /tmp/h`,
+    `node ${absolute} delegate on t3 2026-12-15T07:00:00Z --home /tmp/h`,
+  ];
+  const allowed = [queue, absolute].flatMap((path) => [
+    `node ${path} delegate status --home /tmp/h`,
+    `node ${path} delegate off --home /tmp/h`,
+    `node ${path} delegate check t1 --home /tmp/h`,
+    `node ${path} delegate digest --home /tmp/h`,
+  ]);
+  const outcomes = (pick) => Object.fromEntries(marks.flatMap(([mark, options]) => [...refused, ...allowed].map((command) => [`${mark}: ${command}`, pick(command, options)])));
+  assert.deepEqual(
+    outcomes((command, options) => pinnedDelivery(command, { cwd }, options).reason),
+    outcomes((command) => (refused.includes(command) ? NEVER : '')),
+  );
+});
+
 // new behaviour: only the owner approves a job's deferred findings, so a Herdr job's plainly written write of the commit
 // status `fabraik/owner-deferral`, through each field flag and in any letter case, and its `approve-deferral` command,
 // are refused with one message, while a status of another context stays open and a session without the Herdr mark,

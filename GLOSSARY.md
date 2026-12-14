@@ -88,6 +88,11 @@ lock, the weekly local retro, and their tests.
 **Herdr coordinator**:
 The session that, where the Herdr add-on is on, takes startable `Ready` cards in board order with no pick and opens each job in its own Herdr tab.
 
+**Class-B checkpoint**:
+One of three fixed job questions, `B extra pass`, `B simplify` and `B trade-off`, that the home's Chief may answer while
+the owner has opened a time-boxed Chief delegation window. Every other question is Class A and waits for the owner,
+and a Chief answer is never a gate's yes. The `resume` skill's owner answer reference owns the rules.
+
 **Documentation sweep**:
 The weekly routine that repairs drift in existing documentation pages and reports what it cannot repair; its day-after triage chooses what to act on.
 

@@ -2288,12 +2288,16 @@ export default class Queue extends View {
   // the inbox, the control that opens Decisions to read it. Otherwise one single-select question: each choice is a button,
   // the approving one solid, beside the answer box, and in the inbox a question's choices are option tiles instead; several
   // questions or a multi-select: a group of toggles and a box for each question and one Send answers. Where it was sent or
-  // could not be delivered, the line saying so.
+  // could not be delivered, the line saying so, with Dismiss; an undelivered answer on a question that still waits keeps the line
+  // above the same controls and no Dismiss.
   menuResponses(item, t, local, fromSheet) {
     const session = menuSession(item);
     if (item.delivery === "undelivered") {
       const words = item.words === undefined ? "" : ` Your answer: ${item.words}.`;
-      return { lines: [problemLine(t, `Not delivered: ${item.cause}.${words} Answer in the ${session}'s tab or send again.`)], buttons: [local("dismiss", "Dismiss", RECEIPTS.dismissed)] };
+      const problem = problemLine(t, `Not delivered: ${item.cause}.${words} Answer in the ${session}'s tab or send again.`);
+      if (!item.answerable) return { lines: [problem], buttons: [local("dismiss", "Dismiss", RECEIPTS.dismissed)] };
+      const { lines, buttons, tiles } = this.menuResponses({ ...item, delivery: undefined }, t, local, fromSheet);
+      return { lines: [problem, ...lines], buttons, ...(tiles && { tiles }) };
     }
     if (HELD_RECEIPTS.has(item.delivery)) return { lines: [mutedLine(t, HELD_RECEIPTS.get(item.delivery))], buttons: [] };
     if (item.delivery === "queued" || item.delivery === "sent" || this.sent.has(item.askId)) {
