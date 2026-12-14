@@ -14470,3 +14470,28 @@ test('review repair: P6 the morning digest reads a Codex ask as the Inbox does a
     line(3, 'delivery unknown'),
   ].join('\n') + '\n' });
 });
+
+// new behaviour
+test('review repair: P4 panel an answerable undelivered ask keeps its answer controls beside the Not delivered line and no Dismiss', async () => {
+  const HELD_QUESTION = { id: 'colour', ...COLOUR_QUESTION };
+  const kinds = [
+    { why: 'a Claude Code question', fields: { questions: [COLOUR_QUESTION] } },
+    { why: 'a Codex held question', fields: { toolName: 'request_user_input', questions: [HELD_QUESTION] } },
+  ];
+  const cause = 'delegation is off';
+  const draw = async (ask) => (await decisionsScene(panelCache([ask]))).render();
+  for (const { why, fields } of kinds) {
+    const plain = waitingMenu(1, fields);
+    const expected = itemNames(await draw(plain), plain.key);
+    assert.ok(expected.length > 0, `${why}: the item with no delivery field draws answer controls`);
+    assert.ok(!expected.includes('Dismiss'), `${why}: and no Dismiss`);
+
+    const answerable = waitingMenu(1, { ...fields, delivery: 'undelivered', cause });
+    const tree = await draw(answerable);
+    assert.ok(strings(tree).some((line) => line.startsWith(`Not delivered: ${cause}.`) && line.includes("tab or send again.")), `${why}: the problem line shows: ${strings(tree).join(' | ')}`);
+    assert.deepEqual(itemNames(tree, answerable.key), expected, `${why}: the answerable undelivered item keeps the same answer controls and no Dismiss`);
+
+    const closed = waitingMenu(1, { ...fields, delivery: 'undelivered', answerable: false, cause });
+    assert.deepEqual(itemNames(await draw(closed), closed.key), ['Dismiss'], `${why}: an undelivered item that is not answerable keeps only Dismiss`);
+  }
+});
