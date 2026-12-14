@@ -25,6 +25,11 @@
 //
 //   node queue.mjs open-coordinator <repository> <claude|codex|antigravity> --home <dir>
 //                                                ask a registered project to open its Coordinator for this session
+//   node queue.mjs delegate on <terminal> <until> --home <dir>
+//                                                open a Chief delegation window bound to the Chief process running in
+//                                                `<terminal>` until `<until>`, ISO 8601 with an offset, at most 24 hours ahead
+//   node queue.mjs delegate <off|status> --home <dir>
+//                                                close the Chief delegation window, or print whether one is open
 //
 // Exit 0: done. 1: it could not (the reason is one line on stderr). 2: any other argument shape, refused before any
 // read or write. 5: the project's Coordinator is already open. The panel's state is under <home>/fabraik-queue/:
@@ -122,10 +127,17 @@
 // left, and one that does not parse names nothing and goes at a day. A `reports` or `shots` that is a link or a file fails
 // refresh and report.
 //
-// One write lock, the directory `<home>/fabraik-queue/write.lock`, serialises the writes of refresh, clear-digest and report: a refresh holds
-// it from the end of the collectors through writing the cache and pruning the shots and kept reports, `clear-digest` for its whole run.
+// One write lock, the directory `<home>/fabraik-queue/write.lock`, serialises the writes of refresh, clear-digest, report and
+// delegate: a refresh holds it from the end of the collectors through writing the cache and pruning the shots and kept
+// reports, `clear-digest` and `delegate on` and `off` for their whole run.
 // A lock held for under a minute is waited for up to 2 s, then the command fails writing nothing; an older one is left
 // by a crashed command and is removed.
+//
+// The Chief delegation window is the record `<home>/fabraik-queue/delegation.json` and the append-only audit
+// `delegation-audit.jsonl` beside it. A record that is linked, oversized, malformed or in a linked folder reads as off,
+// and the command fails naming its cause. `on` appends `opened` before it writes the record, and `off` writes the record
+// off before it appends `closed`, so no window is ever on without its audit line. Linux only: the window binds to the
+// Chief process through /proc, so elsewhere `on` refuses and delegation stays off.
 //
 // Order: `problem` items (such as an unreadable machine record), then tier 1 (merge awaiting a
 // yes, blocking question, usage-limit stop), then tier 2 (suggested card, unrecovered failure), then tier 3, the
@@ -137,7 +149,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync,
-  utimesSync, writeFileSync, readSync,
+  utimesSync, writeFileSync, writeSync, readSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
@@ -169,7 +181,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -252,6 +264,9 @@ function statePaths(home) {
     shots: join(folder, 'shots'),
     reports: join(folder, 'reports'),
     lock: join(folder, 'write.lock'),
+    folder,
+    delegation: join(folder, 'delegation.json'),
+    audit: join(folder, 'delegation-audit.jsonl'),
   };
 }
 
@@ -2046,12 +2061,15 @@ function heldMenuItem({ ask, terminal, replacement, stuck, words, source, taken,
   return { ...item, answerable: true, ...(ask.role === 'job' && ask.toolName === 'request_user_input' && { deadline: ask.deadline }) };
 }
 
+// Herdr's `hc get` record of the terminal `address`; throws the command's or the parse's error.
+const hcTerminal = (address) => JSON.parse(execFileSync('hc', ['get', address, '--json'], {
+  encoding: 'utf8', timeout: MENU_TERMINAL_TIMEOUT_MS, maxBuffer: MENU_ASK_MAX, stdio: ['ignore', 'pipe', 'pipe'],
+}));
+
 function checkCurrentHeldMenu(ask) {
   let terminal;
   try {
-    terminal = JSON.parse(execFileSync('hc', ['get', ask.terminal, '--json'], {
-      encoding: 'utf8', timeout: MENU_TERMINAL_TIMEOUT_MS, maxBuffer: MENU_ASK_MAX, stdio: ['ignore', 'pipe', 'pipe'],
-    }));
+    terminal = hcTerminal(ask.terminal);
   } catch (error) {
     const { code, status } = /** @type {NodeJS.ErrnoException & { status?: number }} */ (error);
     throw new Error(`${ask.terminal}/${ask.id}: the live ${heldName(ask)} terminal could not be read (${code ?? (status ? `terminal read exit ${status}` : 'invalid JSON')})`);
@@ -2342,6 +2360,201 @@ export function answerMenu({ home, terminal, askId, payload }) {
   }
 }
 
+const DELEGATION_RECORD_MAX = MENU_ASK_MAX;
+const DELEGATION_WINDOW_MAX_MS = 24 * 60 * 60 * 1000;
+const AUDIT_LINE_MAX = 2 * 1024;
+const AUDIT_MAX = 4 * 1024 * 1024;
+const ANCESTRY_STEPS = 64;
+const DELEGATION_KEYS = ['format', 'window', 'state', 'chief', 'openedAt', 'until'];
+const CHIEF_KEYS = ['address', 'createdMs', 'pid', 'start'];
+const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const NEEDS_LINUX = 'Chief delegation needs Linux, where the Chief process can be proved; delegation stays off';
+// Mirrors INTERACTIVE_SHELLS in scripts/lib/herdr-roster.mjs; queue.mjs is standalone. A shell in the foreground means no
+// runtime is running in the terminal.
+const INTERACTIVE_SHELLS = new Set(['bash', 'dash', 'fish', 'ksh', 'sh', 'zsh']);
+
+const isoTime = (ms) => new Date(ms).toISOString();
+const isProcessId = (value) => Number.isSafeInteger(value) && value > 0;
+const delegationUnread = (cause) => `the Chief delegation record cannot be read: ${cause}; delegation is off`;
+
+// The parent and start time of the process `pid`, or undefined where it is gone, is another user's or the platform has
+// no /proc. Mirrors the stat parse of `codexProcess` in scripts/lib/process-inspection.mjs; queue.mjs is standalone.
+function readProcess(pid) {
+  const proc = `/proc/${pid}`;
+  let stat;
+  try {
+    if (statSync(proc).uid !== process.getuid?.()) return undefined;
+    stat = readFileSync(join(proc, 'stat'), 'utf8');
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return { ppid: Number(fields[1]), start: fields[19] }; // Linux proc stat fields 4 and 22, counting from field 3.
+}
+
+// Whether `ancestor` is `pid` or one of its parents, followed at most 64 steps and never past pid 1.
+function descendsFrom(pid, ancestor) {
+  for (let step = 0, current = pid; step <= ANCESTRY_STEPS && current > 1; step += 1) {
+    if (current === ancestor) return true;
+    current = readProcess(current)?.ppid ?? 0;
+  }
+  return false;
+}
+
+// The Chief process running in `address`: Herdr's live terminal record, its foreground not a shell and a descendant of the
+// terminal's own process, with that foreground's start time, so a later runtime in the same terminal is told apart.
+function provenChief(address) {
+  let terminal;
+  try {
+    terminal = hcTerminal(address);
+  } catch (error) {
+    const { code, status } = /** @type {NodeJS.ErrnoException & { status?: number }} */ (error);
+    throw new Error(`Chief's terminal ${address} could not be read (${code ?? (status ? `terminal read exit ${status}` : 'invalid JSON')})`);
+  }
+  if (!isObject(terminal) || terminal.state !== 'live') throw new Error(`Chief's terminal ${address} is not live`);
+  const { created_ms: createdMs, pid, foreground } = terminal;
+  if (!Number.isSafeInteger(createdMs) || !isProcessId(pid) || !isObject(foreground) || !isProcessId(foreground.pid) || !isString(foreground.name)) {
+    throw new Error(`Herdr's record of Chief's terminal ${address} does not name its process and foreground`);
+  }
+  const name = foreground.name.replace(/^-/, '');
+  if (INTERACTIVE_SHELLS.has(name)) throw new Error(`no runtime runs in Chief's terminal ${address}: its foreground is the shell ${name}`);
+  const start = readProcess(foreground.pid)?.start;
+  if (start === undefined || !descendsFrom(foreground.pid, pid)) {
+    throw new Error(`the process running in Chief's terminal ${address} cannot be proved to be that terminal's own`);
+  }
+  return { address, createdMs, pid: foreground.pid, start };
+}
+
+// The paths of the delegation record and audit, refusing a queue folder that is a link or a file.
+function delegationPaths(home) {
+  const paths = statePaths(home);
+  try {
+    requireRealFolder(paths.folder);
+  } catch (error) {
+    throw new Error(delegationUnread(/** @type {NodeJS.ErrnoException} */ (error).message));
+  }
+  return paths;
+}
+
+// The delegation record: undefined where none was ever written, or throws why it cannot be read, which reads as off.
+function readDelegation(path) {
+  try {
+    const stats = lstatSync(path, { throwIfNoEntry: false });
+    if (stats === undefined) return undefined;
+    const record = JSON.parse(readMenuFile(path, DELEGATION_RECORD_MAX, singleLinkMenuStats(path, stats)));
+    if (!isObject(record)) throw new Error('it is not a JSON object');
+    menuOnlyKeys(record, record.state === 'off' ? [...DELEGATION_KEYS, 'closedAt'] : DELEGATION_KEYS, 'it');
+    const { chief } = record;
+    if (!isObject(chief)) throw new Error('its chief is missing or invalid');
+    menuOnlyKeys(chief, CHIEF_KEYS, 'its chief');
+    const valid = {
+      format: record.format === 1,
+      window: isString(record.window) && MENU_ASK_ID.test(record.window),
+      state: record.state === 'on' || record.state === 'off',
+      'chief address': isString(chief.address) && MENU_TERMINAL.test(chief.address),
+      'chief createdMs': Number.isSafeInteger(chief.createdMs),
+      'chief pid': isProcessId(chief.pid),
+      'chief start': isString(chief.start) && POSITIVE_WHOLE.test(chief.start),
+      openedAt: Number.isSafeInteger(record.openedAt),
+      until: Number.isSafeInteger(record.until),
+      closedAt: record.state === 'on' || Number.isSafeInteger(record.closedAt),
+    };
+    const wrong = Object.keys(valid).find((field) => !valid[field]);
+    if (wrong !== undefined) throw new Error(`its ${wrong} is missing or invalid`);
+    return record;
+  } catch (error) {
+    throw new Error(delegationUnread(/** @type {NodeJS.ErrnoException} */ (error).message));
+  }
+}
+
+function delegationStatus(record) {
+  if (record === undefined) return { on: false, why: 'never turned on' };
+  if (record.state === 'off') return { on: false, why: `turned off at ${isoTime(record.closedAt)}` };
+  if (Date.now() >= record.until) return { on: false, why: `expired at ${isoTime(record.until)}` };
+  return { on: true, window: record.window, chief: record.chief.address, until: isoTime(record.until) };
+}
+
+// Appends one line to the audit through a descriptor proved to be the single-link regular file `lstat` saw, or a new
+// empty one, so a link swapped in between never takes the line. Runs under the write lock in a folder proved real.
+function appendAudit(path, entry) {
+  const line = `${JSON.stringify({ format: 1, ...entry })}\n`;
+  const bytes = Buffer.byteLength(line);
+  if (bytes > AUDIT_LINE_MAX) throw new Error(`the audit line is over ${AUDIT_LINE_MAX} bytes`);
+  const seen = lstatSync(path, { throwIfNoEntry: false });
+  if (seen !== undefined) {
+    if (!seen.isFile()) throw new Error(`${basename(path)} is not a regular file`);
+    singleLinkMenuStats(path, seen);
+    if (seen.size + bytes > AUDIT_MAX) throw new Error(`${basename(path)} would be over ${AUDIT_MAX} bytes`);
+  }
+  const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.nlink !== 1
+        || (seen === undefined ? opened.size !== 0 : opened.dev !== seen.dev || opened.ino !== seen.ino)) {
+      throw new Error(`${basename(path)} changed while it was opened`);
+    }
+    writeSync(fd, line);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Turns the open window `record` off, then audits the close; a close the audit refuses still leaves the window off.
+function closeWindow(paths, record) {
+  const closedAt = Date.now();
+  writeJson(paths.delegation, { ...record, state: 'off', closedAt });
+  try {
+    appendAudit(paths.audit, { event: 'closed', window: record.window, at: closedAt });
+  } catch (error) {
+    throw new Error(`Chief delegation is off, but its close was not recorded in the audit: ${/** @type {NodeJS.ErrnoException} */ (error).message}`);
+  }
+  return closedAt;
+}
+
+// Opens a window for the Chief process in `terminal` until `end`; a window already open is closed first.
+function delegateOn({ home, terminal, end }) {
+  if (process.platform !== 'linux') throw new Error(NEEDS_LINUX);
+  const until = ISO_WITH_OFFSET.test(end) ? Date.parse(end) : NaN;
+  if (Number.isNaN(until)) throw new Error(`the window's end ${end} is not an ISO 8601 time with an offset, such as 2026-12-15T07:00:00+00:00`);
+  const now = Date.now();
+  if (until <= now) throw new Error(`the window's end ${isoTime(until)} is not in the future`);
+  if (until - now > DELEGATION_WINDOW_MAX_MS) throw new Error(`the window's end ${isoTime(until)} is more than 24 hours ahead`);
+  const chief = provenChief(terminal);
+  const paths = delegationPaths(home);
+  return withWriteLock(paths.lock, () => {
+    const current = readDelegation(paths.delegation);
+    if (current?.state === 'on') closeWindow(paths, current);
+    const window = randomUUID().replaceAll('-', '');
+    const openedAt = Date.now();
+    try {
+      appendAudit(paths.audit, { event: 'opened', window, chief, openedAt, until });
+    } catch (error) {
+      throw new Error(`the window was not opened, because its audit line could not be written: ${/** @type {NodeJS.ErrnoException} */ (error).message}`);
+    }
+    const record = { format: 1, window, state: 'on', chief, openedAt, until };
+    writeJson(paths.delegation, record);
+    return JSON.stringify(delegationStatus(record));
+  });
+}
+
+function delegateOff({ home }) {
+  const paths = delegationPaths(home);
+  return withWriteLock(paths.lock, () => {
+    const record = readDelegation(paths.delegation);
+    if (record === undefined) return JSON.stringify(delegationStatus(record));
+    const closedAt = record.state === 'on' ? closeWindow(paths, record) : record.closedAt;
+    return JSON.stringify({ on: false, window: record.window, closedAt: isoTime(closedAt) });
+  });
+}
+
+const DELEGATE = {
+  on: ({ home, operands: [terminal, end] }) => delegateOn({ home, terminal, end }),
+  off: delegateOff,
+  status: ({ home }) => JSON.stringify(delegationStatus(readDelegation(delegationPaths(home).delegation))),
+};
+
 const COMMANDS = {
   notify: ({ home, operands }) => operands.length === 0 ? notificationTick({ home }) : initializeNotifications({ home }),
   refresh: ({ home, operands: [terminals] }) => refresh({ home, terminals }),
@@ -2354,7 +2567,7 @@ const COMMANDS = {
   'show-first': ({ home, operands: [key, state] }) => markCard({ home, key, state }),
   'waiting-menu': ({ home, operands: [terminal] }) => waitingMenu({ home, terminal }),
   'answer-menu': ({ home, operands: [terminal, askId, , payload] }) => answerMenu({ home, terminal, askId, payload }),
-  'open-coordinator': ({ home, operands: [repository, runtime] }) => openCoordinator({ home, repository, runtime }),
+  'open-coordinator': ({ home, operands: [repository, runtime] }) => openCoordinator({ home, repository, runtime }),  delegate: ({ home, operands: [verb, ...rest] }) => DELEGATE[verb]({ home, operands: rest }),
 };
 
 const isValue = (value) => Boolean(value) && !value.startsWith('--');
@@ -2366,7 +2579,8 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // 64 lowercase hex and, for `place` only, a place number; `report` a `<repository>@<sha>` key, the sha 40 or 64 lowercase hex; `show-first` a
 // `<repository>#<card>` key and `on` or `off`; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
 // name, a 32-hex ask id and `--answer` with the answer record as JSON; `notify` only an optional `--initialize`;
-// `open-coordinator` the registered project path and a runtime.
+// `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
+// end, or `off` or `status` alone.
 const OPERANDS = {
   notify: (operands) => operands.length === 0 || (operands.length === 1 && operands[0] === '--initialize'),
   refresh: ([terminals, ...extra]) => !terminals?.startsWith('-') && extra.length === 0,
@@ -2384,7 +2598,9 @@ const OPERANDS = {
   'waiting-menu': ([terminal, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && extra.length === 0,
   'answer-menu': ([terminal, askId, flag, payload, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && MENU_ASK_ID.test(askId ?? '')
     && flag === '--answer' && isString(payload) && extra.length === 0,
-  'open-coordinator': ([repository, runtime, ...extra]) => isValue(repository) && COORDINATOR_RUNTIMES.includes(runtime) && extra.length === 0,
+  'open-coordinator': ([repository, runtime, ...extra]) => isValue(repository) && COORDINATOR_RUNTIMES.includes(runtime) && extra.length === 0,  delegate: ([verb, terminal, end, ...extra]) => (verb === 'on'
+    ? MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && isValue(end) && extra.length === 0
+    : (verb === 'off' || verb === 'status') && terminal === undefined),
 };
 
 export async function main(argv = process.argv.slice(2)) {

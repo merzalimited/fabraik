@@ -21,7 +21,7 @@ import { FORMAT } from './owner-queue.mjs';
 
 const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 // What `queue.mjs` prints on stderr, with exit 2, for any argument shape it does not take.
-const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir>\n';
+const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir>\n';
 
 const A = join('/', 'repos', 'a');
 const B = join('/', 'repos', 'b');
@@ -12723,8 +12723,8 @@ test('no panel or queue path writes input to a job terminal', {
   const calls = existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean) : [];
   for (const call of calls) assert.doesNotMatch(call, /\b(send|keys|interrupt|put|paste|type)\b/, `a queue path reached a terminal: ${call}`);
 
-  // The panel runs only the queue script and no Herdr action that sends input. The queue can read the live terminal for a
-  // Codex answer through one shell-free hc get, with all other terminal program references refused. Parsing both files
+  // The panel runs only the queue script and no Herdr action that sends input. The queue reads a live terminal, a Codex
+  // answer's or Chief's, only through one shell-free hc get, with all other terminal program references refused. Parsing both files
   // lets the check inspect each Herdr exec or run call and program literal regardless of its quotes or spacing.
   // The parser is a development package, which an installed copy may lack: there this check skips and the rest still runs.
   let espree;
@@ -12767,11 +12767,7 @@ test('no panel or queue path writes input to a job terminal', {
   assert.equal(argv.elements.length, 3);
   const [verb, terminal, format] = argv.elements;
   assert.equal(fixedText(verb), 'get');
-  assert.equal(terminal?.type, 'MemberExpression');
-  assert.equal(terminal.computed, false);
-  assert.equal(terminal.optional, false);
-  assert.equal(terminal.object.type === 'Identifier' && terminal.object.name, 'ask');
-  assert.equal(terminal.property.type === 'Identifier' && terminal.property.name, 'terminal');
+  assert.equal(terminal?.type === 'Identifier' && terminal.name, 'address', 'the read takes one terminal address and nothing else');
   assert.equal(fixedText(format), '--json');
   assert.equal(options.type, 'ObjectExpression');
   assert.ok(options.properties.every((property) => property.type === 'Property' && !property.computed
