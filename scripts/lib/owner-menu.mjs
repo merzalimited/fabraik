@@ -25,11 +25,16 @@
 // sent only when the hook writes the result to stdout. Antigravity gets the answer only as a deny whose reason carries it, one
 // JSON value per question, and never an approval, so its own review stays in charge.
 //
+// A Chief answer, `"by": "chief"` with its delegation window's id, is taken only for one fixed Class-B checkpoint
+// (CHIEF_CHECKPOINTS) and only under the queue's write lock, while the window is open, the audit holds its one `answered` line
+// with the SHA-256 of its exact bytes and the job has not spent its one extra pass. Any other Chief answer is set aside.
+//
 // Seams: `env` (the marks and HERDR_APP_HOME), `git(args)` (git in the checkout, returning stdout), `hc(args)` and
-// `herdrApp(args)` (resolving `{ code, stdout, stderr }`), `now()` (milliseconds) and `sleep(ms)`.
+// `herdrApp(args)` (resolving `{ code, stdout, stderr }`), `now()` (milliseconds), `sleep(ms)` and `duringTake()`, run under
+// the queue's lock as a Chief answer is taken.
 
-import { randomBytes } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, normalize, parse, resolve, sep, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -66,6 +71,32 @@ const CARD_NUMBER = /^[1-9]\d*$/;
 const ASK_ID = /^[a-f0-9]{32}$/;
 const CODEX_QUESTION = 'request_user_input';
 const ANTIGRAVITY_QUESTION = 'ask_question';
+// What a held question's runtime is told of who answered it, by the answer's source.
+const HELD_PREFIXES = {
+  panel: 'Owner answered in Fabraik Queue:',
+  coordinator: 'Coordinator relayed an answer in Fabraik Queue:',
+  chief: 'Chief answered a delegated Class-B checkpoint in Fabraik Queue:',
+};
+const CHIEF_PREFIX = 'Chief, under Class-B delegation: ';
+const EXTRA_PASS = 'B extra pass';
+const EXTRA_PASS_SPENT = "the job's one extra pass is spent";
+// The Class-B checkpoints Chief may answer, each a header and its exact choices. Mirrors CHIEF_CHECKPOINTS in
+// .agents/herdr/fabraik-queue/queue.mjs, which relays the answer by the same table.
+const CHIEF_CHECKPOINTS = {
+  [EXTRA_PASS]: ['Run one more pass', 'Park the card'],
+  'B simplify': ['Remove as proposed', 'Park the card'],
+  'B trade-off': ['Option A', 'Option B'],
+};
+// C0, DEL, C1 and the bidirectional controls, which could make a checkpoint read differently from its bytes.
+// eslint-disable-next-line no-control-regex -- matching control characters is this pattern's purpose
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+// The queue's delegation files and write lock, as .agents/herdr/fabraik-queue/queue.mjs keeps them.
+const QUEUE_FOLDER = 'fabraik-queue';
+const DELEGATION_MAX = 1024 * 1024;
+const AUDIT_MAX = 4 * 1024 * 1024;
+const LOCK_STALE_MS = 60_000;
+const LOCK_WAIT_MS = 2_000;
+const LOCK_RETRY_MS = 50;
 
 /** @typedef {{ role: 'job' | 'coordinator', repository: string, terminal: string, terminalPid: number,
  *   terminalCreatedMs: number, card?: string, worktree?: string }} CodexQuestionIdentity */
@@ -77,17 +108,17 @@ const ANTIGRAVITY_QUESTION = 'ask_question';
  *   now: () => number, sleep: (ms: number) => Promise<unknown>, codexEntryTime?: number,
  *   identifyCodex?: (input: unknown, scope: { root: string, terminal: string }) => Promise<CodexQuestionIdentity | undefined>,
  *   wakeJobQuestion?: (root: string, signal: AbortSignal) => Promise<unknown>,
- *   writeCodexDecision?: (output: unknown) => Promise<unknown> }} seams
+ *   writeCodexDecision?: (output: unknown) => Promise<unknown>, duringTake?: () => void }} seams
  * @returns {Promise<any>} any because it is the hook decision JSON written back
  */
-export async function ownerMenu(input, { env, git, hc, herdrApp, now, sleep, codexEntryTime, identifyCodex, wakeJobQuestion, writeCodexDecision }) {
+export async function ownerMenu(input, { env, git, hc, herdrApp, now, sleep, codexEntryTime, identifyCodex, wakeJobQuestion, writeCodexDecision, duringTake }) {
   const terminal = env.HC_TERMINAL_ID;
   if (terminal === undefined || !TERMINAL_NAME.test(terminal)) return undefined;
   if (!input || typeof input !== 'object' || typeof input.cwd !== 'string' || !input.tool_input || typeof input.tool_input !== 'object') return undefined;
   const { hook_event_name: event, tool_name: toolName } = input;
   const store = terminalStore(env, terminal, toolName === CODEX_QUESTION);
   if (store === undefined) return undefined;
-  const context = { terminal, store, git, hc, now, sleep };
+  const context = { terminal, store, git, hc, now, sleep, duringTake };
   if (toolName === CODEX_QUESTION) {
     return awaitHeldAnswer(input, { ...context, env, codexEntryTime, identifyCodex, wakeJobQuestion, writeCodexDecision });
   }
@@ -247,17 +278,19 @@ async function awaitAnswer(input, context) {
   let repository;
   let checkout = { worktree: input.cwd, git: context.git };
   const deliver = !coordinator && kind === 'question' ? deliverQuestion(toolInput.questions) : undefined;
+  // A checkpoint Chief may answer records its job's own checkout, as a deliver menu does, so its extra-pass cap keys on it.
+  const checkpoint = !coordinator && kind === 'question' && toolInput.questions.some((q) => Object.hasOwn(CHIEF_CHECKPOINTS, q.header));
   if (deliver?.cause) version = { versionUnread: deliver.cause };
-  else if (deliver) {
+  else if (deliver || checkpoint) {
     // Where deliverCheckout throws, the product checkout the ask belongs to is unknown, so its repository is unread too.
     try {
       checkout = deliverCheckout(context, input.cwd);
     } catch (error) {
       const cause = /** @type {Error} */ (error).message.slice(0, REPLY_MAX);
-      version = { versionUnread: cause };
+      if (deliver) version = { versionUnread: cause };
       repository = { repositoryUnread: cause };
     }
-    if (!version) {
+    if (deliver && !version) {
       try {
         version = { version: currentVersion({ card: context.card, git: checkout.git }, checkout.worktree) };
       } catch (error) {
@@ -288,14 +321,23 @@ async function awaitAnswer(input, context) {
     if (!existsSync(answerFile)) continue;
     if (coordinator && !(await blocked(context))) return undefined;
     let decision;
+    let chief = false;
     try {
-      decision = decide(ask, toolInput, readCapped(answerFile, ANSWER_MAX));
+      const text = readCapped(answerFile, ANSWER_MAX);
+      decision = decide(ask, toolInput, text);
+      const record = JSON.parse(text);
+      chief = record.by === 'chief';
+      if (chief) {
+        // Chief's bytes are taken only from a single-link regular file, and they must be the bytes decided on.
+        if (readCodexFile(answerFile, ANSWER_MAX) !== text) throw new Error("Chief's answer changed while it was read");
+        if (!takeChiefAnswer({ store, folder, ask, bytes: text, record, now, duringTake: context.duringTake })) continue;
+      }
     } catch (error) {
       writeAtomic(join(folder, 'rejected.json'), `${JSON.stringify({ format: 1, reason: /** @type {Error} */ (error).message })}\n`);
       unlinkSync(answerFile);
       continue;
     }
-    writeAtomic(join(folder, 'taken.json'), `${JSON.stringify({ takenAt: now() })}\n`);
+    if (!chief) writeAtomic(join(folder, 'taken.json'), `${JSON.stringify({ takenAt: now() })}\n`);
     if (kind === 'permission') writeAtomic(join(folder, 'end.json'), `${JSON.stringify(DELIVERED)}\n`);
     return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } };
   }
@@ -359,7 +401,7 @@ function samePath(path, target, platform) {
 const supersededBy = (store, id, askedAt) => readdirSync(store).some((other) => other !== id && (readAsk(store, other)?.askedAt ?? -Infinity) > askedAt);
 
 async function awaitHeldAnswer(input, context) {
-  const { env, git, terminal, store, now, sleep, codexEntryTime, identifyCodex, wakeJobQuestion, writeCodexDecision } = context;
+  const { env, git, terminal, store, now, sleep, codexEntryTime, identifyCodex, wakeJobQuestion, writeCodexDecision, duringTake } = context;
   const deadline = (codexEntryTime ?? now()) + HELD_WAIT_MS;
   const job = env.FABRAIK_COORDINATED_JOB === '1';
   const card = env.PRE_APPROVED_RUN_CARD;
@@ -389,15 +431,14 @@ async function awaitHeldAnswer(input, context) {
   const notifying = job && wakeJobQuestion?.(root, wake.signal).catch(() => {});
   try {
     const decide = async (answers, via) => {
-      const prefix = via === 'panel' ? 'Owner answered in Fabraik Queue:' : 'Coordinator relayed an answer in Fabraik Queue:';
       await writeCodexDecision({ hookSpecificOutput: {
         hookEventName: 'PreToolUse', permissionDecision: 'deny',
-        permissionDecisionReason: `${prefix} ${JSON.stringify({ answers: Object.fromEntries(Object.entries(answers)
+        permissionDecisionReason: `${HELD_PREFIXES[via]} ${JSON.stringify({ answers: Object.fromEntries(Object.entries(answers)
           .map(([id, answer]) => [id, { answers: [answer] }])) })}`,
       } });
       return 'sent-to-codex';
     };
-    await waitForHeldAnswer({ ask, store, folder, identify, identity, now, sleep, decide, wake, tool: 'Codex' });
+    await waitForHeldAnswer({ ask, store, folder, identify, identity, now, sleep, decide, wake, tool: 'Codex', duringTake });
   } finally {
     wake.abort();
     await (notifying || undefined);
@@ -456,10 +497,9 @@ export async function antigravityOwnerMenu(payload, { env, git, hc, herdrApp, no
   if (!published) return;
   const { ask, folder } = published;
   const decide = async (answers, via) => {
-    const prefix = via === 'panel' ? 'Owner answered in Fabraik Queue:' : 'Coordinator relayed an answer in Fabraik Queue:';
     // One JSON value per line, so a label or text holding a new line cannot add an answer line.
     const lines = questions.map(({ id }, index) => `A${index + 1}: ${JSON.stringify(answers[id])}`);
-    await writeDecision({ decision: 'deny', reason: [prefix, ...lines].join('\n') });
+    await writeDecision({ decision: 'deny', reason: [HELD_PREFIXES[via], ...lines].join('\n') });
     return 'sent-to-antigravity';
   };
   await waitForHeldAnswer({ ask, store, folder, identify, identity, now, sleep, decide, tool: 'Antigravity', answerOf: listedAnswer });
@@ -479,8 +519,9 @@ function antigravityQuestions(questions) {
 }
 
 // Holds a native question of the named tool until the queue answers it; decide delivers the answers, keyed by question id,
-// and returns the reason it ended. Only a Codex question carries a job wake to stop once its answer is taken.
-async function waitForHeldAnswer({ ask, store, folder, identify, identity, now, sleep, decide, wake = /** @type {AbortController | undefined} */ (undefined), tool, answerOf = joinedAnswer }) {
+// and returns the reason it ended. Only a Codex question carries a job wake to stop once its answer is taken. A Chief answer is
+// taken through takeChiefAnswer, which runs `duringTake` under the queue's lock.
+async function waitForHeldAnswer({ ask, store, folder, identify, identity, now, sleep, decide, wake = /** @type {AbortController | undefined} */ (undefined), tool, answerOf = joinedAnswer, duringTake = undefined }) {
   const answerFile = join(folder, 'answer.json');
   const endFile = join(folder, 'end.json');
   const current = () => now() < ask.deadline && !codexEntry(endFile).entry && isDeepStrictEqual(newestCodexAsk(store), ask);
@@ -495,26 +536,41 @@ async function waitForHeldAnswer({ ask, store, folder, identify, identity, now, 
       if (!isDeepStrictEqual(await identify(), identity) || !current()) return;
     }
     if (!hasAnswer) continue;
+    const setAside = (reason) => {
+      const rejected = join(folder, 'rejected.json');
+      codexEntry(rejected);
+      writeAtomic(rejected, JSON.stringify({ format: 1, reason }) + '\n');
+      unlinkSync(answerFile);
+    };
     let answers;
     let via;
+    let bytes;
+    let record;
     try {
-      const record = answerRecord(ask, readCodexFile(answerFile, ANSWER_MAX));
-      onlyKeys(record, ['format', 'askId', 'by', 'answers'], 'the answer');
+      bytes = readCodexFile(answerFile, ANSWER_MAX);
+      record = answerRecord(ask, bytes);
+      onlyKeys(record, answerKeys(record, ['format', 'askId', 'by', 'answers']), 'the answer');
       answers = questionAnswers(ask.questions, record, 'id', answerOf);
       via = record.by;
     } catch {
       if (codexEntry(answerFile, { allowHardlink: true }).entry?.nlink !== 1) continue;
-      const rejected = join(folder, 'rejected.json');
-      codexEntry(rejected);
-      writeAtomic(rejected, JSON.stringify({ format: 1, reason: `invalid ${tool} question answer` }) + '\n');
-      unlinkSync(answerFile);
+      setAside(`invalid ${tool} question answer`);
       continue;
     }
     if (now() >= ask.deadline) return;
-    wake?.abort();
     const taken = join(folder, 'taken.json');
     if (codexEntry(taken).entry) return;
-    writeAtomic(taken, JSON.stringify({ takenAt: now() }) + '\n');
+    if (via === 'chief') {
+      let took;
+      try {
+        took = takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake });
+      } catch (error) {
+        setAside(/** @type {Error} */ (error).message);
+        continue;
+      }
+      if (!took) continue;
+    } else writeAtomic(taken, JSON.stringify({ takenAt: now() }) + '\n');
+    wake?.abort();
     const reason = await decide(answers, via);
     codexEntry(endFile);
     writeAtomic(endFile, JSON.stringify({ reason, via }) + '\n');
@@ -625,16 +681,22 @@ function answerRecord(ask, text) {
   const record = JSON.parse(text);
   if (!isRecord(record) || record.format !== 1) throw new Error('the answer is not a format 1 record');
   if (record.askId !== ask.id) throw new Error('the answer names another ask');
-  if (record.by !== 'panel' && record.by !== 'coordinator') throw new Error('the answer names no panel or coordinator');
+  if (!['panel', 'coordinator', 'chief'].includes(record.by)) throw new Error('the answer names no panel, coordinator or Chief');
+  if (record.by === 'chief' && !(typeof record.window === 'string' && ASK_ID.test(record.window))) throw new Error("Chief's answer names no delegation window");
   return record;
 }
+
+// The keys an answer record of `record`'s source may hold: `keys`, and a Chief answer's window.
+const answerKeys = (record, keys) => (record.by === 'chief' ? [...keys, 'window'] : keys);
 
 // The decision answer text `text` gives ask `ask`, whose tool call carried `toolInput`, or throws why it is refused.
 function decide(ask, toolInput, text) {
   const record = answerRecord(ask, text);
   if (ask.kind === 'question') {
-    onlyKeys(record, ['format', 'askId', 'by', 'answers'], 'the answer');
-    return { behavior: 'allow', updatedInput: { questions: toolInput.questions, answers: questionAnswers(toolInput.questions, record) } };
+    onlyKeys(record, answerKeys(record, ['format', 'askId', 'by', 'answers']), 'the answer');
+    const answers = questionAnswers(toolInput.questions, record);
+    return { behavior: 'allow', updatedInput: { questions: toolInput.questions, answers: record.by === 'chief'
+      ? Object.fromEntries(Object.entries(answers).map(([question, value]) => [question, `${CHIEF_PREFIX}${value}`])) : answers } };
   }
   onlyKeys(record, ['format', 'askId', 'by', 'choice', 'text'], 'the answer');
   if (('choice' in record) === ('text' in record)) throw new Error('the answer needs exactly one of a choice and a text');
@@ -648,6 +710,109 @@ function decide(ask, toolInput, text) {
   if (record.choice === decline) return { behavior: 'deny', message: ask.kind === 'plan' ? KEEP_PLANNING : DENIED };
   throw new Error('the answer\'s choice is not one this menu offers');
 }
+
+// --- Chief answers -------------------------------------------------------------------------------------------------
+
+// A repository or worktree path Chief's checkpoint may name: 1 to 200 printable ASCII characters holding no credential.
+const isCheckpointPlace = (value) => typeof value === 'string' && /^[\x20-\x7e]{1,200}$/.test(value) && redact(value) === value;
+
+// The Class-B checkpoint `record` answers for `ask`, `{ checkpoint, label }`, or throws why the ask is Class A and stays the
+// owner's: a job's one single-choice question whose header and exact choices are a CHIEF_CHECKPOINTS row, its text free of
+// credentials and control characters, its card and checkout read and plain, answered by one of its choices and no text.
+// Mirrors `chiefCheckpoint` in .agents/herdr/fabraik-queue/queue.mjs, so the relay and the hook give one verdict.
+function chiefCheckpoint(ask, record) {
+  const classA = (why) => new Error(`Chief answers only a Class-B checkpoint, and ${why}`);
+  if (ask.kind !== 'question' || ask.role === 'coordinator') throw classA('this is no job question');
+  if (!Array.isArray(ask.questions) || ask.questions.length !== 1 || ask.questions[0].multiSelect !== false) {
+    throw classA('this ask is not one single-choice question');
+  }
+  const [q] = ask.questions;
+  const labels = Object.hasOwn(CHIEF_CHECKPOINTS, q.header) ? CHIEF_CHECKPOINTS[q.header] : undefined;
+  if (labels === undefined || !isDeepStrictEqual(q.options.map((option) => option.label), labels)) {
+    throw classA('its header and choices match no checkpoint template');
+  }
+  const texts = [q.question, q.header, ...q.options.flatMap((option) => [option.label, option.description ?? ''])];
+  if (texts.some((value) => typeof value !== 'string' || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
+    throw classA('its text holds a credential or a control character');
+  }
+  if (!CARD_NUMBER.test(ask.card ?? '') || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree)
+      || ask.repositoryUnread !== undefined || ask.versionUnread !== undefined) {
+    throw classA('its card or checkout is unread or not plain');
+  }
+  const entry = record.answers[[CODEX_QUESTION, ANTIGRAVITY_QUESTION].includes(ask.toolName) ? q.id : q.question];
+  if (Object.keys(entry).join() !== 'choices' || entry.choices.length !== 1) throw classA('Chief may pick only one of its choices');
+  return { checkpoint: q.header, label: entry.choices[0] };
+}
+
+// Takes Chief's answer `record`, whose exact bytes are `bytes`, for `ask` in `folder` of the ask store `store`, under the
+// queue's write lock: the window must be on, unexpired at `now()` and the record's own, the audit must hold one unwithdrawn
+// `answered` line for it with the SHA-256 of `bytes`, the ask must be a Class-B checkpoint and an extra pass the job's first.
+// It then runs `duringTake` and writes `taken.json`. Returns false, taking nothing, where the lock stays busy, and throws why
+// the answer is set aside.
+function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = () => {} }) {
+  const queue = join(dirname(dirname(dirname(store))), QUEUE_FOLDER);
+  const read = (name, max, what) => {
+    try {
+      return readCodexFile(join(queue, name), max);
+    } catch (error) {
+      throw new Error(`the Chief delegation ${what} cannot be read: ${/** @type {Error} */ (error).message}`);
+    }
+  };
+  return withQueueLock(queue, () => {
+    const window = JSON.parse(read('delegation.json', DELEGATION_MAX, 'record'));
+    if (!isRecord(window) || window.format !== 1 || window.state !== 'on') throw new Error('delegation is off');
+    if (!Number.isSafeInteger(window.until) || now() >= window.until) throw new Error('the delegation window has expired');
+    if (window.window !== record.window) throw new Error('the answer names another delegation window than the open one');
+    const lines = read('delegation-audit.jsonl', AUDIT_MAX, 'audit').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    if (!lines.every(isRecord)) throw new Error('the Chief delegation audit holds a line that is no record');
+    const withdrawn = (line) => lines.some((other) => other.event === 'withdrawn' && other.window === line.window && other.askId === line.askId);
+    const answered = lines.filter((line) => line.event === 'answered' && line.window === record.window && line.askId === ask.id);
+    if (answered.length !== 1 || answered[0].answer !== sha256(bytes) || withdrawn(answered[0])) {
+      throw new Error("Chief's answer has no one unwithdrawn audit line holding its hash");
+    }
+    // The extra-pass cap, mirroring `extraPassSpent` in .agents/herdr/fabraik-queue/queue.mjs.
+    if (chiefCheckpoint(ask, record).checkpoint === EXTRA_PASS && lines.some((line) => line.event === 'answered'
+        && line.checkpoint === EXTRA_PASS && line.askId !== ask.id && line.repository === ask.repository
+        && line.worktree === ask.worktree && line.card === ask.card && !withdrawn(line))) throw new Error(EXTRA_PASS_SPENT);
+    duringTake();
+    writeAtomic(join(folder, 'taken.json'), `${JSON.stringify({ takenAt: now() })}\n`);
+    return true;
+  });
+}
+
+// Runs `work` holding the queue's write lock `<queue>/write.lock`, or returns false where another holder keeps it past the
+// wait. Mirrors `withWriteLock` in .agents/herdr/fabraik-queue/queue.mjs, its protocol and times, so the hook's take and the
+// queue's writes, `delegate off` among them, are ordered.
+function withQueueLock(queue, work) {
+  if (!lstatSync(queue).isDirectory()) throw new Error(`${queue} is not a real folder`);
+  const lock = join(queue, 'write.lock');
+  const giveUp = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+    }
+    let held;
+    try {
+      held = Date.now() - statSync(lock).mtimeMs;
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') continue;
+      throw error;
+    }
+    if (held > LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
+    else if (Date.now() >= giveUp) return false;
+    else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_RETRY_MS);
+  }
+  try {
+    return work();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 // --- After the tool ------------------------------------------------------------------------------------------------
 
