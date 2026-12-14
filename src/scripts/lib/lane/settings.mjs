@@ -1,5 +1,5 @@
-// settings.mjs — the lane engine's settings recognizers, and the judges they run, moved intact from the two retired gate
-// helpers (`docs-route.mjs`, `init-docs-route.mjs`); only their interfaces changed.
+// settings.mjs — the lane engine's settings recognizers, and the judges they run, moved intact from the two gate
+// helpers the lane engine replaced; only their interfaces changed.
 //
 //   settingsSave   claims a change to the settings file by the judge the policy's `settingsSave` selects: `render`, an
 //                  adopter's save whose other paths are exactly the seats and manifest the settings render, or

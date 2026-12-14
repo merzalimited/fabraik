@@ -838,7 +838,8 @@ const HOME_COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const LOCK = '.agents/fabraik-lock.json';
 const PROJECT_LIST = '.agents/home-projects.json';
 const SETTINGS = '.agents/factory-settings.json';
-const HOME_PATHS = [LOCK, SETTINGS, PROJECT_LIST].sort();
+const LANE_POLICY = '.agents/lane-policy.json';
+const HOME_PATHS = [LOCK, SETTINGS, PROJECT_LIST, LANE_POLICY].sort();
 const PROJECT_LIST_BYTES = '{"projects":[]}\n';
 const SETTINGS_BYTES = '{\n  "version": 1,\n  "seats": {}\n}\n';
 const HOME_FILES = [
@@ -907,7 +908,7 @@ function assertCache(fx, release) {
   }
 }
 
-test('fabraik init --home TAG commits only the lock and the two policy files and builds a read-only cache under the asset digest', (t) => {
+test('fabraik init --home TAG commits only the lock and the three policy files and builds a read-only cache under the asset digest', (t) => {
   const release = homeRelease();
   const fx = homeScratch(t, release);
   writeFileSync(join(fx.target, 'unrelated.txt'), 'staged before the run\n');
