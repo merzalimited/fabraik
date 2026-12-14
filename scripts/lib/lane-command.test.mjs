@@ -618,9 +618,10 @@ test('ANTI-REGRESSION lane verdict: an inherited GIT_DIR never redirects the jud
 test('lane gate: a refused path holding a newline prints one escaped line', async (t) => {
   const repo = repository(t);
   const path = 'docs/a\nb.md';
-  // Staged by its blob, so the fixture needs no file system that admits a newline in a name.
+  // Staged by its blob, so the fixture needs no file system that admits a newline in a name; Git for Windows refuses
+  // such an index path while core.protectNTFS is on.
   const blob = repo.git(['hash-object', '-w', '--stdin'], 'note\n').stdout.toString().trim();
-  repo.command('update-index', '--add', '--cacheinfo', `100644,${blob},${path}`);
+  repo.command('-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${blob},${path}`);
   repo.command('-c', 'commit.gpgSign=false', 'commit', '-qm', 'newline');
   const head = repo.command('rev-parse', 'HEAD');
 
@@ -634,7 +635,7 @@ test('lane gate: a refused path holding a newline prints one escaped line', asyn
   const chained = repository(t);
   const instruction = '.agents/a\nb.md';
   const linking = chained.git(['hash-object', '-w', '--stdin'], 'Read [the guide](docs/guide.md).\n').stdout.toString().trim();
-  chained.command('update-index', '--add', '--cacheinfo', `100644,${linking},${instruction}`);
+  chained.command('-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${linking},${instruction}`);
   chained.write('docs/guide.md', 'guide\n');
   chained.command('add', 'docs/guide.md');
   chained.command('-c', 'commit.gpgSign=false', 'commit', '-qm', 'linked');

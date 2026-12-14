@@ -60,9 +60,9 @@ jobs:
           node scripts/fabraik.mjs init --home v0.21.0 --target "$home" || status=$?
           [ "$status" -eq 0 ] || fail "init --home v0.21.0 exited $status, expected 0"
 
-          expected=$'.agents/fabraik-lock.json\n.agents/factory-settings.json\n.agents/home-projects.json'
+          expected=$'.agents/fabraik-lock.json\n.agents/factory-settings.json\n.agents/home-projects.json\n.agents/lane-policy.json'
           committed=$(git -C "$home" ls-tree -r --name-only HEAD | sort)
-          [ "$committed" = "$expected" ] || fail "the Home commit holds $(printf '%s' "$committed" | tr '\n' ' ') instead of the three Home files"
+          [ "$committed" = "$expected" ] || fail "the Home commit holds $(printf '%s' "$committed" | tr '\n' ' ') instead of the four Home files"
 
           status=0
           out=$(node scripts/fabraik.mjs check --target "$home" 2>&1) || status=$?
