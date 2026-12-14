@@ -36,9 +36,9 @@ export function repositoryPath(source, sourcePrefix = SITE_SOURCE_PREFIX) {
   throw new Error(`Unexpected doc source ${JSON.stringify(source)}; expected ${sourcePrefix}<repository path> or ${SITE_LOCAL_PREFIX}<site path>`);
 }
 
-// A repository other than the manifest's canonical one (`sharedFrom` names it) holds no `src/` original: a release update
-// replaces each shared file, so the change belongs in the canonical repository.
-export function ruleSource(docPath, { sharedPaths, vendoredSkills, runtimes, sharedFrom }) {
+// A repository other than the manifest's canonical one (`installed`, with `sharedFrom` naming the canonical one) holds no
+// `src/` original: a release update replaces each shared file, so the change belongs in the canonical repository.
+export function ruleSource(docPath, { sharedPaths, vendoredSkills, runtimes, installed, sharedFrom }) {
   const skill = SKILL_PATH.exec(docPath);
   const seat = SEAT_PATH.exec(docPath);
   /** @type {{ path: string, runtime: 'Claude Code' | 'Codex' | null }[]} */
@@ -60,7 +60,7 @@ export function ruleSource(docPath, { sharedPaths, vendoredSkills, runtimes, sha
   const vendored = skill !== null && vendoredSkills.includes(skill[2]);
   // `src/` holds no `.claude/skills/` tree: the skill originals live in the source tree's one skills folder only.
   const original = ({ path }) => (sharedPaths.includes(path) ? `src/${path.replace(/^\.claude\/skills\//, '.agents/skills/')}` : path);
-  if (sharedFrom !== null && !vendored && read.some(({ path }) => sharedPaths.includes(path))) {
+  if (installed && !vendored && read.some(({ path }) => sharedPaths.includes(path))) {
     return docPath === 'AGENTS.md'
       ? { read, edit: [docPath], note: 'installed-region' }
       : { read, edit: [], note: 'installed', from: sharedFrom };
@@ -98,6 +98,42 @@ export function sourceNotes(docPath, fields) {
   const { ids, folders } = fields.agentsNotePlaces;
   const agentsNote = ids.some((id) => `${id}.md` === docPath) || folders.some((folder) => docPath.startsWith(`${folder}/`));
   return { agentsNote, sourceLink: !agentsNote || /** @type {(string | null)[]} */ (['vendored', 'installed']).includes(ruleSource(docPath, fields).note) };
+}
+
+export const SOURCE_NOTES_PLUGIN = 'fabraik-source-notes';
+
+// The workflow fields the agents notes on the rendered pages use, and no others: the browser receives these, never the
+// full fields. A page's note decides which shared paths, vendored skills, runtimes and canonical name it reads.
+export function noteFields(fields, docPaths) {
+  const noted = docPaths.filter((docPath) => sourceNotes(docPath, fields).agentsNote);
+  const sources = noted.map((docPath) => ({ docPath, source: ruleSource(docPath, fields) }));
+  const readPaths = new Set(sources.flatMap(({ source }) => source.read.map(({ path }) => path)));
+  const skillFolders = new Set(noted.map((docPath) => SKILL_PATH.exec(docPath)?.[2]));
+  const installedNote = sources.some(({ source }) => source.note === 'installed' || source.note === 'installed-region');
+  return {
+    sharedPaths: fields.sharedPaths.filter((path) => readPaths.has(path)),
+    vendoredSkills: fields.vendoredSkills.filter((name) => skillFolders.has(name)),
+    runtimes: noted.some((docPath) => SKILL_PATH.test(docPath) || SEAT_PATH.test(docPath)) ? fields.runtimes : [],
+    installed: fields.installed && installedNote,
+    sharedFrom: sources.some(({ source }) => source.note === 'installed') ? fields.sharedFrom : null,
+    agentsNotePlaces: fields.agentsNotePlaces,
+  };
+}
+
+// A Docusaurus plugin (a function, as the configuration lists it) that hands the pages noteFields of the documents the docs plugin rendered as its global data. The
+// full fields stay in this closure, because the generator serialises the whole site configuration.
+export function sourceNotesPlugin(fields, sourcePrefix) {
+  const plugin = () => ({
+    name: SOURCE_NOTES_PLUGIN,
+    async allContentLoaded({ allContent, actions: { setGlobalData } }) {
+      const { loadedVersions } = allContent['docusaurus-plugin-content-docs'].default;
+      const docPaths = loadedVersions.flatMap((version) => version.docs.map((doc) => repositoryPath(doc.source, sourcePrefix)));
+      setGlobalData(noteFields(fields, docPaths));
+    },
+  });
+  // The generator serialises the site config with JSON, which drops a function and every property on it, so the fields stay build-time only.
+  plugin.sourceFields = fields;
+  return plugin;
 }
 
 const joinAnd = (parts) => parts.flatMap((part, index) => (index === 0 ? [part] : [' and ', part]));
