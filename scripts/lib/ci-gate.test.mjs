@@ -1596,6 +1596,8 @@ if (shape === 'extra-key') verdict.extra = true;
 if (shape === 'release-notes') Object.assign(verdict, { route: 'release-notes', kinds: ['prose'] });
 if (shape === 'sign-off') verdict.lane = 'sign-off';
 if (shape === 'null-policy') verdict.binding.policy = null;
+if (shape === 'policy-not-hash') verdict.binding.policy = 'policy';
+if (shape === 'kind-code') verdict.kinds = ['code'];
 process.stdout.write(shape === 'not-json' ? 'not json\\n' : JSON.stringify(verdict) + '\\n');
 if (shape === 'exit-1') process.exitCode = 1;
 `;
@@ -1723,6 +1725,8 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
     ['a stub reporting route release-notes', stub('release-notes'), NOT_INERT_VERDICT],
     ['a stub reporting lane sign-off', stub('sign-off'), NOT_INERT_VERDICT],
     ['a stub binding a null policy', stub('null-policy'), NOT_INERT_VERDICT],
+    ['a stub binding a policy that is not a hash', stub('policy-not-hash'), NOT_INERT_VERDICT],
+    ['a stub reporting kind code', stub('kind-code'), NOT_INERT_VERDICT],
     ['a stub exiting 1', stub('exit-1'), 'the lane engine failed'],
     ['a stub printing no JSON', stub('not-json'), 'the verdict could not be read'],
   ];
