@@ -1107,12 +1107,12 @@ function readAttemptSeats(expectedCwd, attemptDir, attemptName) {
   return { attempt: attemptName, seats, isFocusedFollowUp, promptFailures, recordedCauses };
 }
 
-function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair, codexNativeVerified }) {
+function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair, codexNativeVerified, gitEnv }) {
   if (tier === 'document' && requestedAttempts.length === 0) {
     return { status: 'reusable', reason: 'document tier (self-review)', seats: [], attempts: [], evidencedSupplementalOutage: null };
   }
   const expectedCwd = longRealpath(root);
-  const crossReviewRoot = join(jobWorklogDir(expectedCwd), `${branch}-cross-review`);
+  const crossReviewRoot = join(jobWorklogDir(expectedCwd, gitEnv), `${branch}-cross-review`);
 
   /** @type {string[]} */
   let candidateNames = [];
@@ -1299,10 +1299,10 @@ function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair
 
 /**
  * Reads and parses the job's worklog; a missing default worklog is `worklogAbsent`, a missing named one is invalid input.
- * @param {string} root @param {string} branch @param {string | null} named @param {string} cwd
+ * @param {string} root @param {string} branch @param {string | null} named @param {string} cwd @param {NodeJS.ProcessEnv} gitEnv
  */
-function loadWorklog(root, branch, named, cwd) {
-  const worklogPath = named ? resolve(cwd, named) : join(jobWorklogDir(root), worklogFileName(branch));
+function loadWorklog(root, branch, named, cwd, gitEnv) {
+  const worklogPath = named ? resolve(cwd, named) : join(jobWorklogDir(root, gitEnv), worklogFileName(branch));
   let worklogText = '';
   let worklogAbsent = false;
   try {
@@ -1532,7 +1532,7 @@ function laneOf(root, env) {
   if (!isCommitId(head)) throw new InputError('unreadable git repository state (HEAD)');
   let job;
   try {
-    job = admittedHomeJob(root);
+    job = admittedHomeJob(root, env);
   } catch (error) {
     throw new InputError(messageOf(error));
   }
@@ -1722,7 +1722,7 @@ function runPreReview({ evidence, pending, worklog }, before, { cwd, gitEnv, lan
   const base = lane.productMain === null ? '' : gitRun(cwd, gitEnv, ['merge-base', lane.productMain, lane.head])?.trim() ?? '';
   if (!COMMIT_RE.test(base)) throw new InputError('unreadable git repository state (no merge base with origin/main)');
   const convergence = readOwedConvergenceChecks(before.root, base, gitEnv, lane);
-  const { parsedLog, worklogAbsent } = loadWorklog(before.root, before.branch, worklog, cwd);
+  const { parsedLog, worklogAbsent } = loadWorklog(before.root, before.branch, worklog, cwd, gitEnv);
   const receiptAt = new Map(parsedLog.receipts.map((receipt) => [receipt.line, receipt]));
   const triplets = declaration.mutations.map((mutation, index) => {
     const [pass, red, restored] = MUTATION_RECEIPTS.map((name) => {
@@ -1938,8 +1938,8 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       // Read review authorization and add-on settings from fetched origin/main, a home job's from its home's, so a job
       // cannot relax its own bar.
       try {
-        const home = homeJobOf(root)?.home;
-        const fetched = home !== undefined ? readJobPolicy({ cwd: root, home }) : readFetchedSettings({
+        const home = homeJobOf(root, undefined, gitEnv)?.home;
+        const fetched = home !== undefined ? readJobPolicy({ cwd: root, home, env: gitEnv }) : readFetchedSettings({
           git: (gitArgs) => {
             const out = gitRun(cwd, gitEnv, gitArgs);
             if (out === null) throw new Error(`git ${gitArgs[0] ?? ''} failed`);
@@ -1953,7 +1953,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       }
     }
 
-    const { worklogPath, worklogAbsent, parsedLog } = loadWorklog(root, before.branch, opts.worklog, cwd);
+    const { worklogPath, worklogAbsent, parsedLog } = loadWorklog(root, before.branch, opts.worklog, cwd, gitEnv);
 
     const publishedReceipts = selectPublishedReceipts(parsedLog.receipts, opts.publishLines);
     const evaluation = evaluateChecks({
@@ -1975,7 +1975,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
         ? { status: 'owed', reason: 'working tree is dirty; pull request review evidence requires a clean tree', seats: [], attempts: [], evidencedSupplementalOutage: null }
         : inspectReviews({
           root, branch: before.branch, head: before.head, tier,
-          requestedAttempts: opts.reviewAttempts, needsPair, codexNativeVerified: opts.codexNativeVerified,
+          requestedAttempts: opts.reviewAttempts, needsPair, codexNativeVerified: opts.codexNativeVerified, gitEnv,
         });
 
     const after = readGitSnapshot(cwd, gitEnv);

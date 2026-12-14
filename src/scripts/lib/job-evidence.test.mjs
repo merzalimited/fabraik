@@ -2189,8 +2189,8 @@ test('ANTI-REGRESSION job-evidence: a Home checkout the Home admits is still adm
     policy: sha256(`${HOME_LANE_POLICY}\0enrolled`),
   })} homeMain=${git(home, 'rev-parse', 'origin/main')} release=${HOME_LOCK.digest}`;
   assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
-  const heads = said(run).split('\n').filter((text) => text.startsWith('Head: ')).map((text) => text.split(' ')[1]);
-  assert.deepEqual(heads, [head], said(run));
+  const report = JSON.parse(run.stdout.slice(0, run.stdout.lastIndexOf('}') + 1));
+  assert.equal(report.head, head, said(run));
 });
 
 // Fixtures for `--pre-review`: a worklog of one mutation triplet (pass, red, restored on lines 1 to 3) and a declaration file.
