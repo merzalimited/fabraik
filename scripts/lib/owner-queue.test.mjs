@@ -2955,6 +2955,65 @@ test("ANTI-REGRESSION: approve-settings writes the owner's settings approval onl
   assert.deepEqual(entered, shapes.map((args) => ({ args, code: 2, stdout: '', usage: true, calls: 0 })));
 });
 
+// new behaviour: `approve-settings` writes only on the head the pull request still has, and only for a change that is
+// still held. The repository is the one the test above builds: held is a Tier 4 settings change, held2 another one, both
+// held under the same policy, and clear is a change that is not held. A pull request that reports held2 while he was
+// shown held is refused by the head comparison alone, since both are real local commits whose change is held; a clear
+// change whose head already carries his approval at the current policy as its latest status is refused, not reported
+// as already approved; the matching held head with no earlier approval writes once. The expected outcomes come from
+// card #275's acceptance criteria 2 and 3 and the plan's Design (the writer's order and refusals).
+test("ANTI-REGRESSION: approve-settings refuses a head the pull request has moved from, and a change no longer held despite an earlier approval", async (t) => {
+  const fake = installFakeGh('owner-queue-settings-', SETTINGS_GH);
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-settings-repo-')));
+  t.after(() => {
+    fake.cleanup();
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  const settingsPath = '.agents/factory-settings.json';
+  realGit(cwd, 'init', '-q', '-b', 'main');
+  mkdirSync(join(cwd, '.agents'));
+  mkdirSync(join(cwd, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(join(cwd, settingsPath), '{"version":1,"waitForOwner":"when-needed"}');
+  copyFileSync(new URL('./runtimes.mjs', import.meta.url), join(cwd, 'scripts', 'lib', 'runtimes.mjs'));
+  realGit(cwd, 'add', '.');
+  realGit(cwd, 'commit', '-q', '-m', 'main');
+  realGit(cwd, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const changed = (text) => {
+    writeFileSync(join(cwd, settingsPath), text);
+    realGit(cwd, 'commit', '-q', '-am', text);
+    const head = realGit(cwd, 'rev-parse', 'HEAD');
+    realGit(cwd, 'reset', '-q', '--hard', 'origin/main');
+    return head;
+  };
+  const clear = changed('{"version":1,"waitForOwner":"always"}');
+  const held = changed('{"version":1,"waitForOwner":"when-needed","greptile":true}');
+  const moved = changed('{"greptile":true,"version":1,"waitForOwner":"when-needed"}');
+  const { settingsVerdict } = await import('./merge-evidence.mjs');
+  const git = (args) => realGit(cwd, ...args);
+  const verdicts = Object.fromEntries(Object.entries({ clear, held, moved }).map(([name, head]) =>
+    [name, settingsVerdict({ git, head, repository: { nameWithOwner: BOARD_SLUG } })]));
+  assert.deepEqual([verdicts.clear.change, verdicts.held.change, verdicts.moved.change], ['clear', 'held', 'held'], 'the fixture heads');
+  const policy = String(verdicts.held.policy);
+  assert.match(policy, /^[0-9a-f]{64}$/);
+  assert.deepEqual([verdicts.moved.policy, verdicts.clear.policy], [policy, policy], 'one policy for every head');
+  const approvalStatus = { context: 'fabraik/owner-settings', state: 'success', description: `Owner approved settings change at policy ${policy}`, target_url: null };
+  const run = (head, /** @type {{ pullHead?: string, statuses?: object[] }} */ { pullHead = head, statuses = [] } = {}) => {
+    const calls = fake.newCallsFile();
+    const replies = { slug: BOARD_SLUG, pull: { number: 913, state: 'OPEN', cross: false, base: 'main', head: pullHead }, status: { sha: pullHead, total_count: statuses.length, statuses } };
+    const done = spawnSync(process.execPath, [toolkit.script('owner-queue.mjs'), 'approve-settings', '--pull=913', `--head=${head}`, `--base=${policy}`], {
+      cwd, encoding: 'utf8', timeout: 30_000, env: fake.env({ SETTINGS_REPLIES: JSON.stringify(replies), SETTINGS_CALLS: calls }),
+    });
+    const recorded = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+    return { code: done.status, stdout: done.stdout, stderr: done.stderr, writes: recorded.filter(({ kind }) => kind === 'write').length };
+  };
+  const refusal = ({ code, stdout, stderr, writes }) => ({ code, writes, stdout, oneLine: /^owner-queue: [^\n]+\n?$/.test(stderr) });
+
+  assert.deepEqual(refusal(run(held, { pullHead: moved })), { code: 1, writes: 0, stdout: '', oneLine: true }, 'the pull request has moved to another held head');
+  assert.deepEqual(refusal(run(clear, { statuses: [approvalStatus] })), { code: 1, writes: 0, stdout: '', oneLine: true }, 'a change no longer held, with an earlier approval');
+  const control = run(held);
+  assert.deepEqual({ code: control.code, writes: control.writes, stderr: control.stderr }, { code: 0, writes: 1, stderr: '' }, 'the matching held head writes once');
+});
+
 // The wire pair runs the panel's real commands,`queue.mjs refresh` and then `queue.mjs act`, on a Herdr home whose
 // machine record lists the toolkit copy, whose `scripts/owner-queue.mjs` reads through a fake `gh`. The fake answers
 // the reads, both card reads, the Status field read, the item lookup by card number and the pull requests associated
