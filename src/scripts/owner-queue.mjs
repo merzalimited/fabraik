@@ -50,12 +50,10 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
 import { configuredTracker } from './lib/board.mjs';
-import { longRealpath } from './lib/factory-sync.mjs';
 import { ghExec, ghStart, readGitHubLogin } from './lib/gh-exec.mjs';
 import { herdrCommand } from './lib/board-claim.mjs';
 import { relayToCoordinator } from './lib/coordinator.mjs';
-import { coordinatedHomeProjects, localHomeProject, workingHome } from './lib/home-project.mjs';
-import { sameFolder } from './lib/job-cards.mjs';
+import { coordinatedHomeProjects, enrolledProject, workingHome } from './lib/home-project.mjs';
 import { readCoordinator } from './lib/merge-evidence.mjs';
 import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } from './lib/owner-queue.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
@@ -197,20 +195,6 @@ function readReport(args) {
   const values = strictValues(args, REPORT_OPTIONS);
   if (values === null || !COMMIT.test(values.sha ?? '')) return null;
   return withEnrolled(values, { sha: values.sha });
-}
-
-// The enrolled project `name` of the Home the working directory is in: listed, coordinated and its clone's origin the
-// listed repository, as localHomeProject checks with no GitHub read, and its clone the folder `clone` names.
-function enrolledProject({ project: name, clone }) {
-  const listed = localHomeProject({ home: workingHome(), name });
-  let same;
-  try {
-    same = sameFolder(longRealpath(clone), longRealpath(listed.root), process.platform);
-  } catch {
-    same = false;
-  }
-  if (!same) throw new Error(`--clone ${clone} is not project "${name}"'s clone ${listed.root}`);
-  return listed;
 }
 
 // The exit code, or for `report`, `relay` and the queue document read a promise of it, the verbs that wait on another

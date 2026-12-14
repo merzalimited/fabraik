@@ -2,12 +2,12 @@
 
 The Inbox is the Fabraik Queue panel's home view. It opens in the panel area of the `fabraik` layout and lists the
 sessions that need the owner as cards on a recessed list, then the answered ones under Handled and the ones running as
-flat rows. Its header holds the Decisions and Floor controls that open the other views.
+flat rows. Its header holds the Decisions, Floor and Settings controls that open the other views.
 
 ## Sub-features
 
-- `inbox.header`: the hero, "<n> need you" while a session waits and "Inbox" when none does, and the Decisions and
-  Floor controls.
+- `inbox.header`: the hero, "<n> need you" while a session waits and "Inbox" when none does, and the Decisions, Floor and Settings
+  controls, Settings opening the Settings view over the window.
 - `inbox.needs`: the Needs you cards, each with its kind's coloured bar and pill, or "Nobody needs you. N running."
   when no session waits.
 - `inbox.handled`: the Handled section. Answer a card, see it leave Needs you and appear under Handled with its
@@ -19,7 +19,7 @@ flat rows. Its header holds the Decisions and Floor controls that open the other
 
 - After the install's switch to the `fabraik` layout, press the Inbox button beside Files in the tab bar. The Inbox
   opens in the panel area at the window's right.
-- Close on a Decisions, Floor or Board overlay returns to it.
+- Close on a Decisions, Floor, Board or Settings overlay returns to it.
 
 ## Driving it with the private sway seat
 

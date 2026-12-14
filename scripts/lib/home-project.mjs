@@ -441,6 +441,20 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
   };
 }
 
+// The enrolled project `name` of the Home the working directory is in: listed, coordinated and its clone's origin the
+// listed repository, as localHomeProject checks with no GitHub read, and its clone the folder `clone` names.
+export function enrolledProject({ project: name, clone }) {
+  const listed = localHomeProject({ home: workingHome(), name });
+  let same;
+  try {
+    same = sameFolder(longRealpath(clone), longRealpath(listed.root), process.platform);
+  } catch {
+    same = false;
+  }
+  if (!same) throw new Error(`--clone ${clone} is not project "${name}"'s clone ${listed.root}`);
+  return listed;
+}
+
 /** @param {HomeProjectEntry} entry @param {CardKinds} configured @param {BoardIdentity | undefined} identity
  * @param {(cause: string) => Error} refuse */
 function entryCardKinds(entry, configured, identity, refuse) {

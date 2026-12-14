@@ -31,25 +31,25 @@ A deliver menu offers its Yes only where the saved queue holds the decision card
 Where it holds none or an older one, the menu offers "No, put aside" and the control "Read it in Decisions". That
 control opens Decisions to make the read.
 
-Decisions, Floor and Board open over the window and close with Esc or Close. Each view's header has the tabs Decisions, Floor and Board, which switch between the views, and shows when it read,
+Decisions, Floor, Board and Settings open over the window and close with Esc or Close. Each view's header has the tabs Decisions, Floor, Board and Settings, which switch between the views, and shows when it read,
 as "Read at 14:02", with Refresh and Close. Decisions lists the waiting cards in a rail, split into "Holding up work"
 and "When you can", with the projects and their Coordinators in a dock at its foot. It shows the selected card
-beside the rail; `j` and `k` move the selection. Each view reads the tracker on its own. A view that opens within 30 seconds of the start of a clean
-read draws that read with its "Read at" time and skips the tracker read; a Board so opened still reads its merge
-reports. A clean read is one with no problem line, no board or part of a board it could not read, and no failed read
-recorded after it. Any other view reads the tracker as it opens,
-even while another view's read still runs. Such a view shows no change made since its read, a move made in another
-view included, until Refresh, and every answer and move still checks the card's live state before it writes. Refresh
-stays pressable while a read runs, with "Reading" before the read time. A press then queues one more read in that
-view, however often it is pressed, which starts once the running read ends, and the view says "Reading, one more
-queued". Closing a view drops the read it queued, and a read it began still finishes and saves its result. A press
-of Refresh, Read it in Decisions, a card's sheet as it opens, a move or Show me first press on the Board, a waiting
-menu answer sent in a view and a picked retro proposal each take a read that begins after them. Other answers keep
-their receipt until the next read confirms it. After a failed read, the Refresh icon is drawn in the blocked colour
-beside its "Refresh failed:" line. The saved queue records the failure, so a view opened later shows the line too.
-A retry shows "Reading" like any read, and the line stays until a read succeeds. A failure Herdr reports before the
-queue could finish, or one met before any queue was saved or while another write or a leftover lock held it, shows
-only in the view that met it, and a view opened then may draw a recent clean read without it.
+beside the rail; `j` and `k` move the selection. Decisions, Floor and Board each read the tracker on their own. One
+that opens within 30 seconds of the start of a clean read draws that read with its "Read at" time and skips the
+tracker read; a Board so opened still reads its merge reports. A clean read is one with no problem line, no board or
+part of a board it could not read, and no failed read recorded after it. Any other of them reads the tracker as it opens, even while another view's read still runs. Such a view
+shows no change made since its read, a move made in another view included, until Refresh, and every answer and move
+still checks the card's live state before it writes. In those views Refresh stays pressable while a read runs, with
+"Reading" before the read time. A press then queues one more read in that view, however often it is pressed, which
+starts once the running read ends, and the view says "Reading, one more queued". Closing a view drops the read it
+queued, and a read it began still finishes and saves its result. A press of Refresh, Read it in Decisions, a card's
+sheet as it opens, a move or Show me first press on the Board, a waiting menu answer sent in a view and a picked
+retro proposal each take a read that begins after them. Other answers keep their receipt until the next read confirms
+it. After a failed read, the Refresh icon is drawn in the blocked colour beside its "Refresh failed:" line. The saved
+queue records the failure, so a view opened later shows the line too. A retry shows "Reading" like any read, and the
+line stays until a read succeeds. A failure Herdr reports before the queue could finish, or one met before any queue
+was saved or while another write or a leftover lock held it, shows only in the view that met it, and a view opened
+then may draw a recent clean read without it.
 
 Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "card 12, waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "wait time not recorded". A menu whose ask time cannot be read says "wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.
 
@@ -62,6 +62,17 @@ project", "No Coordinator tab in this project's space" or "Coordinator not runni
 "Coordinator state unread: <cause>". A Board shows its own project's problem lines and the lines that belong to the whole
 machine, never another project's. Where the read holds no board for the project, it says "No board read for this
 project".
+
+Settings shows and changes the settings the project's own files hold, in two sections. This machine holds the cap on
+agents running at once, which saves at once and applies on this machine only. Seats lists each project's seats by
+runtime, Claude Code or Codex, with their model, effort and turn limit. Opening a seat edits its draft, and one Save
+commits every staged seat of the project to `main` in one commit. A seat's change applies to next jobs; running jobs
+stay pinned. Settings reads each project's `main` as the view opens, on Refresh and once after a save, never on a timer,
+and keeps your unsaved drafts through a read, dropping any change `main` already holds. It runs one read at a time:
+Refresh takes no press while a read or a save runs, and Save none while a read runs. A project whose settings cannot
+be read, or whose Fabraik release has no settings reader, shows a "Problem:" line while the others are drawn, as does
+a Home whose project list cannot be read. A failed save shows "Save failed:" and its cause with Retry, and keeps your
+drafts.
 
 ## What the panel gathers
 
@@ -78,6 +89,10 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
   A project that a registered Home enrolls is read through that Home's `owner-queue.mjs`, never a script in its clone: the
   Home's project list names the clone, and the Home reads its board and merge reports. A clone that is also registered on
   its own is read once, through its Home.
+- **Settings.** Each repository's `scripts/settings.mjs` reads and saves its settings. A project that a registered Home
+  enrolls runs the Home's `scripts/settings.mjs` with `--project` and `--clone`, never a script in its clone, and a save
+  reaches `main` through the same writer the settings command uses. The machine cap is written through the script that
+  serves the first registered repository: its own, or its Home's where a Home enrolls it.
 - **Card claims.** The newest comment on a card that begins with `Claim:`. It names the machine and runtime that took the
   card.
 

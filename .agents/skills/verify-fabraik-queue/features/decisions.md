@@ -9,7 +9,7 @@ project's Coordinator line.
 - `decisions.project`: a dock row per project the panel reads, named by its folder.
 - `decisions.coordinator`: the Coordinator line, such as "Coordinator working" or "No Herdr space for this project".
 - `decisions.waiting`: each waiting card, how long it has waited and the agent that holds it.
-- `decisions.tabs`: the header's Decisions, Floor and Board tabs.
+- `decisions.tabs`: the header's Decisions, Floor, Board and Settings tabs.
 
 ## How to get to it (user POV)
 

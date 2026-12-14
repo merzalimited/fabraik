@@ -24,10 +24,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { starterDirectDocsGate } from './init-project-files.mjs';
 import { fixtureShell } from './posix-shell.mjs';
 
@@ -132,11 +132,12 @@ function write(path, content, mode) {
  * Runs `fn` over a scratch bare remote and a checkout of it. `canonical` makes the origin github.com/owner/canonical
  * in ssh form, which the manifest names, and adds the seats' src/ sources; otherwise the origin is the remote's path.
  * `gate` is the gate main carries: Fabraik's real one, an adopter's stock one, or a stub that refuses every push.
- * `repoName` is the checkout's folder name.
+ * `repoName` is the checkout's folder name. An `fn` that returns a promise keeps the scratch folders until it settles.
  */
 function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' }, fn) {
   // realpathSync(tmpdir()): on macOS os.tmpdir() is a symlink, and git prints worktree paths resolved.
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'settings-save-'));
+  let settling = false;
   try {
     const remote = join(root, CANONICAL);
     const repo = join(root, repoName);
@@ -205,7 +206,7 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
 
     const save = (extraEnv, edits) => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'main', ...edits], { cwd: repo, encoding: 'utf8', env: { ...env, ...extraEnv } });
 
-    fn({
+    const outcome = fn({
       root,
       env,
       commonDir,
@@ -253,12 +254,137 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
         assert.equal(ok(repo, ['for-each-ref', 'refs/fabraik-settings/']), '', `${label}: private refs`);
       },
     });
+    if (outcome instanceof Promise) {
+      settling = true;
+      return outcome.finally(() => rmSync(root, { recursive: true, force: true }));
+    }
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    if (!settling) rmSync(root, { recursive: true, force: true });
   }
 }
 
 const output = (result) => `${result.stdout}${result.stderr}`;
+
+// new behaviour
+test('settings state prints fetched main\'s seats and the cap after fetching origin, and fails loudly when origin cannot be fetched', () => {
+  withSaveRemote({}, ({ repo, remote, root, env, ok, remoteMain, advanceMain }) => {
+    const state = () => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'state'], { cwd: repo, encoding: 'utf8', env });
+    // Main moves on after the checkout was made, so only a fetch of origin lets the read see the new commit.
+    const advanced = advanceMain(() => write(join(repo, 'docs/note.md'), 'note\n'));
+    assert.equal(advanced, remoteMain());
+    const read = state();
+    assert.equal(read.status, 0, output(read));
+    assert.equal(read.stdout.trimEnd().split('\n').length, 1, 'one JSON line');
+    const document = JSON.parse(read.stdout);
+    assert.deepEqual(Object.keys(document).sort(), ['cap', 'project', 'readAt', 'schema']);
+    assert.equal(document.project.oid, ok(remote, ['rev-parse', 'main']));
+    // The seats' values as the fixture writes them, and the default cap.
+    assert.equal(document.cap, 5);
+    const seats = Object.fromEntries(document.project.seats.map(({ runtime, seat, shipped }) => [`${runtime}.${seat}`, shipped]));
+    assert.equal(seats['claude.explorer'].model, 'sonnet');
+    assert.equal(seats['claude.explorer'].effort, 'low');
+    assert.equal(seats['claude.explorer'].maxTurns, 20);
+    assert.equal(seats['codex.explorer'].model, 'gpt-6-luna');
+
+    // Origin that cannot be fetched fails loudly: exit 1, the cause on stderr and no project on stdout.
+    renameSync(remote, join(root, 'moved-aside'));
+    const failed = state();
+    assert.equal(failed.status, 1, output(failed));
+    assert.ok(!failed.stdout.includes('"project"'), failed.stdout);
+    assert.match(failed.stderr, /^settings: /m);
+  });
+});
+
+// The machine's lead file under the fixture's XDG_CONFIG_HOME, written as `text`.
+const writeLead = (env, text) => write(join(env.XDG_CONFIG_HOME, 'fabraik', 'lead.json'), text);
+
+// Card #104 claim T: a fetch of origin that outruns its bound is a failed fetch, so the reader gives up on the project and
+// still prints the cap. The fixture's origin stalls before serving; the bound is shortened in process through `main`.
+// Limits repair R2: the call runs under the fixture environment, so the fetch inherits no runner `GIT_*` variable that
+// could make git refuse at once.
+// new behaviour
+test('settings state gives up a fetch that outruns its bound and still prints the cap', () => withSaveRemote({}, async ({ repo, env, ok, advanceMain }) => {
+  const { main } = await import(pathToFileURL(join(repo, 'scripts', 'settings.mjs')).href);
+  writeLead(env, '{"cap":3}\n');
+  // The fetch has something to bring only because main moved on, and the origin sleeps before it serves it.
+  advanceMain(() => write(join(repo, 'docs/note.md'), 'note\n'));
+  ok(repo, ['config', 'remote.origin.uploadpack', 'sleep 3; git-upload-pack']);
+  const printed = [];
+  const failed = [];
+
+  const runnerEnv = process.env;
+  process.env = env;
+  let code;
+  try {
+    code = await main(['state'], { root: repo, env, print: (line) => printed.push(line), printError: (line) => failed.push(line), fetchTimeoutMs: 300 });
+  } finally {
+    process.env = runnerEnv;
+  }
+  assert.equal(code, 1, failed.join('\n'));
+  assert.deepEqual(printed.map((line) => JSON.parse(line)), [{ cap: 3 }], 'the cap alone, no project');
+  assert.deepEqual(failed, ['settings: main could not be fetched from origin']);
+}));
+
+// Card #104 review repair, claim H: the cap is read before the fetch and apart from the project.
+// new behaviour
+test('settings state reads the cap apart from the project: a cap problem keeps the seats and a failed fetch still prints the cap', () => {
+  withSaveRemote({}, ({ repo, remote, root, env }) => {
+    const state = () => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'state'], { cwd: repo, encoding: 'utf8', env });
+
+    // A cap the lead file cannot give is the document's cap problem, the seats still printed.
+    writeLead(env, '{"cap":0}\n');
+    const broken = state();
+    assert.equal(broken.status, 0, output(broken));
+    const document = JSON.parse(broken.stdout);
+    assert.equal(typeof document.cap?.problem, 'string', `the cap is a problem: ${JSON.stringify(document.cap)}`);
+    assert.deepEqual(document.project.seats.map(({ runtime, seat }) => `${runtime}.${seat}`).sort(), ['claude.explorer', 'codex.explorer']);
+
+    // A failed fetch still prints the cap the lead file holds, alone, and exits 1 with the cause on stderr.
+    writeLead(env, '{"cap":3}\n');
+    renameSync(remote, join(root, 'moved-aside'));
+    const offline = state();
+    assert.equal(offline.status, 1, output(offline));
+    assert.deepEqual(JSON.parse(offline.stdout), { cap: 3 });
+    assert.match(offline.stderr, /^settings: /m);
+  });
+});
+
+// Card #104 review repair, claim K: the readers' refusals can quote the settings file, so state prints a fixed sentence
+// naming the file in their place. The marker stands for a private value pasted into a field of the wrong shape.
+// new behaviour
+test('settings state never prints the settings file\'s content in a refusal', () => {
+  withSaveRemote({}, ({ repo, env, advanceMain }) => {
+    const MARKER = 'SYNTHETIC_PRIVATE_MARKER';
+    const state = () => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'state'], { cwd: repo, encoding: 'utf8', env });
+
+    writeLead(env, `{"cap":"${MARKER}"}\n`);
+    const capRead = state();
+    assert.ok(!output(capRead).includes(MARKER), `the cap file's content is printed: ${output(capRead)}`);
+    assert.equal(capRead.status, 0, output(capRead));
+    assert.ok(JSON.parse(capRead.stdout).cap.problem.includes('lead.json'), `the cap problem names its file: ${capRead.stdout}`);
+
+    // A lead file that is not JSON, its text carrying the marker.
+    writeLead(env, `{cap: ${MARKER}`);
+    const capText = state();
+    assert.ok(!output(capText).includes(MARKER), `the non-JSON cap file's content is printed: ${output(capText)}`);
+
+    // A project that cannot be read prints the cap alone first: that line must not carry the lead file's content either.
+    writeLead(env, `{"cap":"${MARKER}"}\n`);
+    advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ planApproval: [MARKER] })));
+    const projectRead = state();
+    assert.ok(!output(projectRead).includes(MARKER), `the settings file's content is printed: ${output(projectRead)}`);
+    assert.notEqual(projectRead.status, 0, 'a project that cannot be read fails');
+    assert.ok(projectRead.stderr.includes(SETTINGS_PATH), `the refusal names the settings file: ${projectRead.stderr}`);
+    assert.equal(typeof JSON.parse(projectRead.stdout).cap.problem, 'string', `the pre-failure cap is a problem: ${projectRead.stdout}`);
+
+    // A settings file on main that is not JSON, its text carrying the marker.
+    writeLead(env, '{"cap":3}\n');
+    advanceMain(() => write(join(repo, SETTINGS_PATH), `{planApproval: ${MARKER}`));
+    const projectText = state();
+    assert.ok(!output(projectText).includes(MARKER), `the non-JSON settings file's content is printed: ${output(projectText)}`);
+    assert.notEqual(projectText.status, 0, 'a settings file that is not JSON fails');
+  });
+});
 
 // new behaviour
 test('batched Claude and Codex seats and a gate tightening land as one commit confirmed on main', () => {

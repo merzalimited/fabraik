@@ -24,7 +24,7 @@ for one view.
 - Send Esc with `wtype -k Escape` on the private display.
 - Take each capture after the identity checks, logged through `node scripts/run-log.mjs`, and record the feature and
   entry point with it.
-- Drive the pages in this order, since each starts where the last ends: Inbox, Floor, Board, then Decisions.
+- Drive the pages in this order, since each starts where the last ends: Inbox, Floor, Board, Decisions, then Settings.
 
 ## Pages
 
@@ -32,3 +32,4 @@ for one view.
 - [Floor](floor.md): every project as a row of stage columns, and a card's side sheet.
 - [Board](board.md): one project's five-column board, opened from the Floor.
 - [Decisions](decisions.md): each project's waiting cards and its Coordinator line.
+- [Settings](settings.md): the cap, saved on this machine, and each project's seats, saved to `main` in one commit.

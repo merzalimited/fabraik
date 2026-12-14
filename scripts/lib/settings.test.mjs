@@ -367,3 +367,104 @@ syncBuiltinESMExports();
   assert.equal((linked.stdout + linked.stderr).trimEnd(), HERDR_OFF);
   assertUntouched();
 });
+
+// A checkout of a scratch bare origin whose main holds a project settings file at `waitForOwner`, an empty manifest and
+// a push gate and pre-push hook that admit every push, with its own committer, so a save can land on it.
+function checkoutWith(waitForOwner) {
+  const base = folder();
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))), GIT_CONFIG_GLOBAL: join(base, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  writeFileSync(join(base, 'gitconfig'), '[user]\n\tname = Test\n\temail = test@test.dev\n[commit]\n\tgpgsign = false\n');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
+  const origin = join(base, 'origin.git');
+  const root = join(base, 'clone');
+  git(base, 'init', '-q', '--bare', '-b', 'main', origin);
+  git(base, 'init', '-q', '-b', 'main', root);
+  mkdirSync(join(root, '.agents'));
+  writeFileSync(join(root, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner }));
+  writeFileSync(join(root, '.agents', 'factory-manifest.json'), JSON.stringify({ canonical: 'example/workflow', entries: [] }));
+  const gates = [join('scripts', 'gates', 'pre-push-main'), join('.githooks', 'pre-push')];
+  for (const gate of gates) {
+    mkdirSync(dirname(join(root, gate)), { recursive: true });
+    writeFileSync(join(root, gate), '#!/bin/sh\nexit 0\n');
+  }
+  git(root, 'add', '-A');
+  git(root, 'update-index', '--chmod=+x', ...gates);
+  git(root, 'commit', '-q', '-m', 'main');
+  // The save commits from the process's own environment, so the checkout carries the committer itself.
+  for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@test.dev'], ['commit.gpgsign', 'false']]) git(root, 'config', key, value);
+  git(root, 'remote', 'add', 'origin', origin);
+  git(root, 'push', '-q', 'origin', 'HEAD:main');
+  return { root, oid: git(root, 'rev-parse', 'HEAD'), env };
+}
+
+// new behaviour
+test('settings: --project and --clone target the enrolled clone for state and main, and one without the other is refused', async () => {
+  const target = checkoutWith('when-needed');
+  const working = checkoutWith('on-screen');
+  const env = { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() };
+  const asked = [];
+  const enrolled = (request) => {
+    asked.push(request);
+    return { root: target.root };
+  };
+  const run = async (args) => {
+    const printed = [];
+    const errors = [];
+    const dependencies = { root: working.root, env, enrolled, print: (line) => printed.push(line), printError: (line) => errors.push(line), printProgress: () => {} };
+    const code = await main(args, dependencies);
+    return { code, printed, errors, output: `${JSON.stringify(args)}: ${[...printed, ...errors].join('\n')}` };
+  };
+
+  // The document is the target clone's fetched main, not the working root's.
+  const read = await run(['state', '--project=flowgauge', `--clone=${target.root}`]);
+  assert.equal(read.code, 0, read.output);
+  assert.equal(read.printed.length, 1, read.output);
+  const document = JSON.parse(read.printed[0]);
+  assert.equal(document.project.oid, target.oid);
+  assert.equal(document.project.settings.waitForOwner, 'when-needed');
+  assert.deepEqual(asked, [{ project: 'flowgauge', clone: target.root }]);
+
+  // One of the pair without the other is a usage error, refused before the project is resolved.
+  asked.length = 0;
+  for (const args of [['state', '--project=flowgauge'], ['state', `--clone=${target.root}`], ['main', 'planApproval=true', '--project=flowgauge'], ['main', 'planApproval=true', `--clone=${target.root}`]]) {
+    const refused = await run(args);
+    assert.equal(refused.code, 2, refused.output);
+    assert.deepEqual(refused.printed, [], refused.output);
+    assert.notEqual(refused.errors.join(''), '', refused.output);
+  }
+  assert.deepEqual(asked, []);
+});
+
+// Card #104 review repair, evidence E1: a save through the pair lands on the clone's origin main, not the working root's.
+// new behaviour
+test('settings main through --project and --clone saves to the clone\'s main and leaves the working root\'s main', async () => {
+  const target = checkoutWith('on-screen');
+  const working = checkoutWith('on-screen');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: target.env, encoding: 'utf8' });
+  const originMain = (root) => git(root, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0];
+  const printed = [];
+  const errors = [];
+  // The in-process save spawns git from process.env, which would otherwise inherit the runner's global git configuration.
+  const runnerEnv = process.env;
+  process.env = target.env;
+  let code;
+  try {
+    code = await main(['main', 'planApproval=true', '--project=flowgauge', `--clone=${target.root}`], {
+      root: working.root,
+      env: { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() },
+      enrolled: () => ({ root: target.root }),
+      print: (line) => printed.push(line),
+      printError: (line) => errors.push(line),
+      printProgress: () => {},
+    });
+  } finally {
+    process.env = runnerEnv;
+  }
+  assert.equal(code, 0, [...printed, ...errors].join('\n'));
+  const landed = originMain(target.root);
+  assert.notEqual(landed, target.oid, "the clone's origin main moved");
+  assert.deepEqual(printed, [`Saved to main as ${landed}`]);
+  const settings = JSON.parse(git(target.root, 'show', `${landed}:.agents/factory-settings.json`));
+  assert.equal(settings.planApproval, true, 'the saved commit holds the change');
+  assert.equal(originMain(working.root), working.oid, "the working root's origin main did not move");
+});

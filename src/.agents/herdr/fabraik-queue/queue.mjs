@@ -195,7 +195,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -1546,8 +1546,199 @@ async function readerSource(home, key, repository, { write }) {
     if (index !== -1) throw new Error(`${key}: not read, as its Home's project roster could not be read: ${rosters[index]?.unread}`);
   }
   if (source === undefined) throw new Error(`${key}: the machine record does not list ${repository}`);
-  const { via } = source;
+  return sourceTarget(source);
+}
+
+// The folder whose scripts serve `source` and the arguments naming it there, as `readerSource` returns them.
+/** @param {Source} source */
+function sourceTarget({ repository, via }) {
   return { folder: via?.home ?? repository, pair: via === undefined ? [] : [`--project=${via.name}`, `--clone=${repository}`] };
+}
+
+const SETTINGS_OLDER_RELEASE = 'its Fabraik release has no settings reader; update it to read its settings here';
+const SETTINGS_NO_DOCUMENT = 'its settings reader printed no settings document';
+const NAME = /^[a-z][a-z0-9-]*$/;
+const SETTING_NAME = /^[A-Za-z]\w*$/;
+const VALUE = /^[A-Za-z0-9][\w.-]*$/;
+const CAP_OPERAND = /^(off|[1-9]\d*)$/;
+const CHANGE = /^seat\.([a-z][a-z0-9-]*)\.([a-z][a-z0-9-]*)\.([A-Za-z]\w*)=([A-Za-z0-9][\w.-]*)$/;
+const SAVED = /^Saved to main as ([0-9a-f]{40}|[0-9a-f]{64})$/;
+const isName = (value) => isString(value) && NAME.test(value);
+const isSettingName = (value) => isString(value) && SETTING_NAME.test(value);
+const isValueText = (value) => isString(value) && VALUE.test(value);
+const isTurns = (value) => value === null || isCount(value);
+const isSetting = (name, value) => (name === 'maxTurns' ? isTurns(value) : isValueText(value));
+const isSettingMap = (value) => isObject(value) && Object.entries(value).every(([name, entry]) => isSettingName(name) && isSetting(name, entry));
+
+// The one seat of a reader's document `seat`, less its `path` and any other field, or undefined where it breaks the format.
+function settingsSeat(seat) {
+  if (!isObject(seat) || !isName(seat.runtime) || !isName(seat.seat) || !isSettingMap(seat.shipped) || !isSettingMap(seat.override)
+    || !listOf(seat.changed, isSettingName) || (Object.hasOwn(seat, 'turnCap') && !isTurns(seat.turnCap))) return undefined;
+  const { runtime, seat: name, shipped, override, changed } = seat;
+  return { runtime, seat: name, shipped, override, changed, ...(Object.hasOwn(seat, 'turnCap') ? { turnCap: seat.turnCap } : {}) };
+}
+
+// The schema of a reader's document `schema`, or undefined where it breaks the format.
+function settingsSchema(schema) {
+  if (!isObject(schema) || !isObject(schema.seats) || !listOf(schema.efforts, isValueText) || !listOf(schema.waitLevels, isValueText)
+    || !listOf(schema.claudeFallbackModels, isValueText)) return undefined;
+  const runtimes = Object.entries(schema.seats);
+  const caps = ({ turnCaps }) => turnCaps === undefined || (isObject(turnCaps) && Object.entries(turnCaps).every(([seat, cap]) => isName(seat) && isCount(cap)));
+  if (!runtimes.every(([runtime, entry]) => isName(runtime) && isObject(entry) && listOf(entry.models, isValueText)
+    && listOf(entry.settings, isSettingName) && caps(entry))) return undefined;
+  const { efforts, waitLevels, claudeFallbackModels, seats } = schema;
+  return { efforts, waitLevels, claudeFallbackModels, seats };
+}
+
+// The cap a reader printed, as `settings-read` prints it: `{ value }` for `off` or a whole number from 1, `{ problem }` for
+// the reader's own cap problem, or undefined where it breaks the format.
+function printedCap(cap) {
+  if (cap === 'off' || isCount(cap)) return { value: cap };
+  return isObject(cap) && isString(cap.problem) && Object.keys(cap).length === 1 ? { problem: oneLine(cap.problem) } : undefined;
+}
+
+// The parsed JSON object of `text`, or undefined where it is none.
+function jsonObject(text) {
+  try {
+    const parsed = JSON.parse(text);
+    return isObject(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Whether `seat`'s shipped values satisfy its runtime's `entry` in `schema`: a model and an effort the schema offers where
+// given, and a positive maxTurns where the runtime has turns.
+function shippedFits({ shipped }, entry, schema) {
+  const effort = entry.settings.includes('effort') ? 'effort' : 'model_reasoning_effort';
+  return (shipped.model === undefined || entry.models.includes(shipped.model))
+    && (shipped[effort] === undefined || schema.efforts.includes(shipped[effort]))
+    && (!entry.settings.includes('maxTurns') || isCount(shipped.maxTurns));
+}
+
+// The checked fields of the document `text` a reader's `state` printed, or undefined where it breaks the format or its parts
+// do not agree: a runtime, the project's or a seat's, with no own entry in the schema, a project runtime listed twice or
+// none, a seat outside the project's runtimes or whose shipped values its runtime's schema refuses, or one seat twice.
+function settingsDocument(text) {
+  const document = jsonObject(text);
+  const cap = printedCap(document?.cap);
+  if (document === undefined || cap === undefined || !isObject(document.project)
+    || !listOf(document.project.runtimes, isName) || !Array.isArray(document.project.seats)) return undefined;
+  const schema = settingsSchema(document.schema);
+  const seats = document.project.seats.map(settingsSeat);
+  if (schema === undefined || seats.includes(undefined)) return undefined;
+  const { runtimes } = document.project;
+  const known = (runtime) => Object.hasOwn(schema.seats, runtime);
+  if (runtimes.length === 0 || !runtimes.every(known) || new Set(runtimes).size !== runtimes.length
+    || !seats.every((seat) => runtimes.includes(seat.runtime) && shippedFits(seat, schema.seats[seat.runtime], schema))
+    || new Set(seats.map(({ runtime, seat }) => `${runtime}.${seat}`)).size !== seats.length) return undefined;
+  return { cap, runtimes, schema, seats };
+}
+
+// What `<folder>/scripts/settings.mjs <args>` ended with, run in `folder` with no shell: its `status` (null where it did not
+// exit), `stdout` and `stderr`, or `missing` where the folder has no settings reader. With a `timeout` in milliseconds, it
+// throws where the reader outran it; with 0, the reader runs to its own end.
+async function runSettings(folder, args, { timeout }) {
+  const script = join(folder, 'scripts', 'settings.mjs');
+  if (!existsSync(script)) return { missing: true, status: null, stdout: '', stderr: '' };
+  try {
+    const { stdout, stderr } = await execFileAsync(process.execPath, [script, ...args], {
+      cwd: folder, timeout, maxBuffer: COLLECTOR_MAX_BUFFER, windowsHide: true,
+    });
+    return { missing: false, status: 0, stdout, stderr };
+  } catch (error) {
+    const failure = /** @type {{ killed?: boolean, code?: unknown, stdout?: string, stderr?: string, message: string }} */ (error);
+    if (failure.killed) throw new Error(`the queue reader timed out after ${timeout / 1000} s`);
+    return { missing: false, status: typeof failure.code === 'number' ? failure.code : null, stdout: failure.stdout ?? '', stderr: failure.stderr || failure.message };
+  }
+}
+
+// One source's settings, named by its folder's last part or, for an enrolled clone, its roster name: its checked document
+// with the cap it printed, or its problem line with the cap a failed reader still printed, if any. A Home whose roster
+// cannot be read carries that cause as `rosterProblem` either way.
+async function readSettings(source, settingsDeadlineMs) {
+  const { repository, withheld, via, rosterUnread } = source;
+  const folder = via?.name ?? basename(repository);
+  const { folder: host, pair } = sourceTarget(source);
+  const roster = rosterUnread === undefined ? {} : { rosterProblem: rosterUnread };
+  const unread = (/** @type {string} */ problem, /** @type {{ value?: unknown, problem?: string } | undefined} */ cap = undefined) => (
+    { project: { repository, folder, problem, ...roster }, cap: cap ?? { problem } });
+  if (withheld !== undefined) return unread(withheld);
+  try {
+    const run = await runSettings(host, ['state', ...pair], { timeout: settingsDeadlineMs });
+    if (run.missing || run.status === 2) return unread(SETTINGS_OLDER_RELEASE);
+    if (run.status !== 0) return unread(oneLine(run.stderr), printedCap(jsonObject(run.stdout)?.cap));
+    const document = settingsDocument(run.stdout);
+    if (document === undefined) return unread(SETTINGS_NO_DOCUMENT);
+    const { cap, ...settings } = document;
+    return { project: { repository, folder, clone: via === undefined ? null : repository, ...settings, ...roster }, cap };
+  } catch (error) {
+    return unread(oneLine(/** @type {Error} */ (error).message));
+  }
+}
+
+/**
+ * Prints, as JSON, the time it read, the machine's cap as the first registered repository's reader gives it, whether or not
+ * that reader read its project, and each source a refresh selects with the seats of its own `scripts/settings.mjs state`
+ * (an enrolled clone's through its Home with `--project` and `--clone`, as `readerSource` says), run in parallel; a source
+ * whose reader is older, fails or prints a document of the wrong shape or whose parts disagree is its one problem line, the
+ * others still drawn, and a registered Home whose roster cannot be read carries that cause as `rosterProblem`. It throws
+ * where no repository is registered.
+ */
+async function settingsRead({ home, settingsDeadlineMs }) {
+  const { repositories, problems } = readRecord(statePaths(home), home);
+  if (repositories.length === 0) throw new Error(problems[0]);
+  const sources = await selectSources(repositories, runRosterProcess);
+  const read = await Promise.all(sources.map((source) => readSettings(source, settingsDeadlineMs)));
+  const lead = read.find(({ project }) => project.repository === repositories[0]);
+  const cap = lead?.cap ?? { problem: 'the first registered repository is not read as a project of its own' };
+  return JSON.stringify({ readAt: new Date().toISOString(), cap, projects: read.map(({ project }) => project) });
+}
+
+// The line `stderr` and `stdout` of a failed settings run give: its `settings:` lines on stderr, else what it printed.
+function settingsFailure({ missing, stdout, stderr }) {
+  if (missing) return SETTINGS_OLDER_RELEASE;
+  const lines = stderr.split('\n').filter((line) => line.startsWith('settings:'));
+  return oneLine(lines.length === 0 ? stderr || stdout : lines.join(' '));
+}
+
+/**
+ * Saves the machine's Herdr job cap through the `scripts/settings.mjs machine` of the folder that serves the first
+ * registered repository, as `readerSource` resolves it for a write: the repository's own, or the registered Home's that
+ * enrolls it, never a script in the enrolled clone. It prints that reader's line. It throws `readerSource`'s refusal,
+ * that reader's reason where it fails, and its refusal where the folder has no settings reader.
+ */
+async function settingsCap({ home, value, settingsDeadlineMs }) {
+  const [repository] = readRecord(statePaths(home), home).repositories;
+  if (repository === undefined) throw new Error('the machine record lists no repository');
+  const { folder } = await readerSource(home, 'settings-cap', repository, { write: true });
+  const run = await runSettings(folder, ['machine', `cap=${value}`], { timeout: settingsDeadlineMs });
+  if (run.status !== 0) throw new Error(run.stdout.trim() === '' ? settingsFailure(run) : oneLine(run.stdout));
+  return run.stdout.trim();
+}
+
+/**
+ * Saves the seat `changes` to main through the `scripts/settings.mjs main` that serves `repository` (a clone a registered
+ * Home enrolls through that Home with `--project` and `--clone`, as `readerSource` says), and prints `{"saved":"<commit>"}`,
+ * or `{"saved":null}` where nothing changed. A writer that printed its save receipt and then failed, as a cleanup after
+ * the push, landed the save, so it prints `{"saved":"<commit>","warning":"<first line of its stderr>"}`. It throws,
+ * running no settings reader but the registered Homes' roster reads, where the machine record does not list the
+ * repository, as `readerSource` says, and throws the reader's `settings:` lines where it refuses or fails otherwise.
+ */
+async function settingsSave({ home, repository, changes }) {
+  const { folder, pair } = await readerSource(home, 'settings-save', repository, { write: true });
+  // No deadline: the writer confirms its push and cleans up after itself, so cutting it off could leave a landed save
+  // unconfirmed and its worktree behind.
+  const run = await runSettings(folder, ['main', ...changes, ...pair], { timeout: 0 });
+  const line = run.stdout.trim();
+  if (run.status !== 0) {
+    const landed = SAVED.exec(line);
+    if (landed === null) throw new Error(settingsFailure(run));
+    return JSON.stringify({ saved: landed[1], warning: oneLine(run.stderr.trim().split('\n')[0]) });
+  }
+  const saved = SAVED.exec(line);
+  if (saved === null && line !== 'Nothing to save') throw new Error(`its settings reader printed no save receipt: ${oneLine(line)}`);
+  return JSON.stringify({ saved: saved === null ? null : saved[1] });
 }
 
 // Throws, running nothing, where the machine record does not list `repository`, the one `key` names.
@@ -2855,6 +3046,9 @@ const COMMANDS = {
   'answer-menu': ({ home, operands: [terminal, askId, , payload] }) => answerMenu({ home, terminal, askId, payload }),
   'open-coordinator': ({ home, operands: [repository, runtime] }) => openCoordinator({ home, repository, runtime }),
   delegate: ({ home, operands: [verb, ...rest] }) => DELEGATE[verb]({ home, operands: rest }),
+  'settings-read': settingsRead,
+  'settings-cap': ({ home, operands: [value], settingsDeadlineMs }) => settingsCap({ home, value, settingsDeadlineMs }),
+  'settings-save': ({ home, operands: [repository, ...changes] }) => settingsSave({ home, repository, changes }),
 };
 
 const isValue = (value) => Boolean(value) && !value.startsWith('--');
@@ -2867,7 +3061,9 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // `<repository>#<card>` key and `on` or `off`; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
 // name, a 32-hex ask id and `--answer` with the answer record as JSON; `notify` only an optional `--initialize`;
 // `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
-// end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone.
+// end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone;
+// `settings-read` nothing; `settings-cap` `off` or a whole number from 1; `settings-save` the registered repository and one
+// or more `seat.<runtime>.<seat>.<setting>=<value>` changes whose parts start with no `-`.
 const OPERANDS = {
   notify: (operands) => operands.length === 0 || (operands.length === 1 && operands[0] === '--initialize'),
   refresh: ([terminals, ...extra]) => !terminals?.startsWith('-') && extra.length === 0,
@@ -2892,9 +3088,13 @@ const OPERANDS = {
     if (verb === 'digest') return (terminal === undefined || MENU_ASK_ID.test(terminal)) && end === undefined;
     return (verb === 'off' || verb === 'status') && terminal === undefined;
   },
+  'settings-read': (operands) => operands.length === 0,
+  'settings-cap': ([value, ...extra]) => CAP_OPERAND.test(value ?? '') && extra.length === 0,
+  'settings-save': ([repository, ...changes]) => isValue(repository) && changes.length > 0 && changes.every((change) => CHANGE.test(change)),
 };
 
-export async function main(argv = process.argv.slice(2)) {
+/** @param {string[]} [argv] @param {{ settingsDeadlineMs?: number }} [options] */
+export async function main(argv = process.argv.slice(2), { settingsDeadlineMs = COLLECTOR_TIMEOUT_MS } = {}) {
   const [command, ...rest] = argv;
   const operands = rest.slice(0, -2);
   const [flag, home] = rest.slice(-2);
@@ -2903,7 +3103,7 @@ export async function main(argv = process.argv.slice(2)) {
     return 2;
   }
   try {
-    const result = await COMMANDS[command]({ home: resolve(home), operands });
+    const result = await COMMANDS[command]({ home: resolve(home), operands, settingsDeadlineMs });
     if (typeof result === 'number') return result;
     if (typeof result === 'string') console.log(result);
     return 0;

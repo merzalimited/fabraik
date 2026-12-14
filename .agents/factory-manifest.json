@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "d63ff16b11729d5bde7d6e7693e8d9572dda6f73dce9c2ef63fbb847c18a00e6"
+      "sha256": "023c8671f3302752403ec710d4b924dd883c46a0d968f7ef73b6e6754f8d524e"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "9c28c82a94703af0885ab2fadf178b8420db156aa9635ac65005b73f5b41d412"
+      "sha256": "bba1b90197810a01ab73f2ec9f128bbc4e638b1c55c3d4192c8c399f3b09c068"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -175,7 +175,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "ac6ac5333ac4dda93bd8fcbd0f82258dcc3b8b426e512ed90e6e5968f4371253"
+      "sha256": "cc95857d1f8bac505d38d1218b5c976bc0fbb93ba32e3d508a6063cefa1000b7"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -843,7 +843,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "ac6ac5333ac4dda93bd8fcbd0f82258dcc3b8b426e512ed90e6e5968f4371253"
+      "sha256": "cc95857d1f8bac505d38d1218b5c976bc0fbb93ba32e3d508a6063cefa1000b7"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
@@ -1641,7 +1641,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "bdfbf23ef407e14fb99465e4db3e84318df79fd5f0dcd5562feb0b2d6b41048a"
+      "sha256": "c2ee87217a68851b8e6660031950f0d2e9f82e4310c07526ef3a7cfac3025459"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1649,7 +1649,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "e668a42de977d6c5e71f4340e027a923c9eee2754b1c48c93c2dc304efd10b90"
+      "sha256": "a7d5280280da39b8b6c0c81cf1dad42f0a4f8ed785e8b9ec19d4e6e1bd9d2969"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
@@ -1873,7 +1873,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "aac283054b36e72931e8bbe4c04f6b4ab3e00e869e1afa4c01acb766b866e1d6"
+      "sha256": "7cda6930eb2b749741466f2aba7a9c16f485a48da4a5f2edb1c242692b7422da"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",
@@ -1946,7 +1946,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "92c706453c305977deff235437861189c7ae293335a9848f950e14d1b0648520",
+      "sha256": "d2cf000e15b491566cf76fb9d2676ab781ed7a75b664fc74f1d62eb9650058ac",
       "executable": true
     },
     {
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "scripts/settings.mjs",
-      "sha256": "29253f8b93a327f5d2ccc24f7786c614322505ce4c708e4cf42efe4de0cae53a"
+      "sha256": "6261215fe2d56a35a32364071caf9e62b8594b849c4567930a845bcc96d63d5f"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",
