@@ -7,14 +7,16 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { COLLECTOR_FORMAT, main as queueMain, rank, refresh, waitingMenu as waitingMenuIn } from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import * as queueModule from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { ownerMenu } from './owner-menu.mjs';
@@ -1988,6 +1990,8 @@ test('queue settings-save reports a save the writer confirmed before a cleanup f
 
 // Card #104 claim B, queue half: a settings read is cut off at the settings deadline, so one that outruns it is that
 // project's problem, while a save runs its writer with no deadline and prints its receipt however long it takes.
+// Limits repair R1 and R4: the read's problem names the deadline it used, and the writer is started with timeout 0, seen
+// in the options a recording `execFile` receives at the child-process boundary of a freshly loaded queue module.
 // new behaviour
 test('queue settings-save runs past the settings deadline that cuts off a settings read', async (t) => {
   const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
@@ -2003,16 +2007,39 @@ test('queue settings-save runs past the settings deadline that cuts off a settin
   const printed = t.mock.method(console, 'log', () => {});
   const options = { settingsDeadlineMs: 300 };
 
-  const readCode = await queueMain(['settings-read', '--home', home], options);
+  // Every process the queue starts through `execFile` is recorded with its arguments, then started by the real one.
+  const realExecFile = childProcess.execFile;
+  const started = [];
+  childProcess.execFile = /** @type {typeof realExecFile} */ (/** @type {unknown} */ (Object.assign((...args) => {
+    started.push(args);
+    return Reflect.apply(realExecFile, undefined, args);
+  }, {
+    [promisify.custom]: (...args) => {
+      started.push(args);
+      return realExecFile[promisify.custom](...args);
+    },
+  })));
+  syncBuiltinESMExports();
+  t.after(() => {
+    childProcess.execFile = realExecFile;
+    syncBuiltinESMExports();
+  });
+  // @ts-expect-error the query string loads a fresh module instance, which the checker cannot resolve
+  const { main: recordedQueueMain } = await import('../../.agents/herdr/fabraik-queue/queue.mjs?settings-deadline');
+
+  const readCode = await recordedQueueMain(['settings-read', '--home', home], options);
   assert.equal(readCode, 0);
   const [project, ...others] = JSON.parse(printed.mock.calls[0].arguments[0]).projects;
   assert.deepEqual(others, []);
-  assert.match(project.problem, /timed out/, 'the read the deadline cut off is that project\'s problem');
+  assert.ok(project.problem.includes('the queue reader timed out after 0.3 s'), `the read the deadline cut off is that project's problem, naming that deadline: ${project.problem}`);
 
   printed.mock.resetCalls();
-  const saveCode = await queueMain(['settings-save', listed, 'seat.claude.oracle.model=opus', '--home', home], options);
+  const saveCode = await recordedQueueMain(['settings-save', listed, 'seat.claude.oracle.model=opus', '--home', home], options);
   assert.equal(saveCode, 0);
   assert.deepEqual(printed.mock.calls.map(({ arguments: args }) => JSON.parse(args[0])), [{ saved: COMMIT }], 'the save outlasts the deadline');
+  const writer = join(listed, 'scripts', 'settings.mjs');
+  const writes = started.filter(([file, argv]) => file === process.execPath && argv[0] === writer && argv[1] === 'main');
+  assert.deepEqual(writes.map(([, , startOptions]) => startOptions.timeout), [0], 'the writer is started with no deadline');
 });
 
 // Card #104 simplify, claim C: the cap is saved through the reader that serves the first registered repository, so a

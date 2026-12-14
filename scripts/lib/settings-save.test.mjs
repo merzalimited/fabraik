@@ -300,6 +300,8 @@ const writeLead = (env, text) => write(join(env.XDG_CONFIG_HOME, 'fabraik', 'lea
 
 // Card #104 claim T: a fetch of origin that outruns its bound is a failed fetch, so the reader gives up on the project and
 // still prints the cap. The fixture's origin stalls before serving; the bound is shortened in process through `main`.
+// Limits repair R2: the call runs under the fixture environment, so the fetch inherits no runner `GIT_*` variable that
+// could make git refuse at once.
 // new behaviour
 test('settings state gives up a fetch that outruns its bound and still prints the cap', () => withSaveRemote({}, async ({ repo, env, ok, advanceMain }) => {
   const { main } = await import(pathToFileURL(join(repo, 'scripts', 'settings.mjs')).href);
@@ -310,7 +312,14 @@ test('settings state gives up a fetch that outruns its bound and still prints th
   const printed = [];
   const failed = [];
 
-  const code = await main(['state'], { root: repo, env, print: (line) => printed.push(line), printError: (line) => failed.push(line), fetchTimeoutMs: 300 });
+  const runnerEnv = process.env;
+  process.env = env;
+  let code;
+  try {
+    code = await main(['state'], { root: repo, env, print: (line) => printed.push(line), printError: (line) => failed.push(line), fetchTimeoutMs: 300 });
+  } finally {
+    process.env = runnerEnv;
+  }
   assert.equal(code, 1, failed.join('\n'));
   assert.deepEqual(printed.map((line) => JSON.parse(line)), [{ cap: 3 }], 'the cap alone, no project');
   assert.deepEqual(failed, ['settings: main could not be fetched from origin']);
