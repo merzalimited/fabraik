@@ -1275,7 +1275,7 @@
     },
     {
       "path": "docs-site/docusaurus.config.mjs",
-      "sha256": "46028dafa16d6f9ed06f304dafcf37923f6a4f0510ae88c5fada204d551332e6"
+      "sha256": "b3c276f4b59d983e9f886303c63026f431e96dd6bc6eb5753e666219d4af0884"
     },
     {
       "path": "docs-site/open.mjs",

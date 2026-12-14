@@ -1,7 +1,7 @@
 // Renders the repository's own documents in place: one docs instance rooted at the repository, or at the product root
 // siteSource names, so relative links between folders resolve natively, and every broken link, Markdown link or anchor
 // fails the build.
-import { readdirSync, readFileSync } from 'node:fs';
+import { globSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -248,11 +248,11 @@ const codeDark = {
  * } & Record<string, unknown>]} DocsPreset
  */
 
-const { Globby } = createRequire(import.meta.url)('@docusaurus/utils');
 // Docusaurus serialises the exclude list into the browser bundle, so the vendored skill kept off workflow sites is named
-// only where the include patterns select a file of it.
+// only where the include patterns select a file of it. Node's own glob keeps this check loadable without the generator.
 const keepsAccessibilitySkillOut = !product
-  && Globby.sync(profile.documents, { cwd: repositoryRoot }).some((file) => file.startsWith('.agents/skills/accessibility-review/'));
+  && globSync(profile.documents, { cwd: repositoryRoot })
+    .some((file) => file.split(path.sep).join('/').startsWith('.agents/skills/accessibility-review/'));
 
 /** @type {DocsPreset} */
 const docsPreset = [
@@ -280,6 +280,7 @@ const docsPreset = [
 ];
 
 if (product) {
+  const { Globby } = createRequire(import.meta.url)('@docusaurus/utils');
   const { include, exclude } = docsPreset[1].docs;
   // Check the plug-in's selection before it reads Markdown that could resolve outside the product.
   checkProductDocuments(repositoryRoot, Globby.sync(include, { cwd: repositoryRoot, ignore: exclude }));
