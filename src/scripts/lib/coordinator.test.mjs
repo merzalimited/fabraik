@@ -14025,6 +14025,39 @@ test('ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or h
   }, reports.join('\n'));
 });
 
+// existing behaviour: a changed resumed-label list is a coordinator-contract change, so it holds the home while a retained job of an enrolled project exists
+test('ANTI-REGRESSION: coordinator home: a resumed-label change holds follow-main for a retained enrolled-project job', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // Job t5 of project other is finished in its own space, so only the labelled inventory lists it.
+  const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
+    space('spenrolled', 'enrolled', [], null, join(dirname(home), 'enrolled')),
+    space('spother', 'other', [['tbjob5', 'job 5']], null, join(dirname(home), 'other'))] });
+  const listed = JSON.stringify({ terminals: [{ address: 't5', state: 'finished', cwd: '/other' }] });
+  const record = JSON.stringify({ ...liveRecord({ state: 'finished' }), address: 't5', cwd: '/other',
+    labels: { 'fabraik.role': 'job', 'fabraik.space': 'spother' } });
+  const hc = { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, 'ls:--label:fabraik.role=job:--label:fabraik.space=spother:--all:--json': listed,
+    'ls:--json': JSON.stringify({ terminals: [] }), 'get:t5:--json': record };
+  const { root, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], hc });
+  const cleanup = readFileSync(new URL('./herdr-cleanup.mjs', import.meta.url), 'utf8');
+  const labels = "'fabraik.effort'];";
+  assert.equal(cleanup.split(labels).length - 1, 1, 'the resumed-label list ends in one place');
+  const cleanupPath = join(root, 'scripts', 'lib', 'herdr-cleanup.mjs');
+  writeCoordinatedList(root, ['enrolled', 'other']);
+  mkdirSync(dirname(cleanupPath), { recursive: true });
+  writeFileSync(cleanupPath, cleanup);
+  pinGit(root, 'add', 'scripts/lib/herdr-cleanup.mjs');
+  const { localOid, fetchedOid } = homeRootBehind(root, () => {
+    writeFileSync(cleanupPath, cleanup.replace(labels, "'fabraik.effort', 'fabraik.extra'];"));
+    pinGit(root, 'add', 'scripts/lib/herdr-cleanup.mjs');
+    pinGit(root, 'commit', '-m', 'Add a resumed label');
+  });
+  const followed = run(['follow-main', localOid, fetchedOid], { HC_TERMINAL_ID: 't0' });
+  const said = `${followed.stdout}${followed.stderr}`;
+  const tip = pinGit(root, 'rev-parse', 'refs/heads/main');
+  assert.deepStrictEqual({ code: followed.status, report: rootReport(said), tip: tip === localOid ? 'local' : tip === fetchedOid ? 'fetched' : 'unexpected' },
+    { code: 7, report: HOME_CONTRACT_HOLD('other'), tip: 'local' }, said);
+});
+
 // new behaviour: a fetched project list the home cannot trust stops its root update before any write
 test('ANTI-REGRESSION: coordinator home: a malformed or symlinked fetched project list leaves the home root untouched', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
