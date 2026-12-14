@@ -271,6 +271,7 @@ test('settings state prints fetched main\'s seats and the cap after fetching ori
     assert.equal(read.status, 0, output(read));
     assert.equal(read.stdout.trimEnd().split('\n').length, 1, 'one JSON line');
     const document = JSON.parse(read.stdout);
+    assert.deepEqual(Object.keys(document).sort(), ['cap', 'project', 'readAt', 'schema']);
     assert.equal(document.project.oid, ok(remote, ['rev-parse', 'main']));
     // The seats' values as the fixture writes them, and the default cap.
     assert.equal(document.cap, 5);
@@ -330,12 +331,26 @@ test('settings state never prints the settings file\'s content in a refusal', ()
     assert.equal(capRead.status, 0, output(capRead));
     assert.ok(JSON.parse(capRead.stdout).cap.problem.includes('lead.json'), `the cap problem names its file: ${capRead.stdout}`);
 
-    writeLead(env, '{"cap":3}\n');
+    // A lead file that is not JSON, its text carrying the marker.
+    writeLead(env, `{cap: ${MARKER}`);
+    const capText = state();
+    assert.ok(!output(capText).includes(MARKER), `the non-JSON cap file's content is printed: ${output(capText)}`);
+
+    // A project that cannot be read prints the cap alone first: that line must not carry the lead file's content either.
+    writeLead(env, `{"cap":"${MARKER}"}\n`);
     advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ planApproval: [MARKER] })));
     const projectRead = state();
     assert.ok(!output(projectRead).includes(MARKER), `the settings file's content is printed: ${output(projectRead)}`);
     assert.notEqual(projectRead.status, 0, 'a project that cannot be read fails');
     assert.ok(projectRead.stderr.includes(SETTINGS_PATH), `the refusal names the settings file: ${projectRead.stderr}`);
+    assert.equal(typeof JSON.parse(projectRead.stdout).cap.problem, 'string', `the pre-failure cap is a problem: ${projectRead.stdout}`);
+
+    // A settings file on main that is not JSON, its text carrying the marker.
+    writeLead(env, '{"cap":3}\n');
+    advanceMain(() => write(join(repo, SETTINGS_PATH), `{planApproval: ${MARKER}`));
+    const projectText = state();
+    assert.ok(!output(projectText).includes(MARKER), `the non-JSON settings file's content is printed: ${output(projectText)}`);
+    assert.notEqual(projectText.status, 0, 'a settings file that is not JSON fails');
   });
 });
 
