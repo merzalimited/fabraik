@@ -155,7 +155,7 @@ function rendered(release, settings, remedy) {
   }
   return { files, defaults };
 }
-function collision(target, path) {
+export function collision(target, path) {
   const parts = path.split('/'); let dir = target;
   for (const part of parts) {
     const stat = lstatSync(dir, { throwIfNoEntry: false });
