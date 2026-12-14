@@ -5,7 +5,7 @@ import { usePluginData } from '@docusaurus/useGlobalData';
 import { useDoc } from '@docusaurus/plugin-content-docs/client';
 import { RELEASE_FACTS_PLUGIN, displayFacts } from '../../../../build-facts.mjs';
 import ReleaseNotice from '../../../components/ReleaseNotice.js';
-import { repositoryPath, sourceNoteElements } from '../../../../rule-source.mjs';
+import { SOURCE_NOTES_PLUGIN, repositoryPath, sourceNoteElements } from '../../../../rule-source.mjs';
 
 const h = React.createElement;
 
@@ -16,7 +16,7 @@ export default function ContentWrapper(props) {
   const { metadata } = useDoc();
   const { siteConfig } = useDocusaurusContext();
   const originals = displayFacts(/** @type {import('../../../../build-facts.mjs').ReleaseFacts} */ (usePluginData(RELEASE_FACTS_PLUGIN))).sources;
-  const [banner, content, sourceLine] = sourceNoteElements(React, { docPath: repositoryPath(metadata.source, /** @type {string} */ (siteConfig.customFields?.sourcePrefix)), fields: siteConfig.customFields, originals, content: h(Content, props) });
+  const [banner, content, sourceLine] = sourceNoteElements(React, { docPath: repositoryPath(metadata.source, /** @type {string} */ (siteConfig.customFields?.sourcePrefix)), fields: usePluginData(SOURCE_NOTES_PLUGIN), originals, content: h(Content, props) });
   return h(
     React.Fragment,
     null,

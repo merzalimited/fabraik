@@ -1192,7 +1192,7 @@ test('each vendored skill SKILL.md page takes its folder name as its Previous an
 
 test('rule source maps each rule path to the paths agents read and the original to edit', async () => {
   const { repositoryPath, ruleSource, sharedFilesFrom, sourceNotes } = await import('../../docs-site/rule-source.mjs');
-  const config = await canonicalConfig();
+  const sourceFields = await builtSourceFields();
   const shared = [
     'AGENTS.md',
     '.agents/skills/resume/SKILL.md',
@@ -1205,7 +1205,7 @@ test('rule source maps each rule path to the paths agents read and the original 
   const { canonical, paths: sharedPaths } = sharedFilesFrom(JSON.stringify({ canonical: 'x/y', entries: shared.map((p) => ({ path: p, sha256: '0' })) }));
   assert.equal(canonical, 'x/y');
   assert.deepEqual(sharedPaths, shared);
-  const options = { sharedPaths, vendoredSkills: ['tdd'], runtimes: ['claude', 'codex'], sharedFrom: null };
+  const options = { sharedPaths, vendoredSkills: ['tdd'], runtimes: ['claude', 'codex'], installed: false, sharedFrom: null };
 
   assert.deepEqual(ruleSource('GLOSSARY.md', options), {
     read: [{ path: 'GLOSSARY.md', runtime: null }],
@@ -1232,7 +1232,7 @@ test('rule source maps each rule path to the paths agents read and the original 
   assert.throws(() => repositoryPath('@site/../'), /@site\/\.\.\//);
   assert.equal(repositoryPath('@site/fabraik-reference/what-ships.mdx'), 'docs-site/fabraik-reference/what-ships.mdx');
   assert.deepEqual(
-    sourceNotes(repositoryPath('@site/fabraik-reference/what-ships.mdx'), config.customFields),
+    sourceNotes(repositoryPath('@site/fabraik-reference/what-ships.mdx'), sourceFields),
     { agentsNote: false, sourceLink: true },
     'a site page no agent reads carries the source line, not the agents note',
   );
@@ -1263,7 +1263,7 @@ test('rule source maps each rule path to the paths agents read and the original 
     note: 'vendored',
   });
 
-  const adopter = { ...options, sharedFrom: 'octocat/workflow-source' };
+  const adopter = { ...options, installed: true, sharedFrom: 'octocat/workflow-source' };
   assert.deepEqual(ruleSource('.agents/skills/resume/SKILL.md', adopter), { read: resume.read, edit: [], note: 'installed', from: 'octocat/workflow-source' });
   assert.deepEqual(ruleSource('AGENTS.md', adopter), { read: [{ path: 'AGENTS.md', runtime: null }], edit: ['AGENTS.md'], note: 'installed-region' });
   assert.deepEqual(ruleSource('GLOSSARY.md', adopter), { read: [{ path: 'GLOSSARY.md', runtime: null }], edit: ['GLOSSARY.md'], note: null }, 'an unshared document is edited in place');
@@ -1281,9 +1281,52 @@ test('rule source refuses a damaged manifest', async () => {
   }
 });
 
+test('ANTI-REGRESSION: the source notes plugin sends no workflow field for rendered pages that carry no agents note', async () => {
+  const { noteFields } = await import('../../docs-site/rule-source.mjs');
+  const fields = {
+    sharedPaths: ['.agents/skills/hello/SKILL.md', '.claude/skills/hello/SKILL.md', '.claude/agents/explorer.md', 'AGENTS.md', '.github/workflows/docs-site-build.yml'],
+    vendoredSkills: ['zephyr-vendored'],
+    runtimes: ['claude'],
+    installed: true,
+    sharedFrom: 'octocat/workflow-source',
+    agentsNotePlaces: { ids: [], folders: [] },
+  };
+  const docPaths = ['.agents/skills/hello/SKILL.md', '.agents/skills/zephyr-vendored/SKILL.md', '.claude/agents/explorer.md', 'AGENTS.md', 'README.md'];
+  // The guard: the same fields send the workflow fields once these pages carry the agents note, so the empty case below is meaningful.
+  const noted = noteFields({ ...fields, agentsNotePlaces: { ids: ['AGENTS'], folders: ['.agents/skills', '.claude/agents'] } }, docPaths);
+  assert.ok(noted.sharedPaths.length > 0);
+  // Mutation: send every shared path whenever any page is noted and this goes red.
+  assert.ok(!noted.sharedPaths.includes('.github/workflows/docs-site-build.yml'));
+  assert.ok(noted.sharedPaths.includes('AGENTS.md'));
+  assert.equal(noted.sharedFrom, 'octocat/workflow-source');
+  // Mutation: treat every rendered page as noted, or send `installed` without an installed note, and this goes red.
+  assert.deepStrictEqual(noteFields(fields, docPaths), { sharedPaths: [], vendoredSkills: [], runtimes: [], installed: false, sharedFrom: null, agentsNotePlaces: { ids: [], folders: [] } });
+});
+
 async function canonicalConfig() {
   const { default: configure } = await import('../../docs-site/docusaurus.config.js');
   return configure();
+}
+
+// The workflow fields the browser receives: the global data the source notes plugin sets for the canonical site's rendered pages.
+async function builtSourceFields() {
+  const { SOURCE_NOTES_PLUGIN } = await import('../../docs-site/rule-source.mjs');
+  const config = await canonicalConfig();
+  const { rendered } = await siteRenderedSet();
+  const plugins = /** @type {unknown[]} */ (config.plugins)
+    .filter((plugin) => typeof plugin === 'function')
+    .map((plugin) => /** @type {(context: { siteDir: string }) => { name: string, allContentLoaded: (args: unknown) => Promise<void> }} */ (plugin)({ siteDir: path.join(root, 'docs-site') }))
+    .filter((plugin) => plugin.name === SOURCE_NOTES_PLUGIN);
+  assert.equal(plugins.length, 1, 'exactly one source notes plugin is configured');
+  const { sourcePrefix } = /** @type {{ sourcePrefix: string }} */ (config.customFields);
+  /** @type {Parameters<typeof import("../../docs-site/rule-source.mjs").noteFields>[0][]} */
+  const sent = [];
+  await plugins[0].allContentLoaded({
+    allContent: { 'docusaurus-plugin-content-docs': { default: { loadedVersions: [{ docs: rendered.map((file) => ({ source: sourcePrefix + file })) }] } } },
+    actions: { setGlobalData: (data) => sent.push(data) },
+  });
+  assert.equal(sent.length, 1, 'the plugin sets its global data once');
+  return sent[0];
 }
 
 // The documents the site renders: its include globs less its exclude globs, from the site's own config.
@@ -1300,12 +1343,13 @@ async function siteRenderedSet() {
 
 test('rule source edit paths exist on disk for the real tree', async () => {
   const { ruleSource } = await import('../../docs-site/rule-source.mjs');
-  const { config, rendered } = await siteRenderedSet();
+  const { rendered } = await siteRenderedSet();
+  const sourceFields = await builtSourceFields();
 
   assert.ok(rendered.includes('AGENTS.md') && rendered.includes('.agents/skills/resume/SKILL.md'), 'the rendered set is found');
-  assert.ok(config.customFields.vendoredSkills.includes('frontend-design'), 'the upstream folder names are read');
+  assert.ok(sourceFields.vendoredSkills.includes('frontend-design'), 'the upstream folder names are read');
   for (const file of rendered) {
-    for (const edit of ruleSource(file, config.customFields).edit) {
+    for (const edit of ruleSource(file, sourceFields).edit) {
       assert.ok(existsSync(path.join(root, edit)), `${file}: edit path ${edit} exists`);
     }
   }
@@ -1342,19 +1386,20 @@ test('the agents note shows on exactly the Rules for agents, Skills, Seats and T
   const { default: sidebars } = await import('../../docs-site/sidebars.mjs');
   const { agentsNotePlaces, sourceNotes } = await import('../../docs-site/rule-source.mjs');
   const { readSiteProfile } = await import('../../docs-site/site-profile.mjs');
-  const { config, rendered } = await siteRenderedSet();
+  const { rendered } = await siteRenderedSet();
+  const sourceFields = await builtSourceFields();
   const groups = sidebars.documents.filter(({ label }) => ['Rules for agents', 'Skills', 'Seats', 'Templates'].includes(label));
   const { ids, folders } = sidebarPlaces(groups);
   const placed = (file) => ids.some((id) => `${id}.md` === file) || folders.some((folder) => file.startsWith(`${folder}/`));
-  const vendored = (file) => config.customFields.vendoredSkills.some((name) => file.startsWith(`.agents/skills/${name}/`));
+  const vendored = (file) => sourceFields.vendoredSkills.some((name) => file.startsWith(`.agents/skills/${name}/`));
 
   assert.deepEqual(groups.map(({ label }) => label), ['Rules for agents', 'Skills', 'Seats', 'Templates']);
   const wrong = rendered
     .filter((file) => {
       const expected = placed(file);
-      return !isDeepStrictEqual(sourceNotes(file, config.customFields), { agentsNote: expected, sourceLink: !expected || vendored(file) });
+      return !isDeepStrictEqual(sourceNotes(file, sourceFields), { agentsNote: expected, sourceLink: !expected || vendored(file) });
     })
-    .map((file) => `${file}: ${JSON.stringify(sourceNotes(file, config.customFields))}`);
+    .map((file) => `${file}: ${JSON.stringify(sourceNotes(file, sourceFields))}`);
   assert.deepEqual(wrong, [], `each page needs the notes its sidebar group gives:\n${wrong.join('\n')}`);
 
   const table = /** @type {[{ agentsNote: boolean, sourceLink: boolean }, string[]][]} */ ([
@@ -1372,7 +1417,7 @@ test('the agents note shows on exactly the Rules for agents, Skills, Seats and T
   for (const [notes, files] of table) {
     for (const file of files) {
       assert.ok(rendered.includes(file), `${file} is rendered`);
-      assert.deepEqual(sourceNotes(file, config.customFields), notes, file);
+      assert.deepEqual(sourceNotes(file, sourceFields), notes, file);
     }
   }
 
@@ -1382,18 +1427,18 @@ test('the agents note shows on exactly the Rules for agents, Skills, Seats and T
 
 test('a document page shows the banner before its text and the source line after it exactly where its source notes say', async () => {
   const { sourceNoteElements } = await import('../../docs-site/rule-source.mjs');
-  const { config } = await siteRenderedSet();
+  const sourceFields = await builtSourceFields();
   const react = { createElement: (type, props, ...children) => ({ type, props, children }), Fragment: 'Fragment' };
   const content = { page: 'text' };
   const originals = 'https://example.test/blob/ref/';
-  const elements = (docPath) => sourceNoteElements(react, { docPath, fields: config.customFields, originals, content });
+  const elements = (docPath) => sourceNoteElements(react, { docPath, fields: sourceFields, originals, content });
   const shown = (docPath) => elements(docPath).filter(Boolean).map((element) => (element === content ? 'content' : element.props.className));
 
   assert.deepEqual(shown('docs/CODING-STANDARDS.md'), ['rule-source-banner', 'content']);
   assert.deepEqual(shown('docs/INSTALL-DOC-ROUTE.md'), ['content', 'page-source']);
   assert.deepEqual(shown('.agents/skills/wayfinder/SKILL.md'), ['rule-source-banner', 'content', 'page-source']);
 
-  const adopter = { ...config.customFields, sharedFrom: 'octocat/workflow-source', runtimes: ['codex'] };
+  const adopter = { ...sourceFields, installed: true, sharedFrom: 'octocat/workflow-source', runtimes: ['codex'] };
   const adopterElements = (docPath) => sourceNoteElements(react, { docPath, fields: adopter, originals, content });
   const text = (element) => (typeof element === 'string' ? element : [].concat(element.children).map(text).join(''));
   const skill = '.agents/skills/resume/SKILL.md';

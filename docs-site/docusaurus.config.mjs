@@ -1,12 +1,12 @@
 // Renders the repository's own documents in place: one docs instance rooted at the repository, or at the product root
 // siteSource names, so relative links between folders resolve natively, and every broken link, Markdown link or anchor
 // fails the build.
-import { readdirSync, readFileSync } from 'node:fs';
+import { globSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { releaseFactsPlugin } from './build-facts.mjs';
-import { agentsNotePlaces, sharedFilesFrom } from './rule-source.mjs';
+import { agentsNotePlaces, sharedFilesFrom, sourceNotesPlugin } from './rule-source.mjs';
 import { brandHref, checkProductDocuments, readSiteProfile, siteSource, withProductDriveAlias } from './site-profile.mjs';
 import sidebars from './sidebars.mjs';
 
@@ -31,13 +31,14 @@ function workflowFields() {
     sharedPaths,
     vendoredSkills,
     runtimes,
+    installed: canonical !== profile.repository,
     sharedFrom: canonical === profile.repository ? null : canonical,
     agentsNotePlaces: agentsNotePlaces(sidebars.documents, profile.agentsNoteGroups),
   };
 }
 
 const sourceFields = product
-  ? { sharedPaths: [], vendoredSkills: [], runtimes: [], sharedFrom: null, agentsNotePlaces: { ids: [], folders: [] } }
+  ? { sharedPaths: [], vendoredSkills: [], runtimes: [], installed: false, sharedFrom: null, agentsNotePlaces: { ids: [], folders: [] } }
   : workflowFields();
 // Each vendored skill's SKILL.md, by absolute path, to its folder name, which Previous and Next show as the sidebar does:
 // a vendored SKILL.md may open without a heading, and the generator would then title it "SKILL".
@@ -247,6 +248,12 @@ const codeDark = {
  * } & Record<string, unknown>]} DocsPreset
  */
 
+// Docusaurus serialises the exclude list into the browser bundle, so the vendored skill kept off workflow sites is named
+// only where the include patterns select a file of it. Node's own glob keeps this check loadable without the generator.
+const keepsAccessibilitySkillOut = !product
+  && globSync(profile.documents, { cwd: repositoryRoot })
+    .some((file) => file.split(path.sep).join('/').startsWith('.agents/skills/accessibility-review/'));
+
 /** @type {DocsPreset} */
 const docsPreset = [
   'classic',
@@ -259,11 +266,11 @@ const docsPreset = [
       beforeDefaultRemarkPlugins: [refuseLoaderMarks],
       remarkPlugins: [colorSwatches],
       include: profile.documents,
-      // The default patterns, plus the vendored skill kept off workflow sites.
+      // The default patterns, plus the vendored skill kept off workflow sites that render it.
       exclude: [
         '**/_*.{js,jsx,ts,tsx,md,mdx}',
         '**/_*/**',
-        ...(product ? [] : ['.agents/skills/accessibility-review/**']),
+        ...(keepsAccessibilitySkillOut ? ['.agents/skills/accessibility-review/**'] : []),
       ],
     },
     blog: false,
@@ -279,18 +286,16 @@ if (product) {
   checkProductDocuments(repositoryRoot, Globby.sync(include, { cwd: repositoryRoot, ignore: exclude }));
 }
 
+const sourcePrefix = `@site/${path.relative(siteDir, repositoryRoot).split(path.sep).join('/')}/`;
+
 export default {
   title: profile.title,
   url: profile.url,
   baseUrl: '/',
-  // Read by the source notes in src/theme/DocItem/Content: which paths are shared files, which skills are vendored, which
-  // runtimes are installed, the canonical repository a shared file's change belongs in (null in that repository itself),
-  // and which pages carry the agents note. The content wrapper uses the mode to place the workflow release notice, and
-  // strips sourcePrefix, the start Docusaurus gives every rendered document's source, to get its repository path.
+  // Read by the content wrapper in src/theme/DocItem/Content: the mode places the workflow release notice, and sourcePrefix, the start Docusaurus gives every rendered document's source, is stripped to get its repository path. The source notes plugin gives the browser only the workflow fields the agents notes on rendered pages use.
   customFields: {
-    ...sourceFields,
     mode: product ? 'product' : 'workflow',
-    sourcePrefix: `@site/${path.relative(siteDir, repositoryRoot).split(path.sep).join('/')}/`,
+    sourcePrefix,
   },
   // The brand files are served from their one home, at the root of the output.
   staticDirectories: [external ? path.join(repositoryRoot, profile.brand.folder) : `../${profile.brand.folder}`],
@@ -330,6 +335,7 @@ export default {
   // The footer and source links read the build's release facts from FABRAIK_DOCS_FACTS.
   plugins: [
     [releaseFactsPlugin, { repository: profile.repository }],
+    sourceNotesPlugin(sourceFields, sourcePrefix),
     // A returned alias would be merged after '@site' and never reached, so the configuration's own alias is replaced.
     ...(external ? [() => ({
       name: 'product-drive-alias',
