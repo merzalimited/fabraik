@@ -10384,15 +10384,15 @@ const settingsProject = (folder, fields) => ({ repository: `/repos/${folder}`, f
 const settingsReadOf = (fields) => ({ readAt: '2026-12-14T14:02:00.000Z', cap: { value: 'off' }, projects: [settingsProject('flowgauge')], ...fields });
 
 // A Settings view that has started, its exec printing `read` for settings-read, `cap` for settings-cap (a function of the
-// value, so a test changes the reply between presses) and `save` for settings-save.
+// value, so a test changes the reply between presses) and `save` for settings-save, opened with `props`.
 async function settingsScene(read, /** @type {(value: string) => ExecResult} */ cap = () => ({ code: 0, stdout: 'The cap is saved and applies at once.\n', stderr: '' }),
-  /** @type {() => ExecResult | Promise<ExecResult>} */ save = () => OK) {
+  /** @type {() => ExecResult | Promise<ExecResult>} */ save = () => OK, props = SETTINGS_VIEW) {
   const host = await loadPanel((program, args) => {
     if (args[1] === 'settings-read') return { code: 0, stdout: JSON.stringify(read), stderr: '' };
     if (args[1] === 'settings-cap') return cap(args[2]);
     if (args[1] === 'settings-save') return save();
     return OK;
-  }, SETTINGS_VIEW, { lifecycle: true });
+  }, props, { lifecycle: true });
   host.setCache(panelCache([]));
   await host.started();
   return host;
@@ -10828,6 +10828,131 @@ test('the save footer is drawn outside the settings scroll area', async () => {
   const below = parent.kids.slice(parent.kids.indexOf(scroll) + 1);
   assert.ok(below.some((kid) => typeof kid !== 'string' && contains(kid, save) && contains(kid, discard)),
     'the footer holding Save and Discard is a sibling below the scroll area');
+});
+
+// Keys and focus (card #104, plan S5). The expectations are written by hand from the card's "Esc collapses open seat then
+// closes overlay returning focus to opener" and "Tab focus trap", the preview observations, and, for Tab, the Floor sheet
+// test's step table: the Decisions tab is the view's first control and an empty end stop closes the view.
+const SETTINGS_OVERLAY = { view: 'settings', overlay: 'overlay-3' };
+const SETTINGS_TRAP_ID = 'fabraik-queue-settings-view';
+const SETTINGS_END_ID = 'fabraik-queue-settings-end';
+const SETTINGS_CLOSED_KEY = 'fabraik-queue.settings-closed';
+
+// new behaviour
+test('Esc collapses the open seat, then closes the settings overlay', async () => {
+  const host = await settingsScene(seatRead(), undefined, undefined, SETTINGS_OVERLAY);
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  await openSeat(host, 'oracle');
+  assert.equal(collapsesIn(host.render()).length, 1, 'oracle is open');
+
+  await host.press('escape');
+  const tree = host.render();
+  assert.deepEqual(collapsesIn(tree), [], 'the first Esc collapses the open seat');
+  assert.deepEqual(host.closedOverlays, [], 'and leaves the overlay open');
+  const { button } = seatRows(tree).get('oracle');
+  assert.equal(spoken(button), 'Edit', "the oracle row's control reads Edit again");
+  assert.ok(trackedFocused(button), "the oracle row's Edit holds the keyboard");
+
+  await host.press('escape');
+  assert.deepEqual(host.closedOverlays, ['overlay-3'], 'the next Esc closes the overlay');
+});
+
+// new behaviour
+test('Tab and Shift-Tab wrap inside the settings view', async (t) => {
+  const host = await settingsScene(settingsReadOf(), undefined, undefined, SETTINGS_OVERLAY);
+
+  // The Floor sheet test's scripted window, repeated here so that test stays as it is: each move records its direction
+  // and where focus was, then focus goes where `lands` says.
+  /** @type {{ focus: () => void } | null} */
+  let lands = null;
+  const moves = [];
+  const moveTo = (direction) => () => { moves.push([direction, focusedName()]); assert.ok(lands, 'the test says where focus lands'); lands.focus(); };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = { focus_next: moveTo('next'), focus_prev: moveTo('prev') };
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+
+  const opened = host.render();
+  const handleOf = (node, why) => {
+    assert.ok(node, `${why} is drawn`);
+    const handle = called(node, 'track_focus').at(-1)?.[0];
+    assert.ok(handle && typeof handle.focus === 'function', `${why} tracks a focus handle`);
+    return handle;
+  };
+  const container = handleOf(nodeWithId(opened, SETTINGS_TRAP_ID), 'the settings view');
+  const first = handleOf(tabsOf(opened)[0], 'the Decisions tab');
+  const end = handleOf(nodeWithId(opened, SETTINGS_END_ID), 'the end stop');
+  const control = host.cx.focus_handle();
+  const handleNames = new Map([[container, 'view'], [first, 'Decisions'], [end, 'end stop'], [control, 'control']]);
+  assert.equal(handleNames.size, 4, 'the view, the Decisions tab, the end stop and a body control are four handles');
+  const focusedName = () => {
+    const focused = host.handles.filter((handle) => handle.is_focused());
+    assert.ok(focused.length <= 1, `at most one handle holds focus, found ${focused.length}`);
+    return focused.length === 0 ? 'none' : handleNames.get(focused[0]) ?? 'another handle';
+  };
+
+  // The end stop is the last child of the view, drawn after whatever its body and footer draw.
+  const last = nodeWithId(opened, SETTINGS_TRAP_ID).kids.at(-1);
+  assert.equal(last?.elementId, SETTINGS_END_ID, 'the last child of the view is the end stop');
+  assert.deepEqual(called(last, 'tab_stop').at(-1), [true], 'the end stop is a tab stop');
+  assert.deepEqual(last.kids, [], 'the end stop draws nothing');
+
+  // A press of Tab or Shift+Tab reaches the view as the action its binding names.
+  const press = (start, landsOn, keystroke) => {
+    start.focus();
+    moves.length = 0;
+    lands = landsOn;
+    const action = keystroke === 'shift-tab' ? 'fabraik-queue-settings-prev' : 'fabraik-queue-settings-next';
+    const found = called(nodeWithId(host.render(), SETTINGS_TRAP_ID), 'on_action').find(([name]) => name === action);
+    assert.ok(found, `the settings view handles ${action}`);
+    found[1]({ action }, host.cx);
+    return { moves: [...moves], focused: focusedName() };
+  };
+
+  assert.equal(focusedName(), 'view', 'opening puts focus on the settings view');
+  const before = host.stopped;
+  for (const [number, start, landsOn, keystroke, asked, after] of [
+    [1, container, first, 'tab', [['next', 'view']], 'Decisions'],
+    [2, first, control, 'tab', [['next', 'Decisions']], 'control'],
+    [3, control, end, 'tab', [['next', 'control']], 'Decisions'],
+    [4, first, control, 'shift-tab', [['prev', 'end stop']], 'control'],
+    [5, control, first, 'shift-tab', [['prev', 'control']], 'Decisions'],
+    [6, container, control, 'shift-tab', [['prev', 'end stop']], 'control'],
+    [7, end, control, 'tab', [], 'Decisions'],
+  ]) {
+    assert.deepEqual(press(start, landsOn, keystroke), { moves: asked, focused: after }, `step ${number}: ${keystroke} from ${handleNames.get(start)}`);
+  }
+  assert.equal(host.stopped, before + 7, 'each press stops there, so Herdr takes no step of its own');
+  assert.deepEqual(host.bindings.filter(({ context }) => context === 'FabraikQueueSettings'), [
+    { keystroke: 'tab', action: 'fabraik-queue-settings-next', context: 'FabraikQueueSettings' },
+    { keystroke: 'shift-tab', action: 'fabraik-queue-settings-prev', context: 'FabraikQueueSettings' },
+  ], 'the settings view binds Tab and Shift+Tab to its own actions');
+  assert.deepEqual(called(nodeWithId(host.render(), SETTINGS_TRAP_ID), 'key_context').at(-1), ['FabraikQueueSettings'], 'the settings view is the context those bindings name');
+});
+
+// new behaviour
+test("closing the Settings overlay by Esc or Close gives the keyboard back to the Inbox's Settings control, and a close before the Inbox started moves nothing", async () => {
+  const inbox = await loadPanel(OK, {}, { lifecycle: true });
+  inbox.sharedState = { [SETTINGS_CLOSED_KEY]: 4 };
+  inbox.setCache(panelCache([]));
+  await inbox.started();
+  assert.ok(!trackedFocused(named(inbox.render(), 'Settings')), 'a close from before the Inbox started moves nothing');
+
+  const closers = /** @type {[string, (host: PanelHost) => unknown][]} */ ([
+    ['Esc', (host) => host.press('escape')],
+    ['Close', (host) => host.click(nodeWithId(host.render(), 'fabraik-queue-view-close'))],
+  ]);
+  for (const [name, close] of closers) {
+    const host = await settingsScene(settingsReadOf(), undefined, undefined, SETTINGS_OVERLAY);
+    await close(host);
+    assert.deepEqual(host.closedOverlays, ['overlay-3'], `${name} closes the overlay`);
+    assert.deepEqual(host.sets.filter(([key]) => key === SETTINGS_CLOSED_KEY), [[SETTINGS_CLOSED_KEY, 1]], `${name} records one more Settings close`);
+  }
+
+  // Another copy's close reaches the Inbox as the shared value, and Herdr renders every mod again.
+  inbox.sharedState[SETTINGS_CLOSED_KEY] = 5;
+  assert.ok(trackedFocused(named(inbox.render(), 'Settings')), "the Inbox's Settings control takes the keyboard");
 });
 
 // Views over the window. The expectations are written by hand from card #858's criteria 1 and 5 (the workflow makes no
