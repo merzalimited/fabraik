@@ -2876,6 +2876,10 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
   const madeWhileRendering = [];
   let cacheText;
   let rendering = false;
+  // Real Herdr refuses a focus while a mod renders, so the fakes do too.
+  const refuseFocusWhileRendering = () => {
+    if (rendering) throw new Error('FocusHandle.focus() cannot run during render or layout; mutate state from an event handler');
+  };
   // The task whose start is running, which a watch opened during it marks as a watcher.
   /** @type {{ watcher?: boolean } | null} */
   let starting = null;
@@ -2915,7 +2919,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
           selected_range() { return this.selection ?? { start: this.text.length, end: this.text.length }; },
           set_selected_range(range) { this.selection = range; },
           on(event, handler) { handlers[event].push(handler); return true; },
-          focus() { this.focused = true; },
+          focus() { refuseFocusWhileRendering(); this.focused = true; },
           release() { return true; },
         };
       },
@@ -3002,7 +3006,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     sleep: async () => {},
     timer: { every: (ms, handler) => { const timer = { ms, handler, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(timer); return timer; } },
     focus_handle: () => {
-      const handle = { focused: false, focus() { for (const other of handles) other.focused = false; this.focused = true; }, is_focused() { return this.focused; }, release: () => true };
+      const handle = { focused: false, focus() { refuseFocusWhileRendering(); for (const other of handles) other.focused = false; this.focused = true; }, is_focused() { return this.focused; }, release: () => true };
       handles.push(handle);
       return handle;
     },
@@ -10864,7 +10868,6 @@ test('the save footer is drawn outside the settings scroll area', async () => {
 const SETTINGS_OVERLAY = { view: 'settings', overlay: 'overlay-3' };
 const SETTINGS_TRAP_ID = 'fabraik-queue-settings-view';
 const SETTINGS_END_ID = 'fabraik-queue-settings-end';
-const SETTINGS_CLOSED_KEY = 'fabraik-queue.settings-closed';
 
 // new behaviour
 test('Esc collapses the open seat, then closes the settings overlay', async () => {
@@ -10957,30 +10960,6 @@ test('Tab and Shift-Tab wrap inside the settings view', async (t) => {
     { keystroke: 'shift-tab', action: 'fabraik-queue-settings-prev', context: 'FabraikQueueSettings' },
   ], 'the settings view binds Tab and Shift+Tab to its own actions');
   assert.deepEqual(called(nodeWithId(host.render(), SETTINGS_TRAP_ID), 'key_context').at(-1), ['FabraikQueueSettings'], 'the settings view is the context those bindings name');
-});
-
-// new behaviour
-test("closing the Settings overlay by Esc or Close gives the keyboard back to the Inbox's Settings control, and a close before the Inbox started moves nothing", async () => {
-  const inbox = await loadPanel(OK, {}, { lifecycle: true });
-  inbox.sharedState = { [SETTINGS_CLOSED_KEY]: 4 };
-  inbox.setCache(panelCache([]));
-  await inbox.started();
-  assert.ok(!trackedFocused(named(inbox.render(), 'Settings')), 'a close from before the Inbox started moves nothing');
-
-  const closers = /** @type {[string, (host: PanelHost) => unknown][]} */ ([
-    ['Esc', (host) => host.press('escape')],
-    ['Close', (host) => host.click(nodeWithId(host.render(), 'fabraik-queue-view-close'))],
-  ]);
-  for (const [name, close] of closers) {
-    const host = await settingsScene(settingsReadOf(), undefined, undefined, SETTINGS_OVERLAY);
-    await close(host);
-    assert.deepEqual(host.closedOverlays, ['overlay-3'], `${name} closes the overlay`);
-    assert.deepEqual(host.sets.filter(([key]) => key === SETTINGS_CLOSED_KEY), [[SETTINGS_CLOSED_KEY, 1]], `${name} records one more Settings close`);
-  }
-
-  // Another copy's close reaches the Inbox as the shared value, and Herdr renders every mod again.
-  inbox.sharedState[SETTINGS_CLOSED_KEY] = 5;
-  assert.ok(trackedFocused(named(inbox.render(), 'Settings')), "the Inbox's Settings control takes the keyboard");
 });
 
 // Views over the window. The expectations are written by hand from card #858's criteria 1 and 5 (the workflow makes no

@@ -595,9 +595,6 @@ const countChip = (t, role, text, compact = false) => div().flex_none().h(16).px
   .font_family(monoFace()).text_size(compact ? 10.5 : 11).font_semibold().text_color(compact ? ink(t, role) : t.foreground).bg(tint(t, role))
   .when(compact, (el) => el.border_1().border_color(tint(t, role))).child(text);
 
-// The count of Settings closes, which every copy shares; a change the Inbox did not start with gives it the keyboard.
-const SETTINGS_CLOSED_KEY = "fabraik-queue.settings-closed";
-
 // Herdr holds the merges the owner has seen under one shared key, `{ "<repository>@<sha>": "<ISO time>" }`, so every view
 // and a restarted copy find them; each write drops the marks older than 48 hours. A store that is no such record reads as
 // no marks, with the cause: every merge then shows New, and the next write replaces the store.
@@ -1385,12 +1382,6 @@ export default class Queue extends View {
     this.seatReturn = trapped ? cx.focus_handle() : null;
     // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc, and in Settings for Tab.
     if (this.overlay !== null) (this.settingsFocus ?? this.focusHandle).focus();
-    // The Inbox's Settings control, which takes the keyboard when a Settings close changes the shared count from the
-    // value its first render records, so a close from before the Inbox started moves nothing; null in a view. The count
-    // stays null until that render records it.
-    this.inboxReturn = this.view === "panel" ? cx.focus_handle() : null;
-    /** @type {{ count: unknown } | null} */
-    this.settingsCloses = null;
     // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's and the Settings view's own deeper
     // contexts, run first. The paste shortcuts, which Herdr binds only to its terminals, run the panel's own paste. A reload
     // binds them again, which changes nothing.
@@ -2334,13 +2325,9 @@ export default class Queue extends View {
     if (end.is_focused()) first.focus();
   }
 
-  // Closes this copy's overlay. Closing Settings also adds one to the shared count of Settings closes, so the Inbox, a
-  // copy of its own, gives the keyboard back to its Settings control; a count that is no safe integer starts again from 0.
+  // Closes this copy's overlay; the keyboard stays with Herdr, which refuses a focus during render.
   closeView() {
     closeOverlay(this.overlay);
-    if (this.view !== "settings") return;
-    const closes = shared(SETTINGS_CLOSED_KEY);
-    setShared(SETTINGS_CLOSED_KEY, (Number.isSafeInteger(closes) ? Number(closes) : 0) + 1);
   }
 
   // A press that replaces the control holding the keyboard, an answer drawing its receipt or Undo, leaves Esc and Tab
@@ -4252,12 +4239,6 @@ export default class Queue extends View {
         .children(this.settingsLines(t))
         .child(div().id(SETTINGS_END_ID).track_focus(this.settingsEnd).tab_stop(true)));
     }
-    // A Settings close another copy counted since this Inbox last looked gives its Settings control the keyboard, once.
-    const closes = shared(SETTINGS_CLOSED_KEY);
-    if (this.settingsCloses === null || closes !== this.settingsCloses.count) {
-      if (this.settingsCloses !== null) this.inboxReturn.focus();
-      this.settingsCloses = { count: closes };
-    }
     const viewControl = (view, label) => ghostButton(t, `fabraik-queue-open-${view}`, label, () => openView(view));
     const inbox = this.inboxItems(cx);
     return page
@@ -4268,7 +4249,7 @@ export default class Queue extends View {
         .child(h_flex().items_center().gap(2)
           .child(viewControl("decisions", "Decisions"))
           .child(viewControl("floor", "Floor"))
-          .child(viewControl("settings", "Settings").track_focus(this.inboxReturn))))
+          .child(viewControl("settings", "Settings"))))
       .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar().bg(t.canvas).px(10).py(12).gap(16)
         .children(this.inboxLines(t, inbox)));
   }
