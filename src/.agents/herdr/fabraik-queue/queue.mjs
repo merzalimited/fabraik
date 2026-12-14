@@ -33,6 +33,9 @@
 //   node queue.mjs delegate check <terminal> --home <dir>
 //                                                print the open window and the Class-B ask waiting in `<terminal>` for the
 //                                                Coordinator to forward to Chief, once the window's Chief is proved
+//   node queue.mjs delegate digest [<window>] --home <dir>
+//                                                print the newest Chief delegation window, or `<window>`, with each Chief
+//                                                answer it audited and what the runtime's own receipt proves of its delivery
 //
 // Exit 0: done. 1: it could not (the reason is one line on stderr). 2: any other argument shape, refused before any
 // read or write. 5: the project's Coordinator is already open. The panel's state is under <home>/fabraik-queue/:
@@ -192,7 +195,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -2761,7 +2764,53 @@ function delegateCheck({ home, terminal }) {
   return JSON.stringify({ window, chief: chief.address, terminal, askId: ask.id, card: ask.card, checkpoint });
 }
 
+// What the runtime's own receipt proves about the Chief answer `line` audited: `delivered` only where the folder's answer
+// still hashes to the audited one and `end.json` is exactly the receipt of the ask's runtime, `taken, delivery unconfirmed`
+// where it was taken without that receipt, `withdrawn` for an attempt whose link failed, `not delivered` for an answer
+// never taken, and `delivery unknown` where the ask's folder cannot be read.
+function chiefDelivery(home, line, withdrawn) {
+  if (withdrawn) return 'withdrawn';
+  const folder = menuFolder(home, line.terminal, line.askId);
+  const bytes = (name) => {
+    const path = join(folder, name);
+    const stats = lstatSync(path, { throwIfNoEntry: false });
+    return stats === undefined ? undefined : readMenuFile(path, MENU_ANSWER_MAX, stats);
+  };
+  try {
+    const ask = JSON.parse(bytes('ask.json') ?? '');
+    const answer = bytes('answer.json');
+    if (answer === undefined || sha256(answer) !== line.answer || bytes('taken.json') === undefined) return 'not delivered';
+    const receipt = isHeldMenu(ask) ? { reason: `sent-to-${heldApp(ask)}`, via: 'chief' } : { reason: 'delivered', via: 'panel' };
+    const end = bytes('end.json');
+    return end !== undefined && JSON.stringify(JSON.parse(end)) === JSON.stringify(receipt) ? 'delivered' : 'taken, delivery unconfirmed';
+  } catch {
+    return 'delivery unknown';
+  }
+}
+
+// The morning digest of the Chief delegation window `window`, or the newest one in the audit: its header and one line per
+// Chief answer in audit order. The audit is read whole first, so an invalid line prints nothing.
+function delegateDigest({ home, window }) {
+  const paths = delegationPaths(home);
+  const lines = readAudit(paths.audit);
+  const opened = window === undefined ? lines.findLast((line) => line.event === 'opened')
+    : lines.find((line) => line.event === 'opened' && line.window === window);
+  if (opened === undefined) throw new Error(window === undefined ? 'no Chief delegation window was ever opened' : `the Chief delegation audit holds no window ${window}`);
+  const own = lines.filter((line) => line.window === opened.window);
+  const record = own.some((line) => line.event === 'closed') ? undefined : readDelegation(paths.delegation);
+  const closedAt = own.find((line) => line.event === 'closed')?.at ?? (record?.window === opened.window && record.state === 'off' ? record.closedAt : undefined);
+  const answers = own.filter((line) => line.event === 'answered');
+  const count = answers.length === 0 ? 'no delegated decisions' : `${answers.length} delegated decision${answers.length === 1 ? '' : 's'}`;
+  const header = `Chief delegation window ${opened.window} from ${isoTime(opened.openedAt)} to ${isoTime(opened.until)}`
+    + `${closedAt === undefined ? '' : `, closed at ${isoTime(closedAt)}`}: ${count}`;
+  return [header, ...answers.map((line) => {
+    const withdrawn = own.some((other) => other.event === 'withdrawn' && other.askId === line.askId);
+    return `${isoTime(line.at)} ${line.repository} card #${line.card} ${line.checkpoint}: ${line.label} (${chiefDelivery(home, line, withdrawn)})`;
+  })].join('\n');
+}
+
 const DELEGATE = {
+  digest: ({ home, operands: [window] }) => delegateDigest({ home, window }),
   on: ({ home, operands: [terminal, end] }) => delegateOn({ home, terminal, end }),
   off: delegateOff,
   status: ({ home }) => JSON.stringify(delegationStatus(readDelegation(delegationPaths(home).delegation))),
@@ -2794,7 +2843,7 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // `<repository>#<card>` key and `on` or `off`; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
 // name, a 32-hex ask id and `--answer` with the answer record as JSON; `notify` only an optional `--initialize`;
 // `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
-// end, `check` with a terminal name, or `off` or `status` alone.
+// end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone.
 const OPERANDS = {
   notify: (operands) => operands.length === 0 || (operands.length === 1 && operands[0] === '--initialize'),
   refresh: ([terminals, ...extra]) => !terminals?.startsWith('-') && extra.length === 0,
@@ -2816,6 +2865,7 @@ const OPERANDS = {
   delegate: ([verb, terminal, end, ...extra]) => {
     if (verb === 'on') return MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && isValue(end) && extra.length === 0;
     if (verb === 'check') return MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && end === undefined;
+    if (verb === 'digest') return (terminal === undefined || MENU_ASK_ID.test(terminal)) && end === undefined;
     return (verb === 'off' || verb === 'status') && terminal === undefined;
   },
 };
