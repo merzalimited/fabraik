@@ -66,7 +66,8 @@ const UNDO_HARD = 'Undo: hard, a published tag cannot be withdrawn.';
 const ONE_FIXED = 'Review: tier=code rounds=1 raised=1 fixed=1 dismissed=0 deferred=0';
 const ONE_DISMISSED = 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=1 deferred=0';
 
-// A temporary review folder of card 7 at HEAD `head`, and the git fake that answers HEAD and hashes its files.
+// A temporary review folder of card 7 at HEAD `head`, and the git fake that answers HEAD, hashes its files and answers
+// the settings verdict's reads as fetched main and HEAD holding one unchanged settings file.
 function reviewFolder(t) {
   const head = '5ca1ab1e'.repeat(5);
   const cwd = mkdtempSync(join(tmpdir(), 'wait-reasons-'));
@@ -75,6 +76,8 @@ function reviewFolder(t) {
   mkdirSync(folder, { recursive: true });
   const git = (args) => {
     if (args.join(' ') === 'rev-parse HEAD') return `${head}\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'rev-parse') return `${'a'.repeat(40)}\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'ls-tree') return `100644 ${'b'.repeat(40)} .agents/factory-settings.json\n`;
     assert.equal(args[0], 'hash-object');
     return args.slice(1).filter((arg) => arg !== '--no-filters' && arg !== '--').map((path) => {
       const bytes = readFileSync(resolve(cwd, path));
@@ -85,7 +88,7 @@ function reviewFolder(t) {
 }
 
 test('a write-up holding none of the five holds nothing, and held reasons come in WAIT_REASONS order', () => {
-  assert.deepEqual(WAIT_REASONS, [...REASONS, 'on-screen', 'show-me-first']);
+  assert.deepEqual(WAIT_REASONS, [...REASONS, 'on-screen', 'settings', 'show-me-first']);
   assert.deepEqual(waitReasons(CLEAR, []), []);
   assert.deepEqual(waitReasons(ON_SCREEN, [SHOT_NAME]), []);
 

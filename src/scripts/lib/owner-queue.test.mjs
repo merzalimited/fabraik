@@ -119,6 +119,17 @@ function scriptedGit(jobs, dirty = [], digest = '') {
   };
 }
 
+// `run`, with the settings verdict's reads in a job worktree answered in front of it as fetched main and every head
+// holding one unchanged settings file.
+const withUnchangedSettings = (run) => (args) => {
+  const [flag, , global, command] = args;
+  if (flag === '-C' && global === '--no-replace-objects') {
+    if (command === 'rev-parse') return `${'a'.repeat(40)}\n`;
+    if (command === 'ls-tree') return `100644 ${'b'.repeat(40)} .agents/factory-settings.json\n`;
+  }
+  return run(args);
+};
+
 // Saved files by path; a folder lists the files and folders directly inside it, and a missing file or a folder holding
 // none fails as the filesystem does.
 function folder(files) {
@@ -143,7 +154,7 @@ const notFound = () => {
 /** @param {{ page: unknown, details?: unknown, jobs: Record<string, string>, files?: Record<string, string>, dirty?: number[], digest?: string, fileTime?: (path: string) => string, issues?: unknown, items?: unknown, other?: unknown, run?: (args: string[]) => string }} options */
 const read = async ({
   page, details, jobs, files = {}, dirty, digest, fileTime = notFound, issues, items,
-  other = { data: { repository: details } }, run = scriptedGit(jobs, dirty, digest),
+  other = { data: { repository: details } }, run = withUnchangedSettings(scriptedGit(jobs, dirty, digest)),
 }) => {
   const { exec, calls } = boardReadExec({ board: [page], other, issues, items });
   const document = await collect({
@@ -1361,11 +1372,12 @@ function actExec(model) {
 }
 
 // The readers `collect` and `act` share over the model, as the entry point passes them. Its git answers the three
-// fetched-main settings reads from `model.settingText` and `model.settingOid` as `settingsGit` does, and every other read from the jobs.
+// fetched-main settings reads from `model.settingText` and `model.settingOid` as `settingsGit` does, the settings verdict's
+// as `withUnchangedSettings` does, and every other read from the jobs.
 /** @param {Model} model */
 const modelReaders = (model) => {
   const settings = settingsGit({ settingText: model.settingText, settingOid: model.settingOid });
-  const jobs = scriptedGit(model.heads, model.dirty);
+  const jobs = withUnchangedSettings(scriptedGit(model.heads, model.dirty));
   const run = (args) => {
     try {
       return settings(args);
@@ -3645,13 +3657,15 @@ function reportExec({ nodes, comments, labels, events = [], fail }) {
 
 // A git where fetched main's settings file holds `fetchedText` and the merge's first parent's holds `parentText`, or
 // none where it is undefined. It answers readWaitLevel's three reads at fetched main, and the same reads at the first
-// parent however git is asked to name it: `<merge>^`, `<merge>^1`, `<merge>~1` or its sha.
+// parent however git is asked to name it: `<merge>^`, `<merge>^1`, `<merge>~1` or its sha; the merge leaves the
+// settings file as its first parent holds it.
 function mergeGit({ parentText, fetchedText }) {
   const fetched = settingsGit({ settingOid: FETCHED_MAIN, settingText: fetchedText });
   const settings = '.agents/factory-settings.json';
   const names = [`${MERGE}^`, `${MERGE}^1`, `${MERGE}~1`, FIRST_PARENT];
   return (args) => {
     const command = JSON.stringify(args);
+    if (command === JSON.stringify(['--no-replace-objects', 'diff-tree', '-r', '--name-only', `${MERGE}^1`, MERGE, '--', settings])) return '';
     for (const name of names) {
       if (command === JSON.stringify(['rev-parse', '--verify', '--quiet', `${name}^{commit}`])) return `${FIRST_PARENT}\n`;
       if (command === JSON.stringify(['ls-tree', '--full-tree', '--format=%(objectmode)', name, '--', settings])) return parentText === undefined ? '' : '100644\n';

@@ -1387,7 +1387,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "2e4ba7fe69219ba269ebd72524f93823c5d40e29b6784ab062def0309891a2fd",
+      "sha256": "f6bac5657ea0e21ec409b4c08d4b420e327f632fc819508179b6122f5c16d18f",
       "executable": true
     },
     {
@@ -1437,11 +1437,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "6ac84e76c55c8387a642c77e99fe654001eb9beb126b79e1accc5cc37d5fdc89"
+      "sha256": "001ee5fc01cafb8144dd61640af25d4f0f02a7108c3e72a9f56ea698cdd14271"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "6b2f9dd055e461fa6547ad3bdf8cc7257174be0e7ab78a7d1d939422530891fc"
+      "sha256": "9175389e668f0102a6dd78fed51958be166cc8e956e6906a11e922f7402f7e4f"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1753,11 +1753,11 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "0a954eafe634e9d5dab87d8b5fe0a2658c36525001113e5c19c51b98b6e9c23a"
+      "sha256": "43a003531ae6781505df937e71122a61babaf2c146bd0e291ab19a37a5407362"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "97818904aba500b225943998117120cd514a0229a32ba5d8c17931a500520f46"
+      "sha256": "c51cc19a1336130aca37e03af471aef98d64fadec012f590580de7f818d91974"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",

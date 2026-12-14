@@ -14,7 +14,7 @@ import { longRealpath } from './factory-sync.mjs';
 import { jobWorklogDir } from './home-project.mjs';
 import { ghExecutable, gitExecutable } from './posix-shell.mjs';
 import { parseReceipt } from './run-receipt.mjs';
-import { CLAUDE_FALLBACK_MODELS, readSettingsHeader, RUNTIMES } from './runtimes.mjs';
+import { CLAUDE_FALLBACK_MODELS, readSettingsHeader, RUNTIMES, SETTINGS_PATH } from './runtimes.mjs';
 
 // The saved write-up in a job's review folder: its screenshot files, the HTML comments taken out before it is read,
 // and whether its Evidence says there is no visual change.
@@ -428,8 +428,8 @@ export const showFirstAmong = (card, labels) => {
 };
 
 // The reasons finished work waits for the owner, in the order they are reported: the five a write-up holds, which
-// waitReasons reads, then the two withHolds adds.
-export const WAIT_REASONS = ['check', 'screenshot', 'beyond-card', 'sign-off', 'hard-to-undo', 'on-screen', SHOW_FIRST];
+// waitReasons reads, then the three withHolds adds.
+export const WAIT_REASONS = ['check', 'screenshot', 'beyond-card', 'sign-off', 'hard-to-undo', 'on-screen', 'settings', SHOW_FIRST];
 
 // The line that follows them where fetched main's wait level is always.
 export const EVERY_CARD_WAITS = 'every card waits for you: waitForOwner is always';
@@ -437,13 +437,15 @@ export const EVERY_CARD_WAITS = 'every card waits for you: waitForOwner is alway
 // The write-up's reasons a Herdr job still waits on: the ones the job itself must put right.
 export const HERDR_HOLDS = ['check', 'screenshot'];
 
-// `reasons`, held reasons in WAIT_REASONS order, with what the wait level and the card add: on-screen where the level
-// is on-screen and the work is on screen, SHOW_FIRST where the card carries that marker, then EVERY_CARD_WAITS where
-// the level is always. With `herdr`, for a job a Herdr coordinator started, only the card's marker holds for the
-// owner: of `reasons` only HERDR_HOLDS are kept, and the wait level adds nothing.
-export function withHolds(reasons, { level, onScreen, marked, herdr = false }) {
+// `reasons`, held reasons in WAIT_REASONS order, with what the wait level, the settings verdict and the card add:
+// on-screen where the level is on-screen and the work is on screen, settings where `settingsHeld` says a settings change
+// past Tier 2 is unapproved (settingsOwed), SHOW_FIRST where the card carries that marker, then EVERY_CARD_WAITS where
+// the level is always. With `herdr`, for a job a Herdr coordinator started, only the settings change and the card's
+// marker hold for the owner: of `reasons` only HERDR_HOLDS are kept, and the wait level adds nothing.
+export function withHolds(reasons, { level, onScreen, marked, settingsHeld = false, herdr = false }) {
   const held = new Set(herdr ? [...reasons].filter((reason) => HERDR_HOLDS.includes(reason)) : reasons);
   if (!herdr && level === 'on-screen' && onScreen) held.add('on-screen');
+  if (settingsHeld) held.add('settings');
   if (marked) held.add(SHOW_FIRST);
   const ordered = WAIT_REASONS.filter((reason) => held.has(reason));
   return !herdr && level === 'always' ? [...ordered, EVERY_CARD_WAITS] : ordered;
@@ -622,11 +624,10 @@ export const reviewFingerprint = (body, source) => {
   return createHash('sha256').update(lines.slice(start).join('\n')).digest('hex');
 };
 
-// The owner's approval at `head` as { count, fingerprint }, or null where no status has the deferral context or its
-// latest state is not success. It throws a one-line reason for a reply it cannot trust, so an unreadable approval never
-// reads as given or as absent.
-/** @returns {{ count: bigint, fingerprint: string } | null} */
-export function readDeferralApproval(head, { exec, repository }) {
+// The fields `description` matches of the owner's approval of context `context` at `head`, or null where no status
+// has that context or its latest state is not success. It throws a one-line reason for a reply it cannot trust or a
+// description that does not match, so an unreadable approval never reads as given or as absent.
+function readApproval(head, context, description, { exec, repository }) {
   const unreadable = `the commit status of ${head} is unreadable`;
   let reply;
   try {
@@ -640,12 +641,115 @@ export function readDeferralApproval(head, { exec, repository }) {
     || !statuses.every((status) => isObject(status) && isText(status.context) && STATUS_STATES.includes(status.state))) {
     throw new Error(unreadable);
   }
-  const entries = statuses.filter((status) => status.context.toLowerCase() === DEFERRAL_CONTEXT);
-  if (entries.length > 1) throw new Error(`the commit status of ${head} holds more than one ${DEFERRAL_CONTEXT} entry`);
+  const entries = statuses.filter((status) => status.context.toLowerCase() === context);
+  if (entries.length > 1) throw new Error(`the commit status of ${head} holds more than one ${context} entry`);
   if (entries[0]?.state !== 'success') return null;
-  const fields = isText(entries[0].description) ? DEFERRAL_DESCRIPTION.exec(entries[0].description) : null;
-  if (!fields) throw new Error(`the ${DEFERRAL_CONTEXT} status of ${head} has a malformed description`);
-  return { count: BigInt(fields[1] ?? fields[2]), fingerprint: fields[3] };
+  const fields = isText(entries[0].description) ? description.exec(entries[0].description) : null;
+  if (!fields) throw new Error(`the ${context} status of ${head} has a malformed description`);
+  return fields;
+}
+
+// The owner's approval of deferred findings at `head` as { count, fingerprint }, or null, as readApproval reads it.
+/** @returns {{ count: bigint, fingerprint: string } | null} */
+export function readDeferralApproval(head, runners) {
+  const fields = readApproval(head, DEFERRAL_CONTEXT, DEFERRAL_DESCRIPTION, runners);
+  return fields && { count: BigInt(fields[1] ?? fields[2]), fingerprint: fields[3] };
+}
+
+// The owner's approval of a settings change past Tier 2: a commit status of this context on the approved head, naming
+// the settings policy it approves.
+export const SETTINGS_CONTEXT = 'fabraik/owner-settings';
+const SETTINGS_DESCRIPTION = /^Owner approved settings change at policy ([0-9a-f]{64})$/;
+
+// The settings policy the owner's approval at `head` names, or null, as readApproval reads it.
+/** @returns {string | null} */
+export function readSettingsApproval(head, runners) {
+  return readApproval(head, SETTINGS_CONTEXT, SETTINGS_DESCRIPTION, runners)?.[1] ?? null;
+}
+
+// The classifier fetched main judges a settings change by. A pull request's own copy is never read.
+const CLASSIFIER_PATH = 'scripts/lib/runtimes.mjs';
+const REGULAR_MODES = ['100644', '100755'];
+// One line for every failure, since a git or classifier error can quote the settings bytes it read.
+const SETTINGS_VERDICT_UNAVAILABLE = 'the settings change cannot be judged: fetch origin, then verify .agents/factory-settings.json and scripts/lib/runtimes.mjs on fetched main and at the head';
+// Imports fetched main's classifier, read from stdin with the two settings texts, as one data: module, and prints the
+// tiers it gives as JSON, or "refused" where it refuses the change. It exits 3 where main exports no settingsChangeTiers.
+const CLASSIFIER_LOADER = `let input = '';
+for await (const chunk of process.stdin) input += chunk;
+const { source, before, after } = JSON.parse(input);
+const { settingsChangeTiers } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+if (typeof settingsChangeTiers !== 'function') process.exit(3);
+let tiers;
+try {
+  tiers = settingsChangeTiers(before, after);
+} catch {
+  tiers = 'refused';
+}
+process.stdout.write(JSON.stringify(tiers));`;
+
+// The `{ mode, oid }` of each of `paths` present in the tree of `commit`, read past local replacement objects.
+function treeEntries(git, commit, paths) {
+  const entries = new Map();
+  const listed = git(['--no-replace-objects', 'ls-tree', '--full-tree', '--format=%(objectmode) %(objectname) %(path)', '--end-of-options', commit, '--', ...paths]);
+  for (const line of listed.split('\n').filter(Boolean)) {
+    const [, mode, oid, path] = /^(\d{6}) (\S+) (.+)$/.exec(line) ?? [];
+    if (!paths.includes(path) || !COMMIT.test(oid) || entries.has(path)) throw new Error('unreadable tree entry');
+    entries.set(path, { mode, oid });
+  }
+  return entries;
+}
+
+// The raw change of `head`'s settings file against fetched main's: `none` for the same blob in regular files, both
+// absent included; `held` for an entry that is not a regular file, or a change fetched main's classifier judges past
+// Tier 2 or refuses; otherwise `clear`. A change also gives fetched main's settings blob id (`none` where absent) and
+// classifier blob id, the context its policy binds. Every failure throws SETTINGS_VERDICT_UNAVAILABLE.
+/** @returns {{ change: 'none' } | { change: 'clear' | 'held', settings: string, classifier: string }} */
+function judgeSettingsChange(git, head) {
+  try {
+    const main = git(['--no-replace-objects', 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}']).trim();
+    if (!COMMIT.test(main)) throw new Error('invalid fetched-main object');
+    const atMain = treeEntries(git, main, [SETTINGS_PATH, CLASSIFIER_PATH]);
+    const before = atMain.get(SETTINGS_PATH);
+    const after = treeEntries(git, head, [SETTINGS_PATH]).get(SETTINGS_PATH);
+    const nonregular = [before, after].some((entry) => entry !== undefined && !REGULAR_MODES.includes(entry.mode));
+    if (!nonregular && before?.oid === after?.oid) return { change: 'none' };
+    const classifier = atMain.get(CLASSIFIER_PATH);
+    if (classifier === undefined || !REGULAR_MODES.includes(classifier.mode)) throw new Error('no regular classifier on fetched main');
+    const context = { settings: before?.oid ?? 'none', classifier: classifier.oid };
+    if (nonregular) return { change: 'held', ...context };
+    const text = (entry) => entry && git(['--no-replace-objects', 'cat-file', 'blob', entry.oid]);
+    const input = JSON.stringify({ source: text(classifier), before: text(before), after: text(after) });
+    const tiers = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', CLASSIFIER_LOADER],
+      { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 15_000, maxBuffer: MAX_OUTPUT_BYTES }));
+    if (tiers === 'refused') return { change: 'held', ...context };
+    if (!Array.isArray(tiers) || !tiers.every((entry) => isObject(entry) && Number.isInteger(entry.tier))) throw new Error('invalid tiers');
+    return { change: tiers.some((entry) => entry.tier >= 3) ? 'held' : 'clear', ...context };
+  } catch {
+    throw new Error(SETTINGS_VERDICT_UNAVAILABLE);
+  }
+}
+
+// The lowercase hex SHA-256 of the repository's name, lower-cased, fetched main's settings blob id and its classifier
+// blob id, one per line: everything beside the head that decides a settings change and its classification.
+const settingsPolicy = (repository, { settings, classifier }) =>
+  createHash('sha256').update(`${repository.nameWithOwner.toLowerCase()}\n${settings}\n${classifier}`).digest('hex');
+
+// The settings verdict of `head` in `repository`: its raw change, as judgeSettingsChange gives it, and the policy an
+// owner's approval of it must name, null where nothing changed.
+/** @param {{ git: (args: string[]) => string, head: string, repository: { nameWithOwner: string } }} input */
+export function settingsVerdict({ git, head, repository }) {
+  const judged = judgeSettingsChange(git, head);
+  return { change: judged.change, policy: judged.change === 'none' ? null : settingsPolicy(repository, judged) };
+}
+
+// Whether `head`'s settings change holds for the owner: its raw change is held and no approval at `head` names its
+// policy. `repository` gives the pull request's repository and is called only for a held change.
+/** @param {string} head @param {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: () => { nameWithOwner: string } }} runners */
+export function settingsOwed(head, { git, exec, repository }) {
+  const judged = judgeSettingsChange(git, head);
+  if (judged.change !== 'held') return false;
+  const origin = repository();
+  return readSettingsApproval(head, { exec, repository: origin }) !== settingsPolicy(origin, judged);
 }
 
 // Whether `approval` names the write-up's deferred count and its review fingerprint. Once any body defers a finding,
@@ -921,35 +1025,39 @@ export function savedIdentity(card, cwd, head, git) {
 // also match for Antigravity or with Greptile off. Work on screen, declared by either copy, waits under screenshot while an image
 // `screenshot-<k> <hash>` of the folder is missing from that body, as unattachedAlt reads it. The work is on screen
 // where the write-up, or given `pull` either copy, does not say no visual change. withHolds adds what wait level
-// `level` and whether the card carries the marker, `marked`, hold, in Herdr mode where `herdr` is set. In Herdr mode a
-// saved write-up that defers a finding reads the owner's approval at HEAD from the origin repository, and every body
-// assessed is judged with it; otherwise no status is read. It throws for a folder with no readable write-up, a head
-// other than HEAD, a published body it cannot fetch, a write-up or published body the assessor cannot read, or an
-// approval reply it cannot trust.
+// `level` and whether the card carries the marker, `marked`, hold, in Herdr mode where `herdr` is set. `settingsHeld` is
+// settingsOwed's verdict on HEAD, which withHolds adds on every route. In Herdr mode a saved write-up that defers a
+// finding reads the owner's approval at HEAD from the origin repository, and every body assessed is judged with it; a
+// settings change past Tier 2 reads the owner's settings approval there on every route; otherwise no status is read. It
+// throws for a folder with no readable write-up, a head other than HEAD, a published body it cannot fetch, a write-up or
+// published body the assessor cannot read, a settings change it cannot judge, or an approval reply it cannot trust.
 /** @typedef {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: ClaudeReviewFallback, herdr?: boolean }} WaitEvidenceOptions */
 
 /** @type {(card, cwd, runners: { git, exec? }, pull, options: WaitEvidenceOptions) =>
- * { reasons: string[], onScreen: boolean, readyStatus?: 'pending' | 'passed' }} */
+ * { reasons: string[], onScreen: boolean, settingsHeld: boolean, readyStatus?: 'pending' | 'passed' }} */
 export function reviewHolds(card, cwd, { git, exec }, pull, { beforeReady, beforeMerge, greptile, claudeReviewFallback, herdr }) {
   const head = git(['rev-parse', 'HEAD']).trim();
   if (pull && pull.headRefOid !== head) throw new Error(`pull request #${pull.number} head ${pull.headRefOid} does not match the checked HEAD ${head}`);
   const signOffFallback = greptile === undefined ? undefined : { greptile, head };
   const assessment = { signOffFallback, head, beforeReady, claudeReviewFallback };
-  const deferral = herdr ? () => readDeferralApproval(head, { exec, repository: originRepository({ git, exec }) }) : undefined;
+  let origin;
+  const repository = () => (origin ??= originRepository({ git, exec }));
+  const deferral = herdr ? () => readDeferralApproval(head, { exec, repository: repository() }) : undefined;
   const saved = savedCard(card, cwd, head, assessment, beforeReady || beforeMerge !== undefined, deferral);
+  const settingsHeld = settingsOwed(head, { git, exec, repository });
   const { reasons, onScreen, postReady } = saved;
-  const checkHeld = { reasons: ['check', ...reasons], onScreen, readyStatus: undefined };
+  const checkHeld = { reasons: ['check', ...reasons], onScreen, settingsHeld, readyStatus: undefined };
   if (beforeReady) return postReady?.status === 'pending' || postReady?.status === 'passed'
-    ? { reasons, onScreen, readyStatus: postReady.status } : checkHeld;
+    ? { reasons, onScreen, settingsHeld, readyStatus: postReady.status } : checkHeld;
   if (beforeMerge !== undefined && postReady?.status !== 'passed') return checkHeld;
   if (beforeMerge === undefined && postReady !== undefined) return checkHeld;
   const number = beforeMerge ?? pull?.number;
-  if (number === undefined) return { reasons, onScreen, readyStatus: undefined };
+  if (number === undefined) return { reasons, onScreen, settingsHeld, readyStatus: undefined };
   const published = beforeMerge === undefined ? publishedBody(number, exec) : postReadyPull(card, number, head, { git, exec });
   if (published === undefined) return checkHeld;
   const merged = pullReviewHolds(saved, published, number, { ...assessment, deferralApproval: saved.deferralApproval }, beforeMerge !== undefined, () =>
     git(['hash-object', '--no-filters', '--', ...saved.screenshots.map((name) => `${saved.folder}/${name}`)]).trim().split(/\r?\n/));
-  return { ...merged, readyStatus: undefined };
+  return { ...merged, settingsHeld, readyStatus: undefined };
 }
 
 function pullReviewHolds(saved, { body: published, bytes }, number, assessment, beforeMerge, screenshotHashes) {
