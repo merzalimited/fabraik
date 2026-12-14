@@ -1680,6 +1680,7 @@ function settingsReader(record, replies) {
     `const replies = ${JSON.stringify(replies)};`,
     'const reply = replies.find(({ command, arg }) => args[0] === command && (arg === undefined || args.includes(arg)));',
     "if (reply === undefined) { process.stderr.write('this stub takes no ' + args.join(' ')); process.exit(3); }",
+    'await new Promise((resolve) => setTimeout(resolve, reply.delay ?? 0));',
     'process.stderr.write(reply.stderr ?? "");',
     'process.stdout.write(reply.stdout ?? "");',
     'process.exitCode = reply.status ?? 0;',
@@ -1983,6 +1984,35 @@ test('queue settings-save reports a save the writer confirmed before a cleanup f
   const saved = spawnSync(process.execPath, [QUEUE, 'settings-save', listed, 'seat.claude.oracle.model=opus', '--home', home], { encoding: 'utf8' });
   assert.deepEqual({ status: saved.status, saved: saved.stdout === '' ? undefined : JSON.parse(saved.stdout) },
     { status: 0, saved: { saved: COMMIT, warning: WARNING } }, saved.stderr);
+});
+
+// Card #104 claim B, queue half: a settings read is cut off at the settings deadline, so one that outruns it is that
+// project's problem, while a save runs its writer with no deadline and prints its receipt however long it takes.
+// new behaviour
+test('queue settings-save runs past the settings deadline that cuts off a settings read', async (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  const COMMIT = 'd4'.repeat(20);
+  const SLOW = 1000;
+  installSettingsReader(listed, record, [
+    { command: 'state', delay: SLOW, stdout: stubState({ cap: 3 }) },
+    { command: 'main', delay: SLOW, stdout: `Saved to main as ${COMMIT}\n` },
+  ]);
+  const { home } = releasedHome(t, [listed]);
+  const printed = t.mock.method(console, 'log', () => {});
+  const options = { settingsDeadlineMs: 300 };
+
+  const readCode = await queueMain(['settings-read', '--home', home], options);
+  assert.equal(readCode, 0);
+  const [project, ...others] = JSON.parse(printed.mock.calls[0].arguments[0]).projects;
+  assert.deepEqual(others, []);
+  assert.match(project.problem, /timed out/, 'the read the deadline cut off is that project\'s problem');
+
+  printed.mock.resetCalls();
+  const saveCode = await queueMain(['settings-save', listed, 'seat.claude.oracle.model=opus', '--home', home], options);
+  assert.equal(saveCode, 0);
+  assert.deepEqual(printed.mock.calls.map(({ arguments: args }) => JSON.parse(args[0])), [{ saved: COMMIT }], 'the save outlasts the deadline');
 });
 
 // Card #104 simplify, claim C: the cap is saved through the reader that serves the first registered repository, so a

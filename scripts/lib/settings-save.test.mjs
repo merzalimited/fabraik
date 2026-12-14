@@ -27,7 +27,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { starterDirectDocsGate } from './init-project-files.mjs';
 import { fixtureShell } from './posix-shell.mjs';
 
@@ -132,11 +132,12 @@ function write(path, content, mode) {
  * Runs `fn` over a scratch bare remote and a checkout of it. `canonical` makes the origin github.com/owner/canonical
  * in ssh form, which the manifest names, and adds the seats' src/ sources; otherwise the origin is the remote's path.
  * `gate` is the gate main carries: Fabraik's real one, an adopter's stock one, or a stub that refuses every push.
- * `repoName` is the checkout's folder name.
+ * `repoName` is the checkout's folder name. An `fn` that returns a promise keeps the scratch folders until it settles.
  */
 function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' }, fn) {
   // realpathSync(tmpdir()): on macOS os.tmpdir() is a symlink, and git prints worktree paths resolved.
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'settings-save-'));
+  let settling = false;
   try {
     const remote = join(root, CANONICAL);
     const repo = join(root, repoName);
@@ -205,7 +206,7 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
 
     const save = (extraEnv, edits) => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'main', ...edits], { cwd: repo, encoding: 'utf8', env: { ...env, ...extraEnv } });
 
-    fn({
+    const outcome = fn({
       root,
       env,
       commonDir,
@@ -253,8 +254,12 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
         assert.equal(ok(repo, ['for-each-ref', 'refs/fabraik-settings/']), '', `${label}: private refs`);
       },
     });
+    if (outcome instanceof Promise) {
+      settling = true;
+      return outcome.finally(() => rmSync(root, { recursive: true, force: true }));
+    }
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    if (!settling) rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -292,6 +297,24 @@ test('settings state prints fetched main\'s seats and the cap after fetching ori
 
 // The machine's lead file under the fixture's XDG_CONFIG_HOME, written as `text`.
 const writeLead = (env, text) => write(join(env.XDG_CONFIG_HOME, 'fabraik', 'lead.json'), text);
+
+// Card #104 claim T: a fetch of origin that outruns its bound is a failed fetch, so the reader gives up on the project and
+// still prints the cap. The fixture's origin stalls before serving; the bound is shortened in process through `main`.
+// new behaviour
+test('settings state gives up a fetch that outruns its bound and still prints the cap', () => withSaveRemote({}, async ({ repo, env, ok, advanceMain }) => {
+  const { main } = await import(pathToFileURL(join(repo, 'scripts', 'settings.mjs')).href);
+  writeLead(env, '{"cap":3}\n');
+  // The fetch has something to bring only because main moved on, and the origin sleeps before it serves it.
+  advanceMain(() => write(join(repo, 'docs/note.md'), 'note\n'));
+  ok(repo, ['config', 'remote.origin.uploadpack', 'sleep 3; git-upload-pack']);
+  const printed = [];
+  const failed = [];
+
+  const code = await main(['state'], { root: repo, env, print: (line) => printed.push(line), printError: (line) => failed.push(line), fetchTimeoutMs: 300 });
+  assert.equal(code, 1, failed.join('\n'));
+  assert.deepEqual(printed.map((line) => JSON.parse(line)), [{ cap: 3 }], 'the cap alone, no project');
+  assert.deepEqual(failed, ['settings: main could not be fetched from origin']);
+}));
 
 // Card #104 review repair, claim H: the cap is read before the fetch and apart from the project.
 // new behaviour
