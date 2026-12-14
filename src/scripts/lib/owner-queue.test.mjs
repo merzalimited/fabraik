@@ -2963,7 +2963,11 @@ test("ANTI-REGRESSION: approve-settings writes the owner's settings approval onl
 // as already approved; the matching held head with no earlier approval writes once. The expected outcomes come from
 // card #275's acceptance criteria 2 and 3 and the plan's Design (the writer's order and refusals).
 test("ANTI-REGRESSION: approve-settings refuses a head the pull request has moved from, and a change no longer held despite an earlier approval", async (t) => {
-  const fake = installFakeGh('owner-queue-settings-', SETTINGS_GH);
+  // The status read is answered for the head named by SETTINGS_STATUS_HEAD, so a run that dropped the head comparison
+  // would read no approval at the head he was shown and write there.
+  const statusFor = "'/commits/' + pull.head + '/status";
+  assert.ok(SETTINGS_GH.includes(statusFor), 'the fake reads the status at the pull request head');
+  const fake = installFakeGh('owner-queue-settings-', SETTINGS_GH.replace(statusFor, "'/commits/' + process.env.SETTINGS_STATUS_HEAD + '/status"));
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-settings-repo-')));
   t.after(() => {
     fake.cleanup();
@@ -2999,16 +3003,18 @@ test("ANTI-REGRESSION: approve-settings refuses a head the pull request has move
   const approvalStatus = { context: 'fabraik/owner-settings', state: 'success', description: `Owner approved settings change at policy ${policy}`, target_url: null };
   const run = (head, /** @type {{ pullHead?: string, statuses?: object[] }} */ { pullHead = head, statuses = [] } = {}) => {
     const calls = fake.newCallsFile();
-    const replies = { slug: BOARD_SLUG, pull: { number: 913, state: 'OPEN', cross: false, base: 'main', head: pullHead }, status: { sha: pullHead, total_count: statuses.length, statuses } };
+    const replies = { slug: BOARD_SLUG, pull: { number: 913, state: 'OPEN', cross: false, base: 'main', head: pullHead }, status: { sha: head, total_count: statuses.length, statuses } };
     const done = spawnSync(process.execPath, [toolkit.script('owner-queue.mjs'), 'approve-settings', '--pull=913', `--head=${head}`, `--base=${policy}`], {
-      cwd, encoding: 'utf8', timeout: 30_000, env: fake.env({ SETTINGS_REPLIES: JSON.stringify(replies), SETTINGS_CALLS: calls }),
+      cwd, encoding: 'utf8', timeout: 30_000, env: fake.env({ SETTINGS_REPLIES: JSON.stringify(replies), SETTINGS_CALLS: calls, SETTINGS_STATUS_HEAD: head }),
     });
     const recorded = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
     return { code: done.status, stdout: done.stdout, stderr: done.stderr, writes: recorded.filter(({ kind }) => kind === 'write').length };
   };
   const refusal = ({ code, stdout, stderr, writes }) => ({ code, writes, stdout, oneLine: /^owner-queue: [^\n]+\n?$/.test(stderr) });
 
-  assert.deepEqual(refusal(run(held, { pullHead: moved })), { code: 1, writes: 0, stdout: '', oneLine: true }, 'the pull request has moved to another held head');
+  const movedRun = run(held, { pullHead: moved });
+  assert.deepEqual(refusal(movedRun), { code: 1, writes: 0, stdout: '', oneLine: true }, 'the pull request has moved to another held head');
+  assert.match(movedRun.stderr, new RegExp(`is at ${moved}, not ${held}`), 'the head mismatch is the refusal');
   assert.deepEqual(refusal(run(clear, { statuses: [approvalStatus] })), { code: 1, writes: 0, stdout: '', oneLine: true }, 'a change no longer held, with an earlier approval');
   const control = run(held);
   assert.deepEqual({ code: control.code, writes: control.writes, stderr: control.stderr }, { code: 0, writes: 1, stderr: '' }, 'the matching held head writes once');
