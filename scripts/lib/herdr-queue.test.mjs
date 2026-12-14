@@ -10962,6 +10962,67 @@ test('Tab and Shift-Tab wrap inside the settings view', async (t) => {
   assert.deepEqual(called(nodeWithId(host.render(), SETTINGS_TRAP_ID), 'key_context').at(-1), ['FabraikQueueSettings'], 'the settings view is the context those bindings name');
 });
 
+// Card #104, plan repair R2. The stand-in handle is the control the pointer focused; a press that disables or removes it
+// leaves nothing holding the keyboard, so the Settings view's own handle, where opening puts it, must take it back.
+// new behaviour
+test('a Settings press that disables or removes its own control gives the keyboard to the Settings view', async (t) => {
+  const FAILED = 'settings: main moved on while saving; nothing was saved';
+  const CAP_FAILED = 'This repository has Herdr turned off.';
+  let saveReply = () => OK;
+  let capReply = () => ({ code: 0, stdout: 'The cap is saved and applies at once.\n', stderr: '' });
+  const scene = (read) => settingsScene(read, () => capReply(), () => saveReply(), SETTINGS_OVERLAY);
+  const stageOracle = async (host) => {
+    await openProject(host, 'flowgauge');
+    await showRuntime(host, 'Claude Code');
+    await openSeat(host, 'oracle');
+    await press(host, control(host.render(), 'Medium'));
+  };
+  const failedSave = async () => {
+    saveReply = () => ({ code: 1, stdout: '', stderr: `${FAILED}\n` });
+    const host = await scene(seatRead());
+    await stageOracle(host);
+    await press(host, saveControl(host.render()));
+    return host;
+  };
+
+  // Each press: the state where its control shows, then the control to press from that state.
+  const presses = /** @type {[string, () => Promise<Awaited<ReturnType<typeof settingsScene>>>, (tree: unknown) => unknown][]} */ ([
+    ['Save', async () => { const host = await scene(seatRead()); await stageOracle(host); return host; }, saveControl],
+    ['the seats footer Retry', failedSave, (tree) => control(tree, 'Retry')],
+    ['Discard', async () => { const host = await scene(seatRead()); await stageOracle(host); return host; }, (tree) => control(tree, 'Discard')],
+    ['Reset to default', async () => {
+      const host = await scene(seatRead());
+      await openProject(host, 'flowgauge');
+      await showRuntime(host, 'Claude Code');
+      await openSeat(host, 'oracle');
+      return host;
+    }, (tree) => control(tree, 'Reset to default')],
+    ['the cap Retry', async () => {
+      capReply = () => ({ code: 1, stdout: '', stderr: `${CAP_FAILED}\n` });
+      const host = await scene(settingsReadOf({ cap: { value: 3 } }));
+      const [box] = nodesOf(host.render(), 'input');
+      host.type(box, 'off');
+      await host.task(() => host.emit(box, 'submit'));
+      return host;
+    }, (tree) => control(tree, 'Retry')],
+    ['Open settings on an Enrolled project', () => scene(seatRead()), (tree) => controlsIn(tree).find((node) => labelOf(node) === 'Open settings for flowgauge')],
+  ]);
+  for (const [name, setup, find] of presses) {
+    await t.test(name, async () => {
+      saveReply = () => OK;
+      capReply = () => ({ code: 0, stdout: 'The cap is saved and applies at once.\n', stderr: '' });
+      const host = await setup();
+      const stand = host.cx.focus_handle();
+      stand.focus();
+      const target = find(host.render());
+      assert.ok(target, `${name} is drawn`);
+      await press(host, target);
+      assert.ok(trackedFocused(nodeWithId(host.render(), SETTINGS_TRAP_ID)), `the Settings view holds the keyboard after ${name}`);
+      assert.ok(!stand.is_focused(), `the control the pointer focused does not after ${name}`);
+    });
+  }
+});
+
 // Views over the window. The expectations are written by hand from card #858's criteria 1 and 5 (the workflow makes no
 // space; a view opens over the window and closes with Esc, leaving sessions as they were) and Herdr's overlay contract in
 // herdr.d.ts: a window overlay is dragged by any press its mod does not stop, takes no keyboard unless the mod focuses
