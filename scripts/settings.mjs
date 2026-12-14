@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // settings.mjs — saves a batch of Tier 2 project settings changes straight to the remote's main, or this machine's Herdr
 // job cap to its lead file.
-// `state`: fetches origin's main, then prints one JSON line, `{ readAt, cap, schema, project }`: the shared cap, the settings
-// schema and fetched main's project settings and seat values. Exit 0 when printed; 1, with nothing on stdout, when main
-// cannot be fetched or read, the reason on stderr.
+// `state`: reads the shared cap, fetches origin's main, then prints one JSON line, `{ readAt, cap, schema, project }`: the cap,
+// or `{ "problem": <cause> }` where it cannot be read, the settings schema and fetched main's project settings and seat
+// values. Exit 0 when printed; 1, with only `{ cap }` on stdout, when main cannot be fetched or read, the reason on stderr.
+// No refusal quotes the lead file or the settings file, which can hold a private value pasted into the wrong field.
 // `main` and `state` take `--project=<name> --clone=<path>` together, to act on that enrolled project's clone of the
 // working Home in place of this one.
 // `main`: settings-save.mjs owns the save. Step lines go to stderr; stdout is exactly `Saved to main as <commit>` or
@@ -20,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { gitEnvironment } from './lib/factory-sync.mjs';
 import { enrolledProject } from './lib/home-project.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
-import { treeSettings } from './lib/runtimes.mjs';
+import { SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
 import { parseChanges, saveToMain } from './lib/settings-save.mjs';
 import { SETTINGS_SCHEMA, leadFilePath, parseCap, readCap, readProjectSettings, writeCap } from './lib/settings-state.mjs';
 
@@ -42,14 +43,40 @@ function takeEnrolled(args) {
   return project.length === 1 && clone.length === 1 && project[0] !== '' && clone[0] !== '' ? { rest, enrolled: { project: project[0], clone: clone[0] } } : null;
 }
 
-// Fetched main's project settings and the shared cap as one JSON line, read from `root` after fetching origin's main.
-function printState(root, env, print) {
+// Fetched main's project settings, read from `root` after fetching origin's main. A reader's refusal can quote the settings
+// file, so a fixed sentence naming the file stands in for it.
+function fetchedProject(root) {
   const executable = gitExecutable();
   if (!executable) throw new Error('found no git.exe in an absolute PATH entry');
   const fetched = spawnSync(executable, ['fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'],
     { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' }, stdio: 'ignore' });
   if (fetched.error || fetched.status !== 0) throw new Error('main could not be fetched from origin');
-  print(JSON.stringify({ readAt: new Date().toISOString(), cap: readCap(leadFilePath(env)), schema: SETTINGS_SCHEMA, project: readProjectSettings({ root }).snapshot }));
+  try {
+    return readProjectSettings({ root }).snapshot;
+  } catch {
+    throw new Error(`the settings on fetched main cannot be read; repair ${SETTINGS_PATH} there through a pull request`);
+  }
+}
+
+// The shared cap and fetched main's project settings as one JSON line. The cap is read first and apart: one that cannot be
+// read is its problem, a fixed sentence naming the lead file, since the reader's refusal can quote it; a project that
+// cannot be read prints the cap alone before the throw.
+function printState(root, env, print) {
+  const lead = leadFilePath(env);
+  let cap;
+  try {
+    cap = readCap(lead);
+  } catch {
+    cap = { problem: `${lead} cannot be read: make it a readable JSON object whose cap is a whole number from 1, or "off"` };
+  }
+  let project;
+  try {
+    project = fetchedProject(root);
+  } catch (error) {
+    print(JSON.stringify({ cap }));
+    throw error;
+  }
+  print(JSON.stringify({ readAt: new Date().toISOString(), cap, schema: SETTINGS_SCHEMA, project }));
 }
 
 /** @param {string[]} args @param {{ root?: string, env?: NodeJS.ProcessEnv, print?: (line: string) => void, printError?: (line: string) => void, printProgress?: (line: string) => void, enrolled?: (request: { project: string, clone: string }) => { root: string }, loadCapLock?: () => Promise<{ lockMachineCap: (work: () => unknown, env: NodeJS.ProcessEnv) => Promise<unknown> }> }} [dependencies] */

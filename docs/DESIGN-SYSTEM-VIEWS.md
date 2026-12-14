@@ -741,9 +741,9 @@ read lists, which holds that project's seats. Nothing in it is drawn for a value
 | `selected` | The current scope pill's and the current runtime control's background, and a toggle on |
 | `accent` | The outline of the current scope pill, the 3 wide bar down the open seat's left edge, the chip tint of Changed |
 | `foreground` | Text, including every problem note, which its label leads; the outline of a focused control |
-| `muted` | Secondary text: a section's 12 note, a helper line, a seat's model, effort and turns summary, an enrolled project's clone path, a count at rest |
+| `muted` | Secondary text: a section's 12 note, a helper line, a seat's model, effort and turns summary, an enrolled project's clone path, a count at rest; the cap and turns boxes' outline at rest, as an answer box's |
 | `dim` | A disabled control, Save included; the read time |
-| `border` | The outline of a card, a seat list, a box, a toggle and an outlined control; the scope bar's and a seat row's lower edge; the footer's upper edge |
+| `border` | The outline of a card, a seat list, a toggle and an outlined control; the scope bar's and a seat row's lower edge; the footer's upper edge |
 | `working` | The text shade of "<n> not saved" and of the footer's naming line, the footer's 3 wide left bar while it holds staged seats and the chip tint of Not saved yet |
 | `done` | The 3 wide left bar of the saved receipt |
 | `blocked` | The text shade of a failed save and its 3 wide left bar on the footer; a problem note's 2 wide left edge and, as its faint tint, its fill |
@@ -819,16 +819,26 @@ Seat names, clone paths, model names and commit hashes use Herdr's interface fon
   <Runtime> and <seat> on <Runtime>.", with the pinning note "Applies to next jobs; running jobs stay pinned.", and holds
   a solid "Save <n> changes to main" and a ghost "Discard". One press of Save sends every staged seat of the project, across
   its runtimes, as one commit.
+- A draft holds only the settings the owner changed, so a Refresh that moves another setting of the seat on main
+  saves nothing of it. A staged setting back at the seat's release default is saved as `default`, clearing the
+  override.
 - While a save runs the footer reads "Saving to main" with the spinner and both controls are off. A saved footer
-  takes the `done` bar and reads "Saved to main as <first 7 of the commit>", and a read follows it. A failed footer
-  takes the `blocked` bar and reads "Save failed: <text>" with a solid "Retry", and keeps the drafts. A footer with
-  nothing staged reads "Nothing to save" with both controls off.
+  takes the `done` bar and reads "Saved to main as <first 7 of the commit>", and a read follows it, run once more after
+  any read already running. A failed footer takes the `blocked` bar and reads "Save failed: <text>" with a solid
+  "Retry", and keeps the drafts. A save the panel's command limit ends with no result reads "Save not confirmed:
+  Refresh to see whether main changed before Retry." in the same form. Retry is off while a staged seat's turns are
+  refused, and a Refresh that leaves the project nothing staged clears the failure. A footer with nothing staged reads
+  "Nothing to save" with both controls off.
+- The saved receipts, the cap's and the seats', carry the `status` role, and "Save failed" and "Save not confirmed"
+  the `alert` role, so assistive technology announces them without moving focus.
 - A problem note is a `foreground` line starting "Problem:", on the faint `blocked` tint with a 2 wide `blocked` left
-  edge; one stands under the scope bar for each project or cap that could not be read, above the column.
-- Esc collapses the open seat and returns focus to its Edit, else closes the overlay. Tab and Shift-Tab wrap inside the
-  view and never reach the window behind it. When the overlay closes, the keyboard stays with Herdr. A press that
-  disables or removes its own control, Save, Retry, Discard, Reset to default or Open settings, gives the keyboard to the
-  view. Enter or Space presses the focused control; Herdr scrolls the column only with the wheel or scrollbar.
+  edge; one stands under the scope bar for each project or cap that could not be read, above the column. A project
+  read before whose later read fails keeps its last read and drafts under "Refresh failed: <folder>: <cause>" instead.
+- A scope, runtime or Changed only change, or a read, that leaves the open seat undrawn collapses it. Esc collapses the
+  open seat and returns focus to its Edit, else closes the overlay. Tab and Shift-Tab wrap inside the view and never
+  reach the window behind it. When the overlay closes, the keyboard stays with Herdr. A press that disables or removes
+  its own control, Save, Retry, Discard, Reset to default or Open settings, gives the keyboard to the view. Enter or
+  Space presses the focused control; Herdr scrolls the column only with the wheel or scrollbar.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes, and no monospace beyond what this section
   names.
 
@@ -840,10 +850,11 @@ Seat names, clone paths, model names and commit hashes use Herdr's interface fon
 | A project's read refused | "Problem: <folder>: <cause>" as a problem note, the other projects drawn |
 | A project whose Fabraik release has no settings reader | "Problem: <folder>: its Fabraik release has no settings reader; update it to read its settings here" |
 | A cap that cannot be read | "Problem: the cap could not be read: <cause>" in the machine card, with no box |
-| A fetch that failed after an earlier read | The last read kept, with "Refresh failed: <cause>" above the column, and its drafts kept |
+| A fetch that failed after an earlier read | The last read kept, with "Refresh failed: <cause>" above the column, or "Refresh failed: <folder>: <cause>" for one project, and its drafts kept |
 | A save running | "Saving to main" in the footer, Save and Discard off |
 | A save done | The saved receipt, "Saved to main as <first 7 of the commit>", on the `done` bar |
 | A save refused | "Save failed: <text>" on the `blocked` bar with Retry, the drafts kept |
+| Save not confirmed | "Save not confirmed: Refresh to see whether main changed before Retry." on the `blocked` bar with Retry, the drafts kept |
 | A staged seat's turns refused | "Save is off until the turns on <seat> on <Runtime> are fixed." in the footer, the seat named even while collapsed, Save off and Discard on |
 | Nothing staged | "Nothing to save" in the footer, Save and Discard off |
 | A cap saved | "Saved on this machine. Applies at once." under the cap row |

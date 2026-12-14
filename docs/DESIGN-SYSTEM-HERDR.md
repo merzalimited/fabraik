@@ -156,16 +156,16 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 
 ### Component patterns
 
-- The Inbox is one scrolling list on `canvas` under a fixed header on `surface`. The header's hero, in `foreground`
-  at 16 semibold, reads "<n> need you" while a Needs you item exists, else "Inbox"; it never reads a zero count, which a
-  session the panel cannot read could make untrue. At its other end are the ghost controls "Decisions" and "Floor",
-  each at least 24 by 24. The Inbox reads Herdr's live agent list and never the tracker, so it shows no read time and
-  has no Refresh. Needs you has no heading and draws each blocked session and each working Codex session or Antigravity
-  Coordinator with a verified pending question once. Handled and Running each have a heading, in that order after Needs
-  you. The header count, the empty state and Herdr's next and previous agent use the same classification and drawn
-  order, Needs you then Running. A session in none of the three is not drawn. An unreadable session counts in "Herdr
-  reported <n> sessions this panel cannot read". With such a session and no known Needs you item, the header's count
-  and the Needs you cards are hidden, since that session may need the owner.
+- The Inbox is one scrolling list on `canvas` under a fixed header on `surface`. The header's hero, in `foreground` at
+  16 semibold, reads "<n> need you" while a Needs you item exists, else "Inbox"; it never reads a zero count, which a
+  session the panel cannot read could make untrue. At its other end are the ghost controls "Decisions", "Floor" and
+  "Settings", each at least 24 by 24. The Inbox reads Herdr's live agent list and never the tracker, so it shows no read
+  time and has no Refresh. Needs you has no heading and draws each blocked session and each working Codex session or
+  Antigravity Coordinator with a verified pending question once. Handled and Running each have a heading, in that order
+  after Needs you. The header count, the empty state and Herdr's next and previous agent use the same classification and
+  drawn order, Needs you then Running. A session in none of the three is not drawn. An unreadable session counts in
+  "Herdr reported <n> sessions this panel cannot read". With such a session and no known Needs you item, the header's
+  count and the Needs you cards are hidden, since that session may need the owner.
 - The Inbox button is Herdr's own panel button beside Files in the tab bar the install derives: `selected` while the
   Inbox is open and `chrome` at rest, with the icon and the label "Inbox" and no count.
 - A Needs you card is a `raised` box with a `border` outline, a 10 radius and a 3 wide bar at its left in its kind's

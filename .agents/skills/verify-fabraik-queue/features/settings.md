@@ -41,7 +41,8 @@ as [the visual reference](../../resume/references/visual.md#driving-visual-work-
 
 - Open Settings: take a fresh `shot`, find "Settings" in the Inbox header and press it with `swaymsg -s $SWAYSOCK seat -
   cursor set <x> <y>`, `cursor press button1` and `cursor release button1`. The overlay shows with a "Read at" time and no
-  "Problem:" line other than the expected ones. Capture the default project view with
+  "Problem:" line other than the expected ones. It opens on "This machine", so press the stand-in's scope pill, then
+  capture the project view with
   `node scripts/run-log.mjs <slice>-settings-project -- herdr-app shot $R/settings/project.png`.
 - Expanded Claude oracle: choose the Claude Code runtime, press Edit on oracle. Its row takes the `popover` fill under a 3
   wide `accent` bar and reads Collapse; the editor shows the release default, Reset to default, Model, Effort with all

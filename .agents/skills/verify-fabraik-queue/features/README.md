@@ -32,4 +32,4 @@ for one view.
 - [Floor](floor.md): every project as a row of stage columns, and a card's side sheet.
 - [Board](board.md): one project's five-column board, opened from the Floor.
 - [Decisions](decisions.md): each project's waiting cards and its Coordinator line.
-- [Settings](settings.md): the cap and each project's seats, saved to `main` in one commit.
+- [Settings](settings.md): the cap, saved on this machine, and each project's seats, saved to `main` in one commit.
