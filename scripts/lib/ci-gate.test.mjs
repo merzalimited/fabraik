@@ -1672,7 +1672,7 @@ function laneFixture(t) {
 }
 
 // new behaviour: reach judges the change with the lane engine and policy on main, so a candidate's own classifier,
-// policy or earlier queued group never decides the fast path, and anything but an exact bound inert verdict runs every suite.
+// policy or earlier queued group never decides the fast path, and anything but an exact bound inert verdict keeps the standard suite rules.
 test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports inert only for a verdict that binds the pinned commits", (t) => {
   assert.ok(job('reach').steps.find((step) => step.id === 'lane'), 'reach must judge the change with the lane engine on main');
   assert.equal(job('reach').outputs.suites, '${{ steps.lane.outputs.suites }}');
