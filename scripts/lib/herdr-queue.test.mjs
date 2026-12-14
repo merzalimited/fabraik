@@ -10383,12 +10383,14 @@ const SETTINGS_SCHEMA = { efforts: ['low', 'medium', 'high', 'xhigh', 'max'], wa
 const settingsProject = (folder, fields) => ({ repository: `/repos/${folder}`, folder, clone: null, runtimes: ['claude', 'codex'], schema: SETTINGS_SCHEMA, seats: [], ...fields });
 const settingsReadOf = (fields) => ({ readAt: '2026-12-14T14:02:00.000Z', cap: { value: 'off' }, projects: [settingsProject('flowgauge')], ...fields });
 
-// A Settings view that has started, its exec printing `read` for settings-read and `cap` for settings-cap (a function of the
-// value, so a test changes the reply between presses).
-async function settingsScene(read, /** @type {(value: string) => ExecResult} */ cap = () => ({ code: 0, stdout: 'The cap is saved and applies at once.\n', stderr: '' })) {
+// A Settings view that has started, its exec printing `read` for settings-read, `cap` for settings-cap (a function of the
+// value, so a test changes the reply between presses) and `save` for settings-save.
+async function settingsScene(read, /** @type {(value: string) => ExecResult} */ cap = () => ({ code: 0, stdout: 'The cap is saved and applies at once.\n', stderr: '' }),
+  /** @type {() => ExecResult | Promise<ExecResult>} */ save = () => OK) {
   const host = await loadPanel((program, args) => {
     if (args[1] === 'settings-read') return { code: 0, stdout: JSON.stringify(read), stderr: '' };
     if (args[1] === 'settings-cap') return cap(args[2]);
+    if (args[1] === 'settings-save') return save();
     return OK;
   }, SETTINGS_VIEW, { lifecycle: true });
   host.setCache(panelCache([]));
@@ -10498,6 +10500,334 @@ test('the Settings view names each unread project, an older release and an unrea
   assert.ok(lines.some((line) => line.includes('oldie') && line.includes(SETTINGS_OLDER)), 'an older release is a problem line naming the project');
   assert.ok(lines.some((line) => line.includes('broken') && line.includes('settings: the reader failed')), 'an unread project is a problem line naming the project');
   assert.deepEqual(nodesOf(tree, 'input'), [], 'no cap box is drawn for a cap that was not read');
+});
+
+// Seats editor (card #104, plan S4). Each seat's shipped values are the discovery's shipped-defaults table and its
+// `turnCap` the card's caps (oracle 90, security-reviewer 150), null for a seat with none, as the reader prints them; only
+// oracle's saved override, 60 turns, differs from its release default. The copy is the plan's and the Settings section of
+// DESIGN-SYSTEM-VIEWS.md. A save is `queue.mjs settings-save <repository> <change>...`, which prints `{"saved":"<commit>"}`
+// or fails with its text.
+const SEAT_SCHEMA = {
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  waitLevels: ['always', 'on-screen', 'when-needed'],
+  claudeFallbackModels: [],
+  seats: {
+    claude: { models: ['opus', 'sonnet', 'haiku', 'fable'], settings: ['model', 'effort', 'maxTurns'], turnCaps: { oracle: 90, 'security-reviewer': 150 } },
+    codex: { models: ['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'], settings: ['model', 'model_reasoning_effort'] },
+  },
+};
+const claudeSeat = (seat, model, effort, maxTurns, turnCap, override = {}, changed = []) => (
+  { runtime: 'claude', seat, shipped: { model, effort, maxTurns }, override, changed, turnCap });
+const codexSeat = (seat, model, effort) => ({ runtime: 'codex', seat, shipped: { model, model_reasoning_effort: effort }, override: {}, changed: [] });
+const CLAUDE_SEATS = [
+  claudeSeat('architect', 'opus', 'high', 150, null),
+  claudeSeat('builder', 'sonnet', 'high', 150, null),
+  claudeSeat('explorer', 'haiku', 'medium', 80, null),
+  claudeSeat('oracle', 'fable', 'high', 90, 90, { maxTurns: 60 }, ['maxTurns']),
+  claudeSeat('security-reviewer', 'opus', 'xhigh', 150, 150),
+];
+const CODEX_SEATS = [
+  codexSeat('architect', 'gpt-6.2-sol', 'high'),
+  codexSeat('builder', 'gpt-6.1-terra', 'high'),
+  codexSeat('oracle', 'gpt-6.3-astra', 'high'),
+  codexSeat('security-reviewer', 'gpt-6.2-sol', 'xhigh'),
+];
+const SEAT_NAMES = CLAUDE_SEATS.map(({ seat }) => seat);
+const EFFORT_LABELS = ['Low', 'Medium', 'High', 'Extra high', 'Max'];
+const seatProject = (folder, fields) => settingsProject(folder, { schema: SEAT_SCHEMA, seats: [...CLAUDE_SEATS, ...CODEX_SEATS], ...fields });
+const seatRead = (projects = [seatProject('flowgauge')]) => settingsReadOf({ projects });
+
+// A control the owner presses: a button, or a toggle, which takes its press through `on_change`.
+const controlsIn = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => node.kind === 'button' || node.kind === 'toggle');
+const spoken = (node) => textOf(node).replace(/\s+/g, ' ').trim();
+function control(tree, name) {
+  const found = controlsIn(tree).filter((node) => spoken(node) === name);
+  assert.equal(found.length, 1, `exactly one ${name} control is drawn, found ${found.length}`);
+  return found[0];
+}
+const isCurrent = (node) => (node.kind === 'toggle' ? called(node, 'pressed').at(-1)?.[0] === true : node.click === null);
+// Presses a control and settles every task the press started.
+const press = (host, node) => host.task((cx) => {
+  if (isDisabled(node)) return;
+  if (node.kind === 'toggle') called(node, 'on_change').at(-1)[0](!isCurrent(node), cx);
+  else node.click({}, cx);
+});
+// Whether some drawn node reads `text` as one line, its spans joined.
+const draws = (tree, text) => [...walk(tree)].some(([node]) => flatText(node) === text);
+const contains = (node, target) => [...walk(node)].some(([found]) => found === target);
+// The footer's Save, whose count the plan's copy carries: "Save <n> changes to main".
+function saveControl(tree) {
+  const found = controlsIn(tree).filter((node) => /^Save \d+ changes? to main$/.test(spoken(node)));
+  assert.equal(found.length, 1, `exactly one Save control is drawn, found ${found.length}`);
+  return found[0];
+}
+const turnsBox = (tree) => {
+  const boxes = nodesOf(tree, 'input');
+  assert.equal(boxes.length, 1, `the open editor draws one Turns box, found ${boxes.length}`);
+  return boxes[0];
+};
+const effortsIn = (tree) => controlsIn(tree).map(spoken).filter((name) => EFFORT_LABELS.includes(name));
+const collapsesIn = (tree) => controlsIn(tree).filter((node) => spoken(node) === 'Collapse');
+
+// Each drawn seat's row, keyed by seat: the nearest ancestor of its Edit or Collapse control that names a seat.
+function seatRows(tree) {
+  const parents = new Map([...walk(tree)].map(([node, parent]) => [node, parent]));
+  const rows = new Map();
+  for (const button of controlsIn(tree).filter((node) => ['Edit', 'Collapse'].includes(spoken(node)))) {
+    let row = parents.get(button);
+    while (row && !strings(row).some((text) => SEAT_NAMES.includes(text))) row = parents.get(row);
+    assert.ok(row, 'an Edit or Collapse control sits in a row naming its seat');
+    rows.set(strings(row).find((text) => SEAT_NAMES.includes(text)), { row, button });
+  }
+  return rows;
+}
+const chipsOf = (host, seat) => strings(seatRows(host.render()).get(seat).row).filter((text) => text === 'Changed' || text === 'Not saved yet');
+
+async function openProject(host, folder) {
+  const found = controlsIn(host.render()).filter((node) => labelOf(node) === `Open settings for ${folder}`);
+  assert.equal(found.length, 1, `one Open settings control for ${folder}`);
+  await press(host, found[0]);
+}
+// A runtime's segment, which reads "<n> not saved" while it holds a draft.
+function runtimeControl(tree, name) {
+  const found = controlsIn(tree).filter((node) => spoken(node) === name || new RegExp(`^${name} \\d+ not saved$`).test(spoken(node)));
+  assert.equal(found.length, 1, `exactly one ${name} runtime control is drawn, found ${found.length}`);
+  return found[0];
+}
+async function showRuntime(host, name) {
+  const found = runtimeControl(host.render(), name);
+  if (!isCurrent(found)) await press(host, found);
+}
+async function openSeat(host, seat) {
+  const found = seatRows(host.render()).get(seat);
+  assert.ok(found, `the ${seat} seat's row is drawn`);
+  if (spoken(found.button) === 'Edit') await press(host, found.button);
+}
+
+// new behaviour
+test('seat edits across both runtimes batch into one settings-save and show working, saved and failed with Retry', async () => {
+  const COMMIT = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+  const SAVED = () => ({ code: 0, stdout: `${JSON.stringify({ saved: COMMIT })}\n`, stderr: '' });
+  const FAILED = 'settings: main moved on while saving; nothing was saved';
+  const NAMING = '2 seat changes not saved: oracle on Claude Code and builder on Codex.';
+  const CHANGES = ['seat.claude.oracle.effort=medium', 'seat.codex.builder.model_reasoning_effort=low'];
+  /** @type {Promise<void> | null} */
+  let gate = null;
+  let reply = SAVED;
+  const host = await settingsScene(seatRead(), undefined, async () => {
+    if (gate !== null) await gate;
+    return reply();
+  });
+  const stage = async (scene) => {
+    await openProject(scene, 'flowgauge');
+    await showRuntime(scene, 'Claude Code');
+    await openSeat(scene, 'oracle');
+    await press(scene, control(scene.render(), 'Medium'));
+    await showRuntime(scene, 'Codex');
+    await openSeat(scene, 'builder');
+    await press(scene, control(scene.render(), 'Low'));
+  };
+  const saveCalls = (scene) => commandsOf(scene, 'settings-save');
+  const changesOf = ({ program, args }) => {
+    assert.deepEqual([program, ...args.slice(0, 3), ...args.slice(-2)],
+      ['node', `${HOME}/mods/fabraik-queue/queue.mjs`, 'settings-save', '/repos/flowgauge', '--home', HOME], 'the save names the project and the home');
+    return args.slice(3, -2).sort();
+  };
+
+  await stage(host);
+  let tree = host.render();
+  assert.equal(spoken(runtimeControl(tree, 'Claude Code')), 'Claude Code 1 not saved', 'the Claude Code segment counts its draft');
+  assert.equal(spoken(runtimeControl(tree, 'Codex')), 'Codex 1 not saved', 'the Codex segment counts its draft');
+  assert.ok(draws(tree, '2 not saved in flowgauge'), 'the header middle counts the staged seats and names their project');
+  assert.ok(!draws(tree, 'Everything is saved'), 'with drafts staged the header does not read Everything is saved');
+  assert.ok(draws(tree, NAMING), 'the footer names the staged seats');
+  assert.ok(draws(tree, 'Applies to next jobs; running jobs stay pinned.'), 'the footer carries the pinning note');
+  assert.ok(!isDisabled(control(tree, 'Save 2 changes to main')), 'Save is on');
+  assert.ok(!isDisabled(control(tree, 'Discard')), 'Discard is on');
+  assert.deepEqual(saveCalls(host), [], 'nothing is saved before Save');
+
+  // While the save runs the footer says so and both controls are off.
+  /** @type {() => void} */
+  let open = () => {};
+  gate = new Promise((resolve) => { open = resolve; });
+  const reads = commandsOf(host, 'settings-read').length;
+  const saving = press(host, control(tree, 'Save 2 changes to main'));
+  await new Promise((resolve) => { setImmediate(resolve); });
+  tree = host.render();
+  assert.ok(draws(tree, 'Saving to main'), 'the footer reads Saving to main while the save runs');
+  assert.ok(isDisabled(saveControl(tree)) && isDisabled(control(tree, 'Discard')), 'Save and Discard are off while the save runs');
+  gate = null;
+  open();
+  await saving;
+  assert.equal(saveCalls(host).length, 1, 'one settings-save for the project, not one per runtime');
+  assert.deepEqual(changesOf(saveCalls(host)[0]), CHANGES, 'the one save carries the seat of each runtime');
+  tree = host.render();
+  assert.ok(draws(tree, 'Saved to main as a1b2c3d'), 'the receipt names the first 7 of the commit');
+  assert.ok(draws(tree, 'Everything is saved') && !draws(tree, '2 not saved in flowgauge'), 'after the save the header middle reads Everything is saved');
+  assert.equal(commandsOf(host, 'settings-read').length, reads + 1, 'a read follows the save');
+
+  // A failed save names the writer's text, keeps the drafts, and Retry runs the same save again.
+  reply = () => ({ code: 1, stdout: '', stderr: `${FAILED}\n` });
+  const failing = await settingsScene(seatRead(), undefined, () => reply());
+  await stage(failing);
+  await press(failing, saveControl(failing.render()));
+  tree = failing.render();
+  assert.ok(draws(tree, `Save failed: ${FAILED}`), `the failure is drawn: ${strings(tree).join(' | ')}`);
+  assert.ok(draws(tree, NAMING), 'a failed save keeps the drafts');
+  assert.ok(!draws(tree, 'Saved to main as a1b2c3d'), 'a failed save draws no receipt');
+  reply = SAVED;
+  await press(failing, control(tree, 'Retry'));
+  assert.equal(saveCalls(failing).length, 2, 'Retry runs one more save');
+  assert.deepEqual(saveCalls(failing).map(changesOf), [CHANGES, CHANGES], 'Retry saves the same changes again');
+  assert.ok(draws(failing.render(), 'Saved to main as a1b2c3d'), 'the retried save draws the receipt');
+});
+
+// new behaviour
+test('a Codex seat has no Turns input and says Codex seats carry no turn limit', async () => {
+  const host = await settingsScene(seatRead([
+    seatProject('flowgauge'),
+    seatProject('RentCottage', { runtimes: ['codex'], seats: CODEX_SEATS }),
+  ]));
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  for (const { seat } of CLAUDE_SEATS) {
+    await openSeat(host, seat);
+    const tree = host.render();
+    assert.equal(collapsesIn(tree).length, 1, `${seat}: one seat is open at a time`);
+    assert.equal(nodesOf(tree, 'input').length, 1, `${seat} on Claude Code has a Turns box`);
+    assert.deepEqual(effortsIn(tree), EFFORT_LABELS, `${seat}: all five efforts on its model`);
+    assert.ok(!draws(tree, 'Codex seats carry no turn limit.'), `${seat} on Claude Code has a turn limit`);
+  }
+
+  await showRuntime(host, 'Codex');
+  for (const { seat } of CODEX_SEATS) {
+    await openSeat(host, seat);
+    const tree = host.render();
+    assert.equal(collapsesIn(tree).length, 1, `${seat}: one seat is open at a time`);
+    assert.deepEqual(nodesOf(tree, 'input'), [], `${seat} on Codex has no Turns box`);
+    assert.ok(draws(tree, 'Codex seats carry no turn limit.'), `${seat} on Codex says it carries no turn limit`);
+    assert.deepEqual(effortsIn(tree), EFFORT_LABELS, `${seat}: all five efforts on its model`);
+    assert.ok([...walk(tree)].some(([node]) => flatText(node).startsWith('Release default: ')), `${seat}: the editor reads its release default`);
+    assert.deepEqual(strings(tree).filter((text) => /\bturns\b/i.test(text)), [], `${seat}: no Codex line or label counts turns`);
+  }
+
+  await press(host, control(host.render(), 'RentCottage'));
+  const tree = host.render();
+  assert.ok(draws(tree, 'RentCottage runs Codex only.'), 'a project with one runtime says so in place of the runtime control');
+  assert.deepEqual(controlsIn(tree).filter((node) => spoken(node).startsWith('Claude Code')), [], 'a Codex-only project draws no Claude Code control');
+});
+
+// new behaviour
+test('oracle above 90 and security-reviewer above 150 refuse inline and turn Save off until fixed', async () => {
+  const host = await settingsScene(seatRead());
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  // Types `value` into the open seat's Turns box and says whether it is refused: a Problem: note stands and Save is off.
+  const refused = (value) => {
+    host.type(turnsBox(host.render()), value);
+    const tree = host.render();
+    const problems = problemLines(tree).length;
+    assert.equal(problems > 0, isDisabled(saveControl(tree)), `"${value}": Save is off exactly while a Problem: note stands`);
+    return problems === 1;
+  };
+
+  await openSeat(host, 'oracle');
+  assert.equal(turnsBox(host.render()).state.value(), '60', "the box holds oracle's saved turns");
+  assert.ok(flatText(host.render()).includes('From 1 to 90.'), "oracle's range is its cap");
+  assert.equal(refused('91'), true, 'oracle refuses 91');
+  assert.equal(refused('90'), false, 'oracle takes 90');
+  assert.equal(refused('0'), true, 'oracle refuses 0');
+  assert.equal(refused('1'), false, 'oracle takes 1');
+
+  await openSeat(host, 'security-reviewer');
+  assert.ok(flatText(host.render()).includes('From 1 to 150.'), "security-reviewer's range is its cap");
+  assert.equal(refused('151'), true, 'security-reviewer refuses 151');
+  assert.equal(refused('91'), false, 'security-reviewer takes 91, so its cap is its own');
+  assert.equal(refused('0'), true, 'security-reviewer refuses 0');
+  assert.equal(refused('150'), false, 'security-reviewer takes 150');
+
+  await openSeat(host, 'architect');
+  assert.equal(refused('91'), false, 'a seat with no cap of its own takes 91');
+
+  // A refusal left in a collapsed seat keeps Save off until it is fixed.
+  await openSeat(host, 'oracle');
+  assert.equal(refused('91'), true, 'oracle refuses 91 again');
+  await openSeat(host, 'architect');
+  assert.ok(isDisabled(saveControl(host.render())), "Save stays off while oracle's refusal stands");
+  await openSeat(host, 'oracle');
+  assert.equal(refused('90'), false, 'oracle takes 90');
+  assert.ok(!isDisabled(saveControl(host.render())), 'Save is on once every refusal is fixed');
+});
+
+// new behaviour
+test('Changed marks a seat that differs from its shipped default and Changed only reads Changed only (n) with no spaces', async () => {
+  const host = await settingsScene(seatRead());
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  assert.deepEqual([...seatRows(host.render()).keys()], SEAT_NAMES, 'every Claude seat is drawn, as the read lists them');
+  for (const seat of SEAT_NAMES) {
+    assert.deepEqual(chipsOf(host, seat), seat === 'oracle' ? ['Changed'] : [], `${seat}: Changed only where the read says it differs`);
+  }
+
+  // The filter's label is one run of text: no space and no gap between "(", the count and ")".
+  const filterOf = (tree) => {
+    const found = controlsIn(tree).filter((node) => spoken(node).startsWith('Changed only'));
+    assert.equal(found.length, 1, `one Changed only control, found ${found.length}`);
+    return found[0];
+  };
+  const filter = filterOf(host.render());
+  assert.equal(flatText(filter), 'Changed only (1)', 'the filter reads Changed only (1) with no spaces');
+  const label = [...walk(filter)].map(([node]) => node).filter((node) => flatText(node) === 'Changed only (1)').at(-1);
+  assert.deepEqual(called(label, 'gap').filter(([size]) => size !== 0), [], 'no gap separates the label from its count');
+  await press(host, filter);
+  assert.deepEqual([...seatRows(host.render()).keys()], ['oracle'], 'Changed only lists only the changed seat');
+  await press(host, filterOf(host.render()));
+  assert.deepEqual([...seatRows(host.render()).keys()], SEAT_NAMES, 'pressed again, every seat is listed');
+
+  // Not saved yet marks a draft that differs from what was read, and leaves once the draft matches it again.
+  await openSeat(host, 'architect');
+  await press(host, control(host.render(), 'Medium'));
+  assert.deepEqual(chipsOf(host, 'architect'), ['Not saved yet'], 'a staged seat is Not saved yet, not Changed');
+  await press(host, control(host.render(), 'High'));
+  assert.deepEqual(chipsOf(host, 'architect'), [], 'a draft back at its saved value is not staged');
+
+  // The open seat reads its release default, and Reset to default stages it.
+  await openSeat(host, 'oracle');
+  let tree = host.render();
+  const release = [...walk(tree)].map(([node]) => flatText(node)).filter((text) => text.startsWith('Release default: '));
+  assert.ok(release.some((text) => /fable/i.test(text) && text.includes('90 turns')), `oracle's release default is Fable at 90 turns: ${release.join(' | ')}`);
+  assert.ok(!isDisabled(control(tree, 'Reset to default')), 'Reset is on while the seat differs from its default');
+  await press(host, control(tree, 'Reset to default'));
+  tree = host.render();
+  assert.equal(turnsBox(tree).state.value(), '90', 'Reset puts the default turns in the box');
+  assert.ok(isDisabled(control(tree, 'Reset to default')), 'Reset is off once the draft equals the default');
+  assert.deepEqual(chipsOf(host, 'oracle').sort(), ['Changed', 'Not saved yet'], 'the reset seat is still Changed as read and now Not saved yet');
+
+  await press(host, collapsesIn(host.render())[0]);
+  tree = host.render();
+  assert.deepEqual(collapsesIn(tree), [], 'Collapse closes the open seat');
+  assert.deepEqual(nodesOf(tree, 'input'), [], 'with no seat open no Turns box is drawn');
+});
+
+// new behaviour
+test('the save footer is drawn outside the settings scroll area', async () => {
+  const host = await settingsScene(seatRead());
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  await openSeat(host, 'oracle');
+  host.type(turnsBox(host.render()), '91');
+  const tree = host.render();
+  const scrolls = [...walk(tree)].filter(([node]) => called(node, 'overflow_y_scrollbar').length > 0);
+  assert.equal(scrolls.length, 1, `the Settings view has one scroll area, found ${scrolls.length}`);
+  const [[scroll, parent]] = scrolls;
+  const problem = [...walk(tree)].map(([node]) => node).find((node) => flatText(node).startsWith('Problem:'));
+  assert.ok(contains(scroll, collapsesIn(tree)[0]) && problem && contains(scroll, problem), 'the open editor and its inline problem scroll');
+  const save = saveControl(tree);
+  const discard = control(tree, 'Discard');
+  assert.ok(!contains(scroll, save) && !contains(scroll, discard), 'Save and Discard are not inside the scroll area');
+  const below = parent.kids.slice(parent.kids.indexOf(scroll) + 1);
+  assert.ok(below.some((kid) => typeof kid !== 'string' && contains(kid, save) && contains(kid, discard)),
+    'the footer holding Save and Discard is a sibling below the scroll area');
 });
 
 // Views over the window. The expectations are written by hand from card #858's criteria 1 and 5 (the workflow makes no
