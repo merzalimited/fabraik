@@ -138,6 +138,8 @@ this section.
 ### Update to a named release
 
 [Update to a named release](INSTALL-UPDATE.md) holds this section.
+[Eject to zero-copy](INSTALL-UPDATE.md#eject-to-zero-copy) previews, runs and rolls back the removal of an installed
+repository's Fabraik files.
 
 #### Activate cleanup protection after an update
 

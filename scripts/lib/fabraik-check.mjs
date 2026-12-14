@@ -19,13 +19,34 @@ export function readRegular(target, path) {
   return readFileSync(full);
 }
 
+export function trustedSeatDefaults(settingsText, previous) {
+  const defaults = new Map();
+  for (const [path, values] of settingsWithSeats(settingsText, previous.manifest).seats) defaults.set(path, renderSeat(path, previous.files.get(path), values).replaced);
+  return defaults;
+}
+
+// A refusal of the local record or of --from, as against a failure of the release itself.
+const localRefusal = (message) => Object.assign(new Error(message), { refusal: true });
+
+// The baseline is the release the manifest records, or --from TAG when no record exists, attested by loadRelease. Every
+// error it throws because of the local record or --from carries `refusal: true`.
+export async function trustedRelease({ local, from, exec }) {
+  let receipt;
+  try { receipt = local.release === undefined ? undefined : validateReceipt(local.release); } catch (error) { throw localRefusal(/** @type {Error} */ (error).message); }
+  if (receipt && from !== undefined && from !== receipt.tag) throw localRefusal('--from disagrees with the recorded release tag');
+  const tag = receipt?.tag ?? from;
+  if (!tag) throw localRefusal('no installed release baseline; supply --from TAG for the release originally installed');
+  const previous = await loadRelease({ tag, exec, canonical: local.canonical });
+  if (receipt && !isDeepStrictEqual(receipt, previous.metadata)) throw localRefusal('release record differs from canonical release metadata; restore the release record');
+  return previous;
+}
+
 function trustedDrift(target, local, previous) {
   const findings = [];
   const entriesEqual = sameEntries(local.entries, previous.manifest.entries);
   if (!entriesEqual) findings.push('local manifest differs from the trusted release; restore the manifest from that release');
   const settingsText = readSettingsFile(target);
-  const defaults = new Map();
-  for (const [path, values] of settingsWithSeats(settingsText, previous.manifest).seats) defaults.set(path, renderSeat(path, previous.files.get(path), values).replaced);
+  const defaults = trustedSeatDefaults(settingsText, previous);
   if (!isDeepStrictEqual(local.seatDefaults, defaults)) findings.push('local seatDefaults differs from trusted rendering witnesses; run node scripts/factory-sync.mjs --render and check again');
   for (const entry of previous.manifest.entries) checkContained(target, entry.path);
   for (const { path, actual } of verifyManifest(target, { ...previous.manifest, seatDefaults: defaults }, settingsText)) findings.push(`${quote(path)} differs (${quote(actual)}); review and restore its expected shared bytes, or render seat settings`);
@@ -134,12 +155,7 @@ export async function runCheck({ target, from, exec, log, env = {}, platform = p
   try {
     local = parseManifest(readRegular(root, MANIFEST_PATH).toString('utf8'), MANIFEST_PATH);
     requireReleaseRepository(local.canonical);
-    const receipt = local.release === undefined ? undefined : validateReceipt(local.release);
-    if (receipt && from !== undefined && from !== receipt.tag) throw new Error('--from disagrees with the recorded release tag');
-    const tag = receipt?.tag ?? from;
-    if (!tag) throw new Error('no installed release baseline; supply --from TAG for the release originally installed');
-    previous = await loadRelease({ tag, exec, canonical: local.canonical });
-    if (receipt && !isDeepStrictEqual(receipt, previous.metadata)) { previous = undefined; throw new Error('release record differs from canonical release metadata; restore the release record'); }
+    previous = await trustedRelease({ local, from, exec });
   } catch (error) { baselineProblem = /** @type {Error} */ (error).message; }
 
   let actionable = false;

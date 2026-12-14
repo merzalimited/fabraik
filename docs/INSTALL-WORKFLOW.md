@@ -378,6 +378,31 @@ says how such a project gets its required `sweep-scope` check. Install the home 
 
 A project job under a home starts as [the home job reference](../.agents/skills/resume/references/home-job.md) says.
 
+### Migrate an installed repository to zero-copy
+
+A repository installed with its own Fabraik files can move to a home's workflow, so its clone carries none. Do the
+steps in this order, each as its own commit or pull request, so any one can be reverted.
+
+1. Find which stock files the repository's own checks use. Copy each module they import to a path
+   of your own and repoint its users, and remove any use of a stock file from `package.json` and the workflows, in a
+   pull request of its own. Eject does not look for a retained file that still uses a removed one; your product's own checks in step 3 find
+   it.
+2. Enrol the repository in the home as [Install a home repository](#install-a-home-repository) describes, and prove one
+   merge delivered through the home before you eject.
+3. In a job worktree the home makes for the repository, run `git remote set-head origin --auto`, then
+   eject with `--dry-run`, as [Eject to zero-copy](INSTALL-UPDATE.md#eject-to-zero-copy) shows, and read every `keep` and `refuse` line. Fix each refusal and rerun until it exits 0 and
+   reports that the apply preconditions hold. Run eject again without `--dry-run`, which commits the removal of the
+   stock files and the record on the branch. Add a second commit that removes the shared section of `AGENTS.md` and
+   the settings file, and corrects each retained link to a removed file. Run the product's own checks on this tree.
+4. Prove the rollback on that branch: revert the reviewed edit and then the eject commit with `git revert --no-edit
+   <commit>`, check the stock files are back, and revert those reverts to return to the migrated tree.
+5. Merge the pull request through the home.
+6. Check for an old standalone coordinator startup entry that still launches a coordinator from the repository itself,
+   and retire it, so the home's coordinator is the only one.
+
+To roll back before the merge, revert the migration's commits on its branch newest first: the reviewed edit, then the eject commit, each with `git revert --no-edit <commit>`. After the merge, revert the one commit the merge landed on the default branch, in a pull request of its own. [Eject to zero-copy](INSTALL-UPDATE.md#eject-to-zero-copy) gives the
+verdicts, the exit codes and what to do after a stop.
+
 ### The sweep-scope check for a zero-copy product
 
 A zero-copy product carries no Fabraik file. It gets the required `sweep-scope` check from Fabraik's central workflow
