@@ -401,7 +401,7 @@ test('settings: --project and --clone target the enrolled clone for state and ma
   const run = async (args) => {
     const printed = [];
     const errors = [];
-    const dependencies = /** @type {any} */ ({ root: working.root, env, enrolled, print: (line) => printed.push(line), printError: (line) => errors.push(line), printProgress: () => {} }); // any because main does not yet type `enrolled`
+    const dependencies = { root: working.root, env, enrolled, print: (line) => printed.push(line), printError: (line) => errors.push(line), printProgress: () => {} };
     const code = await main(args, dependencies);
     return { code, printed, errors, output: `${JSON.stringify(args)}: ${[...printed, ...errors].join('\n')}` };
   };
