@@ -14292,3 +14292,175 @@ test("the morning digest reports each window's Chief answers with their runtime 
     assert.equal(result.stderr, `queue: the Chief delegation audit cannot be read: line 2: ${cause}\n`, why);
   }
 });
+
+// --- Chief delegation: review repair ---
+//
+// Expectations from card #368's code review findings S1, Sp1, Sp2, Sp4, P4 and P6 and the contracts each names: the
+// extra-pass cap keyed on the job's checkout, the relay's owner-source refusal bound to the recorded Chief generation,
+// `delegate check`'s Class-A reason, `delegate on` and `off` on a home with no queue folder, a set-aside answer leaving its ask
+// answerable, and the digest reading the ask as the Inbox does and the receipt as menuSettled compares it.
+
+// new behaviour
+test("review repair: S1 a Claude job's extra pass asked from a subfolder of its checkout is capped by the relay and the hook", async (t) => {
+  const hook = chiefHookHome(t, { now: Date.now() });
+  const worktree = join(hook.home, 'worktrees', 'job-857');
+  mkdirSync(join(worktree, 'src'), { recursive: true });
+  // Git run in the checkout or any folder below it names the checkout as its top level; the job's main checkout is A.
+  const git = (args) => {
+    const plain = args[0] === '-C' ? args.slice(2) : args;
+    return plain.includes('--show-toplevel') ? `${worktree}\n` : chiefJobGit(plain);
+  };
+  const store = join(hook.home, 'data', 'fabraik-asks', 't1');
+  const pick = (id) => chiefRecord(id, choose(EXTRA_PASS, 'Run one more pass'));
+  let clock = MENU_START;
+  // Runs the job's hook from `cwd`. At its first look Chief's answer is relayed to the new ask or, where the relay refuses it,
+  // published by hand as the relay would, so the hook's own cap decides too; at its next look the job's tab ends the ask.
+  const askFrom = async (cwd) => {
+    const before = new Set(existsSync(store) ? readdirSync(store) : []);
+    let folder = '';
+    let refused;
+    let looks = 0;
+    const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd, tool_name: 'AskUserQuestion', tool_input: { questions: [EXTRA_PASS] } }, {
+      env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
+      git, hc: chiefBlockedHc, now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        looks += 1;
+        assert.ok(looks <= 2, 'the hook looked a third time');
+        if (looks === 2) {
+          writeFileSync(join(folder, 'end.json'), `${JSON.stringify(TAB)}\n`);
+          return;
+        }
+        folder = join(store, readdirSync(store).filter((id) => !before.has(id))[0]);
+        const ask = JSON.parse(readFileSync(join(folder, 'ask.json'), 'utf8'));
+        try {
+          relay({ home: hook.home, askId: ask.id, record: pick(ask.id) });
+        } catch (error) {
+          refused = /** @type {Error} */ (error).message;
+          publishChief(hook.state, folder, ask, { record: pick(ask.id), checkpoint: EXTRA_PASS.header, label: 'Run one more pass' });
+        }
+      },
+    });
+    const rejected = join(folder, 'rejected.json');
+    return { ask: JSON.parse(readFileSync(join(folder, 'ask.json'), 'utf8')), result, refused, taken: existsSync(join(folder, 'taken.json')),
+      setAside: existsSync(rejected) ? JSON.parse(readFileSync(rejected, 'utf8')).reason : undefined };
+  };
+
+  const first = await askFrom(worktree);
+  assert.equal(first.ask.worktree, worktree, 'the ask from the checkout names the checkout');
+  assert.deepEqual({ refused: first.refused, result: first.result }, { refused: undefined, result: chiefAllow(EXTRA_PASS, 'Run one more pass') },
+    `the job's first extra pass is relayed and taken; set aside: ${first.setAside}`);
+
+  const second = await askFrom(join(worktree, 'src'));
+  assert.equal(second.ask.worktree, worktree, "the ask from a subfolder names the checkout's top level, not the subfolder");
+  assert.equal(second.refused, `t1/${second.ask.id}: ${EXTRA_PASS_SPENT}`, 'the relay refuses the second extra pass');
+  assert.deepEqual({ result: second.result, taken: second.taken, setAside: second.setAside }, { result: undefined, taken: false, setAside: EXTRA_PASS_SPENT },
+    'the hook sets the second extra pass aside and the ask waits');
+});
+
+// new behaviour
+test('review repair: Sp1 after the window closes, the relay refuses an owner-source answer only from the recorded Chief generation', (t) => {
+  const closed = { state: 'off', closedAt: Date.now() - 1000 };
+  const coordinatorRecord = (id) => ({ format: 1, askId: id, by: 'coordinator', ...choose(EXTRA_PASS, 'Park the card') });
+  const reused = chiefAsk(chiefHome(t, closed), 't1', 1);
+  assert.doesNotThrow(() => relay({ home: reused.home, askId: reused.id, record: coordinatorRecord(reused.id),
+    chiefTerminal: { ...CHIEF_HC, created_ms: CHIEF_HC.created_ms + 1 } }), "a Coordinator answer from a later terminal at Chief's old address is relayed");
+  assert.deepEqual(JSON.parse(readFileSync(join(reused.folder, 'answer.json'), 'utf8')), coordinatorRecord(reused.id));
+
+  const recorded = chiefAsk(chiefHome(t, closed), 't1', 1);
+  refusesUnwritten(recorded, refusedAtAll(recorded), () => relay({ home: recorded.home, askId: recorded.id, record: coordinatorRecord(recorded.id) }),
+    'a Coordinator answer from the recorded Chief generation after the window closed');
+});
+
+// new behaviour
+test('review repair: Sp2 delegate check refuses a waiting permission ask with the Class-A reason', {
+  skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
+}, (t) => {
+  const { home } = temporaryHome(t);
+  const { run } = codexAnswerCommand(t, home);
+  const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
+  assert.equal(opened.status, 0, opened.stderr);
+  writeAsk(home, 't5', 1, { fields: PERMISSION });
+  const result = run('delegate', 'check', 't5');
+  assert.deepEqual({ status: result.status, stdout: result.stdout, stderr: result.stderr },
+    { status: 1, stdout: '', stderr: 'queue: Chief answers only a Class-B checkpoint, and this is no job question\n' });
+});
+
+// new behaviour
+test('review repair: Sp4 delegate on and off work on a Herdr home whose queue folder was never made', {
+  skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
+}, (t) => {
+  const fresh = temporaryFolder(t, 'herdr-queue-fresh-');
+  const until = new Date(Date.now() + 8 * HOUR_MS).toISOString();
+  const opened = codexAnswerCommand(t, fresh).run('delegate', 'on', 't3', until);
+  assert.equal(opened.status, 0, opened.stderr);
+  const shown = JSON.parse(opened.stdout);
+  assert.deepEqual(shown, { on: true, window: shown.window, chief: 't3', until });
+  assert.match(shown.window, /^[0-9a-f]{32}$/);
+  assert.ok(lstatSync(join(fresh, 'fabraik-queue')).isDirectory(), 'delegate on makes the queue folder as a real folder');
+
+  const never = codexAnswerCommand(t, temporaryFolder(t, 'herdr-queue-fresh-'));
+  const off = never.run('delegate', 'off');
+  const status = never.run('delegate', 'status');
+  assert.deepEqual({ status: status.status, stdout: status.stdout }, { status: 0, stdout: '{"on":false,"why":"never turned on"}\n' });
+  assert.deepEqual({ status: off.status, stdout: off.stdout, stderr: off.stderr }, { status: 0, stdout: status.stdout, stderr: '' },
+    'delegate off on a home never turned on prints the off status');
+});
+
+// new behaviour
+test('review repair: P4 an ask whose Chief answer was set aside stays answerable by the owner and shows why', (t) => {
+  const reason = 'delegation is off';
+  const setAside = { rejected: { format: 1, reason } };
+  const codex = codexJobMenuFixture(t);
+  const question = { id: 'extra-pass', question: 'Run one more repair pass?', header: 'B extra pass', multiSelect: false,
+    options: [{ label: 'Run one more pass', description: 'One more repair round' }, { label: 'Park the card', description: 'Stop and park it' }] };
+  const held = writeAsk(codex.home, 't1', 1, { fields: { ...codex.ask, questions: [question] }, files: setAside });
+  const heldItem = menuItem(codex.menus(codex.terminals('working')), held);
+  assert.equal(heldItem?.answerable, true, `the waiting Codex question stays answerable: ${JSON.stringify(heldItem)}`);
+  assert.ok(String(heldItem?.cause).includes(reason), `the Codex question shows why Chief's answer was set aside: ${JSON.stringify(heldItem)}`);
+
+  const { home } = temporaryHome(t);
+  const id = writeAsk(home, 't1', 1, { fields: { questions: [EXTRA_PASS] }, files: setAside });
+  const listed = spawnSync(process.execPath, [QUEUE, 'menus', blockedAt('t1'), '--home', home], { encoding: 'utf8' });
+  assert.equal(listed.status, 0, listed.stderr);
+  const item = menuItem(JSON.parse(listed.stdout), id);
+  assert.equal(item?.answerable, true, `the waiting Claude question stays answerable: ${JSON.stringify(item)}`);
+  assert.ok(String(item?.cause).includes(reason), `the Claude question shows why Chief's answer was set aside: ${JSON.stringify(item)}`);
+});
+
+// new behaviour
+test('review repair: P6 the morning digest reads a Codex ask as the Inbox does and its receipt by its keys and values', (t) => {
+  const { home, state } = temporaryHome(t);
+  const W = 'd6'.repeat(16);
+  const at = Date.UTC(2026, 11, 14, 23, 0, 0);
+  const iso = (ms) => new Date(ms).toISOString();
+  appendChiefAudit(state, { event: 'opened', window: W, chief: CHIEF, openedAt: at, until: at + HOUR_MS });
+  const worktree = join(A, '.claude', 'worktrees', 'job-857');
+  // Ask `n` as the Codex hook holds it, its first choice described by `description`, with Chief's answer, its take and `end`.
+  const heldAsk = (n, description, end) => {
+    const id = askIdOf(n);
+    const question = { id: 'simplify', question: 'Remove the unused flag?', header: 'B simplify', multiSelect: false,
+      options: [{ label: 'Remove as proposed', description }, { label: 'Park the card', description: 'Keep the flag' }] };
+    const bytes = `${JSON.stringify(chiefRecord(id, { answers: { simplify: { choices: ['Remove as proposed'] } } }, W))}\n`;
+    writeAsk(home, 't1', n, { fields: { role: 'job', toolName: 'request_user_input', worktree, terminalPid: 2401,
+      terminalCreatedMs: 1_794_999_999_000, deadline: at + 86_340_000, questions: [question] }, files: { answer: bytes, taken: TAKEN, end } });
+    appendChiefAudit(state, { event: 'answered', window: W, at: at + n * 60_000, askId: id, terminal: 't1', repository: A, worktree,
+      card: '857', checkpoint: 'B simplify', label: 'Remove as proposed', answer: sha256(bytes) });
+    return id;
+  };
+  const large = 'The flag is read nowhere. '.repeat(3000);
+  assert.ok(large.length > 64 * 1024 && large.length < 1024 * 1024, 'the large ask is over 64 KiB and under 1 MiB');
+  heldAsk(1, large, '{"reason":"sent-to-codex","via":"chief"}\n');
+  heldAsk(2, 'Drop it', '{"via":"chief","reason":"sent-to-codex"}\n');
+  const empty = heldAsk(3, 'Drop it', '{"reason":"sent-to-codex","via":"chief"}\n');
+  writeFileSync(join(askFolder(home, 't1', empty), 'ask.json'), '{}\n');
+
+  const result = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', W, '--home', home], { encoding: 'utf8' });
+  const line = (n, delivery) => `${iso(at + n * 60_000)} ${A} card #857 B simplify: Remove as proposed (${delivery})`;
+  assert.deepEqual({ status: result.status, stdout: result.stdout, stderr: result.stderr }, { status: 0, stderr: '', stdout: [
+    `Chief delegation window ${W} from ${iso(at)} to ${iso(at + HOUR_MS)}: 3 delegated decisions`,
+    line(1, 'delivered'),
+    line(2, 'delivered'),
+    line(3, 'delivery unknown'),
+  ].join('\n') + '\n' });
+});

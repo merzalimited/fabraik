@@ -23,7 +23,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -1098,6 +1098,58 @@ test("a Coordinator's held question that carries a card and checkout is set asid
   assert.deepEqual({ role: fx.json(waited.id, 'ask.json').role, card: fx.json(waited.id, 'ask.json').card }, { role: 'coordinator', card: CARD });
   assert.deepEqual(fx.json(waited.id, 'rejected.json'), { format: 1, reason: 'Chief answers only a Class-B checkpoint, and this is no job question' });
   assert.deepEqual(fx.writes, [], 'the Coordinator is sent nothing');
+});
+
+// Expectations from card #368's code review findings P1 and P3: the hook reads the window record and the audit as the relay's
+// readers do, and a Chief answer the relay has linked but not yet unstaged is waited for, never set aside.
+
+// Runs the job's hook with git answering the checkout's top level with the fixture's worktree, as git run in it does.
+const atCheckout = (fx) => (input, seams) => ownerMenu(input, { ...seams,
+  git: (args) => (args.includes('--show-toplevel') ? `${fx.worktree}\n` : seams.git(args)) });
+
+// new behaviour
+test("review repair: P1 a job's hook sets aside a Chief answer under a window record or an audit the relay cannot read", async (t) => {
+  const unreadable = {
+    'a window record with no chief': { window: { chief: undefined } },
+    'an audit whose last line is unfinished': { unfinished: true },
+  };
+  for (const [name, { window = {}, unfinished = false }] of Object.entries(unreadable)) {
+    const fx = menuFixture(t);
+    openChiefWindow(fx, window);
+    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [SIMPLIFY] }), (ask) => [
+      () => {
+        chiefAnswer(fx, ask.id, SIMPLIFY, 'Remove as proposed');
+        if (unfinished) writeFileSync(chiefAuditFile(fx), readFileSync(chiefAuditFile(fx), 'utf8').replace(/\n$/, ''));
+      },
+      refusedIn(fx, ask), tabEnds(fx, ask),
+    ], atCheckout(fx));
+    assert.equal(waited.result, undefined, `${name}: Chief's answer is not taken and the ask waits on`);
+    assert.ok(existsSync(fx.file(waited.id, 'rejected.json')), `${name}: Chief's answer is set aside`);
+    assert.ok(!existsSync(fx.file(waited.id, 'taken.json')), `${name}: Chief's answer is not taken`);
+  }
+});
+
+// new behaviour
+test("review repair: P3 a job's hook waits out the relay's staging link on a Chief answer, then takes it", async (t) => {
+  const fx = menuFixture(t);
+  openChiefWindow(fx);
+  let staged = '';
+  const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [SIMPLIFY] }), (ask) => [
+    () => {
+      chiefAnswer(fx, ask.id, SIMPLIFY, 'Remove as proposed');
+      // The relay links its staged answer into place, then removes the staged name.
+      staged = fx.file(ask.id, `answer.json.${randomUUID()}.tmp`);
+      linkSync(fx.file(ask.id, 'answer.json'), staged);
+    },
+    () => {
+      assert.equal(setAsideWhy(fx, ask.id), 'nothing was set aside', 'the hook sets nothing aside while the staging link exists');
+      assert.ok(existsSync(fx.file(ask.id, 'answer.json')), "the hook leaves Chief's answer in place while the staging link exists");
+      unlinkSync(staged);
+    },
+    tabEnds(fx, ask),
+  ], atCheckout(fx));
+  assert.deepEqual(waited.result, chiefAllowed(SIMPLIFY, 'Remove as proposed'), `set aside: ${setAsideWhy(fx, waited.id)}`);
+  assert.ok(existsSync(fx.file(waited.id, 'taken.json')), 'the answer is taken once the staging link is gone');
 });
 
 // new behaviour
