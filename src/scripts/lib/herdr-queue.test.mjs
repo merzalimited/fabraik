@@ -14121,3 +14121,60 @@ test('a refresh asks each collector to omit notifications and a notification tic
   assert.ok(notifySettings.length >= 2, 'the tick read each collector');
   assert.deepEqual([...new Set(notifySettings)], [null], 'no collector is asked to omit, whatever the panel inherited');
 });
+
+// Expectations from card #368's plan, slice 3 and decision 4: what `delegate check` prints for the Coordinator to forward and
+// the refusals it keeps. Chief's terminal and process are the ones the stand-in hc and this test's process give.
+// new behaviour
+test('delegate check names the window and a waiting Class-B ask, and refuses a replaced Chief, a closed window or a Class-A ask', {
+  skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
+}, (t) => {
+  const { home, state } = temporaryHome(t);
+  const { showChief, run } = codexAnswerCommand(t, home);
+  const recordFile = join(state, 'delegation.json');
+  const until = new Date(Date.now() + 8 * HOUR_MS).toISOString();
+  const open = () => {
+    const opened = run('delegate', 'on', 't3', until);
+    assert.equal(opened.status, 0, opened.stderr);
+    return JSON.parse(opened.stdout).window;
+  };
+  const checked = (terminal, expected) => {
+    const result = run('delegate', 'check', terminal);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    assert.equal(result.stdout, `${JSON.stringify(expected)}\n`);
+  };
+  const refused = (terminal, why) => {
+    const result = run('delegate', 'check', terminal);
+    assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+    assert.equal(result.stdout, '');
+    assert.ok(result.stderr.startsWith('queue: ') && result.stderr.includes(why), result.stderr);
+  };
+  const id = writeAsk(home, 't1', 1, { fields: { questions: [EXTRA_PASS] } });
+  writeAsk(home, 't2', 1);
+
+  const first = open();
+  checked('t1', { window: first, chief: 't3', terminal: 't1', askId: id, card: '857', checkpoint: 'B extra pass' });
+
+  // A later window names the same waiting ask under its own id.
+  assert.equal(run('delegate', 'off').status, 0);
+  const second = open();
+  assert.notEqual(second, first);
+  checked('t1', { window: second, chief: 't3', terminal: 't1', askId: id, card: '857', checkpoint: 'B extra pass' });
+
+  // A replaced Chief terminal, then a replaced Chief process in the same terminal.
+  showChief({ ...CHIEF_TERMINAL, created_ms: CHIEF_TERMINAL.created_ms + 1 });
+  refused('t1', CHIEF_TERMINAL_CHANGED);
+  showChief(CHIEF_TERMINAL);
+  const record = JSON.parse(readFileSync(recordFile, 'utf8'));
+  writeFileSync(recordFile, JSON.stringify({ ...record, chief: { ...record.chief, start: `${record.chief.start}1` } }));
+  refused('t1', CHIEF_PROCESS_GONE);
+  writeFileSync(recordFile, JSON.stringify(record));
+  checked('t1', { window: second, chief: 't3', terminal: 't1', askId: id, card: '857', checkpoint: 'B extra pass' });
+
+  // A Class-A ask is not forwarded.
+  refused('t2', '');
+
+  // A closed window forwards nothing.
+  assert.equal(run('delegate', 'off').status, 0);
+  refused('t1', '');
+});
