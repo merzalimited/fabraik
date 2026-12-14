@@ -39,7 +39,7 @@
     },
     {
       "path": ".agents/plugins/fabraik-guard/hooks.json",
-      "sha256": "8b757105107625df3f7caea4ab586649e02a1c894340daf738cb3a20255c08f3"
+      "sha256": "218889ef699f378be0cbfbf948e8bde4fdc0f795c9f09dfe9c96db7ea7c89eec"
     },
     {
       "path": ".agents/plugins/fabraik-guard/plugin.json",
@@ -323,7 +323,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "d8eab22b540e8960e18fb31fa7a30e4bf6db2f7145f35021a65a5efeee96551b"
+      "sha256": "e3a4aff45519bf808788faf4a06832604a76bfcd1081b95407116244908620a4"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -991,7 +991,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "d8eab22b540e8960e18fb31fa7a30e4bf6db2f7145f35021a65a5efeee96551b"
+      "sha256": "e3a4aff45519bf808788faf4a06832604a76bfcd1081b95407116244908620a4"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
@@ -1367,7 +1367,7 @@
     },
     {
       "path": "scripts/antigravity-guard.mjs",
-      "sha256": "133808993ff828b496506a46002192883e996963e1c700a57d8d819893e10fda"
+      "sha256": "249de6b0edb19699999f78c580df60c3731fb14838fcf026b2609c51b0f8bc60"
     },
     {
       "path": "scripts/antigravity-owner-menu.mjs",
@@ -1437,7 +1437,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "aab68bbe9d2844084832463ee9085ed88537336fd5c46c83f4aa533b525a443a"
+      "sha256": "796f754ef5f7ead86deea79d787c937173ee667388779c30ab83d06201b4b69f"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1909,11 +1909,11 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "68c0f40c48e92b53c11d2d2c76c3f08f14b077ac43b8b3bc3a3028e4a4f139d4"
+      "sha256": "ae14e0fb52b95f0abbf8e02328013df23cd4a99dbe465731d5127a236a5fd768"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "5d779292976c88326c0655d7d9168911312d3d1246bc5322c500a73cb023a2c9"
+      "sha256": "c22f96b5c202f21947fb9b76d7661ea3b5ca67c347b58b3b09ee80622c9621cb"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

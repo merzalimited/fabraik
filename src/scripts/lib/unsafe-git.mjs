@@ -27,8 +27,8 @@
 //                                pushes main only as the checked squash, and needs its saved
 //                                write-up, read at the worktree top, and published body to name that
 //                                head on their `Reviewed commit:` line. Taking a pull request back to
-//                                draft (`gh pr ready --undo`) is always admitted. Judged only when
-//                                the hook passes `{ preApproved }`.
+//                                draft (`gh pr ready` whose last --undo is true) is always admitted.
+//                                Judged only when the hook passes `{ preApproved }`.
 //   gh pr ready / merge aimed at another repository
 //                            -> a -R, --repo or URL after the subcommand, or GH_REPO or GH_HOST in
 //                                the command, in every session, except, from a home, exactly
@@ -60,23 +60,25 @@
 //                                the `approve-deferral` form of scripts/owner-queue.mjs; read and
 //                                judged as the show-me-first rule above.
 //   gh pr ready (not --undo) / gh pr merge, --disable-auto included, of a pull request holding a
-//   settings change past Tier 2, and any gh pr merge --auto
+//   settings change past Tier 2, and any gh pr merge
 //                            -> in every session, refused while the owner's approval at the head GitHub
-//                                reports for the pull request it targets does not cover the change, a
-//                                merge of an approved change refused unless its --match-head-commit is
-//                                that head, and an --auto merge of any pull request refused unless its
-//                                --match-head-commit is that head (pullSettingsRefusal in
-//                                merge-evidence.mjs). The target is the command's one positional word,
-//                                past the values of -b, --body, -F, --body-file, -t, --subject,
-//                                --match-head-commit, -A, --author-email, -R and --repo, or the current
-//                                branch's pull request where it has none; --auto=false arms nothing;
-//                                more than one, a pull request of a repository or host other than
+//                                reports for the pull request it targets does not cover the change,
+//                                and any merge of any pull request, with or without --auto, refused
+//                                unless its --match-head-commit is that head, since gh can arm an
+//                                auto-merge without --auto where a merge queue is required
+//                                (pullSettingsRefusal in merge-evidence.mjs). The target is the
+//                                command's one positional word, past the values of -b, --body, -F,
+//                                --body-file, -t, --subject, --match-head-commit, -A, --author-email,
+//                                -R and --repo, or the current branch's pull request where it has none;
+//                                --undo is read as gh reads it, its last value winning, so only a final
+//                                true --undo is a withdrawal; more than one, a pull request of a repository or host other than
 //                                origin's, a directory the walk cannot
 //                                resolve, a head that is not local and a read that fails refuse. A home
 //                                session is judged in its first matching home job worktree. A Herdr
 //                                job's is judged by publishCheck at its verified HEAD instead
 //   gh pr merge naming --match-head-commit more than once
-//                            -> in every session, refused: gh merges under the last one
+//                            -> in every session, refused: gh merges under the last one; a value-taking
+//                                option's value naming it, such as a --subject, is no pin
 //   a raw write of the owner's settings approval
 //                            -> in every session, `gh api` on a repository's `statuses/<sha>` with a
 //                                field value `context=` the owner-settings context, read as the deferral
@@ -215,11 +217,10 @@ const NEVER_APPROVES_SETTINGS = 'a Herdr job never approves its own settings cha
 // limit: a shell-escaped space inside such a value splits it, so the merge reads as naming more than one pull request and
 // is refused (AGENTS.md guarantee 1).
 const PULL_VALUE_FLAGS = ['-b', '--body', '-F', '--body-file', '-t', '--subject', '--match-head-commit', '-A', '--author-email', '-R', '--repo'];
-// The spellings gh's flag parser reads as false in a boolean flag's `=` value, such as `--auto=false`.
+// The spellings gh's flag parser reads as false in a boolean flag's `=` value, such as `--undo=false`.
 const BOOLEAN_FALSE = ['0', 'f', 'F', 'false', 'FALSE', 'False'];
 // gh keeps the last of a repeated flag's values, so a second --match-head-commit, an empty one included, would merge
 // under a value the guard did not judge.
-const PIN_WORD = /(?:^|\s)--match-head-commit(?=[=\s]|$)/g;
 const REASON_PINS = 'gh pr merge names --match-head-commit more than once, and gh merges under the last, which the guard does not judge: name it once, with the full head';
 const NEVER_DELEGATES = 'a Herdr job never turns on Chief delegation: the owner does';
 const REASON_HOME_CODEX_UNPROVEN = "a home's Codex job runs nothing but its bind until its binding, launch marks and native roster placement are proven, so it never claims, starts or works as another job (AGENTS.md guarantee 1)";
@@ -677,7 +678,7 @@ export function blockReason(cmd, checkout, {
     }
     return { cwd: at[0] };
   };
-  const boundedReason = (s, raw, home) => {
+  const boundedReason = (s, raw, plainRaw, home) => {
     const refuse = (why) => `a pre-approved run session ${why}`;
     const kind = GIT_PUSH.test(s) ? 'push' : GH_PR_CREATE.test(s) ? 'create' : GH_PR_READY.test(raw) ? 'ready' : 'merge';
     // Git for Windows reads an environment variable name in any letter case.
@@ -688,12 +689,11 @@ export function blockReason(cmd, checkout, {
     if (place.why !== undefined) return refuse(place.why);
     const { cwd } = place;
     let pinnedPull;
-    if (herdrJob && kind !== 'push' && kind !== 'create' && !(kind === 'ready' && /(?:^|\s)--undo(?:\s|$)/.test(raw))) {
-      const invocation = /** @type {RegExpExecArray} */ ((kind === 'merge' ? GH_PR_MERGE : GH_PR_READY).exec(raw));
-      const words = raw.slice(invocation.index + invocation[0].length).trim().split(/\s+/);
-      const pinAt = words.indexOf('--match-head-commit');
-      const number = words.find((word, index) => /^[1-9]\d*$/.test(word) && (pinAt === -1 || index !== pinAt + 1));
-      const head = pinAt === -1 ? undefined : words[pinAt + 1];
+    const options = kind === 'ready' || kind === 'merge' ? pullOptions(raw, plainRaw) : undefined;
+    const undo = kind === 'ready' && options?.undo === true;
+    if (herdrJob && kind !== 'push' && kind !== 'create' && !undo) {
+      const number = options?.targets.find((word) => /^[1-9]\d*$/.test(word));
+      const head = options?.pins.at(-1);
       if (kind === 'merge' && (!number || !head)) {
         return refuse('merges only with `--match-head-commit <full head>` and the pull request number, so GitHub merges the checked head');
       }
@@ -701,7 +701,7 @@ export function blockReason(cmd, checkout, {
       pinnedPull = kind === 'merge' ? { number, head } : { number };
     }
     const pinnedSource = kind === 'push' && codexHerdr && cmd === raw ? PINNED_PUSH.exec(cmd)?.[1] : undefined;
-    return publishCheck(kind, raw, { ...preApproved, pinnedPull, pinnedSource, cwd, repository: home?.repository });
+    return publishCheck(kind, raw, { ...preApproved, pinnedPull, pinnedSource, undo, cwd, repository: home?.repository });
   };
   // A home form, whole and with no GH_REPO or GH_HOST in the command or the environment, gives { repository, matches },
   // the home job worktrees whose origin is the named repository in any letter case and, for a merge, whose HEAD is its
@@ -734,33 +734,42 @@ export function blockReason(cmd, checkout, {
     const unpinned = !named && pattern === GH_PR_MERGE && /(?:^|\s)--repo\s/.test(after) && !/(?:^|\s)--match-head-commit\b/.test(after);
     return unpinned ? REASON_HOME_PIN : REASON_OTHER_REPOSITORY;
   };
-  // The settings hold on a ready (not --undo) or merge outside a Herdr job, whose publishCheck judges it at its verified
-  // HEAD: the target is read from `plainRaw`, the segment with plain words unquoted, past its redirections.
-  const settingsHoldReason = (s, raw, plainRaw, home) => {
-    const merge = GH_PR_MERGE.test(raw);
-    if (herdrJob || (!merge && (!GH_PR_READY.test(raw) || /(?:^|\s)--undo(?:\s|$)/.test(raw)))) return '';
-    const refuse = (why) => `gh pr ready and gh pr merge are judged for a settings change past Tier 2 where they run, and this one ${why}`;
-    const invocation = (merge ? GH_PR_MERGE : GH_PR_READY).exec(plainRaw);
-    if (!invocation) return refuse('names a pull request the guard cannot read');
+  // The words of a ready or merge segment past its subcommand as gh reads them, from `plainRaw`, the segment with plain
+  // words unquoted, past its redirections, or undefined where no invocation reads there: a value-taking flag's value is
+  // its text, never a target, a pin or --undo; `pins` holds each --match-head-commit value in order, and `undo` is the
+  // last --undo, true bare or with an `=` value gh reads as true, as gh's boolean flags keep the last value.
+  const pullOptions = (raw, plainRaw) => {
+    const invocation = (GH_PR_MERGE.test(raw) ? GH_PR_MERGE : GH_PR_READY).exec(plainRaw);
+    if (!invocation) return undefined;
     const words = plainRaw.slice(invocation.index + invocation[0].length).replace(REDIRECTION, ' ').trim().split(/\s+/).filter(Boolean);
-    // The words as gh reads them: a value-taking flag's value is its text, never a target, --auto or a pin, and the last
-    // of a repeated flag wins.
     const targets = [];
-    let pin;
-    let auto = false;
+    const pins = [];
+    let undo = false;
     for (let at = 0; at < words.length; at += 1) {
       const word = words[at];
       if (PULL_VALUE_FLAGS.includes(word)) {
-        if (word === '--match-head-commit') pin = words[at + 1];
+        if (word === '--match-head-commit') pins.push(words[at + 1]);
         at += 1;
       } else if (word.startsWith('--match-head-commit=')) {
-        pin = word.slice('--match-head-commit='.length);
-      } else if (word === '--auto' || word.startsWith('--auto=')) {
-        auto = !BOOLEAN_FALSE.includes(word.slice('--auto='.length));
+        pins.push(word.slice('--match-head-commit='.length));
+      } else if (word === '--undo' || word.startsWith('--undo=')) {
+        undo = !BOOLEAN_FALSE.includes(word.slice('--undo='.length));
       } else if (!word.startsWith('-')) {
         targets.push(word);
       }
     }
+    return { targets, pins, undo };
+  };
+  // The settings hold on a ready (not --undo) or merge outside a Herdr job, whose publishCheck judges it at its verified
+  // HEAD.
+  const settingsHoldReason = (s, raw, plainRaw, home) => {
+    const merge = GH_PR_MERGE.test(raw);
+    if (herdrJob || (!merge && !GH_PR_READY.test(raw))) return '';
+    const refuse = (why) => `gh pr ready and gh pr merge are judged for a settings change past Tier 2 where they run, and this one ${why}`;
+    const options = pullOptions(raw, plainRaw);
+    if (!options) return refuse('names a pull request the guard cannot read');
+    const { targets, pins, undo } = options;
+    if (!merge && undo) return '';
     if (targets.length > 1) return refuse(`names more than one pull request: ${targets.join(' ')}`);
     // Every home job worktree a home form matched has its origin, and so its fetched main; otherRepositoryReason has
     // refused one that matched none.
@@ -768,7 +777,7 @@ export function blockReason(cmd, checkout, {
     if (place.why !== undefined) return refuse(place.why);
     try {
       const runners = publicationRunners({ cwd: place.cwd, env, git: publication.git, exec: publication.exec, repository: home?.repository });
-      return pullSettingsRefusal({ kind: merge ? 'merge' : 'ready', selector: targets[0], pin, auto, ...runners });
+      return pullSettingsRefusal({ kind: merge ? 'merge' : 'ready', selector: targets[0], pin: pins.at(-1), ...runners });
     } catch (error) {
       return refuse(`cannot read it: ${/** @type {Error} */ (error).message}`);
     }
@@ -800,10 +809,10 @@ export function blockReason(cmd, checkout, {
       return "git filter-branch rewrites history";
     }
     if (GH_PR_MERGE.test(raw) && ADMIN.test(plainRaw)) return REASON_ADMIN;
-    if (GH_PR_MERGE.test(raw) && (plainRaw.match(PIN_WORD) ?? []).length > 1) return REASON_PINS;
+    if (GH_PR_MERGE.test(raw) && (pullOptions(raw, plainRaw)?.pins.length ?? 0) > 1) return REASON_PINS;
     const home = homeWorktrees(raw);
     // A publish meets every rule above before the run session's own refusals.
-    return worktreeReason(s, plain) || (preApproved && publishes ? boundedReason(s, raw, home) : '') || otherRepositoryReason(raw, plainRaw, home)
+    return worktreeReason(s, plain) || (preApproved && publishes ? boundedReason(s, raw, plainRaw, home) : '') || otherRepositoryReason(raw, plainRaw, home)
       || (publishes ? runUnavailable : '') || settingsHoldReason(s, raw, plainRaw, home);
   };
   // Integration-checkout rule. The root checkout (the main working tree, never a linked worktree)

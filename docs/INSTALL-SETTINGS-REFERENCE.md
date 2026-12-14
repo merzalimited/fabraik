@@ -83,7 +83,7 @@ reason. `gh pr ready` and `gh pr merge` refuse it in every session, and a Herdr 
 `show-me-first` marker. The owner approves it with `node scripts/settings.mjs approve-settings --pull=<n>
 --head=<40 hex> --base=<64 hex>`, which asks him through the runtime's permission prompt and writes the approval only for
 the pull request, head and base policy he was shown. A new head, or a change to `main`'s settings file or classifier,
-asks again. A merge of an approved change, and every `--auto` merge, names the judged head with `--match-head-commit`.
+asks again. Every merge, `--auto` or not, names the judged head with `--match-head-commit`.
 
 > This hold is an accident-catcher under one shared GitHub login. The owner and every agent act as the same GitHub
 > account, so GitHub cannot tell the owner's approval from an agent's. It stops a settings change past Tier 2 that a

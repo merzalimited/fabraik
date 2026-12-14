@@ -1807,8 +1807,14 @@ function homeJudged(command, entries = HOME_JOBS, env = {}) {
 const naming = (reason, text) => (text !== '' && reason.includes(text) ? text : reason);
 
 // new behaviour: the owner's organisation-owned repository is named in another letter case than the worktree's origin.
+// Every merge is pinned to the head GitHub reports, so the gh stand-in reports the pinned worktree HEAD H1.
 test("ANTI-REGRESSION: a home merge pinned to a home job worktree's HEAD in its origin repository is admitted, for an organisation-owned repository", () => {
-  assert.equal(homeJudged(homeMerge(H1)).reason, '');
+  const exec = (args) => {
+    const reply = CLEAR_SETTINGS_READS.exec(args);
+    return args[0] === 'pr' && args[1] === 'view' ? JSON.stringify({ ...JSON.parse(reply), headRefOid: H1 }) : reply;
+  };
+  const publication = { ...CLEAR_SETTINGS_READS, exec };
+  assert.equal(blockReason(homeMerge(H1), inRoot, { homeJobs: () => HOME_JOBS, env: {}, publication }), '');
 });
 
 // new behaviour: card and pull request numbers repeat across projects, so the pin binds the merge to one worktree, and

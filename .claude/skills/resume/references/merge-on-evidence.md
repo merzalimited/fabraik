@@ -148,7 +148,7 @@ no visual change shows `no visual change` in place of a screenshot, as its decis
 `gh pr ready` (not `--undo`) and a `gh pr merge` also read the `settings` hold on the pull request they target: the one
 selector the command names, or the current branch's. The guard judges the head GitHub reports for it, which must be
 local, and refuses a settings change past Tier 2 that the owner's approval at that head and policy does not cover. A
-merge of an approved change, and every `--auto` merge, must carry `--match-head-commit <that head>`, so a later push cannot ride the approval. The
+merge, `--auto` or not, must carry `--match-head-commit <that head>`, so a later push cannot ride a merge judged at that head. The
 guard also refuses a raw write of the `fabraik/owner-settings` status in every session and a Herdr job's own
 `approve-settings`. For a Herdr job it also
 refuses unless the pull request's head is `HEAD` and the saved write-up and the published body each name `HEAD` on

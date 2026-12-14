@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Antigravity PreToolUse(run_command) guard: applies the shared Git refusals and the cleanup trust check to the
 // command Antigravity is about to run, and only ever refuses or asks. A refusal prints {"decision":"deny","reason":...};
-// a settings save to main prints {"decision":"force_ask","reason":...}, so the owner approves each exact change; every
-// other call prints nothing and exits 0, so Antigravity's own review stays in charge and nothing is approved.
+// a settings save to main or a settings approval prints {"decision":"force_ask","reason":...}, so the owner approves
+// each exact change; every other call prints nothing and exits 0, so Antigravity's own review stays in charge and
+// nothing is approved.
 // Antigravity runs this in the plugin folder, so every session fact comes from the payload, never the process
 // directory: the command's directory is its Cwd argument where given, else the payload cwd. A payload it cannot read whole is refused, so a changed payload shape cannot pass commands unguarded.
 import { resolve } from "node:path";
@@ -11,9 +12,11 @@ import { blockReason, cleanupPermission } from "./lib/unsafe-git.mjs";
 import { checkoutContext, cleanupTrust } from "./lib/checkout-context.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-// A settings save pushes to main. Known limit: an accident-catcher reading the two plain spellings; a spelling it does
-// not read, such as an absolute script path or a wrapping shell, is not caught.
+// A settings save pushes to main, and a settings approval clears a pull request's settings hold. Known limit: an
+// accident-catcher reading each one's two plain spellings; a spelling it does not read, such as an absolute script path or
+// a wrapping shell, is not caught.
 const SETTINGS_SAVE = /^\s*node\s+(?:\.\/)?scripts\/settings\.mjs\s+main(?:\s|$)/;
+const SETTINGS_APPROVAL = /^\s*node\s+(?:\.\/)?scripts\/settings\.mjs\s+approve-settings(?:\s|$)/;
 
 /** @returns {never} */
 function deny(reason) {
@@ -61,6 +64,8 @@ process.stdin.on("end", () => {
   }
   if (SETTINGS_SAVE.test(cmd)) {
     console.log(JSON.stringify({ decision: "force_ask", reason: `A settings save pushes to main; the owner approves each exact change: ${cmd}` }));
+  } else if (SETTINGS_APPROVAL.test(cmd)) {
+    console.log(JSON.stringify({ decision: "force_ask", reason: `A settings approval clears a pull request's settings hold; the owner approves each exact change: ${cmd}` }));
   }
   process.exit(0);
 });

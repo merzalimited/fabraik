@@ -3,7 +3,7 @@
 // its push on its own branch, and its ready and merge off a card carrying show-me-first; a Herdr job also readies, merges and pushes main
 // only at the head its review named. pullSettingsRefusal keeps every session's ready and merge off a pull request whose
 // settings change past Tier 2 the owner has not approved.
-// Git and GitHub reads are injected at the command boundary and default to a 15 s timeout per read.
+// Git and GitHub reads are injected at the command boundary and default to SETTINGS_READ_TIMEOUT_MS per read.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -36,6 +36,9 @@ const UPLOADED_IMAGE_ALT = /!\[([^\]\n]*)\]\(https:\/\/github\.com\/user-attachm
 const REFUSAL = 'a pre-approved run session ';
 // One GraphQL reply carries up to 100 comment bodies; Node's 1 MiB default would refuse a valid read.
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+// The time limit of each git, gh and classifier read a default runner or the settings verdict makes; the Antigravity
+// guard's hook time limit must exceed the settings hold's reads at this limit, or Antigravity drops the hook unjudged.
+export const SETTINGS_READ_TIMEOUT_MS = 15_000;
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const CARD_LABELS = 'labels(first: 100) { pageInfo { hasNextPage } nodes { name } }';
@@ -178,7 +181,7 @@ export function defaultRunner(file, name, { cwd, env, strictUtf8 = false }) {
   return (args, captureBytes) => {
     if (!file) throw new Error(`found no ${name} in an absolute PATH entry`);
     try {
-      const result = execFileSync(file, args, { cwd, env, encoding: strictUtf8 || captureBytes ? 'buffer' : 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000, maxBuffer: MAX_OUTPUT_BYTES });
+      const result = execFileSync(file, args, { cwd, env, encoding: strictUtf8 || captureBytes ? 'buffer' : 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: SETTINGS_READ_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES });
       if (typeof result === 'string') return result;
       if (strictUtf8) return STRICT_UTF8.decode(result);
       captureBytes?.(result);
@@ -738,7 +741,7 @@ function judgeSettingsChange(git, head) {
     const text = (entry) => entry && git(['--no-replace-objects', 'cat-file', 'blob', entry.oid]);
     const input = JSON.stringify({ source: text(classifier), before: text(before), after: text(after) });
     const tiers = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', CLASSIFIER_LOADER],
-      { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 15_000, maxBuffer: MAX_OUTPUT_BYTES }));
+      { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: SETTINGS_READ_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES }));
     if (tiers === 'refused') return { change: 'held', ...context };
     if (!Array.isArray(tiers) || !tiers.every((entry) => isObject(entry) && Number.isInteger(entry.tier))) throw new Error('invalid tiers');
     return { change: tiers.some((entry) => entry.tier >= 3) ? 'held' : 'clear', ...context };
@@ -782,11 +785,12 @@ const OTHER_REPOSITORY_PULL = "gh pr ready and gh pr merge are judged against or
 // pull request `selector` names, the current branch's where it is undefined, judged at the head GitHub reports for it
 // with `git` and `exec` run where the command runs: a pull request gh selects outside origin's repository, its host,
 // owner and name, whose fetched main gives the policy, is refused, a held change the owner's approval at that head does
-// not cover is refused, and a merge of an approved one, or any merge with `auto`, its --auto, unless `pin`, its
-// --match-head-commit, is that head, so the merge, or the auto-merge when it is armed, is checked against the head judged
-// now (AGENTS.md owner gate 2). '' admits. A read that fails refuses, so a hold it cannot judge never reads as clear.
-/** @param {{ kind: 'ready' | 'merge', selector?: string, pin?: string, auto?: boolean, git: (args: string[]) => string, exec: (args: string[]) => string }} input */
-export function pullSettingsRefusal({ kind, selector, pin, auto = false, git, exec }) {
+// not cover is refused, and any merge is refused unless `pin`, its --match-head-commit, is that head, since gh can arm
+// an auto-merge without --auto where a merge queue is required, so the merge, or the auto-merge when it is armed, is
+// checked against the head judged now (AGENTS.md owner gate 2). '' admits. A read that fails refuses, so a hold it
+// cannot judge never reads as clear.
+/** @param {{ kind: 'ready' | 'merge', selector?: string, pin?: string, git: (args: string[]) => string, exec: (args: string[]) => string }} input */
+export function pullSettingsRefusal({ kind, selector, pin, git, exec }) {
   const action = kind === 'ready' ? 'gh pr ready marks' : 'gh pr merge merges';
   let pull;
   try {
@@ -821,8 +825,7 @@ export function pullSettingsRefusal({ kind, selector, pin, auto = false, git, ex
     return `${action} nothing while pull request #${pull.number} holds a settings change past Tier 2 that the owner's approval at its head ${head} does not cover (AGENTS.md owner gate 2)`;
   }
   if (kind === 'merge' && pin !== head) {
-    if (auto) return `gh pr merge --auto merges whatever head the pull request has once its checks pass, so it arms only pinned to the head judged now: add --match-head-commit ${head}`;
-    if (coverage === 'approved') return `gh pr merge merges an owner-approved settings change only pinned to the approved head: add --match-head-commit ${head}`;
+    return `gh pr merge, or the auto-merge it can arm, merges whatever head the pull request has when it lands, so it runs only pinned to the head judged now: add --match-head-commit ${head}`;
   }
   return '';
 }
@@ -1379,7 +1382,7 @@ function readPinnedPull(number, origin, exec) {
 
 /** @typedef {{ worktree: string, card: number, repositoryId: string, runStart: string }} CodexDeliveryBinding */
 /** @typedef {{ env?: NodeJS.ProcessEnv, exec?, git?, platform?: NodeJS.Platform, exists?: typeof existsSync, executable?: (path: string) => boolean, listHooks?: (folder: string) => { name: string, file: boolean, executable?: boolean }[] }} PublicationObservations */
-/** @typedef {PublicationObservations & { boundCard?, coordinated?: boolean, appJob?, codexHerdr?: CodexDeliveryBinding, bound?: { repositoryId: string, worktree: () => string }, completeCard?: boolean, pinnedPull?: { number: string, head?: string }, pinnedSource?: string, cwd, repository?: string }} PublicationOptions */
+/** @typedef {PublicationObservations & { boundCard?, coordinated?: boolean, appJob?, codexHerdr?: CodexDeliveryBinding, bound?: { repositoryId: string, worktree: () => string }, completeCard?: boolean, pinnedPull?: { number: string, head?: string }, pinnedSource?: string, undo?: boolean, cwd, repository?: string }} PublicationOptions */
 
 // The guard keeps a run session's publish in its own checkout and origin and its push on its own branch, and refuses a
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
@@ -1387,7 +1390,7 @@ function readPinnedPull(number, origin, exec) {
 // ready and merge of a settings change past Tier 2 the owner's approval at HEAD (pullSettingsRefusal judges every other
 // session's). `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
 // `repository`, the owner/name a home ready or merge names, gh acts on that repository and `cwd`'s origin must be it.
-// Withdrawal to draft need not satisfy the publication policy.
+// Withdrawal to draft, a ready whose `undo` is true as gh reads its final --undo, need not satisfy the publication policy.
 /** @type {(kind, segment, options: PublicationOptions) => string} */
 export function publishCheck(kind, segment, options) {
   return publicationDecision(kind, segment, options);
@@ -1409,7 +1412,7 @@ export function publicationRunners({ cwd, env = process.env, git, exec, platform
 
 /** @param {string} kind @param {string} segment @param {PublicationOptions} options @returns {string} */
 function publicationDecision(kind, segment, { boundCard, coordinated = false, appJob, codexHerdr, bound, completeCard = false, pinnedPull, pinnedSource,
-  env = process.env, exec, git, platform = process.platform, exists = existsSync, executable = isExecutable, listHooks = readHooks, cwd,
+  undo = false, env = process.env, exec, git, platform = process.platform, exists = existsSync, executable = isExecutable, listHooks = readHooks, cwd,
   repository }) {
   const refuse = (why) => `${REFUSAL}${why}`;
   const named = ['GH_REPO', 'GH_HOST'].find((name) => env[name] !== undefined);
@@ -1502,8 +1505,7 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
       if (refspecs) return refuse(`pushes nothing while remote.origin.push is set, since it can send the push to another branch: ${refspecs.split(/\r?\n/).join(', ')}`);
     }
     // Taking a pull request back to draft reads no card or write-up, so work can always be withdrawn, whatever holds it.
-    const undo = kind === 'ready' && /(?:^|\s)--undo(?:\s|$)/.test(segment);
-    if (kind === 'create' || (kind === 'push' && !direct) || undo) return '';
+    if (kind === 'create' || (kind === 'push' && !direct) || (kind === 'ready' && undo)) return '';
     // The saved write-up sits in the worklog of the worktree top, wherever in the worktree the publish runs.
     const reviewBase = () => (codexHerdr ? codexHerdr.worktree : runners.git(['rev-parse', '--show-toplevel']).replace(/\r?\n$/, ''));
     let heldAction = `${kind === 'ready' ? 'marks ready' : 'merges'} nothing while a wait reason holds for HEAD`;
