@@ -142,8 +142,9 @@ guard refuses a Herdr job's plain attempt with `a Herdr job never turns on Chief
 - `delegate off` closes the window at once and prints `{"on":false,"window":<id>,"closedAt":<iso>}`. `delegate status`
   prints `{"on":true,...}`, or `{"on":false,"why":...}` where it was never turned on, was turned off, has expired or its
   record cannot be read; every such case is off.
-- On the owner's message turning it on, the Coordinator notes the window id beside `until` in its earliest-deadline
-  alarm. On his message turning it off it reports the digest, as **The digest** says.
+- On the owner's message turning it on, where a window was already open, the Coordinator first runs `delegate digest
+  <window>` with the id its alarm noted and reports it, as **The digest** says. It then notes the new window id beside
+  `until` in its earliest-deadline alarm. On his message turning it off it reports the digest, as **The digest** says.
 
 **Forwarding.** Nothing polls and no code forwards. On each wake the Coordinator already takes, while `delegate status`
 prints `"on":true`, it forwards each waiting Class-B ask. Those wakes are native notes, watcher `blocked` notices, the
@@ -182,10 +183,12 @@ never the newest window, and reports its output in chat.
 **Chief's answer.** Chief answers from its own tab, because the relay checks that the answer comes from inside the
 Chief process that opened the window. It reads the ask with `waiting-menu <terminal>` and the window id with `delegate
 status`, then runs
-`node .agents/herdr/fabraik-queue/queue.mjs answer-menu <terminal> <askId> --answer '<json>' --home <dir>` with
+`node .agents/herdr/fabraik-queue/queue.mjs answer-menu <terminal> <askId> --answer '<json>' --home <dir>` with one
+entry keyed by the native `id` Codex gives, the `q<n>` id the Antigravity hook prints in `waiting-menu`, or Claude
+Code's exact question text, as printed:
 
 ```json
-{"format":1,"askId":"<askId>","by":"chief","window":"<window>","answers":{"<question text>":{"choices":["<label>"]}}}
+{"format":1,"askId":"<askId>","by":"chief","window":"<window>","answers":{"<id or question text>":{"choices":["<label>"]}}}
 ```
 
 The relay refuses a Chief answer for any ask outside the table, a closed, expired or other window, a caller that is not

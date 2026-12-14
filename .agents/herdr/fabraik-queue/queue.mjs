@@ -2417,7 +2417,7 @@ const CHIEF_CHECKPOINTS = {
 };
 // C0, DEL, C1 and the bidirectional controls, which could make a checkpoint read differently from its bytes.
 // eslint-disable-next-line no-control-regex -- matching control characters is this pattern's purpose
-const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/;
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
 const isoTime = (ms) => new Date(ms).toISOString();
 const isProcessId = (value) => Number.isSafeInteger(value) && value > 0;

@@ -319,7 +319,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     Code, "Sent; waiting for the job to take it" takes away the controls, and "Delivered to the job" requires a
     Claude-confirmed handoff. The receipt carries "No Undo: the job may already have acted, so correct it in its tab"
     in `muted`. A failed handoff shows "Not delivered: <cause>. Your answer: <words>. Answer in the <session>'s tab
-    or send again." with an outlined "Dismiss". Panel answers go through the relay without typing into a terminal.
+    or send again." with an outlined "Dismiss", or, while its question still waits, with the question's own answer
+    controls in its place. Panel answers go through the relay without typing into a terminal.
 - A pressed text answer that runs a command reads "Working" while it runs and its card's other controls are off. A
   refused one leaves the card open and a problem line "<button> failed: <reason>" in its footer, a refused send naming
   "Send answer". A sent answer is checked first: an empty answer, or one over 500 characters, runs nothing and says so

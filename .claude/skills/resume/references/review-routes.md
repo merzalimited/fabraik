@@ -339,7 +339,7 @@ job is non-converging, or most passes' true findings land on code, tests or a re
 acceptance criteria do not name, stop repairing and recommend to the owner, never more repair, either parking the card
 or the smallest design without such additions that still meets every acceptance criterion and keeps every required test
 and constraint, saying what it gives up. A job may ask that design as a `B simplify` checkpoint only within the rule
-[Chief delegation](owner-answer.md#chief-delegation) gives. The job builds the owner's pick, and findings it removes are settled by
+[Chief delegation](owner-answer.md#chief-delegation) gives. The job builds the owner's pick, or Chief's valid `Remove as proposed`, and findings it removes are settled by
 removal; where the removal is a repair **Repair** sends to a reviewer seat, it stays unsettled until a re-check the
 owner directs has run. Otherwise the session settles a remaining finding itself as **Repair** says, or simplifies its
 claim by cutting it and linking its owning rule, only where the result needs no pass. Every other remaining finding goes

@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "b74f3f4070efa14daab199997e741e2fbf36cf2d5f73bfe9decae9f4f828275c"
+      "sha256": "0f172ec4aacf03f356e21a3f1b852c8715361a8ba9be4af88651ecc82d975afc"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "6e2a641635a922f5e206ffec0e0fcddeef066f9baea5276da64bafb2a5664002"
+      "sha256": "73dfdd5ea12a96f6d2793d6842794b8848e298d925b1990cb9f6fa94830ec1f1"
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "8753b375208e27aa391ff9c4f92e880782e0bbbeb9394ea6399f381ae88d8edf"
+      "sha256": "bb8f457364e1af3b9a3a3b6738efa08ea62f7c6a8588d94c085e01cbadf8c38c"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -995,7 +995,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "6e2a641635a922f5e206ffec0e0fcddeef066f9baea5276da64bafb2a5664002"
+      "sha256": "73dfdd5ea12a96f6d2793d6842794b8848e298d925b1990cb9f6fa94830ec1f1"
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
@@ -1047,7 +1047,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "8753b375208e27aa391ff9c4f92e880782e0bbbeb9394ea6399f381ae88d8edf"
+      "sha256": "bb8f457364e1af3b9a3a3b6738efa08ea62f7c6a8588d94c085e01cbadf8c38c"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",
