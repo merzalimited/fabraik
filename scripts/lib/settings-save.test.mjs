@@ -2001,3 +2001,61 @@ test('settings status passes no credential-bearing origin to gh, fails a failed 
     assert.deepEqual(unfetched.calls, [], 'gh was called before main was fetched');
   });
 });
+
+// new behaviour
+test('settings status refuses a credential-bearing origin, a cross-repository or non-main pull request and an unreadable head value with their own reasons, and anchors on main\'s history', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { ok, repo, remote, remoteMain } = fixture;
+    const toMain = (oid) => publish(fixture, oid, 'refs/heads/main');
+    const asPull = (oid, number) => publish(fixture, oid, `refs/pull/${number}/head`);
+    const main0 = remoteMain();
+
+    // A credential-bearing origin the fake ssh still serves, so only the credential check stops the run before gh.
+    const origin = ok(repo, ['remote', 'get-url', 'origin']);
+    const credentialed = `ssh://user:sk-SECRET-pass@github.com${remote}`;
+    ok(repo, ['ls-remote', credentialed, 'refs/heads/main']);
+    const waiting = settingsCommit(fixture, [main0], { settings: settingsText({ planApproval: true }), message: 'pending proposal' });
+    asPull(waiting, 61);
+    ok(repo, ['remote', 'set-url', 'origin', credentialed]);
+    const credentials = statusRun(fixture, { pulls: { 61: openPull(waiting) } }, 61, 1);
+    assertNoStatus(credentials, 'a credential-bearing origin');
+    assert.deepEqual(credentials.calls, [], 'gh was called');
+    assert.ok(credentials.result.stderr.includes('settings: origin\'s URL carries credentials'), output(credentials.result));
+    assert.doesNotMatch(output(credentials.result), /sk-SECRET/);
+    ok(repo, ['remote', 'set-url', 'origin', origin]);
+
+    // A pull request from another repository, and one based on another branch, each at a head that changes a setting.
+    const cross = statusRun(fixture, { pulls: { 61: { ...openPull(waiting), cross: true } } }, 61, 1);
+    assertNoStatus(cross, 'a cross-repository pull request');
+    assert.ok(cross.result.stderr.includes(`settings: pull request #61 is not from ${CANONICAL}`), output(cross.result));
+    const release = statusRun(fixture, { pulls: { 61: { ...openPull(waiting), base: 'release' } } }, 61, 1);
+    assertNoStatus(release, 'a pull request based on release');
+    assert.ok(release.result.stderr.includes('settings: pull request #61 is not based on main'), output(release.result));
+
+    // A head whose settings file is valid JSON holding a value the reader refuses by quoting it.
+    const invalid = settingsCommit(fixture, [main0], { settings: settingsText({ waitForOwner: 'sk-SECRET-value' }), message: 'invalid head' });
+    asPull(invalid, 62);
+    const unreadable = statusRun(fixture, { pulls: { 62: openPull(invalid) } }, 62, 1);
+    assertNoStatus(unreadable, 'an invalid head value');
+    assert.ok(unreadable.result.stderr.includes(`settings: the settings change at ${invalid} is unreadable`), output(unreadable.result));
+    assert.doesNotMatch(output(unreadable.result), /sk-SECRET/, 'the head\'s value was quoted');
+
+    // A merge commit main's history lacks, while main holds the proposed value through another commit.
+    const proposal = settingsCommit(fixture, [main0], { settings: settingsText({ greptile: true }), message: 'proposal 63' });
+    asPull(proposal, 63);
+    const offMain = settingsCommit(fixture, [main0, proposal], { settings: settingsText({ greptile: true }), message: 'merge commit main lacks' });
+    toMain(settingsCommit(fixture, [main0], { settings: settingsText({ greptile: true }), message: 'the same value by another commit' }));
+    const notOnMain = statusRun(fixture, { pulls: { 63: mergedPull(proposal, offMain) } }, 63, 0);
+    assert.deepEqual(notOnMain.said, ['merged-not-read-back'], output(notOnMain.result));
+
+    // An open pull request off main, then main changes another key: only the pull request's own change is listed.
+    const main1 = remoteMain();
+    const own = settingsCommit(fixture, [main1], { settings: settingsText({ greptile: true, planApproval: true }), message: 'proposal 64' });
+    asPull(own, 64);
+    toMain(settingsCommit(fixture, [main1], { settings: settingsText({ greptile: true, jobHistory: true }), message: 'main changes another key' }));
+    const pending = statusRun(fixture, { pulls: { 64: openPull(own) } }, 64, 0);
+    assert.deepEqual(pending.said, ['pending'], output(pending.result));
+    assert.match(pending.result.stdout, PLAN_DELTA);
+    assert.doesNotMatch(pending.result.stdout, /^jobHistory:/m, 'main\'s own change is listed as the pull request\'s');
+  });
+});
