@@ -720,12 +720,17 @@ const SNAPSHOT_WAIT_MS = 3_000;
 const FORWARD_BACKOFF_MS = [250, 1_000];
 const FORWARD_HEALTHY_MS = 30_000;
 const FORWARD_READY_WAIT_MS = 12_000;
+const FORWARD_QUIET_MINUTES = 45;
+const FORWARD_QUIET_MS = FORWARD_QUIET_MINUTES * 60_000;
 
 /** @typedef {(ms: number, signal?: AbortSignal) => Promise<unknown>} ForwardDelay */
 const forwardDelay = (ms, signal) => delay(ms, undefined, { signal });
 
 /** @typedef {{ address: string, generation: number, parent: string, card: string, state: 'live' | 'finished',
- *   status: string | null, turn: number, coveredTurn: number, keep: boolean, lost: boolean }} WatchedJob */
+ *   status: string | null, turn: number, coveredTurn: number, keep: boolean, lost: boolean, quietSince?: number }} WatchedJob */
+// quietSince: undefined opens the quiet window at the next heartbeat, a finite value is when it opened, Infinity means this
+// window's notice was sent. A status event counts as activity even when the state is unchanged: Herdr sends one when the
+// status message or a background record changes, as a healthy long turn does.
 /** @typedef {{ address: string, generation: number, stop: number, card: string, fact: string }} JobNote */
 
 const malformedForward = (field, address = '') => new Error(`malformed ${field}${address ? ` for ${address}` : ''}.`);
@@ -849,6 +854,7 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
     case 'status': {
       const status = forwardStatus(data?.status, address);
       const before = job.status;
+      job.quietSince = undefined;
       if (status === before) return;
       job.status = status;
       if (status === 'done' || (inherited && (status === 'blocked' || status === 'error'))) {
@@ -864,6 +870,7 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
       const state = data?.state === null ? null : forwardStatus({ state: data?.state }, address);
       if (turn <= job.turn) return;
       job.turn = turn;
+      job.quietSince = undefined;
       if (state === 'idle' || state === 'done') return coverForwardTurn(job, state, turn);
     }
   }
@@ -875,6 +882,7 @@ function refreshedForwardFact(before, after, coordinator) {
   const inherited = before.parent !== coordinator;
   if (after.state === 'finished') return inherited ? 'finished' : undefined;
   after.coveredTurn = before.coveredTurn;
+  if (after.turn === before.turn && after.status === before.status) after.quietSince = before.quietSince;
   if (after.keep && after.lost && !before.lost) return 'lost';
   if (after.status === 'blocked' || after.status === 'error') {
     if (!inherited) return;
@@ -1021,6 +1029,15 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
           if (fact) enqueue(/** @type {WatchedJob} */ (jobs.get(address)), seq, fact);
         }
         floor = seq;
+      }
+      if (method === 'heartbeat') {
+        for (const job of jobs.values()) {
+          if (job.state !== 'live' || job.lost || job.status !== 'working') continue;
+          job.quietSince ??= now();
+          if (now() - job.quietSince < FORWARD_QUIET_MS) continue;
+          job.quietSince = Infinity;
+          enqueue(job, seq, `quiet for ${FORWARD_QUIET_MINUTES} minutes while working`);
+        }
       }
       if (failures && now() - started >= FORWARD_HEALTHY_MS) failures = 0;
     }
