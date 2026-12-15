@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -118,6 +118,27 @@ test('factory commit: records a shared file larger than 1 MiB', () => {
     const result = spawnSync('git', ['commit', '-q', '-m', 'record large shared file'], { cwd: repo, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(committedManifest(repo).entries[0].sha256, hash(large));
+  });
+});
+
+// new behaviour
+test('factory commit: records every fingerprint from src/ when no installed copy is tracked', () => {
+  fixture((repo) => {
+    const copies = ['shared.txt', 'AGENTS.md', '.agents/skills/example/SKILL.md', '.claude/skills/example/SKILL.md'];
+    git(repo, ['rm', '-q', '--', ...copies]);
+    put(repo, 'src/.agents/skills/example/SKILL.md', 'edited skill\n');
+    git(repo, ['add', 'src/.agents/skills/example/SKILL.md']);
+    git(repo, ['update-index', '--chmod=+x', 'src/shared.txt']);
+    const result = spawnSync('git', ['commit', '-q', '-m', 'sources only'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(committedManifest(repo).entries, [
+      { path: 'shared.txt', sha256: hash('initial\n'), executable: true },
+      { path: 'AGENTS.md', region: 'factory-shared', sha256: hash('rules\n') },
+      { path: '.agents/skills/example/SKILL.md', sha256: hash('edited skill\n') },
+      { path: '.claude/skills/example/SKILL.md', sha256: hash('edited skill\n') },
+    ]);
+    assert.equal(git(repo, ['ls-files', '--', ...copies]), '');
+    assert.deepEqual(copies.filter((path) => existsSync(join(repo, path))), []);
   });
 });
 
@@ -323,7 +344,6 @@ test('factory commit: validates manifests and preserves unchanged integrity', ()
     ['overlapping path', (p) => editManifest(p, (m) => { m.entries.push({ path: 'shared.txt/child', sha256: hash('child') }); }), /lies under/],
     ['bad region', (p) => p.putEntry('AGENTS.md', 'no markers'), /malformed region markers/],
     ['missing source', (p) => p.stagedEntries.delete('src/shared.txt'), /src\/shared\.txt.*missing/],
-    ['missing copy', (p) => p.stagedEntries.delete('shared.txt'), /shared\.txt.*missing/],
     ['symlink', (p) => p.putEntry('shared.txt', 'initial\n', { mode: '120000' }), /shared\.txt.*regular/],
     ['gitlink source', (p) => p.putEntry('src/shared.txt', 'initial\n', { mode: '160000' }), /src\/shared\.txt.*regular/],
     ['conflict', (p) => p.putEntry('shared.txt', 'initial\n', { stage: 2 }), /shared\.txt.*stage.zero/],

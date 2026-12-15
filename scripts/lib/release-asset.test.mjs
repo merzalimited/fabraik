@@ -896,8 +896,8 @@ test('release asset: a build whose entries span two size groups reads each group
 });
 
 /**
- * A hook release whose copy, source, AGENTS.md copy and AGENTS.md source are given; null leaves the copy or the AGENTS.md source out of the commit.
- * @param {{ copy?: { mode: string, bytes: string } | null, source?: { mode: string, bytes: string }, agents?: string, agentsSource?: string | null }} [parts]
+ * A hook release whose copy, source, AGENTS.md copy and AGENTS.md source are given; null leaves the AGENTS.md source out of the commit.
+ * @param {{ copy?: { mode: string, bytes: string }, source?: { mode: string, bytes: string }, agents?: string, agentsSource?: string | null }} [parts]
  */
 function hookRelease({ copy = { mode: '100755', bytes: HOOK }, source = { mode: '100755', bytes: HOOK }, agents = `# Project\n\nLocal text.\n${SHARED}Local tail.\n`, agentsSource = SHARED } = {}) {
   /** @type {{ path: string, mode: string, bytes: string | Buffer }[]} */
@@ -907,8 +907,7 @@ function hookRelease({ copy = { mode: '100755', bytes: HOOK }, source = { mode: 
   ];
   entries.push({ path: 'AGENTS.md', mode: '100644', bytes: agents });
   if (agentsSource !== null) entries.push({ path: 'src/AGENTS.md', mode: '100644', bytes: agentsSource });
-  if (copy !== null) entries.push({ path: '.githooks/fixture', ...copy });
-  entries.push({ path: 'src/.githooks/fixture', ...source });
+  entries.push({ path: '.githooks/fixture', ...copy }, { path: 'src/.githooks/fixture', ...source });
   return commitEntries(synthetic, entries);
 }
 
@@ -960,17 +959,17 @@ test('release asset: builds a release whose source and copy share a valid non-AS
   ]);
 });
 
-test('release asset: refuses an installed copy found only by dropping a byte order mark from its path name', () => {
-  // new behaviour: a leading byte order mark stays part of the path name.
+test('release asset: refuses a source found only by dropping a byte order mark from its path name', () => {
+  // existing behaviour: a leading byte order mark stays part of the path name.
   const revision = commitEntries(synthetic, [
     { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(MANIFEST, null, 2)}\n` },
     { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
-    { path: '\uFEFFAGENTS.md', mode: '100644', bytes: `# Project\n\nLocal text.\n${SHARED}Local tail.\n` },
-    { path: 'src/AGENTS.md', mode: '100644', bytes: SHARED },
+    { path: 'AGENTS.md', mode: '100644', bytes: `# Project\n\nLocal text.\n${SHARED}Local tail.\n` },
+    { path: '\uFEFFsrc/AGENTS.md', mode: '100644', bytes: SHARED },
     { path: '.githooks/fixture', mode: '100755', bytes: HOOK },
     { path: 'src/.githooks/fixture', mode: '100755', bytes: HOOK },
   ]);
-  assert.throws(build(revision), { message: new RegExp(`^AGENTS\\.md is absent at ${revision}`) });
+  assert.throws(build(revision), { message: new RegExp(`^src/AGENTS\\.md is absent at ${revision}`) });
 });
 
 test('release asset: a .claude/skills copy is read from its .agents/skills source, not a src/.claude/skills twin', () => {
@@ -1011,9 +1010,31 @@ test('release asset: refuses a source shared region that differs from its manife
   assert.throws(build(revision), { message: new RegExp(`^AGENTS\\.md at ${revision} holds a shared region that differs from its source src/AGENTS\\.md$`) });
 });
 
-test('release asset: refuses a commit whose installed copy is absent', () => {
-  const revision = hookRelease({ copy: null });
-  assert.throws(build(revision), { message: new RegExp(`^\\.githooks/fixture is absent at ${revision}`) });
+// new behaviour
+test('release asset: builds from a commit that tracks only sources', () => {
+  const skill = 'Fixture skill.\n';
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [
+    { path: '.githooks/fixture', executable: true, sha256: hash(HOOK) },
+    { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+    { path: '.claude/skills/fixture/SKILL.md', sha256: hash(skill) },
+  ] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+    { path: 'src/.githooks/fixture', mode: '100755', bytes: HOOK },
+    { path: 'src/AGENTS.md', mode: '100644', bytes: `Source text.\n${SHARED}` },
+    { path: 'src/.agents/skills/fixture/SKILL.md', mode: '100644', bytes: skill },
+  ]);
+  const out = join(synthetic, 'sources-only.json');
+  const run = releaseAsset(synthetic, ['v1.0.0', '--revision', revision, '--out', out]);
+  assert.equal(run.status, 0, run.stderr);
+  const asset = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual(asset.manifest, manifest);
+  assert.deepEqual(asset.files, [
+    { path: '.githooks/fixture', base64: Buffer.from(HOOK).toString('base64') },
+    { path: 'AGENTS.md', base64: Buffer.from(REGION).toString('base64') },
+    { path: '.claude/skills/fixture/SKILL.md', base64: Buffer.from(skill).toString('base64') },
+  ]);
 });
 
 test('release asset: refuses an installed copy whose bytes differ from its manifest-valid source', () => {
