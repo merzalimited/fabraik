@@ -225,8 +225,8 @@ test('source files: nothing but a source is tracked under src/', () => {
   assert.ok(tracked.length > 0, 'the index lists no file under src/ — the census would prove nothing');
   assert.deepEqual(
     tracked.sort(),
-    sources.map((entry) => `src/${entry.path}`).sort(),
-    'src/ must track exactly one source per manifest entry that is not a skill copy',
+    ['src/scripts/lib/board-config.mjs', ...sources.map((entry) => `src/${entry.path}`)].sort(),
+    'src/ must track exactly one source per manifest entry that is not a skill copy, and the board configuration re-export',
   );
 });
 

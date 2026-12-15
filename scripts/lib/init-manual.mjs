@@ -11,8 +11,8 @@
 //
 // Neither reads or writes a file.
 
-import { REGION_END, REGION_START, regionText } from './factory-sync.mjs';
-import { productTailShapeProblem } from './repository-shape.mjs';
+import { REGION_END, REGION_START, regionText } from '../../src/scripts/lib/factory-sync.mjs';
+import { productTailShapeProblem } from '../../src/scripts/lib/repository-shape.mjs';
 
 const MANUAL = 'AGENTS.md';
 

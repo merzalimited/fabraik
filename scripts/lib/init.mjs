@@ -1,8 +1,8 @@
 // init.mjs — what `fabraik init` reads before it installs the workflow into a customer repository, and the writes it
 // plans from what it read, and the order it does all of it in.
 //
-// proveSource(source): the manifest of the copy being installed from, once every file it lists holds the bytes it
-// records. A copy that differs from its own manifest installs nothing.
+// proveSource(source): the manifest of the copy being installed from, once the source under src/ of every file it lists
+// holds the bytes it records. A copy that differs from its own manifest installs nothing.
 // readConfiguredBoard(target, board): the board a target is already configured for, or undefined where it holds no
 // board configuration. The file is read as text and never imported or run: a file of the target is the customer's, and
 // no code of the target runs here. A file holding the TRACKER line the generator wrote for a retired tracker is refused
@@ -70,7 +70,8 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { activate, capture, indexRows } from './activation.mjs';
-import { MANIFEST_PATH, entryState, honoursFileModes, parseManifest, readManifest, regionText, verifyManifest } from './factory-sync.mjs';
+import { sourcePath } from './factory-commit.mjs';
+import { MANIFEST_PATH, entryState, honoursFileModes, parseManifest, readManifest, regionText, verifyManifest } from '../../src/scripts/lib/factory-sync.mjs';
 import {
   FORMAT_DOCUMENTS, FORMAT_PAGES, PACKS, manualTail, noInterfacePage, pointerPage, starterCodingStandards, starterDesignSystem,
   starterGlossary, starterIndex, starterPages, starterProfile, starterTestingStrategy, starterTracker, STARTER_MARKER,
@@ -79,19 +80,19 @@ import { createBoard, verifyBoard } from './init-board.mjs';
 import { loadRelease, quote, requireReleaseRepository, validReleaseTag } from './fabraik-release.mjs';
 import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS } from './board-config.mjs';
 import { askChoice, DIRECT_DOCS_DISCLOSURE, YES_NO } from './init-answers.mjs';
-import { RETIRED_TRACKER_CAUSE, RETIRED_TRACKERS } from './tracker.mjs';
+import { RETIRED_TRACKER_CAUSE, RETIRED_TRACKERS } from '../../src/scripts/lib/tracker.mjs';
 import { sameWindowsDirectory } from './init-paths.mjs';
 import { insertSharedRegion, manualTailProblem } from './init-manual.mjs';
-import { MANUAL_LIMIT, profileShapeProblem } from './repository-shape.mjs';
+import { MANUAL_LIMIT, profileShapeProblem } from '../../src/scripts/lib/repository-shape.mjs';
 import {
   ATTRIBUTES_LINE, BROWSER_RULES, CODEX_CONFIG_NORMALIZATION_NOTICE, CODEX_CONFIG_PATH, STARTER_WORKFLOW, boardConfigParts, mergeCodexCompaction, mergeIgnore,
   mergePackage, starterBoardConfig, starterBrowserRule, starterDirectDocsGate, starterIgnore, starterLanePolicy, starterPackage, starterSettings,
 } from './init-project-files.mjs';
 import { featureSummary, settingsSummary } from './init-features.mjs';
-import { SETTINGS_PATH, checkContained, coordinatorRuntimesOf, isRecord, kindOf, leftOutCause, readSettingsHeader, treeSettings } from './runtimes.mjs';
-import { policyText } from './lane/command.mjs';
-import { parsePolicy } from './lane/policy.mjs';
-import { parseSettings } from './seat-settings.mjs';
+import { SETTINGS_PATH, checkContained, coordinatorRuntimesOf, isRecord, kindOf, leftOutCause, readSettingsHeader, treeSettings } from '../../src/scripts/lib/runtimes.mjs';
+import { policyText } from '../../src/scripts/lib/lane/command.mjs';
+import { parsePolicy } from '../../src/scripts/lib/lane/policy.mjs';
+import { parseSettings } from '../../src/scripts/lib/seat-settings.mjs';
 
 /** @typedef {Error & { identityTemp?: string, declined?: boolean, restored?: boolean, refused?: boolean }} InstallError */
 
@@ -149,8 +150,9 @@ const HOOKS_PATH = '.githooks';
 export function proveSource(source) {
   const manifest = readManifest(source);
   const differing = manifest.entries.flatMap((entry) => {
-    const { value, problem } = entryState(source, entry, null);
-    return value === entry.sha256 ? [] : [`${entry.path} (${problem ?? 'changed'})`];
+    const path = sourcePath(entry.path);
+    const { value, problem } = entryState(source, { ...entry, path }, null);
+    return value === entry.sha256 ? [] : [`${path} (${problem ?? 'changed'})`];
   });
   if (differing.length > 0) {
     throw new Error(`This copy of the workflow differs from its own manifest, ${MANIFEST_PATH}, so nothing was installed from it: ${differing.join(', ')}. Take a fresh copy and run again.`);
@@ -261,7 +263,7 @@ function documentText({ key, path, title, starter }, answers) {
   return answer === path ? undefined : pointerPage(title, path, answer);
 }
 
-const sharedSection = (read) => regionText(read(MANUAL).toString('utf8'), MANUAL);
+const sharedSection = (read) => regionText(read(sourcePath(MANUAL)).toString('utf8'), sourcePath(MANUAL));
 
 // The manual the install would leave, with the file the target holds now, returned as `prior`: the one read the manual
 // is merged from, so a write is held against the file it was built from.
@@ -737,7 +739,7 @@ export function renderInstall({ source, manifest, target, answers, board, state,
   // First, because it is the record that stops a second board being created.
   if (absent(BOARD_CONFIG_PATH)) writes.push({ path: BOARD_CONFIG_PATH, data: starterBoardConfig(board) });
   for (const { path, executable } of state.sharedWrites) {
-    writes.push({ path, data: read(path), mode: executable ? 0o755 : 0o644 });
+    writes.push({ path, data: read(sourcePath(path)), mode: executable ? 0o755 : 0o644 });
   }
   const manual = plannedManual(read, target, answers);
   if (manual.changed) writes.push({ path: MANUAL, data: manual.text, prior: manual.prior });
@@ -1054,7 +1056,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   try {
     tagged = sourceTag(source, sourceEnv);
     if (tagged !== undefined) {
-      read = commitReader(source, tagged.commit, [...manifest.entries.map((entry) => entry.path), MANUAL, PACKAGE_PATH, ...CARRIED_PATHS], sourceEnv);
+      read = commitReader(source, tagged.commit, [...manifest.entries.map((entry) => sourcePath(entry.path)), PACKAGE_PATH, ...CARRIED_PATHS], sourceEnv);
     }
   } catch (error) {
     taggedError = error;

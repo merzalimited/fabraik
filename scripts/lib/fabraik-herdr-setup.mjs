@@ -16,16 +16,16 @@ import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, resolve, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { COORDINATOR_TAB, coordinatorTerminals, listSpaces } from './herdr-roster.mjs';
-import { MANIFEST_PATH, gitEnvironment, longRealpath, readManifest } from './factory-sync.mjs';
+import { COORDINATOR_TAB, coordinatorTerminals, listSpaces } from '../../src/scripts/lib/herdr-roster.mjs';
+import { MANIFEST_PATH, gitEnvironment, longRealpath, readManifest } from '../../src/scripts/lib/factory-sync.mjs';
 import { ownedRecord, panelPaths, removeOwnedMod, runHerdr, writePanelRepositories, writeStaged } from './fabraik-herdr.mjs';
 import { quote, requireReleaseRepository, validateReceipt } from './fabraik-release.mjs';
-import { isGitHubLogin } from './gh-exec.mjs';
-import { coordinatedHomeProjects, homeRepositories, projectsFromListBytes } from './home-project.mjs';
+import { isGitHubLogin } from '../../src/scripts/lib/gh-exec.mjs';
+import { coordinatedHomeProjects, homeRepositories, projectsFromListBytes } from '../../src/scripts/lib/home-project.mjs';
 import { onPath } from './init-paths.mjs';
 import { sameDirectory } from './init.mjs';
-import { readCoordinator } from './merge-evidence.mjs';
-import { checkContained, kindOf } from './runtimes.mjs';
+import { readCoordinator } from '../../src/scripts/lib/merge-evidence.mjs';
+import { checkContained, kindOf } from '../../src/scripts/lib/runtimes.mjs';
 
 // Fixes ending in "then rerun" take the command that reports them.
 const FIX_PGREP = 'check that pgrep runs, then rerun';

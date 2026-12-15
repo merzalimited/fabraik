@@ -25,9 +25,9 @@
 // runInit uses to ask for the confirmation of the settings.
 
 import { createInterface } from 'node:readline/promises';
-import { DOC_SWEEP_DEFAULT, DOCS_SITE_LEVELS, isRecord, readRuntimes, readSettingsHeader, refusal, RUNTIMES } from './runtimes.mjs';
+import { DOC_SWEEP_DEFAULT, DOCS_SITE_LEVELS, isRecord, readRuntimes, readSettingsHeader, refusal, RUNTIMES } from '../../src/scripts/lib/runtimes.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
-import { RETIRED_TRACKER_CAUSE, RETIRED_TRACKERS } from './tracker.mjs';
+import { RETIRED_TRACKER_CAUSE, RETIRED_TRACKERS } from '../../src/scripts/lib/tracker.mjs';
 import { detectedPacks, installedTools } from './init-paths.mjs';
 import { PACKS } from './init-documents.mjs';
 

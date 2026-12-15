@@ -18,14 +18,14 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readRegular } from './fabraik-check.mjs';
 import { listReleases, loadRelease, quote, validReleaseTag } from './fabraik-release.mjs';
-import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
-import { ghExec } from './gh-exec.mjs';
+import { MANIFEST_PATH, settingsWithSeats } from '../../src/scripts/lib/factory-sync.mjs';
+import { ghExec } from '../../src/scripts/lib/gh-exec.mjs';
 import { readLock } from './home-init.mjs';
 import { LOCK_PATH, buildCache, cacheParentProblem, cacheRoot, committedLockState, localReadEnv, lockProblem, parseLock, renderLock, requireNoFetch, verifyCache } from './home-release.mjs';
 import { isWorkTreeRoot, withoutRepositoryVariables } from './init.mjs';
-import { readSettingsFile } from './runtimes.mjs';
-import { NO_HOOKS } from './settings-save.mjs';
-import { DELIVERY_LANE_CONTRACT } from './workflow-pin.mjs';
+import { readSettingsFile } from '../../src/scripts/lib/runtimes.mjs';
+import { NO_HOOKS } from '../../src/scripts/lib/settings-save.mjs';
+import { DELIVERY_LANE_CONTRACT } from '../../src/scripts/lib/workflow-pin.mjs';
 
 const WAIT_FOR_UPDATE = 'for any running `fabraik update` to finish';
 const REVIEW_LOCK = 'the lock with `git diff --cached` and `git diff`, saving any edit you mean to keep';
@@ -49,8 +49,8 @@ export function holdsHomeLock(target) {
 /**
  * @param {{ root: string, tag?: string, exec: (args: string[]) => string, log: (line: string) => void,
  *   env: Record<string, string | undefined>, platform: string, home: string,
- *   herdrApp?: import('./board-claim.mjs').HerdrCommand, hc?: import('./board-claim.mjs').HerdrCommand,
- *   gh?: (args: string[]) => string, deliveryState?: Omit<import('./coordinator.mjs').DeliveryState, 'platform'> }} options
+ *   herdrApp?: import('../../src/scripts/lib/board-claim.mjs').HerdrCommand, hc?: import('../../src/scripts/lib/board-claim.mjs').HerdrCommand,
+ *   gh?: (args: string[]) => string, deliveryState?: Omit<import('../../src/scripts/lib/coordinator.mjs').DeliveryState, 'platform'> }} options
  */
 export async function runHomeUpdate({ root, tag, exec, log, env: handed, platform, home, herdrApp, hc, gh = ghExec, deliveryState }) {
   if (tag !== undefined && !validReleaseTag(tag)) {
@@ -291,7 +291,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   };
 
   // 5. The hold. Each contract is judged alone by its bytes, presence included, in the active and target releases.
-  const coordinator = await import('./coordinator.mjs');
+  const coordinator = await import('../../src/scripts/lib/coordinator.mjs');
   /** @param {string} path */
   const contractChanged = (path) => {
     const bytesOf = (release) => release.manifest.entries.find((listed) => listed.path === path)?.sha256;
@@ -310,7 +310,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   try {
     const projects = coordinator.committedCoordinatedProjects(git, c0);
     if (projects.length === 0) return activate();
-    const { herdrCommand } = await import('./board-claim.mjs');
+    const { herdrCommand } = await import('../../src/scripts/lib/board-claim.mjs');
     const job = await coordinator.firstProjectJob({ hc: hc ?? herdrCommand('hc', 5_000), spaces: await coordinator.listSpaces(herdrApp ?? herdrCommand('herdr-app', 5_000)), projects, platform: nodePlatform });
     if (job !== undefined) return held(`a job of project ${job.name} is live or retained in terminal ${job.address}`);
     // Two enrolled clones of one repository share its lane, which is locked once.

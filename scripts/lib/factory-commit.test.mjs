@@ -43,9 +43,11 @@ function fixture(fn, origin = 'example/factory') {
     git(repo, ['remote', 'add', 'origin', `https://github.com/${origin}.git`]);
     put(repo, '.githooks/pre-commit', readFileSync(join(LIB, '../../.githooks/pre-commit')));
     chmodSync(join(repo, '.githooks/pre-commit'), 0o755);
-    for (const name of ['factory-sync.mjs', 'posix-shell.mjs', 'runtimes.mjs', 'seat-settings.mjs', 'check-agents.mjs']) {
-      put(repo, `scripts/lib/${name}`, readFileSync(join(LIB, name)));
-    }
+    for (const name of ['runtimes.mjs', 'check-agents.mjs']) put(repo, `scripts/lib/${name}`, readFileSync(join(LIB, name)));
+    // The recorder loads these from src/. They stay untracked because it refuses a tracked source no manifest entry names.
+    const loaded = ['factory-sync.mjs', 'posix-shell.mjs', 'runtimes.mjs', 'seat-settings.mjs', 'check-agents.mjs'].map((name) => `src/scripts/lib/${name}`);
+    for (const path of loaded) put(repo, path, readFileSync(join(LIB, '../..', path)));
+    put(repo, '.git/info/exclude', loaded.map((path) => `/${path}\n`).join(''));
     put(repo, 'scripts/lib/factory-commit.mjs', readFileSync(join(LIB, 'factory-commit.mjs')));
     put(repo, 'scripts/gates/pre-commit', readFileSync(join(LIB, '../gates/pre-commit')));
     chmodSync(join(repo, 'scripts/gates/pre-commit'), 0o755);

@@ -10,7 +10,7 @@
 // whether the lines say that no Gemini review is recorded.
 
 import { COORDINATOR_DISCLOSURE, CROSS_FAMILY_DISCLOSURE, GEMINI_REVIEW_DISCLOSURE } from './init-answers.mjs';
-import { SETTINGS_KEYS, SETTINGS_PATH, readSettingsHeader } from './runtimes.mjs';
+import { SETTINGS_KEYS, SETTINGS_PATH, readSettingsHeader } from '../../src/scripts/lib/runtimes.mjs';
 
 const HEADING = 'Optional features. Each one with a key is set in `.agents/factory-settings.json` as the `shared-files` skill says under "Repository settings and requirements":';
 const GATE_PATH = 'scripts/gates/pre-push-main';
@@ -20,7 +20,7 @@ const GATE_REVIEW = 'Review its policy before anyone relies on it, as the distri
 const DOCS_SITE_SWEEP_CLAUSE = '. Turn the documentation sweep on too, so it keeps the documents in its scope current';
 const WARNING = 'Warning: the docs site is on and the documentation sweep is off, so no sweep keeps the documents in its scope current';
 
-/** @typedef {ReturnType<typeof import('./runtimes.mjs').readSettingsHeader>} Settings */
+/** @typedef {ReturnType<typeof import('../../src/scripts/lib/runtimes.mjs').readSettingsHeader>} Settings */
 
 /** Each optional feature by settings key: its name, how the settings file states it and the change that turns it on. */
 const FEATURES = /** @type {Record<string, { name: string, state: (settings: Settings) => string, how: () => string }>} */ ({

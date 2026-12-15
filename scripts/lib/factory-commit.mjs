@@ -2,9 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isGithubRepository, MANIFEST_PATH, parseManifest, regionText } from './factory-sync.mjs';
+import { isGithubRepository, MANIFEST_PATH, parseManifest, regionText } from '../../src/scripts/lib/factory-sync.mjs';
 
 export const sourcePath = (path) => `src/${path.replace(/^\.claude\/skills\//, '.agents/skills/')}`;
+// The one source no manifest entry names: it lets the shared sources run from src/ with this repository's board.
+const UNLISTED_SOURCE = 'src/scripts/lib/board-config.mjs';
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 function requiredEntry(entries, path) {
@@ -29,7 +31,7 @@ export function prepareCommitManifest({ headText, stagedText, headEntries, stage
   if (staged.canonical !== head.canonical) throw new Error('staged canonical must remain unchanged from HEAD');
   requiredEntry(stagedEntries, MANIFEST_PATH);
   const raw = JSON.parse(stagedText);
-  const sources = new Set(staged.entries.map(({ path }) => sourcePath(path)));
+  const sources = new Set([UNLISTED_SOURCE, ...staged.entries.map(({ path }) => sourcePath(path))]);
   const hashes = new Map();
   let changed = false;
   for (const entry of raw.entries) {

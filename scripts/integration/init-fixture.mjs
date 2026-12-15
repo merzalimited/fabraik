@@ -17,9 +17,9 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FORMAT_PAGES } from '../lib/init-documents.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from '../lib/board-config.mjs';
-import { gitEnvironment, readManifest, regionText, verifyManifest } from '../lib/factory-sync.mjs';
+import { gitEnvironment, readManifest, regionText, verifyManifest } from '../../src/scripts/lib/factory-sync.mjs';
 import { CANONICAL, validReleaseTag } from '../lib/fabraik-release.mjs';
-import { installFakeGh } from '../lib/fake-gh.mjs';
+import { installFakeGh } from '../../src/scripts/lib/fake-gh.mjs';
 
 // Install before the CLI so even an unexpected public request stays offline. Each process
 // appends to the same transcript as its gh stand-in when the caller needs request order.

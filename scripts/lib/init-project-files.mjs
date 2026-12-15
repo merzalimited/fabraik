@@ -16,7 +16,7 @@
 // A refusal throws an Error whose message says what to change; Codex refusals never disclose config values.
 
 import { createRequire } from 'node:module';
-import { isRecord } from './runtimes.mjs';
+import { isRecord } from '../../src/scripts/lib/runtimes.mjs';
 import {
   KIND_LABELS, PARKED_LANE, PICKABLE_STATUSES, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS, TERMINAL_STATUSES, WAIT_STATUSES,
 } from './board-config.mjs';
@@ -29,7 +29,7 @@ const COMPACTION_DEFAULT = 'model_auto_compact_token_limit = 200000\nmodel_auto_
 
 export function mergeCodexCompaction(text) {
   if (text === undefined) return { text: COMPACTION_DEFAULT, normalized: false };
-  const { parse, stringify } = createRequire(import.meta.url)('../../.agents/upstream/squirrelchat-smol-toml/dist/index.cjs');
+  const { parse, stringify } = createRequire(import.meta.url)('../../src/.agents/upstream/squirrelchat-smol-toml/dist/index.cjs');
   let config;
   try {
     config = parse(text, { integersAsBigInt: true });

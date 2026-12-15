@@ -9,7 +9,7 @@
 // Every GitHub call goes through the injected `exec(args)`, which returns standard output (`ghExec` fills it). Nothing
 // here reads a file of the target.
 
-import { assertFieldSchema, assertProject } from './board.mjs';
+import { assertFieldSchema, assertProject } from '../../src/scripts/lib/board.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 
 const STATUS_FIELD = 'Status';

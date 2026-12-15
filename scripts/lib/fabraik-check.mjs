@@ -3,13 +3,13 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { MANIFEST_PATH, gitEnvironment, parseManifest, regionText, renderSeat, settingsWithSeats, verifyManifest } from './factory-sync.mjs';
+import { MANIFEST_PATH, gitEnvironment, parseManifest, regionText, renderSeat, settingsWithSeats, verifyManifest } from '../../src/scripts/lib/factory-sync.mjs';
 import { listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
 import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, gitRunFailure, lockProblem, parseLock, verifyCache } from './home-release.mjs';
 import { STARTER_MARKER, starterPages } from './init-documents.mjs';
 import { sameDirectory, sameEntries } from './init.mjs';
-import { MANUAL_LIMIT } from './repository-shape.mjs';
-import { SETTINGS_PATH, checkContained, kindOf, readSettingsFile, treeSettings } from './runtimes.mjs';
+import { MANUAL_LIMIT } from '../../src/scripts/lib/repository-shape.mjs';
+import { SETTINGS_PATH, checkContained, kindOf, readSettingsFile, treeSettings } from '../../src/scripts/lib/runtimes.mjs';
 
 export function readRegular(target, path) {
   checkContained(target, path);

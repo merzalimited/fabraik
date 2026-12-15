@@ -27,7 +27,7 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync
 import { dirname, isAbsolute, join } from 'node:path';
 import { TextDecoder, isDeepStrictEqual } from 'node:util';
 import { quote, receiptProblem, requireReleaseRepository } from './fabraik-release.mjs';
-import { isRecord, kindOf } from './runtimes.mjs';
+import { isRecord, kindOf } from '../../src/scripts/lib/runtimes.mjs';
 
 export const LOCK_PATH = '.agents/fabraik-lock.json';
 const LOCK_LIMIT = 4096;

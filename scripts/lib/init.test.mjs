@@ -24,6 +24,7 @@ import { dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MANIFEST_PATH, REGION_END, REGION_START, computeEntries, entryState, gitEnvironment, honoursFileModes, readManifest, regionText, renderSettings, verifyManifest } from './factory-sync.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
+import { sourcePath } from './factory-commit.mjs';
 import { applyInstall, preflight, proveSource, readConfiguredBoard, renderInstall, runInit, withoutRepositoryVariables } from './init.mjs';
 import { askAnswers, parseAnswers, validateAnswers } from './init-answers.mjs';
 import { STARTER_MARKER, manualTail, noInterfacePage, starterProfile } from './init-documents.mjs';
@@ -80,6 +81,7 @@ const SWEEP_TEMPLATES = Object.fromEntries(['scripts/lib/init-doc-sweep.md', 'sc
 // packs write them into the copy, unlisted like the sweep templates.
 const PACK_TEMPLATES = Object.fromEntries(['cli-infra', 'ui-web', 'api-data', 'typescript', 'python'].map((name) => [`scripts/lib/init-packs/${name}.md`, readFileSync(new URL(`./init-packs/${name}.md`, import.meta.url))]));
 const SOURCE_MANUAL = `# Workflow\n\n${REGION_START}\nThe shared rules.\n${REGION_END}\n\n## Product\n\nThe workflow itself.\n`;
+const ROOT_MANUAL = '# Workflow\n\nThis repository\'s own text.\n';
 const SOURCE_PACKAGE = `${JSON.stringify({
   name: 'example-workflow',
   private: true,
@@ -117,8 +119,9 @@ function write(root, path, text) {
 
 // A synthetic copy of the workflow that matches its own manifest, an empty repository to install into, and the
 // environment every git call of a test takes, so neither the Git configuration of the machine nor the ignore file of
-// its user, which git reads from the configuration folder, ever decides one. `extraShared` adds shared files to the
-// copy and its manifest.
+// its user, which git reads from the configuration folder, ever decides one. The copy holds its shared files only
+// under src/, and its root manual holds no shared region, so nothing read from a root path can pass for a source.
+// `extraShared` adds shared files to the copy and its manifest.
 /** @param {import('node:test').TestContext} t @param {Record<string, string | Buffer>} [extraShared] @param {Record<string, string | Buffer>} [sharedFiles] */
 function fixture(t, extraShared = {}, sharedFiles = SHARED_FILES) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-'));
@@ -129,13 +132,13 @@ function fixture(t, extraShared = {}, sharedFiles = SHARED_FILES) {
   writeFileSync(globalConfig, '');
   const env = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config') };
 
-  for (const [path, text] of Object.entries({ 'AGENTS.md': SOURCE_MANUAL, ...sharedFiles, ...extraShared, ...CARRIED_FILES, ...laneFiles(), ...SWEEP_TEMPLATES, 'package.json': SOURCE_PACKAGE })) {
-    write(source, path, text);
-  }
-  chmodSync(join(source, EXECUTABLE), 0o755);
+  for (const [path, text] of Object.entries({ 'AGENTS.md': SOURCE_MANUAL, ...sharedFiles, ...extraShared, ...laneFiles() })) write(source, sourcePath(path), text);
+  for (const [path, text] of Object.entries({ 'AGENTS.md': ROOT_MANUAL, ...CARRIED_FILES, ...SWEEP_TEMPLATES, 'package.json': SOURCE_PACKAGE })) write(source, path, text);
+  chmodSync(join(source, sourcePath(EXECUTABLE)), 0o755);
   const listed = [{ path: 'AGENTS.md', region: 'factory-shared' }, ...Object.keys({ ...sharedFiles, ...extraShared }).map((path) => ({ path }))];
   // A committed manifest records the executable file as executable, whatever bit the disk of the machine keeps.
-  const entries = computeEntries(source, { entries: listed }).map((entry) => (entry.path === EXECUTABLE ? { ...entry, executable: true } : entry));
+  const entries = computeEntries(source, { entries: listed.map((entry) => ({ ...entry, path: sourcePath(entry.path) })) })
+    .map((entry, at) => ({ ...entry, path: listed[at].path, ...(listed[at].path === EXECUTABLE ? { executable: true } : {}) }));
   const manifest = { canonical: CANONICAL, entries };
   write(source, MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
 
@@ -539,27 +542,27 @@ function assertRefused(refusals, path, pattern, what) {
 
 test('init refuses a copy of the workflow whose bytes differ from its own manifest, naming each file', (t) => {
   const { source, manifest } = fixture(t);
-  const differing = () => manifest.entries.filter((entry) => entryState(source, entry, null).value !== entry.sha256).map((entry) => entry.path);
+  const differing = () => manifest.entries.filter((entry) => entryState(source, { ...entry, path: sourcePath(entry.path) }, null).value !== entry.sha256).map((entry) => entry.path);
 
   // A disk that keeps no executable bit, as on Windows, reports the executable file as not executable, which the manifest
   // records as executable.
-  const bitOnDisk = (statSync(join(source, EXECUTABLE)).mode & 0o100) !== 0;
-  assert.deepEqual(verifyManifest(source), bitOnDisk ? [] : [{ path: EXECUTABLE, expected: 'executable', actual: 'not executable' }]);
+  const bitOnDisk = (statSync(join(source, sourcePath(EXECUTABLE))).mode & 0o100) !== 0;
+  assert.deepEqual(verifyManifest(join(source, 'src'), manifest), bitOnDisk ? [] : [{ path: EXECUTABLE, expected: 'executable', actual: 'not executable' }]);
   assert.deepEqual(proveSource(source), readManifest(source));
   assert.deepEqual(proveSource(source).entries, manifest.entries);
   assert.equal(manifest.entries.find((entry) => entry.path === EXECUTABLE).executable, true);
 
   // A copy on a file system that keeps no modes: the executable bit is the manifest's to say, so it still proves.
-  chmodSync(join(source, EXECUTABLE), 0o644);
+  chmodSync(join(source, sourcePath(EXECUTABLE)), 0o644);
   assert.deepEqual(proveSource(source).entries, manifest.entries);
 
-  writeFileSync(join(source, 'docs/AI-WORKFLOW.md'), '# The workflow\n\nHow a job runs, with one line added.\n');
-  rmSync(join(source, '.codex/hooks.json'));
+  writeFileSync(join(source, 'src/docs/AI-WORKFLOW.md'), '# The workflow\n\nHow a job runs, with one line added.\n');
+  rmSync(join(source, 'src/.codex/hooks.json'));
   assert.deepEqual(differing(), ['docs/AI-WORKFLOW.md', '.codex/hooks.json']);
   assert.throws(
     () => proveSource(source),
-    (err) => /** @type {Error} */ (err).message.includes('docs/AI-WORKFLOW.md')
-      && /** @type {Error} */ (err).message.includes('.codex/hooks.json (missing)')
+    (err) => /** @type {Error} */ (err).message.includes('src/docs/AI-WORKFLOW.md')
+      && /** @type {Error} */ (err).message.includes('src/.codex/hooks.json (missing)')
       && !/** @type {Error} */ (err).message.includes('CLAUDE.md')
       && !/** @type {Error} */ (err).message.includes(EXECUTABLE)
       && !/** @type {Error} */ (err).message.includes('scripts/sweep-scope-check.mjs')
@@ -2032,7 +2035,7 @@ test('init adds Codex compaction settings without owning the project config', as
       assert.ok(existsSync(join(fx.target, path)), `${what}: init must create the owner config`);
       if (ownerOnly) assert.equal(statSync(join(fx.target, path)).mode & 0o777, 0o600, what);
       const text = read(fx.target, path);
-      assert.deepEqual(structuredClone(loadParser(fx.source).parse(text, { integersAsBigInt: true })), {
+      assert.deepEqual(structuredClone(loadParser(join(fx.source, 'src')).parse(text, { integersAsBigInt: true })), {
         ...(original === undefined ? {} : unrelated), model_auto_compact_token_limit: BigInt(threshold), model_auto_compact_token_limit_scope: 'total',
       }, what);
       if (expectedText !== undefined) assert.equal(text, expectedText, what);
@@ -3549,7 +3552,7 @@ test('init reads the answers only after its source is proven: a copy that differ
 
   // A copy with one changed byte in a shared file: the answers are never asked for, and nothing is written.
   const changed = fixture(t);
-  write(changed.source, 'docs/AI-WORKFLOW.md', '# The workflow\n\nhow a job runs.\n');
+  write(changed.source, 'src/docs/AI-WORKFLOW.md', '# The workflow\n\nhow a job runs.\n');
   const beforeChanged = treeDigest(changed.target);
   let asked = 0;
   const unproven = await run(changed, async () => {
@@ -3559,7 +3562,7 @@ test('init reads the answers only after its source is proven: a copy that differ
   assert.equal(unproven.code, 1);
   assert.equal(asked, 0);
   assert.deepEqual(unproven.calls, []);
-  assert.deepEqual(unproven.lines, [`This copy of the workflow differs from its own manifest, ${MANIFEST_PATH}, so nothing was installed from it: docs/AI-WORKFLOW.md (changed). Take a fresh copy and run again.`]);
+  assert.deepEqual(unproven.lines, [`This copy of the workflow differs from its own manifest, ${MANIFEST_PATH}, so nothing was installed from it: src/docs/AI-WORKFLOW.md (changed). Take a fresh copy and run again.`]);
   assert.deepEqual(treeDigest(changed.target), beforeChanged);
 
   // The customer answers no to the creation of the board: the answers are read to that question, and exit 1 writes nothing.

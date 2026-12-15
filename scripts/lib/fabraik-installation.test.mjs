@@ -14,6 +14,7 @@ import { isGreptilePath, isHerdrPath } from './runtimes.mjs';
 import { FORMAT_PAGES, STARTER_MARKER } from './init-documents.mjs';
 import { starterIgnore, starterLanePolicy } from './init-project-files.mjs';
 import { validateAnswers } from './init-answers.mjs';
+import { sourcePath } from './factory-commit.mjs';
 import { CARRIED_PATHS } from './init.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { installFakeGh } from './fake-gh.mjs';
@@ -1573,10 +1574,10 @@ function runtimeDistribution(t) {
   const temporarySource = join(distribution, 'fixture-source'); mkdirSync(temporarySource);
   cpSync(fileURLToPath(new URL('..', import.meta.url)), temporarySource, { recursive: true });
   cpSync(temporarySource, join(distribution, 'scripts'), { recursive: true }); rmSync(temporarySource, { recursive: true });
+  cpSync(join(REPOSITORY, 'src'), join(distribution, 'src'), { recursive: true });
   for (const [path, data] of Object.entries(PARSER_FILES)) {
     mkdirSync(dirname(join(distribution, path)), { recursive: true }); writeFileSync(join(distribution, path), data);
   }
-  assert.equal(lstatSync(join(distribution, 'src'), { throwIfNoEntry: false }), undefined);
   assert.equal(lstatSync(join(distribution, '.git'), { throwIfNoEntry: false }), undefined);
   return distribution;
 }
@@ -2896,7 +2897,8 @@ const initRelease = (change = () => {}) => releaseFixture((payload) => {
   change(payload);
 });
 // A copy of the workflow that is the top folder of its own git work tree, its HEAD carrying `tags`: its manifest is
-// the fixture release's manifest and its shared files that release's bytes. Each case gets its own target repository.
+// the fixture release's manifest and its sources, which stand only under src/, that release's bytes. Each case gets its
+// own target repository.
 const INIT_PACKAGE = `${JSON.stringify({ name: 'fixture-workflow', private: true, engines: { node: '>=20.19.0' }, scripts: { 'lint:docs': 'node scripts/doc-lint.mjs', prepare: 'git config core.hooksPath .githooks || true', test: 'npm run test:scripts', 'test:scripts': 'node --test "scripts/lib/*.test.mjs"' }, devDependencies: { '@eslint/js': '^10.0.1', eslint: '^10.5.0', globals: '^17.6.0' } }, null, 2)}\n`;
 // The board is an existing GitHub Project, so an install reads it with one graphql call that initFrom answers; every other gh call is a release call.
 const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
@@ -2906,8 +2908,9 @@ function taggedSource(t, tags, release = initRelease()) {
   const source = join(base, 'source'); const target = join(base, 'target');
   const env = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(base, 'absent-config'), GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config') };
   const files = {
-    ...Object.fromEntries(release.payload.files.map(({ path, base64 }) => [path, Buffer.from(base64, 'base64')])),
-    'AGENTS.md': `# Workflow\n${REGION_START}\n${REGION}${REGION_END}\n`,
+    ...Object.fromEntries(release.payload.files.map(({ path, base64 }) => [sourcePath(path), Buffer.from(base64, 'base64')])),
+    'src/AGENTS.md': `# Workflow\n${REGION_START}\n${REGION}${REGION_END}\n`,
+    'AGENTS.md': '# Workflow\n\nThis repository\'s own text.\n',
     'package.json': INIT_PACKAGE,
     ...Object.fromEntries(CARRIED_PATHS.map((path) => [path, '// A carried fixture file.\n'])),
     [MANIFEST_PATH]: `${JSON.stringify(release.payload.manifest, null, 2)}\n`,

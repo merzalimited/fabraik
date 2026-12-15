@@ -5,9 +5,9 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { sourcePath } from './factory-commit.mjs';
-import { gitEnvironment, regionText, MANIFEST_PATH } from './factory-sync.mjs';
+import { gitEnvironment, regionText, MANIFEST_PATH } from '../../src/scripts/lib/factory-sync.mjs';
 import { parseReleaseAsset, requireReleaseRepository, validReleaseTag, REQUIRABLE_SETTINGS } from './fabraik-release.mjs';
-import { readBlobs } from './workflow-pin.mjs';
+import { readBlobs } from '../../src/scripts/lib/workflow-pin.mjs';
 
 const COMMIT = /^[0-9a-f]{40}$/;
 const DECISIONS_HEADING = '## You must decide';

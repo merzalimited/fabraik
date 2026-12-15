@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { MANIFEST_PATH, REGION_END, REGION_START, gitEnvironment, readManifest } from '../lib/factory-sync.mjs';
+import { MANIFEST_PATH, REGION_END, REGION_START, gitEnvironment, readManifest } from '../../src/scripts/lib/factory-sync.mjs';
 import { sourcePath } from '../lib/factory-commit.mjs';
 import { CANONICAL, quote } from '../lib/fabraik-release.mjs';
 import { runCheck } from '../lib/fabraik-check.mjs';
