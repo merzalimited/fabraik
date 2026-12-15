@@ -4277,7 +4277,7 @@ test('one key clears the digest', async () => {
   const host = await itemScene([queueItem('merge', 5), digestEntry]);
   const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
   assert.ok(root, 'the panel root handles key presses');
-  assert.equal(host.handles.length, 1, 'init makes one focus handle and render makes none');
+  assert.equal(host.handles.length, 3, "init makes the view's handle and its Tab trap's two, and render makes none");
   assert.deepEqual(called(root, 'track_focus'), [[host.handles[0]]], 'the root that takes the key tracks that handle');
 
   await host.press('x');
@@ -13111,7 +13111,7 @@ test('each settings pull request state draws its own line, and a view opened aga
     [12, pullDoc(12, { hold: 'none', changes: changes[12], other: true }), 'Pull request #12 opened, pending. Applied once read back from main.', 'ansi5'],
     [13, pullDoc(13, { hold: 'approved', changes: changes[13] }), 'Pull request #13 approved, waiting to merge. Applied once read back from main.', 'ansi5'],
     [14, pullDoc(14, { state: 'applied', hold: null }), 'Pull request #14 applied. Read back from main.', 'ansi2'],
-    [15, pullDoc(15, { state: 'merged-not-read-back', hold: null, changes: [] }),
+    [15, pullDoc(15, { state: 'merged-not-read-back', hold: null, changes: [], other: true }),
       'Pull request #15 merged, but main does not hold this change. A later change may have replaced it.', 'working'],
     [16, pullDoc(16, { state: 'closed', hold: null }), 'Pull request #16 closed without merging. Nothing changed.', 'muted'],
     [17, { number: 17, problem: 'GitHub could not be reached' }, UNREAD, 'blocked'],
