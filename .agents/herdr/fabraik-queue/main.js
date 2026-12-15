@@ -778,6 +778,13 @@ function coordinatorChoice(board) {
   return { unread: "Saved default unavailable: the queue returned invalid coordinator settings" };
 }
 
+// The projects the Decisions dock draws a row for: the boards' projects in their order, then the other projects in item order.
+function dockRepositories(cache) {
+  const boarded = (Array.isArray(cache.boards) ? cache.boards : []).map((board) => board?.repository).filter((path) => typeof path === "string");
+  const waiting = cache.items.filter((item) => WAITING.includes(item.category)).map((item) => item.repository).filter((path) => path !== undefined);
+  return [...new Set([...boarded, ...waiting])];
+}
+
 // The Floor stage a board card is drawn in, or null where it is not drawn: a proposed card is Suggested whatever its
 // column, and Backlog, a null column and a column with no stage are not drawn.
 function floorStage(card) {
@@ -1523,11 +1530,15 @@ export default class Queue extends View {
     // The key of the card the Decisions view selects, or null for the first waiting card; `selectedItem` resolves it.
     /** @type {string | null} */
     this.selected = null;
-    // Whether the Decisions dock is open, and the repositories whose dock rows show their Coordinator controls; both last
-    // only for this opening.
+    // Whether the Decisions dock is open, and the repositories whose dock rows show their project controls; both last only
+    // for this opening, which starts with the row of the project the Decisions view's `dock` prop names, where Close in
+    // that project's Settings returns. That row's Project settings takes the keyboard when the first load shows the row.
     this.dockOpen = true;
+    const dock = this.view === "decisions" ? props()?.dock : undefined;
     /** @type {Set<string>} */
-    this.dockRows = new Set();
+    this.dockRows = new Set(typeof dock === "string" ? [dock] : []);
+    /** @type {{ repository: string, handle: Handle } | null} */
+    this.dockFocus = typeof dock === "string" ? { repository: dock, handle: cx.focus_handle() } : null;
     this.focusHandle = cx.focus_handle();
     // The Settings view's Tab trap: the view, its first control (the Decisions tab) and the end stop after its last; the
     // Edit or Collapse control that Esc gives the keyboard to as it collapses a seat; and the result a group's press ended
@@ -1645,6 +1656,9 @@ export default class Queue extends View {
     cx.spawn(async (cx) => {
       await this.load();
       cx.notify();
+      // Herdr refuses a focus during render, so the row's Project settings takes the keyboard here, once the read draws it;
+      // otherwise the view keeps it.
+      if (this.dockFocus !== null && this.state.kind === "read" && dockRepositories(this.state.cache).includes(this.dockFocus.repository)) this.dockFocus.handle.focus();
       if (this.view === "settings") {
         if (!this.closed) this.readSettings(cx);
         return;
@@ -2795,9 +2809,17 @@ export default class Queue extends View {
     if (end.is_focused()) first.focus();
   }
 
-  // Closes this copy's overlay; the keyboard stays with Herdr, which refuses a focus during render.
+  // Closes this copy's overlay, or, in Settings opened from a dock row, replaces it with Decisions, whose dock opens that
+  // row; the one keyed overlay is replaced in place, so nothing is closed. The keyboard stays with Herdr, which refuses a
+  // focus during render, and Decisions gives it to the row's Project settings as it starts.
   closeView() {
-    closeOverlay(this.overlay);
+    if (this.returnsToDecisions()) openView("decisions", undefined, { dock: this.repository });
+    else closeOverlay(this.overlay);
+  }
+
+  // Whether Close and Esc return to Decisions: this copy is Settings that a dock row's Project settings opened.
+  returnsToDecisions() {
+    return this.view === "settings" && props()?.from === "decisions";
   }
 
   // A press that replaces the control holding the keyboard, an answer drawing its receipt or Undo, leaves Esc and Tab
@@ -2870,9 +2892,10 @@ export default class Queue extends View {
   }
 
   // Esc ends a drag, closes the sheet, is consumed during its exit, in Settings collapses the open seat, giving the keyboard to
-  // its Edit, or closes the add-ons editor, giving the keyboard to its button, or closes this copy's overlay. In Decisions c clears the digest, and j selects the next waiting card and k the
-  // one before, stopping at each end, with no modifier held; none of them acts while an input holds the keyboard, where it
-  // is typed text, or while the sheet is open, which keeps every key from the view beneath.
+  // its Edit, or closes the add-ons editor, giving the keyboard to its button, or closes this copy's overlay, or returns to
+  // Decisions where a dock row's Project settings opened it. In Decisions c clears the digest, and j selects the next
+  // waiting card and k the one before, stopping at each end, with no modifier held; none of them acts while an input holds
+  // the keyboard, where it is typed text, or while the sheet is open, which keeps every key from the view beneath.
   keyDown({ key, modifiers }, cx) {
     if (key === "escape") {
       if (this.drag !== null) this.endDrag(cx);
@@ -3306,10 +3329,12 @@ export default class Queue extends View {
     });
   }
 
-  coordinatorControls(t, board, line) {
+  // An opened dock row's controls: the saved default and its notes, then `shortcut`, the row's Project settings, which every
+  // project has, then the controls that open a Coordinator for this session where the project has a choice of them.
+  coordinatorControls(t, board, line, shortcut) {
     const choice = coordinatorChoice(board);
-    if (!choice) return [];
-    if (choice.unread) return [problemLine(t, choice.unread).text_size(12)];
+    if (!choice) return [shortcut];
+    if (choice.unread) return [problemLine(t, choice.unread).text_size(12), shortcut];
     const { repository } = board;
     const { runtime, installed } = choice;
     const blocked = coordinatorOpenBlock(board);
@@ -3329,6 +3354,7 @@ export default class Queue extends View {
       mutedLine(t, `Saved default: ${COORDINATOR_RUNTIMES.get(runtime)}`).text_size(12),
       ...(!installed.includes(runtime) ? [mutedLine(t, "The saved default is unavailable because it is not installed.").text_size(12)] : []),
       ...(antigravityNote === null ? [] : [mutedLine(t, antigravityNote).text_size(12)]),
+      shortcut,
       div().child("Choose for this session"),
       h_flex().flex_wrap().gap(6).children(controls),
       ...(blocked && blocked !== line.text ? [mutedLine(t, blocked).text_size(12)] : []),
@@ -3347,8 +3373,7 @@ export default class Queue extends View {
     const open = (item) => this.handledMark(item) === undefined;
     const unmarked = (group) => group.filter(open).length;
     const boards = Array.isArray(cache.boards) ? cache.boards : [];
-    const boarded = boards.map((board) => board?.repository).filter((path) => typeof path === "string");
-    const projects = [...new Set([...boarded, ...tiered.map((item) => item.repository).filter((path) => path !== undefined)])];
+    const projects = dockRepositories(cache);
     const selected = this.selectedItem(items);
     const handled = this.handled.size;
     // A row that cannot be drawn is one problem line in its place, so it fails neither the rows beside it nor the view.
@@ -3411,12 +3436,17 @@ export default class Queue extends View {
           .child(div().min_w(0).text_size(12).text_color(t.foreground).child(`${folderName(repository)}: Coordinator waiting on you`))));
   }
 
-  // A dock row: a button holding the Coordinator's dot, the folder and its count, which shows or hides the Coordinator
-  // controls; under it, on its own line that wraps and is never cut, the Coordinator line, then those controls.
+  // A dock row: a button holding the Coordinator's dot, the folder and its count, which shows or hides the project's
+  // controls; under it, on its own line that wraps and is never cut, the Coordinator line, then those controls, among them
+  // Project settings, which opens Settings scoped to the project and which Close and Esc there return from.
   dockRow(t, { repository, board, line, waiting }, dot) {
     const folder = folderName(repository);
     const open = this.dockRows.has(repository);
     const inert = this.beneathSheet();
+    const shortcut = controlButton(t, `fabraik-queue-dock-settings:${repository}`, "Project settings",
+      inert ? null : () => openView("settings", repository, { from: "decisions" }))
+      .accessibility_label(`Project settings for ${folder}`)
+      .when(this.dockFocus?.repository === repository, (el) => el.track_focus(this.dockFocus?.handle));
     const toggle = (_event, cx) => {
       if (!this.dockRows.delete(repository)) this.dockRows.add(repository);
       cx.notify();
@@ -3425,7 +3455,7 @@ export default class Queue extends View {
     return v_flex().gap(6).px(10).py(8).rounded(8).bg(ground).border_1().border_color(line.blocked ? t.blocked : t.border)
       .child(pressedBy(Button.new(`fabraik-queue-dock-row:${repository}`).w_full().min_h(24).flex().items_center().gap(6).rounded(6).border_1()
         .border_color(ground).focus((s) => s.border_color(t.foreground))
-        .accessibility_label(`${folder}, ${open ? "hide" : "show"} Coordinator controls`), inert ? null : toggle)
+        .accessibility_label(`${folder}, ${open ? "hide" : "show"} project controls`), inert ? null : toggle)
         .when(!inert, (el) => el.cursor_pointer())
         .child(dot(line))
         .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(folder))
@@ -3433,7 +3463,7 @@ export default class Queue extends View {
           .child(waiting === 0 ? "Nothing for you" : h_flex().child(monoSpan(String(waiting))).child(" need you"))))
       .child(div().w_full().text_size(12).child(line.blocked || line.word === undefined ? coordinatorLine(t, line)
         : mutedLine(t, `Coordinator ${line.word}`)))
-      .children(open ? this.coordinatorControls(t, board, line) : []);
+      .children(open ? this.coordinatorControls(t, board, line, shortcut) : []);
   }
 
   // A rail row: a button holding the card's kind chip and wait time, its title, then its reference and agent; a press
@@ -4076,8 +4106,8 @@ export default class Queue extends View {
   // A view header's right end: while this view's read runs, a word saying so in working's text shade; the read's time once
   // a read is loaded; the Refresh icon, drawn in working's shade while a read runs and in blocked's while the last read
   // failed and none runs, which stays on but in Settings, where it is off while a read, a save or a pull request runs, since
-  // Settings runs one read at a time and reads once a save ends; then, in an overlay, the Close icon. Both are beneath the
-  // sheet, so inert, while one is open.
+  // Settings runs one read at a time and reads once a save ends; then, in an overlay, the Close icon, which in Settings
+  // opened from a dock row is named for its return to Decisions. Both are beneath the sheet, so inert, while one is open.
   headerEnd(t, readAt) {
     const settings = this.view === "settings";
     const again = !settings && this.refreshAgain;
@@ -4098,8 +4128,9 @@ export default class Queue extends View {
         }, off).w(26).h(26).px(0).rounded(5)
         .accessibility_label(label))
       .when(this.overlay !== null, (el) => el.child(ghostButton(t, VIEW_CLOSE_ID, svg(X).size(14).flex_none(),
-        this.sheetOpen ? null : () => this.closeView()).w(26).h(26).px(0).rounded(5).accessibility_label("Close overlay")
-        .tooltip("Close (Esc)")));
+        this.sheetOpen ? null : () => this.closeView()).w(26).h(26).px(0).rounded(5)
+        .accessibility_label(this.returnsToDecisions() ? "Close settings and return to Decisions" : "Close overlay")
+        .tooltip(this.returnsToDecisions() ? "Back to Decisions (Esc)" : "Close (Esc)")));
   }
 
   // The strip under the header while other projects have items waiting on the owner: their count, a chip for each of the

@@ -29,7 +29,7 @@ size between a left and a right part of equal basis, so it sits centred. At the 
 14:02", in monospace 11 `dim`, then the Refresh icon, the panel's own refresh.svg at 14 in a 26 by 26 ghost control
 labelled "Refresh", which stays on while a read runs but in Settings, where it is off while a settings read, a save or a
 settings pull request runs, and, in the overlay, a 26 by 26 ghost control holding the 14 x icon, `muted` at rest and `foreground` under
-the pointer, labelled "Close overlay" with the tooltip "Close (Esc)". The tabs, Refresh and Close show before a cache
+the pointer, labelled "Close overlay" with the tooltip "Close (Esc)", except in Settings opened from a dock row, where it returns to Decisions as the dock's controls say. The tabs, Refresh and Close show before a cache
 is read. Monospace, Herdr's terminal font, sets only digits,
 clock times and card references: the Decisions tab's count at 10.5 and the header's read time at 11, a side sheet's read
 time, a Decisions rail row's meta line and wait time, a section heading's and a dock row's count, the detail card's
@@ -169,10 +169,17 @@ panel, and the progress fill's width changes over 200 milliseconds.
       folder;
     - "Coordinator state not in this read" when the read has no entry for the project. A board entry the view
       cannot read never stops the rest of the view from drawing.
-  - The row is a button at least 24 high, labelled "<folder>, show Coordinator controls" or "<folder>, hide
-    Coordinator controls". It opens and closes these controls under it:
-    - A GitHub project with readable runtime settings shows its saved default in muted text, then "Choose for this
-      session".
+  - The row is a button at least 24 high, labelled "<folder>, show project controls" or "<folder>, hide project
+    controls". It opens and closes these controls under it:
+    - A GitHub project with readable runtime settings shows its saved default in muted text, then "Project settings",
+      then "Choose for this session".
+    - Every opened row holds one outlined "Project settings" control, a 24 high control labelled "Project settings for
+      <folder>", whatever its project's state: standalone, enrolled in a Home, unreadable or with no board. It comes
+      after the saved default and its notes, or the line saying the saved default is unavailable, and before "Choose
+      for this session". It opens Settings scoped to that project, and no Coordinator state disables it.
+    - Close and Esc in the Settings view that it opened return to Decisions, with that project's row open and
+      "Project settings" holding the keyboard. There Close is labelled "Close settings and return to Decisions" with
+      the tooltip "Back to Decisions (Esc)". Settings opened any other way closes as before.
     - The left-aligned row of outlined controls wraps with a 6 gap. Each control has a 24 by 24 minimum target and
       8 horizontal padding.
     - The label names its installed runtime: "Open Claude Code once" or "Open Codex once", and "Open Antigravity
@@ -964,7 +971,8 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   read before whose later read fails keeps its last read and drafts under "Refresh failed: <folder>: <cause>" instead,
   as does one a read omits while a Home's project roster cannot be read, under that Home's cause.
 - A scope, runtime or Changed only change, or a read, that leaves the open seat undrawn collapses it. Esc collapses
-  the open seat and returns focus to its Edit, else closes the overlay. Tab and Shift-Tab wrap inside the view and
+  the open seat and returns focus to its Edit, else closes the overlay, or returns to Decisions where a dock row's
+  Project settings opened this view. Tab and Shift-Tab wrap inside the view and
   never reach the window behind it. When the overlay closes, the keyboard stays with Herdr. A press that disables or
   removes its own control, Refresh, Save, Retry, Discard, Undo, Open protected settings pull request, Reset to default
   or Open settings, gives the keyboard to the view. Enter or Space presses the focused control; Herdr scrolls the column only with the wheel or scrollbar.
