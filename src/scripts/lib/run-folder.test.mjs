@@ -258,13 +258,47 @@ describe("ending a command's tree", () => {
     // 200 is first listed under the root in the scan that shows the root stopped, and by the next scan its pid belongs to
     // 777, an unrelated process: it must get no signal. 300 is still there, so it is stopped, then killed.
     const fake = fakeTree({ 100: [1, 'S'], 200: [100, 'S'], 300: [100, 'S'], 777: [1, 'S'] }, { 2: (table) => { table.get(200).ppid = 777; } });
-    assert.deepEqual(await endTree(100, fake.seams), { confirmed: true, remaining: [] });
+    // 200 left the tree between the scans: it may be the same process under a new parent or an unrelated one, so it gets
+    // no signal and is named.
+    assert.deepEqual(await endTree(100, fake.seams), { confirmed: false, remaining: [200] });
     assert.deepEqual(fake.signals.filter(([pid]) => pid === 200), [], 'a pid whose parent was not yet confirmed stopped must not be signalled');
     assert.deepEqual(fake.signals.filter(([pid]) => pid === 300).map(([, signal]) => signal), ['SIGSTOP', 'SIGKILL']);
     assert.deepEqual(fake.signals.filter(([, signal]) => signal === 'SIGTERM'), [], 'no SIGTERM round may give a dying process time to start a helper');
     assert.deepEqual(fake.signals[0], [100, 'SIGSTOP'], 'the root is frozen first');
     assert.deepEqual(fake.signals.at(-1), [100, 'SIGKILL'], 'the root is killed last');
     assert.equal(fake.table.has(200), true, 'the unrelated process lives on');
+  });
+
+  // new behaviour
+  test('endTree reads a process table whose last column is padded', async () => {
+    const { endTree } = await import('./run-folder.mjs');
+    // macOS ps pads its last column to the widest value, so every row ends in spaces.
+    const fake = fakeTree({ 100: [1, 'S'], 200: [100, 'S'] });
+    const padded = { ...fake.seams, run: () => {
+      const result = fake.seams.run();
+      return { ...result, stdout: result.stdout.replace(/\n/g, '   \n') };
+    } };
+    assert.deepEqual(await endTree(100, padded), { confirmed: true, remaining: [] });
+    for (const pid of [100, 200]) {
+      assert.deepEqual(fake.signals.filter(([signalled]) => signalled === pid).map(([, signal]) => signal), ['SIGSTOP', 'SIGKILL'], `process ${pid}`);
+    }
+  });
+
+  // new behaviour
+  test('endTree reports a listed process that outlives its parent as unconfirmed and sends it nothing', async () => {
+    const { endTree } = await import('./run-folder.mjs');
+    // Before scan 2, 200 becomes a zombie, its child 300 is reparented to 1 and 400 ends on its own.
+    const fake = fakeTree({ 100: [1, 'S'], 200: [100, 'S'], 300: [200, 'S'], 400: [100, 'S'] }, {
+      2: (table) => {
+        table.get(200).state = 'Z';
+        table.get(300).ppid = 1;
+        table.delete(400);
+      },
+    });
+    assert.deepEqual(await endTree(100, fake.seams), { confirmed: false, remaining: [300] });
+    assert.deepEqual(fake.signals.filter(([pid]) => pid === 300), [], 'a process that left the tree gets no signal');
+    assert.deepEqual(fake.signals.filter(([pid]) => pid === 400), [], 'a process that ended on its own is not reported');
+    assert.equal(fake.table.has(300), true, 'the escaped process lives on');
   });
 
   test('endTree stays inside one budget when its process tool stalls, and reports the end as unconfirmed', async () => {

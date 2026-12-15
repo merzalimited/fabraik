@@ -1111,7 +1111,14 @@ function exited(pid) {
     throw error;
   }
   if (process.platform !== 'linux') return false;
-  const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+  let stat;
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+  } catch (error) {
+    // A zombie reaped between the two checks leaves no file: the process has exited.
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return true;
+    throw error;
+  }
   return stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z');
 }
 
@@ -1919,7 +1926,7 @@ test('run-log --timeout refuses a limit it cannot use', (t) => {
     const r = runMain(dir, args, { spawnSync: fake.spawnSync });
     assert.equal(r.exitCode, 2, `${name}: ${r.stderr}`);
     assert.ok(r.stderr.split('\n').includes(diagnostic), `${name}: ${r.stderr}`);
-    assert.deepEqual(started(fake.calls), [], `${name} must start no command`);
+    assert.deepEqual(fake.calls, [], `${name} must start no process`);
     assert.equal(existsSync(join(dir, '.claude')), false, `${name} must write no receipt`);
   }
 
@@ -2673,6 +2680,16 @@ test('parseReceipt reads receipts with and without a tests field and refuses a m
     ['the thirty-row field past 8192 bytes', encoded(fourColumns(THIRTY_ROWS))],
   ];
   for (const [name, tests] of refused) assert.equal(parseReceipt(line(tests)), null, name);
+});
+
+// new behaviour
+test('parseReceipt refuses a timed-out receipt that does not say its tests are unread', () => {
+  const head = 'a'.repeat(40);
+  const line = (tests) => `- 2026-11-22T10:00:00.000Z | focused | \`["node","--test","a.test.mjs"]\` | timed out after 180s | completed=2026-11-22T10:00:01.000Z | elapsedMs=12 | rerunReason=\`null\` | temp=empty | ${tests === undefined ? '' : `tests=${tests} | `}scope=root | head=${head} tree=clean diff=none`;
+  assert.equal(parseReceipt(line('unread'))?.outcome, 'timed out after 180s');
+  assert.equal(parseReceipt(line(undefined)), null, 'a timeout without a tests field');
+  const counts = { pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [] };
+  assert.equal(parseReceipt(line(encoded(counts))), null, 'a timeout that carries test counts');
 });
 
 // The job's first verification run records one `verify` event through the history module; a recorder that cannot write
