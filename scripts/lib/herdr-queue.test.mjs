@@ -13896,7 +13896,7 @@ test('a Refresh that could not read every listed pull request holds an unconfirm
 
 // Card #105 review repair R5b: discarding a choice does not release its unconfirmed press, so a Refresh that could not read
 // every listed pull request still holds it and choosing the same value again cannot send it twice.
-// existing behaviour
+// new behaviour
 test('a discarded choice whose press is unconfirmed is still held when a Refresh could not read every listed pull request', async () => {
   const RETRY = `Retry: ${OPEN}`;
   let listing = [];
