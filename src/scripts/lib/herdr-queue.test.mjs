@@ -24,7 +24,7 @@ import { FORMAT } from './owner-queue.mjs';
 
 const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 // What `queue.mjs` prints on stderr, with exit 2, for any argument shape it does not take.
-const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir>\n';
+const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>\n';
 
 const A = join('/', 'repos', 'a');
 const B = join('/', 'repos', 'b');
@@ -2111,6 +2111,421 @@ test('queue settings-cap and settings-save refuse malformed operands with the us
     for (const command of ['settings-read', 'settings-cap', 'settings-save']) assert.ok(usage.includes(command), `the usage names ${command}`);
   }
   assert.equal(settingsCalls(record).length, 2, 'a refused shape runs no settings reader');
+});
+
+// --- Settings routes for the panel: project choices, pull requests, undo ---
+//
+// The stubs' output and the recorded arguments are written by hand from the queue contracts: the operand table, the
+// outcome lines `settings.mjs pull` and `undo` print, and the documents `settings.mjs state` and `status --json` print.
+
+const OUTCOME_COMMIT = 'e5'.repeat(20);
+// The line `settings.mjs` prints when the pull request's branch needs the update guide, written out by hand.
+const UPDATE_GUIDE_LINE = "This draft holds only the settings change. Before CI can pass, follow 'Settings chosen at install' in Fabraik's Update an install guide on this branch, then approve the head that results.";
+const openedOutput = (number, ...tail) => [
+  'Settings change for owner/project:', '- planApproval: false -> true', '  Plan approval is required again',
+  `Opened draft pull request #${number} at ${OUTCOME_COMMIT}`, `node scripts/settings.mjs status --pull=${number}`, ...tail, '',
+].join('\n');
+
+// new behaviour
+test("queue settings-read passes each project's choices and values, keeps an older reader's seats and refuses malformed choices", (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const document = JSON.parse(stubState({ cap: 3 }));
+  const PANEL_SETTINGS = {
+    waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-sonnet-5-5-high' },
+    supplementalReviewer: null, greptile: true, herdr: false, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+  };
+  const PRIVATE = 'PRIVATE-NOTE-4821';
+  const CHOICES = [
+    { key: 'waitForOwner', value: 'always', tier: 2, direction: 'tighten' },
+    { key: 'waitForOwner', value: 'when-needed', tier: 3, direction: 'loosen' },
+    { key: 'planApproval', value: false, tier: 3, direction: 'loosen' },
+    { key: 'claudeReviewFallback', value: null, tier: 2, direction: 'tighten' },
+    { key: 'claudeReviewFallback', value: 'claude-opus-5-5-high', tier: 3, direction: 'change' },
+    { key: 'supplementalReviewer', value: 'antigravity', tier: 2, direction: null },
+  ];
+  const withProject = (change) => JSON.stringify({ ...document, project: { ...document.project, ...change } });
+  const full = (change = {}) => withProject({ settings: { ...PANEL_SETTINGS, coordinator: 'claude', jobHistory: PRIVATE }, choices: CHOICES, ...change });
+  const [good, older] = ['good', 'older'].map((name) => join(base, name));
+  installSettingsReader(good, record, [{ command: 'state', stdout: full() }]);
+  installSettingsReader(older, record, [{ command: 'state', stdout: stubState({ cap: 3 }) }]);
+  const bad = (entry) => ({ choices: [{ ...CHOICES[0], ...entry }] });
+  const malformed = {
+    choicesString: { choices: 'x' },
+    choiceNull: { choices: [null] },
+    tierText: bad({ tier: '2' }),
+    directionUnknown: bad({ direction: 'sideways' }),
+    keyNotOffered: bad({ key: 'jobHistory' }),
+    valueMissing: bad({ value: undefined }),
+    valueObject: bad({ value: {} }),
+    settingsArray: { settings: [] },
+    settingsString: { settings: 'x' },
+  };
+  const folders = Object.entries(malformed).map(([name, change]) => {
+    const folder = join(base, name);
+    installSettingsReader(folder, record, [{ command: 'state', stdout: full(change) }]);
+    return [name, folder];
+  });
+  const { home } = releasedHome(t, [good, older, ...folders.map(([, folder]) => folder)]);
+
+  const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  assert.ok(!read.stdout.includes(PRIVATE), 'a setting outside the panel keys is never printed');
+  const projects = JSON.parse(read.stdout).projects;
+  const byRepository = (repository) => projects.find((project) => project.repository === repository);
+  const shown = byRepository(good);
+  assert.deepEqual({ choices: shown.choices, values: shown.values, settings: shown.settings, seats: shown.seats },
+    { choices: CHOICES, values: { ...PANEL_SETTINGS, runtimes: ['claude', 'codex'] }, settings: undefined, seats: stubSeats(60) });
+  const former = byRepository(older);
+  assert.deepEqual({ choices: former.choices, values: former.values, problem: former.problem, seats: former.seats },
+    { choices: undefined, values: undefined, problem: undefined, seats: stubSeats(60) }, "an older reader's project still reads");
+  for (const [name, folder] of folders) {
+    const entry = byRepository(folder);
+    assert.deepEqual({ name, problem: entry.problem, seats: entry.seats, choices: entry.choices, values: entry.values },
+      { name, problem: NO_DOCUMENT, seats: undefined, choices: undefined, values: undefined });
+  }
+});
+
+// new behaviour
+test('queue settings-save and settings-pull map each project choice and refuse any other operand before running anything', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  installSettingsReader(listed, record, [
+    { command: 'main', stdout: 'Nothing to save\n' },
+    { command: 'pull', stdout: openedOutput(7) },
+  ]);
+  const { home } = releasedHome(t, [listed]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8' });
+  const OPUS_FALLBACK = 'claudeReviewFallback={"runtime":"antigravity","model":"claude-opus-5-5-high"}';
+  const SEAT = 'seat.claude.oracle.model=opus';
+
+  // [operands typed, arguments sent after the command]
+  /** @type {[string[], string[]?][]} */
+  const saves = [
+    [['waitForOwner=always']], [['waitForOwner=on-screen']], [['waitForOwner=when-needed']],
+    [['planApproval=true']], [['planApproval=false']],
+    [['claudeReviewFallback=off'], ['claudeReviewFallback=default']],
+    [['claudeReviewFallback=claude-opus-5-5-high'], [OPUS_FALLBACK]],
+    [['claudeReviewFallback=claude-sonnet-5-5-low'], ['claudeReviewFallback={"runtime":"antigravity","model":"claude-sonnet-5-5-low"}']],
+    [['supplementalReviewer=default']],
+    [['supplementalReviewer=antigravity'], ['supplementalReviewer={"runtime":"antigravity"}']],
+    [[SEAT, 'planApproval=false']],
+    [['waitForOwner=always', 'claudeReviewFallback=off'], ['waitForOwner=always', 'claudeReviewFallback=default']],
+  ];
+  /** @type {[string[], string[]?][]} */
+  const pulls = [
+    ...saves.filter(([typed]) => !typed.includes(SEAT)),
+    [['runtimes=claude'], ['runtimes=["claude"]']], [['runtimes=codex'], ['runtimes=["codex"]']],
+    [['runtimes=claude,codex'], ['runtimes=["claude","codex"]']],
+    [['herdr=true']], [['herdr=false']], [['greptile=true']], [['greptile=false']], [['docSweep=true']], [['docSweep=false']],
+    [['docsSite=off']], [['docsSite=local']], [['docsSite=online']],
+    [['crossFamilyReview=true']], [['crossFamilyReview=false'], ['crossFamilyReview=default']],
+    [['waitForOwner=always', 'herdr=true', 'docsSite=local']],
+  ];
+  const expected = [];
+  for (const [command, cases] of /** @type {[string, [string[], string[]?][]][]} */ ([['settings-save', saves], ['settings-pull', pulls]])) {
+    for (const [typed, sent = typed] of cases) {
+      const done = queue(command, listed, ...typed);
+      assert.equal(done.status, 0, `${command} ${typed.join(' ')}: ${done.stderr}`);
+      expected.push(settingsCall([command === 'settings-save' ? 'main' : 'pull', ...sent], listed));
+    }
+  }
+  assert.deepEqual(settingsCalls(record), expected.sort(), 'each operand is sent as the table says');
+
+  const refusedSaves = [
+    ['jobHistory=true'], ['coordinator=x'], ['herdr=true'], ['runtimes=claude'], ['docsSite=off'], ['crossFamilyReview=true'],
+    ['waitForOwner=-always'], ['waitForOwner=sometimes'], ['waitForOwner=default'], ['waitForOwner'],
+    ['planApproval=yes'], ['planApproval=True'],
+    ['claudeReviewFallback='], ['claudeReviewFallback=-opus'], ['claudeReviewFallback=op us'], ['claudeReviewFallback=--clone=/x'],
+    ['supplementalReviewer=off'], ['supplementalReviewer=gemini'],
+    ['planApproval=true', 'jobHistory=true'], ['--project=x'], ['planApproval=true', '--project=x'],
+  ];
+  const refusedPulls = [
+    [], ['jobHistory=true'], ['coordinator=x'], ['version=2'], ['deliveryLane=x'], [SEAT], ['planApproval=true', SEAT],
+    ['herdr=yes'], ['herdr=1'], ['greptile=-true'], ['runtimes=antigravity'], ['runtimes=claude,'], ['runtimes=Claude'],
+    ['docsSite=on'], ['docsSite=ONLINE'], ['crossFamilyReview=default'], ['crossFamilyReview=yes'],
+    ['waitForOwner=-always'], ['planApproval=true', '--clone=/x'],
+  ];
+  for (const [command, shapes] of [['settings-save', refusedSaves], ['settings-pull', refusedPulls]]) {
+    for (const operands of shapes) {
+      const refused = queue(command, listed, ...operands);
+      assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
+        { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify([command, ...operands]));
+    }
+  }
+  assert.equal(settingsCalls(record).length, expected.length, 'a refused shape runs no settings reader');
+});
+
+// new behaviour
+test('queue settings-pull and settings-undo run through the Home that enrolls the clone and report opened, unconfirmed and unseen pull requests', (t) => {
+  const route = homeRoute(t);
+  const base = route.base;
+  const record = join(base, 'settings.jsonl');
+  const productRecord = join(base, 'product-settings.jsonl');
+  const listed = join(base, 'listed');
+  const unlisted = join(base, 'unlisted');
+  const COMMIT = 'a1'.repeat(20);
+  const WARNING = 'settings: the private ref refs/fabraik/settings-pull could not be removed';
+  const replies = [
+    { command: 'pull', arg: 'planApproval=true', stdout: openedOutput(7) },
+    { command: 'pull', arg: 'planApproval=false', status: 1, stdout: 'Opened #8, but its head could not be confirmed: node scripts/settings.mjs status --pull=8\n' },
+    { command: 'pull', arg: 'waitForOwner=always', status: 1,
+      stdout: 'Pushed settings/0123456789abcdef to owner/project, but no pull request was confirmed: check that branch for a draft before running pull again\n' },
+    { command: 'pull', arg: 'waitForOwner=on-screen', status: 1, stdout: openedOutput(9),
+      stderr: `Checking main\nOpening the draft pull request\n${WARNING}\nsettings: remove it by hand\n` },
+    { command: 'pull', arg: 'herdr=true', stdout: openedOutput(10, UPDATE_GUIDE_LINE) },
+    { command: 'pull', arg: 'docSweep=true', status: 1, stderr: 'Checking main\nsettings: refused one\nsettings: refused two\n' },
+    { command: 'undo', arg: COMMIT, stdout: openedOutput(11) },
+  ];
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
+  installSettingsReader(route.homeRepository, record, replies);
+  installSettingsReader(route.clone, productRecord, replies);
+  installSettingsReader(listed, record, replies);
+  const { home } = releasedHome(t, [listed, route.homeRepository]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8' });
+  const outcome = ({ status, stdout }) => ({ status, printed: stdout === '' ? undefined : JSON.parse(stdout) });
+  const PAIR = [`--project=${ENROLLED}`, `--clone=${route.clone}`];
+
+  const opened = queue('settings-pull', route.clone, 'planApproval=true');
+  assert.deepEqual(outcome(opened), { status: 0, printed: { pull: 7 } }, opened.stderr);
+  assert.equal(opened.stdout.trim(), '{"pull":7}', 'one JSON line');
+  const unconfirmed = queue('settings-pull', route.clone, 'planApproval=false');
+  assert.deepEqual(outcome(unconfirmed), { status: 0, printed: { pull: 8, unconfirmed: true } }, unconfirmed.stderr);
+  const unseen = queue('settings-pull', route.clone, 'waitForOwner=always');
+  assert.deepEqual(outcome(unseen), { status: 0, printed: { pull: null } }, unseen.stderr);
+  const warned = queue('settings-pull', route.clone, 'waitForOwner=on-screen');
+  assert.deepEqual(outcome(warned), { status: 0, printed: { pull: 9, warning: WARNING } }, warned.stderr);
+  const guided = queue('settings-pull', route.clone, 'herdr=true');
+  assert.deepEqual(outcome(guided), { status: 0, printed: { pull: 10, branchWork: true } }, guided.stderr);
+  const undone = queue('settings-undo', route.clone, COMMIT);
+  assert.deepEqual(outcome(undone), { status: 0, printed: { pull: 11 } }, undone.stderr);
+  const failed = queue('settings-pull', route.clone, 'docSweep=true');
+  assert.deepEqual({ status: failed.status, stdout: failed.stdout }, { status: 1, stdout: '' });
+  assert.ok(failed.stderr.includes('settings: refused one settings: refused two'), failed.stderr);
+  const standalone = queue('settings-pull', listed, 'planApproval=true');
+  assert.deepEqual(outcome(standalone), { status: 0, printed: { pull: 7 } }, standalone.stderr);
+
+  assert.deepEqual(settingsCalls(record), [
+    settingsCall(['pull', 'planApproval=true', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'planApproval=false', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'waitForOwner=always', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'waitForOwner=on-screen', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'herdr=true', ...PAIR], route.homeRepository),
+    settingsCall(['undo', COMMIT, ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'docSweep=true', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'planApproval=true'], listed),
+  ].sort());
+  assert.deepEqual(recordedCalls(productRecord), [], "the enrolled product's own script is never run");
+
+  const before = recordedCalls(record).length;
+  for (const shape of [['settings-undo', listed], ['settings-undo', listed, 'abc123'], ['settings-undo', listed, COMMIT.toUpperCase()],
+    ['settings-undo', listed, `${COMMIT}a`], ['settings-undo', listed, 'b2'.repeat(32)], ['settings-undo', listed, COMMIT, 'x'],
+    ['settings-undo', listed, '--x']]) {
+    const refused = queue(...shape);
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr }, { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify(shape));
+  }
+  for (const shape of [['settings-pull', unlisted, 'planApproval=true'], ['settings-undo', unlisted, COMMIT]]) {
+    const elsewhere = queue(...shape);
+    assert.equal(elsewhere.status, 1, elsewhere.stderr);
+    assert.equal(elsewhere.stdout, '');
+    assert.ok(elsewhere.stderr.includes(`the machine record does not list ${unlisted}`), elsewhere.stderr);
+  }
+  assert.equal(recordedCalls(record).length, before, 'a refused shape and an unlisted repository run no settings reader');
+});
+
+// A reader stub for `status --json` (no `--pull`: the list) and `status --json --pull=<n>`, which records each call to
+// `record`. Where `gate` lists the numbers in the order they must be read, each read logs `start <n>` to `events`, waits
+// until every read of its batch of four has started (at most 10 s, so a reader that starts fewer fails by assertion and
+// cannot hang), then logs `end <n>`.
+function pullsReader({ record, events, list, reads, gate }) {
+  return [
+    "import { appendFileSync, readFileSync } from 'node:fs';",
+    "import { setTimeout as sleep } from 'node:timers/promises';",
+    'const args = process.argv.slice(2);',
+    `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+    `const list = ${JSON.stringify(list)};`,
+    `const reads = ${JSON.stringify(reads)};`,
+    `const gate = ${JSON.stringify(gate)};`,
+    `const events = ${JSON.stringify(events)};`,
+    "const pull = args.find((arg) => arg.startsWith('--pull='))?.slice('--pull='.length);",
+    'const reply = pull === undefined ? list : reads[pull] ?? reads.default;',
+    "if (args[0] !== 'status' || !args.includes('--json') || reply === undefined) { process.stderr.write('this stub takes no ' + args.join(' ')); process.exit(3); }",
+    'if (pull !== undefined && gate !== null) {',
+    '  const at = gate.indexOf(Number(pull));',
+    '  const batch = gate.slice(at - (at % 4), at - (at % 4) + 4);',
+    "  appendFileSync(events, `start ${pull}\\n`);",
+    "  const started = () => { const seen = readFileSync(events, 'utf8').split('\\n'); return batch.every((number) => seen.includes(`start ${number}`)); };",
+    '  for (let waited = 0; waited < 10000 && !started(); waited += 10) await sleep(10);',
+    "  appendFileSync(events, `end ${pull}\\n`);",
+    '}',
+    'process.stderr.write(reply.stderr ?? "");',
+    'process.stdout.write(reply.stdout ?? "");',
+    'process.exitCode = reply.status ?? 0;',
+    '',
+  ].join('\n');
+}
+
+const pullUrl = (number) => `https://github.com/standin/settings/pull/${number}`;
+const pullDoc = (number, fields = {}) => ({
+  number, url: pullUrl(number), state: 'pending', hold: 'owed', changes: [{ key: 'planApproval', from: false, to: true }], ...fields,
+});
+const pullReply = (document, fields = {}) => ({ stdout: `${JSON.stringify(document)}\n`, ...fields });
+
+// new behaviour
+test('queue settings-pulls reads named then listed pull requests four at a time, and one failed or hostile read leaves the others', (t) => {
+  const route = homeRoute(t);
+  const base = route.base;
+  const record = join(base, 'settings.jsonl');
+  const productRecord = join(base, 'product-settings.jsonl');
+  const events = join(base, 'events.log');
+  const listed = join(base, 'listed');
+  const unlisted = join(base, 'unlisted');
+  const FALLBACK_TO = { runtime: 'antigravity', model: 'claude-opus-5-5-high' };
+  const install = (folder, recorded, options) => {
+    mkdirSync(join(folder, 'scripts'), { recursive: true });
+    writeFileSync(join(folder, 'scripts', 'settings.mjs'), pullsReader({ record: recorded, events, list: { stdout: '{"pulls":[]}\n' }, gate: null, ...options }));
+  };
+  const reads = {
+    1: pullReply(pullDoc(1, { changes: [{ key: 'waitForOwner', from: 'always', to: 'when-needed' },
+      { key: 'claudeReviewFallback', from: null, to: FALLBACK_TO }, { key: 'runtimes', from: ['claude'], to: ['claude', 'codex'] }] })),
+    2: pullReply(pullDoc(2, { changes: [{ key: 'planApproval', from: false, to: true }, { key: 'jobHistory', from: 'a', to: 'b' }] })),
+    3: pullReply(pullDoc(3, { state: 'no-settings-change', hold: null, changes: [] }), { status: 1 }),
+    4: pullReply(pullDoc(4, { state: 'applied', hold: null })),
+    5: pullReply(pullDoc(5, { state: 'merged-not-read-back', hold: null })),
+    6: pullReply(pullDoc(6, { state: 'closed', hold: null })),
+    7: pullReply(pullDoc(7, { hold: 'approved' })),
+    8: pullReply(pullDoc(8, { hold: 'none' })),
+    9: pullReply({ ...pullDoc(9), number: '9' }),
+    10: pullReply(pullDoc(10, { state: 5 })),
+    11: pullReply(pullDoc(11, { changes: 'all' })),
+    12: pullReply(pullDoc(12, { url: 'javascript:alert(1)' })),
+    13: pullReply(pullDoc(13, { url: 'https://example.com/pull/13/login' })),
+    14: pullReply(pullDoc(14, { url: pullUrl(15) })),
+    15: { stdout: 'this is not json\n' },
+    16: { status: 1, stderr: 'Fetching\nsettings: pull request #16 is not from standin/settings\n' },
+    17: pullReply(pullDoc(17, { url: 'http://github.com/standin/settings/pull/17' })),
+    18: pullReply(pullDoc(18, { url: `${pullUrl(18)}/files` })),
+    19: pullReply(pullDoc(19, { hold: 'maybe' })),
+    20: pullReply(pullDoc(20, { state: 'exploded' })),
+  };
+  install(listed, record, { reads });
+  const { home } = releasedHome(t, [listed, route.homeRepository]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, 'settings-pulls', ...args, '--home', home], { encoding: 'utf8' });
+  const numbers = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => String(from + index));
+  const callShape = (args) => [...args].sort();
+
+  const named = queue(listed, ...numbers(1, 8));
+  assert.equal(named.status, 0, named.stderr);
+  assert.deepEqual(JSON.parse(named.stdout), { pulls: [
+    pullDoc(1, { changes: [{ key: 'waitForOwner', from: 'always', to: 'when-needed' },
+      { key: 'claudeReviewFallback', from: null, to: FALLBACK_TO }, { key: 'runtimes', from: ['claude'], to: ['claude', 'codex'] }] }),
+    pullDoc(2, { changes: [{ key: 'planApproval', from: false, to: true }], other: true }),
+    pullDoc(4, { state: 'applied', hold: null }),
+    pullDoc(5, { state: 'merged-not-read-back', hold: null }),
+    pullDoc(6, { state: 'closed', hold: null }),
+    pullDoc(7, { hold: 'approved' }),
+    pullDoc(8, { hold: 'none' }),
+  ] }, 'each read keeps its fields and panel changes, and a pull request with no settings change is left out');
+
+  const hostile = queue(listed, ...numbers(9, 20));
+  assert.equal(hostile.status, 0, hostile.stderr);
+  const problems = JSON.parse(hostile.stdout);
+  assert.deepEqual(Object.keys(problems), ['pulls'], 'twelve reads leave nothing unread');
+  assert.deepEqual(problems.pulls.map((entry) => Object.keys(entry).sort()), numbers(9, 20).map(() => ['number', 'problem']),
+    'a failed or hostile read is its number and a problem, with no link');
+  assert.deepEqual(problems.pulls.map(({ number }) => number), numbers(9, 20).map(Number));
+  assert.ok(problems.pulls.every(({ problem }) => typeof problem === 'string' && problem !== ''), hostile.stdout);
+  assert.ok(problems.pulls[7].problem.includes('settings: pull request #16 is not from standin/settings'), 'the reader\'s own line is the cause');
+  for (const hidden of ['javascript:', 'example.com', 'this is not json']) assert.ok(!hostile.stdout.includes(hidden), `${hidden} is never echoed`);
+
+  // Twelve reads fill three batches of four exactly: the named 20 first and once, then the newest listed.
+  const LISTED = Array.from({ length: 14 }, (_, index) => 30 - index);
+  const ORDER = [20, ...LISTED.filter((number) => number !== 20).slice(0, 11)];
+  const gated = join(base, 'gated');
+  // Each read answers with its own number's document.
+  const gatedReads = Object.fromEntries(ORDER.map((number) => [number, pullReply(pullDoc(number))]));
+  install(gated, join(base, 'gated.jsonl'), { list: { stdout: `${JSON.stringify({ pulls: LISTED })}\n` }, gate: ORDER, reads: gatedReads });
+  const { home: gatedHome } = releasedHome(t, [gated]);
+  const many = spawnSync(process.execPath, [QUEUE, 'settings-pulls', gated, '20', '--home', gatedHome], { encoding: 'utf8' });
+  assert.equal(many.status, 0, many.stderr);
+  assert.deepEqual(JSON.parse(many.stdout), { pulls: ORDER.map((number) => pullDoc(number)), more: 2 });
+  const log = readFileSync(events, 'utf8').split('\n').filter(Boolean).map((line) => line.split(' '));
+  const started = log.filter(([kind]) => kind === 'start').map(([, number]) => Number(number));
+  assert.deepEqual([...started].sort((a, b) => a - b), [...ORDER].sort((a, b) => a - b), 'twelve reads, each once, the named one among them');
+  assert.deepEqual(started.slice(0, 4).sort((a, b) => a - b), ORDER.slice(0, 4).sort((a, b) => a - b), 'the named number is read in the first batch');
+  let open = 0;
+  let mostOpen = 0;
+  for (const [kind] of log) {
+    open += kind === 'start' ? 1 : -1;
+    mostOpen = Math.max(mostOpen, open);
+  }
+  assert.equal(mostOpen, 4, 'exactly four reads are open at once');
+  const gatedCalls = recordedCalls(join(base, 'gated.jsonl')).map(({ args }) => callShape(args));
+  assert.deepEqual(gatedCalls.sort(), [['--json', 'status'], ...ORDER.map((number) => ['--json', `--pull=${number}`, 'status'])].sort(),
+    'one list and each read once');
+
+  // Through the Home that enrolls the clone, with the pair on every call; a failed list is the command's failure.
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
+  install(route.homeRepository, record, { list: { stdout: '{"pulls":[7,6,5]}\n' }, reads: Object.fromEntries([5, 6, 7].map((number) => [number, pullReply(pullDoc(number))])) });
+  install(route.clone, productRecord, { reads });
+  const before = recordedCalls(record).length;
+  const enrolled = queue(route.clone, '5');
+  assert.equal(enrolled.status, 0, enrolled.stderr);
+  assert.deepEqual(JSON.parse(enrolled.stdout).pulls.map(({ number }) => number), [5, 7, 6]);
+  const PAIR = [`--project=${ENROLLED}`, `--clone=${route.clone}`];
+  assert.deepEqual(recordedCalls(record).slice(before).map(({ args, cwd }) => JSON.stringify({ args: callShape(args), cwd })).sort(),
+    [['--json', 'status'], ['--json', '--pull=5', 'status'], ['--json', '--pull=6', 'status'], ['--json', '--pull=7', 'status']]
+      .map((args) => JSON.stringify({ args: callShape([...args, ...PAIR]), cwd: route.homeRepository })).sort());
+  assert.deepEqual(recordedCalls(productRecord), [], "the enrolled product's own script is never run");
+
+  install(listed, record, { list: { status: 1, stderr: 'settings: the open list is not whole\n' }, reads });
+  const failedList = queue(listed);
+  assert.deepEqual({ status: failedList.status, stdout: failedList.stdout }, { status: 1, stdout: '' });
+  assert.ok(failedList.stderr.includes('settings: the open list is not whole'), failedList.stderr);
+  const afterList = recordedCalls(record).length;
+  for (const operands of [[listed, '0'], [listed, '01'], [listed, '-1'], [listed, 'x'], [listed, '1.5'], [listed, '--pull=1'], []]) {
+    const refused = queue(...operands);
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr }, { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify(operands));
+  }
+  const elsewhere = queue(unlisted);
+  assert.equal(elsewhere.status, 1, elsewhere.stderr);
+  assert.ok(elsewhere.stderr.includes(`the machine record does not list ${unlisted}`), elsewhere.stderr);
+  assert.equal(recordedCalls(record).length, afterList, 'a refused shape and an unlisted repository run no settings reader');
+});
+
+// new behaviour
+test("queue settings-save says a tightening can be undone only when its writer names that commit's undo", (t) => {
+  const route = homeRoute(t);
+  const base = route.base;
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  const [TIGHTENED, PLAIN, OTHER, NONE, LONGER, NOTHING] = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6'].map((pair) => pair.repeat(20));
+  const undoLine = (commit, tail = '') => `Undo the tightening with: node scripts/settings.mjs undo ${commit}${tail}\n`;
+  const replies = [
+    { command: 'main', arg: 'planApproval=true', stdout: `Saved to main as ${TIGHTENED}\n`, stderr: `Pushing main\n${undoLine(TIGHTENED)}` },
+    { command: 'main', arg: 'waitForOwner=always', stdout: `Saved to main as ${PLAIN}\n`, stderr: 'Checking main\nPushing main\n' },
+    { command: 'main', arg: 'waitForOwner=on-screen', stdout: `Saved to main as ${OTHER}\n`, stderr: `Pushing main\n${undoLine(NONE)}` },
+    { command: 'main', arg: 'supplementalReviewer=antigravity', stdout: `Saved to main as ${LONGER}\n`, stderr: undoLine(`${LONGER}00`) },
+    { command: 'main', arg: 'supplementalReviewer=default', stdout: 'Nothing to save\n', stderr: undoLine(NOTHING) },
+    { command: 'main', arg: 'claudeReviewFallback=off', stdout: `Saved to main as ${NONE}\n`, stderr: `Pushing main\n${undoLine(NONE, ` '--project=${ENROLLED}' '--clone=${route.clone}'`)}` },
+  ];
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
+  installSettingsReader(listed, record, replies);
+  installSettingsReader(route.homeRepository, record, replies);
+  const { home } = releasedHome(t, [listed, route.homeRepository]);
+  const saved = (repository, change) => {
+    const done = spawnSync(process.execPath, [QUEUE, 'settings-save', repository, change, '--home', home], { encoding: 'utf8' });
+    assert.equal(done.status, 0, done.stderr);
+    return JSON.parse(done.stdout);
+  };
+
+  assert.deepEqual(saved(listed, 'planApproval=true'), { saved: TIGHTENED, undo: true }, "the writer names this commit's undo");
+  assert.deepEqual(saved(listed, 'waitForOwner=always'), { saved: PLAIN }, 'a save whose writer names no undo offers none');
+  assert.deepEqual(saved(listed, 'waitForOwner=on-screen'), { saved: OTHER }, "another commit's undo is not this save's");
+  assert.deepEqual(saved(listed, 'supplementalReviewer=antigravity'), { saved: LONGER }, "the undo of a longer commit name is not this commit's");
+  assert.deepEqual(saved(listed, 'supplementalReviewer=default'), { saved: null }, 'nothing saved offers no undo');
+  assert.deepEqual(saved(route.clone, 'claudeReviewFallback=off'), { saved: NONE, undo: true }, "an enrolled project's undo carries its pair");
 });
 
 // Two folders hold the same stub reader, which records its arguments and folder to the one reports.jsonl and prints the
