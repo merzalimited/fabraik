@@ -204,7 +204,8 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
       const overrides = stored.seats?.[runtime]?.[seat];
       return overrides !== undefined && Object.hasOwn(overrides, setting) && overrides[setting] !== value;
     }
-    if (verdict.tier !== 2) refusals.push(`${address} is ${ROUTES[Math.min(verdict.tier, 4)]}`);
+    if (verdict.outcome === 'untiered') refusals.push(`${address} has no tier: change it with node scripts/settings.mjs pull`);
+    else if (verdict.tier !== 2) refusals.push(`${address} is ${ROUTES[Math.min(verdict.tier, 4)]}`);
     return true;
   });
   if (refusals.length > 0) {

@@ -1861,11 +1861,11 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "dc3c653e06f177d9eb61309784c03841b3c11bf790b0b1da2d900081d61a7335"
+      "sha256": "0bc442bf6f7796ab8d9ed19121fff0f17ec98f94cc78f94bf7fe1cac4f8dcc39"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "bc1f19c1759d462d90fe894f332a9804da1839560d650b51a1ffc297ee5df52e"
+      "sha256": "1a8258187e29504d88fb3722c3259cae6c2ce63efe8ac7a4f2afe6ab1bdba80d"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",

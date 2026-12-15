@@ -316,10 +316,10 @@ export function readProjectSettings({
       if (problems.length > 0) throw new Error(`${state.path}: ${problems.join('; ')}`);
       return (values[setting] ?? state.shipped[setting]) === (state.override[setting] ?? state.shipped[setting]) ? { outcome: 'unchanged' } : change(2);
     }
-    if (UNTIERED.includes(key)) throw new Error(`the tier of ${key} is not defined, so this change cannot be classified`);
     const from = { runtimes: header.runtimes, ...effectiveSettings(header) }[key];
     const to = { runtimes: after.runtimes, ...effectiveSettings(after) }[key];
-    return JSON.stringify(from) === JSON.stringify(to) ? { outcome: 'unchanged' } : judge(key, from, to);
+    if (JSON.stringify(from) === JSON.stringify(to)) return { outcome: 'unchanged' };
+    return UNTIERED.includes(key) ? { outcome: 'untiered' } : judge(key, from, to);
   };
 
   // The classifier compares against its own state, so a caller editing what is returned changes no later answer.
