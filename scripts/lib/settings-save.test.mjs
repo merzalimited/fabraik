@@ -1409,7 +1409,7 @@ test('the save\'s index and ref plumbing runs no post-index-change or reference-
 // column of docs/INSTALL-SETTINGS-REFERENCE.md.
 const NOT_HELD = 'nothing here needs a pull request; use main';
 const FETCH_FIRST = 'run `git fetch origin` first';
-const POINTER = 'This draft holds only the settings change. Before CI can pass, follow \'Settings chosen at install\' in docs/INSTALL-UPDATE.md on this branch, then approve the head that results.';
+const POINTER = 'This draft holds only the settings change. Before CI can pass, follow \'Settings chosen at install\' in Fabraik\'s Update an install guide on this branch, then approve the head that results.';
 const WAIT_EFFECT = 'sets when finished work waits for you';
 const PLAN_OFF_EFFECT = 'plans no longer wait for your approval';
 const statusCommand = (number) => `node scripts/settings.mjs status --pull=${number}`;

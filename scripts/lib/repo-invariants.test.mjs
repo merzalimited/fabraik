@@ -387,6 +387,7 @@ const GREPTILE_NAMING_PATHS = [
   'scripts/lib/runtimes.test.mjs',
   'scripts/lib/seat-settings.mjs',
   'scripts/lib/seat-settings.test.mjs',
+  'scripts/lib/settings-save.mjs',
   'scripts/lib/settings-state.test.mjs',
   'scripts/lib/settings.test.mjs',
   'scripts/lib/lane-settings.test.mjs',

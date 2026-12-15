@@ -79,8 +79,8 @@ const PRIOR = 'Settings-Prior: ';
 const PULL_BODY = 'settings-pull-body.md';
 // The keys an adopter's update installs or removes files for, so its draft needs the update guide's steps before CI passes.
 const STRUCTURAL = ['runtimes', 'herdr', 'greptile', 'docSweep', 'docsSite'];
-const STRUCTURAL_POINTER = 'This draft holds only the settings change. Before CI can pass, follow \'Settings chosen at install\' in docs/INSTALL-UPDATE.md on this branch, then approve the head that results.';
-// What each key's new effective value does, drawn from the "What it does" column of docs/INSTALL-SETTINGS-REFERENCE.md.
+const STRUCTURAL_POINTER = 'This draft holds only the settings change. Before CI can pass, follow \'Settings chosen at install\' in Fabraik\'s Update an install guide on this branch, then approve the head that results.';
+// What each key's new effective value does, drawn from the "What it does" column of the settings reference.
 const EFFECTS = Object.freeze({
   waitForOwner: () => 'sets when finished work waits for you',
   planApproval: (on) => (on ? 'each plan waits for your approval before building' : 'plans no longer wait for your approval'),
