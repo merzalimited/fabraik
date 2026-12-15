@@ -430,10 +430,13 @@ test('pre-push proceeds when the product gate on the remote main admits a push t
 });
 
 test('pre-push removes its temporary copy through an rm guard that looks up the next rm on PATH', () => {
-  const guards = mkdtempSync(join(tmpdir(), 'workflow-rm-guard-'));
+  // The dollar sign in the folder name and the relative ../bin entry (the fixture's stub folder, from the hook's working directory) are hazards the stub must survive.
+  const guards = mkdtempSync(join(tmpdir(), 'workflow-rm-guard-$unset-'));
   const hostPath = process.env.PATH;
-  // The second entry exits 97, so a fixture that sends the guard back to its own stub fails instead of looping.
-  executable(join(guards, 'rm'), `#!/bin/sh
+  process.env.PATH = `${guards}${delimiter}../bin${delimiter}${hostPath}`;
+  try {
+    // The second entry exits 97, so a fixture that sends the guard back to its own stub fails instead of looping.
+    executable(join(guards, 'rm'), `#!/bin/sh
 printf 'rm\\n' >> "$CALLS"
 [ -z "$RM_GUARD_ENTERED" ] || exit 97
 export RM_GUARD_ENTERED=1
@@ -444,8 +447,6 @@ for dir in $PATH; do
 done
 exit 127
 `);
-  process.env.PATH = `${guards}${delimiter}${hostPath}`;
-  try {
     withFixture({ main: 'admit', pushed: 'refuse' }, ({ leftovers, mainSha, pushedSha, recorded, run }) => {
       const result = run({}, refLine('refs/heads/main', mainSha, pushedSha));
       assert.deepEqual(recorded().filter((line) => line === 'rm'), ['rm'], 'a second entry means the fixture sent the guard back to its own stub');
