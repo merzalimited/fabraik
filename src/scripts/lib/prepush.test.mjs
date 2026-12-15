@@ -29,7 +29,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main as runLog } from '../run-log.mjs';
 import { longRealpath } from './factory-sync.mjs';
@@ -422,6 +422,35 @@ test('pre-push proceeds when the product gate on the remote main admits a push t
     for (const [tool, , , gitDir, workTree] of later) assert.deepEqual([gitDir, workTree], ['', ''], tool);
     assert.deepEqual(leftovers(), []);
   });
+});
+
+test('pre-push removes its temporary copy through an rm guard that looks up the next rm on PATH', () => {
+  const guards = mkdtempSync(join(tmpdir(), 'workflow-rm-guard-'));
+  const hostPath = process.env.PATH;
+  // The second entry exits 97, so a fixture that sends the guard back to its own stub fails instead of looping.
+  executable(join(guards, 'rm'), `#!/bin/sh
+printf 'rm\\n' >> "$CALLS"
+[ -z "$RM_GUARD_ENTERED" ] || exit 97
+export RM_GUARD_ENTERED=1
+IFS=:
+for dir in $PATH; do
+  [ "$dir/rm" -ef "$0" ] && continue
+  [ -x "$dir/rm" ] && exec "$dir/rm" "$@"
+done
+exit 127
+`);
+  process.env.PATH = `${guards}${delimiter}${hostPath}`;
+  try {
+    withFixture({ main: 'admit', pushed: 'refuse' }, ({ leftovers, mainSha, pushedSha, recorded, run }) => {
+      const result = run({}, refLine('refs/heads/main', mainSha, pushedSha));
+      assert.deepEqual(recorded().filter((line) => line === 'rm'), ['rm'], 'a second entry means the fixture sent the guard back to its own stub');
+      assert.deepEqual(leftovers(), []);
+      assert.equal(result.status, 0, output(result));
+    });
+  } finally {
+    process.env.PATH = hostPath;
+    rmSync(guards, { recursive: true, force: true });
+  }
 });
 
 const SKIPPED = "pre-push: the gate on the remote's main marks this push a setting-only seat change, so lint is skipped.\n";
