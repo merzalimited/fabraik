@@ -239,7 +239,7 @@ function withFixture(options, fn) {
     };
     let repository = {};
     if (options.main) {
-      tools.push('git', 'mktemp', 'mkdir', 'rm');
+      tools.push('git', 'mktemp', 'mkdir');
       if (options.tar !== false) tools.push('tar');
       if (options.lfs === 'real') tools.push('git-lfs');
       repository = realRepository(repo, isolation, options, scratch);
@@ -253,6 +253,11 @@ esac
 `);
     }
     for (const name of tools) executable(join(bin, name), `#!/bin/sh\nexec "${commandPath(name)}" "$@"\n`);
+    if (options.main) {
+      // The first `rm` may be a guard that looks up the next `rm` on PATH, and on the stub folder alone that is this stub again.
+      const hostPath = spawnSync(/** @type {string} */ (SHELL), ['-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout;
+      executable(join(bin, 'rm'), `#!/bin/sh\nPATH='${hostPath.replaceAll("'", "'\\''")}' exec "${commandPath('rm')}" "$@"\n`);
+    }
     if (options.lfs === 'installed' || options.lfs === 'absent') lfsWrappers(bin, options.lfs);
 
     executable(join(bin, 'node'), `#!/bin/sh
