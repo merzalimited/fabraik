@@ -16,7 +16,8 @@
 // Failure points are injected through hooks only, a seam the save honours: its `git worktree add` runs the checkout's
 // own hooks, so a post-checkout hook marks that a worktree was made, fails the add after git registered it, or moves
 // main between the fetch and the push; the remote's pre-receive hook fails the push, and its post-receive hook puts
-// main back after accepting it, so the landing cannot be confirmed. The canonical origin is github.com in ssh form,
+// main back after accepting it, so the landing cannot be confirmed. The one exception is a stand-in git ahead of the real one on PATH,
+// which changes origin between two reads of it that run no hook. The canonical origin is github.com in ssh form,
 // served from the local bare remote by a fake ssh that the fixture's global git config names.
 //
 // Recurring cost: each test builds one or two scratch remotes holding a copy of scripts/ (about 3 MB, 130 files); not
@@ -28,7 +29,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { starterDirectDocsGate } from './init-project-files.mjs';
 import { fixtureShell } from './posix-shell.mjs';
@@ -2057,5 +2058,173 @@ test('settings status refuses a credential-bearing origin, a cross-repository or
     assert.deepEqual(pending.said, ['pending'], output(pending.result));
     assert.match(pending.result.stdout, PLAN_DELTA);
     assert.doesNotMatch(pending.result.stdout, /^jobHistory:/m, 'main\'s own change is listed as the pull request\'s');
+  });
+});
+
+// Review repair R1. Each expectation is written out by hand from the reviewers' reproduced scenarios, the contract at the
+// top of scripts/settings.mjs and the "What it does" column of docs/INSTALL-SETTINGS-REFERENCE.md.
+
+// R1-A. A stand-in git ahead of the real one on PATH switches origin to another repository at the second read of origin's
+// push URLs, which falls after the command has checked origin once.
+// new behaviour
+test('settings status and pull ask GitHub only about the origin they checked, even when origin changes during the read', { skip: process.platform === 'win32' && 'a Windows run takes git.exe from PATH, which a shell stand-in cannot replace' }, () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { root, env, ok, repo, marker, remoteMain, status, pull } = fixture;
+    const checked = ok(repo, ['remote', 'get-url', 'origin']);
+    const switched = 'git@github.com:owner/switched';
+    const real = env.PATH.split(delimiter).map((folder) => join(folder, 'git')).find((file) => existsSync(file));
+    assert.ok(real, 'no git on PATH');
+    const [armed, seen] = [marker('switch-armed'), marker('switch-seen')];
+    write(join(root, 'bin', 'git'), [
+      '#!/bin/sh',
+      `if [ -e '${armed}' ] && [ "$*" = 'remote get-url --push --all origin' ]; then`,
+      `  if [ -e '${seen}' ]; then rm -f '${armed}' '${seen}'; '${real}' -C '${repo}' remote set-url origin '${switched}'; else : > '${seen}'; fi`,
+      'fi',
+      `exec '${real}' "$@"`,
+      '',
+    ].join('\n'), 0o755);
+    env.PATH = `${join(root, 'bin')}${delimiter}${env.PATH}`;
+
+    const held = settingsCommit(fixture, [remoteMain()], { settings: settingsText({ greptile: true }), message: 'held proposal' });
+    publish(fixture, held, 'refs/pull/71/head');
+    for (const [label, run] of /** @type {[string, () => { result: import('node:child_process').SpawnSyncReturns<string>, calls: { args: string[] }[] }][]} */ ([
+      ['status', () => status({ pulls: { 71: openPull(held) } }, 71)],
+      ['pull', () => pull({ number: 7 }, 'waitForOwner=when-needed')],
+    ])) {
+      ok(repo, ['remote', 'set-url', 'origin', checked]);
+      rmSync(seen, { force: true });
+      write(armed, '');
+      const { result, calls } = run();
+      for (const { args } of calls) {
+        assert.ok(!args.some((arg) => arg.includes('owner/switched')), `${label}: GitHub was asked about the switched origin: ${args.join(' ')}`);
+        if (args[0] === 'repo' && args[1] === 'view') assert.equal(args.at(-1), checked, `${label}: ${args.join(' ')}`);
+        if (args.includes('--repo')) assert.equal(flagValue(args, '--repo'), `github.com/${CANONICAL}`, `${label}: ${args.join(' ')}`);
+      }
+      if (result.status !== 0) {
+        assert.equal(result.status, 1, `${label}: ${output(result)}`);
+        assert.equal(result.stdout, '', `${label}: a refusal printed on stdout`);
+      }
+    }
+  });
+});
+
+// R1-B. A reference-transaction hook pushes a commit moving main on the remote the first time the run's private ref is
+// written, which is the fetch of main the undo validates the receipt against.
+// new behaviour
+test('settings undo refuses or builds on the main it validated when main moves during the command', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { repo, remote, ok, remoteMain, advanceMain, hook, marker, undo, assertNothingLeft } = fixture;
+    const rewrite = (settings, message) => advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText(settings)), message);
+    rewrite({ waitForOwner: 'when-needed' }, 'advance');
+    const receipt = rewrite({ waitForOwner: 'always' }, `advance\n\n${PRIOR}waitForOwner="when-needed"`);
+    const moved = settingsCommit(fixture, [receipt], { settings: settingsText({ waitForOwner: 'on-screen' }), message: 'main moves' });
+    const once = marker('main-moved');
+    hook('repo', 'reference-transaction', [
+      '[ "$1" = committed ] || exit 0',
+      'grep -q \' refs/fabraik-settings/\' || exit 0',
+      `[ -e '${once}' ] && exit 0`,
+      `: > '${once}'`,
+      `git push -q '${remote}' '${moved}:refs/heads/main'`,
+    ].join('\n'));
+
+    const before = branches(ok, remote);
+    const { result, calls } = undo({ number: 7 }, receipt);
+    assert.equal(result.status, 0, output(result));
+    assert.equal(remoteMain(), moved, 'main did not move during the command');
+    const head = ok(remote, ['rev-parse', `refs/heads/${newSettingsBranch(before, branches(ok, remote))}`]);
+    assert.equal(ok(remote, ['rev-list', '--parents', '-n', '1', head]), `${head} ${receipt}`, 'the draft is not one commit on the main the undo validated');
+    const created = prCalls(calls, 'create');
+    assert.equal(created.length, 1, JSON.stringify(calls));
+    const body = String(created[0].body);
+    assert.ok(body.includes('waitForOwner: "always" -> "when-needed"'), body);
+    assert.ok(!body.includes('"on-screen"'), body);
+    assertNothingLeft('after the undo');
+  });
+});
+
+// R1-C. A trailer whose key holds the same effective value on both sides of its commit records no tightening.
+// new behaviour
+test('settings undo refuses a receipt line for a key its commit left unchanged', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { repo, remote, ok, advanceMain, undo, assertNothingLeft } = fixture;
+    const rewrite = (settings, message) => advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText(settings)), message);
+    rewrite({ planApproval: true }, 'advance');
+    const planKept = rewrite({ planApproval: true, waitForOwner: 'always' }, `advance\n\n${PRIOR}waitForOwner="on-screen"\n${PRIOR}planApproval=true`);
+    const fallbackKept = rewrite({ planApproval: true, waitForOwner: 'always', jobHistory: true }, `advance\n\n${PRIOR}claudeReviewFallback=null`);
+    for (const [label, commit, key] of [['plan approval on before and after', planKept, 'planApproval'], ['no Claude review fallback before or after', fallbackKept, 'claudeReviewFallback']]) {
+      const before = ok(remote, ['for-each-ref']);
+      const { result, calls } = undo({ number: 7 }, commit);
+      assert.equal(result.status, 1, `${label}: ${output(result)}`);
+      assert.equal(result.stdout, '', `${label}: a refusal printed on stdout`);
+      assert.ok(result.stderr.includes(`that commit did not tighten ${key}`), `${label}: ${output(result)}`);
+      assert.deepEqual(prCalls(calls, 'create'), [], `${label}: a pull request was opened`);
+      assert.equal(ok(remote, ['for-each-ref']), before, `${label}: something was pushed`);
+    }
+    assertNothingLeft('after the refusals');
+  });
+});
+
+// R1-D. Dropping a runtime main's settings still name a seat override for is refused by the full settings reader.
+// new behaviour
+test('settings pull refuses a proposed settings file the full settings reader rejects, before any push', () => {
+  // An adopter, whose seat overrides live in its settings file and are rendered over its seat files.
+  withSaveRemote({ github: 'owner/adopter' }, ({ env, repo, remote, ok, advanceMain, pull, assertNothingLeft }) => {
+    advanceMain(() => {
+      write(join(repo, SETTINGS_PATH), settingsText({ seats: { codex: { explorer: { model: 'gpt-6.1-terra' } } } }));
+      const render = spawnSync(process.execPath, ['scripts/factory-sync.mjs', '--render'], { cwd: repo, encoding: 'utf8', env });
+      assert.equal(render.status, 0, render.stderr);
+    });
+    const before = branches(ok, remote);
+    const { result, calls } = pull({ number: 7 }, 'runtimes=["claude"]');
+    assert.equal(result.status, 1, output(result));
+    assert.equal(result.stdout, '', 'a refusal printed on stdout');
+    assert.match(result.stderr, /seats\.codex/, output(result));
+    assert.equal(result.stderr.trimEnd().split('\n').at(-1), 'settings: the batch was refused whole, so nothing was saved.', output(result));
+    assert.deepEqual(prCalls(calls, 'create'), [], 'a pull request was opened');
+    assert.deepEqual(branches(ok, remote), before, 'a settings branch was pushed');
+    assertNothingLeft('after the refusal');
+  });
+});
+
+// R1-E. An adopter installed for Claude only has no Codex seat file, which a draft adding Codex does not yet install.
+// new behaviour
+test('settings status reads a single-runtime adopter\'s settings-only draft adding a runtime as pending', () => {
+  const adopter = 'owner/adopter';
+  withSaveRemote({ github: adopter }, (fixture) => {
+    const { repo, remote, ok, advanceMain } = fixture;
+    const main = advanceMain(() => {
+      write(join(repo, SETTINGS_PATH), settingsText({ runtimes: ['claude'] }));
+      rmSync(join(repo, CODEX_SEAT));
+    });
+    const head = settingsCommit(fixture, [main], { settings: settingsText({ runtimes: ['claude', 'codex'] }), message: 'add codex' });
+    publish(fixture, head, 'refs/pull/81/head');
+    const { result } = statusRun(fixture, { pulls: { 81: openPull(head) } }, 81, 0);
+    assert.equal(result.stdout, `runtimes: ["claude"] -> ["claude","codex"]\nPull request #81: pending; hold: owed at ${head}, policy ${handPolicy(ok, remote, main, adopter)}\n`);
+    assert.equal(result.stderr, '');
+  });
+});
+
+// R1-H. The effect lines of `externalReviewUnavailable` and `deliveryLane`, from rows 45 and 52 of the settings reference.
+// new behaviour
+test('settings pull states when an unavailable external review ends and when the native delivery lane applies', () => {
+  withSaveRemote({ canonical: true }, ({ pull, assertNothingLeft }) => {
+    // The printed lines and the pull request body's lines of a pull that opened its draft.
+    const opened = ({ result, calls }) => {
+      assert.equal(result.status, 0, output(result));
+      const created = prCalls(calls, 'create');
+      assert.equal(created.length, 1, JSON.stringify(calls));
+      return { printed: result.stdout.split('\n'), body: String(created[0].body).split('\n') };
+    };
+    const lasting = opened(pull({ number: 7 }, 'externalReviewUnavailable=true', 'deliveryLane=false'));
+    const dated = opened(pull({ number: 8 }, 'externalReviewUnavailable="2027-01-31"'));
+    for (const [label, { printed, body }, line] of /** @type {[string, { printed: string[], body: string[] }, string][]} */ ([
+      ['unavailable with no date', lasting, '  records the external review as unavailable until the key is removed'],
+      ['unavailable until a date', dated, '  records the external review as unavailable until `2027-01-31`'],
+      ['the delivery lane off', lasting, '  Herdr jobs deliver through the native merge queue once GitHub confirms it on main'],
+    ])) {
+      assert.ok(printed.includes(line), `${label}: not printed: ${printed.join('\n')}`);
+      assert.ok(body.includes(line), `${label}: not in the body: ${body.join('\n')}`);
+    }
+    assertNothingLeft('after the pulls');
   });
 });
