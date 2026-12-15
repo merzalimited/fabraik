@@ -9661,8 +9661,8 @@ const nativeForwardJob = (address, card, parent = 't2') => ({
 });
 const NATIVE_FORWARD_FINISH = { reason: 'exited', exit_code: 0, signal: null, finished_ms: 1795090123000 };
 
-/** @param {(string | (() => string))[]} lines @param {{ legacy?: Record<string, object>, holdFirst?: boolean, sendCodes?: number[] }} [options] */
-async function observeNativeForwarding(lines, { legacy = {}, holdFirst = false, sendCodes = [] } = {}) {
+/** @param {(string | (() => string))[]} lines @param {{ legacy?: Record<string, object>, holdFirst?: boolean, sendCodes?: number[], now?: () => number }} [options] */
+async function observeNativeForwarding(lines, { legacy = {}, holdFirst = false, sendCodes = [], now } = {}) {
   /** @type {string[][]} */
   const calls = [];
   /** @type {string[]} */
@@ -9705,7 +9705,7 @@ async function observeNativeForwarding(lines, { legacy = {}, holdFirst = false, 
     if (subscribed) return (async function* () {})();
     subscribed = true;
     return stream;
-  }, coordinator: 't9', space: 'sp1', authenticate: async () => true, delay: immediateForwardRetries, print: (line) => said.push(line) });
+  }, coordinator: 't9', space: 'sp1', authenticate: async () => true, delay: immediateForwardRetries, print: (line) => said.push(line), now });
   let held;
   try {
     // All available replies and lines are microtasks. Observe what can progress before either gate opens.
@@ -10035,6 +10035,77 @@ test('forwardNotes reconciles missed and reconnected snapshots without repeating
       [20, 'Fabraik job watch spenrolled: card #45 terminal t11: error.'],
     ]);
   });
+});
+
+// A trace step is [clock in ms, line]. Returns the stall notices the watcher sent, in sorted order.
+async function observeStallNotices(steps) {
+  let clock = 0;
+  const run = await observeNativeForwarding(steps.map(([ms, line]) => () => {
+    clock = ms;
+    return line;
+  }), { now: () => clock });
+  return run.sends.flatMap(([, , text]) => text.split(' | ')).filter((notice) => notice.includes('quiet for')).sort();
+}
+
+const stallBeat = (ms) => [ms, JSON.stringify({ jsonrpc: '2.0', method: 'heartbeat', params: { seq: 10 } })];
+const stallInherited = nativeForwardJob('t5', '42');
+const stallOwn = nativeForwardJob('t6', '43', 't9');
+const stallNotice = (card, address) => `Fabraik job watch sp1: card #${card} terminal ${address}: quiet for 45 minutes while working.`;
+
+// new behaviour: a live working job quiet for 45 minutes is reported once, for own and inherited jobs alike
+test('forwardNotes sends one stall notice for each job quiet in working for 45 minutes', async () => {
+  const start = [[0, nativeForwardSnapshot([stallInherited, stallOwn])], stallBeat(0)];
+  assert.deepEqual(await observeStallNotices([...start, stallBeat(2_699_999)]), [],
+    'One millisecond short of 45 minutes sends nothing.');
+  const expected = [stallNotice(42, 't5'), stallNotice(43, 't6')];
+  assert.deepEqual(await observeStallNotices([...start, stallBeat(2_700_000)]), expected);
+  assert.deepEqual(await observeStallNotices([...start, stallBeat(2_700_000), stallBeat(2_715_000), stallBeat(9_000_000)]),
+    expected, 'Later heartbeats in the same quiet period add no second notice.');
+});
+
+// new behaviour: status, turn and restart activity of a working job each start the 45 minute window again
+test('forwardNotes restarts the quiet window when a working job shows activity', async () => {
+  const activities = {
+    'a status event that stays working': [nativeForwardStatus(11, 't5', 'working')],
+    'a turn advance': [nativeForwardEvent(11, 'turn', 't5', { turn: 1, state: 'working' })],
+    'working to blocked to working': [nativeForwardStatus(11, 't5', 'blocked'), nativeForwardStatus(12, 't5', 'working')],
+    'a restarted record': [nativeForwardEvent(11, 'restarted', 't5', stallInherited)],
+  };
+  const start = [[0, nativeForwardSnapshot([stallInherited])], stallBeat(0)];
+  for (const [name, lines] of Object.entries(activities)) {
+    const active = [...start, ...lines.map((line) => [1_800_000, line]), stallBeat(1_800_000)];
+    assert.deepEqual(await observeStallNotices([...active, stallBeat(4_499_999)]), [], `${name}: window not yet over`);
+    assert.deepEqual(await observeStallNotices([...active, stallBeat(4_500_000)]), [stallNotice(42, 't5')],
+      `${name}: 45 minutes after the activity`);
+  }
+  assert.deepEqual(await observeStallNotices([...start, stallBeat(2_700_000),
+    [2_800_000, nativeForwardStatus(11, 't5', 'working')], stallBeat(2_800_000), stallBeat(5_500_000)]),
+  [stallNotice(42, 't5'), stallNotice(42, 't5')], 'Activity after a notice opens a new window with its own notice.');
+});
+
+// new behaviour: a refresh that changes nothing keeps the window, and a job that is not working is never reported
+test('forwardNotes keeps the quiet window across an unchanged snapshot and never reports a job that is not working', async () => {
+  const missed = (seq, terminals) => JSON.stringify({ jsonrpc: '2.0', method: 'missed', params: { seq, terminals } });
+  const start = [[0, nativeForwardSnapshot([stallInherited])], stallBeat(0)];
+  assert.deepEqual(await observeStallNotices([...start, [1_800_000, missed(20, [stallInherited])], stallBeat(2_700_000)]),
+    [stallNotice(42, 't5')], 'An unchanged missed snapshot keeps the window open since 0.');
+  assert.deepEqual(await observeStallNotices([...start, stallBeat(2_700_000), [2_800_000, missed(20, [stallInherited])],
+    stallBeat(2_900_000), stallBeat(9_000_000)]), [stallNotice(42, 't5')],
+  'An unchanged missed snapshot after a notice adds none.');
+  const advanced = [1_800_000, missed(20, [{ ...stallInherited, turn: 1 }])];
+  assert.deepEqual(await observeStallNotices([...start, advanced, stallBeat(1_800_000), stallBeat(4_499_999)]), [],
+    'A missed snapshot with a higher turn restarts the window.');
+  assert.deepEqual(await observeStallNotices([...start, advanced, stallBeat(1_800_000), stallBeat(4_500_000)]),
+    [stallNotice(42, 't5')]);
+
+  const quiet = ['idle', 'done', 'blocked', 'error', null].map((state, index) => ({
+    ...nativeForwardJob(`t${20 + index}`, String(60 + index)), status: state === null ? null : { state },
+  }));
+  const working = [nativeForwardJob('t30', '70'), nativeForwardJob('t31', '71')];
+  assert.deepEqual(await observeStallNotices([[0, nativeForwardSnapshot([...quiet, ...working])], stallBeat(0),
+    [1_000, nativeForwardEvent(11, 'lost', 't30', { reason: 'signaled', exit_code: null, signal: 9, finished_ms: null })],
+    [1_000, nativeForwardEvent(12, 'finished', 't31', NATIVE_FORWARD_FINISH)], stallBeat(9_000_000)]), [],
+  'Jobs not working, lost or finished are never reported.');
 });
 
 // The forward-watch wire listing: the project space with its Coordinator tab holding t9.
