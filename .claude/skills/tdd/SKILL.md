@@ -110,6 +110,16 @@ the fresh review, the orchestrator executes and logs every required mutation, it
 each selecting that claim's focused test; a claim without those logged runs is not ready for review. A `tester` run,
 where the local strategy calls for one, is evidence beside these runs and never discharges them.
 
+Run every deliberate break with a time limit, whoever makes it, because a break can turn a loop endless:
+`node scripts/run-log.mjs --timeout 180 --exact-test "<title>" <label> -- node --test <files>`. Two to three minutes
+suits a focused test; where its passing run takes over a minute, allow three times that run. A break that passes its
+limit is killed together with the processes still running under it, exits 124 and is recorded as
+`timed out after 180s`. If run-log says it could not confirm that every process ended, find and stop what is left before
+going on. Report the timeout as a hang, which is a failure: never read it as a pass, wait on it, or rerun it without a
+limit. It is not the mutation's red run, because no test reported failing, and `--pre-review` refuses it. Restore the
+code and choose a break of the same behaviour that ends, such as a wrong bound in place of a missing one.
+`node --test --test-timeout` is no substitute: it does not end a test file stuck in a loop.
+
 For every claim, the plan or pull request body records the observer, independent oracle, plausible mutation, selected
 discrimination route and focused evidence; for `preservation`, the plausible mutation is `not-applicable` and the
 unchanged protected contract is named. A required but unexecuted mutation is a review finding.
