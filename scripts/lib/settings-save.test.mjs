@@ -1,4 +1,5 @@
-// settings-save.test.mjs — the settings save `node scripts/settings.mjs main <changes>`, driven as a child process
+// settings-save.test.mjs — the settings save `node scripts/settings.mjs main <changes>`, and the pull route
+// `node scripts/settings.mjs pull <changes>`, whose GitHub calls a fake gh answers, driven as a child process
 // against a scratch bare remote whose main carries Fabraik's REAL lane gate, its lane policy and the lane engine it runs,
 // or an adopter's starter gate and lane policy as an install writes them, and the REAL .githooks/pre-push. The scratch checkout's scripts/ is a copy of this repository's own, so
 // the command under test is the one beside this file.
@@ -130,16 +131,18 @@ function write(path, content, mode) {
 
 /**
  * Runs `fn` over a scratch bare remote and a checkout of it. `canonical` makes the origin github.com/owner/canonical
- * in ssh form, which the manifest names, and adds the seats' src/ sources; otherwise the origin is the remote's path.
- * `gate` is the gate main carries: Fabraik's real one, an adopter's stock one, or a stub that refuses every push.
+ * in ssh form, which the manifest names, and adds the seats' src/ sources; `github` makes the origin github.com/<github>
+ * in ssh form without them, an adopter where it is not the manifest's name; otherwise the origin is the remote's path.
+ * `gate` is the gate main carries: Fabraik's real one, an adopter's stock one, `none`, or a stub that refuses every push.
  * `repoName` is the checkout's folder name. An `fn` that returns a promise keeps the scratch folders until it settles.
  */
-function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' }, fn) {
+function withSaveRemote({ canonical = false, github = canonical ? CANONICAL : undefined, gate = 'real', repoName = 'repo' }, fn) {
   // realpathSync(tmpdir()): on macOS os.tmpdir() is a symlink, and git prints worktree paths resolved.
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'settings-save-'));
   let settling = false;
   try {
-    const remote = join(root, CANONICAL);
+    const name = github ?? CANONICAL;
+    const remote = join(root, name);
     const repo = join(root, repoName);
     const markers = join(root, 'markers');
     mkdirSync(markers);
@@ -183,7 +186,8 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
       write(join(repo, 'package.json'), `${JSON.stringify({ name: 'adopter', private: true, scripts: { lint: 'node -e ""' } }, null, 2)}\n`);
       write(join(repo, 'node_modules/.bin/eslint'), '#!/bin/sh\nexit 0\n', 0o755);
       write(join(repo, '.git/info/exclude'), 'node_modules/\n');
-    } else write(join(repo, GATE_PATH), '#!/bin/sh\necho "stub gate: refused" >&2\nexit 1\n', 0o755);
+    } else if (gate === 'none') rmSync(join(repo, GATE_PATH));
+    else write(join(repo, GATE_PATH), '#!/bin/sh\necho "stub gate: refused" >&2\nexit 1\n', 0o755);
     write(join(repo, '.githooks/pre-push'), readFileSync(join(ROOT, '.githooks/pre-push')), 0o755);
     write(join(repo, SETTINGS_PATH), settingsText());
     write(join(repo, MANIFEST_PATH), manifestText());
@@ -196,7 +200,7 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
     ok(repo, ['remote', 'add', 'origin', remote]);
     // No hook path is set in the checkout, so only the save's own push runs the hook.
     ok(repo, ['push', '-q', 'origin', 'HEAD:main']);
-    if (canonical) ok(repo, ['remote', 'set-url', 'origin', `git@github.com:${CANONICAL}`]);
+    if (github !== undefined) ok(repo, ['remote', 'set-url', 'origin', `git@github.com:${github}`]);
 
     const commonDir = ok(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
     const remoteMain = () => ok(remote, ['rev-parse', 'main']);
@@ -205,6 +209,7 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
     const worktrees = () => ok(repo, ['worktree', 'list', '--porcelain', '-z']).split('\0').filter((field) => field.startsWith('worktree ')).map((field) => field.slice('worktree '.length));
 
     const save = (extraEnv, edits) => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'main', ...edits], { cwd: repo, encoding: 'utf8', env: { ...env, ...extraEnv } });
+    let pulls = 0;
 
     const outcome = fn({
       root,
@@ -219,6 +224,17 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
       worktrees,
       // The settings save, run as its own process from the checkout.
       save: (...edits) => save({}, edits),
+      // The pull route as its own process from the checkout, with the fake gh answering `gh` as PULL_GH says, and the
+      // calls it recorded. The shim lives in the scratch folder, so it goes with it; fake-gh.mjs's environment starts
+      // from the runner's, not the fixture's.
+      pull: (/** @type {{ number?: number | null, head?: string }} */ { number = 7, head } = {}, /** @type {string[]} */ ...edits) => {
+        const calls = marker(`gh-calls-${pulls++}`);
+        write(join(root, 'gh.cjs'), PULL_GH);
+        writeFileSync(join(root, 'gh-replies.json'), JSON.stringify({ name, number, head, calls }));
+        const result = spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'pull', ...edits],
+          { cwd: repo, encoding: 'utf8', env: { ...env, BOARD_TOOLKIT_GH: JSON.stringify([process.execPath, join(root, 'gh.cjs')]) } });
+        return { result, calls: existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [] };
+      },
       // The save with git's own trace, which names every git command it runs, written to a file returned beside it.
       traced: (...edits) => {
         const trace = marker('trace');
@@ -264,6 +280,35 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
 }
 
 const output = (result) => `${result.stdout}${result.stderr}`;
+
+// The fake `gh` the pull route reaches through BOARD_TOOLKIT_GH, its replies in gh-replies.json beside it: `name` is
+// origin's repository. It answers the repository read, `pr create` with pull request `number`, failing where that is
+// null, and `pr view` of that number with an open draft based on main at `head`, or, where `head` is undefined, at the
+// commit the remote holds for the branch `pr create` named. It fails any other call, a commit status read included, and
+// records every call, with the text of its body file, in the `calls` file.
+const PULL_GH = String.raw`
+const { appendFileSync, readFileSync } = require('node:fs');
+const { execFileSync } = require('node:child_process');
+const { join } = require('node:path');
+const args = process.argv.slice(2);
+const { name, number, head, calls } = JSON.parse(readFileSync(join(__dirname, 'gh-replies.json'), 'utf8'));
+const option = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+const bodyFile = option('--body-file');
+appendFileSync(calls, JSON.stringify({ args, body: bodyFile === undefined ? undefined : readFileSync(bodyFile, 'utf8') }) + '\n');
+let reply;
+if (args[0] === 'repo' && args[1] === 'view') reply = JSON.stringify({ id: 'R_pull', nameWithOwner: name, defaultBranchRef: { name: 'main' } });
+else if (args[0] === 'pr' && args[1] === 'create' && number !== null) reply = 'https://github.com/' + name + '/pull/' + number + '\n';
+else if (args[0] === 'pr' && args[1] === 'view' && args[2] === String(number)) {
+  const created = readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).find((call) => call.args[0] === 'pr' && call.args[1] === 'create');
+  const branch = created.args[created.args.indexOf('--head') + 1];
+  const pushed = execFileSync('git', ['--git-dir', join(__dirname, name), 'rev-parse', '--verify', 'refs/heads/' + branch], { encoding: 'utf8' }).trim();
+  reply = JSON.stringify({ number, state: 'OPEN', isDraft: true, baseRefName: 'main', headRefOid: head ?? pushed });
+}
+if (reply === undefined) {
+  process.stderr.write('fake gh: unexpected call ' + args.join(' '));
+  process.exitCode = 1;
+} else process.stdout.write(reply);
+`;
 
 // new behaviour
 test('settings state prints fetched main\'s seats and the cap after fetching origin, and fails loudly when origin cannot be fetched', () => {
@@ -1320,5 +1365,229 @@ test('the save\'s index and ref plumbing runs no post-index-change or reference-
     assert.equal(`${remoteFile(after, SETTINGS_PATH)}\n`, settingsText({ planApproval: true }));
     assert.equal(existsSync(marker('moved')), false, 'a reference-transaction hook ran on the save\'s HEAD update');
     assertNothingLeft('index and ref hooks');
+  });
+});
+
+// Card #103 S2, the pull route. Its outcome lines, the refusal of a change that is not held, the pointer line and the
+// effect lines are written out by hand from the plan's "S2: pull route", whose effect lines come from the "What it does"
+// column of docs/INSTALL-SETTINGS-REFERENCE.md.
+const NOT_HELD = 'nothing here needs a pull request; use main';
+const FETCH_FIRST = 'run `git fetch origin` first';
+const POINTER = 'This draft holds only the settings change. Before CI can pass, follow \'Settings chosen at install\' in docs/INSTALL-UPDATE.md on this branch, then approve the head that results.';
+const WAIT_EFFECT = 'sets when finished work waits for you';
+const PLAN_OFF_EFFECT = 'plans no longer wait for your approval';
+const statusCommand = (number) => `node scripts/settings.mjs status --pull=${number}`;
+
+// The remote's branches, by ref name.
+const branches = (ok, remote) => ok(remote, ['for-each-ref', '--format=%(refname)', 'refs/heads/']).split('\n').filter(Boolean);
+
+// The one branch `after` lists that `before` does not, which must be settings/<16 hex>, by its short name.
+function newSettingsBranch(before, after) {
+  const added = after.filter((ref) => !before.includes(ref));
+  assert.equal(added.length, 1, `not one new branch: ${added.join(', ')}`);
+  assert.match(added[0], /^refs\/heads\/settings\/[0-9a-f]{16}$/);
+  return added[0].slice('refs/heads/'.length);
+}
+
+// The settings policy an approval of a change judged against `main` must name, worked by hand from its definition in
+// merge-evidence.mjs: the SHA-256 of the repository's name, lower-cased, main's settings blob id and main's classifier
+// (scripts/lib/runtimes.mjs) blob id, one per line.
+const handPolicy = (ok, remote, main, name) =>
+  sha256(`${name.toLowerCase()}\n${ok(remote, ['rev-parse', `${main}:${SETTINGS_PATH}`])}\n${ok(remote, ['rev-parse', `${main}:scripts/lib/runtimes.mjs`])}`);
+
+// The recorded gh calls of `gh pr <verb>`, and the value an argument list gives `flag`.
+const prCalls = (calls, verb) => calls.filter(({ args }) => args[0] === 'pr' && args[1] === verb);
+const flagValue = (args, flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+
+// The opened outcome's lines: `Opened draft pull request #<n> at <head>`, then the status command, then what follows.
+function openedLines(result, number, head) {
+  const lines = result.stdout.trimEnd().split('\n');
+  const opened = lines.indexOf(`Opened draft pull request #${number} at ${head}`);
+  assert.notEqual(opened, -1, `no opened line: ${output(result)}`);
+  assert.equal(lines[opened + 1], statusCommand(number), output(result));
+  return lines.slice(opened + 2);
+}
+
+// new behaviour
+test('settings pull opens one held draft pull request from a throwaway copy', () => {
+  withSaveRemote({ canonical: true }, ({ commonDir, repo, remote, ok, remoteMain, remoteFile, advanceMain, pull, assertNothingLeft }) => {
+    // main authorizes cross-family review; the checkout's origin/main stays at the seed, a stale ref the pull leaves alone.
+    const main = advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ crossFamilyReview: true })));
+    ok(repo, ['tag', '-a', 'local-tag', '-m', 'local', main]);
+    ok(repo, ['config', 'push.followTags', 'true']);
+    writeFileSync(join(commonDir, 'FETCH_HEAD'), 'sentinel\n');
+    const rootRefs = ok(repo, ['for-each-ref', '--format=%(refname) %(objectname)']);
+    const before = branches(ok, remote);
+    const { result, calls } = pull({ number: 7 }, 'waitForOwner=when-needed');
+    assert.equal(result.status, 0, output(result));
+
+    // One new settings branch holding only the settings change on main, and no tag.
+    const branch = newSettingsBranch(before, branches(ok, remote));
+    const head = ok(remote, ['rev-parse', `refs/heads/${branch}`]);
+    assert.equal(remoteMain(), main, 'main moved');
+    assert.equal(ok(remote, ['rev-parse', `${head}^`]), main, 'the branch is not one commit on main');
+    assert.deepEqual(changedPaths(ok, remote, main, head), [SETTINGS_PATH]);
+    assert.deepEqual(JSON.parse(remoteFile(head, SETTINGS_PATH)), JSON.parse(settingsText({ crossFamilyReview: true, waitForOwner: 'when-needed' })));
+    assert.equal(ok(remote, ['tag', '--list']), '', 'a tag was pushed');
+
+    // One draft against main, naming origin's repository with its host, its body the change and its effect line.
+    const created = prCalls(calls, 'create');
+    assert.equal(created.length, 1, JSON.stringify(calls));
+    const [{ args, body }] = created;
+    assert.ok(args.includes('--draft'), args.join(' '));
+    assert.equal(flagValue(args, '--base'), 'main');
+    assert.equal(flagValue(args, '--head'), branch);
+    assert.equal(flagValue(args, '--repo'), `github.com/${CANONICAL}`);
+    assert.equal(flagValue(args, '--title'), 'Settings: waitForOwner');
+    assert.match(String(body), /waitForOwner: "?on-screen"? -> "?when-needed"?/);
+    assert.ok(String(body).includes(WAIT_EFFECT), String(body));
+    assert.ok(result.stdout.includes(WAIT_EFFECT), result.stdout);
+    // The head is read back, and no GitHub status is read: the fake fails any call but these three.
+    const viewed = prCalls(calls, 'view');
+    assert.equal(viewed.length, 1, JSON.stringify(calls));
+    assert.equal(viewed[0].args[2], '7');
+    assert.equal(flagValue(viewed[0].args, '--repo'), `github.com/${CANONICAL}`);
+    assert.deepEqual(calls.filter(({ args: [group, verb] }) => !['repo view', 'pr create', 'pr view'].includes(`${group} ${verb}`)), []);
+
+    // The receipt ends with the approval command, its policy worked by hand, after the fetch it needs.
+    const tail = openedLines(result, 7, head).join('\n');
+    const approval = /node scripts\/settings\.mjs approve-settings ([^\n]+)$/.exec(tail);
+    assert.ok(approval, `no approval command last: ${result.stdout}`);
+    assert.deepEqual(approval[1].replaceAll('`', '').trim().split(/\s+/).sort(), [`--base=${handPolicy(ok, remote, main, CANONICAL)}`, `--head=${head}`, '--pull=7'].sort());
+    assert.ok(tail.includes(FETCH_FIRST) && tail.indexOf(FETCH_FIRST) < approval.index, `the fetch does not come first: ${result.stdout}`);
+
+    // The root checkout keeps its refs, the stale origin/main among them, but the tracking ref of the pushed branch.
+    const refsNow = ok(repo, ['for-each-ref', '--format=%(refname) %(objectname)']).split('\n').filter((ref) => !ref.startsWith(`refs/remotes/origin/${branch} `));
+    assert.deepEqual(refsNow, rootRefs.split('\n'));
+    assert.equal(readFileSync(join(commonDir, 'FETCH_HEAD'), 'utf8'), 'sentinel\n', 'FETCH_HEAD was written');
+    assertNothingLeft('after the pull');
+  });
+});
+
+// new behaviour
+test('settings pull admits a runtime change with its dependent removal', () => {
+  withSaveRemote({ canonical: true }, ({ repo, remote, ok, remoteFile, advanceMain, pull, assertNothingLeft }) => {
+    // Cross-family review needs both runtimes, so dropping one is valid only with its removal, judged as one file.
+    const main = advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ crossFamilyReview: true })));
+    const before = branches(ok, remote);
+    const { result, calls } = pull({ number: 7 }, 'runtimes=["claude"]', 'crossFamilyReview=default');
+    assert.equal(result.status, 0, output(result));
+    const head = ok(remote, ['rev-parse', `refs/heads/${newSettingsBranch(before, branches(ok, remote))}`]);
+    assert.equal(ok(remote, ['rev-parse', `${head}^`]), main);
+    assert.deepEqual(JSON.parse(remoteFile(head, SETTINGS_PATH)), JSON.parse(settingsText({ runtimes: ['claude'] })));
+    openedLines(result, 7, head);
+    assert.equal(prCalls(calls, 'create').length, 1, JSON.stringify(calls));
+    assertNothingLeft('after the pull');
+  });
+});
+
+// new behaviour
+test('settings pull opens a held draft for an untiered key', () => {
+  withSaveRemote({ canonical: true }, ({ remote, ok, remoteMain, remoteFile, pull, assertNothingLeft }) => {
+    const main = remoteMain();
+    const before = branches(ok, remote);
+    const { result, calls } = pull({ number: 7 }, 'jobHistory=true');
+    assert.equal(result.status, 0, output(result));
+    const head = ok(remote, ['rev-parse', `refs/heads/${newSettingsBranch(before, branches(ok, remote))}`]);
+    assert.equal(ok(remote, ['rev-parse', `${head}^`]), main);
+    assert.deepEqual(changedPaths(ok, remote, main, head), [SETTINGS_PATH]);
+    assert.deepEqual(JSON.parse(remoteFile(head, SETTINGS_PATH)), JSON.parse(settingsText({ jobHistory: true })));
+    openedLines(result, 7, head);
+    const created = prCalls(calls, 'create');
+    assert.equal(created.length, 1, JSON.stringify(calls));
+    assert.ok(created[0].args.includes('--draft'), created[0].args.join(' '));
+    assertNothingLeft('after the pull');
+  });
+});
+
+// new behaviour
+test('settings pull refuses a seat address or a change that is not held', () => {
+  withSaveRemote({ canonical: true }, ({ remote, ok, pull, assertNothingLeft }) => {
+    const before = ok(remote, ['for-each-ref']);
+    // A seat setting is saved on main, and a Tier 2 tightening is clear, so neither needs a pull request.
+    const seat = pull({}, 'seat.claude.explorer.model=haiku');
+    assert.notEqual(seat.result.status, 0, output(seat.result));
+    assert.ok(output(seat.result).includes('seat.claude.explorer.model'), `the seat address is not named: ${output(seat.result)}`);
+    assert.ok(output(seat.result).split('\n').some((line) => !line.startsWith('usage:') && /\bmain\b/.test(line)), `main is not named: ${output(seat.result)}`);
+    const tightening = pull({}, 'planApproval=true');
+    assert.notEqual(tightening.result.status, 0, output(tightening.result));
+    assert.ok(output(tightening.result).includes(NOT_HELD), output(tightening.result));
+    assert.deepEqual([...prCalls(seat.calls, 'create'), ...prCalls(tightening.calls, 'create')], [], 'a pull request was opened');
+    assert.equal(ok(remote, ['for-each-ref']), before, 'something was pushed');
+    assertNothingLeft('after the refusals');
+  });
+});
+
+// new behaviour
+test('settings pull reports a pushed branch, an unconfirmed pull request and a head mismatch', () => {
+  withSaveRemote({ canonical: true }, ({ remote, ok, pull, assertNothingLeft }) => {
+    // Each run pushes one new settings branch and exits `code`.
+    const pushed = (gh, code) => {
+      const before = branches(ok, remote);
+      const { result } = pull(gh, 'waitForOwner=when-needed');
+      assert.equal(result.status, code, output(result));
+      const branch = newSettingsBranch(before, branches(ok, remote));
+      return { result, branch, head: ok(remote, ['rev-parse', `refs/heads/${branch}`]) };
+    };
+    const lastLine = (result) => result.stdout.trimEnd().split('\n').at(-1);
+
+    const opened = pushed({ number: 7 }, 0);
+    openedLines(opened.result, 7, opened.head);
+
+    const unconfirmed = pushed({ number: null }, 1);
+    assert.equal(lastLine(unconfirmed.result), `Pushed ${unconfirmed.branch} to github.com/${CANONICAL}, but no pull request was confirmed: check that branch for a draft before running pull again`);
+    assert.ok(!output(unconfirmed.result).includes('status --pull'), `a status command without a known number: ${output(unconfirmed.result)}`);
+
+    const moved = pushed({ number: 9, head: 'f'.repeat(40) }, 1);
+    assert.equal(lastLine(moved.result), `Opened #9, but its head could not be confirmed: ${statusCommand(9)}`);
+
+    for (const { result } of [unconfirmed, moved]) {
+      assert.ok(!output(result).includes('approve-settings'), `an approval command for an unconfirmed head: ${output(result)}`);
+      assert.ok(!result.stdout.includes('Opened draft pull request'), result.stdout);
+    }
+    assertNothingLeft('after the receipts');
+  });
+});
+
+// new behaviour
+test('settings pull judges against main fetched now, not a stale tracking ref', () => {
+  withSaveRemote({ canonical: true }, ({ repo, remote, ok, remoteFile, advanceMain, pull, assertNothingLeft }) => {
+    const stale = ok(repo, ['rev-parse', 'refs/remotes/origin/main']);
+    // main moves on to plan approval on without the checkout fetching it, so only main fetched now makes turning it off
+    // a loosening; against the stale origin/main it changes nothing.
+    const main = advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ planApproval: true })));
+    const before = branches(ok, remote);
+    const { result } = pull({ number: 7 }, 'planApproval=false');
+    assert.equal(result.status, 0, output(result));
+    const head = ok(remote, ['rev-parse', `refs/heads/${newSettingsBranch(before, branches(ok, remote))}`]);
+    assert.equal(ok(remote, ['rev-parse', `${head}^`]), main, 'the branch is not built on main fetched now');
+    assert.deepEqual(JSON.parse(remoteFile(head, SETTINGS_PATH)), JSON.parse(settingsText({ planApproval: false })));
+    assert.ok(result.stdout.includes(`--base=${handPolicy(ok, remote, main, CANONICAL)}`), `the policy is not main's fetched now: ${result.stdout}`);
+    assert.equal(ok(repo, ['rev-parse', 'refs/remotes/origin/main']), stale, 'the pull moved origin/main');
+    assertNothingLeft('after the pull');
+  });
+});
+
+// new behaviour
+test('settings pull on an adopter without a gate points structural keys to the update guide and prints no approval command', () => {
+  const adopter = 'owner/adopter';
+  withSaveRemote({ github: adopter, gate: 'none' }, ({ repo, remote, ok, remoteFile, advanceMain, pull, assertNothingLeft }) => {
+    const main = advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ planApproval: true })));
+    assert.equal(ok(remote, ['ls-tree', main, '--', GATE_PATH]), '', 'main carries a gate');
+    const before = branches(ok, remote);
+    const { result, calls } = pull({ number: 7 }, 'planApproval=false', 'greptile=true');
+    assert.equal(result.status, 0, output(result));
+    const head = ok(remote, ['rev-parse', `refs/heads/${newSettingsBranch(before, branches(ok, remote))}`]);
+    assert.deepEqual(changedPaths(ok, remote, main, head), [SETTINGS_PATH]);
+    assert.deepEqual(JSON.parse(remoteFile(head, SETTINGS_PATH)), JSON.parse(settingsText({ planApproval: false, greptile: true })));
+    const created = prCalls(calls, 'create');
+    assert.equal(created.length, 1, JSON.stringify(calls));
+    assert.equal(flagValue(created[0].args, '--repo'), `github.com/${adopter}`);
+    assert.ok(String(created[0].body).includes(PLAN_OFF_EFFECT), String(created[0].body));
+    assert.ok(result.stdout.includes(PLAN_OFF_EFFECT), result.stdout);
+    // The structural key's pointer stands in place of the approval command, as the receipt's last line.
+    assert.equal(openedLines(result, 7, head).at(-1), POINTER, result.stdout);
+    assert.ok(!output(result).includes('approve-settings'), `an approval command for an adopter's structural key: ${output(result)}`);
+    assertNothingLeft('after the pull');
   });
 });
