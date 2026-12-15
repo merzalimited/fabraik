@@ -255,8 +255,11 @@ esac
     for (const name of tools) executable(join(bin, name), `#!/bin/sh\nexec "${commandPath(name)}" "$@"\n`);
     if (options.main) {
       // The first `rm` may be a guard that looks up the next `rm` on PATH, and on the stub folder alone that is this stub again.
-      const hostPath = spawnSync(/** @type {string} */ (SHELL), ['-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout;
-      executable(join(bin, 'rm'), `#!/bin/sh\nPATH='${hostPath.replaceAll("'", "'\\''")}' exec "${commandPath('rm')}" "$@"\n`);
+      // A relative entry is dropped because it would resolve from the hook's working directory, where `../bin` is the stub folder.
+      const hostPath = spawnSync(/** @type {string} */ (SHELL), ['-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout
+        .split(':').filter((entry) => entry.startsWith('/')).join(':');
+      const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+      executable(join(bin, 'rm'), `#!/bin/sh\nPATH=${quoted(hostPath)} exec ${quoted(commandPath('rm'))} "$@"\n`);
     }
     if (options.lfs === 'installed' || options.lfs === 'absent') lfsWrappers(bin, options.lfs);
 
