@@ -178,12 +178,10 @@ as [the visual reference](../../resume/references/visual.md#driving-visual-work-
   one for each other add-on and "Change an add-on to open a pull request." The solid button is off. Turn one runtime off:
   the other runtime's toggle can no longer be pressed, cross-family review turns off and cannot be turned on, and the line
   "A project runs at least one runtime. Cross-family review needs both, so it is off." shows. Turn it back on, then
-  choose
-  Cross-family review On again before changing Greptile, since turning a runtime back on leaves it off, or the button
-  counts two changes. Then change Greptile: the button reads "Open pull request with 1 change". A runtime with a seat
+  choose Cross-family review On again before changing Greptile, since turning a runtime back on leaves it off, or the
+  button counts two changes. Then change Greptile: the button reads "Open pull request with 1 change". A runtime with a seat
   that holds a saved change takes no press while it is on, and a line under the toggles names the seat. Capture as
-  `<slice>-settings-addons-editor`. Press Esc:
-  the editor closes and focus returns to "Open pull request"; `$R/gh-calls.log` holds no `pr create` yet. Open the editor
+  `<slice>-settings-addons-editor`. Press Esc: the editor closes and focus returns to "Open pull request"; `$R/gh-calls.log` holds no `pr create` yet. Open the editor
   again, change Greptile and press the solid button: "Opening the pull request", then a pull line, and with this
   stand-in's adopter origin the receipt adds "This draft holds only the settings change. Its checks cannot pass until a
   job follows "Settings chosen at install" in the update guide on its branch." That line is gone after Refresh while the
