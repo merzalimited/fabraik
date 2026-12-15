@@ -20,6 +20,10 @@ for the owner's yes, except a job a Herdr coordinator starts, which ignores the 
 | [Keys](#keys) | Every key's accepted values, default when left out and purpose |
 | [Merging on evidence](#merging-on-evidence) | What `on-screen` and `when-needed` let through, and the pages that hold their rules |
 | [Changes past Tier 2](#changes-past-tier-2) | What holds a pull request's settings change for the owner's approval, and what that hold does not stop |
+| [Propose a change with pull](#propose-a-change-with-pull) | How a change past Tier 2 becomes a held draft pull request, and what it prints |
+| [Take back a tightening with undo](#take-back-a-tightening-with-undo) | How a tightening a `main` save recorded is proposed back |
+| [Read a pull request with status](#read-a-pull-request-with-status) | The statuses of a settings pull request |
+| [Keys with no tier](#keys-with-no-tier) | Which keys `main` refuses, and the pointer to `pull` |
 | [One push destination](#one-push-destination) | The remote configuration a run refuses |
 
 ## Keys
@@ -76,7 +80,7 @@ only the fresh review and the published body show that it is true. A Herdr job i
 A settings change that tightens `waitForOwner`, turns `planApproval` on, removes `claudeReviewFallback`, changes
 `supplementalReviewer` or changes a seat override in `seats` is Tier 2, and `main` takes it directly. Every other change, a loosening, an add-on, an untiered
 key or an unknown key included, is past Tier 2 and reaches `main` only through a pull request that carries the owner's
-approval of that exact change. A direct push of it is refused.
+approval of that exact change. A direct push of it is refused. `node scripts/settings.mjs pull` opens that pull request.
 
 A pull request whose settings file differs from fetched `main`'s by such a change holds under the `settings` wait
 reason. `gh pr ready` and `gh pr merge` refuse it in every session, and a Herdr job's merge route holds it with the
@@ -93,6 +97,84 @@ asks again. Every merge, `--auto` or not, names the judged head with `--match-he
 > `main` after a pull request joins the merge queue is not judged again. A commit pushed to a pull request after its
 > auto-merge is armed is not judged again either. No hardware or keychain signing path exists
 > to make the approval a separate identity.
+
+### Propose a change with pull
+
+`node scripts/settings.mjs pull <key>=<value|default> ...` takes the same changes as `main`, except a seat address, which
+it refuses with a pointer to `main`. It acts only on the repository it runs in.
+
+1. It fetches `main` from `origin` now, never moving `origin/main`, and judges the batch as the one settings file it
+   gives, so a change valid only beside another in the batch is admitted. It refuses a batch that `main`'s classifier does
+   not hold for the owner, saying that nothing needs a pull request and that `main` takes it.
+2. From a disposable copy of `main` it commits that settings file alone, pushes the commit to a new branch
+   `settings/<16 hex>` with no hook, no tag and no force, and opens a draft pull request of it against `main`. It reads
+   no GitHub status first, and it never touches `main`'s push gate.
+3. It reads the pull request back and prints, for each changed key, `<key>: <old> -> <new>` and a line saying what the
+   new value does, drawn from the table above, then one outcome:
+
+| Outcome printed | Exit |
+|---|---|
+| `Opened draft pull request #<n> at <head>`, the `status` command, then the approval command | 0 |
+| `Pushed settings/<hex> to <repository>, but no pull request was confirmed: check that branch for a draft before running pull again` | 1 |
+| `Opened #<n>, but its head could not be confirmed`, with the `status` command | 1 |
+
+A refused batch, or a push that fails, exits 1 with the reason on stderr and no pull request. Check the repository for the
+branch before running `pull` again after a failed push or an unconfirmed pull request: the command never deletes a remote
+branch.
+
+The printed approval command is preceded by `git fetch origin`, because `approve-settings` does not fetch. The order is the
+draft, `git fetch origin`, the owner's `approve-settings`, `gh pr ready`, the pull request's checks and the merge. A
+change to `waitForOwner` in a repository with `herdr` on also prints that Herdr jobs ignore it and keep their
+`show-me-first` hold.
+
+In an adopter, `runtimes`, `herdr`, `greptile`, `docSweep` and `docsSite` also install or remove files. For them `pull`
+opens the draft with only the settings change, prints no approval command and says to follow "Settings chosen at install"
+in [Update an install](INSTALL-UPDATE.md#settings-chosen-at-install) on the branch before CI can pass, then to approve
+the head that results. The canonical repository's required checks have not been run against each of these keys, so this
+manual states no result for them.
+
+### Take back a tightening with undo
+
+A `main` save that tightens `waitForOwner`, `planApproval` or `claudeReviewFallback` records each such key's prior
+effective value in its commit message, as `Settings-Prior: <key>=<JSON value>`, and prints the line
+`Undo the tightening with: node scripts/settings.mjs undo <40 hex>` on stderr. Its stdout stays `Saved to main as <commit>`.
+
+`node scripts/settings.mjs undo <40 hex>` accepts only a commit that has one parent and is in `main`'s history as fetched
+now, whose every `Settings-Prior` key is one of those three, once each, and really tightened between the commit's parent
+and the commit, with the recorded value the one its parent held. It refuses where `main` no longer holds the commit's
+value of a key. Paths the commit changed outside the settings file do not matter. It then runs `pull` for only those keys,
+restoring their prior values, so the loosening waits for the owner like any other and prints the same outcomes. A refusal
+exits 1 with the reason on stderr, before anything is pushed.
+
+### Read a pull request with status
+
+`node scripts/settings.mjs status --pull=<n>` reads pull request `<n>` of `origin`'s repository, which must be from that
+repository and based on `main`. It fetches `main` and the pull request's head into private refs, requires the head to be
+the one GitHub reports, removes the refs and moves no `origin` ref. It prints `<key>: <old> -> <new>` for each key whose
+effective value the pull request changes, measured from where its head left `main` (from the merge commit's first parent
+for a merged pull request), then one line, `Pull request #<n>: <status>`:
+
+| Status | Meaning | Exit |
+|---|---|---|
+| `pending` | The pull request is open. The line adds `hold: owed`, `hold: approved` or `hold: none`. With the first two it names the head and the policy: owed until the owner's approval of that head names the current policy, approved once it does. `none` means `main`'s classifier holds nothing | 0 |
+| `applied` | The pull request merged and `main` now holds every proposed value | 0 |
+| `merged-not-read-back` | The pull request merged, but its merge commit is not in `main`'s history or `main` no longer holds a proposed value, as after a later revert | 0 |
+| `closed` | The pull request closed without merging | 0 |
+| `no-settings-change` | The pull request changes no setting | 1 |
+
+A read that fails, a head that moved since GitHub reported it, a pull request from another repository or not based on
+`main`, or a private ref that could not be removed exits 1 with the reason on stderr and nothing on stdout. `status`
+never prints an approval command, so it cannot send an adopter to approve a head whose files are not yet prepared.
+
+### Keys with no tier
+
+`version`, `deliveryLane`, `coordinator`, `externalReviewUnavailable` and `jobHistory` have no tier, and `main` refuses a batch that
+changes one, naming `node scripts/settings.mjs pull`. `pull` opens them as a held draft like any other change past Tier 2.
+`main` refuses a batch whole, so a refused key saves nothing beside it.
+
+`pull` and `undo` are held by the same accident-catcher as the approval above. An agent's plain call opens only a draft
+that still waits for the owner's approval of its exact head. Nothing here stops an agent that bypasses the hooks, acts
+under the shared login or writes the approval itself.
 
 ## One push destination
 
