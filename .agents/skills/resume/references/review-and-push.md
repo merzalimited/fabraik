@@ -209,6 +209,8 @@ that block as saved, with any screenshot inline, then blocks 6 and 7.
    [Claude Code](review-routes.md#claude-code-primary-fallback) or
    [Antigravity](review-routes.md#antigravity-claude-fallback) primary fallback, write a standalone sentence in Review
    findings identifying who completed the review and which family was unavailable and why.
+   For an [owner-approved](review-routes.md#owner-approved-primary-fallback) one, the sentence also says the owner
+   approved it.
    Copy that sentence verbatim into this block. Keep the structured fallback line only in its declaration slot.
    Where nothing else fills this block, write `Nothing`.
 4. **Risk:** the `Undo:` and `Reach:` lines whole, with any sentence that follows them.

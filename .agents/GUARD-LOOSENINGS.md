@@ -650,3 +650,15 @@ and reports inert only for a verdict that binds the pinned commits`, `ANTI-REGRE
 the inert fast path only when docs_check succeeded and every shard was skipped` and `ANTI-REGRESSION: no suite job or
 suite step masks a failure with continue-on-error` in `scripts/lib/ci-gate.test.mjs` pin it. This grants no other
 required-check permission.
+
+Fifty-sixth, on card #168 the owner approved clearing only the reviewer part of `check` on a primary fallback
+declaration whose cause is `owner-approved`, where before only `quota`, `login` and `service` cleared it. It covers a
+primary that could not review for a cause outside those outages, after the owner approved the stand-in. The line,
+completing seats, tiers, sign-off forms, Antigravity model rule, visibility and matching checks are those of the
+twelfth, nineteenth, twenty-first, thirty-ninth and forty-sixth entries. The judgement checks only the shape of this
+account-controlled declaration: it cannot tell whether the owner approved. The stand-in verifies the refusal and the
+approval from the private record the job gives it. Any other cause holds `check`. It never clears `sign-off` or
+`show-me-first`, and every other hold still applies. `ANTI-REGRESSION: an owner-approved reviewer fallback clears only
+the routine review hold` in `scripts/lib/merge-evidence.test.mjs` and `ANTI-REGRESSION: board waits accepts current
+saved sign-off fallback for pull request delivery` in `scripts/lib/board-cli.test.mjs` pin these bounds. This grants no
+other permission.

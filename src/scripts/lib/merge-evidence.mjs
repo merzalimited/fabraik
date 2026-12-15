@@ -473,8 +473,10 @@ export function withHolds(reasons, { level, onScreen, marked, settingsHeld = fal
 const COUNT = String.raw`(0|[1-9]\d*)`;
 const REVIEW_LINE = new RegExp(`^Review: tier=(document|code|sign-off) rounds=${COUNT} raised=${COUNT} fixed=${COUNT} dismissed=${COUNT} deferred=${COUNT}`
   + `(?: greptile_rounds=${COUNT} greptile_raised=${COUNT} greptile_true=${COUNT})?$`);
-const FALLBACK_LINE = /^Primary review fallback: completed=(?:codex unavailable=claude-code|claude-code unavailable=codex) cause=(?:quota|login|service) evidence=([\s\S]*)$/u;
-const ANTIGRAVITY_FALLBACK_LINE = /^Primary review fallback: completed=antigravity model=(\S+) unavailable=claude-code cause=(?:quota|login|service) evidence=([\s\S]*)$/u;
+// `owner-approved` is the job's own claim that the owner approved the stand-in; the reviewer verifies it, as it does an outage.
+const FALLBACK_CAUSE = '(?:quota|login|service|owner-approved)';
+const FALLBACK_LINE = new RegExp(String.raw`^Primary review fallback: completed=(?:codex unavailable=claude-code|claude-code unavailable=codex) cause=${FALLBACK_CAUSE} evidence=([\s\S]*)$`, 'u');
+const ANTIGRAVITY_FALLBACK_LINE = new RegExp(String.raw`^Primary review fallback: completed=antigravity model=(\S+) unavailable=claude-code cause=${FALLBACK_CAUSE} evidence=([\s\S]*)$`, 'u');
 const GREPTILE_OWNER_SKIP = 'Greptile review: skipped by owner';
 const INVISIBLE_EVIDENCE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 // A plain opening character keeps hidden markup or formatting from standing in for an outage observation.
