@@ -594,6 +594,11 @@ function settingToggle(t, id, group, name, on, off, onChoose, marked = false) {
     .when(marked, (el) => el.child(roleChip(t, t.ansi5, PULL_NOTE).when(on, (chip) => chip.text_color(t.foreground))));
 }
 
+// A part of a group's foot on `popover`, under a border, with a 3 wide left bar in `bar`.
+const footPart = (t, bar, ...children) => h_flex().w_full().items_stretch().bg(t.popover).border_t(1).border_color(t.border)
+  .child(div().flex_none().w(3).bg(bar))
+  .child(v_flex().flex_1().min_w(0).px(14).py(11).gap(8).children(children));
+
 // What a running save or pull request says, beside the spinner.
 const savingLine = (t, text) => h_flex().items_center().gap(6).text_color(ink(t, t.working))
   .child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)).child(text);
@@ -1291,13 +1296,20 @@ const sameValues = (names, a, b) => names.every((name) => String(a[name]) === St
 // The runtime a project's scope shows: the one chosen where the project runs it, else its first.
 const shownRuntime = (project, chosen) => (project.runtimes.includes(chosen) ? chosen : project.runtimes[0]);
 const NOT_CONFIRMED = "Save not confirmed: Refresh to see whether main changed before Retry.";
-// The project settings the view offers besides seats, in two groups, each in the order it is drawn and sent.
+// The project settings the view offers besides seats, in three groups, each in the order it is drawn and sent. The add-ons
+// are staged as text: the runtimes as the operand `settings-pull` takes, `claude`, `codex` or `claude,codex`.
+const ADDON_RUNTIMES = ["claude", "codex"];
+const ADDON_GROUP = { id: "addons", name: "Add-ons", note: "Changed by pull request with your sign-off.",
+  keys: ["runtimes", "herdr", "greptile", "docSweep", "docsSite", "crossFamilyReview"] };
 const CHOICE_GROUPS = [
   { id: "routes", name: "Review routes", note: "Running jobs read this at their next review.", keys: ["supplementalReviewer", "claudeReviewFallback"] },
   { id: "gates", name: "Owner gates", note: "Running jobs read this at delivery.", keys: ["waitForOwner", "planApproval"] },
+  ADDON_GROUP,
 ];
 const CHOICE_LABELS = new Map([["supplementalReviewer", "Supplemental reviewer"], ["claudeReviewFallback", "Claude fallback"],
-  ["waitForOwner", "Wait for you"], ["planApproval", "Plan approval"]]);
+  ["waitForOwner", "Wait for you"], ["planApproval", "Plan approval"], ["runtimes", "Runtimes"], ["herdr", "Herdr"], ["greptile", "Greptile"],
+  ["docSweep", "Docs sweep"], ["docsSite", "Docs site"], ["crossFamilyReview", "Cross-family review"]]);
+const ON_OFF = new Map([[true, ["On"]], [false, ["Off"]]]);
 // Each offered value of a toggled setting, with its word and its help line.
 const CHOICE_WORDS = {
   waitForOwner: new Map([["always", ["Always", "Every finished card waits for your yes."]],
@@ -1305,15 +1317,22 @@ const CHOICE_WORDS = {
     ["when-needed", ["When needed", "A card merges on its evidence unless a wait reason holds."]]]),
   planApproval: new Map([[true, ["Required", "Each plan waits for your approval before anything is built."]],
     [false, ["Off", "Builds start without your approval of the plan."]]]),
+  herdr: ON_OFF,
+  greptile: ON_OFF,
+  docSweep: ON_OFF,
+  docsSite: new Map([["off", ["Off"]], ["local", ["Local"]], ["online", ["Online"]]]),
+  crossFamilyReview: ON_OFF,
 };
 const PULL_NOTE = "requires protected PR + owner approval";
 const NEON_MODEL = "gemini-4-neon-high";
 // What main holds for `key`, as the reader's choices name a value: a fallback's model, a supplemental reviewer's runtime,
 // null for neither.
 const savedChoice = ({ values }, key) => (key === "claudeReviewFallback" ? values[key]?.model ?? null
-  : key === "supplementalReviewer" ? values[key]?.runtime ?? null : values[key]);
+  : key === "supplementalReviewer" ? values[key]?.runtime ?? null
+    : key === "runtimes" ? ADDON_RUNTIMES.filter((runtime) => values.runtimes.includes(runtime)).join(",") : values[key]);
 // The words for a value of `key`, whether a choice's or the settings file's own.
 function choiceText(key, value) {
+  if (key === "runtimes") return (Array.isArray(value) ? value : String(value).split(",")).map(runtimeName).join(", ");
   if (key === "claudeReviewFallback") return value?.model ?? value ?? "Off";
   if (key !== "supplementalReviewer") return CHOICE_WORDS[key].get(value)?.[0] ?? String(value);
   if (value === null) return "Default seat";
@@ -1338,8 +1357,12 @@ function fallbackName(model) {
 /** @param {Choice} choice */
 const isTightening = ({ direction }) => direction === "tighten";
 const choiceLabels = (choices) => listWords(choices.map(({ key }) => CHOICE_LABELS.get(key)));
+// Changes as "<Label>: <from> to <to>." sentences, the words a pull request line and the add-ons editor share.
+const changeText = (changes) => `${changes.map(({ key, from, to }) => `${CHOICE_LABELS.get(key)}: ${choiceText(key, from)} to ${choiceText(key, to)}`).join(". ")}.`;
 const flowKey = (project, group) => JSON.stringify([project.repository, group.id]);
 const SAVE_CHOICES = "Save to main";
+const BRANCH_WORK = "This draft holds only the settings change. Its checks cannot pass until a job follows \"Settings chosen at install\" in the update guide on its branch.";
+const LAST_RUNTIME = "A project runs at least one runtime. Cross-family review needs both, so it is off.";
 const OPEN_PULL = "Open protected settings pull request";
 const asSentence = (text) => `${text.replace(/\.$/, "")}.`;
 // Each settings pull request state's dot role and its words after "Pull request #<n> "; a pending one goes by its hold.
@@ -1362,12 +1385,12 @@ function pendingOf(repository) {
   return held;
 }
 // What `queue.mjs settings-pull` or `settings-undo` printed: the pull request's number, null where its branch was pushed and
-// no pull request was seen; undefined for no receipt.
+// no pull request was seen, and whether its branch needs more work; undefined for no receipt.
 function pullReceipt(stdout) {
   try {
-    const { pull, unconfirmed = false, warning = null } = JSON.parse(stdout);
+    const { pull, unconfirmed = false, warning = null, branchWork = false } = JSON.parse(stdout);
     return (pull === null || Number.isInteger(pull)) && (warning === null || typeof warning === "string")
-      ? { number: pull, unconfirmed: unconfirmed === true, warning } : undefined;
+      ? { number: pull, unconfirmed: unconfirmed === true, warning, branchWork: branchWork === true } : undefined;
   } catch {
     return undefined;
   }
@@ -1424,7 +1447,8 @@ function young(cache) {
  *   saving: boolean, attempt: string | null, receipt: boolean, capProblem: string | null, saveFailure: string | null,
  *   runtime: string | null, changedOnly: boolean, open: { repository: string, runtime: string, seat: string } | null,
  *   escaped: { repository: string, runtime: string, seat: string } | null, turns: Handle | null, drafts: Map<string, Record<string, unknown>>, seatSave: SeatSave | null,
- *   choices: Map<string, Record<string, ChoiceValue>>, flows: Map<string, ChoiceFlow>, held: Map<string, HeldPull>, pulls: Map<string, ProjectPulls>, landed: string | null }} SettingsState The Settings view's state. */
+ *   choices: Map<string, Record<string, ChoiceValue>>, flows: Map<string, ChoiceFlow>, held: Map<string, HeldPull>, pulls: Map<string, ProjectPulls>, landed: string | null,
+ *   editing: string | null, branchWork: Set<string> }} SettingsState The Settings view's state: `editing` the repository whose add-ons editor is open, `branchWork` the `<repository>#<number>` of each pull request whose opening receipt said its branch needs more work. */
 /** @typedef {string | boolean | null} ChoiceValue A setting's value as the reader's choices name it. */
 /** @typedef {{ key: string, from: ChoiceValue, to: ChoiceValue, tier?: number, direction?: string | null }} Choice A staged choice: main's value, the one chosen and the reader's judgement of it, none where it gave none. */
 /** @typedef {{ running: string | null, receipt: { commit: string, warning: string | null, undo: boolean, sent: Choice[] } | null, failure: { step: "save" | "open" | "undo", line: string, waiting: boolean } | null, warning: string | null }} ChoiceFlow What a group's latest press is doing or ended with: `running` its words while it runs, `receipt` the save that stands, `failure.waiting` while a Refresh must land before the press is repeated, `warning` a problem reported after a pull request was opened. */
@@ -1514,6 +1538,9 @@ export default class Queue extends View {
     this.settingsEnd = trapped ? cx.focus_handle() : null;
     this.seatReturn = trapped ? cx.focus_handle() : null;
     this.resultFocus = trapped ? cx.focus_handle() : null;
+    // The add-ons button Esc and Cancel give the keyboard to, and the editor's first runtime toggle, which opening it does.
+    this.addonReturn = trapped ? cx.focus_handle() : null;
+    this.addonFirst = trapped ? cx.focus_handle() : null;
     // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc, and in Settings for Tab.
     if (this.overlay !== null) (this.settingsFocus ?? this.focusHandle).focus();
     // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's and the Settings view's own deeper
@@ -1912,7 +1939,7 @@ export default class Queue extends View {
     const settings = { read: null, failure: null, reading: false, scope: typeof this.repository === "string" ? this.repository : null, box: InputState.new({ placeholder: "off or a number" }),
       capRead: null, saving: false, attempt: null, receipt: false, capProblem: null, saveFailure: null,
       runtime: null, changedOnly: false, open: null, escaped: null, turns: null, drafts: new Map(), seatSave: null,
-      choices: new Map(), flows: new Map(), held: new Map(), pulls: new Map(), landed: null };
+      choices: new Map(), flows: new Map(), held: new Map(), pulls: new Map(), landed: null, editing: null, branchWork: new Set() };
     settings.box.on("submit", (_event, cx) => this.saveCap(cx));
     return settings;
   }
@@ -1929,7 +1956,10 @@ export default class Queue extends View {
   readSettings(cx, refreshed = false) {
     const settings = this.settings;
     settings.reading = true;
-    if (refreshed) for (const pulls of settings.pulls.values()) pulls.due = true;
+    if (refreshed) {
+      for (const pulls of settings.pulls.values()) pulls.due = true;
+      settings.branchWork.clear();
+    }
     cx.notify();
     cx.spawn(async (cx) => {
       const { failure, stdout } = await this.run("settings-read");
@@ -2188,6 +2218,8 @@ export default class Queue extends View {
         if (this.closed) return;
         if (undoing) flow.receipt = null;
         else this.keepChoices(project, (each) => !group.keys.includes(each));
+        if (group === ADDON_GROUP) settings.editing = null;
+        if (opened?.branchWork) settings.branchWork.add(`${project.repository}#${number}`);
         flow.warning = opened?.warning ?? null;
         this.landOn(`pull ${number}`);
       } else {
@@ -2203,6 +2235,29 @@ export default class Queue extends View {
       this.loadPulls(cx);
       cx.notify();
     });
+  }
+
+  // Opens the add-ons editor of `project`, collapsing an open seat, and gives its first runtime toggle the keyboard.
+  openAddons(project, cx) {
+    if (this.settings.open !== null) this.collapseSeat(cx);
+    this.settings.editing = project.repository;
+    this.addonFirst.focus();
+    cx.notify();
+  }
+
+  // Closes the add-ons editor, keeping its changes, and gives its button the keyboard.
+  closeAddons(cx) {
+    this.settings.editing = null;
+    this.addonReturn.focus();
+    cx.notify();
+  }
+
+  // Toggles `runtime` among the runtimes `project` would run; one runtime turns cross-family review off with it.
+  chooseRuntime(project, runtime, cx) {
+    const chosen = this.choiceValue(project, "runtimes").split(",");
+    const next = ADDON_RUNTIMES.filter((each) => chosen.includes(each) !== (each === runtime)).join(",");
+    this.setChoice(project, ADDON_GROUP, "runtimes", next, cx);
+    if (!next.includes(",")) this.setChoice(project, ADDON_GROUP, "crossFamilyReview", false, cx);
   }
 
   // Saves the cap the box holds, or `value` where Retry sends the one that failed: a value that is neither `off` nor a whole
@@ -2261,10 +2316,12 @@ export default class Queue extends View {
     return seat === undefined ? undefined : { project, seat };
   }
 
-  // Collapses the open seat where the scope, the runtime shown, the Changed only filter or a read leaves it undrawn, so Esc
-  // finds no hidden seat to collapse.
+  // Collapses the open seat where the scope, the runtime shown, the Changed only filter or a read leaves it undrawn, and
+  // closes the add-ons editor where the scope or a read leaves it undrawn, so Esc finds neither hidden.
   collapseHidden(cx) {
     const settings = this.settings;
+    const editor = settings.read?.projects.find((found) => found.repository === settings.editing && found.problem === undefined && Array.isArray(found.choices));
+    if (editor === undefined || settings.scope !== settings.editing) settings.editing = null;
     if (settings.open === null) return;
     const open = this.openSeat();
     const drawn = open !== undefined && settings.scope === open.project.repository && shownRuntime(open.project, settings.runtime) === open.seat.runtime
@@ -2278,6 +2335,7 @@ export default class Queue extends View {
     const settings = this.settings;
     settings.turns?.release();
     settings.turns = null;
+    settings.editing = null;
     settings.open = { repository: project.repository, runtime: seat.runtime, seat: seat.seat };
     if (settingNames(project, seat).includes("maxTurns")) {
       const box = InputState.new({ placeholder: "Turns" });
@@ -2812,7 +2870,7 @@ export default class Queue extends View {
   }
 
   // Esc ends a drag, closes the sheet, is consumed during its exit, in Settings collapses the open seat, giving the keyboard to
-  // its Edit, or closes this copy's overlay. In Decisions c clears the digest, and j selects the next waiting card and k the
+  // its Edit, or closes the add-ons editor, giving the keyboard to its button, or closes this copy's overlay. In Decisions c clears the digest, and j selects the next waiting card and k the
   // one before, stopping at each end, with no modifier held; none of them acts while an input holds the keyboard, where it
   // is typed text, or while the sheet is open, which keeps every key from the view beneath.
   keyDown({ key, modifiers }, cx) {
@@ -2824,7 +2882,8 @@ export default class Queue extends View {
         this.settings.escaped = this.settings.open;
         this.collapseSeat(cx);
         this.seatReturn.focus();
-      } else if (this.overlay !== null) this.closeView();
+      } else if (this.view === "settings" && this.settings.editing !== null) this.closeAddons(cx);
+      else if (this.overlay !== null) this.closeView();
       return;
     }
     if (this.view !== "decisions" || this.state.kind !== "read") return;
@@ -3647,7 +3706,8 @@ export default class Queue extends View {
         .when(shown.length === 0, (el) => el.child(mutedLine(t, `No ${runtimeName(runtime)} seat differs from its release default.`).px(12).py(10)))
         .children(shown.map((seat, index) => this.seatRow(t, project, seat, staged.has(seat), open?.seat === seat, off)
           .when(index < shown.length - 1, (el) => el.border_b(1).border_color(t.border)))),
-      ...(Array.isArray(project.choices) ? CHOICE_GROUPS.flatMap((group) => [this.settingsHeading(t, group.name, group.note), this.choiceCard(t, project, group, off)])
+      ...(Array.isArray(project.choices) ? CHOICE_GROUPS.flatMap((group) => [this.settingsHeading(t, group.name, group.note),
+        group === ADDON_GROUP ? this.addonsCard(t, project) : this.choiceCard(t, project, group, off)])
         : [this.problemNote(t, typeof project.clone === "string"
           ? `${project.folder}'s Home runs a Fabraik release that cannot open settings pull requests from here. Update the Home first.`
           : `${project.folder} runs a Fabraik release that cannot open settings pull requests from here. Update it first.`)]),
@@ -3668,13 +3728,14 @@ export default class Queue extends View {
     return [
       ...(failure === null ? [] : [this.problemNote(t, `Problem: settings pull requests could not be read: ${asSentence(failure)} Refresh to try again.`)]),
       ...(more === 0 ? [] : [mutedLine(t, `${plural(more, "more open settings pull request")} ${more === 1 ? "is" : "are"} not shown here.`).text_size(12)]),
-      ...this.pullsIn(project).map((pull) => this.pullLine(t, pull)),
+      ...this.pullsIn(project).map((pull) => this.pullLine(t, project, pull)),
     ];
   }
 
   // A settings pull request's line: a dot in its state's role, its state, the changes the view has words for with a word for
-  // any other, and, where the read gave its address, the control that opens it.
-  pullLine(t, pull) {
+  // any other, the branch work line where its opening receipt gave it, and, where the read gave its address, the control that
+  // opens it.
+  pullLine(t, project, pull) {
     const spot = `pull ${pull.number}`;
     const landed = this.settings.landed === spot;
     const unread = pull.problem !== undefined;
@@ -3683,14 +3744,15 @@ export default class Queue extends View {
       : `Pull request #${pull.number} ${state}`;
     const changes = pull.changes ?? [];
     const known = changes.filter(({ key }) => CHOICE_LABELS.has(key));
-    const details = [...(known.length === 0 ? [] : [`${known.map(({ key, from, to }) => `${CHOICE_LABELS.get(key)}: ${choiceText(key, from)} to ${choiceText(key, to)}`).join(". ")}.`]),
+    const details = [...(known.length === 0 ? [] : [changeText(known)]),
       ...(pull.other === true || known.length < changes.length ? ["Other settings change too."] : [])];
     const linked = typeof pull.url === "string";
     return h_flex().w_full().items_start().gap(8)
       .child(div().flex_none().size(6).mt(6).rounded(3).bg(t[role]))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(this.resultLine(t, unread ? "alert" : "status", text, landed && !linked))
-        .when(details.length > 0, (el) => el.child(mutedLine(t, details.join(" ")).text_size(12))))
+        .when(details.length > 0, (el) => el.child(mutedLine(t, details.join(" ")).text_size(12)))
+        .when(this.settings.branchWork.has(`${project.repository}#${pull.number}`), (el) => el.child(mutedLine(t, BRANCH_WORK).text_size(12))))
       .when(linked, (el) => el.child(controlButton(t, `fabraik-queue-settings-pull-${pull.number}`, `View pull request #${pull.number}`,
         (_event, cx) => cx.open_url(pull.url)).when(landed, (button) => button.track_focus(this.resultFocus))));
   }
@@ -3744,6 +3806,70 @@ export default class Queue extends View {
     return [toggles(label, [...CHOICE_WORDS[key]].map(([to, [word]]) => [to, word])), help(`${CHOICE_WORDS[key].get(value)?.[1] ?? ""}${herdr}`)];
   }
 
+  // A group's press: the view takes the keyboard as it starts, since the press may disable or remove its own control.
+  pressing(act) {
+    return (_event, cx) => { this.takeKeyboardInSettings(); act(cx); };
+  }
+
+  // The failure line of a group's press, an alert in `blocked`'s text shade that takes the keyboard where its press landed on it.
+  failedLine(t, key, line) {
+    return this.resultLine(t, "alert", line, this.settings.landed === `${key} failure`).text_color(ink(t, t.blocked));
+  }
+
+  // The Add-ons card: the values main holds in a 166 wide label column, then its foot.
+  addonsCard(t, project) {
+    return v_flex().w_full().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
+      .child(v_flex().w_full().p(12).gap(8).children(ADDON_GROUP.keys.map((key) => h_flex().w_full().items_start().gap(12)
+        .child(div().flex_none().w(166).text_color(t.muted).child(CHOICE_LABELS.get(key)))
+        .child(div().flex_1().min_w(0).child(choiceText(key, savedChoice(project, key)))))))
+      .children(this.choiceFooter(t, project, ADDON_GROUP));
+  }
+
+  // The Add-ons foot under its pull request lines: at rest the button that opens the editor and what is chosen; open, one
+  // control for each add-on, what would change and the press that opens one pull request with every change. The bar is
+  // `blocked` after a failure, `ansi5` while something differs.
+  addonEnd(t, project) {
+    const settings = this.settings;
+    const key = flowKey(project, ADDON_GROUP);
+    const staged = this.stagedChoices(project, ADDON_GROUP);
+    const failure = settings.flows.get(key)?.failure;
+    const stop = settings.held.get(key) ?? (failure?.step === "open" ? failure : undefined);
+    const off = this.writing();
+    const bar = stop !== undefined ? t.blocked : staged.length > 0 ? t.ansi5 : t.border;
+    const failed = stop === undefined ? [] : [this.failedLine(t, key, stop.line)];
+    if (settings.editing !== project.repository) {
+      return footPart(t, bar, h_flex().w_full().flex_wrap().items_center().gap(8)
+        .child(controlButton(t, "fabraik-queue-addons-edit", "Open pull request", this.pressing((cx) => this.openAddons(project, cx)), off)
+          .accessibility_label("Open pull request, choose add-on changes").track_focus(this.addonReturn))
+        .child(mutedLine(t, staged.length === 0 ? "Choose the changes first. Nothing opens until you confirm." : `${plural(staged.length, "change")} chosen, not sent yet.`)
+          .text_size(12)), ...failed);
+    }
+    const chosen = this.choiceValue(project, "runtimes").split(",");
+    const one = chosen.length === 1;
+    const flag = (each) => settingField(t, CHOICE_LABELS.get(each), settingToggles([...CHOICE_WORDS[each]].map(([to, [word]]) => settingToggle(t,
+      `fabraik-queue-choice-${each}-${to}`, CHOICE_LABELS.get(each), word, this.choiceValue(project, each) === to,
+      off || (each === "crossFamilyReview" && one && to === true), (cx) => this.setChoice(project, ADDON_GROUP, each, to, cx)))));
+    const runtimes = ADDON_RUNTIMES.map((runtime, index) => {
+      const on = chosen.includes(runtime);
+      const toggle = settingToggle(t, `fabraik-queue-choice-runtimes-${runtime}`, "Runtimes", runtimeName(runtime), on, off || (on && one),
+        (cx) => this.chooseRuntime(project, runtime, cx));
+      return index === 0 ? toggle.track_focus(this.addonFirst) : toggle;
+    });
+    return footPart(t, bar,
+      settingField(t, "Runtimes", v_flex().flex_1().min_w(0).gap(6).child(settingToggles(runtimes))
+        .when(one, (el) => el.child(mutedLine(t, LAST_RUNTIME).text_size(12)))),
+      ...["herdr", "greptile", "docSweep", "docsSite", "crossFamilyReview"].map(flag),
+      staged.length === 0 ? mutedLine(t, "Change an add-on to open a pull request.").text_size(12) : div().text_size(12).child(changeText(staged)),
+      ...failed,
+      h_flex().w_full().flex_wrap().items_center().gap(8)
+        .child(solidButton(t, "fabraik-queue-addons-open", stop !== undefined ? "Retry" : staged.length === 0 ? "Open pull request"
+          : `Open pull request with ${plural(staged.length, "change")}`, this.pressing((cx) => this.openPull(project, ADDON_GROUP, null, cx)),
+        off || staged.length === 0 || settings.reading || stop?.waiting === true)
+          .when(stop !== undefined, (el) => el.accessibility_label("Retry: Open pull request")))
+        .child(ghostButton(t, "fabraik-queue-addons-cancel", "Cancel", this.pressing((cx) => { this.discardChoices(project, ADDON_GROUP, cx); this.closeAddons(cx); }), off)
+          .accessibility_label("Cancel add-on changes")));
+  }
+
   // The foot of a group's card: its pull request lines; while its press runs, only what runs; else the last save's receipt, with
   // Undo where the save can be undone, over the staged choices. Those name one direction and hold one action: what main takes
   // is saved first, and the rest then goes by pull request. Each part has a 3 wide left bar in its state's role.
@@ -3751,18 +3877,17 @@ export default class Queue extends View {
     const settings = this.settings;
     const key = flowKey(project, group);
     const { running = null, receipt = null, failure = null, warning = null } = settings.flows.get(key) ?? {};
-    const part = (bar, ...children) => h_flex().w_full().items_stretch().bg(t.popover).border_t(1).border_color(t.border)
-      .child(div().flex_none().w(3).bg(bar))
-      .child(v_flex().flex_1().min_w(0).px(14).py(11).gap(8).children(children));
+    const part = (bar, ...children) => footPart(t, bar, ...children);
     const muted = (text) => mutedLine(t, text).text_size(12);
-    const failed = (line) => this.resultLine(t, "alert", line, settings.landed === `${key} failure`).text_color(ink(t, t.blocked));
-    const press = (act) => (_event, cx) => { this.takeKeyboardInSettings(); act(cx); };
+    const failed = (line) => this.failedLine(t, key, line);
+    const press = (act) => this.pressing(act);
     const off = this.writing();
     const id = `fabraik-queue-${group.id}`;
     const pulls = this.pullsIn(project, group);
     const parts = pulls.length + (warning === null ? 0 : 1) === 0 ? []
-      : [part(t.border, ...pulls.map((pull) => this.pullLine(t, pull)), ...(warning === null ? [] : [this.problemNote(t, `Problem: ${warning}`)]))];
+      : [part(t.border, ...pulls.map((pull) => this.pullLine(t, project, pull)), ...(warning === null ? [] : [this.problemNote(t, `Problem: ${warning}`)]))];
     if (running !== null) return [...parts, part(t.working, savingLine(t, running).role("status"))];
+    if (group === ADDON_GROUP) return [...parts, this.addonEnd(t, project)];
     if (receipt !== null) {
       const undone = receipt.sent.filter(isTightening);
       parts.push(part(t.done,

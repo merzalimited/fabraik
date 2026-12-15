@@ -729,8 +729,8 @@ percent on a dragged card while a column would take it, as on a disabled button.
 
 Settings is one scrolling column of the settings the owner may change from the panel, under a pinned scope bar and above
 a fixed seats footer, which is drawn only while it has something to say. Its scopes are "This machine", which holds the
-cap on agents running at once, and each project the read lists, which holds that project's seats, its Review routes and
-its Owner gates. Nothing in it is drawn for a value that was not read.
+cap on agents running at once, and each project the read lists, which holds that project's seats, its Review routes, its
+Owner gates and its Add-ons. Nothing in it is drawn for a value that was not read.
 
 #### Theme roles
 
@@ -748,7 +748,7 @@ its Owner gates. Nothing in it is drawn for a value that was not read.
 | `dim` | A disabled control, Save included; the read time |
 | `border` | The outline of a card, a seat list, a toggle and an outlined control; the scope bar's and a seat row's lower edge; the footer's upper edge, a group footer part's and a setting's; the 3 wide left bar of a group footer's pull line part |
 | `working` | The text shade of "<n> not saved" and of the seats footer's naming line, the 3 wide left bar of the seats footer while it holds staged seats and of a group footer that saves or runs, the chip tint of Not saved yet, and the dot of an unconfirmed pull request and of one merged but not read back |
-| `ansi5` | The text shade of the pull request chip on its tint; the 3 wide left bar of a group footer that opens a pull request; the dot of a pull request that is pending or approved |
+| `ansi5` | The text shade of the pull request chip on its tint; the 3 wide left bar of a group footer that opens a pull request and of the Add-ons foot while a change is chosen; the dot of a pull request that is pending or approved |
 | `done` | The 3 wide left bar of a saved receipt, the seats' and a group's; the dot of an applied pull request |
 | `blocked` | The text shade of a failed save or pull request and its 3 wide left bar on the footer; a problem note's 2 wide left edge and, as its faint tint, its fill; the dot of a pull request that could not be read |
 | `hover` | An outlined or ghost control under the pointer |
@@ -769,7 +769,7 @@ The tolerated literals are the spacing, the sizes and the widths.
   - a pull line has 8 between its dot and its text and 2 between its lines.
 - Shapes:
   - a scope pill 28 high and of 14 radius;
-  - a seat row's name column 178 wide;
+  - a seat row's name column 178 wide and the Add-ons facts' label column 166 wide;
   - the cap box 84 wide;
   - a 10 radius for a card, the seat list and the seats footer, the panel's card radius;
   - a 3 wide bar for the open seat, a footer part and a saved receipt, and a 2 wide edge for a problem note;
@@ -802,7 +802,7 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
     latest read of them failed, the pull lines already drawn kept;
   - in `muted` at 12, "<n> more open settings pull requests are not shown here." ("1 more open settings pull request
     is not shown here.") where more are open than a read takes;
-  - the pull line of each pull request that proposes none of the four settings the groups hold, an unread one included.
+  - the pull line of each pull request that proposes none of the ten settings the groups hold, an unread one included.
 - The machine scope holds a card of one two-column row, the cap's label and helper at the left and the 84 wide cap box
   at the right. The box takes a number or `off` and saves on Enter, with no Save button. A value that is neither shows
   an inline "Problem:" note under the row and writes nothing. The cap's receipt reads "Saved on this machine. Applies
@@ -815,10 +815,11 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   saved" while it holds a draft. A project with one runtime shows "<project> runs <Runtime> only." in its place. At the
   right, the outlined toggle "Changed only (<n>)" filters the list to the seats that differ from their release
   default. A project that could not be read has no scope of its own to edit: the scope shows its problem note alone.
-- Under the seat list a project's scope holds two groups, each a section heading with its note over one setting card, in
+- Under the seat list a project's scope holds three groups, each a section heading with its note over one card, in
   this order: "Review routes", "Running jobs read this at their next review.", holding Supplemental reviewer and Claude
-  fallback; and "Owner gates", "Running jobs read this at delivery.", holding Wait for you and Plan approval. A
-  project whose Fabraik release cannot open settings pull requests from here shows, in place of both groups, the problem
+  fallback; "Owner gates", "Running jobs read this at delivery.", holding Wait for you and Plan approval; and
+  "Add-ons", "Changed by pull request with your sign-off.", described below. A
+  project whose Fabraik release cannot open settings pull requests from here shows, in place of all three groups, the problem
   note "<folder>'s Home runs a Fabraik release that cannot open settings pull requests from here. Update the Home
   first." where an enrolled Home runs the project, else "<folder> runs a Fabraik release that cannot open settings pull
   requests from here. Update it first.", and its pull requests are not read.
@@ -871,8 +872,33 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   Retry and Undo are off while a save, a pull request or a read runs, and after either "not confirmed" pull request line,
   or an Undo's, until a Refresh has read the pull requests. A read that leaves nothing staged for the failed action clears
   its failure, an Undo's excepted.
+- The Add-ons card is a `raised` card outlined in `border`, of 10 radius, and never saves to main: its changes go in one
+  pull request. It holds, in order:
+  - a fact grid of the values main holds, never the draft, each label `muted` in a 166 wide column: Runtimes ("Claude
+    Code, Codex"), Herdr, Greptile, Docs sweep, Docs site ("Off", "Local" or "Online") and Cross-family review, the
+    others "On" or "Off";
+  - the pull lines the add-ons hold, then, in the card's foot on `popover`, at rest an outlined "Open pull request",
+    named "Open pull request, choose add-on changes", with "Choose the changes first. Nothing opens until you confirm."
+    or "<n> change(s) chosen, not sent yet." while a draft stands, on the `border` bar, or `ansi5` while a change is
+    chosen. Pressing it opens the editor and sends nothing, and it is not drawn while the editor is open;
+  - the editor in that foot: Runtimes, a toggle for each of Claude Code and Codex that may both be chosen, then a toggle
+    group for each other add-on, each with a 120 wide label and no pull request chip, then "Change an add-on to open a
+    pull request." or the changes, "Herdr: On to Off. Greptile: Off to On.", in the facts' order and the pull line's words,
+    then a solid control, off and reading "Open pull request" until something differs, else "Open pull request with <n>
+    change(s)", and a ghost "Cancel", named "Cancel add-on changes", which drops the changes and closes the editor.
+  The last runtime chosen takes no press. With one runtime Cross-family review is Off with its On off, and "A project
+  runs at least one runtime. Cross-family review needs both, so it is off." is drawn; choosing the second runtime again
+  leaves Cross-family review Off until it is chosen. The solid control opens one pull request holding only what differs;
+  while it runs the foot reads "Opening the pull request", and when it opens the editor closes, the changes clear and
+  the pull line stands in the card. A refused or unconfirmed press keeps the editor and its changes, as a group's does,
+  with "Retry". Opening the editor gives the keyboard to its first runtime toggle and collapses an open seat; opening a
+  seat closes it. Esc closes the editor, keeping its changes, and gives the keyboard to its button; the next Esc closes
+  the overlay. A scope change or a read that leaves it undrawn closes it. Where the opening press's receipt says the
+  pull request's branch needs more work, the line "This draft holds only the settings change. Its checks cannot pass
+  until a job follows "Settings chosen at install" in the update guide on its branch." stands under that pull line in
+  `muted` at 12, kept by the read that follows the opening and removed by a Refresh; a view opened again never draws it.
 - A pull line is a 6 dot in its state's role, the state line, a `muted` 12 line "<Label>: <from> to <to>." for each
-  change of the four settings the groups hold, adding "Other settings change too." where it changes another, and, where
+  change of the ten settings the groups hold, adding "Other settings change too." where it changes another, and, where
   the read gave an address, an outlined "View pull request #<n>" that opens it in the browser. A line is drawn in the
   first group holding one of its settings, else under the intro. The state line is a `status`, and an unread one an
   `alert` with no button:
@@ -951,7 +977,7 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
 |---|---|
 | Before the settings are first read | "Reading settings" under the scope bar's place, below the shared header |
 | A project's read refused | "Problem: <folder>: <cause>" as a problem note, which alone stands for that project's scope, the other projects drawn and its pill kept |
-| A project whose release cannot open settings pull requests | The seats, then in place of both groups "<folder> runs a Fabraik release that cannot open settings pull requests from here. Update it first." ("<folder>'s Home runs ... Update the Home first." for an enrolled project), and no pull request read |
+| A project whose release cannot open settings pull requests | The seats, then in place of all three groups "<folder> runs a Fabraik release that cannot open settings pull requests from here. Update it first." ("<folder>'s Home runs ... Update the Home first." for an enrolled project), and no pull request read |
 | A project whose Fabraik release has no settings reader | "Problem: <folder>: its Fabraik release has no settings reader; update it to read its settings here" |
 | A cap that cannot be read | "Problem: the cap could not be read: <cause>" in the machine card, with no box |
 | A Home whose project roster cannot be read | "Problem: <Home folder>: <cause>" as a problem note in This machine, and each project an earlier read listed that the read omits kept with its drafts under "Refresh failed: <folder>: <cause>" |
