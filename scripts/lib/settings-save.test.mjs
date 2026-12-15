@@ -209,7 +209,15 @@ function withSaveRemote({ canonical = false, github = canonical ? CANONICAL : un
     const worktrees = () => ok(repo, ['worktree', 'list', '--porcelain', '-z']).split('\0').filter((field) => field.startsWith('worktree ')).map((field) => field.slice('worktree '.length));
 
     const save = (extraEnv, edits) => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'main', ...edits], { cwd: repo, encoding: 'utf8', env: { ...env, ...extraEnv } });
-    let pulls = 0;
+    let ghRuns = 0;
+    const viaGh = (verb, { number, head }, args) => {
+      const calls = marker(`gh-calls-${ghRuns++}`);
+      write(join(root, 'gh.cjs'), PULL_GH);
+      writeFileSync(join(root, 'gh-replies.json'), JSON.stringify({ name, number, head, calls }));
+      const result = spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), verb, ...args],
+        { cwd: repo, encoding: 'utf8', env: { ...env, BOARD_TOOLKIT_GH: JSON.stringify([process.execPath, join(root, 'gh.cjs')]) } });
+      return { result, calls: existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [] };
+    };
 
     const outcome = fn({
       root,
@@ -224,17 +232,11 @@ function withSaveRemote({ canonical = false, github = canonical ? CANONICAL : un
       worktrees,
       // The settings save, run as its own process from the checkout.
       save: (...edits) => save({}, edits),
-      // The pull route as its own process from the checkout, with the fake gh answering `gh` as PULL_GH says, and the
-      // calls it recorded. The shim lives in the scratch folder, so it goes with it; fake-gh.mjs's environment starts
-      // from the runner's, not the fixture's.
-      pull: (/** @type {{ number?: number | null, head?: string }} */ { number = 7, head } = {}, /** @type {string[]} */ ...edits) => {
-        const calls = marker(`gh-calls-${pulls++}`);
-        write(join(root, 'gh.cjs'), PULL_GH);
-        writeFileSync(join(root, 'gh-replies.json'), JSON.stringify({ name, number, head, calls }));
-        const result = spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'pull', ...edits],
-          { cwd: repo, encoding: 'utf8', env: { ...env, BOARD_TOOLKIT_GH: JSON.stringify([process.execPath, join(root, 'gh.cjs')]) } });
-        return { result, calls: existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [] };
-      },
+      // The pull and undo routes as their own processes from the checkout, with the fake gh answering `gh` as PULL_GH says,
+      // and the calls it recorded. The shim lives in the scratch folder, so it goes with it; fake-gh.mjs's environment
+      // starts from the runner's, not the fixture's.
+      pull: (/** @type {{ number?: number | null, head?: string }} */ { number = 7, head } = {}, /** @type {string[]} */ ...edits) => viaGh('pull', { number, head }, edits),
+      undo: (/** @type {{ number?: number | null, head?: string }} */ { number = 7, head } = {}, /** @type {string} */ commit) => viaGh('undo', { number, head }, [commit]),
       // The save with git's own trace, which names every git command it runs, written to a file returned beside it.
       traced: (...edits) => {
         const trace = marker('trace');
@@ -246,13 +248,13 @@ function withSaveRemote({ canonical = false, github = canonical ? CANONICAL : un
       // A post-checkout hook that records a worktree being made.
       tripwire: () => hook('repo', 'post-checkout', `: > '${marker('worktree')}'`),
       // Commits `change` over the remote's main and pushes it there, leaving the checkout and its origin/main as they were.
-      advanceMain: (change) => {
+      advanceMain: (change, message = 'advance') => {
         const head = ok(repo, ['rev-parse', 'HEAD']);
         const tracking = ok(repo, ['rev-parse', 'refs/remotes/origin/main']);
         ok(repo, ['checkout', '-q', '--detach', remoteMain()]);
         change();
         ok(repo, ['add', '-A']);
-        ok(repo, ['commit', '-q', '-m', 'advance']);
+        ok(repo, ['commit', '-q', '-m', message]);
         ok(repo, ['push', '-q', remote, 'HEAD:refs/heads/main']);
         const advanced = ok(repo, ['rev-parse', 'HEAD']);
         ok(repo, ['checkout', '-q', 'main']);
@@ -1589,5 +1591,91 @@ test('settings pull on an adopter without a gate points structural keys to the u
     assert.equal(openedLines(result, 7, head).at(-1), POINTER, result.stdout);
     assert.ok(!output(result).includes('approve-settings'), `an approval command for an adopter's structural key: ${output(result)}`);
     assertNothingLeft('after the pull');
+  });
+});
+
+// Card #103 S3, receipts and Undo. The trailer form `Settings-Prior: <key>=<JSON prior effective value>` and the undo line
+// come from the plan's "S3: receipts and Undo"; which changes tighten comes from `judge` in scripts/lib/runtimes.mjs
+// (waitForOwner toward always, planApproval to true), and the prior values from the fixture's settings file: waitForOwner
+// "on-screen" and planApproval false.
+const PRIOR = 'Settings-Prior: ';
+const priorTrailers = (ok, remote, commit) => ok(remote, ['log', '-1', '--format=%B', commit]).split('\n').filter((line) => line.startsWith(PRIOR)).sort();
+
+// new behaviour
+test('settings main records the prior value of a tightening in its save commit', () => {
+  withSaveRemote({ canonical: true }, ({ remoteMain, remote, ok, save, assertNothingLeft }) => {
+    const result = save('waitForOwner=always', 'planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.deepEqual(priorTrailers(ok, remote, after), [`${PRIOR}planApproval=false`, `${PRIOR}waitForOwner="on-screen"`]);
+    assert.equal(result.stdout, `Saved to main as ${after}\n`, 'stdout is not one line');
+    assert.ok(result.stderr.includes(`node scripts/settings.mjs undo ${after}`), `no undo line on stderr: ${result.stderr}`);
+    assertNothingLeft('after the save');
+  });
+});
+
+// new behaviour
+test('settings undo opens a held pull request restoring the prior value', () => {
+  withSaveRemote({ canonical: true }, ({ repo, remote, ok, remoteMain, remoteFile, save, advanceMain, undo, assertNothingLeft }) => {
+    // The mixed batch of the seats and a tightening, then an unrelated later edit the undo must keep.
+    assert.equal(save('seat.claude.explorer.model=haiku', 'seat.codex.explorer.model=gpt-6.1-terra', 'planApproval=true').status, 0);
+    const receipt = remoteMain();
+    const main = advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ planApproval: true, jobHistory: true })));
+    const before = branches(ok, remote);
+    const { result, calls } = undo({ number: 7 }, receipt);
+    assert.equal(result.status, 0, output(result));
+    const branch = newSettingsBranch(before, branches(ok, remote));
+    const head = ok(remote, ['rev-parse', `refs/heads/${branch}`]);
+    assert.equal(remoteMain(), main, 'main moved');
+    assert.equal(ok(remote, ['rev-parse', `${head}^`]), main, 'the branch is not one commit on main');
+    // Only the trailer key goes back: the seats stay as saved and the unrelated key stays on.
+    assert.deepEqual(changedPaths(ok, remote, main, head), [SETTINGS_PATH]);
+    assert.deepEqual(JSON.parse(remoteFile(head, SETTINGS_PATH)), JSON.parse(settingsText({ planApproval: false, jobHistory: true })));
+    assert.equal(remoteFile(head, CLAUDE_SEAT), remoteFile(main, CLAUDE_SEAT));
+    assert.equal(remoteFile(head, CODEX_SEAT), remoteFile(main, CODEX_SEAT));
+    const created = prCalls(calls, 'create');
+    assert.equal(created.length, 1, JSON.stringify(calls));
+    assert.ok(created[0].args.includes('--draft'), created[0].args.join(' '));
+    assert.equal(flagValue(created[0].args, '--base'), 'main');
+    assert.equal(flagValue(created[0].args, '--head'), branch);
+    openedLines(result, 7, head);
+    assertNothingLeft('after the undo');
+  });
+});
+
+// new behaviour
+test('settings undo refuses a commit that is not a tightening receipt', () => {
+  withSaveRemote({ canonical: true }, ({ repo, remote, ok, advanceMain, undo, assertNothingLeft }) => {
+    const rewrite = (settings, message) => advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText(settings)), message);
+    // Each commit sits on the one before; a trailer, where it has one, holds the parent's effective value.
+    const ordinary = rewrite({ jobHistory: true }, 'advance');
+    const unchanged = rewrite({ jobHistory: false }, `advance\n\n${PRIOR}planApproval=false`);
+    rewrite({ planApproval: true }, 'advance');
+    const loosening = rewrite({ planApproval: false }, `advance\n\n${PRIOR}planApproval=true`);
+    const wrongValue = rewrite({ waitForOwner: 'always' }, `advance\n\n${PRIOR}waitForOwner="when-needed"`);
+    const before = ok(remote, ['for-each-ref']);
+    for (const [label, commit] of [['an ordinary commit with no trailer', ordinary], ['a trailer whose key the commit leaves unchanged', unchanged], ['a trailer whose key the commit loosens', loosening], ['a genuine tightening whose trailer value is not the parent\'s', wrongValue]]) {
+      const { result, calls } = undo({ number: 7 }, commit);
+      assert.ok(![0, 2].includes(result.status), `${label}: not a refusal, exit ${result.status}: ${output(result)}`);
+      assert.deepEqual(prCalls(calls, 'create'), [], `${label}: a pull request was opened`);
+      assert.equal(ok(remote, ['for-each-ref']), before, `${label}: something was pushed`);
+    }
+    assertNothingLeft('after the refusals');
+  });
+});
+
+// new behaviour
+test('settings undo refuses where main has moved past the receipt\'s value', () => {
+  withSaveRemote({ canonical: true }, ({ repo, remote, ok, remoteMain, save, advanceMain, undo, assertNothingLeft }) => {
+    assert.equal(save('planApproval=true').status, 0);
+    const receipt = remoteMain();
+    // main later turns plan approval off again, so the receipt's value is no longer the current one.
+    advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ planApproval: false })));
+    const before = ok(remote, ['for-each-ref']);
+    const { result, calls } = undo({ number: 7 }, receipt);
+    assert.ok(![0, 2].includes(result.status), `not a refusal, exit ${result.status}: ${output(result)}`);
+    assert.deepEqual(prCalls(calls, 'create'), [], 'a pull request was opened');
+    assert.equal(ok(remote, ['for-each-ref']), before, 'something was pushed');
+    assertNothingLeft('after the refusal');
   });
 });
