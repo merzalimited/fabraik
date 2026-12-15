@@ -803,8 +803,11 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   carries "<n> not saved" while it holds a draft, staged seats and staged choices counted together, as the header's
   count does. A project that could not be read keeps its pill.
 - The intro line leads the scrolling column and says what Settings changes and where each change lands. A project's
-  scope opens on it when Settings is opened for that project, and a scope whose project the read no longer lists gives
-  way to This machine. A project's scope draws under the intro, before its first heading, the notes of its settings
+  scope opens on it when Settings is opened for that project. A scope whose project a successful read no longer lists
+  stays the chosen scope: no other pill is current, no footer is drawn, and the column holds only the problem note
+  "Problem: <folder> is no longer among this machine's projects, so its settings are not shown. Choose another scope
+  above.". Pressing "This machine" opens it as usual, and the project shows again when a later read lists it. A
+  project's scope draws under the intro, before its first heading, the notes of its settings
   pull requests:
   - a problem note, "Problem: settings pull requests could not be read: <cause>. Refresh to try again.", while the
     latest read of them failed, the pull lines already drawn kept;
@@ -872,13 +875,17 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
     save with no result;
   - "Pull request failed: <text>. Your choices are kept." where nothing was opened;
   - "Pull request not confirmed: the change is on a new branch, but no pull request was seen. Refresh to look for it
-    before Retry." where the branch was pushed and no pull request was seen, and "Pull request not confirmed: Refresh to
-    look for it before Retry." where the panel's limit ended the press and no branch was seen;
-  - on the receipt, for an Undo, "Undo failed: <text>. main is unchanged." or "Undo not confirmed: Refresh to look for it
-    before pressing Undo again.", the receipt kept.
+    before Retry." where the branch was pushed and no pull request was seen, "Pull request not confirmed: the change may
+    have reached GitHub on a new branch. Refresh to look for it before Retry." where the writer said it was unsure
+    whether the change reached GitHub, and "Pull request not confirmed: Refresh to look for it before Retry." where the
+    panel's limit ended the press and no branch was seen;
+  - on the receipt, for an Undo, "Undo failed: <text>. main is unchanged.", "Undo not confirmed: Refresh to look for it
+    before pressing Undo again." or "Undo not confirmed: the change may have reached GitHub on a new branch. Refresh to
+    look for it before pressing Undo again." where the writer was unsure, the receipt kept.
 
-  Retry and Undo are off while a save, a pull request or a read runs, and after either "not confirmed" pull request line,
-  or an Undo's, until a Refresh has read the pull requests. A read that leaves nothing staged for the failed action clears
+  Retry and Undo are off while a save, a pull request or a read runs, and after any "not confirmed" pull request line,
+  or an Undo's, until a Refresh has read the pull requests. After "Save not confirmed" Retry stays on, and its line asks
+  for a Refresh first. A read that leaves nothing staged for the failed action clears
   its failure, an Undo's excepted.
 - The Add-ons card is a `raised` card outlined in `border`, of 10 radius, and never saves to main: its changes go in one
   pull request. It holds, in order:
@@ -894,14 +901,18 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
     pull request." or the changes, "Herdr: On to Off. Greptile: Off to On.", in the facts' order and the pull line's words,
     then a solid control, off and reading "Open pull request" until something differs, else "Open pull request with <n>
     change(s)", and a ghost "Cancel", named "Cancel add-on changes", which drops the changes and closes the editor.
-  The last runtime chosen takes no press. With one runtime Cross-family review is Off with its On off, and "A project
+  The last runtime chosen takes no press, and neither does the toggle of a runtime that is on in main while any of its
+  seats has a saved change; under the toggles a `muted` 12 line for each such runtime reads "<Runtime> stays on while
+  it has saved seat changes: <seats, in the list's order, comma separated>. Reset each to its default first." A
+  runtime that is off can always be chosen. With one runtime Cross-family review is Off with its On off, and "A project
   runs at least one runtime. Cross-family review needs both, so it is off." is drawn; choosing the second runtime again
   leaves Cross-family review Off until it is chosen. The solid control opens one pull request holding only what differs;
   while it runs the foot reads "Opening the pull request", and when it opens the editor closes, the changes clear and
   the pull line stands in the card. A refused or unconfirmed press keeps the editor and its changes, as a group's does,
   with "Retry". Opening the editor gives the keyboard to its first runtime toggle and collapses an open seat; opening a
-  seat closes it. Esc closes the editor, keeping its changes, and gives the keyboard to its button; the next Esc closes
-  the overlay. A scope change or a read that leaves it undrawn closes it. Where the opening press's receipt says the
+  seat closes it. Esc closes the editor, keeping its changes, and gives the keyboard to its button, or to the view while
+  a write runs, since a write turns the button off and Cancel with it; the next Esc closes the overlay. A scope change or a read
+  that leaves it undrawn closes it. Where the opening press's receipt says the
   pull request's branch needs more work, the line "This draft holds only the settings change. Its checks cannot pass
   until a job follows "Settings chosen at install" in the update guide on its branch." stands under that pull line in
   `muted` at 12, kept by the read that follows the opening and removed by a Refresh; a view opened again never draws it.
@@ -915,15 +926,20 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
 |---|---|---|
 | Pending, awaiting approval | `ansi5` | "opened — Pending (awaiting owner approval). Applied once read back from main." |
 | Pending, no approval owed | `ansi5` | "opened, pending. Applied once read back from main." |
+| Pending, approval not known | `ansi5` | "opened, pending. This release cannot tell whether it needs your approval. Applied once read back from main." |
 | Approved | `ansi5` | "approved, waiting to merge. Applied once read back from main." |
 | Opened, content not confirmed | `working` | "opened, but its content could not be confirmed. Refresh to read it." |
 | Applied | `done` | "applied. Read back from main." |
+| Merged, not read again yet | `working` | "merged. Refresh to read it back from main." |
 | Merged, main does not hold it | `working` | "merged, but main does not hold this change. A later change may have replaced it." |
 | Closed | `muted` | "closed without merging. Nothing changed." |
 | Could not be read | `blocked` | "Problem: pull request #<n> could not be read: <cause>. Refresh to try again." |
 
   A pull request opened or last read pending, or unread, is read again when the view is opened again, so one merged
-  meanwhile reads Applied, or "merged, but main does not hold this change" where main does not hold it.
+  meanwhile reads Applied, or "merged, but main does not hold this change" where main does not hold it. A merged one
+  that names no change main lacks reads "merged. Refresh to read it back from main." and stays asked for until a read
+  gives Applied; the "main does not hold" line stays for a change main does not hold, a change to settings outside the
+  panel's ten included.
 - The seat list is one `raised` card outlined in `border`. A seat row is at least 40 high: the seat's name in a 178 wide
   column, "<model>, <effort>, <n> turns" in `muted`, the `Changed` chip while the seat differs from its release default
   and the `Not saved yet` chip while its draft differs from what was read, and at the right an outlined "Edit". A
@@ -976,7 +992,12 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   Project settings opened this view. Tab and Shift-Tab wrap inside the view and
   never reach the window behind it. When the overlay closes, the keyboard stays with Herdr. A press that disables or
   removes its own control, Refresh, Save, Retry, Discard, Undo, Open protected settings pull request, Reset to default
-  or Open settings, gives the keyboard to the view. Enter or Space presses the focused control; Herdr scrolls the column only with the wheel or scrollbar.
+  or Open settings, gives the keyboard to the view. Enter or Space presses the focused control. Edit gives the keyboard
+  to its seat's Collapse and Collapse gives it back to that seat's Edit. Tab and Shift-Tab scroll the column to the
+  part that holds the focused control, each seat, each choice setting and each group footer being a separate part of
+  the column, so the focused control is in view. In Decisions, Tab and Shift-Tab wrap inside the view and scroll the
+  dock to the row of the focused project. Two limits remain: a merged line below the digest's visible part holds the
+  keyboard out of view, and in a short window a once-only control of an opened row can too.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes, and no monospace beyond what this section
   names.
 
@@ -990,6 +1011,7 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
 | A project whose Fabraik release has no settings reader | "Problem: <folder>: its Fabraik release has no settings reader; update it to read its settings here" |
 | A cap that cannot be read | "Problem: the cap could not be read: <cause>" in the machine card, with no box |
 | A Home whose project roster cannot be read | "Problem: <Home folder>: <cause>" as a problem note in This machine, and each project an earlier read listed that the read omits kept with its drafts under "Refresh failed: <folder>: <cause>" |
+| A project the read no longer lists | The scope stays chosen with "Problem: <folder> is no longer among this machine's projects, so its settings are not shown. Choose another scope above." as its only content, and no footer |
 | A read running | "Reading" before the read time, Refresh off and every Save, Retry, Undo and Open protected settings pull request off |
 | A fetch that failed after an earlier read | The last read kept, with "Refresh failed: <cause>" above the column, or "Refresh failed: <folder>: <cause>" for one project, and its drafts kept |
 | A save or a pull request running | "Saving to main" in the seats footer or the group's, or "Opening the pull request" in the group's, every Save, Retry, Undo, Open protected settings pull request and Discard off, and the header's Refresh off |
@@ -997,8 +1019,8 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
 | A save refused | "Save failed: <text>" on the `blocked` bar with Retry, the drafts kept |
 | Save not confirmed | "Save not confirmed: Refresh to see whether main changed before Retry." on the `blocked` bar with Retry, the drafts kept |
 | A pull request refused | "Pull request failed: <text>. Your choices are kept." on the group's `blocked` bar with Retry |
-| A pull request not confirmed | "Pull request not confirmed: ..." on the group's `blocked` bar with Retry off until a Refresh has read the pull requests |
-| An Undo refused or not confirmed | "Undo failed: <text>. main is unchanged." or "Undo not confirmed: Refresh to look for it before pressing Undo again." under the receipt, Undo off after the second until that Refresh |
+| A pull request not confirmed | "Pull request not confirmed: ..." on the group's `blocked` bar, including the line that says the change may have reached GitHub on a new branch, with Retry off until a Refresh has read the pull requests |
+| An Undo refused or not confirmed | "Undo failed: <text>. main is unchanged." or "Undo not confirmed: ..." under the receipt, including the line that says the change may have reached GitHub on a new branch, Undo off after the second until a Refresh has read the pull requests |
 | A choice staged | The group's part on the `working` bar for a save, on the `ansi5` bar for a pull request, with its direction line, Discard and the one action |
 | A settings pull request | Its pull line, in the dot role of its state, as the pull line's table names |
 | A staged seat's turns refused | "Save is off until the turns on <seat> on <Runtime> are fixed." in the footer, the seat named even while collapsed, Save off and Discard on |

@@ -58,6 +58,11 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   button, a Close that leaves Decisions closed or its row shut, and a focus that lands elsewhere or out of sight until
   the dock is scrolled fail the proof.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
+- Tab (`decisions.settings`): Tab through Decisions from the first control and back. Focus never leaves the overlay, and
+  each opened project row's "Project settings" scrolls into view. Two limits hold the keyboard out of view and are not
+  failures: a merged line below the digest's visible part, and in a short window a once-only control of an opened row.
+  Where the merged list holds more lines than it shows, press Clear (c) before the first Tab, while no merged line holds
+  the keyboard, then reopen Decisions, so the walk reaches its end.
 - Paste, on the stand-in scene in [board.md](board.md), as [SKILL.md](../SKILL.md) says under Paste: select the 901
   card in the rail and press its answer box. Put `Ship it` on the clipboard and send Ctrl+Shift+V: the box reads
   `Ship it` and the Send control turns on. Capture with

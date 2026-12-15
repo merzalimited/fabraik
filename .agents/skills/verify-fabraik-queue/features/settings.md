@@ -20,7 +20,8 @@ scope. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-vi
 - `settings.gates`: Owner gates, Wait for you and Plan approval, with the direct save, its Undo and the held choice.
 - `settings.addons`: Add-ons, its six facts and the editor that opens one pull request.
 - `settings.pulls`: a project's settings pull request lines, from Pending to Applied.
-- `settings.keys`: Esc and the Tab trap, which still work after a press that disables or removes its own control.
+- `settings.keys`: Esc and the Tab trap, which still work after a press that disables or removes its own control, the
+  keyboard Edit and Collapse hand to each other, and the scrolling of each focused control into view.
 
 ## How to get to it (user POV)
 
@@ -176,8 +177,12 @@ as [the visual reference](../../resume/references/visual.md#driving-visual-work-
   `<slice>-settings-addons`. Press "Open pull request": the editor opens in the card foot with a toggle for each runtime,
   one for each other add-on and "Change an add-on to open a pull request." The solid button is off. Turn one runtime off:
   the other runtime's toggle can no longer be pressed, cross-family review turns off and cannot be turned on, and the line
-  "A project runs at least one runtime. Cross-family review needs both, so it is off." shows. Turn it back on, then change
-  Greptile: the button reads "Open pull request with 1 change". Capture as `<slice>-settings-addons-editor`. Press Esc:
+  "A project runs at least one runtime. Cross-family review needs both, so it is off." shows. Turn it back on, then
+  choose
+  Cross-family review On again before changing Greptile, since turning a runtime back on leaves it off, or the button
+  counts two changes. Then change Greptile: the button reads "Open pull request with 1 change". A runtime with a seat
+  that holds a saved change takes no press while it is on, and a line under the toggles names the seat. Capture as
+  `<slice>-settings-addons-editor`. Press Esc:
   the editor closes and focus returns to "Open pull request"; `$R/gh-calls.log` holds no `pr create` yet. Open the editor
   again, change Greptile and press the solid button: "Opening the pull request", then a pull line, and with this
   stand-in's adopter origin the receipt adds "This draft holds only the settings change. Its checks cannot pass until a
@@ -187,6 +192,10 @@ as [the visual reference](../../resume/references/visual.md#driving-visual-work-
 - Esc, Tab and focus: with a seat open, Esc collapses it and focus returns to its Edit; a second Esc closes the overlay.
   Tab and Shift-Tab wrap at the view's ends and never reach the window behind it. After a pointer Save, Retry, Discard
   or Reset, Esc still collapses or closes. When the overlay closes, the keyboard stays with Herdr.
+- Keys (`settings.keys`): by keyboard alone, press Edit with Enter and see the outline on Collapse. Tab through every
+  control of the project scope to its end and Shift-Tab all the way back. Each focused control is in view, exactly one
+  control is outlined at a time, and neither direction stops short. Esc and Collapse each return the outline to Edit.
+  Two controls outlined together, a Tab that moves nothing or an outline out of sight fails the proof.
 - Check the [Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-view): the seats footer sits outside the
   scrolling column and each group's footer inside its card, so no control, the open editor's turns problem included, is
   beneath one, and seat names, paths and hashes are in the interface font.

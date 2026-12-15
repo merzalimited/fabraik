@@ -79,7 +79,9 @@ the rest stay staged for the pull request. A
 saved tightening of Wait for you, Plan approval or the Claude fallback offers "Undo (opens protected PR)", which opens a
 pull request restoring only what it tightened. Add-ons (Runtimes, Herdr, Greptile, Docs sweep, Docs site and
 Cross-family review) always go by one pull request: "Open pull request" opens an editor, nothing is sent until you
-confirm, a project keeps at least one runtime, and with one runtime cross-family review is off. A project's pull requests read
+confirm, a project keeps at least one runtime, and with one runtime cross-family review is off. A runtime cannot be
+turned off while one of its seats has a saved change; reset those seats to their default first. A project's pull
+requests read
 Pending until `main` holds their change, when they read Applied, and each has a "View pull request" button. A pull
 request that merged while Settings was closed is read to Applied when Settings opens again, until Herdr restarts. For
 an adopter's `runtimes`, `herdr`, `greptile`, `docSweep` or `docsSite` change, the receipt of the press that opens the
@@ -94,8 +96,10 @@ already holds. It runs one read at a time, and one write: Refresh takes no press
 none while a read runs. A project whose settings cannot be read, or whose Fabraik release has no settings reader, shows
 a "Problem:" line while the others are drawn, as does a Home whose project list cannot be read. A failed save shows
 "Save failed:" and its cause with Retry, and keeps your drafts; a failed pull request shows "Pull request failed:" and
-keeps your choices. A save or pull request that ended with no result reads "not confirmed" and holds Retry until a
-Refresh shows whether it happened. [The Settings view](DESIGN-SYSTEM-VIEWS.md#settings-view) describes how it is drawn.
+keeps your choices. A save or pull request that ended with no result reads "not confirmed". After a pull request or an
+Undo, Retry or Undo stays off until a Refresh shows whether it happened. After a save Retry stays on, and the line asks
+for a Refresh first. A project this machine no longer lists stays the chosen scope with a "Problem:" line until you
+choose another. [The Settings view](DESIGN-SYSTEM-VIEWS.md#settings-view) describes how it is drawn.
 
 ## What the panel gathers
 
