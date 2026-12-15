@@ -29,7 +29,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main as runLog } from '../run-log.mjs';
 import { longRealpath } from './factory-sync.mjs';
@@ -239,7 +239,7 @@ function withFixture(options, fn) {
     };
     let repository = {};
     if (options.main) {
-      tools.push('git', 'mktemp', 'mkdir', 'rm');
+      tools.push('git', 'mktemp', 'mkdir');
       if (options.tar !== false) tools.push('tar');
       if (options.lfs === 'real') tools.push('git-lfs');
       repository = realRepository(repo, isolation, options, scratch);
@@ -253,6 +253,14 @@ esac
 `);
     }
     for (const name of tools) executable(join(bin, name), `#!/bin/sh\nexec "${commandPath(name)}" "$@"\n`);
+    if (options.main) {
+      // The first `rm` may be a guard that looks up the next `rm` on PATH, and on the stub folder alone that is this stub again.
+      // A relative entry is dropped because it would resolve from the hook's working directory, where `../bin` is the stub folder.
+      const hostPath = spawnSync(/** @type {string} */ (SHELL), ['-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout
+        .split(':').filter((entry) => entry.startsWith('/')).join(':');
+      const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+      executable(join(bin, 'rm'), `#!/bin/sh\nPATH=${quoted(hostPath)} exec ${quoted(commandPath('rm'))} "$@"\n`);
+    }
     if (options.lfs === 'installed' || options.lfs === 'absent') lfsWrappers(bin, options.lfs);
 
     executable(join(bin, 'node'), `#!/bin/sh
@@ -422,6 +430,36 @@ test('pre-push proceeds when the product gate on the remote main admits a push t
     for (const [tool, , , gitDir, workTree] of later) assert.deepEqual([gitDir, workTree], ['', ''], tool);
     assert.deepEqual(leftovers(), []);
   });
+});
+
+test('pre-push removes its temporary copy through an rm guard that looks up the next rm on PATH', () => {
+  // The dollar sign in the folder name and the relative ../bin entry (the fixture's stub folder, from the hook's working directory) are hazards the stub must survive.
+  const guards = mkdtempSync(join(tmpdir(), 'workflow-rm-guard-$unset-'));
+  const hostPath = process.env.PATH;
+  process.env.PATH = `${guards}${delimiter}../bin${delimiter}${hostPath}`;
+  try {
+    // The second entry exits 97, so a fixture that sends the guard back to its own stub fails instead of looping.
+    executable(join(guards, 'rm'), `#!/bin/sh
+printf 'rm\\n' >> "$CALLS"
+[ -z "$RM_GUARD_ENTERED" ] || exit 97
+export RM_GUARD_ENTERED=1
+IFS=:
+for dir in $PATH; do
+  [ "$dir/rm" -ef "$0" ] && continue
+  [ -x "$dir/rm" ] && exec "$dir/rm" "$@"
+done
+exit 127
+`);
+    withFixture({ main: 'admit', pushed: 'refuse' }, ({ leftovers, mainSha, pushedSha, recorded, run }) => {
+      const result = run({}, refLine('refs/heads/main', mainSha, pushedSha));
+      assert.deepEqual(recorded().filter((line) => line === 'rm'), ['rm'], 'a second entry means the fixture sent the guard back to its own stub');
+      assert.deepEqual(leftovers(), []);
+      assert.equal(result.status, 0, output(result));
+    });
+  } finally {
+    process.env.PATH = hostPath;
+    rmSync(guards, { recursive: true, force: true });
+  }
 });
 
 const SKIPPED = "pre-push: the gate on the remote's main marks this push a setting-only seat change, so lint is skipped.\n";
