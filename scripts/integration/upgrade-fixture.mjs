@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, REGION_END, REGION_START, gitEnvironment, readManifest } from '../lib/factory-sync.mjs';
+import { sourcePath } from '../lib/factory-commit.mjs';
 import { CANONICAL, quote } from '../lib/fabraik-release.mjs';
 import { runCheck } from '../lib/fabraik-check.mjs';
 import { runUpdate } from '../lib/fabraik-update.mjs';
@@ -62,11 +63,21 @@ function scratchRepository(source, env) {
   return { root, path, env: scratchEnv, git: (args, input) => gitIn(path, scratchEnv, args, input) };
 }
 
-// Pin one synthetic release tree without changing the caller's HEAD, worktree or index.
-function releaseCommit(scratch, tag, sourceCommit, files) {
+// Index rows giving each entry whose installed path the commit does not track its source's blob and mode.
+function missingMirrors(scratch, commit, entries) {
+  const tree = new Map(scratch.git(['ls-tree', '-r', '-z', commit]).split('\0').filter(Boolean).map((row) => {
+    const tab = row.indexOf('\t');
+    return [row.slice(tab + 1), row.slice(0, tab)];
+  }));
+  return entries.filter(({ path }) => !tree.has(path)).map(({ path }) => `${tree.get(sourcePath(path))}\t${path}\0`).join('');
+}
+
+// Pin one synthetic release tree without changing the caller's HEAD, worktree or index; files win over mirrors.
+function releaseCommit(scratch, tag, sourceCommit, files, mirrors = '') {
   const notes = `# ${tag}\n\nRequired settings: \`none\`\n\n## You must decide\n\n- Review the tree under test.\n\n## You can adopt\n\nnone\n`;
   const index = { ...scratch.env, GIT_INDEX_FILE: join(scratch.root, `index-${tag}`) };
   gitIn(scratch.path, index, ['read-tree', sourceCommit]);
+  gitIn(scratch.path, index, ['update-index', '-z', '--index-info'], mirrors);
   for (const [path, text] of Object.entries({ ...files, [`docs/releases/${tag}.md`]: notes })) {
     const blob = scratch.git(['hash-object', '-w', '--stdin'], text);
     gitIn(scratch.path, index, ['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`]);
@@ -104,15 +115,16 @@ export function upgradeReleases(source, { recorded }, onCleanup) {
   const pinnedManifest = (commit) => JSON.parse(scratch.git(['show', `${commit}:${MANIFEST_PATH}`]));
   const { entries } = pinnedManifest(sourceCommit);
   // Make the Herdr-on updates replace the lane contract and enter the real delivery-state preflight.
-  const legacyContract = `${scratch.git(['show', `${sourceCommit}:${LANE_CONTRACT}`])}\n// Synthetic legacy delivery contract.\n`;
+  const legacyContract = `${scratch.git(['show', `${sourceCommit}:${sourcePath(LANE_CONTRACT)}`])}\n// Synthetic legacy delivery contract.\n`;
   // The immediate predecessor predates the notices. Keep the oldest fixture and candidate inventory intact.
   const legacyEntries = entries.filter(({ path }) => !recorded || !NOTICE_PATHS.includes(path))
     .map((entry) => entry.path === LANE_CONTRACT ? { ...entry, sha256: digest(legacyContract) } : entry);
+  // Old releases ran from root mirrors, so the baseline holds them all; the candidate ships what the source commit tracks.
   const baselineCommit = releaseCommit(scratch, baseline, sourceCommit, {
     [MANIFEST_PATH]: JSON.stringify({ canonical: CANONICAL, entries: legacyEntries }),
     [LANE_CONTRACT]: legacyContract,
-    [`src/${LANE_CONTRACT}`]: legacyContract,
-  });
+    [sourcePath(LANE_CONTRACT)]: legacyContract,
+  }, missingMirrors(scratch, sourceCommit, entries));
   const candidateCommit = releaseCommit(scratch, CANDIDATE, sourceCommit, {
     [MANIFEST_PATH]: JSON.stringify({ canonical: PUBLIC_CANONICAL, entries }),
   });
@@ -353,10 +365,8 @@ export async function assertReleaseUpgrade(t, kase) {
     for (const { path, sha256 } of noticeEntries) {
       const bytes = readFileSync(join(target, path));
       assert.equal(digest(bytes), sha256, path);
-      for (const copy of [path, `src/${path}`]) {
-        const canonical = execFileSync('git', ['show', `${releases.candidateCommit}:${copy}`], { cwd: scratch, env });
-        assert.deepEqual(bytes, canonical, copy);
-      }
+      const canonical = execFileSync('git', ['show', `${releases.candidateCommit}:${sourcePath(path)}`], { cwd: scratch, env });
+      assert.deepEqual(bytes, canonical, path);
     }
     for (const [path, text] of Object.entries(CUSTOMER_NOTICES)) assert.deepEqual(readFileSync(join(target, path)), Buffer.from(text), path);
   }
