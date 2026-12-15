@@ -11,6 +11,8 @@
 // Only the command line takes the flag; `main` refuses it with exit 2. What the limit cannot reach:
 //   - All platforms: a process whose own parent had exited before the limit is no longer under the command. Linux still
 //     stops it if it carries the run folder in TMPDIR; macOS and Windows do not see it, and `temp=...-unchecked` says so.
+//   - All platforms: a process that starts and loses its parent between two of endTree's scans is never listed, so it is
+//     not reported. One listed under the command that outlives its parent before it is frozen is reported as unconfirmed.
 //   - All platforms: work handed to another service, such as a container or a system service.
 //   - Linux and macOS: a process run-log may not signal (another user's, such as under `sudo`), or one the kernel will not
 //     end. The budget runs out and the end is reported as unconfirmed.
@@ -430,8 +432,9 @@ function choosesOwnReporting(command, nodeOptions) {
 // command's environment. Returns `{ finished }`, the result to end with, for a refused invocation or one whose Git
 // call an interrupt ended (its run folder then removed), else the state `launch` needs. `env` defaults to process.env
 // itself, never a copy: a copy loses Windows' case-insensitive Path. Only the command gets a copy, to point its
-// temporary-folder variables at the run folder.
-function prepare(args = process.argv.slice(2), dependencies = {}) {
+// temporary-folder variables at the run folder. A time limit is refused, before anything starts, unless `canWait`: only
+// the command line can wait for a bounded run.
+function prepare(args = process.argv.slice(2), dependencies = {}, canWait = false) {
   const {
     spawnSync: spawn = spawnSync,
     env = process.env,
@@ -498,6 +501,11 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
   }
   if (receiptStart.test(label)) {
     output.error('run-log: label must not contain a receipt start');
+    return { finished: { exitCode: 2 } };
+  }
+  if (timeoutSeconds && !canWait) {
+    // The bounded run waits asynchronously, which a synchronous `main` cannot do.
+    output.error('run-log: --timeout works only from the command line');
     return { finished: { exitCode: 2 } };
   }
   let command = rest.slice(separator + 1);
@@ -862,12 +870,6 @@ function record(prepared, result, started, startedTick) {
 export function main(args = process.argv.slice(2), dependencies = {}) {
   const prepared = prepare(args, dependencies);
   if (prepared.finished) return prepared.finished;
-  if (prepared.timeoutSeconds) {
-    // The bounded run waits asynchronously, which a synchronous `main` cannot do.
-    abandon(prepared);
-    prepared.output.error('run-log: --timeout works only from the command line');
-    return { exitCode: 2 };
-  }
   return launch(prepared);
 }
 
@@ -885,7 +887,7 @@ if (import.meta.main) {
   };
   process.on('SIGINT', record);
   process.on('SIGHUP', record);
-  const prepared = prepare();
+  const prepared = prepare(undefined, undefined, true);
   await new Promise((resolve) => setImmediate(resolve));
   let exitCode;
   let resultSignal;

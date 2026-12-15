@@ -130,11 +130,15 @@ export function stopProcesses(pids, { kill = (pid, signal) => process.kill(pid, 
 
 const END_TREE_MS = 10000;
 const END_TREE_POLL_MS = 10;
-const PS_ROW = /^\s*(\d+)\s+(\d+)\s+(\S+)$/;
+// Some `ps` pad the last column, so trailing spaces are allowed.
+const PS_ROW = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*$/;
 
-// Ends `rootPid` and the processes under it. Returns `confirmed`, true only when the tree settled and every process
-// frozen is gone, and `remaining`, the pids that may still be running. `run` has spawnSync's shape. Synchronous, like
-// the sleeps it takes: the caller has nothing else to do while the tree ends.
+// Ends `rootPid` and the processes under it. Returns `confirmed`, true only when the tree settled, every process
+// frozen is gone and no other process a scan listed under the root is still running, and `remaining`, the pids that may
+// still be running. Only the pids frozen are ever signalled; a listed process that outlived its parent before it was
+// frozen may now be any process, so it is named in `remaining` and sent nothing. A process that starts and loses its
+// parent between two scans is never listed, so it is not named. `run` has spawnSync's shape. Synchronous, like the
+// sleeps it takes: the caller has nothing else to do while the tree ends.
 /**
  * @param {number} rootPid
  * @param {{ run: (file: string, args: string[], options: object) => { error?: Error, status?: number | null, stdout?: string },
@@ -181,12 +185,23 @@ export function endTree(rootPid, { run, kill = (pid, signal) => process.kill(pid
   // Freeze: only the root, and children of processes an earlier scan showed stopped, are looked at.
   send(rootPid, 'SIGSTOP');
   const order = [rootPid];
+  // Every process any freeze scan showed under the root, at any depth, zombies left out.
+  const listed = new Set([rootPid]);
   const stopSent = new Set([rootPid]);
   const confirmed = new Set();
   let settled = false;
   while (msLeft() > 0) {
     const table = scan(false);
     if (!table) break;
+    const children = Map.groupBy(table, ([, { ppid }]) => ppid);
+    const queue = [rootPid];
+    for (const pid of queue) {
+      for (const [child, { state }] of children.get(pid) ?? []) {
+        if (child === rootPid || queue.includes(child)) continue;
+        queue.push(child);
+        if (state !== 'Z') listed.add(child);
+      }
+    }
     const earlier = new Set(confirmed);
     const seen = [rootPid, ...[...table].filter(([pid, { ppid }]) => pid !== rootPid && earlier.has(ppid)).map(([pid]) => pid)]
       .filter((pid) => table.get(pid)?.state !== 'Z');
@@ -205,12 +220,17 @@ export function endTree(rootPid, { run, kill = (pid, signal) => process.kill(pid
     sleep(END_TREE_POLL_MS);
   }
   for (const pid of [...order].reverse()) send(pid, 'SIGKILL');
-  if (!settled) return { confirmed: false, remaining: order };
+  if (!settled) return { confirmed: false, remaining: [...listed] };
+  const running = (table, pid) => table.has(pid) && table.get(pid)?.state !== 'Z';
   for (;;) {
     const table = scan(true);
-    if (!table) return { confirmed: false, remaining: order };
-    const remaining = order.filter((pid) => table.has(pid) && table.get(pid)?.state !== 'Z');
-    if (!remaining.length) return { confirmed: true, remaining };
+    if (!table) return { confirmed: false, remaining: [...listed] };
+    const remaining = order.filter((pid) => running(table, pid));
+    if (!remaining.length) {
+      // Nothing was sent to these, so waiting for them would not end them.
+      const outlived = [...listed].filter((pid) => !order.includes(pid) && running(table, pid));
+      return { confirmed: !outlived.length, remaining: outlived };
+    }
     if (msLeft() <= 0) return { confirmed: false, remaining };
     sleep(END_TREE_POLL_MS);
   }

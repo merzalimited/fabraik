@@ -28,7 +28,8 @@ const UNKNOWN_SCOPE_TRAILER_RE = / \| scope=unknown \| (?=head=\S+ tree=\S+ diff
 
 // A receipt line's decoded fields, or null when it is not a whole valid receipt of this writer. The command is decoded
 // from the writer's final fixed fields, so permitted label delimiters cannot supply it; the label is what lies before them.
-// `tests` is null for a receipt without the field, `"unread"`, or the decoded outcomes.
+// `tests` is null for a receipt without the field, `"unread"`, or the decoded outcomes. A timed-out receipt must carry
+// `tests=unread`: the logger reads no outcomes from a command it ended, so any other form was not written by it.
 export function parseReceipt(line) {
   const receipt = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| (.*) \| `([^`]*)` \| (exit -?\d+|spawn failed \([^)]*\)|killed by [A-Z0-9]+|timed out after [1-9]\d{0,5}s) \| completed=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) \| elapsedMs=([0-9]+(?:\.[0-9]+)?(?:e[+-]?\d+)?) \| rerunReason=`([^`]*)` \| (?:temp=[A-Za-z0-9_-]+ \| )?(?:tests=(unread|`[A-Za-z0-9\-_.!~*'()":,[\]%]*`) \| )?scope=root \| head=(\S+) tree=(\S+) diff=(\S+)$/.exec(line);
   if (!receipt) return null;
@@ -37,6 +38,7 @@ export function parseReceipt(line) {
     const reason = JSON.parse(receipt[6]);
     if (!Array.isArray(command) || command.length === 0 || !command.every((arg) => typeof arg === 'string') ||
         !(reason === null || typeof reason === 'string') || !Number.isFinite(Number(receipt[5]))) return null;
+    if (receipt[3].startsWith('timed out') && receipt[7] !== 'unread') return null;
     let tests = receipt[7] ?? null;
     if (tests?.startsWith('`')) {
       if (Buffer.byteLength(tests) > 8192) return null;
