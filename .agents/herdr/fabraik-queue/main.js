@@ -31,7 +31,11 @@
 // Settings view: it runs `queue.mjs settings-read` as it opens and at each Refresh, and shows the machine's concurrency cap,
 // which Enter saves through `queue.mjs settings-cap`, and the enrolled projects, whose Open settings control switches the
 // scope to that project; a project's scope edits its seats across its runtimes, and its Save sends every staged seat of the
-// project in one `queue.mjs settings-save`, then reads again. The inbox's Decisions, Floor and Settings controls, the Board strip's last control and the Floor's Open board
+// project in one `queue.mjs settings-save`, then reads again, and stages its Review routes and Owner gates, which go to main
+// through `settings-save` where the reader's tier allows and otherwise by pull request through `settings-pull`; a tightening
+// saved is undone by pull request through `settings-undo`, and `settings-pulls` reads the project's settings pull requests as
+// its scope is first shown, at each Refresh and after one is opened. Opened with a `repository` too, it starts on that
+// project's scope. The inbox's Decisions, Floor and Settings controls, the Board strip's last control and the Floor's Open board
 // control on a project open their view over the window in Herdr's one window overlay keyed `fabraik-queue-view`, which a
 // later press replaces in place. Inbox Open selects the agent's space, tab and pane. The Decisions runtime controls
 // leave a new or stopped Coordinator's tab handling to the project's locked opener. A view's header shows when it read,
@@ -574,6 +578,25 @@ function solidButton(t, id, label, onClick, disabled) {
   return pressedBy(solidFace(t, Button.new(id).min_h(28)).text_size(13).disabled(disabled), onClick)
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer()).when(disabled, (el) => el.opacity(0.6)).child(label);
 }
+
+// A setting's control beside its 120 wide label, a wrapping row of its toggles, and one toggle of `group`: the one `on`
+// takes `selected` under an `accent` outline, and a `marked` one ends with the chip saying it goes by pull request.
+const settingField = (t, label, control) => h_flex().w_full().items_start().gap(12)
+  .child(div().flex_none().w(120).min_h(28).flex().items_center().text_color(t.muted).child(label)).child(control);
+const settingToggles = (toggles) => h_flex().flex_1().min_w(0).flex_wrap().gap(6).children(toggles);
+function settingToggle(t, id, group, name, on, off, onChoose, marked = false) {
+  return Toggle.new(id).pressed(on).disabled(off)
+    .accessibility_label([group, name, ...(marked ? [PULL_NOTE] : []), ...(on ? ["chosen"] : [])].join(", "))
+    .h(28).px(11).flex().items_center().gap(6).rounded(6).border_1().border_color(on ? t.accent : t.border).bg(on ? t.selected : t.background)
+    .focus((s) => s.border_color(t.foreground)).text_color(off ? t.dim : t.foreground)
+    .when(!off, (el) => el.cursor_pointer()).when(!off && !on, (el) => el.hover((s) => s.bg(t.hover)))
+    .on_change((_checked, cx) => onChoose(cx)).child(name)
+    .when(marked, (el) => el.child(roleChip(t, t.ansi5, PULL_NOTE).when(on, (chip) => chip.text_color(t.foreground))));
+}
+
+// What a running save or pull request says, beside the spinner.
+const savingLine = (t, text) => h_flex().items_center().gap(6).text_color(ink(t, t.working))
+  .child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)).child(text);
 
 // The item's kind: its label in its role's text shade on a tint of its role, outlined in that tint; a handled item's label is
 // muted, with no tint or outline.
@@ -1268,15 +1291,107 @@ const sameValues = (names, a, b) => names.every((name) => String(a[name]) === St
 // The runtime a project's scope shows: the one chosen where the project runs it, else its first.
 const shownRuntime = (project, chosen) => (project.runtimes.includes(chosen) ? chosen : project.runtimes[0]);
 const NOT_CONFIRMED = "Save not confirmed: Refresh to see whether main changed before Retry.";
+// The project settings the view offers besides seats, in two groups, each in the order it is drawn and sent.
+const CHOICE_GROUPS = [
+  { id: "routes", name: "Review routes", note: "Running jobs read this at their next review.", keys: ["supplementalReviewer", "claudeReviewFallback"] },
+  { id: "gates", name: "Owner gates", note: "Running jobs read this at delivery.", keys: ["waitForOwner", "planApproval"] },
+];
+const CHOICE_LABELS = new Map([["supplementalReviewer", "Supplemental reviewer"], ["claudeReviewFallback", "Claude fallback"],
+  ["waitForOwner", "Wait for you"], ["planApproval", "Plan approval"]]);
+// Each offered value of a toggled setting, with its word and its help line.
+const CHOICE_WORDS = {
+  waitForOwner: new Map([["always", ["Always", "Every finished card waits for your yes."]],
+    ["on-screen", ["On screen", "A card waits when its change shows on screen. Any other merges on its evidence."]],
+    ["when-needed", ["When needed", "A card merges on its evidence unless a wait reason holds."]]]),
+  planApproval: new Map([[true, ["Required", "Each plan waits for your approval before anything is built."]],
+    [false, ["Off", "Builds start without your approval of the plan."]]]),
+};
+const PULL_NOTE = "requires protected PR + owner approval";
+const NEON_MODEL = "gemini-4-neon-high";
+// What main holds for `key`, as the reader's choices name a value: a fallback's model, a supplemental reviewer's runtime,
+// null for neither.
+const savedChoice = ({ values }, key) => (key === "claudeReviewFallback" ? values[key]?.model ?? null
+  : key === "supplementalReviewer" ? values[key]?.runtime ?? null : values[key]);
+// The words for a value of `key`, whether a choice's or the settings file's own.
+function choiceText(key, value) {
+  if (key === "claudeReviewFallback") return value?.model ?? value ?? "Off";
+  if (key !== "supplementalReviewer") return CHOICE_WORDS[key].get(value)?.[0] ?? String(value);
+  if (value === null) return "Default seat";
+  const model = value.model ?? NEON_MODEL;
+  return `${model === NEON_MODEL ? "Gemini Neon" : model} on Antigravity`;
+}
+// The reader's judgement of a value main does not hold: only its tier 2 goes straight to main.
+const judgedChoice = (project, key, value) => project.choices.find((choice) => choice.key === key && choice.value === value);
+const needsPull = (project, key, value) => value !== savedChoice(project, key) && judgedChoice(project, key, value)?.tier !== 2;
+const choiceOperand = ({ key, to }) => `${key}=${to ?? (key === "claudeReviewFallback" ? "off" : "default")}`;
+// A fallback value is its model, a hyphen and its effort.
+function fallbackParts(value) {
+  const at = value.lastIndexOf("-");
+  return { model: value.slice(0, at), effort: value.slice(at + 1) };
+}
+// "claude-opus-5-5" as "Claude Opus 5.5".
+function fallbackName(model) {
+  const parts = model.split("-");
+  const isNumber = (part) => /^\d+$/.test(part);
+  return [...parts.filter((part) => !isNumber(part)).map((part) => part.charAt(0).toUpperCase() + part.slice(1)), parts.filter(isNumber).join(".")].join(" ").trim();
+}
+/** @param {Choice} choice */
+const isTightening = ({ direction }) => direction === "tighten";
+const choiceLabels = (choices) => listWords(choices.map(({ key }) => CHOICE_LABELS.get(key)));
+const flowKey = (project, group) => JSON.stringify([project.repository, group.id]);
+const SAVE_CHOICES = "Save to main";
+const OPEN_PULL = "Open protected settings pull request";
+const asSentence = (text) => `${text.replace(/\.$/, "")}.`;
+// Each settings pull request state's dot role and its words after "Pull request #<n> "; a pending one goes by its hold.
+const PULL_LINES = {
+  owed: ["ansi5", "opened — Pending (awaiting owner approval). Applied once read back from main."],
+  none: ["ansi5", "opened, pending. Applied once read back from main."],
+  approved: ["ansi5", "approved, waiting to merge. Applied once read back from main."],
+  unconfirmed: ["working", "opened, but its content could not be confirmed. Refresh to read it."],
+  applied: ["done", "applied. Read back from main."],
+  "merged-not-read-back": ["working", "merged, but main does not hold this change. A later change may have replaced it."],
+  closed: ["muted", "closed without merging. Nothing changed."],
+};
+// The pull requests opened, or last read pending or unread, of each repository. It outlives a view, so one opened again asks
+// for a pull request that has since left the open list.
+/** @type {Map<string, Set<number>>} */
+const pendingPulls = new Map();
+function pendingOf(repository) {
+  const held = pendingPulls.get(repository) ?? new Set();
+  pendingPulls.set(repository, held);
+  return held;
+}
+// What `queue.mjs settings-pull` or `settings-undo` printed: the pull request's number, null where its branch was pushed and
+// no pull request was seen; undefined for no receipt.
+function pullReceipt(stdout) {
+  try {
+    const { pull, unconfirmed = false, warning = null } = JSON.parse(stdout);
+    return (pull === null || Number.isInteger(pull)) && (warning === null || typeof warning === "string")
+      ? { number: pull, unconfirmed: unconfirmed === true, warning } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+// What `queue.mjs settings-pulls` printed, or undefined.
+function pullsRead(stdout) {
+  try {
+    const { pulls, more = 0 } = JSON.parse(stdout);
+    return Array.isArray(pulls) && pulls.every((pull) => Number.isInteger(pull?.number) && (typeof pull.problem === "string" || Array.isArray(pull.changes)))
+      ? { pulls, more } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 // A seat's turns are a whole number from 1, and at most its cap where it has one.
 const turnsFit = (text, cap) => /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) && (typeof cap !== "number" || Number(text) <= cap);
 // What `queue.mjs settings-save` printed: the commit saved, null where there was nothing to save, with the warning of a
-// save the writer confirmed and then reported a problem after, null for none; undefined for no receipt.
+// save the writer confirmed and then reported a problem after, null for none, and whether the save can be undone; undefined
+// for no receipt.
 function saveReceipt(stdout) {
   try {
-    const { saved, warning = null } = JSON.parse(stdout);
+    const { saved, warning = null, undo = false } = JSON.parse(stdout);
     return (saved === null || (typeof saved === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(saved)))
-      && (warning === null || typeof warning === "string") ? { commit: saved, warning } : undefined;
+      && (warning === null || typeof warning === "string") ? { commit: saved, warning, undo: undo === true } : undefined;
   } catch {
     return undefined;
   }
@@ -1308,7 +1423,14 @@ function young(cache) {
 /** @typedef {{ read: SettingsRead | null, failure: string | null, reading: boolean, scope: string | null, box: Handle, capRead: string | null,
  *   saving: boolean, attempt: string | null, receipt: boolean, capProblem: string | null, saveFailure: string | null,
  *   runtime: string | null, changedOnly: boolean, open: { repository: string, runtime: string, seat: string } | null,
- *   escaped: { repository: string, runtime: string, seat: string } | null, turns: Handle | null, drafts: Map<string, Record<string, unknown>>, seatSave: SeatSave | null }} SettingsState The Settings view's state. */
+ *   escaped: { repository: string, runtime: string, seat: string } | null, turns: Handle | null, drafts: Map<string, Record<string, unknown>>, seatSave: SeatSave | null,
+ *   choices: Map<string, Record<string, ChoiceValue>>, flows: Map<string, ChoiceFlow>, held: Map<string, HeldPull>, pulls: Map<string, ProjectPulls>, landed: string | null }} SettingsState The Settings view's state. */
+/** @typedef {string | boolean | null} ChoiceValue A setting's value as the reader's choices name it. */
+/** @typedef {{ key: string, from: ChoiceValue, to: ChoiceValue, tier?: number, direction?: string | null }} Choice A staged choice: main's value, the one chosen and the reader's judgement of it, none where it gave none. */
+/** @typedef {{ running: string | null, receipt: { commit: string, warning: string | null, undo: boolean, sent: Choice[] } | null, failure: { step: "save" | "open" | "undo", line: string, waiting: boolean } | null, warning: string | null }} ChoiceFlow What a group's latest press is doing or ended with: `running` its words while it runs, `receipt` the save that stands, `failure.waiting` while a Refresh must land before the press is repeated, `warning` a problem reported after a pull request was opened. */
+/** @typedef {{ line: string, waiting: boolean }} HeldPull A group's pull request that may be open though none was seen: its line, and `waiting` until a Refresh has looked for it. */
+/** @typedef {any} SettingsPull A pull request of `queue.mjs settings-pulls`, or one just opened; any because it is parsed JSON, which `pullsRead` checks. */
+/** @typedef {{ pulls: SettingsPull[], more: number, failure: string | null, due: boolean }} ProjectPulls A project's settings pull requests as last read: how many more are open, why the latest read failed, and whether a Refresh has asked for another. */
 /** @typedef {{ repository: string, saving: boolean, commit: string | null, warning: string | null, failure: string | null, unconfirmed: boolean }} SeatSave A project's seat save: running, or what it ended with; `warning` where the writer confirmed the save and then reported a problem; `unconfirmed` where the panel's command limit ended it with no result, so main may or may not hold it. */
 /** @typedef {any} Handle A focus handle, task or other object Herdr's kit hands the panel, which ships no declarations; any because Herdr's kit has no types. */
 /** @typedef {{ key: string, board: { repository: string }, card: { card: unknown }, from: string | null, rank: unknown, count: number, moves: unknown, places: boolean, at: { x: number, y: number }, pointer: unknown,
@@ -1383,13 +1505,15 @@ export default class Queue extends View {
     /** @type {Set<string>} */
     this.dockRows = new Set();
     this.focusHandle = cx.focus_handle();
-    // The Settings view's Tab trap: the view, its first control (the Decisions tab) and the end stop after its last; and the
-    // Edit or Collapse control that Esc gives the keyboard to as it collapses a seat. Null in another view.
+    // The Settings view's Tab trap: the view, its first control (the Decisions tab) and the end stop after its last; the
+    // Edit or Collapse control that Esc gives the keyboard to as it collapses a seat; and the result a group's press ended
+    // with. Null in another view.
     const trapped = this.view === "settings";
     this.settingsFocus = trapped ? cx.focus_handle() : null;
     this.settingsFirst = trapped ? cx.focus_handle() : null;
     this.settingsEnd = trapped ? cx.focus_handle() : null;
     this.seatReturn = trapped ? cx.focus_handle() : null;
+    this.resultFocus = trapped ? cx.focus_handle() : null;
     // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc, and in Settings for Tab.
     if (this.overlay !== null) (this.settingsFocus ?? this.focusHandle).focus();
     // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's and the Settings view's own deeper
@@ -1481,7 +1605,11 @@ export default class Queue extends View {
     // one runs, the scope drawn (null for This machine, else a project's repository), the cap box with the cap last read or
     // saved, the cap save in flight, the value it last tried, the receipt of a saved cap, and why a save was refused or failed;
     // then the runtime whose seats show (null for the project's first), the Changed only filter, the one open seat, the seat Esc
-    // last collapsed, the open seat's Turns box, each seat's draft by `seatKey`, holding only the settings the owner changed, and the latest seat save. Only the Settings view reads it; another view holds none, which no code of the Settings view's reaches.
+    // last collapsed, the open seat's Turns box, each seat's draft by `seatKey`, holding only the settings the owner changed, and
+    // the latest seat save; then each project's staged choices by repository, holding only the values that differ from main,
+    // each group's latest press and its held pull request by `flowKey`, each project's settings pull requests by repository,
+    // and the result the keyboard was last given. Only the Settings view reads it; another view holds none, which no code of
+    // the Settings view's reaches.
     /** @type {SettingsState} */
     this.settings = /** @type {SettingsState} */ (this.view === "settings" ? this.newSettings() : null);
     // The panel only loads the saved queue it finds, for its deliver menus. A view opening draws a clean read begun under 30
@@ -1778,30 +1906,34 @@ export default class Queue extends View {
     return read;
   }
 
-  // The Settings view's state before its first read. The cap box is made here, never while rendering, and Enter in it saves.
+  // The Settings view's state before its first read, its scope the project its props name, if any. The cap box is made here,
+  // never while rendering, and Enter in it saves.
   newSettings() {
-    const settings = { read: null, failure: null, reading: false, scope: null, box: InputState.new({ placeholder: "off or a number" }),
+    const settings = { read: null, failure: null, reading: false, scope: typeof this.repository === "string" ? this.repository : null, box: InputState.new({ placeholder: "off or a number" }),
       capRead: null, saving: false, attempt: null, receipt: false, capProblem: null, saveFailure: null,
-      runtime: null, changedOnly: false, open: null, escaped: null, turns: null, drafts: new Map(), seatSave: null };
+      runtime: null, changedOnly: false, open: null, escaped: null, turns: null, drafts: new Map(), seatSave: null,
+      choices: new Map(), flows: new Map(), held: new Map(), pulls: new Map(), landed: null };
     settings.box.on("submit", (_event, cx) => this.saveCap(cx));
     return settings;
   }
 
-  // Runs `queue.mjs settings-read`; Refresh and Save take no press while it runs, so one read runs at a time. A read that
+  // Runs `queue.mjs settings-read`, then the pull request read the scope shown is due, every project's being due again after a
+  // Refresh; Refresh and Save take no press while either runs, so one read runs at a time. A read that
   // lands keeps the cap box's text where the owner has changed it since the last read, and a project scope whose project
   // the read no longer lists gives way to This machine. A project read before whose read now fails keeps its last read, its
   // drafts and their count, under "Refresh failed", as does one the read omits while a Home's roster cannot be read, under
   // that cause. A read drops each staged setting main now holds. A read that leaves the open seat undrawn collapses it;
   // one that leaves the open seat's turns undrafted sets its Turns box to main's; and one that leaves a project nothing
-  // staged clears its failed save. A failed read keeps the last read.
-  readSettings(cx) {
+  // staged clears its failed save, as it does a group's failure whose press no longer fits what is staged. A failed read keeps
+  // the last read.
+  readSettings(cx, refreshed = false) {
     const settings = this.settings;
     settings.reading = true;
+    if (refreshed) for (const pulls of settings.pulls.values()) pulls.due = true;
     cx.notify();
     cx.spawn(async (cx) => {
       const { failure, stdout } = await this.run("settings-read");
       if (this.closed) return;
-      settings.reading = false;
       /** @type {SettingsRead | null} */
       let read = null;
       if (failure === null) {
@@ -1832,9 +1964,10 @@ export default class Queue extends View {
             if (Object.keys(unsaved).length === 0) settings.drafts.delete(key);
             else settings.drafts.set(key, unsaved);
           }
+          this.settleChoices(project);
         }
         settings.read = read;
-        if (settings.scope !== null && !read.projects.some((project) => project.repository === settings.scope && project.problem === undefined)) settings.scope = null;
+        if (settings.scope !== null && !read.projects.some((project) => project.repository === settings.scope)) settings.scope = null;
         if (read.cap.value !== undefined) {
           const value = String(read.cap.value);
           if (settings.capRead === null || settings.box.value() === settings.capRead) settings.box.set_value(value);
@@ -1849,6 +1982,225 @@ export default class Queue extends View {
         const target = read.projects.find((project) => project.repository === save?.repository && project.problem === undefined);
         if (save !== null && save.failure !== null && (target === undefined || this.stagedSeats(target).length === 0)) settings.seatSave = null;
       }
+      cx.notify();
+      await this.readDuePulls(cx);
+    });
+  }
+
+  // Draws `scope`, null for This machine, and reads its project's pull requests where they are due.
+  showScope(scope, cx) {
+    this.settings.scope = scope;
+    this.collapseHidden(cx);
+    this.loadPulls(cx);
+    cx.notify();
+  }
+
+  // Starts the pull request read the scope shown is due; a read or a write that runs starts it as it ends.
+  loadPulls(cx) {
+    if (this.settings.reading || this.writing() || this.duePulls() === undefined) return;
+    this.settings.reading = true;
+    cx.spawn((cx) => this.readDuePulls(cx));
+  }
+
+  // The project of the scope shown whose pull requests no read has asked for since it was first shown or last refreshed; none
+  // for a project unread or of a release that has no pull request route.
+  duePulls() {
+    const { read, scope, pulls } = this.settings;
+    const project = read?.projects.find((found) => found.repository === scope && found.problem === undefined && Array.isArray(found.choices));
+    return project !== undefined && pulls.get(project.repository)?.due !== false ? project : undefined;
+  }
+
+  // Ends a running read with the pull requests of the scope shown, and of the one it changed to meanwhile.
+  async readDuePulls(cx) {
+    for (let project = this.duePulls(); project !== undefined && !this.closed; project = this.duePulls()) await this.readPulls(project);
+    this.settings.reading = false;
+    cx.notify();
+  }
+
+  // Reads `project`'s settings pull requests: the open ones and, by number, those still pending when last read. A read that
+  // lands lets a held press be repeated. One that fails keeps what was drawn and says why, and draws `opened`, the pull
+  // request just opened, from what the press sent.
+  /** @param {SettingsPull} [opened] */
+  async readPulls(project, opened) {
+    const settings = this.settings;
+    const { repository } = project;
+    const pending = pendingOf(repository);
+    const { failure, stdout } = await this.run("settings-pulls", repository, ...[...pending].sort((a, b) => b - a).map(String));
+    if (this.closed) return;
+    const read = failure === null ? pullsRead(stdout) : undefined;
+    if (read === undefined) {
+      const cause = failure ?? "the queue printed no pull requests";
+      const last = settings.pulls.get(repository) ?? { pulls: [], more: 0 };
+      const added = opened === undefined ? [] : [opened.unconfirmed ? { ...opened, state: "unconfirmed" } : { ...opened, problem: cause }];
+      settings.pulls.set(repository, { pulls: [...added, ...last.pulls], more: last.more, failure: cause, due: false });
+      return;
+    }
+    for (const { number, problem, state } of read.pulls) {
+      if (problem !== undefined || state === "pending") pending.add(number);
+      else pending.delete(number);
+    }
+    settings.pulls.set(repository, { ...read, failure: null, due: false });
+    for (const group of CHOICE_GROUPS) {
+      const key = flowKey(project, group);
+      const failed = settings.flows.get(key)?.failure;
+      if (failed) failed.waiting = false;
+      const held = settings.held.get(key);
+      if (held === undefined) continue;
+      held.waiting = false;
+      if (this.nextStep(project, group) !== "open") settings.held.delete(key);
+    }
+  }
+
+  // Whether a save or a pull request runs; the view runs one write at a time.
+  writing() {
+    return this.settings.seatSave?.saving === true || [...this.settings.flows.values()].some((flow) => flow.running !== null);
+  }
+
+  // The value `project` shows for `key`: the one staged, else main's.
+  choiceValue(project, key) {
+    const draft = this.settings.choices.get(project.repository) ?? {};
+    return Object.hasOwn(draft, key) ? draft[key] : savedChoice(project, key);
+  }
+
+  /** @returns {Choice[]} The staged choices of `project` in `group`, in the group's order. */
+  stagedChoices(project, group) {
+    const draft = this.settings.choices.get(project.repository) ?? {};
+    return group.keys.filter((key) => Object.hasOwn(draft, key))
+      .map((key) => ({ ...judgedChoice(project, key, draft[key]), key, from: savedChoice(project, key), to: draft[key] }));
+  }
+
+  // What `group` offers next: to save the staged choices main takes, then to open a pull request for the rest; null for none.
+  nextStep(project, group) {
+    const staged = this.stagedChoices(project, group);
+    return staged.length === 0 ? null : staged.some(({ tier }) => tier === 2) ? "save" : "open";
+  }
+
+  // Keeps only the staged choices that `keep` holds for.
+  keepChoices(project, keep) {
+    const { choices } = this.settings;
+    const kept = Object.entries(choices.get(project.repository) ?? {}).filter(([key, value]) => keep(key, value));
+    if (kept.length === 0) choices.delete(project.repository);
+    else choices.set(project.repository, Object.fromEntries(kept));
+  }
+
+  // After a read: drops each staged choice main now holds, all of them where the project's release offers none, and each
+  // failure whose press no longer fits what is staged.
+  settleChoices(project) {
+    this.keepChoices(project, (key, value) => Array.isArray(project.choices) && value !== savedChoice(project, key));
+    for (const group of CHOICE_GROUPS) {
+      const flow = this.settings.flows.get(flowKey(project, group));
+      if (flow?.failure && flow.failure.step !== "undo" && flow.failure.step !== this.nextStep(project, group)) flow.failure = null;
+    }
+  }
+
+  // Clears what `group`'s last press ended with, but a held pull request a Refresh has not yet looked for.
+  clearResult(project, group) {
+    const key = flowKey(project, group);
+    this.settings.flows.delete(key);
+    if (this.settings.held.get(key)?.waiting === false) this.settings.held.delete(key);
+  }
+
+  // Stages `value` for `key`, or drops it where main holds it.
+  setChoice(project, group, key, value, cx) {
+    const { choices } = this.settings;
+    choices.set(project.repository, { ...choices.get(project.repository), [key]: value });
+    this.keepChoices(project, (each, staged) => staged !== savedChoice(project, each));
+    this.clearResult(project, group);
+    cx.notify();
+  }
+
+  discardChoices(project, group, cx) {
+    this.keepChoices(project, (key) => !group.keys.includes(key));
+    this.clearResult(project, group);
+    cx.notify();
+  }
+
+  // Starts `group`'s press, which draws `running` until it ends. The last save's receipt stands through it.
+  startFlow(project, group, running, cx) {
+    const { flows } = this.settings;
+    const key = flowKey(project, group);
+    /** @type {ChoiceFlow} */
+    const flow = { running, receipt: flows.get(key)?.receipt ?? null, failure: null, warning: null };
+    flows.set(key, flow);
+    cx.notify();
+    return flow;
+  }
+
+  // Gives the keyboard to the result named `spot` where the view itself still holds it, so a result never takes it from a
+  // control the owner has moved to.
+  landOn(spot) {
+    if (!this.settingsFocus.is_focused()) return;
+    this.settings.landed = spot;
+    this.resultFocus.focus();
+  }
+
+  // Saves the staged choices of `group` that main takes in one `queue.mjs settings-save` and reads again, the others staying
+  // staged. A failed save keeps them all, as does one the panel's command limit ends with no result, which is not confirmed.
+  saveChoices(project, group, cx) {
+    const { flows } = this.settings;
+    const sent = this.stagedChoices(project, group).filter(({ tier }) => tier === 2);
+    if (this.writing() || sent.length === 0) return;
+    const flow = this.startFlow(project, group, "Saving to main", cx);
+    cx.spawn(async (cx) => {
+      const { code, failure, stdout } = await this.run("settings-save", project.repository, ...sent.map(choiceOperand));
+      if (this.closed) return;
+      const receipt = failure === null ? saveReceipt(stdout) : undefined;
+      const key = flowKey(project, group);
+      flow.running = null;
+      if (receipt === undefined) {
+        flow.failure = { step: "save", line: code === null ? NOT_CONFIRMED : `Save failed: ${failure ?? "the queue printed no save receipt"}`, waiting: false };
+        this.landOn(`${key} failure`);
+        this.loadPulls(cx);
+      } else {
+        this.keepChoices(project, (each) => !sent.some((choice) => choice.key === each));
+        if (receipt.commit === null) flows.delete(key);
+        else {
+          flow.receipt = { ...receipt, commit: receipt.commit, sent };
+          this.landOn(`${key} receipt`);
+        }
+        this.readSettings(cx);
+      }
+      cx.notify();
+    });
+  }
+
+  // Opens one protected pull request for `group`: of its staged choices, or, with the `receipt` of its last save, of what that
+  // save tightened, put back. One opened clears what it sent and is read at once. A refused one opened nothing, so its press
+  // can be repeated; one that may be open though none was seen waits for a Refresh to look for it.
+  openPull(project, group, receipt, cx) {
+    const settings = this.settings;
+    if (this.writing()) return;
+    const key = flowKey(project, group);
+    const undoing = receipt !== null;
+    const changes = undoing ? receipt.sent.filter(isTightening).map((choice) => ({ key: choice.key, from: choice.to, to: choice.from }))
+      : this.stagedChoices(project, group);
+    const args = undoing ? ["settings-undo", project.repository, receipt.commit] : ["settings-pull", project.repository, ...changes.map(choiceOperand)];
+    if (!undoing) settings.held.delete(key);
+    const flow = this.startFlow(project, group, "Opening the pull request", cx);
+    cx.spawn(async (cx) => {
+      const { code, failure, stdout } = await this.run(...args);
+      const opened = failure === null ? pullReceipt(stdout) : undefined;
+      const number = opened?.number ?? null;
+      if (number !== null) pendingOf(project.repository).add(number);
+      if (this.closed) return;
+      if (number !== null) {
+        await this.readPulls(project, { number, changes, unconfirmed: opened?.unconfirmed });
+        if (this.closed) return;
+        if (undoing) flow.receipt = null;
+        else this.keepChoices(project, (each) => !group.keys.includes(each));
+        flow.warning = opened?.warning ?? null;
+        this.landOn(`pull ${number}`);
+      } else {
+        const waiting = failure === null || code === null;
+        const look = `${opened === undefined ? "" : "the change is on a new branch, but no pull request was seen. "}Refresh to look for it before ${undoing ? "pressing Undo again" : "Retry"}.`;
+        const line = waiting ? `${undoing ? "Undo" : "Pull request"} not confirmed: ${look}`
+          : undoing ? `Undo failed: ${asSentence(failure)} main is unchanged.` : `Pull request failed: ${asSentence(failure)} Your choices are kept.`;
+        if (waiting && !undoing) settings.held.set(key, { line, waiting });
+        else flow.failure = { step: undoing ? "undo" : "open", line, waiting };
+        this.landOn(`${key} failure`);
+      }
+      flow.running = null;
+      this.loadPulls(cx);
       cx.notify();
     });
   }
@@ -1982,7 +2334,7 @@ export default class Queue extends View {
   saveSeats(project, cx) {
     const settings = this.settings;
     const staged = this.stagedSeats(project);
-    if (settings.seatSave?.saving || staged.length === 0 || this.refusedSeats(project).length > 0) return;
+    if (this.writing() || staged.length === 0 || this.refusedSeats(project).length > 0) return;
     const changes = staged.flatMap((seat) => {
       const values = this.seatValues(project, seat);
       return this.stagedNames(project, seat).map((name) => `seat.${seat.runtime}.${seat.seat}.${name}=${String(values[name]) === String(seat.shipped[name]) ? "default" : values[name]}`);
@@ -2003,7 +2355,7 @@ export default class Queue extends View {
         save.warning = receipt?.warning ?? null;
         for (const seat of staged) settings.drafts.delete(seatKey(project.repository, seat));
         this.readSettings(cx);
-      }
+      } else this.loadPulls(cx);
       cx.notify();
     });
   }
@@ -2404,8 +2756,9 @@ export default class Queue extends View {
     if (!this.sheetClose.is_focused()) this.sheetFocus.focus();
   }
 
-  // A Settings press that disables or removes its own control, Refresh, Save, Retry, Discard, Reset to default or Open
-  // settings, drops the keyboard with it, leaving Esc and Tab reaching nothing, so the view takes the keyboard as its press starts.
+  // A Settings press that disables or removes its own control, Refresh, Save, Retry, Discard, Reset to default, Open settings,
+  // a group's pull request control or Undo, drops the keyboard with it, leaving Esc and Tab reaching nothing, so the view takes
+  // the keyboard as its press starts.
   takeKeyboardInSettings() {
     this.settingsFocus.focus();
   }
@@ -3134,24 +3487,23 @@ export default class Queue extends View {
       .children(state);
   }
 
-  // The projects whose settings were read, each with its staged seats.
-  stagedProjects() {
-    const read = this.settings.read;
-    return (read === null ? [] : read.projects.filter((project) => project.problem === undefined))
-      .map((project) => ({ project, staged: this.stagedSeats(project) }));
+  // The drafts of `project`, its staged seats and choices; none for a project unread.
+  draftCount(project) {
+    if (project.problem !== undefined) return 0;
+    return this.stagedSeats(project).length + CHOICE_GROUPS.reduce((sum, group) => sum + this.stagedChoices(project, group).length, 0);
   }
 
   // The middle of the Settings header: its title, a dim bar and what is staged, "<n> not saved in <names>" in working's
   // text shade, else that everything is saved.
   settingsHeader(t) {
-    const staged = this.stagedProjects().filter(({ staged }) => staged.length > 0);
-    const total = staged.reduce((sum, { staged }) => sum + staged.length, 0);
+    const staged = (this.settings.read?.projects ?? []).filter((project) => this.draftCount(project) > 0);
+    const total = staged.reduce((sum, project) => sum + this.draftCount(project), 0);
     return h_flex().min_w(0).items_center().gap(10)
       .child(div().text_size(14).font_semibold().child("Settings"))
       .child(div().text_color(t.dim).child("|"))
       .child(total === 0 ? div().text_size(13).text_color(t.muted).child("Everything is saved")
         : h_flex().text_size(13).text_color(ink(t, t.working)).child(monoSpan(String(total)))
-          .child(` not saved in ${listWords(staged.map(({ project }) => project.folder))}`));
+          .child(` not saved in ${listWords(staged.map((project) => project.folder))}`));
   }
 
   // A count of drafts, "<n> not saved", in working's text shade with its digits monospace.
@@ -3180,12 +3532,13 @@ export default class Queue extends View {
 
   scopePill(t, scope, name, count = 0) {
     return this.segmentPill(t, `fabraik-queue-scope-${scope ?? "machine"}`, name, "scope", count, this.settings.scope === scope,
-      (_event, cx) => { this.settings.scope = scope; this.collapseHidden(cx); cx.notify(); });
+      (_event, cx) => this.showScope(scope, cx));
   }
 
   // The Settings view under its header: before a read, its state line; after one, the pinned scope bar over the scrolling
-  // column of the scope drawn, a problem note above the column for each project that could not be read, and, in a project's
-  // scope, the save footer below the column as its sibling, so no scrolled control can sit beneath it.
+  // column of the scope drawn, a problem note above the column for each project that could not be read, which alone stands for
+  // the scope of one, and, in a project's scope, the seats footer, while it has something to say, below the column as its
+  // sibling, so no scrolled control can sit beneath it.
   settingsLines(t) {
     const { read, scope } = this.settings;
     const failed = this.readFailure();
@@ -3193,15 +3546,16 @@ export default class Queue extends View {
       return [v_flex().flex_1().min_h(0).px(24).py(20).bg(t.canvas).text_size(13)
         .child(failed === null ? mutedLine(t, "Reading settings") : this.problemNote(t, `Problem: settings could not be read: ${failed}`))];
     }
-    const projects = this.stagedProjects();
+    const projects = read.projects.filter((found) => found.problem === undefined);
     const column = () => v_flex().w_full().max_w(760).mx_auto().px(24);
-    const project = projects.find((found) => found.project.repository === scope)?.project;
+    const project = projects.find((found) => found.repository === scope);
+    const footer = project === undefined ? null : this.seatFooter(t, project);
     return [
       v_flex().flex_none().bg(t.surface).border_b(1).border_color(t.border)
         .child(column().py(8).child(h_flex().w_full().flex_wrap().items_center().gap(8)
           .child(div().text_size(12.5).text_color(t.muted).child("Settings for"))
           .child(this.scopePill(t, null, "This machine"))
-          .children(projects.map(({ project, staged }) => this.scopePill(t, project.repository, project.folder, staged.length))))),
+          .children(read.projects.map((found) => this.scopePill(t, found.repository, found.folder, this.draftCount(found)))))),
       v_flex().id("fabraik-queue-settings").flex_1().min_h(0).overflow_y_scrollbar().bg(t.canvas).text_size(12.5).line_height(1.4)
         .child(column().py(16).gap(12)
           .when(failed !== null, (el) => el.child(problemLine(t, `Refresh failed: ${failed}`).text_size(12)))
@@ -3209,8 +3563,8 @@ export default class Queue extends View {
             .map((found) => problemLine(t, `Refresh failed: ${found.folder}: ${found.refreshFailed}`).text_size(12)))
           .children(read.projects.filter((found) => found.problem !== undefined)
             .map((found) => this.problemNote(t, `Problem: ${found.folder}: ${found.problem}`)))
-          .children(project === undefined ? this.machineScope(t, projects.map((found) => found.project)) : this.projectScope(t, project))),
-      ...(project === undefined ? [] : [v_flex().flex_none().bg(t.canvas).py(10).child(column().child(this.seatFooter(t, project)))]),
+          .children(project !== undefined ? this.projectScope(t, project) : scope === null ? this.machineScope(t, projects) : [])),
+      ...(footer === null ? [] : [v_flex().flex_none().bg(t.canvas).py(10).child(column().child(footer))]),
     ];
   }
 
@@ -3255,13 +3609,14 @@ export default class Queue extends View {
             .child(mutedLine(t, typeof project.clone === "string" ? project.clone : project.repository).text_size(12))
             .when(project.runtimes.length === 1, (el) => el.child(mutedLine(t, `Runs ${runtimeName(project.runtimes[0])} only.`).text_size(12))))
           .child(controlButton(t, `fabraik-queue-scope-open-${project.repository}`, "Open settings",
-            (_event, cx) => { this.takeKeyboardInSettings(); settings.scope = project.repository; this.collapseHidden(cx); cx.notify(); }).accessibility_label(`Open settings for ${project.folder}`)))),
+            (_event, cx) => { this.takeKeyboardInSettings(); this.showScope(project.repository, cx); }).accessibility_label(`Open settings for ${project.folder}`)))),
       ]),
     ];
   }
 
-  // A project's scope: its intro, the Seats heading, the runtime control, or the one runtime it runs, beside the Changed
-  // only filter, then the seat list of the runtime shown.
+  // A project's scope: its intro with the pull request lines no group holds, the Seats heading, the runtime control, or the one
+  // runtime it runs, beside the Changed only filter, the seat list of the runtime shown, then a card for each group of
+  // choices, or why the project's release offers none.
   projectScope(t, project) {
     const settings = this.settings;
     const { runtimes } = project;
@@ -3270,7 +3625,7 @@ export default class Queue extends View {
     const changed = seats.filter((seat) => seat.changed.length > 0);
     const shown = settings.changedOnly ? changed : seats;
     const staged = new Set(this.stagedSeats(project));
-    const off = settings.seatSave?.saving === true;
+    const off = this.writing();
     const control = runtimes.length === 1 ? mutedLine(t, `${project.folder} runs ${runtimeName(runtime)} only.`)
       : h_flex().flex_wrap().items_center().gap(6).children(runtimes.map((each) => this.segmentPill(t, `fabraik-queue-runtime-${each}`,
         runtimeName(each), "runtime", project.seats.filter((seat) => seat.runtime === each && staged.has(seat)).length, each === runtime,
@@ -3285,13 +3640,165 @@ export default class Queue extends View {
     const open = this.openSeat();
     return [
       mutedLine(t, `${project.folder}'s settings live in its repository on main${typeof project.clone === "string" ? `, cloned at ${project.clone}` : ""}.`),
+      ...this.pullNotes(t, project),
       this.settingsHeading(t, "Seats", "Saves to main in one commit."),
       h_flex().w_full().items_center().gap(8).child(control).child(div().flex_1()).child(filter),
       v_flex().w_full().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
         .when(shown.length === 0, (el) => el.child(mutedLine(t, `No ${runtimeName(runtime)} seat differs from its release default.`).px(12).py(10)))
         .children(shown.map((seat, index) => this.seatRow(t, project, seat, staged.has(seat), open?.seat === seat, off)
           .when(index < shown.length - 1, (el) => el.border_b(1).border_color(t.border)))),
+      ...(Array.isArray(project.choices) ? CHOICE_GROUPS.flatMap((group) => [this.settingsHeading(t, group.name, group.note), this.choiceCard(t, project, group, off)])
+        : [this.problemNote(t, typeof project.clone === "string"
+          ? `${project.folder}'s Home runs a Fabraik release that cannot open settings pull requests from here. Update the Home first.`
+          : `${project.folder} runs a Fabraik release that cannot open settings pull requests from here. Update it first.`)]),
     ];
+  }
+
+  // `project`'s settings pull requests that `group` draws, the first group holding one of its settings; with no group, those
+  // no group holds.
+  pullsIn(project, group) {
+    const pulls = this.settings.pulls.get(project.repository)?.pulls ?? [];
+    return pulls.filter((pull) => CHOICE_GROUPS.find(({ keys }) => (pull.changes ?? []).some(({ key }) => keys.includes(key))) === group);
+  }
+
+  // What stands under a project's intro: why its settings pull requests could not be read, how many more are open, and those
+  // no group holds.
+  pullNotes(t, project) {
+    const { failure = null, more = 0 } = this.settings.pulls.get(project.repository) ?? {};
+    return [
+      ...(failure === null ? [] : [this.problemNote(t, `Problem: settings pull requests could not be read: ${asSentence(failure)} Refresh to try again.`)]),
+      ...(more === 0 ? [] : [mutedLine(t, `${plural(more, "more open settings pull request")} ${more === 1 ? "is" : "are"} not shown here.`).text_size(12)]),
+      ...this.pullsIn(project).map((pull) => this.pullLine(t, pull)),
+    ];
+  }
+
+  // A settings pull request's line: a dot in its state's role, its state, the changes the view has words for with a word for
+  // any other, and, where the read gave its address, the control that opens it.
+  pullLine(t, pull) {
+    const spot = `pull ${pull.number}`;
+    const landed = this.settings.landed === spot;
+    const unread = pull.problem !== undefined;
+    const [role, state] = unread ? ["blocked", ""] : PULL_LINES[pull.state === "pending" ? pull.hold ?? "none" : pull.state];
+    const text = unread ? `Problem: pull request #${pull.number} could not be read: ${asSentence(pull.problem)} Refresh to try again.`
+      : `Pull request #${pull.number} ${state}`;
+    const changes = pull.changes ?? [];
+    const known = changes.filter(({ key }) => CHOICE_LABELS.has(key));
+    const details = [...(known.length === 0 ? [] : [`${known.map(({ key, from, to }) => `${CHOICE_LABELS.get(key)}: ${choiceText(key, from)} to ${choiceText(key, to)}`).join(". ")}.`]),
+      ...(pull.other === true || known.length < changes.length ? ["Other settings change too."] : [])];
+    const linked = typeof pull.url === "string";
+    return h_flex().w_full().items_start().gap(8)
+      .child(div().flex_none().size(6).mt(6).rounded(3).bg(t[role]))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(this.resultLine(t, unread ? "alert" : "status", text, landed && !linked))
+        .when(details.length > 0, (el) => el.child(mutedLine(t, details.join(" ")).text_size(12))))
+      .when(linked, (el) => el.child(controlButton(t, `fabraik-queue-settings-pull-${pull.number}`, `View pull request #${pull.number}`,
+        (_event, cx) => cx.open_url(pull.url)).when(landed, (button) => button.track_focus(this.resultFocus))));
+  }
+
+  // A result's line, which assistive technology announces, outlined on focus while it is the one the keyboard was given.
+  resultLine(t, role, text, landed) {
+    return div().role(role).when(landed, (el) => el.track_focus(this.resultFocus).rounded(6).border_1().border_color(t.foreground + GHOST_ALPHA)
+      .focus((s) => s.border_color(t.foreground))).child(text);
+  }
+
+  // A group's card: its settings, then, on `popover`, its pull request lines and what its staged choices and last press need.
+  choiceCard(t, project, group, off) {
+    const staged = this.stagedChoices(project, group).map(({ key }) => key);
+    return v_flex().w_full().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
+      .children(group.keys.map((key, index) => v_flex().w_full().p(12).gap(8)
+        .when(index > 0, (el) => el.border_t(1).border_color(t.border))
+        .child(h_flex().items_center().gap(8).child(div().text_size(13).font_semibold().child(CHOICE_LABELS.get(key)))
+          .when(staged.includes(key), (el) => el.child(roleChip(t, t.working, "Not saved yet"))))
+        .children(this.choiceControls(t, project, group, key, off))))
+      .children(this.choiceFooter(t, project, group));
+  }
+
+  // The controls of one setting and its help line. An option whose choice main does not take directly carries the pull
+  // request chip, but a fallback's efforts, for which the help line says it once.
+  choiceControls(t, project, group, key, off) {
+    const value = this.choiceValue(project, key);
+    const help = (text) => mutedLine(t, text).text_size(12);
+    const toggles = (name, options, marked = true) => settingToggles(options.map(([to, label, on = to === value]) =>
+      settingToggle(t, `fabraik-queue-choice-${key}-${to}`, name, label, on, off, (cx) => this.setChoice(project, group, key, to, cx),
+        marked && needsPull(project, key, to))));
+    const label = CHOICE_LABELS.get(key);
+    if (key === "supplementalReviewer") {
+      return [toggles(label, [[null, choiceText(key, null)], ["antigravity", choiceText(key, project.values[key] ?? "antigravity")]]),
+        help(value === null ? "The repository's own supplemental reviewer seat." : "Uses Antigravity where this machine has it, else the repository's own seat.")];
+    }
+    if (key === "claudeReviewFallback") {
+      const offered = project.schema.claudeFallbackModels.map(fallbackParts);
+      const shown = value === null ? null : fallbackParts(value);
+      const from = value ?? savedChoice(project, key);
+      const effort = from === null ? "medium" : fallbackParts(from).effort;
+      const effortsOf = (model) => offered.filter((each) => each.model === model).map((each) => each.effort);
+      const models = [...new Set(offered.map(({ model }) => model))].map((model) =>
+        [`${model}-${effortsOf(model).includes(effort) ? effort : effortsOf(model)[0]}`, fallbackName(model), model === shown?.model]);
+      const modelField = settingField(t, "Model", toggles("Claude fallback model", [[null, "Off"], ...models]));
+      if (shown === null) return [modelField, help("No fallback runs when a Claude review seat cannot review a job Codex built.")];
+      return [modelField,
+        settingField(t, "Effort", toggles("Claude fallback effort", effortsOf(shown.model).map((each) => [`${shown.model}-${each}`, effortName(each)]), false)),
+        help(`Saves as ${value}. It runs on Antigravity when a Claude review seat cannot review a job Codex built. Any change but Off ${PULL_NOTE}.`)];
+    }
+    const herdr = key === "waitForOwner" && project.values.herdr === true ? " Jobs a Herdr coordinator starts ignore this; Show me first holds those." : "";
+    return [toggles(label, [...CHOICE_WORDS[key]].map(([to, [word]]) => [to, word])), help(`${CHOICE_WORDS[key].get(value)?.[1] ?? ""}${herdr}`)];
+  }
+
+  // The foot of a group's card: its pull request lines; while its press runs, only what runs; else the last save's receipt, with
+  // Undo where the save can be undone, over the staged choices. Those name one direction and hold one action: what main takes
+  // is saved first, and the rest then goes by pull request. Each part has a 3 wide left bar in its state's role.
+  choiceFooter(t, project, group) {
+    const settings = this.settings;
+    const key = flowKey(project, group);
+    const { running = null, receipt = null, failure = null, warning = null } = settings.flows.get(key) ?? {};
+    const part = (bar, ...children) => h_flex().w_full().items_stretch().bg(t.popover).border_t(1).border_color(t.border)
+      .child(div().flex_none().w(3).bg(bar))
+      .child(v_flex().flex_1().min_w(0).px(14).py(11).gap(8).children(children));
+    const muted = (text) => mutedLine(t, text).text_size(12);
+    const failed = (line) => this.resultLine(t, "alert", line, settings.landed === `${key} failure`).text_color(ink(t, t.blocked));
+    const press = (act) => (_event, cx) => { this.takeKeyboardInSettings(); act(cx); };
+    const off = this.writing();
+    const id = `fabraik-queue-${group.id}`;
+    const pulls = this.pullsIn(project, group);
+    const parts = pulls.length + (warning === null ? 0 : 1) === 0 ? []
+      : [part(t.border, ...pulls.map((pull) => this.pullLine(t, pull)), ...(warning === null ? [] : [this.problemNote(t, `Problem: ${warning}`)]))];
+    if (running !== null) return [...parts, part(t.working, savingLine(t, running).role("status"))];
+    if (receipt !== null) {
+      const undone = receipt.sent.filter(isTightening);
+      parts.push(part(t.done,
+        h_flex().w_full().flex_wrap().items_center().gap(8)
+          .child(this.resultLine(t, "status", `Saved to main as ${receipt.commit.slice(0, 7)}`, settings.landed === `${key} receipt`))
+          .when(receipt.undo, (el) => el.child(controlButton(t, `${id}-undo`, "Undo (opens protected PR)", press((cx) => this.openPull(project, group, receipt, cx)),
+            off || settings.reading || (failure?.step === "undo" && failure.waiting)))),
+        ...(receipt.warning === null ? [] : [this.problemNote(t, `Problem: ${receipt.warning}`)]),
+        ...(receipt.undo && undone.length < receipt.sent.length ? [muted(`Undo restores ${choiceLabels(undone)} only.`)] : []),
+        ...(failure?.step === "undo" ? [failed(failure.line)] : [])));
+    }
+    const step = this.nextStep(project, group);
+    if (step === null) return parts;
+    const staged = this.stagedChoices(project, group);
+    const direct = staged.filter(({ tier }) => tier === 2);
+    const held = staged.filter(({ tier }) => tier !== 2);
+    const saves = step === "save";
+    const sent = saves ? direct : held;
+    const direction = saves ? (direct.every(isTightening) ? "Tightens: saves directly to main" : "Saves directly to main")
+      : held.every((choice) => choice.direction === "loosen") ? "Loosens: requires your approval" : "Changes the fallback: requires your approval";
+    const twin = saves ? undefined : settings.pulls.get(project.repository)?.pulls.find((pull) =>
+      (pull.problem !== undefined || ["pending", "unconfirmed"].includes(pull.state)) && (pull.changes ?? []).some((change) => held.some((choice) => choice.key === change.key)));
+    const stop = (saves ? undefined : settings.held.get(key)) ?? (failure?.step === step ? failure : undefined);
+    const action = saves ? SAVE_CHOICES : OPEN_PULL;
+    return [...parts, part(stop !== undefined ? t.blocked : saves ? t.working : t.ansi5,
+      v_flex().w_full().gap(2).child(div().font_semibold().child(direction))
+        .child(muted(`${sent.map((choice) => `${CHOICE_LABELS.get(choice.key)}: ${choiceText(choice.key, choice.to)}`).join(". ")}.`))
+        .when(saves && held.length > 0, (el) => el.child(muted(`${choiceLabels(held)} needs your approval, so it stays here and goes by pull request next.`)))
+        .when(twin !== undefined, (el) => el.child(muted(`Pull request #${twin.number} already proposes a change to this. Opening another leaves both waiting.`))),
+      ...(stop === undefined ? [] : [failed(stop.line)]),
+      h_flex().w_full().flex_wrap().items_center().gap(8)
+        .child(solidButton(t, `${id}-${step}`, stop === undefined ? action : "Retry",
+          press((cx) => (saves ? this.saveChoices(project, group, cx) : this.openPull(project, group, null, cx))), off || settings.reading || stop?.waiting === true)
+          .when(stop !== undefined, (el) => el.accessibility_label(`Retry: ${action}`)))
+        .child(ghostButton(t, `${id}-discard`, "Discard", press((cx) => this.discardChoices(project, group, cx)), off)
+          .accessibility_label(`Discard changes to ${group.name}`)))];
   }
 
   // A seat's values as one line: "<model>, <effort>, <n> turns", with no turns where its runtime has no turn limit.
@@ -3330,30 +3837,21 @@ export default class Queue extends View {
     const effort = effortSetting(names);
     const values = this.seatValues(project, seat);
     const atDefault = sameValues(names, values, seat.shipped);
-    const field = (label, control) => h_flex().w_full().items_start().gap(12)
-      .child(div().flex_none().w(120).min_h(28).flex().items_center().text_color(t.muted).child(label)).child(control);
-    const toggles = (group, setting, options, nameOf) => h_flex().flex_1().min_w(0).flex_wrap().gap(6).children(options.map((option) => {
-      const on = String(values[setting]) === option;
-      return Toggle.new(`fabraik-queue-seat-${setting}-${option}`).pressed(on).disabled(off)
-        .accessibility_label(`${group}, ${nameOf(option)}${on ? ", chosen" : ""}`)
-        .h(28).px(11).flex().items_center().rounded(6).border_1().border_color(on ? t.accent : t.border).bg(on ? t.selected : t.background)
-        .focus((s) => s.border_color(t.foreground)).text_color(off ? t.dim : t.foreground)
-        .when(!off, (el) => el.cursor_pointer()).when(!off && !on, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_change((_checked, cx) => this.setDraft(project, seat, { [setting]: option }, cx))
-        .child(nameOf(option));
-    }));
+    const toggles = (group, setting, options, nameOf) => settingToggles(options.map((option) =>
+      settingToggle(t, `fabraik-queue-seat-${setting}-${option}`, group, nameOf(option), String(values[setting]) === option, off,
+        (cx) => this.setDraft(project, seat, { [setting]: option }, cx))));
     const { schema } = project;
     const editor = v_flex().w_full().px(12).pb(12).gap(10)
       .child(h_flex().w_full().items_center().gap(8)
         .child(mutedLine(t, `Release default: ${this.seatSummary(project, seat, seat.shipped)}`).flex_1().min_w(0))
         .child(ghostButton(t, `fabraik-queue-seat-reset-${seat.runtime}-${seat.seat}`, "Reset to default",
           (_event, cx) => { this.takeKeyboardInSettings(); this.resetSeat(project, seat, cx); }, off || atDefault)))
-      .child(field("Model", toggles("Model", "model", schema.seats[seat.runtime].models, (model) => modelName(seat.runtime, model))))
-      .child(field("Effort", toggles("Effort", effort, schema.efforts, effortName)));
+      .child(settingField(t, "Model", toggles("Model", "model", schema.seats[seat.runtime].models, (model) => modelName(seat.runtime, model))))
+      .child(settingField(t, "Effort", toggles("Effort", effort, schema.efforts, effortName)));
     if (!names.includes("maxTurns")) return editor.child(mutedLine(t, `${runtimeName(seat.runtime)} seats carry no turn limit.`));
     const cap = typeof seat.turnCap === "number" ? seat.turnCap : null;
     const fits = turnsFit(String(values.maxTurns), cap);
-    return editor.child(field("Turns", v_flex().flex_1().min_w(0).gap(6)
+    return editor.child(settingField(t, "Turns", v_flex().flex_1().min_w(0).gap(6)
       .child(h_flex().items_center().gap(10)
         .child(Input.new(settings.turns).accessibility_label(`Turns for ${seat.seat}`).flex_none().w(84).min_h(28).px(8).rounded(6).border_1()
           .border_color(t.muted).bg(t.background).font_family(monoFace()).when(off, (el) => el.disabled(true)))
@@ -3361,41 +3859,39 @@ export default class Queue extends View {
       .when(!fits, (el) => el.child(this.problemNote(t, `Problem: turns are a whole number from 1${cap === null ? "" : ` to ${cap}`}.`)))));
   }
 
-  // The save footer under the column: the staged seats with the pinning note, Save and Discard; Saving to main while the
-  // save runs; the saved receipt, a status; Save failed, or Save not confirmed where the save ended with no result, an alert
-  // with Retry, off while a staged seat's turns are refused; or Nothing to save. Its 3 wide left bar takes the state's role.
+  // The seats footer under the column: the staged seats with the pinning note, Save and Discard; Saving to main while the
+  // save runs; the saved receipt, a status, with neither control; or Save failed, or Save not confirmed where the save ended
+  // with no result, an alert with Retry, off while a staged seat's turns are refused. Its 3 wide left bar takes the state's
+  // role. Null, for no footer, with no seat staged, no save running and no result.
   seatFooter(t, project) {
     const settings = this.settings;
     const save = settings.seatSave?.repository === project.repository ? settings.seatSave : null;
     const staged = this.stagedSeats(project);
-    const saving = settings.seatSave?.saving === true;
+    const off = this.writing();
     const failed = save !== null && save.failure !== null;
     const saved = save !== null && !save.saving && !failed && save.commit !== null;
+    if (staged.length === 0 && !saved) return null;
     const refused = this.refusedSeats(project);
     const names = staged.map((seat) => (project.runtimes.length > 1 ? `${seat.seat} on ${runtimeName(seat.runtime)}` : seat.seat));
-    const lines = save?.saving ? [h_flex().items_center().gap(6).text_color(ink(t, t.working))
-      .child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)).child("Saving to main")]
+    const lines = save?.saving ? [savingLine(t, "Saving to main")]
       : saved ? [div().role("status").child(`Saved to main as ${save.commit?.slice(0, 7)}`),
         ...(save.warning === null ? [] : [this.problemNote(t, `Problem: ${save.warning}`)]), mutedLine(t, PIN_NOTE).text_size(12)]
-      : staged.length === 0 ? [mutedLine(t, "Nothing to save")]
       : [...(refused.length > 0
           ? [div().text_color(ink(t, t.working))
             .child(`Save is off until the turns on ${listWords(refused.map((seat) => `${seat.seat} on ${runtimeName(seat.runtime)}`))} are fixed.`)]
           : [div().text_color(ink(t, t.working)).child(`${plural(staged.length, "seat change")} not saved: ${listWords(names)}.`),
             mutedLine(t, PIN_NOTE).text_size(12)]),
         ...(failed ? [div().role("alert").text_color(ink(t, t.blocked)).child(save.unconfirmed ? NOT_CONFIRMED : `Save failed: ${save.failure}`)] : [])];
-    const bar = failed ? t.blocked : saved ? t.done : staged.length > 0 || saving ? ink(t, t.working) : t.border;
+    const bar = failed ? t.blocked : saved ? t.done : ink(t, t.working);
     const press = (_event, cx) => { this.takeKeyboardInSettings(); this.saveSeats(project, cx); };
-    const quiet = saving || staged.length === 0;
-    const reading = settings.reading;
+    const held = off || settings.reading || refused.length > 0;
     return h_flex().w_full().items_stretch().rounded(10).overflow_hidden().bg(t.popover).border_t(1).border_color(t.border)
       .child(div().flex_none().w(3).bg(bar))
       .child(h_flex().flex_1().min_w(0).px(14).py(11).gap(12).items_center()
         .child(v_flex().flex_1().min_w(0).gap(2).children(lines))
-        .child(failed ? solidButton(t, "fabraik-queue-seats-retry", "Retry", press, saving || reading || refused.length > 0)
-          : solidButton(t, "fabraik-queue-seats-save", `Save ${plural(staged.length, "change")} to main`, press,
-            quiet || reading || refused.length > 0))
-        .child(ghostButton(t, "fabraik-queue-seats-discard", "Discard", (_event, cx) => { this.takeKeyboardInSettings(); this.discardSeats(project, cx); }, quiet)));
+        .when(!saved, (el) => el.child(failed ? solidButton(t, "fabraik-queue-seats-retry", "Retry", press, held)
+          : solidButton(t, "fabraik-queue-seats-save", `Save ${plural(staged.length, "seat change")} to main`, press, held))
+          .child(ghostButton(t, "fabraik-queue-seats-discard", "Discard", (_event, cx) => { this.takeKeyboardInSettings(); this.discardSeats(project, cx); }, off))));
   }
 
   // Every view's header: the view tabs, the view's own middle part, then the read time, Refresh and Close. The middle
@@ -3454,8 +3950,8 @@ export default class Queue extends View {
 
   // A view header's right end: while this view's read runs, a word saying so in working's text shade; the read's time once
   // a read is loaded; the Refresh icon, drawn in working's shade while a read runs and in blocked's while the last read
-  // failed and none runs, which stays on but in Settings, where it is off while a read or a seat save runs, since Settings
-  // runs one read at a time and reads once a seat save ends; then, in an overlay, the Close icon. Both are beneath the
+  // failed and none runs, which stays on but in Settings, where it is off while a read, a save or a pull request runs, since
+  // Settings runs one read at a time and reads once a save ends; then, in an overlay, the Close icon. Both are beneath the
   // sheet, so inert, while one is open.
   headerEnd(t, readAt) {
     const settings = this.view === "settings";
@@ -3463,7 +3959,7 @@ export default class Queue extends View {
     const { word = null, icon = null, label } = (settings ? this.settings.reading : this.refreshing)
       ? { word: again ? "Reading, one more queued" : "Reading", icon: ink(t, t.working), label: again ? "Refresh, one more read queued" : "Refresh, reading now" }
       : this.readFailure() !== null ? { icon: ink(t, t.blocked), label: "Refresh, the last read failed" } : { label: "Refresh" };
-    const off = settings && (this.settings.reading || this.settings.seatSave?.saving === true);
+    const off = settings && (this.settings.reading || this.writing());
     return h_flex().flex_1().justify_end().items_center().gap(4)
       .when(word !== null, (el) => el.child(div().flex_none().text_size(11).text_color(ink(t, t.working)).child(word)))
       .when(readAt !== null, (el) => el.child(stampLine("Read", readAt).font_family(monoFace()).text_size(11).text_color(t.dim)))
@@ -3472,7 +3968,7 @@ export default class Queue extends View {
           if (!settings) this.refresh(cx);
           else {
             this.takeKeyboardInSettings();
-            this.readSettings(cx);
+            this.readSettings(cx, true);
           }
         }, off).w(26).h(26).px(0).rounded(5)
         .accessibility_label(label))
@@ -4319,7 +4815,7 @@ export default class Queue extends View {
       return page.child(v_flex().id(SETTINGS_VIEW_ID).flex_1().min_h(0).track_focus(this.settingsFocus)
         .key_context(SETTINGS_CONTEXT).on_action(SETTINGS_NEXT, tab(false)).on_action(SETTINGS_PREV, tab(true))
         .child(this.viewHeader(t, cache, this.settingsHeader(t), this.settings.read?.readAt ?? null))
-        .children(this.settingsLines(t))
+        .child(v_flex().flex_1().min_h(0).children(this.settingsLines(t)))
         .child(div().id(SETTINGS_END_ID).track_focus(this.settingsEnd).tab_stop(true)));
     }
     const viewControl = (view, label) => ghostButton(t, `fabraik-queue-open-${view}`, label, () => openView(view));
