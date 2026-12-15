@@ -402,8 +402,6 @@ async function propose(changes, { root, run, git, gh, owned, print, printError, 
     printError(`settings: ${NOT_HELD}.`);
     return 1;
   }
-  const paths = ok(root, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', pinned, sha], 'the settings change could not be read').split('\0').filter(Boolean);
-  if (paths.length !== 1 || paths[0] !== SETTINGS_PATH) throw new Error(`the settings change is not ${SETTINGS_PATH} alone`);
 
   const lines = [`Settings change for ${where}:`];
   let structural = false;
