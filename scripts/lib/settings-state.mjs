@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { TURN_LIMITS } from './check-agents.mjs';
 import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from './factory-sync.mjs';
 import { coordinatedHomeProjects } from './home-project.mjs';
-import { defaultRunner, readSettingsApproval, settingsVerdict } from './merge-evidence.mjs';
+import { CLASSIFIER_PATH, defaultRunner, readSettingsApproval, settingsVerdict } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { change, CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, effectiveSettings, EFFORT_LEVELS, isRecord, judge, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, settingsChangeTiers, SUPPLEMENTAL_REVIEWER_RUNTIMES, UNTIERED, WAIT_LEVELS } from './runtimes.mjs';
 import { overrideProblems, parseSettings, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
@@ -408,7 +408,8 @@ export async function readSettingsState({
  * `pending` with its hold: `owed` or `approved` as the owner's approval at the head, read through `exec` from
  * `repository`, names the policy main gives it now, with that policy, or `none` where main's classifier holds nothing. With
  * `enrolled`, the Home's enrolled project the repository is, this copy's classifier judges in place of main's, which is
- * never run.
+ * never run; the hold then carries `differs` where main's classifier file is missing or not this copy's, so the caller
+ * can say the hold is unknown.
  * The anchor's and head's settings file alone is read, through the header and seat-settings readers, which open no seat
  * file, so a draft adding a runtime whose seat files it does not yet install reads; a settings file or anchor that cannot
  * be read throws one fixed line, and a failed verdict or approval read throws its own.
@@ -444,9 +445,11 @@ export function settingsProposal({ git, exec, repository, baseline, pull: { stat
     return { delta, status: delta.every(({ key, to: value }) => same(main[key], value)) ? 'applied' : 'merged-not-read-back' };
   }
   const verdict = settingsVerdict({ git, head, repository, baseline, judge: enrolled && settingsChangeTiers });
-  if (verdict.change !== 'held') return { delta, status: 'pending', hold: { state: 'none' } };
+  // The project's own classifier is only compared by its bytes, never run.
+  const differs = enrolled !== undefined && !fileAt(git, baseline, CLASSIFIER_PATH)?.equals(readFileSync(new URL('./runtimes.mjs', import.meta.url)));
+  if (verdict.change !== 'held') return { delta, status: 'pending', hold: { state: 'none', differs } };
   const approved = readSettingsApproval(head, { exec, repository }) === verdict.policy;
-  return { delta, status: 'pending', hold: { state: approved ? 'approved' : 'owed', policy: verdict.policy } };
+  return { delta, status: 'pending', hold: { state: approved ? 'approved' : 'owed', policy: verdict.policy, differs } };
 }
 
 // Whether `commit` is in the history of `baseline`. A commit this clone lacks is not, since main's history is fetched

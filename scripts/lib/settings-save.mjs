@@ -29,7 +29,7 @@
 //
 // The pull pins origin's URL, reads origin's repository through gh and fetches main into its private ref as the save
 // does, with no push gate check. It validates the batch once as the settings file it gives, refusing it whole, and
-// commits that file alone over the pinned commit from a throwaway worktree. It refuses a batch that main's classifier,
+// commits that file alone over the pinned commit from a throwaway worktree that checks nothing out, so no filter the clone configures runs. It refuses a batch that main's classifier,
 // at the pinned commit, or for an enrolled project this copy's, does not hold for the owner, and reads no GitHub status.
 // It pushes the commit, with no hook, no tag and no force, to a new branch `settings/<16 hex>`, opens a draft pull request of it against main and reads its
 // head back. stdout lists each changed key's old and new value with its effect, then one outcome: the pull request
@@ -55,8 +55,8 @@
 
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, sep } from 'node:path';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { gitEnvironment, isGithubRepository, longRealpath, MANIFEST_PATH, parseManifest, renderSettings, retuneCanonicalSeats, settingsWithSeats } from './factory-sync.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRemote, originRepository, settingsVerdict } from './merge-evidence.mjs';
@@ -410,10 +410,11 @@ async function propose(changes, { root, run, blobBytes, git, gh, owned, print, p
   }
 
   printProgress('Preparing a throwaway copy of main');
-  const tree = throwawayCopy(root, run, ok, owned, pinned);
+  const tree = throwawayCopy(root, run, ok, owned, pinned, false);
 
   printProgress('Committing the settings change');
   const title = `Settings: ${changes.map(({ address }) => address).join(', ')}`;
+  mkdirSync(dirname(join(tree, SETTINGS_PATH)), { recursive: true });
   writeAnew(join(tree, SETTINGS_PATH), after);
   // The commit is built by plumbing over an index started from the pinned commit, with no hook and no clean filter, as
   // the save's is, so it holds the written settings file and nothing a checkout hook staged.
@@ -591,12 +592,14 @@ function pinnedProject(root, pinned, git) {
   }
 }
 
-// A detached worktree of the pinned commit in the run's reservation under git's common directory, recorded as owned.
-function throwawayCopy(root, run, ok, owned, pinned) {
+// A detached worktree of the pinned commit in the run's reservation under git's common directory, recorded as owned. A
+// proposal checks nothing out (`checkout` false), since a checkout would run the filters the clone configures and the
+// proposal builds its commit by plumbing and writes only the files it names.
+function throwawayCopy(root, run, ok, owned, pinned, checkout = true) {
   const commonDir = longRealpath(ok(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'], 'the git directory could not be read'));
   const tree = checkWorktreeDestination(commonDir, [RESERVATIONS, owned.ref.slice(owned.ref.lastIndexOf('/') + 1)], process.platform);
   owned.reservation = tree;
-  const added = run(root, ['worktree', 'add', '--detach', '--', tree, pinned]);
+  const added = run(root, ['worktree', 'add', '--detach', ...(checkout ? [] : ['--no-checkout']), '--', tree, pinned]);
   owned.worktree = registered(root, run, tree);
   if (added.status !== 0 || owned.worktree !== true) throw new Error('the throwaway copy of main could not be made');
   return tree;

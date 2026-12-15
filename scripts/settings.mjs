@@ -11,7 +11,8 @@
 // `main`, `state`, `pull`, `undo` and `status` take `--project=<name> --clone=<path>` together, to act on that enrolled
 // project's clone of the working Home in place of this one. They then run none of the project's code but the pre-push hook
 // and push gate that judge a `main` save: its hooks are off, this copy's classifier judges a pull request's change in
-// place of its main's, and the `status` and `undo` commands they print carry the pair.
+// place of its main's, and the `status` and `undo` commands they print carry the pair. A clone whose origin git sends
+// to another repository than the listed one, by a URL rewrite, exits 1 before any fetch or write.
 // `main`: settings-save.mjs owns the save. Step lines go to stderr; stdout is exactly `Saved to main as <commit>` or
 // `Nothing to save`. Exit 0 when saved or nothing changes; 1 when the batch is refused, the save fails or its landing
 // cannot be confirmed, the reason on stderr.
@@ -25,11 +26,13 @@
 // fetched now, never moving origin/main, and fetches its head into a private ref, which must be the head GitHub reports.
 // settingsProposal in settings-state.mjs measures its change. stdout lists each changed key's old and new value, then
 // `Pull request #<n>: <status>`: pending with its hold (owed or approved with its head and policy, or none), applied,
-// merged-not-read-back or closed, exit 0; or no-settings-change, exit 1. It prints no approval command. A failed or
+// merged-not-read-back or closed, exit 0; or no-settings-change, exit 1. For an enrolled project whose own main carries a
+// settings classifier other than this copy's, a pending line is followed by one line saying that main decides whether an
+// approval is needed. It prints no approval command. A failed or
 // refused read exits 1 with the reason on stderr and nothing on stdout; a private ref it could not remove is named on
 // stderr and turns the exit to 1. With `--json`, stdout is one line in place of that text, with the same exit codes:
 // `{ number, url, state, hold, changes }`, where `url` is built from origin and <n>, `state` is the status, `hold` is
-// owed, approved or none, or null where the pull request is not pending, and `changes` lists `{ key, from, to }`.
+// owed, approved or none, or unknown where that classifier differs, or null where the pull request is not pending, and `changes` lists `{ key, from, to }`.
 // `status --json` alone fetches nothing and prints `{ "pulls": [<n>, ...] }`, newest first: the open pull requests from
 // origin's repository into main whose branch is one `pull` names. Exit 1, with nothing on stdout, where GitHub's list
 // cannot be read or is not whole.
@@ -231,12 +234,14 @@ function printStatus({ pull: number, json }, { root, gh, print, printError, enro
       const { delta, status, hold } = settingsProposal({ git, exec: gh, repository, baseline, pull, enrolled });
       if (json) {
         // The link is built from the checked origin and the asked number, never read from GitHub's reply.
-        print(JSON.stringify({ number, url: `https://${repository.host}/${repository.nameWithOwner}/pull/${number}`, state: status, hold: hold?.state ?? null, changes: delta }));
+        const shown = hold?.differs ? 'unknown' : hold?.state ?? null;
+        print(JSON.stringify({ number, url: `https://${repository.host}/${repository.nameWithOwner}/pull/${number}`, state: status, hold: shown, changes: delta }));
       } else {
         for (const { key, from, to } of delta) print(`${key}: ${JSON.stringify(from) ?? 'none'} -> ${JSON.stringify(to) ?? 'none'}`);
         let held = '';
         if (hold !== undefined) held = hold.state === 'none' ? '; hold: none' : `; hold: ${hold.state} at ${head}, policy ${hold.policy}`;
         print(`Pull request #${number}: ${status}${held}`);
+        if (hold?.differs) print('This project\'s own main decides whether an approval is needed: its settings rule differs from this release\'s.');
       }
       return status === 'no-settings-change' ? 1 : 0;
     } catch (error) {

@@ -1437,7 +1437,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "1d50135978082587494b9dbea38613083366af7bb6118a060a1a41cd4fd50c27"
+      "sha256": "02849a6dd3ddacea9d8dbe98cd31e95996eb7ae8b80c70a791d3713759f34be2"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1649,7 +1649,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "a7d5280280da39b8b6c0c81cf1dad42f0a4f8ed785e8b9ec19d4e6e1bd9d2969"
+      "sha256": "06e7e9697bf6c15d804129d60af5ba21f265990d55f4edeb93259c945611a54a"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
@@ -1861,11 +1861,11 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "94018f702a96151fca3ec47bdc8224168ae1a1fd39440197bdc5a47ca14312f5"
+      "sha256": "36c24ec021505c1a9cb8bbbe7ecc365ad3607c3733dcf161e5b8ad9731a29868"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "1e2333b9ae13acbfae5b251db7bbfa21703910fb08a4f4c122f902479aa1c2fd"
+      "sha256": "891041bfbd94ef6a2e56f89f206a9008945b17999b7757a183a824ddd9642835"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "scripts/settings.mjs",
-      "sha256": "1bd07821ddf953b128a1ea8736816b5dd7fcde4385df8348936e4a41dd33a241"
+      "sha256": "bda880e355a78f9a7ee69d7a7583d72949af459ee2134ccb9006c27b125cac2b"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",

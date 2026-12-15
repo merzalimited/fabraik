@@ -163,7 +163,7 @@ for a merged pull request), then one line, `Pull request #<n>: <status>`:
 
 | Status | Meaning | Exit |
 |---|---|---|
-| `pending` | The pull request is open. The line adds `hold: owed`, `hold: approved` or `hold: none`. With the first two it names the head and the policy: owed until the owner's approval of that head names the current policy, approved once it does. `none` means `main`'s classifier holds nothing; for an enrolled project it means the running copy's classifier holds nothing | 0 |
+| `pending` | The pull request is open. The line adds `hold: owed`, `hold: approved` or `hold: none`. With the first two it names the head and the policy: owed until the owner's approval of that head names the current policy, approved once it does. `none` means `main`'s classifier holds nothing; for an enrolled project it means the running copy's classifier holds nothing. For an enrolled project whose own `main` carries a settings classifier that is not this release's, the hold is unknown: the line is followed by `This project's own main decides whether an approval is needed: its settings rule differs from this release's.` | 0 |
 | `applied` | The pull request merged and `main` now holds every proposed value | 0 |
 | `merged-not-read-back` | The pull request merged, but its merge commit is not in `main`'s history or `main` no longer holds a proposed value, as after a later revert | 0 |
 | `closed` | The pull request closed without merging | 0 |
@@ -177,7 +177,7 @@ it cannot send an adopter to approve a head whose files are not yet prepared.
 `status --json --pull=<n>` makes the same read and exit codes, and prints one JSON line in place of the text:
 `{"number","url","state","hold","changes"}`. `url` is built from the checked origin and `<n>`, as
 `https://<host>/<owner>/<name>/pull/<n>`, never taken from GitHub's reply. `state` is the status in the table, `hold` is
-`owed`, `approved` or `none`, or null where the pull request is not pending, and `changes` lists `{ "key", "from", "to" }`
+`owed`, `approved` or `none`, `unknown` for an enrolled project whose own `main` carries a settings classifier that is not this release's, or null where the pull request is not pending, and `changes` lists `{ "key", "from", "to" }`
 for each key the text form prints.
 
 `status --json` alone lists the open settings pull requests and fetches nothing. It prints `{"pulls":[<n>,...]}`, the
@@ -192,12 +192,13 @@ A Home runs `state`, `main`, `pull`, `undo` and `status` for a project it enroll
 `--project=<name> --clone=<path>`: `<name>` is the project's entry in the Home's `home-projects.json`, listed as
 `"coordinated": true`, and `<path>` is that entry's clone. Run them in the Home. The command is the Home's own copy and
 acts on the clone. Give both options, each with a value: half a pair exits 2 with the usage on stderr. A name the Home does
-not enroll, or a clone that is not that project's clone, exits 1 with the reason on stderr. `approve-settings` takes no
+not enroll, a clone that is not that project's clone, or a clone whose `origin` git sends to another repository than the listed one by a URL rewrite, exits 1 with the reason on stderr, before any fetch or write. `approve-settings` takes no
 pair.
 
 No code of the project runs, since its clone's `core.hooksPath` can name a folder the project commits:
 
 - Every git command of the run has hooks off, the fetch of `main` included.
+- A proposal (`pull` or `undo`) checks no file out, so no filter the clone configures runs. A `main` save does check out, since its renderer and push gate need the files.
 - The running copy's tier rules judge the change, and the project's classifier is never run. The policy an approval names
   is still the one the merge path reads, since it hashes the repository name and the blob ids of `main`'s settings file
   and classifier, and runs nothing. Where the Home's release and the project's judge a change differently, the merge path

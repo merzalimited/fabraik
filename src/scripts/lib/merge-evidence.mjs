@@ -692,7 +692,7 @@ export function readSettingsApproval(head, { exec, repository }) {
 
 // The classifier fetched main judges a settings change by, in every read that decides a merge or records an approval. A
 // pull request's own copy is never read.
-const CLASSIFIER_PATH = 'scripts/lib/runtimes.mjs';
+export const CLASSIFIER_PATH = 'scripts/lib/runtimes.mjs';
 const REGULAR_MODES = ['100644', '100755'];
 // One line for every failure, since a git or classifier error can quote the settings bytes it read.
 const SETTINGS_VERDICT_UNAVAILABLE = 'the settings change cannot be judged: fetch origin, then verify .agents/factory-settings.json and scripts/lib/runtimes.mjs on fetched main and at the head';
