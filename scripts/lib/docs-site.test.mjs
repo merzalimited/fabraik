@@ -475,6 +475,16 @@ test('release builds leave out a release the profile records without a site: no 
   assert.equal(readFileSync(path.join(releasesDir, 'built.txt'), 'utf8'), '');
 });
 
+test('ANTI-REGRESSION: a release absent from the recorded list whose site build fails fails the release build', async (t) => {
+  const { buildReleases } = await import('../../docs-site/build-releases.mjs');
+  const { root, calls, building } = runReleaseBuild(t, buildReleases, { deployed: '[]', withoutSite: [{ tag: 'v0.13.0', reason: 'x' }], failing: 'v0.12.0' });
+  await assert.rejects(building, /docs:build failed for v0\.12\.0/);
+  const builds = calls.filter(({ file, args }) => file === 'npm' && args.at(-1) === 'docs:build').map(({ env }) => env.FABRAIK_DOCS_RELEASE);
+  assert.deepEqual(builds, ['v0.12.0'], 'only v0.12.0 reaches its build, so its failure is the rejection');
+  assert.ok(!existsSync(path.join(root, '_releases/expected.txt')), 'no expected list is written');
+  assert.ok(!existsSync(path.join(root, '_releases/built.txt')), 'no built list is written');
+});
+
 // A valid profile, written out by hand from the profile's key table; the files and folders it names are made in the
 // temporary root by `profileRoot`.
 const SITE_PROFILE = {
