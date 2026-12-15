@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { Parser } from 'htmlparser2';
@@ -14,6 +14,8 @@ import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import { blankFencedBlocks } from './doc-lint.mjs';
 import { listReleases } from './fabraik-release.mjs';
+import { gitEnvironment } from './factory-sync.mjs';
+import { runSampleGit } from '../integration/init-fixture.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -33,7 +35,7 @@ const WIDGET_RELEASES = [
 ];
 const hex = (digit) => digit.repeat(40);
 // Newest version first, as the tag listing sorts; v0.12.1 is tagged but never published, v0.11.1 predates the site.
-// `files` lists which of the three probed site paths the tag's tree holds. With PUBLISHED, the site releases are RELEASES.
+// `files` lists which of the probed site paths the tag's tree holds. With PUBLISHED, the site releases are RELEASES.
 const TAGGED = [
   { tag: 'v0.13.0', commit: hex('1'), files: ['site/build.mjs'] },
   { tag: 'v0.12.1', commit: hex('2'), files: ['site/build.mjs'] },
@@ -42,7 +44,7 @@ const TAGGED = [
 ];
 const PUBLISHED = ['v0.13.0', 'v0.12.0', 'v0.11.1'];
 
-const SITE_PROBES = ['docs-site/build.mjs', '.agents/docs-site.json', 'site/build.mjs'];
+const SITE_PROBES = ['docs-site/build.mjs', 'src/docs-site/build.mjs', '.agents/docs-site.json', 'site/build.mjs'];
 
 // `exec(args)` runs the version control tool in the tree and returns its stdout. These are the only calls answered,
 // each in exactly this argument form; any other call throws.
@@ -450,6 +452,53 @@ test('release builds keep the canonical site releases, skip a tag that carries t
   await elsewhere.building;
   assert.equal(readFileSync(path.join(releasesDir(elsewhere.root), 'expected.txt'), 'utf8'), `v0.15.0 ${hex('6')} v0-15-0\n`,
     'outside the canonical repository the legacy site tags are no site releases');
+});
+
+// new behaviour: the canonical repository's tags may hold their site build only under src/, so such a tag composes its
+// installed layout before the site's own two steps.
+test('release builds give a source-only tag its own site', async (t) => {
+  const { buildReleases } = await import('../../docs-site/build-releases.mjs');
+  // v0.15.0 carries the source-only site without its profile; v0.14.0 carries both layouts, so it needs no composing.
+  const tags = [
+    { tag: 'v0.16.0', commit: hex('8'), files: ['src/docs-site/build.mjs', '.agents/docs-site.json'] },
+    { tag: 'v0.15.0', commit: hex('6'), files: ['src/docs-site/build.mjs'] },
+    { tag: 'v0.14.0', commit: hex('7'), files: ['docs-site/build.mjs', 'src/docs-site/build.mjs', '.agents/docs-site.json'] },
+    ...TAGGED,
+  ];
+  const published = ['v0.16.0', 'v0.15.0', 'v0.14.0', ...PUBLISHED];
+  const deployed = JSON.stringify([{ branch: 'v0.13.0', commit: hex('1') }, { branch: 'v0.12.0', commit: hex('3') }]);
+  const list = (root, name) => readFileSync(path.join(root, '_releases', name), 'utf8');
+
+  const { root: canonical, calls, building } = runReleaseBuild(t, buildReleases, { deployed, tags, published });
+  await building;
+  assert.equal(list(canonical, 'expected.txt'), `v0.16.0 ${hex('8')} v0-16-0\nv0.14.0 ${hex('7')} v0-14-0\nv0.13.0 ${hex('1')} v0-13-0\nv0.12.0 ${hex('3')} v0-12-0\n`,
+    'v0.16.0 and v0.14.0 are site releases and v0.15.0, without a profile, is not');
+  assert.equal(list(canonical, 'built.txt'), `v0.16.0 ${hex('8')} v0-16-0\nv0.14.0 ${hex('7')} v0-14-0\n`);
+  const steps = releaseBuildSteps(calls);
+  const trees = steps.filter(([file]) => file === 'git').map(([, args, folder]) => path.resolve(folder, args.at(-2)));
+  assert.equal(trees.length, 2, 'v0.16.0 and v0.14.0 are built');
+  assert.deepEqual(steps, [
+    ['git', ['worktree', 'add', '--detach', trees[0], 'v0.16.0'], canonical],
+    ['npm', ['run', 'compose'], trees[0]],
+    ['npm', ['ci', '--ignore-scripts'], path.join(trees[0], 'docs-site')],
+    ['npm', ['run', 'docs:build'], path.join(trees[0], 'docs-site')],
+    ['git', ['worktree', 'add', '--detach', trees[1], 'v0.14.0'], canonical],
+    ['npm', ['ci', '--ignore-scripts'], path.join(trees[1], 'docs-site')],
+    ['npm', ['run', 'docs:build'], path.join(trees[1], 'docs-site')],
+  ], 'v0.16.0 composes its tree before the site\'s own two steps, and v0.14.0 runs those two alone');
+  assert.deepEqual(calls.find(({ args }) => args.at(-1) === 'docs:build').env,
+    { ...process.env, FABRAIK_DOCS_RELEASE: 'v0.16.0', FABRAIK_DOCS_PUBLISHED: JSON.stringify(published) });
+  assert.equal(list(canonical, 'v0.16.0/index.html'), 'delivered site of v0.16.0');
+  assert.equal(list(canonical, 'v0.14.0/index.html'), 'delivered site of v0.14.0');
+
+  const sourceOnly = tags.filter(({ tag }) => tag !== 'v0.14.0');
+  const elsewhere = runReleaseBuild(t, buildReleases, { deployed, tags: sourceOnly, published: published.filter((tag) => tag !== 'v0.14.0'), repository: 'octocat/widgets' });
+  await elsewhere.building;
+  assert.deepEqual([list(elsewhere.root, 'expected.txt'), list(elsewhere.root, 'built.txt'), releaseBuildSteps(elsewhere.calls)], ['', '', []],
+    'outside the canonical repository a source-only tag is no site release');
+
+  // The route calls the script by name, so the name must reach the composer in the tree it builds.
+  assert.equal(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).scripts.compose, 'node scripts/gates/candidate.mjs here');
 });
 
 test('release builds leave out a release the profile records without a site: no build, no expected line and no Releases menu link', async (t) => {
@@ -1365,19 +1414,22 @@ test('ANTI-REGRESSION: the source notes plugin sends no workflow field for rende
   assert.deepStrictEqual(noteFields(fields, docPaths), { sharedPaths: [], vendoredSkills: [], runtimes: [], installed: false, sharedFrom: null, agentsNotePlaces: { ids: [], folders: [] } });
 });
 
-async function canonicalConfig() {
-  const { default: configure } = await import('../../docs-site/docusaurus.config.js');
+// Imports a site module of the repository at `base`, this one unless a test lays out another.
+const siteModule = (file, base) => import(pathToFileURL(path.join(base, 'docs-site', file)).href);
+
+async function canonicalConfig(base = root) {
+  const { default: configure } = /** @type {{ default: typeof import('../../docs-site/docusaurus.config.js') }} */ (await siteModule('docusaurus.config.js', base));
   return configure();
 }
 
 // The workflow fields the browser receives: the global data the source notes plugin sets for the canonical site's rendered pages.
-async function builtSourceFields() {
+async function builtSourceFields(base = root) {
   const { SOURCE_NOTES_PLUGIN } = await import('../../docs-site/rule-source.mjs');
-  const config = await canonicalConfig();
-  const { rendered } = await siteRenderedSet();
+  const config = await canonicalConfig(base);
+  const { rendered } = await siteRenderedSet(base);
   const plugins = /** @type {unknown[]} */ (config.plugins)
     .filter((plugin) => typeof plugin === 'function')
-    .map((plugin) => /** @type {(context: { siteDir: string }) => { name: string, allContentLoaded: (args: unknown) => Promise<void> }} */ (plugin)({ siteDir: path.join(root, 'docs-site') }))
+    .map((plugin) => /** @type {(context: { siteDir: string }) => { name: string, allContentLoaded: (args: unknown) => Promise<void> }} */ (plugin)({ siteDir: path.join(base, 'docs-site') }))
     .filter((plugin) => plugin.name === SOURCE_NOTES_PLUGIN);
   assert.equal(plugins.length, 1, 'exactly one source notes plugin is configured');
   const { sourcePrefix } = /** @type {{ sourcePrefix: string }} */ (config.customFields);
@@ -1394,10 +1446,10 @@ async function builtSourceFields() {
 // The documents the site renders: its include globs less its exclude globs, from the site's own config.
 // matchesGlob's `**` skips dot folders, so the three vendored underscore templates stay in; they have no edit path.
 // globSync returns platform separators; the rule source and the globs speak forward slashes.
-async function siteRenderedSet() {
-  const config = await canonicalConfig();
+async function siteRenderedSet(base = root) {
+  const config = await canonicalConfig(base);
   const { include, exclude } = config.presets[0][1].docs;
-  const rendered = globSync(include, { cwd: root })
+  const rendered = globSync(include, { cwd: base })
     .map((file) => file.split(path.sep).join('/'))
     .filter((file) => !exclude.some((pattern) => path.matchesGlob(file, pattern)));
   return { config, rendered };
@@ -1487,10 +1539,11 @@ test('the agents note shows on exactly the Rules for agents, Skills, Seats and T
   assert.throws(() => agentsNotePlaces(sidebars.documents.filter(({ label }) => label !== 'Templates'), agentsNoteGroups), /"Templates" in agentsNoteGroups/);
 });
 
+const react = { createElement: (type, props, ...children) => ({ type, props, children }), Fragment: 'Fragment' };
+
 test('a document page shows the banner before its text and the source line after it exactly where its source notes say', async () => {
   const { sourceNoteElements } = await import('../../docs-site/rule-source.mjs');
   const sourceFields = await builtSourceFields();
-  const react = { createElement: (type, props, ...children) => ({ type, props, children }), Fragment: 'Fragment' };
   const content = { page: 'text' };
   const originals = 'https://example.test/blob/ref/';
   const elements = (docPath) => sourceNoteElements(react, { docPath, fields: sourceFields, originals, content });
@@ -1527,6 +1580,116 @@ test('a document page shows the banner before its text and the source line after
     props: { href: 'https://example.test/blob/ref/docs/INSTALL-DOC-ROUTE.md' },
     children: [{ type: 'code', props: null, children: ['docs/INSTALL-DOC-ROUTE.md'] }],
   });
+});
+
+// A clone of this repository whose commit holds this worktree's site files and every root copy except `sourceOnly`,
+// which stay on disk and staged, as candidate.mjs here leaves them. `repository` replaces the one its profile names.
+// Each state needs its own clone, because a site module reads the repository once, when it loads.
+function siteClone(t, { sourceOnly = /** @type {string[]} */ ([]), repository = /** @type {string | null} */ (null) } = {}) {
+  const folder = mkdtempSync(path.join(tmpdir(), 'fabraik-source-links-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const target = path.join(folder, 'repository');
+  const env = {
+    ...gitEnvironment(), GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Site fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Site fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+  };
+  const siteFiles = runSampleGit({ target: root, env }, 'ls-files', '--cached', '--others', '--exclude-standard', '--', 'docs-site', 'src/docs-site').split('\n');
+  runSampleGit({ target: root, env }, 'clone', '--quiet', '--shared', '--template=', root, target);
+  const git = (...args) => runSampleGit({ target, env }, ...args);
+  const shared = JSON.parse(readFileSync(path.join(root, MANIFEST_FILE), 'utf8')).entries.map((entry) => entry.path);
+  const files = [...new Set([...siteFiles, MANIFEST_FILE, ...shared])].filter((file) => existsSync(path.join(root, file)));
+  for (const file of files) {
+    mkdirSync(path.dirname(path.join(target, file)), { recursive: true });
+    copyFileSync(path.join(root, file), path.join(target, file));
+  }
+  git('add', '--force', '--', ...files);
+  if (sourceOnly.length > 0) git('rm', '--quiet', '--cached', '--', ...sourceOnly);
+  git('commit', '--quiet', '--allow-empty', '-m', 'fixture');
+  if (sourceOnly.length > 0) git('add', '--force', '--', ...sourceOnly);
+  assert.deepEqual(git('status', '--porcelain').split('\n').filter(Boolean), sourceOnly.map((file) => `A  ${file}`).sort(),
+    'the commit lacks exactly the source-only root copies, which stay on disk and staged');
+  if (repository !== null) {
+    const profile = path.join(target, '.agents/docs-site.json');
+    writeFileSync(profile, JSON.stringify({ ...JSON.parse(readFileSync(profile, 'utf8')), repository }));
+  }
+  return target;
+}
+
+// What the site of the repository at `base` links: the page-source link of each rendered page that shows one, and what
+// each reference page's data says of its links.
+async function siteLinks(base) {
+  const { sourceNoteElements } = /** @type {typeof import('../../docs-site/rule-source.mjs')} */ (await siteModule('rule-source.mjs', base));
+  const { referencePagesPlugin } = /** @type {typeof import('../../docs-site/fabraik-reference-pages.mjs')} */ (await siteModule('fabraik-reference-pages.mjs', base));
+  const fields = await builtSourceFields(base);
+  const { rendered } = await siteRenderedSet(base);
+  const pages = Object.fromEntries(rendered.flatMap((docPath) => {
+    const sourceLine = sourceNoteElements(react, { docPath, fields, originals: 'https://example.test/blob/ref/', content: {} })[2];
+    return sourceLine ? [[docPath, /** @type {{ children: unknown[] }} */ (sourceLine).children[1]]] : [];
+  }));
+  const content = /** @type {unknown} */ (await referencePagesPlugin({ siteDir: path.join(base, 'docs-site') }).loadContent());
+  const reference = /** @type {Record<string, { sources?: unknown, switchesIn?: unknown }>} */ (content);
+  return {
+    pages,
+    sources: Object.fromEntries(Object.entries(reference).map(([slug, page]) => [slug, page.sources])),
+    switchesIn: reference['settings-keys'].switchesIn,
+  };
+}
+
+// new behaviour: a link must reach a file the commit holds, so it names the src/ original of a shared file whose root
+// copy the canonical repository no longer commits, and the root path everywhere else.
+test('page source links name src/ only for a source-only canonical build', async (t) => {
+  const sourceOnly = [
+    '.agents/skills/shared-files/SKILL.md',
+    '.agents/skills/wayfinder/SKILL.md',
+    '.claude/agents/builder.md',
+    '.claude/skills/wayfinder/SKILL.md',
+    '.githooks/README.md',
+    'scripts/lib/runtimes.mjs',
+  ];
+  const link = (file) => ({ type: 'a', props: { href: `https://example.test/blob/ref/${file}` }, children: [{ type: 'code', props: null, children: [file] }] });
+  const ownLinks = (pages) => Object.fromEntries(Object.keys(pages).map((page) => [page, link(page)]));
+
+  const canonical = await siteLinks(siteClone(t, { sourceOnly }));
+  for (const [page, file] of [
+    ['.agents/skills/wayfinder/SKILL.md', 'src/.agents/skills/wayfinder/SKILL.md'],
+    ['.githooks/README.md', 'src/.githooks/README.md'],
+    ['docs/WEEKLY-RETRO.md', 'docs/WEEKLY-RETRO.md'],
+    ['docs/INSTALL-DOC-ROUTE.md', 'docs/INSTALL-DOC-ROUTE.md'],
+  ]) {
+    assert.deepEqual(canonical.pages[page], link(file), `${page} links ${file}`);
+  }
+  assert.deepEqual(canonical.pages, {
+    ...ownLinks(canonical.pages),
+    '.agents/skills/wayfinder/SKILL.md': link('src/.agents/skills/wayfinder/SKILL.md'),
+    '.githooks/README.md': link('src/.githooks/README.md'),
+  }, 'every other page keeps its own path');
+  assert.deepEqual(canonical.sources, {
+    'what-ships': {
+      '.agents/skills/shared-files/SKILL.md': 'src/.agents/skills/shared-files/SKILL.md',
+      '.agents/skills/wayfinder/SKILL.md': 'src/.agents/skills/wayfinder/SKILL.md',
+      '.claude/agents/builder.md': 'src/.claude/agents/builder.md',
+      '.claude/skills/wayfinder/SKILL.md': 'src/.agents/skills/wayfinder/SKILL.md',
+      '.githooks/README.md': 'src/.githooks/README.md',
+      'scripts/lib/runtimes.mjs': 'src/scripts/lib/runtimes.mjs',
+    },
+    'seat-models': { '.claude/agents/builder.md': 'src/.claude/agents/builder.md' },
+    'settings-keys': {
+      '.agents/skills/shared-files/SKILL.md': 'src/.agents/skills/shared-files/SKILL.md',
+      'scripts/lib/runtimes.mjs': 'src/scripts/lib/runtimes.mjs',
+    },
+  });
+  assert.equal(canonical.switchesIn, '.agents/skills/shared-files/SKILL.md');
+
+  for (const [label, state] of /** @type {[string, Parameters<typeof siteClone>[1]][]} */ ([
+    ['every root copy committed', {}],
+    ['an installed site', { sourceOnly, repository: 'octocat/widgets' }],
+  ])) {
+    const { pages, sources } = await siteLinks(siteClone(t, state));
+    assert.ok('.agents/skills/wayfinder/SKILL.md' in pages, `${label}: the vendored page shows its source line`);
+    assert.deepEqual(pages, ownLinks(pages), `${label}: every page links its own path`);
+    assert.deepEqual(sources, { 'what-ships': {}, 'seat-models': {}, 'settings-keys': {} }, label);
+  }
 });
 
 test('each reference page is a document with a sidebar place at its menu address', async () => {

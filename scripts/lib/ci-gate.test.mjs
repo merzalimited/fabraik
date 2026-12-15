@@ -1463,6 +1463,46 @@ test('ANTI-REGRESSION: the reach classifier keeps the site type check on for eve
   }
 });
 
+// new behaviour: a guard or site change may touch only src/, so an authored original reaches the suites its installed copy does.
+test('ANTI-REGRESSION: the reach classifier treats a src/ hook or site path like its installed copy', (t) => {
+  // One original for each hook-surface alternative src/ holds.
+  const hookOriginals = [
+    'src/.codex/hooks/verify-green.mjs',
+    'src/.codex/hooks.json',
+    'src/.claude/hooks/block-unsafe-git.mjs',
+    'src/.claude/settings.json',
+    'src/.agents/templates/planner-handoff.md',
+    'src/.githooks/pre-push',
+    'src/scripts/lib/posix-shell.mjs',
+    'src/scripts/lane.mjs',
+    'src/scripts/run-log.mjs',
+    'src/scripts/child-dispatch-archive.mjs',
+  ];
+  const siteOriginal = 'src/docs-site/rule-source.mjs';
+  const otherOriginals = ['src/docs/WEEKLY-RETRO.md', 'src/.agents/skills/resume/SKILL.md'];
+  for (const path of [...hookOriginals, siteOriginal, ...otherOriginals]) assert.ok(existsSync(join(LANE_ROOT, path)), `${path} must exist`);
+
+  const fixture = siteFixture(t);
+  const hooks = (path) => [path, classify([path]).match(/^hooks=.*$/m)?.[0]];
+  const site = (path, index) => [path, fixture.site(fixture.base, fixture.commitOnBranch(`original-${index}`, [path]))];
+  assert.deepEqual({
+    hooks: Object.fromEntries([...hookOriginals, ...otherOriginals, 'docs/src/scripts/lib/x.mjs'].map(hooks)),
+    site: Object.fromEntries([siteOriginal, ...otherOriginals].map(site)),
+  }, {
+    hooks: {
+      ...Object.fromEntries(hookOriginals.map((path) => [path, 'hooks=true'])),
+      'src/docs/WEEKLY-RETRO.md': 'hooks=false',
+      'src/.agents/skills/resume/SKILL.md': 'hooks=false',
+      'docs/src/scripts/lib/x.mjs': 'hooks=false',
+    },
+    site: {
+      'src/docs-site/rule-source.mjs': 'site=true',
+      'src/docs/WEEKLY-RETRO.md': 'site=false',
+      'src/.agents/skills/resume/SKILL.md': 'site=false',
+    },
+  });
+});
+
 // new behaviour: the comparison runs against the merge result quality checks, so a change that landed on main after the branch point is not a pull request change.
 test('ANTI-REGRESSION: the site type check compares the base with the merge result, not the pull request head', (t) => {
   const fixture = siteFixture(t);
@@ -1602,9 +1642,18 @@ process.stdout.write(shape === 'not-json' ? 'not json\\n' : JSON.stringify(verdi
 if (shape === 'exit-1') process.exitCode = 1;
 `;
 
+// This checkout's classifier, rewritten to call every change inert.
+function spoofedClassifier() {
+  const classifierPath = join(LANE_ROOT, 'scripts/lib/lane/classify.mjs');
+  const classifier = readFileSync(classifierPath, 'utf8');
+  const declaration = 'export function classify({ diffs, policy, context }) {';
+  assert.ok(classifier.includes(declaration), `${classifierPath} must declare classify for the spoof to replace`);
+  return classifier.replace(declaration, "export function classify() {\n  return { lane: 'document', route: 'inert', direct: false, kinds: ['inert-asset'], reasons: [] };\n}\n\nfunction replaced({ diffs, policy, context }) {");
+}
+
 // A real repository for the lane step: E0 holds docs/README.md; B0 adds this checkout's lane engine, every scripts/lib
-// module but no test file, and its lane policy.
-function laneFixture(t) {
+// module but no test file, and its lane policy. The engine sits in `engineFolder`, the root or src.
+function laneFixture(t, { engineFolder = '.' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-gate-lane-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const target = join(dir, 'repository');
@@ -1640,10 +1689,10 @@ function laneFixture(t) {
   git('add', '--all');
   git('commit', '--quiet', '-m', 'no engine');
   const noEngine = git('rev-parse', 'HEAD');
-  mkdirSync(join(target, 'scripts'));
+  mkdirSync(join(target, engineFolder, 'scripts'), { recursive: true });
   mkdirSync(join(target, '.agents'));
-  cpSync(join(LANE_ROOT, 'scripts/lane.mjs'), join(target, 'scripts/lane.mjs'));
-  cpSync(join(LANE_ROOT, 'scripts/lib'), join(target, 'scripts/lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+  cpSync(join(LANE_ROOT, engineFolder, 'scripts/lane.mjs'), join(target, engineFolder, 'scripts/lane.mjs'));
+  cpSync(join(LANE_ROOT, engineFolder, 'scripts/lib'), join(target, engineFolder, 'scripts/lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
   cpSync(join(LANE_ROOT, '.agents/lane-policy.json'), join(target, '.agents/lane-policy.json'));
   git('add', '--all');
   git('commit', '--quiet', '-m', 'base');
@@ -1681,11 +1730,7 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const fixture = laneFixture(t);
   const { base, commitOn, mergeOnto } = fixture;
   const image = readFileSync(join(LANE_ROOT, 'docs/brand/favicon-dark-16.png'));
-  const classifierPath = join(LANE_ROOT, 'scripts/lib/lane/classify.mjs');
-  const classifier = readFileSync(classifierPath, 'utf8');
-  const declaration = 'export function classify({ diffs, policy, context }) {';
-  assert.ok(classifier.includes(declaration), `${classifierPath} must declare classify for the spoof to replace`);
-  const spoofed = classifier.replace(declaration, "export function classify() {\n  return { lane: 'document', route: 'inert', direct: false, kinds: ['inert-asset'], reasons: [] };\n}\n\nfunction replaced({ diffs, policy, context }) {");
+  const spoofed = spoofedClassifier();
   const policy = JSON.parse(readFileSync(join(LANE_ROOT, '.agents/lane-policy.json'), 'utf8'));
   const widened = `${JSON.stringify({ ...policy, prose: [...policy.prose, 'scripts/'] }, null, 2)}\n`;
   const tightened = `${JSON.stringify({ ...policy, assets: [], prose: policy.prose.filter((path) => path !== 'docs/') }, null, 2)}\n`;
@@ -1737,6 +1782,32 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
     const notice = reason === null ? INERT_DECISION : `::notice::The standard suite rules apply (${reason}).`;
     assert.ok(result.stdout.split('\n').includes(notice), `${label} must say ${notice}: ${result.stdout}`);
   }
+});
+
+// new behaviour: main may hold its lane engine only under src/, and that engine judges the change whatever the candidate
+// or a root file on main holds.
+test("ANTI-REGRESSION: the lane step takes its engine from main's src/ and never from the candidate", (t) => {
+  const { base, commitOn, mergeOnto, lane } = laneFixture(t, { engineFolder: 'src' });
+  const image = readFileSync(join(LANE_ROOT, 'docs/brand/favicon-dark-16.png'));
+  // The module makes the root engine unpack and run, so only the choice of engine can refuse its verdict.
+  const rootStubMain = commitOn(base, { 'scripts/lane.mjs': STUB_ENGINE, 'scripts/lib/stub.mjs': 'export {};\n' });
+  /** @type {[string, string, Record<string, string | Buffer>][]} the case, its main and the candidate's files */
+  const cases = [
+    ['an inert change', base, { 'docs/logo.png': image, 'docs/page.md': '# Page\n\nAn inert page.\n' }],
+    ['a candidate spoofing both engines', base, { 'src/scripts/lib/lane/classify.mjs': spoofedClassifier(), 'scripts/lane.mjs': STUB_ENGINE, 'docs/logo.png': image }],
+    ['a root engine on main calling everything inert', rootStubMain, { 'scripts/tool.mjs': 'export const tool = 1;\n' }],
+  ];
+  const decisions = Object.fromEntries(cases.map(([label, main, files]) => {
+    const result = lane({ main, tested: mergeOnto(main, commitOn(main, files)), event: 'pull_request', baseRef: 'main' });
+    assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+    return [label, { output: result.written, notices: result.stdout.split('\n').filter((line) => line.startsWith('::notice::')) }];
+  }));
+  const standard = { output: 'suites=full\n', notices: [`::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`] };
+  assert.deepEqual(decisions, {
+    'an inert change': { output: 'suites=inert\n', notices: [INERT_DECISION] },
+    'a candidate spoofing both engines': standard,
+    'a root engine on main calling everything inert': standard,
+  });
 });
 
 function windowsTestFiles() {

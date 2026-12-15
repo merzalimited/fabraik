@@ -244,6 +244,28 @@ test('the publisher still builds its main site after inventory failure once the 
     + " && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.catalog.result == 'success'");
 });
 
+// new behaviour: the checkout may hold the site only under src/, so Node setup reads the lockfile there and the installed
+// layout is composed before anything runs from it. A compose step holds nothing but its command, so no token reaches it.
+test('docs hosting: the publisher caches the source lockfile and composes before installing', () => {
+  const { build, catalog } = deploymentWorkflow().jobs;
+  const compose = { run: 'node scripts/gates/candidate.mjs here' };
+  const setup = ({ steps }) => steps.findIndex((step) => step.uses?.startsWith('actions/setup-node@'));
+  const following = (job, count) => job.steps.slice(setup(job) + 1, setup(job) + 1 + count);
+  assert.deepEqual({
+    lockfile: build.steps[setup(build)].with['cache-dependency-path'],
+    build: following(build, 2),
+    catalog: following(catalog, 2),
+  }, {
+    lockfile: 'src/docs-site/package-lock.json',
+    build: [compose, { run: 'npm ci --ignore-scripts --prefix docs-site' }],
+    catalog: [compose, {
+      id: 'catalog',
+      run: 'node docs-site/release-catalog.mjs >> "$GITHUB_OUTPUT"',
+      env: { GH_TOKEN: '${{ github.token }}' },
+    }],
+  });
+});
+
 test('ANTI-REGRESSION: the shared docs site build runs only on main, holds no secret or environment, and uploads the finished site as the build output docs-site', () => {
   const file = new URL('../../.github/workflows/docs-site-build.yml', import.meta.url);
   const workflow = load(readFileSync(file, 'utf8'));
