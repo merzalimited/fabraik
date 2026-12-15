@@ -50,6 +50,7 @@ other two from the level and from the card.
 
 **The marker.** The owner holds a card for a look before it merges by giving it the `show-me-first` label. A card that
 carries it never merges on its evidence, and a card whose marker cannot be read is not judged clear.
+A job never adds it because an owner-approved reviewer fallback ran.
 
 **A Herdr job.** A coordinated Herdr job on either runtime merges a card taken from `Ready` with no owner question,
 including after a repair. Only `check`, `screenshot`, `settings` and `show-me-first` hold it. A declared check follows [Run before merge](#run-before-merge).
@@ -76,7 +77,10 @@ changed, added or dropped finding holds `check` again. Every other `check` cause
 A declaration of how the review ran holds `check` except for a valid
 [Codex primary fallback](review-routes.md#codex-primary-fallback), a valid
 [Claude Code primary fallback](review-routes.md#claude-code-primary-fallback) or a valid
-[Antigravity Claude fallback](review-routes.md#antigravity-claude-fallback). For the Antigravity fallback, validated fetched
+[Antigravity Claude fallback](review-routes.md#antigravity-claude-fallback).
+Each of those lines also stands with `cause=owner-approved`, on the same conditions, where the owner approved the
+stand-in under the [owner-approved primary fallback](review-routes.md#owner-approved-primary-fallback).
+For the Antigravity fallback, validated fetched
 `main` must authorize cross-family review in both runtimes and name the model in `claudeReviewFallback`. For the
 `code` tier, the saved declaration suffices for the review part of `check` before publication. When judging an open pull request, a fallback in either copy
 requires the same valid declaration in both the saved write-up and published body. A missing or different
@@ -162,8 +166,9 @@ auto-merge is armed is not judged again either.
 
 ## Fallback revalidation
 
-If either the saved write-up or
-published body declares the Antigravity Claude fallback or the [Claude Code primary fallback](review-routes.md#claude-code-primary-fallback), require the same literal declaration in both copies.
+If either the saved write-up or published body declares the Antigravity Claude fallback or the [Claude Code primary
+fallback](review-routes.md#claude-code-primary-fallback), or any [owner-approved primary
+fallback](review-routes.md#owner-approved-primary-fallback), require the same literal declaration in both copies.
 Each copy must meet the [check contract](#7-push-authorisation-merging-on-evidence) for the
 head being delivered. Re-read both copies and repeat this check before Ready, before ordinary merge submission
 (including an auto-merge request), and during the Codex Herdr revalidation.

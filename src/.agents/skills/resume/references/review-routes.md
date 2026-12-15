@@ -29,6 +29,8 @@ After an evidenced Claude Code primary outage on a Codex-built job, use the [Ant
 fallback](#antigravity-claude-fallback) where eligible, then the [Codex primary fallback](#codex-primary-fallback) if
 Antigravity is ineligible or did not complete. Retain any valid supplemental evidence and keep its findings private
 from either retry. After an evidenced Codex primary outage on a Claude-built job, use the [Claude Code primary fallback](#claude-code-primary-fallback).
+Where the primary cannot review for any other cause, use the [owner-approved primary
+fallback](#owner-approved-primary-fallback).
 Record in the pull request body which family reviewed, which was unavailable, how that was established, and that
 the cross-family gate was unmet. This route launches only a primary. An undeclared substitution is a skip.
 
@@ -159,7 +161,9 @@ this declaration.
 Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.
 ```
 
-Use `quota`, `login` or `service` for the observed cause. After `evidence=`, write a redacted observation from the actual attempt in one line that starts with a visible letter or number and is free of control characters, format characters and Unicode line separators.
+Use `quota`, `login` or `service` for the observed cause.
+Only the [owner-approved primary fallback](#owner-approved-primary-fallback) writes `owner-approved`.
+After `evidence=`, write a redacted observation from the actual attempt in one line that starts with a visible letter or number and is free of control characters, format characters and Unicode line separators.
 Keep the review line in the template's base or add-on form as applicable. In the add-on form all three external
 review counts are zero. The classifier validates the shape of this account-controlled declaration and the reviewer
 verifies the underlying evidence and verdict. The [check contract](merge-on-evidence.md#7-push-authorisation-merging-on-evidence)
@@ -214,6 +218,37 @@ Primary review fallback: completed=claude-code unavailable=codex cause=quota evi
 
 The [completed-external form](#sign-off-fallback-after-a-completed-external-review) and the Antigravity Claude
 fallback do not apply to a Codex outage.
+
+### Owner-approved primary fallback
+
+Use this on the already-authorized dual-runtime route when the primary `reviewer` cannot review for a cause the
+fallbacks above do not cover, such as a pre-launch check that refuses a change to the reviewer's own hook files, and
+diagnosis and a rerun leave that cause standing. A cause the job can repair, a capped pass or an unwelcome finding is
+not one.
+
+1. **Ask once.** Unless the owner already approved this stand-in in the job's chat, ask through the job's native
+   question, as an ordinary question and never a Class-B checkpoint. Name the card, the refusal and its evidence, the
+   stand-in, whether a supplemental pass runs, and that after a yes the work continues on its normal merge route. Only the
+   owner's own yes approves it. That yes covers every later pass of this job with the same cause and stand-in; another
+   cause or stand-in asks again. It approves no merge, deferral or other hold.
+2. **Give the stand-in the answer.** In the private, ignored `.claude/worklog/<branch>-owner-approval.md`, write a redacted
+   record: the refusal, the proposal as the owner saw it, his actual answer quoted, and the instruction to confirm that the
+   answer is a yes covering this seat and cause and to report a finding where it is not. Every stand-in pass gets the
+   record before it starts: through the review runner's `--context` file, after any original context, or whole in the
+   frozen prompt or child assignment of a native or manual pass. It carries no review finding and is never published.
+3. **Run the stand-in.** It is the seat the matching section above names: [Claude Code](#claude-code-primary-fallback)
+   for Codex, [Codex](#codex-primary-fallback) for Claude Code, or [Antigravity](#antigravity-claude-fallback) for Claude
+   Code where fetched `main` settings name its model. Every rule of that section applies except its outage condition and
+   cause. Like them it needs one valid primary: keep a valid supplemental result, which never replaces the primary, and a
+   missing one holds nothing and needs no declaration. On the normal paired route, where the primary completed, a missing
+   supplemental pass still holds `check`.
+4. **Declare it.** Write that section's declaration line with `cause=owner-approved` and an observation naming the
+   refusal and the approval, such as `evidence=Codex refused its own hook files before launch; the owner approved this
+   stand-in.` Never write an outage cause for it or leave the line out. Put the rest of the record of how the review ran in
+   Review findings, not under `## Not done`, where it would hold `beyond-card`.
+
+The job never adds `show-me-first` because this fallback ran. The classifier validates only the line's shape; the
+stand-in verifies the refusal and the approval from the record.
 
 ### Security review
 

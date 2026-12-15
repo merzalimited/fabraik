@@ -207,6 +207,11 @@ the ordinary verdict.
 6. **Confirm.** Run `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-pr <number> <head>` (Codex, the
    same command without the pinned path), then release the reservation and run `closeout`.
 
+**An owner-approved reviewer fallback.** Where the owner approved a stand-in under the [owner-approved primary
+fallback](review-routes.md#owner-approved-primary-fallback), its declaration settles the review part of `check` and the
+job continues through the steps above. It adds no `show-me-first`, does not move the card to `Awaiting push` and asks
+nothing more for that fallback. A marker the owner set still holds.
+
 **An owner-deferred finding.** On the pull request route, where the review is settled and the verdict, the
 [Ready verdict](merge-on-evidence.md#before-ready) where a check is declared, prints `waits <card>: check` only
 because a true finding the **Repair stop** in [review-routes.md](review-routes.md#repair-stop) lets the owner
