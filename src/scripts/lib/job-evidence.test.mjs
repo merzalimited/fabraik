@@ -2282,6 +2282,8 @@ test('pre-review: each broken mutation triplet field is refused by name', () => 
     ['pass.outcome', { pass: { outcome: 'exit 1' } }],
     ['restored.outcome', { restored: { outcome: 'exit 1' } }],
     ['red.outcome', { red: { outcome: 'exit 0' } }],
+    // Adversarial: a real timeout has `tests=unread`, which `red.tests` also refuses; the row pins the outcome check alone.
+    ['red.outcome', { red: { outcome: 'timed out after 180s' } }],
     ['order', {}, triplet({ pass: 2, red: 1 })],
     ['red.diff', { red: { diff: 'none' } }],
     ['red.diff', { red: { diff: `none->${PRE_RED_DIFF}` } }],

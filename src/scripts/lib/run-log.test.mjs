@@ -1102,16 +1102,26 @@ function recordingCommand(entries) {
   ].join('\n');
 }
 
-// True once the pid no longer runs: gone from the process table, or a zombie its new parent has not reaped yet.
-function processGone(pid) {
+// Whether the pid has exited: gone from the process table, or on Linux a zombie its new parent has not reaped yet.
+function exited(pid) {
   try {
     process.kill(pid, 0);
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ESRCH') return true;
     throw error;
   }
+  if (process.platform !== 'linux') return false;
   const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
   return stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z');
+}
+
+// True once the pid no longer runs, polling for up to five seconds so a killed process has time to leave the table.
+function processGone(pid) {
+  for (let waited = 0; !exited(pid); waited += 100) {
+    if (waited >= 5000) return false;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  return true;
 }
 
 describe('run temporary folder', () => {
@@ -1794,8 +1804,8 @@ function exactFixture(t) {
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...TEST_ENV };
   delete env.NODE_TEST_CONTEXT;
-  return (titles, files) => {
-    const r = run(dir, [...titles.flatMap((title) => ['--exact-test', title]), 'exact', '--', process.execPath, '--test', ...files], { env });
+  return (titles, files, leading = []) => {
+    const r = run(dir, [...leading, ...titles.flatMap((title) => ['--exact-test', title]), 'exact', '--', process.execPath, '--test', ...files], { env });
     const receipt = readFileSync(join(dir, '.claude', 'worklog', 'job_42.md'), 'utf8').trimEnd().split('\n').findLast((line) => line.startsWith('- ')) ?? '';
     return { ...r, receipt, exit: / \| (exit \d+) \| /.exec(receipt)?.[1] };
   };
@@ -1882,6 +1892,71 @@ test('run-log --exact-test refuses an option it would read as a label word', (t)
     assert.equal(r.exitCode, 2, `${args.join(' ')}: ${r.stderr}`);
     assert.deepEqual(started(fake.calls), [], `${args.join(' ')} must start no command`);
     assert.equal(existsSync(join(dir, '.claude')), false, `${args.join(' ')} must write no receipt`);
+  }
+});
+
+const TIMEOUT_RANGE = 'run-log: --timeout needs a whole number of seconds from 1 to 999999';
+const TIMEOUT_AFTER_LABEL = 'run-log: --timeout goes before the label as `--timeout <seconds>`';
+
+// new behaviour
+test('run-log --timeout refuses a limit it cannot use', (t) => {
+  const command = [process.execPath, '-e', 'process.exit(0)'];
+  /** @type {[string, string[], string][]} */
+  const refused = [
+    ['a missing limit', ['--timeout'], TIMEOUT_RANGE],
+    ['a limit of 0', ['--timeout', '0', 'limit', '--', ...command], TIMEOUT_RANGE],
+    ['a fractional limit', ['--timeout', '1.5', 'limit', '--', ...command], TIMEOUT_RANGE],
+    ['a limit that is not a number', ['--timeout', 'abc', 'limit', '--', ...command], TIMEOUT_RANGE],
+    ['a limit of 1000000', ['--timeout', '1000000', 'limit', '--', ...command], TIMEOUT_RANGE],
+    ['a limit given twice', ['--timeout', '5', '--timeout', '6', 'limit', '--', ...command], 'run-log: --timeout is given twice'],
+    ['the flag joined to its value', ['--timeout=5', 'limit', '--', ...command], TIMEOUT_AFTER_LABEL],
+    ['the flag after the label starts', ['limit', '--timeout', '5', '--', ...command], TIMEOUT_AFTER_LABEL],
+    ['a valid limit given to main', ['--timeout', '60', 'limit', '--', ...command], 'run-log: --timeout works only from the command line'],
+  ];
+  for (const [name, args, diagnostic] of refused) {
+    const dir = freshDir(t, 'run-log-timeout-');
+    const fake = fakeSpawn();
+    const r = runMain(dir, args, { spawnSync: fake.spawnSync });
+    assert.equal(r.exitCode, 2, `${name}: ${r.stderr}`);
+    assert.ok(r.stderr.split('\n').includes(diagnostic), `${name}: ${r.stderr}`);
+    assert.deepEqual(started(fake.calls), [], `${name} must start no command`);
+    assert.equal(existsSync(join(dir, '.claude')), false, `${name} must write no receipt`);
+  }
+
+  const dir = freshDir(t, 'run-log-timeout-');
+  const written = join(dir, 'written.txt');
+  const real = run(dir, ['--timeout', '1000000', 'limit', '--', process.execPath, '-e', 'require("node:fs").writeFileSync(process.argv[1], "x")', written]);
+  assert.equal(real.status, 2, real.stderr);
+  assert.ok(real.stderr.split('\n').includes(TIMEOUT_RANGE), real.stderr);
+  assert.equal(existsSync(written), false, 'the refused command must not run');
+  assert.equal(existsSync(join(dir, '.claude')), false, 'a refused run must write no receipt');
+});
+
+// new behaviour
+test('run-log --timeout leaves a command that finishes in time unchanged', (t) => {
+  const dir = freshDir(t, 'run-log-timeout-');
+  const limited = run(dir, ['--timeout', '60', 'in time', '--', process.execPath, '-e', 'process.exit(3)']);
+  assert.equal(limited.status, 3, limited.stderr);
+  const receipt = detachedReceipt(dir);
+  assert.equal(receipt.outcome, 'exit 3');
+  assert.equal(receipt.label, 'in time', 'the flag is an option, not a label word');
+
+  const exactRun = exactFixture(t);
+  const titles = [EXACT_TITLE, 'suite A inner'];
+  const plain = exactRun(titles, ['a.test.mjs']);
+  assert.equal(plain.status, 0, `${plain.stdout}${plain.stderr}`);
+  // The flag before the titles, and between them.
+  /** @type {[string, string[], string[]][]} */
+  const placements = [
+    ['before the titles', ['--timeout', '60'], titles],
+    ['between the titles', ['--exact-test', EXACT_TITLE, '--timeout', '60'], titles.slice(1)],
+  ];
+  for (const [name, leading, named] of placements) {
+    const r = exactRun(named, ['a.test.mjs'], leading);
+    assert.equal(r.status, plain.status, `${name}: ${r.stdout}${r.stderr}`);
+    assert.equal(r.exit, plain.exit, `${name}: ${r.receipt}`);
+    assert.deepEqual(receiptFields(r.receipt).command, receiptFields(plain.receipt).command, name);
+    assert.deepEqual(testsField(r.receipt).value, testsField(plain.receipt).value, name);
   }
 });
 
@@ -2846,5 +2921,80 @@ test('a run-log copy without the history module prints a module-unavailable line
     assert.equal(result.status, 3, result.stderr);
     assert.deepEqual(result.stderr.split(/\r?\n/).filter((line) => line.startsWith('job history:')),
       ['job history: not recorded (verify): module-unavailable', 'job history: not recorded (check): module-unavailable'], result.stderr);
+  });
+});
+
+// new behaviour
+test('run-log --timeout ends an exact test past its limit with its whole process tree and records a distinct timeout', () => {
+  withHistory(({ repo, env, historyPath }) => {
+    withDir((parent) => {
+      withDir((record) => {
+        const pidsFile = join(record, 'pids.json');
+        const signalledFile = join(record, 'signalled');
+        // The grandchild runs with no TMPDIR, so the Linux scan of the run folder cannot be what stops it. On SIGTERM it
+        // writes a file and starts a helper that outlives it, so any SIGTERM round before the kill shows in the record.
+        const grandchild = [
+          "const { spawn } = require('node:child_process');",
+          "const { writeFileSync } = require('node:fs');",
+          "process.on('SIGTERM', () => {",
+          "  const helper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore' });",
+          '  helper.unref();',
+          '  writeFileSync(process.argv[1], String(helper.pid));',
+          '  process.exit(0);',
+          '});',
+          'setTimeout(() => {}, 60000);',
+        ].join('\n');
+        writeFileSync(join(repo, 'hang.test.mjs'), [
+          "import { test } from 'node:test';",
+          "import { spawn } from 'node:child_process';",
+          "import { renameSync, writeFileSync } from 'node:fs';",
+          "import { tmpdir } from 'node:os';",
+          "import { join } from 'node:path';",
+          "test('hangs', () => {",
+          "  const child = spawn(process.execPath, ['-e', " + JSON.stringify(grandchild) + ", process.env.HANG_SIGNALLED], {",
+          "    detached: true, stdio: 'ignore', env: process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {},",
+          '  });',
+          '  child.unref();',
+          "  writeFileSync(join(tmpdir(), 'left.txt'), 'x');",
+          "  writeFileSync(process.env.HANG_PIDS + '.part', JSON.stringify({ test: process.pid, grandchild: child.pid }));",
+          "  renameSync(process.env.HANG_PIDS + '.part', process.env.HANG_PIDS);",
+          '  for (;;);',
+          '});',
+          '',
+        ].join('\n'));
+        // The outer runner marks its test processes with NODE_TEST_CONTEXT; the run under test must be a plain one.
+        const commandEnv = { ...env, TMPDIR: parent, TMP: parent, TEMP: parent, HANG_PIDS: pidsFile, HANG_SIGNALLED: signalledFile };
+        delete commandEnv.NODE_TEST_CONTEXT;
+        /** @type {number[]} */
+        let recorded = [];
+        try {
+          const r = spawnSync(process.execPath, [SCRIPT, '--timeout', '8', '--exact-test', 'hangs', 'hang', '--', process.execPath, '--test', 'hang.test.mjs'], {
+            cwd: repo, encoding: 'utf8', env: commandEnv, timeout: 60000,
+          });
+          if (existsSync(pidsFile)) recorded = Object.values(JSON.parse(readFileSync(pidsFile, 'utf8')));
+          assert.equal(r.status, 124, `${r.stdout}${r.stderr}`);
+          const line = receiptLines(repo).at(-1) ?? '';
+          assert.equal(parseReceipt(line)?.outcome, 'timed out after 8s', line);
+          assert.equal(testsField(line).value, 'unread', line);
+          assert.equal(receiptFields(line).temp, process.platform === 'linux' ? 'cleared-1' : 'cleared-1-unchecked', line);
+          assert.deepEqual(readdirSync(parent), [], 'the parent temporary folder must gain no entry');
+          assert.equal(recorded.length, 2, 'the hanging test must have recorded its pid and its grandchild\'s');
+          for (const pid of recorded) assert.equal(processGone(pid), true, `process ${pid} must be ended`);
+          assert.equal(existsSync(signalledFile), false, 'no SIGTERM may reach the tree: a process told to stop can start a helper as it dies');
+          assert.ok(r.stderr.split('\n').includes('run-log: timed out after 8s; ended the command and the processes still under it'), r.stderr);
+          const check = /** @type {Record<string, any>} */ (checksOf(historyPath).at(-1)).check.value; // any because a parsed record's fields are read by name
+          assert.deepEqual([check.command, check.receipt], ['timed-out', 'timed-out']);
+        } finally {
+          const helper = existsSync(signalledFile) ? [Number(readFileSync(signalledFile, 'utf8'))] : [];
+          for (const pid of [...recorded, ...helper]) {
+            try {
+              process.kill(pid, 'SIGKILL');
+            } catch {
+              // The process is already gone.
+            }
+          }
+        }
+      });
+    });
   });
 });

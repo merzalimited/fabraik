@@ -220,3 +220,83 @@ describe('stopping the processes carrying a run folder', () => {
     assert.deepEqual(fake.signals.map(([pid, signal]) => [pid, signal]), [[401, 'SIGTERM'], [401, 'SIGKILL'], [402, 'SIGKILL']]);
   });
 });
+
+// A fake process table for the freeze-then-kill walk: `rows` maps each pid to [parent pid, state], and `changes[n]`
+// edits the table just before the nth scan. SIGSTOP puts a process in state T and SIGKILL removes it; every signal is
+// recorded. A scan is a call to /bin/ps.
+function fakeTree(rows, changes = {}) {
+  const table = new Map(Object.entries(rows).map(([pid, [ppid, state]]) => [Number(pid), { ppid, state }]));
+  const signals = [];
+  let scans = 0;
+  return {
+    signals,
+    table,
+    seams: {
+      run: () => {
+        scans += 1;
+        changes[scans]?.(table);
+        const stdout = [...table].map(([pid, { ppid, state }]) => `${String(pid).padStart(7)} ${String(ppid).padStart(7)} ${state}\n`).join('');
+        return { status: 0, stdout };
+      },
+      kill: (pid, signal) => {
+        signals.push([pid, signal]);
+        const process = table.get(pid);
+        if (!process) throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+        if (signal === 'SIGSTOP') process.state = 'T';
+        if (signal === 'SIGKILL') table.delete(pid);
+      },
+      sleep: () => {},
+      now: () => 0,
+      platform: 'linux',
+    },
+  };
+}
+
+describe("ending a command's tree", () => {
+  test('endTree signals a child only once its parent was confirmed stopped before the scan', async () => {
+    const { endTree } = await import('./run-folder.mjs');
+    // 200 is first listed under the root in the scan that shows the root stopped, and by the next scan its pid belongs to
+    // 777, an unrelated process: it must get no signal. 300 is still there, so it is stopped, then killed.
+    const fake = fakeTree({ 100: [1, 'S'], 200: [100, 'S'], 300: [100, 'S'], 777: [1, 'S'] }, { 2: (table) => { table.get(200).ppid = 777; } });
+    assert.deepEqual(await endTree(100, fake.seams), { confirmed: true, remaining: [] });
+    assert.deepEqual(fake.signals.filter(([pid]) => pid === 200), [], 'a pid whose parent was not yet confirmed stopped must not be signalled');
+    assert.deepEqual(fake.signals.filter(([pid]) => pid === 300).map(([, signal]) => signal), ['SIGSTOP', 'SIGKILL']);
+    assert.deepEqual(fake.signals.filter(([, signal]) => signal === 'SIGTERM'), [], 'no SIGTERM round may give a dying process time to start a helper');
+    assert.deepEqual(fake.signals[0], [100, 'SIGSTOP'], 'the root is frozen first');
+    assert.deepEqual(fake.signals.at(-1), [100, 'SIGKILL'], 'the root is killed last');
+    assert.equal(fake.table.has(200), true, 'the unrelated process lives on');
+  });
+
+  test('endTree stays inside one budget when its process tool stalls, and reports the end as unconfirmed', async () => {
+    const { endTree } = await import('./run-folder.mjs');
+    // A tool that stalls takes the whole timeout it was given, then reports an error.
+    const stalled = (clock) => (file, args, options) => {
+      assert.equal(options.killSignal, 'SIGKILL', 'a stalled tool must be killed, not waited for');
+      assert.ok(Number.isInteger(options.timeout) && options.timeout > 0, `${file} got timeout ${options.timeout}`);
+      clock.ms += options.timeout;
+      return { error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) };
+    };
+    /** @type {[string, NodeJS.Platform, (clock: { ms: number }) => (file: string, args: string[], options: { timeout?: number, killSignal?: string }) => object][]} */
+    const cases = [
+      ['a stalled ps on Linux', 'linux', stalled],
+      ['a stalled taskkill on Windows', 'win32', stalled],
+      ['a table with a malformed row', 'linux', () => () => ({ status: 0, stdout: '    100       1 S\nnot a row\n' })],
+      ['a table without the root', 'linux', () => () => ({ status: 0, stdout: '      1       0 S\n' })],
+    ];
+    for (const [name, platform, makeRun] of cases) {
+      const clock = { ms: 0 };
+      const signals = [];
+      const result = await endTree(100, {
+        run: makeRun(clock),
+        kill: (pid, signal) => { signals.push([pid, signal]); },
+        sleep: (ms) => { clock.ms += ms; },
+        now: () => clock.ms,
+        platform,
+        systemRoot: 'C:\\Windows',
+      });
+      assert.ok(clock.ms <= 10000, `${name}: spent ${clock.ms} ms, past the one 10 second budget`);
+      assert.ok(signals.some(([pid, signal]) => pid === 100 && signal === 'SIGKILL'), `${name}: the root must still be sent SIGKILL`);
+      assert.equal(result.confirmed, false, name);
+    }
+  });
+});
