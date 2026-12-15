@@ -3438,7 +3438,8 @@ test('a board whose card version, answered marker, moves or places flag or show-
 // panel's own render() and click handlers run. The stub kit follows the kit's own types (gpui-kit.d.ts): its elements
 // record their children, calls, click and key handlers, and a table row, head or cell its one-based `index`; a switch
 // records its `checked` and `on_change` as calls; `InputState` holds a value the test types; `cx` records the focus
-// handles made; a disabled button ignores a click.
+// handles made; a `ScrollHandle` records each index it is asked to `scroll_to_item`, and `host.scrolls` lists the handles made;
+// a disabled button ignores a click.
 const PANEL = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/main.js', import.meta.url));
 const HOST_IMPORT = /^import \{ ([^}]*) \} from "(gpui-kit|gpui-base|herdr)";\n/gm;
 let panelLoads = 0;
@@ -3514,6 +3515,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
   const runs = [];
   const timers = [];
   const handles = [];
+  const scrolls = [];
   const bindings = [];
   const madeWhileRendering = [];
   let cacheText;
@@ -3564,6 +3566,17 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
           focus() { refuseFocusWhileRendering(); this.focused = true; },
           release() { return true; },
         };
+      },
+    },
+    // Herdr documents a scroll handle as made in `init()`, so one made while the panel renders fails the test.
+    ScrollHandle: {
+      new: () => {
+        if (rendering) throw new Error('ScrollHandle.new() cannot run during render; create it in init()');
+        /** @type {number[]} */
+        const requests = [];
+        const handle = { requests, scroll_to_item(index) { requests.push(index); } };
+        scrolls.push(handle);
+        return handle;
       },
     },
     Progress: { new: (id) => element('progress', id) },
@@ -3708,6 +3721,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     watches: [],
     refusedWatches: new Map(),
     handles,
+    scrolls,
     bindings,
     notified: 0,
     stopped: 0,
@@ -6323,6 +6337,34 @@ test('Close and Esc return from Project settings to Decisions with its row open 
   const plain = await decisionsOpened({});
   assert.deepEqual(dockRowsOf(plain.render()).map(labelOf), closedRows, 'opened with no dock, every row is closed');
   assert.ok(plain.panel.focusHandle.is_focused(), 'and the view holds the keyboard');
+});
+
+// Card #105 criterion 4, claim AA.
+// new behaviour: Decisions opened back from Project settings scrolls that project's dock row into view; any other opening scrolls nothing.
+test("Decisions opened back from Project settings brings that project's dock row into view, and any other opening scrolls nothing", async () => {
+  const decisionsOpened = async (props) => {
+    const host = await loadPanel(OK, { view: 'decisions', overlay: 'overlay-4', ...props }, { lifecycle: true });
+    host.setCache({ ...panelCache([inRepository('a', 'merge', 5)]), boards: [floorBoard('a', DOCK_RULES), floorBoard('b', DOCK_RULES), floorBoard('c', DOCK_RULES)] });
+    await host.started();
+    return host;
+  };
+  const requested = (host) => host.scrolls.flatMap((handle) => handle.requests);
+
+  const docked = await decisionsOpened({ dock: '/repos/b' });
+  const tree = docked.render();
+  const rows = nodeWithId(tree, 'fabraik-queue-dock-rows');
+  assert.ok(rows, 'the dock draws its rows');
+  assert.equal(called(rows, 'track_scroll').length, 1, 'the rows track one scroll handle');
+  assert.deepEqual(called(rows, 'track_scroll')[0], [docked.scrolls[0]], 'the handle the rows track is the one made');
+  assert.deepEqual(requested(docked), [1], 'it is asked once, for the second of the rows a, b, c');
+  const row = rows.kids[requested(docked)[0]];
+  assert.deepEqual(buttonsIn(row).map(labelOf), ['b, hide project controls'], 'that child holds project b, whose row is open');
+
+  for (const [why, props] of [['a project with no row', { dock: '/repos/z' }], ['no dock', {}]]) {
+    const other = await decisionsOpened(props);
+    other.render();
+    assert.deepEqual(requested(other), [], `${why}: nothing is scrolled`);
+  }
 });
 
 // new behaviour: the dock heading and its rows meet the 24 by 24 target bar.
