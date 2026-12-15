@@ -53,16 +53,19 @@ screen line alone supplies no authority to retire a terminal.
 
 ## A quiet working job
 
-A `quiet for 45 minutes while working` notice means the job may be hung. It is a cue to inspect, never proof. Read
-`hc get <address> --json`; if the job has since changed turn or left `working`, the notice is stale and needs nothing
-more. Otherwise read `hc read <address> --lines 40`, the job's worklog and the processes running under the terminal's
-`pid`, with their age and processor time, twice about a minute apart.
+A `quiet for 45 minutes while working` notice means the job may be hung. It is a cue to inspect, never proof, and can
+arrive late, so judge the job as it is now. Read `hc get <address> --json`; if the job has left `working`, the notice is
+stale and needs nothing more. Where `waiting-menu` shows that an ask waits, follow **A job that needs the owner** in
+[herdr-lead.md](herdr-lead.md#coordinator) instead. Otherwise read `hc read <address> --lines 40`, the job's worklog and
+the processes running under the terminal's `pid`, with their age and processor time, twice about a minute apart.
 
 | Shows | Does |
 |---|---|
-| The screen, worklog or a child process's processor time advances, or a named long step is still within its expected time | Healthy. Tell the owner in one line which step is running and for how long. |
-| Nothing advances, or a child process waits on something that cannot arrive | A hang. Tell the owner in one plain message the card, how long it has been quiet, the step or command it is stuck on, the evidence and the recommended next step. |
-| A read fails, or the evidence conflicts | Unknown. Report what was read and what could not be. |
+| The screen or worklog advances, or a named long step is still within its expected time | Healthy. Tell the owner in one line which step is running and for how long. |
+| The screen and worklog stay still past the step's expected time, or a child process waits on something that cannot arrive | A hang. Tell the owner in one plain message the card, its last visible progress, the step or command it is stuck on, the evidence and the recommended next step. |
+| A read fails, or the evidence settles neither | Unknown. Report what was read and what could not be. |
+
+Rising processor time alone proves neither, since a process stuck in a loop uses it too.
 
 Inspection changes nothing: it stops, labels and restarts neither the job nor a child process. The watcher sends no
 second notice for the same quiet period, so inspect a job still quiet again on each later wake, and report it again

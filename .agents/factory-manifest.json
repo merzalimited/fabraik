@@ -315,7 +315,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "2df1e91ee0f91f6cb2ce5a165192a181bd39e5e83c924ce5b586e39f0f3a066b"
+      "sha256": "078b942c8e9098d69a0f171c5dbd8da3e185858b989e486f8b83e4a3c284d134"
     },
     {
       "path": ".agents/skills/resume/references/machinery.md",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "2df1e91ee0f91f6cb2ce5a165192a181bd39e5e83c924ce5b586e39f0f3a066b"
+      "sha256": "078b942c8e9098d69a0f171c5dbd8da3e185858b989e486f8b83e4a3c284d134"
     },
     {
       "path": ".claude/skills/resume/references/machinery.md",
