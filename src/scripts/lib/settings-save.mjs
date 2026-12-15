@@ -92,7 +92,7 @@ const EFFECTS = Object.freeze({
   docSweep: (on) => `${on ? 'keeps' : 'removes'} the documentation sweep's files`,
   docsSite: (level) => `sets the docs site to \`${level}\``,
   crossFamilyReview: (on) => `${on ? 'records' : 'withdraws'} your authorization of cross-family review`,
-  deliveryLane: (on) => `Herdr jobs deliver ${on ? 'one at a time' : 'through the native merge queue once GitHub confirms it on main'}`,
+  deliveryLane: (on) => `Herdr jobs deliver ${on ? 'one at a time' : "through GitHub's native squash merge queue once GitHub confirms that queue on main"}`,
   coordinator: () => 'sets the Herdr coordinator\'s runtime, model and effort',
   externalReviewUnavailable: (until) => {
     if (until === null) return 'clears it';

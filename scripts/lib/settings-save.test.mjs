@@ -2220,7 +2220,7 @@ test('settings pull states when an unavailable external review ends and when the
     for (const [label, { printed, body }, line] of /** @type {[string, { printed: string[], body: string[] }, string][]} */ ([
       ['unavailable with no date', lasting, '  records the external review as unavailable until the key is removed'],
       ['unavailable until a date', dated, '  records the external review as unavailable until `2027-01-31`'],
-      ['the delivery lane off', lasting, '  Herdr jobs deliver through the native merge queue once GitHub confirms it on main'],
+      ['the delivery lane off', lasting, "  Herdr jobs deliver through GitHub's native squash merge queue once GitHub confirms that queue on main"],
     ])) {
       assert.ok(printed.includes(line), `${label}: not printed: ${printed.join('\n')}`);
       assert.ok(body.includes(line), `${label}: not in the body: ${body.join('\n')}`);
