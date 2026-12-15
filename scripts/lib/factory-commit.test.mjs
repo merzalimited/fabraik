@@ -365,6 +365,29 @@ test('factory commit: validates manifests and preserves unchanged integrity', ()
   }
 });
 
+test('factory commit: refuses a fingerprint already wrong at HEAD when its installed copy is added or removed', () => {
+  const wrongDigest = (p) => ['headText', 'stagedText'].forEach((which) => editManifest(p, (m) => { m.entries[0].sha256 = '0'.repeat(64); }, which));
+  const wrongExecutable = (p) => ['headText', 'stagedText'].forEach((which) => editManifest(p, (m) => { m.entries[0].executable = true; }, which));
+  const removeCopy = (p) => p.stagedEntries.delete('shared.txt');
+  const addCopy = (p) => p.headEntries.delete('shared.txt');
+  /** @type {[string, (p: ReturnType<typeof policyFixture>) => void, (p: ReturnType<typeof policyFixture>) => void][]} */
+  const cases = [
+    ['copy removed, wrong sha256', wrongDigest, removeCopy],
+    ['copy added, wrong sha256', wrongDigest, addCopy],
+    ['copy removed, wrong executable bit', wrongExecutable, removeCopy],
+    ['copy added, wrong executable bit', wrongExecutable, addCopy],
+  ];
+  for (const [name, wrong, change] of cases) {
+    const policy = policyFixture();
+    wrong(policy);
+    change(policy);
+    assert.throws(() => prepareCommitManifest(policy), /shared\.txt: unchanged content does not match its HEAD fingerprint/, name);
+  }
+  const correct = policyFixture();
+  removeCopy(correct);
+  assert.doesNotThrow(() => prepareCommitManifest(correct), 'removing the copy with a correct HEAD fingerprint is allowed');
+});
+
 test('factory commit: handles manifest membership and no-op metadata', () => {
   const added = policyFixture();
   added.putEntry('new.txt', 'new member\n', { mode: '100755' });
