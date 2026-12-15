@@ -14,8 +14,9 @@ screen line alone supplies no authority to retire a terminal.
   jobs.
 - **A stopped job.** A `continue` or `stopped` verdict, or a `running` one whose `hc get` status is `error` or `done`
   (Herdr also wakes the coordinator on `error`), is eligibility for inspection, never a start; a `running` job whose
-  status is `working` or `blocked` is left alone. Before any send or start, read `hc get <address> --json` for
-  its state, foreground, `status.state` and `status.msg`, then `hc read <address> --lines 40` and the job's
+  status is `working` or `blocked` is left alone, except under [A quiet working job](#a-quiet-working-job). Before any
+  send or start, read `hc get <address> --json` for its state, foreground, `status.state` and `status.msg`, then
+  `hc read <address> --lines 40` and the job's
   worklog under its worktree's `.claude/worklog/job_<N>*`, or for a Home job under
   `<home>/.claude/worklog/<name>/job_<N>*`, for the slice in hand. A job with no terminal is read from its worklog only and sorted as no session. A failed `hc`
   read is unknown: nothing is killed, removed, labelled or started on it. It sorts by what the status message, screen
@@ -49,6 +50,23 @@ screen line alone supplies no authority to retire a terminal.
 
   Keep one alarm for the earliest pending wait. Its exit note wakes the coordinator to continue. Inside the card,
   act and report what stopped and what was done in one plain message to the owner.
+
+## A quiet working job
+
+A `quiet for 45 minutes while working` notice means the job may be hung. It is a cue to inspect, never proof. Read
+`hc get <address> --json`; if the job has since changed turn or left `working`, the notice is stale and needs nothing
+more. Otherwise read `hc read <address> --lines 40`, the job's worklog and the processes running under the terminal's
+`pid`, with their age and processor time, twice about a minute apart.
+
+| Shows | Does |
+|---|---|
+| The screen, worklog or a child process's processor time advances, or a named long step is still within its expected time | Healthy. Tell the owner in one line which step is running and for how long. |
+| Nothing advances, or a child process waits on something that cannot arrive | A hang. Tell the owner in one plain message the card, how long it has been quiet, the step or command it is stuck on, the evidence and the recommended next step. |
+| A read fails, or the evidence conflicts | Unknown. Report what was read and what could not be. |
+
+Inspection changes nothing: it stops, labels and restarts neither the job nor a child process. The watcher sends no
+second notice for the same quiet period, so inspect a job still quiet again on each later wake, and report it again
+only when the finding changes.
 
 ## Verified coordinator wake retirement
 

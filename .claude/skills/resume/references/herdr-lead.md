@@ -263,11 +263,13 @@ verified space or use the [home scope rules](herdr-home.md#job-watch-scopes). Re
 without lookup or action. A notice cues verification and grants no approval.
 
 The watcher reports `idle` and `done` turn stops, `lost` and `outcome unavailable` for either parent, plus
-`blocked`, `error` and `finished` for earlier Coordinators' jobs. Native notes cover blocked, error and exit for
-current children. Match scoped jobs and observations before reporting. Treat matching native and watch notices as
-one observation and skip outcomes already reported.
+`blocked`, `error` and `finished` for earlier Coordinators' jobs. It also reports `quiet for 45 minutes while working`, once
+per quiet period, when a live `working` job of either parent shows no turn or status activity. Native notes cover blocked,
+error and exit for current children. Match scoped jobs and observations before reporting. Treat matching native and watch
+notices as one observation and skip outcomes already reported.
 
-For live `blocked`, follow **A job that needs the owner**. Reconcile turn stops against fresh inventory. Inspect
+For `quiet for 45 minutes while working`, follow [A quiet working job](herdr-stopped-job.md#a-quiet-working-job). For live
+`blocked`, follow **A job that needs the owner**. Reconcile turn stops against fresh inventory. Inspect
 eligible retained jobs under [herdr-stopped-job.md](herdr-stopped-job.md). Follow [A merged job](#a-merged-job) for
 delivery and `outcome unavailable`.
 
