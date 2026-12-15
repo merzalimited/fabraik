@@ -6086,7 +6086,7 @@ async function dockScene() {
   });
 }
 const dockHeadings = (tree) => buttonsIn(tree).filter((button) => labelOf(button)?.startsWith(`${DOCK},`));
-const dockRowsOf = (tree) => buttonsIn(tree).filter((button) => /^\w+, (show|hide) Coordinator controls$/.test(labelOf(button) ?? ''));
+const dockRowsOf = (tree) => buttonsIn(tree).filter((button) => /^\w+, (show|hide) project controls$/.test(labelOf(button) ?? ''));
 const dockRowOf = (tree, folder) => dockRowsOf(tree).find((button) => labelOf(button).startsWith(`${folder}, `));
 const alertsOf = (tree, folder) => [...walk(tree)].map(([node]) => node).filter((node) => node.kind === 'div' && flatText(node) === `${folder}: Coordinator waiting on you`);
 // A dock row with the line and controls under it: the highest element above the row that holds no other project's row.
@@ -6099,7 +6099,7 @@ function dockEntryOf(tree, folder) {
 }
 // A host whose dock row for `folder` has been pressed open.
 async function expandDockRow(host, folder) {
-  await host.click(buttonsIn(host.render()).find((button) => labelOf(button) === `${folder}, show Coordinator controls`));
+  await host.click(buttonsIn(host.render()).find((button) => labelOf(button) === `${folder}, show project controls`));
   return host;
 }
 // Each closed dock row's texts, its folder, its count, then its Coordinator line, and the element holding the row, which
@@ -6119,7 +6119,7 @@ test("the Decisions dock closes from its heading, names its state, and keeps a w
   let tree = host.render();
   assert.deepEqual(dockHeadings(tree).map(labelOf), [`${DOCK}, open`], 'the dock opens showing its state');
   assert.equal(flatText(dockHeadings(tree)[0]), `${DOCK}2`, 'the heading names the dock and counts exactly its two projects');
-  assert.deepEqual(dockRowsOf(tree).map(labelOf), ['a, show Coordinator controls', 'b, show Coordinator controls'], 'an open dock lists a row per project');
+  assert.deepEqual(dockRowsOf(tree).map(labelOf), ['a, show project controls', 'b, show project controls'], 'an open dock lists a row per project');
   assert.deepEqual(alertsOf(tree, 'a'), [], 'an open dock shows its waiting Coordinator on the row, with no extra line');
 
   await host.click(dockHeadings(tree)[0]);
@@ -6172,13 +6172,13 @@ test('a dock row opens to its Coordinator controls and draws its whole Coordinat
 
   await host.click(dockRowOf(tree, 'b'));
   tree = host.render();
-  assert.deepEqual(rowLabels(tree), ['a, show Coordinator controls', 'b, hide Coordinator controls'], 'the pressed row reports its state');
+  assert.deepEqual(rowLabels(tree), ['a, show project controls', 'b, hide project controls'], 'the pressed row reports its state');
   assert.deepEqual(dockOpeners(tree, 'b'), ['Open Claude Code once', 'Open Codex once'], 'the pressed row shows its controls');
   assert.deepEqual(dockOpeners(tree, 'a'), [], 'the other row stays closed');
 
   await host.click(dockRowOf(tree, 'a'));
   tree = host.render();
-  assert.deepEqual(rowLabels(tree), ['a, hide Coordinator controls', 'b, hide Coordinator controls'], 'a second row opens beside the first');
+  assert.deepEqual(rowLabels(tree), ['a, hide project controls', 'b, hide project controls'], 'a second row opens beside the first');
   assert.equal(dockOpeners(tree, 'a').length, 2, 'the second row shows its controls');
   assert.equal(dockOpeners(tree, 'b').length, 2, 'the first row keeps its controls');
 
@@ -6203,6 +6203,126 @@ test('a dock row opens to its Coordinator controls and draws its whole Coordinat
     const below = pathTo(entry, text).slice(1);
     assert.ok(below.length > 0 && below.every((node) => !/need you|Nothing for you/.test(flatText(node))), `${folder}: the line is not on the row of its folder and count`);
   }
+});
+
+// Card #105 criterion 4, claim W. The expectations are written by hand from the card ("opens Settings directly scoped to that
+// repository", on a standalone and a Home-enrolled tile) and the plan's S5 section, never read off the panel.
+// new behaviour: an opened row of any kind offers Project settings, which opens Settings scoped to its project; a closed row offers none.
+test('an opened dock row offers Project settings for a standalone, an enrolled and an unreadable project, scoped to it', async () => {
+  const ENROLLED = 'this project is enrolled in a Home, which runs its coordinator';
+  const host = await decisionsAgentScene([inRepository('d', 'merge', 7)], [
+    floorBoard('a', DOCK_RULES),
+    floorBoard('b', { moves: true, places: true, coordinator: { unread: ENROLLED } }),
+    floorBoard('c', { unreadable: 'the board could not be read' }),
+  ]);
+  const folders = ['a', 'b', 'c', 'd'];
+  const shortcutsIn = (tree) => buttonsIn(tree).filter((button) => labelOf(button)?.startsWith('Project settings for'));
+  let tree = host.render();
+  assert.deepEqual(shortcutsIn(tree), [], 'closed rows draw no Project settings');
+  assert.deepEqual(dockRowsOf(tree).map(labelOf), folders.map((folder) => `${folder}, show project controls`), 'each row is labelled "<folder>, show project controls"');
+
+  const opened = [];
+  for (const folder of folders) {
+    await expandDockRow(host, folder);
+    opened.push(`Project settings for ${folder}`);
+    assert.deepEqual(shortcutsIn(host.render()).map(labelOf), opened, `${folder}: its opened row draws Project settings and the rows still closed draw none`);
+  }
+
+  tree = host.render();
+  const standalone = strings(dockEntryOf(tree, 'a'));
+  assert.ok(standalone.indexOf('Saved default: Claude Code') >= 0 && standalone.indexOf('Saved default: Claude Code') < standalone.indexOf('Project settings')
+    && standalone.indexOf('Project settings') < standalone.indexOf('Choose for this session'), `a standalone row reads its saved default, Project settings, then Choose for this session: ${standalone.join(' | ')}`);
+  const enrolled = strings(dockEntryOf(tree, 'b'));
+  assert.ok(enrolled.indexOf(`Saved default unavailable: ${ENROLLED}`) >= 0 && enrolled.indexOf(`Saved default unavailable: ${ENROLLED}`) < enrolled.indexOf('Project settings'),
+    `an enrolled row says its saved default is unavailable above Project settings: ${enrolled.join(' | ')}`);
+
+  const expected = [];
+  for (const folder of folders) {
+    tree = host.render();
+    const found = shortcutsIn(dockEntryOf(tree, folder));
+    assert.equal(found.length, 1, `${folder}: its row holds one Project settings`);
+    assert.equal(nameOf(found[0]), 'Project settings', `${folder}: the button reads Project settings`);
+    await host.click(found[0]);
+    expected.push(viewSpec('settings', `/repos/${folder}`, { from: 'decisions' }));
+    assert.deepEqual(host.overlays, expected, `${folder}: the press opens Settings scoped to /repos/${folder}, from Decisions`);
+  }
+});
+
+// Card #105 criterion 4, claim X.
+// new behaviour: Settings opened from a dock row returns to Decisions with that row open and its button focused; opened elsewhere it closes as before.
+test('Close and Esc return from Project settings to Decisions with its row open and the control focused, and close as before when opened elsewhere', async () => {
+  const FROM_DECISIONS = { view: 'settings', repository: FLOWGAUGE, from: 'decisions', overlay: 'overlay-3' };
+  const back = viewSpec('decisions', undefined, { dock: FLOWGAUGE });
+  const closeOf = (host) => nodeWithId(host.render(), 'fabraik-queue-view-close');
+  const returned = (host, why) => {
+    assert.deepEqual(host.overlays, [back], `${why}: Decisions opens with the project's row`);
+    assert.deepEqual(host.closedOverlays, [], `${why}: nothing is closed, since the one keyed overlay is replaced in place`);
+  };
+  const stays = (host, why) => {
+    assert.deepEqual(host.overlays, [], `${why}: opens nothing`);
+    assert.deepEqual(host.closedOverlays, [], `${why}: closes nothing`);
+  };
+
+  const closing = await settingsScene(seatRead(), undefined, undefined, FROM_DECISIONS);
+  assert.equal(labelOf(closeOf(closing)), 'Close settings and return to Decisions', 'Close names where it returns');
+  assert.equal(tooltipOf(closeOf(closing)), 'Back to Decisions (Esc)', 'and its tooltip says so');
+  await press(closing, control(closing.render(), 'This machine'));
+  await closing.click(closeOf(closing));
+  returned(closing, 'Close after another scope is picked');
+
+  const escaping = await settingsScene(seatRead(), undefined, undefined, FROM_DECISIONS);
+  await escaping.press('escape');
+  returned(escaping, 'Esc');
+
+  const seated = await settingsScene(seatRead(), undefined, undefined, FROM_DECISIONS);
+  await showRuntime(seated, 'Claude Code');
+  await openSeat(seated, 'oracle');
+  assert.equal(collapsesIn(seated.render()).length, 1, 'oracle is open');
+  await seated.press('escape');
+  assert.deepEqual(collapsesIn(seated.render()), [], 'Esc with a seat open collapses it');
+  stays(seated, 'Esc with a seat open');
+  await seated.press('escape');
+  returned(seated, 'the next Esc');
+
+  const editing = await choiceScene(() => choiceRead(ADD_MAIN), {}, FROM_DECISIONS);
+  await openEditor(editing);
+  assert.equal(optionsOf(editing.render(), 'Herdr').length, 2, 'the add-ons editor is open');
+  await editing.press('escape');
+  assert.deepEqual(optionsOf(editing.render(), 'Herdr'), [], 'Esc with the editor open closes it');
+  stays(editing, 'Esc with the editor open');
+  await editing.press('escape');
+  returned(editing, 'the next Esc');
+
+  for (const [how, leave] of /** @type {[string, (host: PanelHost) => Promise<void>][]} */ ([['Close', (host) => host.click(closeOf(host))], ['Esc', (host) => host.press('escape')]])) {
+    const elsewhere = await settingsScene(seatRead(), undefined, undefined, { view: 'settings', repository: FLOWGAUGE, overlay: 'overlay-3' });
+    assert.equal(labelOf(closeOf(elsewhere)), 'Close overlay', `${how}: opened elsewhere, Close keeps its name`);
+    assert.equal(tooltipOf(closeOf(elsewhere)), 'Close (Esc)', `${how}: and its tooltip`);
+    await leave(elsewhere);
+    assert.deepEqual(elsewhere.closedOverlays, ['overlay-3'], `${how}: opened elsewhere, it closes the overlay`);
+    assert.deepEqual(elsewhere.overlays, [], `${how}: and opens nothing`);
+  }
+
+  const decisionsOpened = async (props) => {
+    const host = await loadPanel(OK, { view: 'decisions', overlay: 'overlay-4', ...props }, { lifecycle: true });
+    host.setCache({ ...panelCache([inRepository('a', 'merge', 5)]), boards: [floorBoard('a', DOCK_RULES), floorBoard('b', DOCK_RULES)] });
+    await host.started();
+    return host;
+  };
+  const closedRows = ['a, show project controls', 'b, show project controls'];
+  const docked = await decisionsOpened({ dock: '/repos/b' });
+  const tree = docked.render();
+  assert.deepEqual(dockRowsOf(tree).map(labelOf), ['a, show project controls', 'b, hide project controls'], "the dock opens with that project's row open and the other closed");
+  const shortcut = buttonsIn(tree).find((button) => labelOf(button) === 'Project settings for b');
+  assert.ok(shortcut, "the open row draws its project's Project settings");
+  assert.ok(trackedFocused(shortcut), 'Project settings holds the keyboard');
+
+  const absent = await decisionsOpened({ dock: '/repos/z' });
+  assert.deepEqual(dockRowsOf(absent.render()).map(labelOf), closedRows, 'a project with no row opens none');
+  assert.ok(absent.panel.focusHandle.is_focused(), "and the view's own handle holds the keyboard");
+
+  const plain = await decisionsOpened({});
+  assert.deepEqual(dockRowsOf(plain.render()).map(labelOf), closedRows, 'opened with no dock, every row is closed');
+  assert.ok(plain.panel.focusHandle.is_focused(), 'and the view holds the keyboard');
 });
 
 // new behaviour: the dock heading and its rows meet the 24 by 24 target bar.
