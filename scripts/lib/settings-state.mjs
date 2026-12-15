@@ -15,7 +15,7 @@ import { coordinatedHomeProjects } from './home-project.mjs';
 import { defaultRunner, readSettingsApproval, settingsVerdict } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { change, CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, effectiveSettings, EFFORT_LEVELS, isRecord, judge, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, UNTIERED, WAIT_LEVELS } from './runtimes.mjs';
-import { overrideProblems, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
+import { overrideProblems, parseSettings, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -386,16 +386,19 @@ export async function readSettingsState({
  * is `applied` only where main holds every proposed value, and `merged-not-read-back` otherwise; an open one is
  * `pending` with its hold: `owed` or `approved` as the owner's approval at the head, read through `exec` from
  * `repository`, names the policy main gives it now, with that policy, or `none` where main's classifier holds nothing.
- * Head bytes are read only through readProjectSettings; a settings file or anchor that cannot be read throws one fixed
- * line, and a failed verdict or approval read throws its own.
- * @param {{ root: string, git: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, exec: (args: string[]) => string, repository: { nameWithOwner: string, host?: string }, baseline: string, pull: { state: 'OPEN' | 'CLOSED' | 'MERGED', head: string, mergeCommit?: string } }} input
+ * The anchor's and head's settings file alone is read, through the header and seat-settings readers, which open no seat
+ * file, so a draft adding a runtime whose seat files it does not yet install reads; a settings file or anchor that cannot
+ * be read throws one fixed line, and a failed verdict or approval read throws its own.
+ * @param {{ git: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, exec: (args: string[]) => string, repository: { nameWithOwner: string, host?: string }, baseline: string, pull: { state: 'OPEN' | 'CLOSED' | 'MERGED', head: string, mergeCommit?: string } }} input
  */
-export function settingsProposal({ root, git, exec, repository, baseline, pull: { state, head, mergeCommit } }) {
+export function settingsProposal({ git, exec, repository, baseline, pull: { state, head, mergeCommit } }) {
   const unreadable = new Error(`the settings change at ${head} is unreadable: its settings, or the history they are measured from, cannot be read`);
   const settingsAt = (/** @type {string} */ oid) => {
     try {
-      const { runtimes, settings } = readProjectSettings({ root, oid, git }).snapshot;
-      return /** @type {Record<string, unknown>} */ ({ runtimes, ...settings });
+      const text = fileAt(git, oid, SETTINGS_PATH)?.toString('utf8');
+      parseSettings(text, SETTINGS_PATH);
+      const header = readSettingsHeader(text, SETTINGS_PATH);
+      return /** @type {Record<string, unknown>} */ ({ runtimes: header.runtimes, ...effectiveSettings(header) });
     } catch {
       // The readers' refusals can quote the head's bytes, so a fixed line stands in for them.
       throw unreadable;

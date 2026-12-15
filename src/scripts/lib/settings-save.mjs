@@ -50,7 +50,7 @@ import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
-import { gitEnvironment, isGithubRepository, longRealpath, MANIFEST_PATH, parseManifest, renderSettings, retuneCanonicalSeats } from './factory-sync.mjs';
+import { gitEnvironment, isGithubRepository, longRealpath, MANIFEST_PATH, parseManifest, renderSettings, retuneCanonicalSeats, settingsWithSeats } from './factory-sync.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRemote, originRepository, settingsVerdict } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
@@ -92,9 +92,12 @@ const EFFECTS = Object.freeze({
   docSweep: (on) => `${on ? 'keeps' : 'removes'} the documentation sweep's files`,
   docsSite: (level) => `sets the docs site to \`${level}\``,
   crossFamilyReview: (on) => `${on ? 'records' : 'withdraws'} your authorization of cross-family review`,
-  deliveryLane: (on) => `Herdr jobs deliver ${on ? 'one at a time' : 'through the native merge queue'}`,
+  deliveryLane: (on) => `Herdr jobs deliver ${on ? 'one at a time' : 'through the native merge queue once GitHub confirms it on main'}`,
   coordinator: () => 'sets the Herdr coordinator\'s runtime, model and effort',
-  externalReviewUnavailable: (until) => (until === null ? 'clears it' : `records the external review as unavailable until \`${until}\``),
+  externalReviewUnavailable: (until) => {
+    if (until === null) return 'clears it';
+    return until === true ? 'records the external review as unavailable until the key is removed' : `records the external review as unavailable until \`${until}\``;
+  },
   jobHistory: (on) => `turns per-job history records ${on ? 'on' : 'off'}`,
 });
 
@@ -162,7 +165,10 @@ export async function openSettingsPull(changes, { root, gh, print, printError, p
  * @param {{ root: string, gh: (args: string[]) => string, print: (line: string) => void, printError: (line: string) => void, printProgress: (line: string) => void }} options
  */
 export async function undoSettingsSave(commit, { root, gh, print, printError, printProgress }) {
-  return ownedRun(root, printError, (context) => propose(priorChanges(commit, { ...context, root }), { ...context, root, gh, print, printError, printProgress }));
+  return ownedRun(root, printError, (context) => {
+    const { changes, pinned } = priorChanges(commit, { ...context, root });
+    return propose(changes, { ...context, root, gh, print, printError, printProgress, pinned });
+  });
 }
 
 // Runs `work` with git, and removes what it made, as the contract at the top of this file says, adding any leftover to
@@ -359,15 +365,17 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
   return 1;
 }
 
-async function propose(changes, { root, run, git, gh, owned, print, printError, printProgress }) {
+// `pinned`, where given, is the main the caller fetched and validated the changes against, which the proposal builds on
+// in place of a fresh fetch.
+async function propose(changes, { root, run, blobBytes, git, gh, owned, print, printError, printProgress, pinned: validated }) {
   const { ok, destination } = gitSteps(root, run);
 
   printProgress('Reading main from the remote');
   const url = destination(root);
-  const repository = originRepository({ git, exec: gh });
+  const repository = originRepository({ git, exec: gh, origin: url });
   if (repository.host === undefined) throw new Error(`origin names no GitHub host for ${repository.nameWithOwner}`);
   const where = `${repository.host}/${repository.nameWithOwner}`;
-  const pinned = fetchPinned(root, run, owned, url);
+  const pinned = validated ?? fetchPinned(root, run, owned, url);
 
   printProgress('Checking the changes');
   const project = pinnedProject(root, pinned, git);
@@ -380,6 +388,7 @@ async function propose(changes, { root, run, git, gh, owned, print, printError, 
   try {
     // The whole batch is judged as the one file it gives, so a change valid only beside another in it is admitted.
     to = effective(after);
+    settingsWithSeats(after, parseManifest(blobBytes(`${pinned}:${MANIFEST_PATH}`).toString('utf8'), MANIFEST_PATH));
   } catch (error) {
     printError(`settings: ${/** @type {Error} */ (error).message}`);
     printError('settings: the batch was refused whole, so nothing was saved.');
@@ -468,8 +477,8 @@ function effective(text) {
   return { runtimes: header.runtimes, ...effectiveSettings(header) };
 }
 
-// The changes that restore the prior values `commit`'s trailers record, or a thrown refusal naming why `commit` is no
-// tightening receipt still current on main. Everything it reads is main's history as fetched now.
+// The changes that restore the prior values `commit`'s trailers record, with the main fetched now that they were
+// validated against, or a thrown refusal naming why `commit` is no tightening receipt still current on that main.
 function priorChanges(commit, { root, run, owned }) {
   const { ok, destination } = gitSteps(root, run);
   const pinned = fetchPinned(root, run, owned, destination(root));
@@ -499,11 +508,11 @@ function priorChanges(commit, { root, run, owned }) {
   };
   const [before, after, current] = [parent, commit, pinned].map(read);
   for (const [key, value] of priors) {
-    if (judge(key, before[key], after[key]).direction !== 'tighten') throw new Error(`that commit did not tighten ${key}`);
+    if (JSON.stringify(before[key]) === JSON.stringify(after[key]) || judge(key, before[key], after[key]).direction !== 'tighten') throw new Error(`that commit did not tighten ${key}`);
     if (JSON.stringify(value) !== JSON.stringify(before[key])) throw new Error(`that commit's ${key} line is not the value its parent held`);
     if (JSON.stringify(current[key]) !== JSON.stringify(after[key])) throw new Error(`main no longer holds the value that commit saved for ${key}`);
   }
-  return [...priors].map(([key, value]) => ({ address: key, proposal: { scope: 'project', key, value } }));
+  return { changes: [...priors].map(([key, value]) => ({ address: key, proposal: { scope: 'project', key, value } })), pinned };
 }
 
 // The git steps both routes run from `root`: `ok` runs a command, throwing `failure` where it fails, and gives its

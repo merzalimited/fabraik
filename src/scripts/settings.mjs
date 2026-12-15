@@ -23,7 +23,8 @@
 // settingsProposal in settings-state.mjs measures its change. stdout lists each changed key's old and new value, then
 // `Pull request #<n>: <status>`: pending with its hold (owed or approved with its head and policy, or none), applied,
 // merged-not-read-back or closed, exit 0; or no-settings-change, exit 1. It prints no approval command. A failed or
-// refused read exits 1 with the reason on stderr and nothing on stdout, and so does a private ref it could not remove.
+// refused read exits 1 with the reason on stderr and nothing on stdout; a private ref it could not remove is named on
+// stderr and turns the exit to 1.
 // `approve-settings`: approveSettings in merge-evidence.mjs writes the fabraik/owner-settings commit status on <head>
 // only where open pull request <n> of origin's repository is at <head>, based on main, and carries a settings change past
 // Tier 2 whose policy, as fetched main gives it now, is <base>, and not where that approval is already the latest. Exit 0
@@ -170,7 +171,7 @@ function printStatus(number, { root, gh, print, printError }) {
     try {
       const url = gitSteps(root, run).destination(root);
       const baseline = fetchPinned(root, run, owned, url);
-      const repository = originRepository({ git, exec: gh });
+      const repository = originRepository({ git, exec: gh, origin: url });
       if (repository.host === undefined) throw new Error(`origin names no GitHub host for ${repository.nameWithOwner}`);
       const pull = readPull(number, gh, repository);
       owned.head = `${owned.ref}-head`;
@@ -181,7 +182,7 @@ function printStatus(number, { root, gh, print, printError }) {
         throw new Error(`the head of pull request #${number} could not be fetched from origin`);
       }
       if (head !== pull.head) throw new Error(`pull request #${number} is at ${head} on origin, not the ${pull.head} GitHub reports; run status again`);
-      const { delta, status, hold } = settingsProposal({ root, git, exec: gh, repository, baseline, pull });
+      const { delta, status, hold } = settingsProposal({ git, exec: gh, repository, baseline, pull });
       for (const { key, from, to } of delta) print(`${key}: ${JSON.stringify(from) ?? 'none'} -> ${JSON.stringify(to) ?? 'none'}`);
       let held = '';
       if (hold !== undefined) held = hold.state === 'none' ? '; hold: none' : `; hold: ${hold.state} at ${head}, policy ${hold.policy}`;

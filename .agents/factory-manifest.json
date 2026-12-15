@@ -1861,11 +1861,11 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "5783a2f54a2fd7c13355a24990bf5c5907d995145daef1fb400b497b30d5578c"
+      "sha256": "1c9fd5a6dee7a3310e8e8df82c0c22ed757004f729d220a2175027e35fc5105d"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "8e4a88e5cec85f8d24275497a1522592a8da8eb21241b8a070651bf073adb24f"
+      "sha256": "f1def9570939a01828800e76f8c045df1240c42a5cd264d4e4414da8af3de2fb"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "scripts/settings.mjs",
-      "sha256": "a07653d07cadd79f8ba960b4c60947f482549b420d8cfcdb19adf28164b8b3ed"
+      "sha256": "3e053a06f10bb6a62c73410a03d4aeaaa8ae769e1b9ebf90f957a63e1011a16c"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",

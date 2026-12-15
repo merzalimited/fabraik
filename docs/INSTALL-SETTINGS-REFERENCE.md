@@ -80,7 +80,7 @@ only the fresh review and the published body show that it is true. A Herdr job i
 A settings change that tightens `waitForOwner`, turns `planApproval` on, removes `claudeReviewFallback`, changes
 `supplementalReviewer` or changes a seat override in `seats` is Tier 2, and `main` takes it directly. Every other change, a loosening, an add-on, an untiered
 key or an unknown key included, is past Tier 2 and reaches `main` only through a pull request that carries the owner's
-approval of that exact change. A direct push of it is refused. `node scripts/settings.mjs pull` opens that pull request.
+approval of that exact change. A direct push of it is refused. For a key the settings file knows, `node scripts/settings.mjs pull` opens that pull request.
 
 A pull request whose settings file differs from fetched `main`'s by such a change holds under the `settings` wait
 reason. `gh pr ready` and `gh pr merge` refuse it in every session, and a Herdr job's merge route holds it with the
@@ -162,9 +162,10 @@ for a merged pull request), then one line, `Pull request #<n>: <status>`:
 | `closed` | The pull request closed without merging | 0 |
 | `no-settings-change` | The pull request changes no setting | 1 |
 
-A read that fails, a head that moved since GitHub reported it, a pull request from another repository or not based on
-`main`, or a private ref that could not be removed exits 1 with the reason on stderr and nothing on stdout. `status`
-never prints an approval command, so it cannot send an adopter to approve a head whose files are not yet prepared.
+A read that fails, a head that moved since GitHub reported it, or a pull request from another repository or not based on
+`main` exits 1 with the reason on stderr and nothing on stdout. A private ref that could not be removed is named on
+stderr and turns the exit status to 1, after any status already printed. `status` never prints an approval command, so
+it cannot send an adopter to approve a head whose files are not yet prepared.
 
 ### Keys with no tier
 
