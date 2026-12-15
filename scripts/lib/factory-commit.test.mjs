@@ -343,6 +343,7 @@ test('factory commit: validates manifests and preserves unchanged integrity', ()
     ['duplicate path', (p) => editManifest(p, (m) => { m.entries.push(m.entries[0]); }), /more than once/],
     ['overlapping path', (p) => editManifest(p, (m) => { m.entries.push({ path: 'shared.txt/child', sha256: hash('child') }); }), /lies under/],
     ['bad region', (p) => p.putEntry('AGENTS.md', 'no markers'), /malformed region markers/],
+    ['region mismatch', (p) => p.putEntry('AGENTS.md', region('other rules\n')), /AGENTS\.md: source\/copy region mismatch/],
     ['missing source', (p) => p.stagedEntries.delete('src/shared.txt'), /src\/shared\.txt.*missing/],
     ['symlink', (p) => p.putEntry('shared.txt', 'initial\n', { mode: '120000' }), /shared\.txt.*regular/],
     ['gitlink source', (p) => p.putEntry('src/shared.txt', 'initial\n', { mode: '160000' }), /src\/shared\.txt.*regular/],
