@@ -25,7 +25,7 @@ const REPEATABLE = ['check'];
 // The canonical key order inside a check summary, and inside its test counts.
 const CHECK_KEYS = ['started', 'elapsedMs', 'command', 'receipt', 'tests', 'head', 'diff', 'evidence'];
 const TEST_KEYS = ['pass', 'skip', 'todo', 'cancelled', 'fail'];
-const OUTCOME_CAUSES = ['killed', 'spawn-failed'];
+const OUTCOME_CAUSES = ['killed', 'spawn-failed', 'timed-out'];
 const HEX_40 = /^[0-9a-f]{40}$/;
 const HEX_16 = /^[0-9a-f]{16}$/;
 const SOURCES = ['observed', 'declared'];

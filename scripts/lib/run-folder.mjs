@@ -6,6 +6,12 @@
 // A process carries a run folder when its TMPDIR is the folder or a folder below it. Only Linux shows another
 // process's environment (under /proc), so the scan answers 'unchecked' elsewhere. /proc is hostile input: an entry
 // that cannot be read, has vanished or is malformed is skipped.
+// endTree ends a command that passed its time limit together with the processes under it: it freezes the tree from the
+// top down, then kills what it froze, so nothing starts a helper as it dies and no SIGTERM is ever sent. A pid is
+// signalled only when its parent was confirmed stopped by an earlier scan than the one that listed it: run-log does not
+// reap the root while it blocks, and a stopped parent cannot reap, so none of those pids can have been reused. Every
+// `ps` and `taskkill` call shares one ten second budget; when the tree cannot be confirmed ended, the root is still sent
+// SIGKILL and the result says so.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -120,4 +126,92 @@ export function stopProcesses(pids, { kill = (pid, signal) => process.kill(pid, 
     }
   }
   return { stopped: [...signalled].filter((pid) => !survivors.includes(pid)), survivors };
+}
+
+const END_TREE_MS = 10000;
+const END_TREE_POLL_MS = 10;
+const PS_ROW = /^\s*(\d+)\s+(\d+)\s+(\S+)$/;
+
+// Ends `rootPid` and the processes under it. Returns `confirmed`, true only when the tree settled and every process
+// frozen is gone, and `remaining`, the pids that may still be running. `run` has spawnSync's shape. Synchronous, like
+// the sleeps it takes: the caller has nothing else to do while the tree ends.
+/**
+ * @param {number} rootPid
+ * @param {{ run: (file: string, args: string[], options: object) => { error?: Error, status?: number | null, stdout?: string },
+ *   kill?: (pid: number, signal: NodeJS.Signals) => void, sleep?: (ms: number) => void, now?: () => number,
+ *   platform?: string, systemRoot?: string }} seams
+ * @returns {{ confirmed: boolean, remaining: number[] }}
+ */
+export function endTree(rootPid, { run, kill = (pid, signal) => process.kill(pid, signal), sleep = pause, now = () => performance.now(), platform = process.platform, systemRoot = process.env.SystemRoot }) {
+  const deadline = now() + END_TREE_MS;
+  const msLeft = () => Math.floor(deadline - now());
+  // A tool never starts with no time left, and is killed when its share runs out.
+  const tool = (file, args, options) => {
+    const timeout = msLeft();
+    return timeout < 1 ? { error: new Error('the end-of-tree budget is spent') } : run(file, args, { ...options, timeout, killSignal: 'SIGKILL' });
+  };
+  const send = (pid, signal) => {
+    try {
+      kill(pid, signal);
+    } catch {
+      // The process ended already; the next scan decides.
+    }
+  };
+  if (platform === 'win32') {
+    const ended = systemRoot && tool(`${systemRoot}\\System32\\taskkill.exe`, ['/PID', String(rootPid), '/T', '/F'], { windowsHide: true });
+    if (ended && !ended.error && ended.status === 0) return { confirmed: true, remaining: [] };
+    send(rootPid, 'SIGKILL');
+    return { confirmed: false, remaining: [rootPid] };
+  }
+  // The process table as a pid -> { ppid, state } map, or null when the scan is unusable. A scan lists the root unless
+  // `rootMayBeGone`.
+  const scan = (rootMayBeGone) => {
+    // detached: a Ctrl-C during cleanup goes to the terminal's foreground group, and must not kill the scan with it.
+    const result = tool('/bin/ps', ['-A', '-o', 'pid=,ppid=,stat='], { encoding: 'utf8', detached: true });
+    if (result.error || result.status !== 0) return null;
+    const table = new Map();
+    for (const row of String(result.stdout).split('\n')) {
+      if (row === '') continue;
+      const fields = PS_ROW.exec(row);
+      if (!fields) return null;
+      table.set(Number(fields[1]), { ppid: Number(fields[2]), state: fields[3][0] });
+    }
+    return rootMayBeGone || table.has(rootPid) ? table : null;
+  };
+  // Freeze: only the root, and children of processes an earlier scan showed stopped, are looked at.
+  send(rootPid, 'SIGSTOP');
+  const order = [rootPid];
+  const stopSent = new Set([rootPid]);
+  const confirmed = new Set();
+  let settled = false;
+  while (msLeft() > 0) {
+    const table = scan(false);
+    if (!table) break;
+    const earlier = new Set(confirmed);
+    const seen = [rootPid, ...[...table].filter(([pid, { ppid }]) => pid !== rootPid && earlier.has(ppid)).map(([pid]) => pid)]
+      .filter((pid) => table.get(pid)?.state !== 'Z');
+    for (const pid of seen) {
+      if (!order.includes(pid)) order.push(pid);
+      if (table.get(pid)?.state === 'T') confirmed.add(pid);
+      else if (!stopSent.has(pid)) {
+        stopSent.add(pid);
+        send(pid, 'SIGSTOP');
+      }
+    }
+    if (seen.every((pid) => earlier.has(pid))) {
+      settled = true;
+      break;
+    }
+    sleep(END_TREE_POLL_MS);
+  }
+  for (const pid of [...order].reverse()) send(pid, 'SIGKILL');
+  if (!settled) return { confirmed: false, remaining: order };
+  for (;;) {
+    const table = scan(true);
+    if (!table) return { confirmed: false, remaining: order };
+    const remaining = order.filter((pid) => table.has(pid) && table.get(pid)?.state !== 'Z');
+    if (!remaining.length) return { confirmed: true, remaining };
+    if (msLeft() <= 0) return { confirmed: false, remaining };
+    sleep(END_TREE_POLL_MS);
+  }
 }
