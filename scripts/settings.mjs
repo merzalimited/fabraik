@@ -33,7 +33,8 @@
 // stderr and turns the exit to 1. With `--json`, stdout is one line in place of that text, with the same exit codes:
 // `{ number, url, state, hold, changes }`, where `url` is built from origin and <n>, `state` is the status, `hold` is
 // owed, approved or none, or unknown where that classifier differs, or null where the pull request is not pending, and `changes` lists `{ key, from, to }`.
-// `status --json` alone fetches nothing and prints `{ "pulls": [<n>, ...] }`, newest first: the open pull requests from
+// `status --json` alone fetches nothing and prints `{ "repository", "pulls": [<n>, ...] }`, `repository` being
+// `https://<host>/<owner>/<name>` as the links above are built, and the numbers newest first: the open pull requests from
 // origin's repository into main whose branch is one `pull` names. Exit 1, with nothing on stdout, where GitHub's list
 // cannot be read or is not whole.
 // `approve-settings`: approveSettings in merge-evidence.mjs writes the fabraik/owner-settings commit status on <head>
@@ -210,6 +211,9 @@ function readPull(number, gh, { host, nameWithOwner }) {
   return { state: view.state, head: view.headRefOid, mergeCommit: merged ? view.mergeCommit.oid : undefined };
 }
 
+// The address of `repository` as the links of its pull requests are built.
+const repositoryAddress = ({ host, nameWithOwner }) => `https://${host}/${nameWithOwner}`;
+
 // The `status` read of pull request `number`, or of the open list where it is undefined, as the contract at the top of this
 // file says.
 function printStatus({ pull: number, json }, { root, gh, print, printError, enrolled }) {
@@ -217,7 +221,8 @@ function printStatus({ pull: number, json }, { root, gh, print, printError, enro
     try {
       const url = gitSteps(root, run).destination(root);
       if (number === undefined) {
-        print(JSON.stringify({ pulls: openPulls(gh, githubRepository({ git, gh, origin: url })) }));
+        const repository = githubRepository({ git, gh, origin: url });
+        print(JSON.stringify({ repository: repositoryAddress(repository), pulls: openPulls(gh, repository) }));
         return 0;
       }
       const baseline = fetchPinned(root, run, owned, url);
@@ -235,7 +240,7 @@ function printStatus({ pull: number, json }, { root, gh, print, printError, enro
       if (json) {
         // The link is built from the checked origin and the asked number, never read from GitHub's reply.
         const shown = hold?.differs ? 'unknown' : hold?.state ?? null;
-        print(JSON.stringify({ number, url: `https://${repository.host}/${repository.nameWithOwner}/pull/${number}`, state: status, hold: shown, changes: delta }));
+        print(JSON.stringify({ number, url: `${repositoryAddress(repository)}/pull/${number}`, state: status, hold: shown, changes: delta }));
       } else {
         for (const { key, from, to } of delta) print(`${key}: ${JSON.stringify(from) ?? 'none'} -> ${JSON.stringify(to) ?? 'none'}`);
         let held = '';

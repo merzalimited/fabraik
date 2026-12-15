@@ -180,8 +180,10 @@ it cannot send an adopter to approve a head whose files are not yet prepared.
 `owed`, `approved` or `none`, `unknown` for an enrolled project whose own `main` carries a settings classifier that is not this release's, or null where the pull request is not pending, and `changes` lists `{ "key", "from", "to" }`
 for each key the text form prints.
 
-`status --json` alone lists the open settings pull requests and fetches nothing. It prints `{"pulls":[<n>,...]}`, the
-numbers newest first, of the open pull requests from `origin`'s repository into `main` whose branch is `settings/` and 16
+`status --json` alone lists the open settings pull requests and fetches nothing. It prints
+`{"repository":"https://<host>/<owner>/<name>","pulls":[<n>,...]}`. `repository` is built from the checked origin as a
+single read builds its `url`, so a caller can check that each link it reads lies under it. `pulls` holds the numbers,
+newest first, of the open pull requests from `origin`'s repository into `main` whose branch is `settings/` and 16
 hex, the form `pull` pushes. It leaves out pull requests from a fork, onto another branch or from any other branch name.
 GitHub's search index can lag a new pull request, so the rows are filtered here. It exits 1, with the reason on stderr and
 nothing on stdout, where the list cannot be read or holds 1000 rows, which may not be the whole list.
