@@ -14,6 +14,10 @@
 // `pull`: settings-save.mjs owns the proposal, of this repository's main only, with no seat address. Step lines go to
 // stderr; stdout lists each change and its effect, then one outcome. Exit 0 when the draft pull request is opened and its
 // head read back; 1 when the batch is refused, the push fails, or no pull request or head is confirmed.
+// `undo`: settings-save.mjs owns the undo of one tightening a `main` save recorded, which that save names on stderr; the
+// commit must be a one-parent commit of main's history whose `Settings-Prior` lines are genuine tightenings main still
+// holds. It opens a draft pull request restoring only those keys' prior values, with the pull's outcomes and exit codes;
+// 1, with the reason on stderr and nothing pushed, where the commit is no such receipt.
 // `approve-settings`: approveSettings in merge-evidence.mjs writes the fabraik/owner-settings commit status on <head>
 // only where open pull request <n> of origin's repository is at <head>, based on main, and carries a settings change past
 // Tier 2 whose policy, as fetched main gives it now, is <base>, and not where that approval is already the latest. Exit 0
@@ -23,7 +27,7 @@
 // lacks the Herdr add-on's files, or the save failed, the reason on stdout.
 // Each exits 2 on a bad argument, before any file is read, the reason and usage on stderr.
 // Run: node scripts/settings.mjs state | main <key>=<value|default>... | pull <key>=<value|default>...
-//   | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> | machine cap=<whole number from 1|off>
+//   | undo <40 lowercase hex> | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> | machine cap=<whole number from 1|off>
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -34,13 +38,14 @@ import { enrolledProject } from './lib/home-project.mjs';
 import { approveSettings, defaultRunner } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
-import { openSettingsPull, parseChanges, saveToMain } from './lib/settings-save.mjs';
+import { openSettingsPull, parseChanges, saveToMain, undoSettingsSave } from './lib/settings-save.mjs';
 import { SETTINGS_SCHEMA, leadFilePath, parseCap, readCap, readProjectSettings, writeCap } from './lib/settings-state.mjs';
 
 const USAGE = [
   'usage: node scripts/settings.mjs main <key>=<value|default> | seat.<runtime>.<seat>.<setting>=<value|default> ... [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs state [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs pull <key>=<value|default> ...',
+  'usage: node scripts/settings.mjs undo <40 lowercase hex>',
   'usage: node scripts/settings.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex>',
   'usage: node scripts/settings.mjs machine cap=<whole number from 1|off>',
 ];
@@ -160,6 +165,13 @@ export async function main(args, {
       return 2;
     }
     return openSettingsPull(changes, { root, gh: ghRunner(root, env), print, printError, printProgress });
+  }
+  if (args[0] === 'undo') {
+    if (args.length !== 2 || !/^[0-9a-f]{40}$/.test(args[1])) {
+      usage();
+      return 2;
+    }
+    return undoSettingsSave(args[1], { root, gh: ghRunner(root, env), print, printError, printProgress });
   }
   if (args[0] === 'approve-settings') {
     const request = readApproval(args.slice(1));

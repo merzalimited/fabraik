@@ -36,6 +36,12 @@
 // opened at its head with the status command and the approval command, or, for an adopter's structural key, the
 // pointer to the update guide; a pushed branch with no confirmed pull request; or a pull request whose head could not
 // be confirmed. Exit 0 only for the first.
+//
+// A save that tightens waitForOwner, planApproval or claudeReviewFallback records each such key's prior effective value
+// as a `Settings-Prior: <key>=<JSON value>` trailer of its commit and names the undo command on stderr. The undo takes
+// a commit of main's history with one parent whose trailers are all genuine tightenings, each trailer holding the value
+// its parent had, while main still holds the commit's value of each key; it refuses otherwise, before any push or gh
+// call, and sends only those keys' prior values through the pull, so the loosening waits for the owner.
 
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -46,7 +52,7 @@ import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRemote, originRepository, settingsVerdict } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { checkWorktreeDestination, fetchHomeCommit } from './resume-start.mjs';
-import { effectiveSettings, readSettingsHeader, SEATS, SETTINGS_KEYS, SETTINGS_PATH, settingsChangeTiers } from './runtimes.mjs';
+import { effectiveSettings, judge, readSettingsHeader, SEATS, SETTINGS_KEYS, SETTINGS_PATH, settingsChangeTiers } from './runtimes.mjs';
 import { readProjectSettings } from './settings-state.mjs';
 
 const ROUTES = Object.freeze({
@@ -63,6 +69,9 @@ const REWRITTEN = 'a URL rewrite sends the save to another repository than origi
 export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
 const NO_SETTINGS = '{"version":1,"seats":{}}';
 const NOT_HELD = 'nothing here needs a pull request; use main';
+// The keys whose tightening a save records for an undo, and the trailer that records one.
+const RECEIPT_KEYS = ['waitForOwner', 'planApproval', 'claudeReviewFallback'];
+const PRIOR = 'Settings-Prior: ';
 // The pull request body's file, written in the run's reservation.
 const PULL_BODY = 'settings-pull-body.md';
 // The keys an adopter's update installs or removes files for, so its draft needs the update guide's steps before CI passes.
@@ -141,6 +150,16 @@ export async function saveToMain(changes, { root, print, printError, printProgre
  */
 export async function openSettingsPull(changes, { root, gh, print, printError, printProgress }) {
   return ownedRun(root, printError, (context) => propose(changes, { ...context, root, gh, print, printError, printProgress }));
+}
+
+/**
+ * Undoes the tightening `commit` recorded, as the contract at the top of this file says, by opening a draft pull request
+ * through `gh` that restores only the keys of its `Settings-Prior` trailers. Returns the exit status as openSettingsPull does.
+ * @param {string} commit
+ * @param {{ root: string, gh: (args: string[]) => string, print: (line: string) => void, printError: (line: string) => void, printProgress: (line: string) => void }} options
+ */
+export async function undoSettingsSave(commit, { root, gh, print, printError, printProgress }) {
+  return ownedRun(root, printError, (context) => propose(priorChanges(commit, { ...context, root }), { ...context, root, gh, print, printError, printProgress }));
 }
 
 // Runs `work` with git, and removes what it made, as the contract at the top of this file says, adding any leftover to
@@ -297,7 +316,10 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
     ok(tree, [...NO_HOOKS, 'update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], 'the save could not be staged');
   }
   const saveTree = ok(tree, [...NO_HOOKS, 'write-tree'], 'the save could not be staged');
-  const sha = ok(tree, ['commit-tree', saveTree, '-p', pinned, '-m', `Save settings: ${saved.map(({ address }) => address).join(', ')}`], 'the save could not be committed');
+  const prior = effective(before);
+  const receipt = tiers.filter(({ key, direction }) => RECEIPT_KEYS.includes(key) && direction === 'tighten').map(({ key }) => `${PRIOR}${key}=${JSON.stringify(prior[key])}`);
+  const message = [`Save settings: ${saved.map(({ address }) => address).join(', ')}`, ...(receipt.length > 0 ? [receipt.join('\n')] : [])];
+  const sha = ok(tree, ['commit-tree', saveTree, '-p', pinned, ...message.flatMap((paragraph) => ['-m', paragraph])], 'the save could not be committed');
   // main's gate refuses a push whose tree is not HEAD's ("the pushed commit is not the checked-out content").
   ok(tree, [...NO_HOOKS, 'update-ref', '--no-deref', 'HEAD', sha, pinned], 'the save could not be committed');
   // The index entries written from blobs carry no file stat, so the gate's diff would refresh the index and write it,
@@ -320,6 +342,7 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
   const holds = main === null ? null : run(root, ['merge-base', '--is-ancestor', sha, main]).status;
   if (holds === 0) {
     print(`Saved to main as ${sha}`);
+    if (receipt.length > 0) printProgress(`Undo the tightening with: node scripts/settings.mjs undo ${sha}`);
     return 0;
   }
   if (push.status !== 0 && holds === 1) {
@@ -349,10 +372,6 @@ async function propose(changes, { root, run, git, gh, owned, print, printError, 
   const settings = JSON.parse(before ?? NO_SETTINGS);
   for (const { address, proposal: { value } } of changes) put(settings, address, value);
   const after = `${JSON.stringify(settings, null, 2)}\n`;
-  const effective = (text) => {
-    const header = readSettingsHeader(text, SETTINGS_PATH);
-    return { runtimes: header.runtimes, ...effectiveSettings(header) };
-  };
   const from = effective(before);
   let to;
   try {
@@ -440,6 +459,50 @@ async function propose(changes, { root, run, git, gh, owned, print, printError, 
     print(`node scripts/settings.mjs approve-settings --pull=${number} --head=${sha} --base=${verdict.policy}`);
   }
   return 0;
+}
+
+// The effective settings of a settings file text.
+function effective(text) {
+  const header = readSettingsHeader(text, SETTINGS_PATH);
+  return { runtimes: header.runtimes, ...effectiveSettings(header) };
+}
+
+// The changes that restore the prior values `commit`'s trailers record, or a thrown refusal naming why `commit` is no
+// tightening receipt still current on main. Everything it reads is main's history as fetched now.
+function priorChanges(commit, { root, run, owned }) {
+  const { ok, destination } = gitSteps(root, run);
+  const pinned = fetchPinned(root, run, owned, destination(root));
+  const parents = run(root, ['rev-list', '--parents', '-n', '1', commit]);
+  if (parents.status !== 0 || parents.stdout.trim().split(' ').length !== 2) throw new Error('that commit is not a one-parent commit of main');
+  const parent = parents.stdout.trim().split(' ')[1];
+  if (run(root, ['merge-base', '--is-ancestor', commit, pinned]).status !== 0) throw new Error('that commit is not in the history of main');
+  const priors = new Map();
+  for (const line of ok(root, ['log', '-1', '--format=%B', commit], 'that commit could not be read').split('\n')) {
+    if (!line.startsWith(PRIOR)) continue;
+    const at = line.indexOf('=');
+    const key = line.slice(PRIOR.length, at);
+    if (at === -1 || !RECEIPT_KEYS.includes(key) || priors.has(key)) throw new Error(`that commit's ${PRIOR.trim()} lines are not one per tightening key`);
+    try {
+      priors.set(key, JSON.parse(line.slice(at + 1)));
+    } catch {
+      throw new Error(`that commit's ${PRIOR.trim()} line for ${key} is not JSON`);
+    }
+  }
+  if (priors.size === 0) throw new Error('that commit records no tightening: it has no Settings-Prior line');
+  const read = (rev) => {
+    try {
+      return effective(pinnedSettings(root, run, ok, rev));
+    } catch {
+      throw new Error('the settings of that commit, its parent or main cannot be read');
+    }
+  };
+  const [before, after, current] = [parent, commit, pinned].map(read);
+  for (const [key, value] of priors) {
+    if (JSON.stringify(before[key]) === JSON.stringify(after[key]) || judge(key, before[key], after[key]).direction !== 'tighten') throw new Error(`that commit did not tighten ${key}`);
+    if (JSON.stringify(value) !== JSON.stringify(before[key])) throw new Error(`that commit's ${key} line is not the value its parent held`);
+    if (JSON.stringify(current[key]) !== JSON.stringify(after[key])) throw new Error(`main no longer holds the value that commit saved for ${key}`);
+  }
+  return [...priors].map(([key, value]) => ({ address: key, proposal: { scope: 'project', key, value } }));
 }
 
 // The git steps both routes run from `root`: `ok` runs a command, throwing `failure` where it fails, and gives its
