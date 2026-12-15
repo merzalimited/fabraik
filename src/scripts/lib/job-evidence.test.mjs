@@ -2101,6 +2101,46 @@ test("ANTI-REGRESSION job-evidence: a Home job's lane runs the engine from the r
 });
 
 // new behaviour
+test("ANTI-REGRESSION job-evidence: a Home job with no lock is judged by the lane engine on its Home's main, never the product's or FABRAIK_WORKFLOW_ROOT", (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-no-lock-', { home: {}, clone: {} });
+  copyEngine(home);
+  writeFiles(home, { '.agents/factory-manifest.json': `${JSON.stringify({ canonical: 'merzalimited/fabraik', entries: [] }, null, 2)}\n` });
+  git(home, 'add', 'scripts', '.agents/factory-manifest.json');
+  git(home, 'commit', '-q', '-m', 'installed workflow');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const productMarker = join(base, 'product-engine-ran');
+  // The archive takes scripts/lib beside the launcher, so the stub needs that folder to unpack.
+  writeFiles(clone, { 'scripts/lane.mjs': stubEngine({ marker: productMarker }), 'scripts/lib/stub.mjs': '' });
+  git(clone, 'add', 'scripts/lane.mjs', 'scripts/lib/stub.mjs');
+  git(clone, 'commit', '-q', '-m', 'product engine');
+  git(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  // The job starts from that main, so its whole change is the workflow edit.
+  git(worktree, 'merge', '-q', '--ff-only', 'origin/main');
+  writeFiles(worktree, { '.github/workflows/tests.yml': 'on: pull_request\n' });
+  git(worktree, 'add', '.github/workflows/tests.yml');
+  git(worktree, 'commit', '-q', '-m', 'workflow');
+  const hostile = join(base, 'hostile-root');
+  const hostileMarker = join(base, 'hostile-ran');
+  writeFiles(hostile, { 'scripts/lane.mjs': stubEngine({ marker: hostileMarker }) });
+  const env = { ...process.env, HOME: join(base, 'user'), USERPROFILE: join(base, 'user'), XDG_CACHE_HOME: join(base, 'cache'),
+    LOCALAPPDATA: join(base, 'cache'), FABRAIK_WORKFLOW_ROOT: hostile };
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'sign-off'], '', env);
+
+  assert.equal(existsSync(productMarker), false, "the product's own engine never runs");
+  assert.equal(existsSync(hostileMarker), false, 'the engine under FABRAIK_WORKFLOW_ROOT never runs');
+  assert.notEqual(run.status, EXIT_INVALID, said(run));
+  const line = `${laneLine({
+    lane: 'sign-off', route: 'sign-off', main: git(clone, 'rev-parse', 'origin/main'), head: git(worktree, 'rev-parse', 'HEAD'), policy: 'none',
+  })} homeMain=${git(home, 'rev-parse', 'origin/main')}`;
+  assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
+
+  const refused = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'code'], '', env);
+  assert.equal(refused.status, EXIT_INVALID, said(refused));
+  assert.match(refused.stderr, /--tier code is below the lane route sign-off/);
+});
+
+// new behaviour
 test('ANTI-REGRESSION job-evidence: a Home lock whose digest is not sha256: and 64 lowercase hex digits is refused with exit 2 before any release cache path is built', (t) => {
   const { base, home, worktree, git } = homeJob(t, 'home-bad-digest-', { home: {}, clone: {} });
   commitNote(git, worktree);
