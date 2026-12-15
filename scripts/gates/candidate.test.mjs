@@ -5,16 +5,18 @@
 // The oracles are the manifest's fingerprints and modes and the path lists written by hand below. Nothing here imports
 // the composer or a module it uses, so a wrong mapping there cannot agree with itself here.
 //
-// Price tag: one shared local clone of this repository, eight small repositories, and two runs of npm's install and
-// script commands with no dependency and no network.
+// Price tag: one shared local clone of this repository, twelve small repositories, and six runs of npm's install
+// and script commands with no dependency and no network.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const CHECKOUT = fileURLToPath(new URL('../..', import.meta.url));
@@ -25,6 +27,7 @@ const COMPOSER_MODULES = [
   ...['check-agents.mjs', 'factory-sync.mjs', 'posix-shell.mjs', 'runtimes.mjs', 'seat-settings.mjs'].map((name) => `src/scripts/lib/${name}`),
 ];
 const MANIFEST = '.agents/factory-manifest.json';
+const WINDOWS = process.platform === 'win32';
 const REGION_START = '<!-- factory-shared:start -->\n';
 const REGION_END = '<!-- factory-shared:end -->\n';
 // The installed paths this repository keeps a file of its own at, AGENTS.md for its region alone.
@@ -100,7 +103,7 @@ function scratch(t) {
   const candidate = (args, overrides = {}) =>
     spawnSync(process.execPath, [join(repo, COMPOSER), ...args], { cwd: repo, encoding: 'utf8', env: { ...env, ...overrides } });
   const index = () => git('ls-files', '--stage', '-z').split('\0').filter(Boolean);
-  return { base, repo, temporary, git, commit, addComposer, candidate, index };
+  return { base, repo, temporary, env, git, commit, addComposer, candidate, index };
 }
 
 // A small repository of a manifest, the source of each entry and the given other files. An entry with `region` holds
@@ -122,6 +125,35 @@ function smallRepository(t, entries, files = {}) {
   world.commit();
   world.addComposer();
   return world;
+}
+
+// A package with the given scripts and no dependency, as npm's install command needs it.
+function packageFiles(scripts) {
+  const pkg = { name: 'fixture', version: '1.0.0' };
+  return {
+    'package.json': JSON.stringify({ ...pkg, private: true, scripts }),
+    'package-lock.json': JSON.stringify({ ...pkg, lockfileVersion: 3, requires: true, packages: { '': pkg } }),
+  };
+}
+
+// A small repository whose one check, `run probe`, is the given module. `reported` runs the check, which writes JSON to
+// the file its argument names, outside every tree, and returns what it wrote.
+/** @param {import('node:test').TestContext} t @param {string} probe @param {Record<string, string>} [files] */
+function probedRepository(t, probe, files = {}) {
+  const world = smallRepository(t, [{ path: 'docs/shared.md', text: 'shared\n' }], {
+    '.gitignore': 'node_modules\n',
+    'probe.mjs': probe,
+    ...packageFiles({ 'tree:probe': 'node probe.mjs' }),
+    ...files,
+  });
+  const reportFile = join(world.base, 'report.json');
+  /** @param {Record<string, string | undefined>} [overrides] */
+  const reported = (overrides) => {
+    const run = world.candidate(['run', 'probe', reportFile], overrides);
+    assert.equal(run.status, 0, said(run));
+    return JSON.parse(readFileSync(reportFile, 'utf8'));
+  };
+  return { ...world, reported };
 }
 
 // Everything under a folder but Git's own directories: each path with its mode and its bytes or link target. A link is
@@ -203,7 +235,7 @@ test('candidate: refuses a manifest path that is absolute, escapes the tree or c
   const target = join(outsideOf(absolute), 'absolute.txt').replaceAll('\\', '/');
   mkdirSync(outsideOf(absolute));
   // Windows can hold no folder named for a drive under src/, so there the hostile source stays absent.
-  if (process.platform !== 'win32') put(absolute.repo, `src${target}`, hostile);
+  if (!WINDOWS) put(absolute.repo, `src${target}`, hostile);
   const manifest = JSON.parse(readFileSync(join(absolute.repo, MANIFEST), 'utf8'));
   manifest.entries.push({ path: target, sha256: hash(hostile) });
   put(absolute.repo, MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`);
@@ -258,12 +290,10 @@ test('candidate: `here` refuses outside GitHub Actions', (t) => {
 // new behaviour
 test('candidate: a failing command fails the run and leaves the worktree unchanged', (t) => {
   const skill = { path: '.claude/skills/example/SKILL.md', text: 'skill\n' };
-  const pkg = { name: 'fixture', version: '1.0.0', private: true };
   const world = smallRepository(t, [{ path: 'docs/shared.md', text: 'committed\n' }, skill], {
     '.gitignore': 'node_modules\nignored.txt\n',
     'removed.txt': 'deleted on disk\n',
-    'package.json': JSON.stringify({ ...pkg, scripts: { prepare: 'node -p 0 > prepared.txt', 'tree:fails': 'node probe.mjs 7', 'tree:passes': 'node probe.mjs 0' } }),
-    'package-lock.json': JSON.stringify({ name: pkg.name, version: pkg.version, lockfileVersion: 3, requires: true, packages: { '': { name: pkg.name, version: pkg.version } } }),
+    ...packageFiles({ prepare: 'node -p 0 > prepared.txt', 'tree:fails': 'node probe.mjs 7', 'tree:passes': 'node probe.mjs 0' }),
   });
   const { base, repo, temporary, git, commit, candidate, index } = world;
   // The check records what it found in a file outside every tree, then exits as its argument says.
@@ -304,4 +334,110 @@ process.exitCode = Number(process.argv[2]);
     assert.deepEqual(readdirSync(temporary), [], `${name}: the temporary folder is gone`);
     assert.deepEqual({ tree: treeOf(repo), index: index() }, before, `${name}: the worktree and index are unchanged`);
   }
+});
+
+// new behaviour
+test('candidate: a worktree symlink is copied as a link, to a file, to a folder or to nothing', (t) => {
+  const links = { 'to-file': 'file.txt', 'to-folder': 'folder', 'to-nothing': 'absent' };
+  const world = probedRepository(t, `import { lstatSync, readlinkSync, writeFileSync } from 'node:fs';
+const found = ${JSON.stringify(Object.keys(links))}.map((path) => [path, lstatSync(path).isSymbolicLink() ? readlinkSync(path) : 'not a link']);
+writeFileSync(process.argv[2], JSON.stringify(Object.fromEntries(found)));
+`, { 'file.txt': 'file\n', 'folder/inside.txt': 'inside\n' });
+  try {
+    for (const [path, target] of Object.entries(links)) symlinkSync(target, join(world.repo, path), path === 'to-folder' ? 'dir' : 'file');
+  } catch (error) {
+    if (!WINDOWS || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+    t.skip('this Windows account may not create symlinks (EPERM)');
+    return;
+  }
+  world.commit();
+
+  assert.deepEqual(world.reported(), links);
+});
+
+// Whether the process is listed, as one that has ended still is until the system reaps it.
+function isListed(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH') throw error;
+    return false;
+  }
+}
+
+// new behaviour. The time limit only ends a run that would otherwise wait for ever.
+test('candidate: an interrupt ends the check and removes the temporary folder', {
+  skip: WINDOWS && 'a signal there ends the process without running its handler',
+  timeout: 120_000,
+}, async (t) => {
+  /** @type {import('node:child_process').ChildProcessWithoutNullStreams | undefined} */
+  let composer;
+  let check = 0;
+  // Registered before the scratch folder's own cleanup, so nothing still writes there when it is removed.
+  t.after(() => {
+    composer?.kill('SIGKILL');
+    if (check && isListed(check)) process.kill(check, 'SIGKILL');
+  });
+  // The check waits until it is ended, or until the scratch folder is gone where this test never learned its process id.
+  const { base, repo, temporary, env, index } = probedRepository(t, `import { existsSync } from 'node:fs';
+setInterval(() => { if (!existsSync(process.argv[2])) process.exit(); }, 100);
+console.log('started ' + process.pid);
+`);
+  const before = { tree: treeOf(repo), index: index() };
+
+  const running = composer = spawn(process.execPath, [join(repo, COMPOSER), 'run', 'probe', base], { cwd: repo, env });
+  let output = '';
+  check = await new Promise((settle, reject) => {
+    for (const stream of [running.stdout, running.stderr]) {
+      stream.setEncoding('utf8').on('data', (chunk) => {
+        output += chunk;
+        const started = /^started (\d+)\n/m.exec(output);
+        if (started) settle(Number(started[1]));
+      });
+    }
+    running.once('error', reject);
+    running.once('close', (code, signal) => reject(new Error(`the composer ended before its check started: ${code ?? signal}\n${output}`)));
+  });
+  assert.equal(readdirSync(temporary).length, 1, 'the check runs in a temporary folder');
+
+  const ended = once(running, 'exit');
+  running.kill('SIGINT');
+  assert.deepEqual(await ended, [130, null], output);
+  for (let waited = 0; waited < 10_000 && isListed(check); waited += 50) await sleep(50);
+  assert.equal(isListed(check), false, 'the check has ended');
+  assert.deepEqual(readdirSync(temporary), [], 'the temporary folder is gone');
+  assert.deepEqual({ tree: treeOf(repo), index: index() }, before, 'the worktree and index are unchanged');
+});
+
+// new behaviour
+test('candidate: a check cannot reach the contributor\'s installed packages', (t) => {
+  const world = probedRepository(t, `import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+const said = (tool) => spawnSync(tool, { shell: true, encoding: 'utf8' }).stdout.trim();
+writeFileSync(process.argv[2], JSON.stringify({ installed: said('installed-tool'), ordinary: said('ordinary-tool') }));
+`);
+  const folders = { 'installed-tool': join(world.repo, 'node_modules', '.bin'), 'ordinary-tool': join(world.base, 'ordinary') };
+  for (const [tool, folder] of Object.entries(folders)) {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, WINDOWS ? `${tool}.cmd` : tool), WINDOWS ? '@echo ran\r\n' : '#!/bin/sh\necho ran\n', { mode: 0o755 });
+  }
+  // Windows may spell the variable Path, and a second spelling would leave which one counts to the system.
+  const name = Object.keys(world.env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+  const path = [...Object.values(folders), world.env[name]].join(delimiter);
+
+  assert.deepEqual(world.reported({ [name]: path }), { installed: '', ordinary: 'ran' });
+});
+
+// new behaviour
+test('candidate: a run reads an unstaged edit and leaves the index alone', (t) => {
+  const world = probedRepository(t, `import { readFileSync, writeFileSync } from 'node:fs';
+writeFileSync(process.argv[2], JSON.stringify(readFileSync('notes.txt', 'utf8')));
+`, { 'notes.txt': 'committed\n' });
+  put(world.repo, 'notes.txt', 'edited on disk\n');
+  assert.equal(world.git('status', '--porcelain'), ' M notes.txt\n', 'the edit is the only difference from the commit');
+  const before = world.index();
+
+  assert.equal(world.reported(), 'edited on disk\n');
+  assert.deepEqual(world.index(), before, 'the index is unchanged');
 });
