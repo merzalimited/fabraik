@@ -1,5 +1,6 @@
-// settings-save.test.mjs — the settings save `node scripts/settings.mjs main <changes>`, and the pull route
-// `node scripts/settings.mjs pull <changes>`, whose GitHub calls a fake gh answers, driven as a child process
+// settings-save.test.mjs — the settings save `node scripts/settings.mjs main <changes>`, the pull route
+// `node scripts/settings.mjs pull <changes>` and the status read `node scripts/settings.mjs status --pull=<n>`, whose
+// GitHub calls a fake gh answers, driven as a child process
 // against a scratch bare remote whose main carries Fabraik's REAL lane gate, its lane policy and the lane engine it runs,
 // or an adopter's starter gate and lane policy as an install writes them, and the REAL .githooks/pre-push. The scratch checkout's scripts/ is a copy of this repository's own, so
 // the command under test is the one beside this file.
@@ -210,10 +211,10 @@ function withSaveRemote({ canonical = false, github = canonical ? CANONICAL : un
 
     const save = (extraEnv, edits) => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'main', ...edits], { cwd: repo, encoding: 'utf8', env: { ...env, ...extraEnv } });
     let ghRuns = 0;
-    const viaGh = (verb, { number, head }, args) => {
+    const viaGh = (verb, replies, args, script = PULL_GH) => {
       const calls = marker(`gh-calls-${ghRuns++}`);
-      write(join(root, 'gh.cjs'), PULL_GH);
-      writeFileSync(join(root, 'gh-replies.json'), JSON.stringify({ name, number, head, calls }));
+      write(join(root, 'gh.cjs'), script);
+      writeFileSync(join(root, 'gh-replies.json'), JSON.stringify({ ...replies, name, calls }));
       const result = spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), verb, ...args],
         { cwd: repo, encoding: 'utf8', env: { ...env, BOARD_TOOLKIT_GH: JSON.stringify([process.execPath, join(root, 'gh.cjs')]) } });
       return { result, calls: existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [] };
@@ -237,6 +238,9 @@ function withSaveRemote({ canonical = false, github = canonical ? CANONICAL : un
       // starts from the runner's, not the fixture's.
       pull: (/** @type {{ number?: number | null, head?: string }} */ { number = 7, head } = {}, /** @type {string[]} */ ...edits) => viaGh('pull', { number, head }, edits),
       undo: (/** @type {{ number?: number | null, head?: string }} */ { number = 7, head } = {}, /** @type {string} */ commit) => viaGh('undo', { number, head }, [commit]),
+      // `status --pull=<number>` as its own process from the checkout, with the fake gh answering as STATUS_GH says from
+      // `replies`, and the calls it recorded.
+      status: (/** @type {{ pulls: Record<string, object>, statuses?: Record<string, object[] | null> }} */ replies, /** @type {number} */ number) => viaGh('status', replies, [`--pull=${number}`], STATUS_GH),
       // The save with git's own trace, which names every git command it runs, written to a file returned beside it.
       traced: (...edits) => {
         const trace = marker('trace');
@@ -305,6 +309,36 @@ else if (args[0] === 'pr' && args[1] === 'view' && args[2] === String(number)) {
   const branch = created.args[created.args.indexOf('--head') + 1];
   const pushed = execFileSync('git', ['--git-dir', join(__dirname, name), 'rev-parse', '--verify', 'refs/heads/' + branch], { encoding: 'utf8' }).trim();
   reply = JSON.stringify({ number, state: 'OPEN', isDraft: true, baseRefName: 'main', headRefOid: head ?? pushed });
+}
+if (reply === undefined) {
+  process.stderr.write('fake gh: unexpected call ' + args.join(' '));
+  process.exitCode = 1;
+} else process.stdout.write(reply);
+`;
+
+// The fake `gh` the status route reaches through BOARD_TOOLKIT_GH, its replies in gh-replies.json beside it: `name` is
+// origin's repository. It answers the repository read; `pr view <n>` where `pulls[n]` holds `{ state, head, base, cross,
+// mergeCommit }`, as gh's fields number, state, baseRefName (main unless given), headRefOid, isCrossRepository, mergedAt
+// (set only for MERGED) and mergeCommit `{ oid }`; and the commit status read of `name`'s commit <sha>, with
+// `statuses[sha]`, none where absent, and failing where that is null. An api call's `--hostname <host>` is recorded but
+// does not change the reply. It fails any other call, and records every call in the `calls` file.
+const STATUS_GH = String.raw`
+const { appendFileSync, readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const args = process.argv.slice(2);
+const { name, pulls, statuses = {}, calls } = JSON.parse(readFileSync(join(__dirname, 'gh-replies.json'), 'utf8'));
+appendFileSync(calls, JSON.stringify({ args }) + '\n');
+const bare = args.filter((arg, at) => arg !== '--hostname' && args[at - 1] !== '--hostname');
+const pull = args[0] === 'pr' && args[1] === 'view' ? pulls[args[2]] : undefined;
+const read = bare[0] === 'api' && bare.length === 2 ? /^repos\/([^/]+\/[^/]+)\/commits\/([0-9a-f]{40})\/status\?per_page=100$/.exec(bare[1]) : null;
+let reply;
+if (args[0] === 'repo' && args[1] === 'view') reply = JSON.stringify({ id: 'R_status', nameWithOwner: name, defaultBranchRef: { name: 'main' } });
+else if (pull) {
+  reply = JSON.stringify({ number: Number(args[2]), state: pull.state, baseRefName: pull.base ?? 'main', headRefOid: pull.head, isCrossRepository: pull.cross ?? false,
+    mergedAt: pull.state === 'MERGED' ? '2026-01-01T00:00:00Z' : null, mergeCommit: pull.mergeCommit ? { oid: pull.mergeCommit } : null });
+} else if (read && read[1] === name && statuses[read[2]] !== null) {
+  const list = statuses[read[2]] ?? [];
+  reply = JSON.stringify({ sha: read[2], total_count: list.length, statuses: list });
 }
 if (reply === undefined) {
   process.stderr.write('fake gh: unexpected call ' + args.join(' '));
@@ -1677,5 +1711,261 @@ test('settings undo refuses where main has moved past the receipt\'s value', () 
     assert.deepEqual(prCalls(calls, 'create'), [], 'a pull request was opened');
     assert.equal(ok(remote, ['for-each-ref']), before, 'something was pushed');
     assertNothingLeft('after the refusal');
+  });
+});
+
+// Card #103 S4, `status --pull=<n>`. The status names, their exits, the order of reads (the credential-checked origin,
+// then main fetched now, then the pull request), the anchors (the merge base of the head with main for an open or closed
+// pull request, with the merge commit's first parent for a merged one) and the `key: old -> new` lines are written out by
+// hand from the plan's "S4: `status --pull=<n>`"; the effective defaults (greptile and jobHistory off) from the settings
+// reader in scripts/lib/runtimes.mjs; and the approval's context and description from approve-settings in
+// scripts/settings.mjs. Every pull request is a real commit pushed to the remote's refs/pull/<n>/head.
+const STATUSES = ['pending', 'applied', 'merged-not-read-back', 'closed'];
+const WAIT_DELTA = /^waitForOwner: "?on-screen"? -> "?when-needed"?$/m;
+const PLAN_DELTA = /^planApproval: false -> true$/m;
+const GREPTILE_DELTA = /^greptile: false -> true$/m;
+
+// The status names `stdout` prints, as whole words.
+const statusesIn = (stdout) => STATUSES.filter((status) => new RegExp(`(?<![\\w-])${status}(?![\\w-])`).test(stdout));
+
+// A commit made with plumbing in the checkout, leaving its files, index and refs alone: on `parents`, the first parent's
+// tree with the settings file as `settings`, a regular file, or a symbolic link to `link`, or unchanged where neither is
+// given.
+function settingsCommit({ env, repo }, parents, /** @type {{ settings?: string, link?: string, message: string }} */ { settings, link, message }) {
+  const index = join(env.HOME, 'plumbing-index');
+  const plumb = (args, input) => {
+    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8', input, env: { ...env, GIT_INDEX_FILE: index } });
+    assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  plumb(['read-tree', parents[0]]);
+  const content = link ?? settings;
+  if (content !== undefined) {
+    const blob = plumb(['hash-object', '-w', '--stdin'], content);
+    plumb(['update-index', '--add', '--cacheinfo', `${link === undefined ? '100644' : '120000'},${blob},${SETTINGS_PATH}`]);
+  }
+  const commit = plumb(['commit-tree', plumb(['write-tree']), ...parents.flatMap((parent) => ['-p', parent]), '-m', message]);
+  rmSync(index, { force: true });
+  return commit;
+}
+
+// Pushes `commit` to the remote's `ref` by path, so the checkout's own refs stay as they were.
+const publish = ({ ok, repo, remote }, commit, ref) => ok(repo, ['push', '-q', remote, `${commit}:${ref}`]);
+
+// The status of pull request `number` with the fake gh answering `replies`, asserted to exit `code`, to print no approval
+// command, and to leave every ref of the checkout as it found it.
+function statusRun({ ok, repo, status }, replies, number, code) {
+  const refs = () => ok(repo, ['for-each-ref', '--format=%(refname) %(objectname)']);
+  const before = refs();
+  const { result, calls } = status(replies, number);
+  assert.equal(result.status, code, `#${number}: ${output(result)}`);
+  assert.ok(!output(result).includes('approve-settings'), `#${number}: an approval command: ${output(result)}`);
+  assert.equal(refs(), before, `#${number}: the run left or moved a ref`);
+  return { result, calls, said: statusesIn(result.stdout) };
+}
+
+// A failed or refused read: exit 1 already asserted, the cause on stderr and no status or hold on stdout.
+function assertNoStatus({ result, said }, label) {
+  assert.deepEqual(said, [], `${label}: printed as a status: ${output(result)}`);
+  assert.doesNotMatch(result.stdout, /hold:/, `${label}: ${output(result)}`);
+  assert.notEqual(result.stderr.trim(), '', `${label}: not loud`);
+}
+
+const openPull = (head) => ({ state: 'OPEN', head });
+const mergedPull = (head, mergeCommit) => ({ state: 'MERGED', head, mergeCommit });
+
+// new behaviour
+test('settings status reports pending, applied after an unrelated later edit, merged but not read back, and closed', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { remoteMain } = fixture;
+    const commit = (parents, settings, message) => settingsCommit(fixture, parents, { settings, message });
+    const toMain = (oid) => publish(fixture, oid, 'refs/heads/main');
+    const asPull = (oid, number) => publish(fixture, oid, `refs/pull/${number}/head`);
+    const main0 = remoteMain();
+
+    // Open and closed pull requests are measured from their merge base with main.
+    const shut = commit([main0], settingsText({ waitForOwner: 'when-needed' }), 'closed proposal');
+    const waiting = commit([main0], settingsText({ waitForOwner: 'when-needed' }), 'pending proposal');
+    asPull(shut, 21);
+    asPull(waiting, 22);
+    const closed = statusRun(fixture, { pulls: { 21: { state: 'CLOSED', head: shut } } }, 21, 0);
+    assert.deepEqual(closed.said, ['closed'], output(closed.result));
+    assert.match(closed.result.stdout, WAIT_DELTA);
+    const pending = statusRun(fixture, { pulls: { 22: openPull(waiting) } }, 22, 0);
+    assert.deepEqual(pending.said, ['pending'], output(pending.result));
+    assert.match(pending.result.stdout, WAIT_DELTA);
+
+    // GitHub reports a merge whose commit main fetched now does not hold.
+    const elsewhere = commit([main0], settingsText({ greptile: true }), 'proposal merged off main');
+    const offMain = commit([main0, elsewhere], settingsText({ greptile: true }), 'merge commit main lacks');
+    asPull(elsewhere, 23);
+    const notOnMain = statusRun(fixture, { pulls: { 23: mergedPull(elsewhere, offMain) } }, 23, 0);
+    assert.deepEqual(notOnMain.said, ['merged-not-read-back'], output(notOnMain.result));
+
+    // A squash merge, then an unrelated later edit of another key: the proposed value is still read back on main.
+    const squashed = commit([main0], settingsText({ planApproval: true }), 'proposal 24');
+    asPull(squashed, 24);
+    const squash = commit([main0], settingsText({ planApproval: true }), 'Squash of #24');
+    toMain(squash);
+    toMain(commit([squash], settingsText({ planApproval: true, jobHistory: true }), 'unrelated later edit'));
+    const applied = statusRun(fixture, { pulls: { 24: mergedPull(squashed, squash) } }, 24, 0);
+    assert.deepEqual(applied.said, ['applied'], output(applied.result));
+    assert.match(applied.result.stdout, PLAN_DELTA);
+    assert.doesNotMatch(applied.result.stdout, /^jobHistory:/m, 'the later edit is not part of the pull request');
+
+    // A merged pull request that changes no setting is not applied.
+    const main2 = remoteMain();
+    const empty = settingsCommit(fixture, [main2], { message: 'proposal 25 with no settings change' });
+    asPull(empty, 25);
+    const emptySquash = settingsCommit(fixture, [main2], { message: 'Squash of #25' });
+    toMain(emptySquash);
+    const nothing = statusRun(fixture, { pulls: { 25: mergedPull(empty, emptySquash) } }, 25, 1);
+    assert.ok(output(nothing.result).includes('no-settings-change'), output(nothing.result));
+    assert.deepEqual(nothing.said, [], output(nothing.result));
+
+    // A merge-commit merge is measured from the merge commit's first parent, and reads applied until it is reverted.
+    const main3 = remoteMain();
+    const proposal = commit([main3], settingsText({ planApproval: true, jobHistory: true, greptile: true }), 'proposal 26');
+    asPull(proposal, 26);
+    const merge = commit([main3, proposal], settingsText({ planApproval: true, jobHistory: true, greptile: true }), 'Merge pull request #26');
+    toMain(merge);
+    const mergedIn = statusRun(fixture, { pulls: { 26: mergedPull(proposal, merge) } }, 26, 0);
+    assert.deepEqual(mergedIn.said, ['applied'], output(mergedIn.result));
+    assert.match(mergedIn.result.stdout, GREPTILE_DELTA);
+    assert.doesNotMatch(mergedIn.result.stdout, /^(?:planApproval|jobHistory):/m, 'keys main already held are not part of the pull request');
+    toMain(commit([merge], settingsText({ planApproval: true, jobHistory: true }), 'Revert "Merge pull request #26"'));
+    const reverted = statusRun(fixture, { pulls: { 26: mergedPull(proposal, merge) } }, 26, 0);
+    assert.deepEqual(reverted.said, ['merged-not-read-back'], output(reverted.result));
+  });
+});
+
+// new behaviour
+test('settings status reports an owed hold with its policy, a current-policy approval as approved, an approval under a previous policy as owed, and a no-hold change', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { ok, remote, remoteMain } = fixture;
+    const main0 = remoteMain();
+    // A Tier 4 change, held for the owner.
+    const held = settingsCommit(fixture, [main0], { settings: settingsText({ greptile: true }), message: 'held proposal' });
+    publish(fixture, held, 'refs/pull/31/head');
+    const policy0 = handPolicy(ok, remote, main0, CANONICAL);
+    const approvedAt = (policy) => ({ context: 'fabraik/owner-settings', state: 'success', description: `Owner approved settings change at policy ${policy}`, target_url: null });
+
+    const owed = statusRun(fixture, { pulls: { 31: openPull(held) } }, 31, 0);
+    assert.deepEqual(owed.said, ['pending'], output(owed.result));
+    assert.match(owed.result.stdout, GREPTILE_DELTA);
+    assert.match(owed.result.stdout, /hold: owed/);
+    assert.ok(owed.result.stdout.includes(held), `the head is not named: ${owed.result.stdout}`);
+    assert.ok(owed.result.stdout.includes(policy0), `the policy is not named: ${owed.result.stdout}`);
+
+    const approved = statusRun(fixture, { pulls: { 31: openPull(held) }, statuses: { [held]: [approvedAt(policy0)] } }, 31, 0);
+    assert.deepEqual(approved.said, ['pending'], output(approved.result));
+    assert.match(approved.result.stdout, /hold: approved/);
+    assert.doesNotMatch(approved.result.stdout, /hold: owed/);
+
+    // main's settings file moves on, so the policy moves and the earlier approval no longer covers the head.
+    const main1 = settingsCommit(fixture, [main0], { settings: settingsText({ jobHistory: true }), message: 'unrelated edit' });
+    publish(fixture, main1, 'refs/heads/main');
+    const policy1 = handPolicy(ok, remote, main1, CANONICAL);
+    assert.notEqual(policy1, policy0, 'the fixture policy did not move');
+    const stale = statusRun(fixture, { pulls: { 31: openPull(held) }, statuses: { [held]: [approvedAt(policy0)] } }, 31, 0);
+    assert.deepEqual(stale.said, ['pending'], output(stale.result));
+    assert.match(stale.result.stdout, /hold: owed/);
+    assert.doesNotMatch(stale.result.stdout, /hold: approved/);
+    assert.ok(stale.result.stdout.includes(policy1), `the current policy is not named: ${stale.result.stdout}`);
+
+    // A Tier 2 tightening is clear, so nothing holds it.
+    const clear = settingsCommit(fixture, [main1], { settings: settingsText({ jobHistory: true, planApproval: true }), message: 'clear proposal' });
+    publish(fixture, clear, 'refs/pull/32/head');
+    const none = statusRun(fixture, { pulls: { 32: openPull(clear) } }, 32, 0);
+    assert.deepEqual(none.said, ['pending'], output(none.result));
+    assert.match(none.result.stdout, PLAN_DELTA);
+    assert.match(none.result.stdout, /hold: none/);
+  });
+});
+
+// new behaviour
+test('settings status reads past replacement objects and refuses a corrupt, nonregular or moved head with fixed text', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { ok, repo, remoteMain } = fixture;
+    const main0 = remoteMain();
+
+    // A local replacement makes the head read as a clear change; the genuine head holds a held one.
+    const genuine = settingsCommit(fixture, [main0], { settings: settingsText({ greptile: true }), message: 'genuine head' });
+    const decoy = settingsCommit(fixture, [main0], { settings: settingsText({ waitForOwner: 'always' }), message: 'replacement' });
+    publish(fixture, genuine, 'refs/pull/41/head');
+    ok(repo, ['replace', genuine, decoy]);
+    assert.match(ok(repo, ['show', `${genuine}:${SETTINGS_PATH}`]), /"always"/, 'the replacement is not in force');
+    const replaced = statusRun(fixture, { pulls: { 41: openPull(genuine) } }, 41, 0);
+    assert.deepEqual(replaced.said, ['pending'], output(replaced.result));
+    assert.match(replaced.result.stdout, GREPTILE_DELTA);
+    assert.doesNotMatch(replaced.result.stdout, /^waitForOwner:/m, 'the replacement was read');
+    assert.match(replaced.result.stdout, /hold: owed/);
+    ok(repo, ['replace', '-d', genuine]);
+
+    // Head bytes are never quoted: a corrupt file and a symbolic link are refused with fixed text.
+    const corrupt = settingsCommit(fixture, [main0], { settings: '{"token":"sk-SECRET-corrupt"', message: 'corrupt head' });
+    const nonregular = settingsCommit(fixture, [main0], { link: 'sk-SECRET-link-target', message: 'nonregular head' });
+    publish(fixture, corrupt, 'refs/pull/42/head');
+    publish(fixture, nonregular, 'refs/pull/43/head');
+    for (const [label, number, head] of [['a corrupt head', 42, corrupt], ['a nonregular head', 43, nonregular]]) {
+      const refused = statusRun(fixture, { pulls: { [number]: openPull(head) } }, number, 1);
+      assertNoStatus(refused, label);
+      assert.doesNotMatch(output(refused.result), /sk-SECRET/, `${label}: the head's bytes were quoted`);
+    }
+
+    // GitHub names a head other than the one the pull request ref holds.
+    const pushed = settingsCommit(fixture, [main0], { settings: settingsText({ greptile: true }), message: 'pushed head' });
+    publish(fixture, pushed, 'refs/pull/44/head');
+    assertNoStatus(statusRun(fixture, { pulls: { 44: openPull(genuine) } }, 44, 1), 'a moved head');
+  });
+});
+
+// new behaviour
+test('settings status passes no credential-bearing origin to gh, fails a failed read loudly and leaves no private ref behind a vetoing hook', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { ok, repo, remote, root, env, hook, remoteMain } = fixture;
+    const held = settingsCommit(fixture, [remoteMain()], { settings: settingsText({ greptile: true }), message: 'held proposal' });
+    publish(fixture, held, 'refs/pull/51/head');
+    const replies = { pulls: { 51: openPull(held) } };
+
+    // Origin carrying credentials is refused before any gh call, and never printed.
+    const origin = ok(repo, ['remote', 'get-url', 'origin']);
+    ok(repo, ['remote', 'set-url', 'origin', 'https://user:s3cret-pass@127.0.0.1:9/owner/canonical']);
+    const credentials = statusRun(fixture, replies, 51, 1);
+    assertNoStatus(credentials, 'a credential-bearing origin');
+    assert.deepEqual(credentials.calls, [], 'gh was called');
+    assert.doesNotMatch(output(credentials.result), /s3cret-pass/);
+    ok(repo, ['remote', 'set-url', 'origin', origin]);
+
+    // A reference-transaction hook vetoes every ref deletion, so only a cleanup with hooks off removes a private ref.
+    hook('repo', 'reference-transaction', 'while read -r old new ref; do\n  case $new in *[!0]*) ;; *) [ "$1" = prepared ] && exit 1;; esac\ndone\nexit 0');
+    ok(repo, ['update-ref', 'refs/probe/veto', held]);
+    assert.notEqual(spawnSync('git', ['update-ref', '-d', 'refs/probe/veto'], { cwd: repo, env }).status, 0, 'the hook did not veto a deletion');
+    mkdirSync(join(root, 'no-hooks'));
+    ok(repo, ['-c', `core.hooksPath=${join(root, 'no-hooks')}`, 'update-ref', '-d', 'refs/probe/veto']);
+
+    // Every gh call names origin's repository on its host.
+    const read = statusRun(fixture, replies, 51, 0);
+    assert.deepEqual(read.said, ['pending'], output(read.result));
+    const viewed = prCalls(read.calls, 'view');
+    assert.equal(viewed.length, 1, JSON.stringify(read.calls));
+    assert.equal(viewed[0].args[2], '51');
+    assert.equal(flagValue(viewed[0].args, '--repo'), `github.com/${CANONICAL}`);
+    assert.deepEqual(String(flagValue(viewed[0].args, '--json')).split(',').sort(), ['baseRefName', 'headRefOid', 'isCrossRepository', 'mergeCommit', 'mergedAt', 'number', 'state']);
+    for (const { args } of read.calls.filter(({ args: [group] }) => group === 'api')) {
+      assert.equal(flagValue(args, '--hostname'), 'github.com', args.join(' '));
+      assert.ok(args.some((arg) => arg.startsWith(`repos/${CANONICAL}/`)), args.join(' '));
+    }
+    assert.deepEqual(read.calls.filter(({ args: [group, verb] }) => !['pr view', 'repo view'].includes(`${group} ${verb}`) && group !== 'api'), []);
+
+    // A pull request read that fails, and an approval read that fails, are failures, never a status.
+    assertNoStatus(statusRun(fixture, { pulls: {} }, 52, 1), 'a failed pull request read');
+    assertNoStatus(statusRun(fixture, { ...replies, statuses: { [held]: null } }, 51, 1), 'a failed approval read');
+
+    // main that cannot be fetched fails before any gh call.
+    renameSync(remote, join(root, 'moved-aside'));
+    const unfetched = statusRun(fixture, replies, 51, 1);
+    assertNoStatus(unfetched, 'an unfetchable main');
+    assert.deepEqual(unfetched.calls, [], 'gh was called before main was fetched');
   });
 });
