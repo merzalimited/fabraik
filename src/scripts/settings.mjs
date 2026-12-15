@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// settings.mjs — saves a batch of Tier 2 project settings changes straight to the remote's main, writes the owner's
-// approval of a pull request's settings change past Tier 2, or saves this machine's Herdr job cap to its lead file.
+// settings.mjs — saves a batch of Tier 2 project settings changes straight to the remote's main, proposes a batch held
+// for the owner as a draft pull request, writes the owner's approval of a pull request's settings change past Tier 2, or
+// saves this machine's Herdr job cap to its lead file.
 // `state`: reads the shared cap, fetches origin's main, then prints one JSON line, `{ readAt, cap, schema, project }`: the cap,
 // or `{ "problem": <cause> }` where it cannot be read, the settings schema and fetched main's project settings and seat
 // values. Exit 0 when printed; 1, with only `{ cap }` on stdout, when main cannot be fetched or read, the reason on stderr.
@@ -10,6 +11,9 @@
 // `main`: settings-save.mjs owns the save. Step lines go to stderr; stdout is exactly `Saved to main as <commit>` or
 // `Nothing to save`. Exit 0 when saved or nothing changes; 1 when the batch is refused, the save fails or its landing
 // cannot be confirmed, the reason on stderr.
+// `pull`: settings-save.mjs owns the proposal, of this repository's main only, with no seat address. Step lines go to
+// stderr; stdout lists each change and its effect, then one outcome. Exit 0 when the draft pull request is opened and its
+// head read back; 1 when the batch is refused, the push fails, or no pull request or head is confirmed.
 // `approve-settings`: approveSettings in merge-evidence.mjs writes the fabraik/owner-settings commit status on <head>
 // only where open pull request <n> of origin's repository is at <head>, based on main, and carries a settings change past
 // Tier 2 whose policy, as fetched main gives it now, is <base>, and not where that approval is already the latest. Exit 0
@@ -18,8 +22,8 @@
 // count; a running coordinator applies it at its next start. Exit 0 when saved; 1 when this repository has Herdr off or
 // lacks the Herdr add-on's files, or the save failed, the reason on stdout.
 // Each exits 2 on a bad argument, before any file is read, the reason and usage on stderr.
-// Run: node scripts/settings.mjs state | main <key>=<value|default>... | approve-settings --pull=<n>
-//   --head=<40 lowercase hex> --base=<64 lowercase hex> | machine cap=<whole number from 1|off>
+// Run: node scripts/settings.mjs state | main <key>=<value|default>... | pull <key>=<value|default>...
+//   | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> | machine cap=<whole number from 1|off>
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -30,12 +34,13 @@ import { enrolledProject } from './lib/home-project.mjs';
 import { approveSettings, defaultRunner } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
-import { parseChanges, saveToMain } from './lib/settings-save.mjs';
+import { openSettingsPull, parseChanges, saveToMain } from './lib/settings-save.mjs';
 import { SETTINGS_SCHEMA, leadFilePath, parseCap, readCap, readProjectSettings, writeCap } from './lib/settings-state.mjs';
 
 const USAGE = [
   'usage: node scripts/settings.mjs main <key>=<value|default> | seat.<runtime>.<seat>.<setting>=<value|default> ... [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs state [--project=<name> --clone=<path>]',
+  'usage: node scripts/settings.mjs pull <key>=<value|default> ...',
   'usage: node scripts/settings.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex>',
   'usage: node scripts/settings.mjs machine cap=<whole number from 1|off>',
 ];
@@ -43,6 +48,10 @@ const USAGE = [
 const CAP_LOCK = new URL('./lib/cap-lock.mjs', import.meta.url);
 // Half the queue's 120 second deadline for a settings read.
 const FETCH_TIMEOUT_MS = 60_000;
+
+// gh as publication starts it, from an absolute PATH entry on Windows, never from the checkout, unless the tests'
+// BOARD_TOOLKIT_GH names it.
+const ghRunner = (root, env) => (env.BOARD_TOOLKIT_GH ? (ghArgs) => runGh(ghArgs, env) : defaultRunner(ghExecutable({ env }), 'gh.exe', { cwd: root, env }));
 
 // `args` without the enrolled project's `--project=<name> --clone=<path>` pair, and that pair, or null where only one of
 // them is given or either is empty.
@@ -139,17 +148,27 @@ export async function main(args, {
       return 1;
     }
   }
+  if (args[0] === 'pull') {
+    let changes;
+    try {
+      changes = parseChanges(args.slice(1));
+      const seat = changes.find(({ proposal }) => proposal.key === 'seats');
+      if (seat) throw new Error(`${seat.address} is a seat setting, which needs no pull request: save it with node scripts/settings.mjs main`);
+    } catch (error) {
+      printError(/** @type {Error} */ (error).message);
+      usage();
+      return 2;
+    }
+    return openSettingsPull(changes, { root, gh: ghRunner(root, env), print, printError, printProgress });
+  }
   if (args[0] === 'approve-settings') {
     const request = readApproval(args.slice(1));
     if (request === null) {
       usage();
       return 2;
     }
-    // gh starts as publication starts it, from an absolute PATH entry on Windows, never from the checkout, unless the
-    // tests' BOARD_TOOLKIT_GH names it.
-    const gh = env.BOARD_TOOLKIT_GH ? (ghArgs) => runGh(ghArgs, env) : defaultRunner(ghExecutable({ env }), 'gh.exe', { cwd: root, env });
     try {
-      approveSettings({ ...request, git: defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env }), exec: gh, print });
+      approveSettings({ ...request, git: defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env }), exec: ghRunner(root, env), print });
       return 0;
     } catch (error) {
       printError(/** @type {Error} */ (error).message.replace(/\s*[\r\n]+\s*/g, ' '));

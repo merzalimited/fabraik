@@ -720,14 +720,15 @@ function treeEntries(git, commit, paths) {
   return entries;
 }
 
-// The raw change of `head`'s settings file against fetched main's: `none` for the same blob in regular files, both
-// absent included; `held` for an entry that is not a regular file, or a change fetched main's classifier judges past
-// Tier 2 or refuses; otherwise `clear`. A change also gives fetched main's settings blob id (`none` where absent) and
-// classifier blob id, the context its policy binds. Every failure throws SETTINGS_VERDICT_UNAVAILABLE.
-/** @returns {{ change: 'none' } | { change: 'clear' | 'held', settings: string, classifier: string }} */
-function judgeSettingsChange(git, head) {
+// The raw change of `head`'s settings file against fetched main's, or against commit `baseline`'s where it is given:
+// `none` for the same blob in regular files, both absent included; `held` for an entry that is not a regular file, or a
+// change that main's classifier judges past Tier 2 or refuses; otherwise `clear`. A change also gives main's settings
+// blob id (`none` where absent) and classifier blob id, the context its policy binds. Every failure throws
+// SETTINGS_VERDICT_UNAVAILABLE.
+/** @param {(args: string[]) => string} git @param {string} head @param {string} [baseline] @returns {{ change: 'none' } | { change: 'clear' | 'held', settings: string, classifier: string }} */
+function judgeSettingsChange(git, head, baseline) {
   try {
-    const main = git(['--no-replace-objects', 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}']).trim();
+    const main = baseline ?? git(['--no-replace-objects', 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}']).trim();
     if (!COMMIT.test(main)) throw new Error('invalid fetched-main object');
     const atMain = treeEntries(git, main, [SETTINGS_PATH, CLASSIFIER_PATH]);
     const before = atMain.get(SETTINGS_PATH);
@@ -755,11 +756,11 @@ function judgeSettingsChange(git, head) {
 const settingsPolicy = (repository, { settings, classifier }) =>
   createHash('sha256').update(`${repository.nameWithOwner.toLowerCase()}\n${settings}\n${classifier}`).digest('hex');
 
-// The settings verdict of `head` in `repository`: its raw change, as judgeSettingsChange gives it, and the policy an
-// owner's approval of it must name, null where nothing changed.
-/** @param {{ git: (args: string[]) => string, head: string, repository: { nameWithOwner: string } }} input */
-export function settingsVerdict({ git, head, repository }) {
-  const judged = judgeSettingsChange(git, head);
+// The settings verdict of `head` in `repository`: its raw change, as judgeSettingsChange gives it against fetched main
+// or `baseline`, and the policy an owner's approval of it must name, null where nothing changed.
+/** @param {{ git: (args: string[]) => string, head: string, repository: { nameWithOwner: string }, baseline?: string }} input */
+export function settingsVerdict({ git, head, repository, baseline }) {
+  const judged = judgeSettingsChange(git, head, baseline);
   return { change: judged.change, policy: judged.change === 'none' ? null : settingsPolicy(repository, judged) };
 }
 

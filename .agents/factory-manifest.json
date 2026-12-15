@@ -1437,7 +1437,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "da908280d84faec9e00a4703e4150746779edc3e9994579ae9b16121ebdef734"
+      "sha256": "accd7f0e20fe02b55b2fe8f233b8fc7ebc870b1adc571388185c9811b8ec2d92"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1861,7 +1861,7 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "0bc442bf6f7796ab8d9ed19121fff0f17ec98f94cc78f94bf7fe1cac4f8dcc39"
+      "sha256": "fea5a23e10c701dd1442b64136c5ca3527fbebcde4278c97b88722ebad521cc4"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "scripts/settings.mjs",
-      "sha256": "0c776abb05df512d19294d8600b9595951c42c670ac61669563cf14ae23ad8e6"
+      "sha256": "f76bd35f6195d315f48f2c2d84f9bf1e577a6d6da4fcfd480a3fd63114ac1491"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",
