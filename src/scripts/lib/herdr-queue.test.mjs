@@ -12726,6 +12726,280 @@ test('the seats footer is drawn only with a staged seat, a running save or a res
   counts(0);
 });
 
+// Add-ons (card #105, plan S4). Expectations are written by hand from the plan's Visual direction and claims table and the
+// settled preview. The stub replies are what `queue.mjs` prints; `branchWork` is the flag settings-pull prints on its own.
+const ADD_REST = 'Open pull request, choose add-on changes';
+const ADD_OPEN = 'Open pull request';
+const ADD_CANCEL = 'Cancel add-on changes';
+const ADD_NOTE = 'Changed by pull request with your sign-off.';
+const ADD_CHOOSE = 'Choose the changes first. Nothing opens until you confirm.';
+const ADD_NONE = 'Change an add-on to open a pull request.';
+const LAST_RUNTIME = 'A project runs at least one runtime. Cross-family review needs both, so it is off.';
+const BRANCH_WORK = 'This draft holds only the settings change. Its checks cannot pass until a job follows "Settings chosen at install" in the update guide on its branch.';
+const ADD_MAIN = { herdr: true, greptile: false, docSweep: true, docsSite: 'local', crossFamilyReview: true, runtimes: ['claude', 'codex'] };
+const pending = (number) => `Pull request #${number} opened — Pending (awaiting owner approval). Applied once read back from main.`;
+const addonPull = (number, ...changes) => pullDoc(number, { changes: changes.map(([key, from, to]) => ({ key, from, to })) });
+// The editor's solid control, which is not the button that opens the editor.
+function solidControl(tree, name) {
+  const found = controlsIn(tree).filter((node) => spoken(node) === name && labelOf(node) !== ADD_REST);
+  assert.equal(found.length, 1, `exactly one "${name}" editor control is drawn, found ${found.length}`);
+  return found[0];
+}
+const openEditor = (host) => press(host, action(host.render(), ADD_REST));
+// The strings Add-ons draws as facts, each label then its value, in order.
+function factsOf(tree) {
+  const all = strings(tree);
+  const heading = all.filter((text) => text === 'Add-ons');
+  assert.equal(heading.length, 1, `one Add-ons heading is drawn, found ${heading.length}`);
+  const labels = ['Runtimes', 'Herdr', 'Greptile', 'Docs sweep', 'Docs site', 'Cross-family review'];
+  let at = all.indexOf('Add-ons');
+  const places = labels.map((label) => { at = all.indexOf(label, at + 1); assert.notEqual(at, -1, `the fact "${label}" is drawn after the heading`); return at; });
+  return places.map((place, index) => all.slice(place + 1, places[index + 1] ?? place + 2));
+}
+const factValues = (...values) => values.map((value) => [value]);
+
+// Claim S.
+// new behaviour
+test('Add-ons lists all six settings with Docs site apart from Docs sweep, and one press opens one pull request with every change', async () => {
+  const CAUSE = 'settings: main could not be fetched from origin';
+  const OTHER = pending(9);
+  const OTHER_CHANGES = [['waitForOwner', 'on-screen', 'always'], ['herdr', true, false]];
+  let opened = false;
+  /** @type {() => void} */
+  let openRead = () => {};
+  const readGate = new Promise((resolve) => { openRead = () => resolve(undefined); });
+  const host = await projectScene(() => choiceRead(ADD_MAIN), {
+    'settings-pull': () => { opened = true; return printed({ pull: 7 }); },
+    'settings-pulls': async () => {
+      if (!opened) return printed({ pulls: [addonPull(9, ...OTHER_CHANGES)] });
+      await readGate;
+      return printed({ pulls: [addonPull(7, ['herdr', true, false], ['greptile', false, true], ['docsSite', 'local', 'online']), addonPull(9, ...OTHER_CHANGES)] });
+    },
+  });
+  let tree = host.render();
+  const placeOf = (text) => [...walk(tree)].findIndex(([node]) => flatText(node) === text);
+  const [gates, addons] = ['Owner gates', 'Add-ons'].map(placeOf);
+  assert.ok(gates !== -1 && gates < addons, 'Add-ons stands after Owner gates');
+  says(tree, ADD_NOTE);
+  assert.deepEqual(factsOf(tree), factValues('Claude Code, Codex', 'On', 'Off', 'On', 'Local', 'On'), "the facts are main's values, in order");
+  assert.ok(placeOf(OTHER) > gates && placeOf(OTHER) < addons, 'a pull request that holds a gate key and an add-on key stands in Owner gates');
+  says(tree, ADD_CHOOSE);
+  isSent(host, 'settings-pull');
+
+  await openEditor(host);
+  isSent(host, 'settings-pull');
+  tree = host.render();
+  assert.deepEqual(['Runtimes', 'Herdr', 'Greptile', 'Docs sweep', 'Docs site', 'Cross-family review'].map((group) => optionsOf(tree, group).map(optionName).sort()), [
+    ['Runtimes, Claude Code', 'Runtimes, Codex'], ['Herdr, Off', 'Herdr, On'], ['Greptile, Off', 'Greptile, On'], ['Docs sweep, Off', 'Docs sweep, On'],
+    ['Docs site, Local', 'Docs site, Off', 'Docs site, Online'], ['Cross-family review, Off', 'Cross-family review, On']], 'each setting offers its own choices');
+  for (const group of ['Runtimes', 'Herdr', 'Greptile', 'Docs sweep', 'Docs site', 'Cross-family review']) {
+    for (const node of optionsOf(tree, group)) assert.ok(!isMarked(node), `${optionName(node)} carries no pull request chip`);
+  }
+  assert.ok(isCurrent(option(tree, 'Runtimes', 'Claude Code')) && isCurrent(option(tree, 'Runtimes', 'Codex')), 'both runtimes may be chosen');
+  assert.ok(isCurrent(option(tree, 'Herdr', 'On')) && isCurrent(option(tree, 'Docs site', 'Local')), "main's values are chosen");
+  says(tree, ADD_NONE);
+  assert.ok(isDisabled(solidControl(tree, ADD_OPEN)), 'the solid control is off while nothing differs');
+  action(tree, ADD_CANCEL);
+
+  await pick(host, 'Herdr', 'Off');
+  await pick(host, 'Greptile', 'On');
+  await pick(host, 'Docs site', 'Online');
+  tree = host.render();
+  assert.ok(flatText(tree).includes('Herdr: On to Off. Greptile: Off to On. Docs site: Local to Online.'), 'the changes are named in the order of the facts');
+  assert.deepEqual(factsOf(tree), factValues('Claude Code, Codex', 'On', 'Off', 'On', 'Local', 'On'), 'the facts still read main');
+  says(tree, '3 not saved in flowgauge');
+  assert.deepEqual(controlsIn(tree).map((node) => labelOf(node) ?? '').filter((label) => label.startsWith('flowgauge, ')), ['flowgauge, 3 not saved, current scope'],
+    'the scope pill counts each changed add-on');
+  isSent(host, 'settings-pull');
+  const solid = solidControl(tree, 'Open pull request with 3 changes');
+  assert.ok(takesPress(solid), 'the solid control is on once something differs');
+
+  const opening = press(host, solid);
+  await settleTurns();
+  isSent(host, 'settings-pull', ['herdr=false', 'greptile=true', 'docsSite=online']);
+  isSent(host, 'settings-save');
+  says(host.render(), 'Opening the pull request');
+  openRead();
+  await opening;
+  tree = host.render();
+  saysNot(tree, 'Opening the pull request');
+  assert.deepEqual(optionsOf(tree, 'Herdr'), [], 'the editor closes');
+  action(tree, ADD_REST);
+  says(tree, 'Everything is saved');
+  says(tree, ADD_CHOOSE);
+  says(tree, pending(7));
+  assert.ok(flatText(tree).includes('Herdr: On to Off. Greptile: Off to On. Docs site: Local to Online.'), 'the pull line names its changes with the same words');
+  const place = [...walk(tree)].findIndex(([node]) => flatText(node) === pending(7));
+  assert.ok(place > [...walk(tree)].findIndex(([node]) => flatText(node) === 'Add-ons'), 'the pull line stands in Add-ons');
+  await press(host, action(tree, 'View pull request #7'));
+  assert.deepEqual(host.opened, ['https://github.com/standin/settings/pull/7'], 'the link opens exactly the address the read gave');
+
+  // A refused pull request keeps the editor and its changes and offers Retry.
+  const failed = await projectScene(() => choiceRead(ADD_MAIN), { 'settings-pull': () => refusedWith(CAUSE) });
+  await openEditor(failed);
+  await pick(failed, 'Herdr', 'Off');
+  await press(failed, solidControl(failed.render(), 'Open pull request with 1 change'));
+  tree = failed.render();
+  assert.ok(linesOf(tree).some((line) => line.startsWith('Pull request failed: ') && line.endsWith(`${CAUSE}. Your choices are kept.`)), `the cause is drawn: ${linesOf(tree).join(' | ')}`);
+  assert.ok(isCurrent(option(tree, 'Herdr', 'Off')), 'the editor keeps its choice');
+  assert.ok(flatText(tree).includes('Herdr: On to Off.'), 'the editor keeps its change');
+  await press(failed, action(tree, 'Retry'));
+  isSent(failed, 'settings-pull', ['herdr=false'], ['herdr=false']);
+});
+
+// Claim T.
+// new behaviour
+test('a project keeps one runtime, and one runtime turns cross-family review off in the same pull request', async () => {
+  const host = await projectScene(() => choiceRead(ADD_MAIN), { 'settings-pull': () => printed({ pull: 7 }) });
+  await openEditor(host);
+  let tree = host.render();
+  assert.ok(!isDisabled(option(tree, 'Cross-family review', 'On')), 'with both runtimes cross-family review may be chosen');
+  saysNot(tree, LAST_RUNTIME);
+
+  await pick(host, 'Runtimes', 'Claude Code');
+  tree = host.render();
+  assert.ok(!isCurrent(option(tree, 'Runtimes', 'Claude Code')) && isCurrent(option(tree, 'Runtimes', 'Codex')), 'Claude Code is turned off');
+  says(tree, LAST_RUNTIME);
+  assert.ok(isCurrent(option(tree, 'Cross-family review', 'Off')), 'one runtime turns cross-family review off');
+  assert.ok(isDisabled(option(tree, 'Cross-family review', 'On')), 'and its On cannot be chosen');
+  assert.ok(flatText(tree).includes('Runtimes: Claude Code, Codex to Codex. Cross-family review: On to Off.'), 'both changes are named');
+  solidControl(tree, 'Open pull request with 2 changes');
+  const last = option(tree, 'Runtimes', 'Codex');
+  if (!isDisabled(last) && called(last, 'on_change').length > 0) await press(host, last);
+  assert.ok(isCurrent(option(host.render(), 'Runtimes', 'Codex')), 'the only runtime left takes no press');
+  says(host.render(), LAST_RUNTIME);
+
+  // The runtime back on leaves cross-family review off until it is chosen.
+  await pick(host, 'Runtimes', 'Claude Code');
+  tree = host.render();
+  saysNot(tree, LAST_RUNTIME);
+  assert.ok(isCurrent(option(tree, 'Cross-family review', 'Off')) && !isDisabled(option(tree, 'Cross-family review', 'On')), 'cross-family review stays off but may be chosen');
+  assert.ok(flatText(tree).includes('Cross-family review: On to Off.') && !flatText(tree).includes('Runtimes:'), 'only cross-family review differs');
+  solidControl(tree, 'Open pull request with 1 change');
+
+  await pick(host, 'Runtimes', 'Claude Code');
+  isSent(host, 'settings-pull');
+  await press(host, solidControl(host.render(), 'Open pull request with 2 changes'));
+  isSent(host, 'settings-pull', ['runtimes=codex', 'crossFamilyReview=false']);
+  action(host.render(), ADD_REST);
+
+  // Each form of the runtimes argument, with cross-family review off on main and left alone.
+  for (const [runtimes, toggled, sent] of /** @type {[string[], string, string][]} */ ([
+    [['claude'], 'Codex', 'runtimes=claude,codex'],
+    [['claude', 'codex'], 'Codex', 'runtimes=claude'],
+  ])) {
+    const scene = await projectScene(() => choiceRead({ ...ADD_MAIN, runtimes, crossFamilyReview: false }), { 'settings-pull': () => printed({ pull: 7 }) });
+    await openEditor(scene);
+    if (runtimes.length === 1) says(scene.render(), LAST_RUNTIME);
+    await pick(scene, 'Runtimes', toggled);
+    tree = scene.render();
+    assert.ok(isCurrent(option(tree, 'Cross-family review', 'Off')), 'cross-family review is off');
+    await press(scene, solidControl(tree, 'Open pull request with 1 change'));
+    isSent(scene, 'settings-pull', [sent]);
+  }
+});
+
+// Claim U.
+// new behaviour
+test('the add-ons editor opens nothing until confirmed, and Esc closes it and returns focus to its button', async () => {
+  const host = await choiceScene(() => choiceRead(ADD_MAIN), { 'settings-pull': () => printed({ pull: 7 }) }, SETTINGS_OVERLAY);
+  await openProject(host, 'flowgauge');
+  const tree = host.render();
+  action(tree, ADD_REST);
+  says(tree, ADD_CHOOSE);
+  isSent(host, 'settings-pull');
+
+  await openEditor(host);
+  isSent(host, 'settings-pull');
+  assert.equal(optionsOf(host.render(), 'Herdr').length, 2, 'the press opens the editor');
+  says(host.render(), ADD_NONE);
+
+  // Cancel drops the changes, closes the editor and gives its button the keyboard.
+  await pick(host, 'Herdr', 'Off');
+  await press(host, action(host.render(), ADD_CANCEL));
+  assert.deepEqual(optionsOf(host.render(), 'Herdr'), [], 'Cancel closes the editor');
+  says(host.render(), ADD_CHOOSE);
+  says(host.render(), 'Everything is saved');
+  assert.ok(trackedFocused(action(host.render(), ADD_REST)), 'Cancel gives the button the keyboard');
+  await openEditor(host);
+  assert.ok(isCurrent(option(host.render(), 'Herdr', 'On')), 'the dropped change is gone');
+  says(host.render(), ADD_NONE);
+
+  // Esc closes the editor and keeps its changes; a second Esc closes the overlay.
+  await pick(host, 'Herdr', 'Off');
+  await host.press('escape');
+  assert.deepEqual(optionsOf(host.render(), 'Herdr'), [], 'Esc closes the editor');
+  assert.deepEqual(host.closedOverlays, [], 'and leaves the overlay open');
+  assert.ok(trackedFocused(action(host.render(), ADD_REST)), 'Esc gives the button the keyboard');
+  says(host.render(), '1 change chosen, not sent yet.');
+  says(host.render(), '1 not saved in flowgauge');
+  isSent(host, 'settings-pull');
+  await host.press('escape');
+  assert.deepEqual(host.closedOverlays, ['overlay-3'], 'the next Esc closes the overlay');
+
+  // The changes were kept, and only the second press of the solid control sends them.
+  await openEditor(host);
+  assert.ok(isCurrent(option(host.render(), 'Herdr', 'Off')), 'the kept change is chosen again');
+  assert.ok(flatText(host.render()).includes('Herdr: On to Off.'), 'and named');
+  isSent(host, 'settings-pull');
+  await press(host, solidControl(host.render(), 'Open pull request with 1 change'));
+  isSent(host, 'settings-pull', ['herdr=false']);
+
+  // Opening the editor collapses an open seat, and opening a seat closes the editor.
+  const seats = await projectScene(() => choiceRead(ADD_MAIN));
+  await showRuntime(seats, 'Claude Code');
+  await openSeat(seats, 'oracle');
+  assert.equal(collapsesIn(seats.render()).length, 1, 'oracle is open');
+  await openEditor(seats);
+  assert.deepEqual(collapsesIn(seats.render()), [], 'opening the editor collapses the seat');
+  assert.equal(optionsOf(seats.render(), 'Herdr').length, 2, 'and the editor is open');
+  await openSeat(seats, 'architect');
+  assert.deepEqual(optionsOf(seats.render(), 'Herdr'), [], 'opening a seat closes the editor');
+  assert.equal(collapsesIn(seats.render()).length, 1, 'and the seat is open');
+});
+
+// Claim V.
+// new behaviour
+test("an adopter's add-on pull request says its branch needs more work on its opening receipt only", async () => {
+  const opens = async (/** @type {object} */ reply) => {
+    let opened = false;
+    const host = await projectScene(() => choiceRead(ADD_MAIN), {
+      'settings-pull': () => { opened = true; return printed(reply); },
+      'settings-pulls': () => printed({ pulls: opened ? [addonPull(7, ['herdr', true, false])] : [] }),
+    });
+    await openEditor(host);
+    await pick(host, 'Herdr', 'Off');
+    await press(host, solidControl(host.render(), 'Open pull request with 1 change'));
+    isSent(host, 'settings-pull', ['herdr=false']);
+    return host;
+  };
+  const lineIndex = (tree, text) => linesOf(tree).findIndex((line) => line.includes(text));
+
+  // With the flag, the line stands under its pull line, and the automatic read after the opening keeps it.
+  const host = await opens({ pull: 7, branchWork: true });
+  let tree = host.render();
+  says(tree, pending(7));
+  assert.ok(lineIndex(tree, BRANCH_WORK) !== -1, `the branch work line is drawn: ${linesOf(tree).join(' | ')}`);
+  assert.ok(lineIndex(tree, BRANCH_WORK) > lineIndex(tree, pending(7)), 'under the pull line');
+
+  // A Refresh while the pull request is still pending removes it.
+  await press(host, refreshControl(tree));
+  tree = host.render();
+  says(tree, pending(7));
+  assert.equal(lineIndex(tree, BRANCH_WORK), -1, 'a Refresh removes the branch work line');
+
+  // A view opened again never draws it.
+  await host.reopen();
+  await openProject(host, 'flowgauge');
+  says(host.render(), pending(7));
+  assert.equal(lineIndex(host.render(), BRANCH_WORK), -1, 'a reopened view does not draw the line');
+
+  // A reply without the flag never does.
+  const plain = await opens({ pull: 7 });
+  says(plain.render(), pending(7));
+  assert.equal(lineIndex(plain.render(), BRANCH_WORK), -1, 'no flag, no line');
+});
+
 // Views over the window. The expectations are written by hand from card #858's criteria 1 and 5 (the workflow makes no
 // space; a view opens over the window and closes with Esc, leaving sessions as they were) and Herdr's overlay contract in
 // herdr.d.ts: a window overlay is dragged by any press its mod does not stop, takes no keyboard unless the mod focuses
