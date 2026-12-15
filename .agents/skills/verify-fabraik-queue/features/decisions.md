@@ -44,18 +44,19 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   makes controls inert immediately and returns focus to the line. Reopen during exit and check that the transition
   reverses without losing the new content or focus.
 - Project settings (`decisions.settings`): with the fixture in [settings.md](settings.md) running, since the shortcut
-  opens Settings and its saves write real state. Press a dock row's button, named "<folder>, show project controls", so it
-  reads "hide project controls". The opened row holds an outlined "Project settings", named "Project settings for
-  <folder>", between the saved default and "Choose for this session", for the stand-in project, for `client`, whose
-  row first says "Saved default unavailable: this project is enrolled in a Home, which runs its coordinator", and for a
+  opens Settings and its saves write real state. Press a dock row's button, named "<folder>, show project controls", so
+  it reads "hide project controls". The opened row holds an outlined "Project settings", named "Project settings for
+  <folder>", between the saved default and "Choose for this session", for the stand-in project, for `client`, whose row
+  first says "Saved default unavailable: this project is enrolled in a Home, which runs its coordinator", and for a
   project the panel could not read. Capture the enrolled row as `<slice>-decisions-dock-project-settings`. Press it:
   Settings opens on that project's scope with its Close named "Close settings and return to Decisions". Press that
-  Close: Decisions shows again with the same row open and "Project settings" focused. Do the same with Esc, and by
-  keyboard alone, from each project's row: Tab to "Project settings", Enter, change one setting of the enrolled project
-  and save or propose it as [settings.md](settings.md) drives, Esc, and see focus back on "Project settings". Capture the
-  return as `<slice>-decisions-return`. Esc with a seat or the add-ons editor open collapses that first, and Settings
-  opened from its tab or the Inbox keeps the Close named "Close overlay" and closes. A row with no button, a Close that
-  leaves Decisions closed or its row shut, and a focus that lands elsewhere fail the proof.
+  Close: Decisions shows again with the same row open, scrolled into view, and "Project settings" focused. Do the same
+  with Esc, and by keyboard alone, from each project's row: Tab to "Project settings", Enter, change one setting of the
+  enrolled project and save or propose it as [settings.md](settings.md) drives, Esc, and see focus back on "Project
+  settings". Capture the return as `<slice>-decisions-return`. Esc with a seat or the add-ons editor open collapses that
+  first, and Settings opened from its tab or the Inbox keeps the Close named "Close overlay" and closes. A row with no
+  button, a Close that leaves Decisions closed or its row shut, and a focus that lands elsewhere or out of sight until
+  the dock is scrolled fail the proof.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
 - Paste, on the stand-in scene in [board.md](board.md), as [SKILL.md](../SKILL.md) says under Paste: select the 901
   card in the rail and press its answer box. Put `Ship it` on the clipboard and send Ctrl+Shift+V: the box reads

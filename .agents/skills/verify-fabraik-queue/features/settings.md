@@ -33,12 +33,16 @@ The settings commands read a project's `main` from its `origin`, open pull reque
 project through its Home. The fixture gives them stand-ins for all three, so a save or pull request lands in a bare
 repository in `$R` and nothing reaches GitHub. Build it before the window starts, in this order:
 
-1. **Stand-in project.** `$R/standin-settings` is a clone of the worktree, with a local `user.name` and `user.email`
-   (`XDG_CONFIG_HOME=$P/config` hides a git identity kept under `~/.config`). Its bare origin is `$R/ssh/standin/settings`,
-   a bare clone that takes the clone's `main` by a plain push. Then set the clone's `origin` to the GitHub-shaped
-   `git@github.com:standin/settings`, and set the local configuration `core.sshCommand` to `$R/fake-ssh` and
-   `ssh.variant` to `simple`. `$R/fake-ssh` serves that address from the bare repository, as `withSaveRemote` in
-   `scripts/lib/settings-save.test.mjs` does. The command git passes last is such as `git-upload-pack 'standin/settings'`:
+1. **Stand-in project.** The git guard keeps commits to a linked worktree on its own branch, so build each stand-in's
+   history in one. Clone the worktree to a seed clone and add `$R/build` to it with `git worktree add ../build -b build`.
+   Commit there one change that writes `starterDirectDocsGate()` to `scripts/gates/pre-push-main`, executable, and
+   `starterLanePolicy([])` to `.agents/lane-policy.json`, both from `scripts/lib/init-project-files.mjs`, and makes
+   `package.json`'s `lint` script `node -e ""`. The bare origin is `$R/ssh/standin/settings`. Fill its `main` by a fetch
+   run in it, `git fetch ../../../build build:main`.
+
+   `$R/fake-ssh` serves the GitHub-shaped `git@github.com:standin/settings` from that bare repository, as
+   `withSaveRemote` in `scripts/lib/settings-save.test.mjs` does. Write `$R` in it as the full path. The command git
+   passes last is such as `git-upload-pack 'standin/settings'`:
 
    ```sh
    #!/bin/sh
@@ -46,18 +50,20 @@ repository in `$R` and nothing reaches GitHub. Build it before the window starts
    cd "$R/ssh" && exec sh -c "git ${command#git-}"
    ```
 
+   `$R/standin-settings` is a clone of that address, made with `git clone -c core.sshCommand=$R/fake-ssh -c
+   ssh.variant=simple` and `-c` for a local `user.name` and `user.email` (`XDG_CONFIG_HOME=$P/config` hides a git
+   identity kept under `~/.config`). Give it an executable `node_modules/.bin/eslint` that only exits 0, since the
+   starter gate runs it.
+
    A GitHub-shaped address gives the pull commands a host to name, and the origin names a repository other than the
-   manifest's, so the save takes the adopter route, which Fabraik's own push gate refuses. Give the stand-in's `main` one
-   commit that writes `starterDirectDocsGate([])` from `scripts/lib/init-project-files.mjs` to
-   `scripts/gates/pre-push-main`, copies `scripts/lib/init-docs-route.mjs` to `scripts/lib/docs-route.mjs` and removes
-   `scripts/lib/docs-route.test.mjs`, then push it to the bare origin's `main`. If `saveToMain` refuses the stand-in,
-   stop and report it.
-2. **Stand-in Home.** `$R/standin-home` is also a clone of the worktree, built as the stand-in project is, with the bare
-   origin `$R/ssh/standin/home` and the origin `git@github.com:standin/home`. Its `.agents/home-projects.json` lists one
-   entry, with the other fields [the workflow install guide](../../../../docs/INSTALL-WORKFLOW.md) gives an entry:
-   `"name": "client"`, `"coordinated": true`, `"path": "$R/standin-home/projects/client"` and
-   `"repository": "standin/client"`. That path is a third clone of the worktree, built like the stand-in project with
-   the bare origin `$R/ssh/standin/client`, the origin `git@github.com:standin/client` and its own starter-gate commit.
+   manifest's, so the save takes the adopter route, which Fabraik's own push gate refuses. If `saveToMain` refuses the
+   stand-in, stop and report it.
+2. **Stand-in Home.** `$R/standin-home` is built as the stand-in project is, with the bare origin `$R/ssh/standin/home`
+   and the origin `git@github.com:standin/home`. Its `.agents/home-projects.json` lists one entry: `"name": "client"`,
+   `"path": "$R/standin-home/projects/client"`, `"repository": "standin/client"`, `"repositoryId": "R_standin_client"`,
+   `"board": { "tracker": "github", "owner": "standin", "project": 1 }` and `"coordinated": true`. That path is a third
+   clone, built like the stand-in project with the bare origin `$R/ssh/standin/client` and the origin
+   `git@github.com:standin/client`.
    Register the worktree, the stand-in project and the Home with `node scripts/fabraik.mjs herdr <tag> --repository
    <worktree root> --repository $R/standin-settings --repository $R/standin-home`. The panel reaches `client` through the
    Home, and the pair `--project=client --clone=$R/standin-home/projects/client` aims the Home's settings command at it.
@@ -72,12 +78,15 @@ repository in `$R` and nothing reaches GitHub. Build it before the window starts
    | `pr list --repo ... --state open --base main --limit 1000 --json number,headRefName,isCrossRepository` | one row for each open pull request, `isCrossRepository` false |
    | `pr view <n> --repo ... --json ...` | `number`, `state` (`OPEN`, `CLOSED` or `MERGED`), `isDraft`, `baseRefName` `main`, `headRefOid`, `isCrossRepository` false, `mergedAt` set only where merged and `mergeCommit` `{ oid }` or null |
    | `api repos/<owner>/<name>/commits/<head>/status?per_page=100 --hostname github.com` | `{ sha, total_count, statuses }` from the state file for that head, none where it holds none |
+   | `api graphql` with `projectV2(number:` in the query | an empty board, from `leanBoardPage([])` in `scripts/lib/board-fixtures.mjs`, under the queried owner and number |
+   | `api graphql` with ` issues(first:100, after` in the query | one page with no issues |
+   | `api user`, `api users/standin` and `api rate_limit` | `standin`, `Organization` and a limit with calls left |
 
-   `BOARD_TOOLKIT_GH` in `$R/env.sh` names it as a JSON array of strings, such as `["node", "$R/fake-gh.cjs"]` with the path
-   written out. Set `XDG_CONFIG_HOME=$P/config` there too, so the cap writes no owner file. Every other `gh` read of the
-   window then meets the fake, so a board read of a stand-in shows its `fake gh: unexpected call` problem line. That line
-   belongs to the fixture and is no failure of Settings, and the frozen observations of the other pages do not apply to
-   this window: start it for this page and Decisions' Project settings.
+   `BOARD_TOOLKIT_GH` in `$R/env.sh` names it as a JSON array of strings, such as `["node", "$R/fake-gh.cjs"]` with the
+   path written out. Set `XDG_CONFIG_HOME=$P/config` there too, so the cap writes no owner file. The board answers let
+   Decisions draw its dock with every stand-in's row. Any `fake gh: unexpected call` problem line belongs to the fixture
+   and is no failure of Settings. The frozen observations of the other pages do not apply to this window: start it for
+   this page and Decisions' Project settings.
 4. **Bootstrap.** The panel install alone uses the real `gh`: run it with `env -u BOARD_TOOLKIT_GH` and `GH_CONFIG_DIR` set
    to the owner's gh folder, which `XDG_CONFIG_HOME=$P/config` hides, so `gh` verifies and loads the release with reads
    only. Record it as bootstrap in the receipts. From the window's start every settings call meets the fake.
@@ -92,8 +101,10 @@ Take a pull request from Pending to Applied in this order, since each step is wh
 2. Approve it. Run `node scripts/settings.mjs status --pull=<n> '--project=client' '--clone=<path>'` in the Home, which
    prints `hold: owed at <head>, policy <hex>`. Add to the state file, for that head, the status entry
    `{ context: "fabraik/owner-settings", state: "success", description: "Owner approved settings change at policy <hex>" }`.
-3. Merge it for real. In a scratch clone of `$R/ssh/standin/client`, merge the branch `settings/<hex>` with `git merge
-   --no-ff`, which makes a merge commit carrying its settings, and push it to the bare repository's `main`.
+3. Merge it for real, in the linked worktree's repository. In `$R/build`, run `git fetch ../ssh/standin/client
+   main:client-main settings/<hex>:client-<n>` and `git worktree add ../merge<n> client-main`. In `$R/merge<n>`, run
+   `git merge --no-ff -m "Merge pull request #<n>" client-<n>`, which makes a merge commit carrying the settings. In
+   the bare `$R/ssh/standin/client`, run `git fetch ../../../merge<n> client-main:main`.
 4. Only then have the fake report the pull request `MERGED` with that commit as `mergeCommit`, and press Refresh.
 
 Reporting the merge before step 3 reads "merged, but main does not hold this change", by design.
@@ -130,12 +141,13 @@ as [the visual reference](../../resume/references/visual.md#driving-visual-work-
 - Routes (`settings.routes`): in the stand-in's scope, below the seats, find the heading "Review routes" and its note
   "Running jobs read this at their next review." Supplemental reviewer offers "Default seat" and "Gemini Neon on
   Antigravity". Press Claude Sonnet 5.5 under Claude fallback Model: an Effort row of Low, Medium and High appears, the
-  help line reads "Saves as claude-sonnet-5-5-<effort>", the setting carries "Not saved yet" and each model option carries
-  the chip "requires protected PR + owner approval". Press Off: the Effort row goes. The footer for a model reads "Changes
-  the fallback: requires your approval" over "Open protected settings pull request", with a ghost control named "Discard
-  changes to Review routes". Press the supplemental reviewer's second option instead: the footer reads "Saves directly to
-  main" over "Save to main", and its receipt shows no Undo. Capture as `<slice>-settings-routes`. A model choice with no
-  chip, an Effort row beside Off, or a direct save of a model fails the proof.
+  help line reads "Saves as claude-sonnet-5-5-<effort>", the setting carries "Not saved yet" and each option whose
+  choice would change the saved model carries the chip "requires protected PR + owner approval". Press Off: the Effort
+  row goes. The footer for a model reads "Changes the fallback: requires your approval" over "Open protected settings
+  pull request", with a ghost control named "Discard changes to Review routes". Press the supplemental reviewer's second
+  option instead: the footer reads "Saves directly to main" over "Save to main", and its receipt shows no Undo. Capture
+  as `<slice>-settings-routes`. A changed model with no chip, an Effort row beside Off, or a direct save of a model
+  fails the proof.
 - Gates (`settings.gates`): find "Owner gates" and its note "Running jobs read this at delivery." Tighten Wait for you
   (or turn Plan approval on): the footer reads "Tightens: saves directly to main" over "Save to main" and the option has
   no chip. Capture as `<slice>-settings-gates-tighten`. Press Save: "Saving to main", then "Saved to main as <7
