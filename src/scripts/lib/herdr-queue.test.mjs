@@ -2666,6 +2666,7 @@ test('queue settings-pulls shows a pull request or leaves it out only on a whole
     14: [pullReply(pullDoc(14, { state: 'applied', hold: null, changes: [] })), refused(14)],
     15: [pullReply(pullDoc(15, { state: 'closed', hold: null, changes: [] })), refused(15)],
     16: [pullReply(unread), unread],
+    17: [pullReply(pullDoc(17, { state: 'no-settings-change', hold: null, changes: [] })), refused(17)],
   };
   const reads = Object.fromEntries(Object.entries(rows).map(([number, [reply]]) => [number, reply]));
   mkdirSync(join(listed, 'scripts'), { recursive: true });
