@@ -317,12 +317,16 @@ test('a local build reads no release catalog, keeps no release a tagged tree hol
   });
 });
 
-// `buildReleases({ root, exec, published, deployed, origin, canonical, repository })` builds into `<root>/_releases`;
+// `buildReleases({ root, exec, published, deployed, origin, canonical, repository, withoutSite })` builds into `<root>/_releases`;
 // `exec(file, args, { cwd, env })` runs git or npm and returns its standard output. The fake makes the worktree folder
 // and, for the root route's `npm run docs:build`, the release's _site, or, for the site route's `npm --prefix docs-site
 // run docs:build`, its docs-site/build.
-/** @param {import('node:test').TestContext} t */
-function runReleaseBuild(t, buildReleases, { deployed, tags = TAGGED, published = PUBLISHED, repository = SITE.repository }) {
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {Function} buildReleases
+ * @param {{ deployed: string, tags?: typeof TAGGED, published?: string[], repository?: string, withoutSite?: { tag: string, reason: string }[], failing?: string }} options
+ */
+function runReleaseBuild(t, buildReleases, { deployed, tags = TAGGED, published = PUBLISHED, repository = SITE.repository, withoutSite, failing }) {
   const root = mkdtempSync(path.join(tmpdir(), 'fabraik-release-builds-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const calls = [];
@@ -338,6 +342,7 @@ function runReleaseBuild(t, buildReleases, { deployed, tags = TAGGED, published 
       return '';
     }
     if (file === 'git') return facts(args);
+    if (file === 'npm' && args.at(-1) === 'docs:build' && env?.FABRAIK_DOCS_RELEASE === failing) throw new Error(`docs:build failed for ${failing}`);
     if (file === 'npm' && args.join(' ') === 'run docs:build') {
       assert.ok(env, 'the build runs with an environment');
       mkdirSync(path.join(cwd, '_site'));
@@ -350,7 +355,7 @@ function runReleaseBuild(t, buildReleases, { deployed, tags = TAGGED, published 
     }
     return '';
   };
-  const building = buildReleases({ root, exec, published, deployed, origin: SITE.origin, canonical: SITE.repository, repository });
+  const building = buildReleases({ root, exec, published, deployed, origin: SITE.origin, canonical: SITE.repository, repository, withoutSite });
   return { root, calls, building };
 }
 
@@ -447,6 +452,29 @@ test('release builds keep the canonical site releases, skip a tag that carries t
     'outside the canonical repository the legacy site tags are no site releases');
 });
 
+test('release builds leave out a release the profile records without a site: no build, no expected line and no Releases menu link', async (t) => {
+  const { displayFacts } = await import('../../docs-site/build-facts.mjs');
+  const { readReleaseFacts } = await import('../../docs-site/releases.mjs');
+  const { buildReleases } = await import('../../docs-site/build-releases.mjs');
+  const withoutSite = [{ tag: 'v0.12.0', reason: 'x' }];
+
+  const options = { exec: versionControl({ head: hex('5'), tags: TAGGED }), published: PUBLISHED, origin: SITE.origin, canonical: SITE.repository, repository: SITE.repository, withoutSite };
+  const facts = await readReleaseFacts(options);
+  assert.deepEqual(facts.releases, [RELEASES[0]]);
+  assert.equal(facts.latest, 'v0.13.0');
+  const { menu } = displayFacts({ ...facts, ...SITE });
+  assert.ok(!JSON.stringify(menu).includes('v0.12.0'), 'the menu links no site for v0.12.0');
+  assert.ok(JSON.stringify(menu).includes('v0.13.0'), 'the menu keeps v0.13.0');
+
+  const deployed = JSON.stringify([{ branch: 'v0.13.0', commit: hex('1') }]);
+  const { root, calls, building } = runReleaseBuild(t, buildReleases, { deployed, withoutSite, failing: 'v0.12.0' });
+  await building;
+  assert.deepEqual(releaseBuildSteps(calls), [], 'v0.12.0 is not built');
+  const releasesDir = path.join(root, '_releases');
+  assert.equal(readFileSync(path.join(releasesDir, 'expected.txt'), 'utf8'), `v0.13.0 ${hex('1')} v0-13-0\n`);
+  assert.equal(readFileSync(path.join(releasesDir, 'built.txt'), 'utf8'), '');
+});
+
 // A valid profile, written out by hand from the profile's key table; the files and folders it names are made in the
 // temporary root by `profileRoot`.
 const SITE_PROFILE = {
@@ -505,6 +533,29 @@ test('site profile refuses a missing, malformed or hostile .agents/docs-site.jso
   place(JSON.stringify(SITE_PROFILE));
   assert.deepEqual(readSiteProfile(dir), SITE_PROFILE);
   assert.deepEqual(parseSiteProfile(JSON.stringify(SITE_PROFILE)), SITE_PROFILE);
+  const recorded = { ...SITE_PROFILE, releasesWithoutSite: [{ tag: 'v0.12.0', reason: 'x' }] };
+  assert.deepEqual(parseSiteProfile(JSON.stringify(recorded)), recorded, 'a release recorded without a site round-trips');
+  place(JSON.stringify(recorded));
+  assert.deepEqual(readSiteProfile(dir), recorded);
+  assert.throws(() => parseSiteProfile(JSON.stringify(recorded), { product: true }), { message: 'Cannot read docs-site.json: releasesWithoutSite is not a key this file holds' },
+    'a product profile holds no releasesWithoutSite');
+
+  // Each refusal is asserted as the whole message.
+  const withoutSite = (value) => JSON.stringify({ ...SITE_PROFILE, releasesWithoutSite: value });
+  const whole = [
+    ['a releasesWithoutSite that is not a list', withoutSite({}), 'releasesWithoutSite is not a list'],
+    ['an entry that is not an object', withoutSite(['v0.12.0']), 'releasesWithoutSite[0] is not an object'],
+    ['an entry with an unknown key', withoutSite([{ tag: 'v0.12.0', reason: 'x', url: 'https://x.org' }]), 'releasesWithoutSite[0].url is not a key this file holds'],
+    ['an entry without a reason', withoutSite([{ tag: 'v0.12.0' }]), 'releasesWithoutSite[0].reason is missing'],
+    ['a tag that is no release tag', withoutSite([{ tag: 'release-1', reason: 'x' }]), 'releasesWithoutSite[0].tag is not a release tag such as v1.2.3'],
+    ['an empty reason', withoutSite([{ tag: 'v0.12.0', reason: '' }]), 'releasesWithoutSite[0].reason is not a non-empty string'],
+    ['the same release twice', withoutSite([{ tag: 'v0.12.0', reason: 'x' }, { tag: 'v0.12.0', reason: 'y' }]), 'releasesWithoutSite names the same release twice'],
+  ];
+  for (const [name, text, message] of whole) {
+    assert.throws(() => parseSiteProfile(text), { message: `${PROFILE_ERROR}${message}` }, `parse refuses ${name}`);
+    place(text);
+    assert.throws(() => readSiteProfile(dir), { message: `${PROFILE_ERROR}${message}` }, `read refuses ${name}`);
+  }
 
   // Refused by the shape and lexical rules alone, as the text read from the file.
   const lexical = [
