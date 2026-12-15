@@ -1797,7 +1797,7 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "c6faf7aa944337ebcc8b5a78d4846016ea1c5f7d5e8db2761dd479c940b0275c"
+      "sha256": "b03d3d4103f2f2f9c60447e0c5b65aef8173e103e1e6b64511e35cbaec34662d"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
@@ -1861,11 +1861,11 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "88d5d95b3cc0875334ebb83898802fb6dd5921e28c64f5aba971a13ea5776695"
+      "sha256": "abfb04d2272c9323d2be9e40685633ebef9a3bb1ab95c05c0a6686a4c6b09f1d"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "1a8258187e29504d88fb3722c3259cae6c2ce63efe8ac7a4f2afe6ab1bdba80d"
+      "sha256": "8e4a88e5cec85f8d24275497a1522592a8da8eb21241b8a070651bf073adb24f"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "scripts/settings.mjs",
-      "sha256": "2698f3feafcdccba958287ab8af1f668075cb90cc5f8ef245d21a9bc23daee4a"
+      "sha256": "a07653d07cadd79f8ba960b4c60947f482549b420d8cfcdb19adf28164b8b3ed"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",

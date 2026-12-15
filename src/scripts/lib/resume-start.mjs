@@ -460,12 +460,13 @@ function requireGitSuccess(read) {
   if (read.status !== 0) throw new Error(childFailure(read));
 }
 
-// Fetches the remote's main from `source`, a remote name or URL, into the ref `destination` alone, and returns the
-// commit it fetched. `destination` holds only letters, digits, `/`, `-` and `_`, so it is matched literally.
-export function fetchHomeCommit(git, { source = 'origin', destination = 'refs/remotes/origin/main' } = {}) {
+// Fetches the remote's `ref`, main unless named, from `source`, a remote name or URL, into the ref `destination` alone,
+// and returns the commit it fetched. `destination` holds only letters, digits, `/`, `-` and `_`, so it is matched
+// literally.
+export function fetchHomeCommit(git, { source = 'origin', ref = 'refs/heads/main', destination = 'refs/remotes/origin/main' } = {}) {
   const fetch = git('fetch', '--porcelain', '--verbose', '--no-write-fetch-head', '--no-prune', '--no-prune-tags',
     '--no-tags', '--no-recurse-submodules', '--no-auto-maintenance', '--refmap=', source,
-    `+refs/heads/main:${destination}`);
+    `+${ref}:${destination}`);
   requireGitSuccess(fetch);
   const row = new RegExp(`^([ +*=]) ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ${destination}\\r?\\n$`).exec(fetch.stdout);
   if (!row || row[2].length !== row[3].length) {

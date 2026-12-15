@@ -42,6 +42,9 @@
 // a commit of main's history with one parent whose trailers are all genuine tightenings, each trailer holding the value
 // its parent had, while main still holds the commit's value of each key; it refuses otherwise, before any push or gh
 // call, and sends only those keys' prior values through the pull, so the loosening waits for the owner.
+//
+// The status read, `node scripts/settings.mjs status --pull=<n>`, runs through ownedRun with the same origin pin and
+// private-ref fetch, so it reads with replacement objects off and leaves no private ref.
 
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -163,8 +166,8 @@ export async function undoSettingsSave(commit, { root, gh, print, printError, pr
 }
 
 // Runs `work` with git, and removes what it made, as the contract at the top of this file says, adding any leftover to
-// its exit status.
-async function ownedRun(root, printError, work) {
+// its exit status. `owned.head` is a second private ref a status read fetches a pull request head into.
+export async function ownedRun(root, printError, work) {
   const executable = gitExecutable();
   if (!executable) {
     printError('settings: found no git.exe in an absolute PATH entry; nothing was saved.');
@@ -182,7 +185,7 @@ async function ownedRun(root, printError, work) {
     if (result.error || result.status !== 0) throw new Error('main could not be read');
     return result.stdout;
   };
-  const owned = { ref: `refs/${RESERVATIONS}/${randomBytes(8).toString('hex')}`, reservation: '', worktree: false };
+  const owned = { ref: `refs/${RESERVATIONS}/${randomBytes(8).toString('hex')}`, reservation: '', worktree: false, head: '' };
   let code;
   try {
     const git = defaultRunner(executable, 'git.exe', { cwd: root, env: { ...env, GIT_NO_LAZY_FETCH: '1' } });
@@ -505,7 +508,7 @@ function priorChanges(commit, { root, run, owned }) {
 
 // The git steps both routes run from `root`: `ok` runs a command, throwing `failure` where it fails, and gives its
 // trimmed output; `destination` gives origin's pinned URL as `cwd`'s configuration resolves it.
-function gitSteps(root, run) {
+export function gitSteps(root, run) {
   const ok = (cwd, args, failure) => {
     const result = run(cwd, args);
     if (result.status !== 0) throw new Error(failure);
@@ -547,7 +550,7 @@ function gitSteps(root, run) {
 }
 
 // main fetched now from `url` into the run's private ref, never origin/main and with no tags.
-function fetchPinned(root, run, owned, url) {
+export function fetchPinned(root, run, owned, url) {
   try {
     return fetchHomeCommit((...args) => run(root, args), { source: url, destination: owned.ref });
   } catch {
@@ -625,7 +628,7 @@ function registered(root, run, path) {
   return records === null ? 'unverified' : records.some((record) => sameFolder(record.path, path, process.platform));
 }
 
-// Removes the worktree, reservation and private ref this save made, and returns what is left of them.
+// Removes the worktree, reservation and private refs this save made, and returns what is left of them.
 function removeOwned(root, run, owned) {
   const left = [];
   if (owned.worktree) {
@@ -640,8 +643,10 @@ function removeOwned(root, run, owned) {
     }
     if (existsSync(owned.reservation)) left.push(`the reserved folder ${owned.reservation}`);
   }
-  run(root, [...NO_HOOKS, 'update-ref', '-d', owned.ref]);
-  const ref = run(root, ['for-each-ref', owned.ref]);
-  if (ref.status !== 0 || ref.stdout !== '') left.push(`the private ref ${owned.ref}`);
+  for (const ref of [owned.ref, owned.head].filter(Boolean)) {
+    run(root, [...NO_HOOKS, 'update-ref', '-d', ref]);
+    const listed = run(root, ['for-each-ref', ref]);
+    if (listed.status !== 0 || listed.stdout !== '') left.push(`the private ref ${ref}`);
+  }
   return left;
 }

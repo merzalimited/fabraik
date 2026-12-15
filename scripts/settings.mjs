@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // settings.mjs — saves a batch of Tier 2 project settings changes straight to the remote's main, proposes a batch held
-// for the owner as a draft pull request, writes the owner's approval of a pull request's settings change past Tier 2, or
-// saves this machine's Herdr job cap to its lead file.
+// for the owner as a draft pull request, reports where such a pull request stands, writes the owner's approval of a pull
+// request's settings change past Tier 2, or saves this machine's Herdr job cap to its lead file.
 // `state`: reads the shared cap, fetches origin's main, then prints one JSON line, `{ readAt, cap, schema, project }`: the cap,
 // or `{ "problem": <cause> }` where it cannot be read, the settings schema and fetched main's project settings and seat
 // values. Exit 0 when printed; 1, with only `{ cap }` on stdout, when main cannot be fetched or read, the reason on stderr.
@@ -18,6 +18,12 @@
 // commit must be a one-parent commit of main's history whose `Settings-Prior` lines are genuine tightenings main still
 // holds. It opens a draft pull request restoring only those keys' prior values, with the pull's outcomes and exit codes;
 // 1, with the reason on stderr and nothing pushed, where the commit is no such receipt.
+// `status`: reads pull request <n> of origin's repository, based on main, through origin pinned as `pull` pins it and main
+// fetched now, never moving origin/main, and fetches its head into a private ref, which must be the head GitHub reports.
+// settingsProposal in settings-state.mjs measures its change. stdout lists each changed key's old and new value, then
+// `Pull request #<n>: <status>`: pending with its hold (owed or approved with its head and policy, or none), applied,
+// merged-not-read-back or closed, exit 0; or no-settings-change, exit 1. It prints no approval command. A failed or
+// refused read exits 1 with the reason on stderr and nothing on stdout, and so does a private ref it could not remove.
 // `approve-settings`: approveSettings in merge-evidence.mjs writes the fabraik/owner-settings commit status on <head>
 // only where open pull request <n> of origin's repository is at <head>, based on main, and carries a settings change past
 // Tier 2 whose policy, as fetched main gives it now, is <base>, and not where that approval is already the latest. Exit 0
@@ -27,7 +33,7 @@
 // lacks the Herdr add-on's files, or the save failed, the reason on stdout.
 // Each exits 2 on a bad argument, before any file is read, the reason and usage on stderr.
 // Run: node scripts/settings.mjs state | main <key>=<value|default>... | pull <key>=<value|default>...
-//   | undo <40 lowercase hex> | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> | machine cap=<whole number from 1|off>
+//   | undo <40 lowercase hex> | status --pull=<n> | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> | machine cap=<whole number from 1|off>
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -35,17 +41,19 @@ import { parseArgs } from 'node:util';
 import { gitEnvironment } from './lib/factory-sync.mjs';
 import { runGh } from './lib/gh-exec.mjs';
 import { enrolledProject } from './lib/home-project.mjs';
-import { approveSettings, defaultRunner } from './lib/merge-evidence.mjs';
+import { approveSettings, COMMIT_TEXT, defaultRunner, originRepository } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
+import { fetchHomeCommit } from './lib/resume-start.mjs';
 import { SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
-import { openSettingsPull, parseChanges, saveToMain, undoSettingsSave } from './lib/settings-save.mjs';
-import { SETTINGS_SCHEMA, leadFilePath, parseCap, readCap, readProjectSettings, writeCap } from './lib/settings-state.mjs';
+import { fetchPinned, gitSteps, openSettingsPull, ownedRun, parseChanges, saveToMain, undoSettingsSave } from './lib/settings-save.mjs';
+import { SETTINGS_SCHEMA, leadFilePath, parseCap, readCap, readProjectSettings, settingsProposal, writeCap } from './lib/settings-state.mjs';
 
 const USAGE = [
   'usage: node scripts/settings.mjs main <key>=<value|default> | seat.<runtime>.<seat>.<setting>=<value|default> ... [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs state [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs pull <key>=<value|default> ...',
   'usage: node scripts/settings.mjs undo <40 lowercase hex>',
+  'usage: node scripts/settings.mjs status --pull=<n>',
   'usage: node scripts/settings.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex>',
   'usage: node scripts/settings.mjs machine cap=<whole number from 1|off>',
 ];
@@ -105,6 +113,12 @@ function printState(root, env, print, fetchTimeoutMs) {
   print(JSON.stringify({ readAt: new Date().toISOString(), cap, schema: SETTINGS_SCHEMA, project }));
 }
 
+const COMMIT = new RegExp(`^${COMMIT_TEXT}$`);
+const PULL_STATES = ['OPEN', 'CLOSED', 'MERGED'];
+
+// Whether `text` is a positive pull request number a JavaScript number holds exactly.
+const isPullNumber = (text) => /^[1-9]\d*$/.test(text ?? '') && Number.isSafeInteger(Number(text));
+
 // The `approve-settings` request, or null for any other shape: a positive pull request number a JavaScript number holds
 // exactly, a head of 40 lowercase hex and a settings policy of 64 lowercase hex, with no other option or operand.
 function readApproval(args) {
@@ -115,8 +129,69 @@ function readApproval(args) {
     return null;
   }
   const { pull, head, base } = values;
-  if (!/^[1-9]\d*$/.test(pull ?? '') || !Number.isSafeInteger(Number(pull)) || !/^[0-9a-f]{40}$/.test(head ?? '') || !/^[0-9a-f]{64}$/.test(base ?? '')) return null;
+  if (!isPullNumber(pull) || !/^[0-9a-f]{40}$/.test(head ?? '') || !/^[0-9a-f]{64}$/.test(base ?? '')) return null;
   return { pull: Number(pull), head: /** @type {string} */ (head), base: /** @type {string} */ (base) };
+}
+
+// The `status` request's pull request number, or null for any other shape: `--pull=<n>` with no other option or operand.
+function readStatus(args) {
+  let pull;
+  try {
+    pull = parseArgs({ args, options: { pull: { type: 'string' } }, strict: true, allowPositionals: false }).values.pull;
+  } catch {
+    return null;
+  }
+  return isPullNumber(pull) ? Number(pull) : null;
+}
+
+// Pull request `number` of `repository` as GitHub reports it now, or a thrown line, quoting nothing from gh's reply, for
+// one it cannot read or that is not from that repository into main.
+function readPull(number, gh, { host, nameWithOwner }) {
+  const label = `pull request #${number}`;
+  let view;
+  try {
+    view = JSON.parse(gh(['pr', 'view', String(number), '--repo', `${host}/${nameWithOwner}`, '--json', 'number,state,baseRefName,headRefOid,isCrossRepository,mergedAt,mergeCommit']));
+  } catch {
+    throw new Error(`${label} of ${nameWithOwner} cannot be read`);
+  }
+  const merged = view?.state === 'MERGED';
+  if (view?.number !== number || !PULL_STATES.includes(view.state) || !COMMIT.test(view.headRefOid ?? '')
+    || merged !== (typeof view.mergedAt === 'string') || (merged && !COMMIT.test(view.mergeCommit?.oid ?? ''))) {
+    throw new Error(`${label} of ${nameWithOwner} cannot be read`);
+  }
+  if (view.isCrossRepository !== false) throw new Error(`${label} is not from ${nameWithOwner}`);
+  if (view.baseRefName !== 'main') throw new Error(`${label} is not based on main`);
+  return { state: view.state, head: view.headRefOid, mergeCommit: merged ? view.mergeCommit.oid : undefined };
+}
+
+// The `status` read of pull request `number`, as the contract at the top of this file says.
+function printStatus(number, { root, gh, print, printError }) {
+  return ownedRun(root, printError, ({ run, git, owned }) => {
+    try {
+      const url = gitSteps(root, run).destination(root);
+      const baseline = fetchPinned(root, run, owned, url);
+      const repository = originRepository({ git, exec: gh });
+      if (repository.host === undefined) throw new Error(`origin names no GitHub host for ${repository.nameWithOwner}`);
+      const pull = readPull(number, gh, repository);
+      owned.head = `${owned.ref}-head`;
+      let head;
+      try {
+        head = fetchHomeCommit((...args) => run(root, args), { source: url, ref: `refs/pull/${number}/head`, destination: owned.head });
+      } catch {
+        throw new Error(`the head of pull request #${number} could not be fetched from origin`);
+      }
+      if (head !== pull.head) throw new Error(`pull request #${number} is at ${head} on origin, not the ${pull.head} GitHub reports; run status again`);
+      const { delta, status, hold } = settingsProposal({ root, git, exec: gh, repository, baseline, pull });
+      for (const { key, from, to } of delta) print(`${key}: ${JSON.stringify(from) ?? 'none'} -> ${JSON.stringify(to) ?? 'none'}`);
+      let held = '';
+      if (hold !== undefined) held = hold.state === 'none' ? '; hold: none' : `; hold: ${hold.state} at ${head}, policy ${hold.policy}`;
+      print(`Pull request #${number}: ${status}${held}`);
+      return status === 'no-settings-change' ? 1 : 0;
+    } catch (error) {
+      printError(`settings: ${/** @type {Error} */ (error).message}`);
+      return 1;
+    }
+  });
 }
 
 /** @param {string[]} args @param {{ root?: string, env?: NodeJS.ProcessEnv, print?: (line: string) => void, printError?: (line: string) => void, printProgress?: (line: string) => void, enrolled?: (request: { project: string, clone: string }) => { root: string }, loadCapLock?: () => Promise<{ lockMachineCap: (work: () => unknown, env: NodeJS.ProcessEnv) => Promise<unknown> }>, fetchTimeoutMs?: number }} [dependencies] */
@@ -172,6 +247,14 @@ export async function main(args, {
       return 2;
     }
     return undoSettingsSave(args[1], { root, gh: ghRunner(root, env), print, printError, printProgress });
+  }
+  if (args[0] === 'status') {
+    const pull = readStatus(args.slice(1));
+    if (pull === null) {
+      usage();
+      return 2;
+    }
+    return printStatus(pull, { root, gh: ghRunner(root, env), print, printError });
   }
   if (args[0] === 'approve-settings') {
     const request = readApproval(args.slice(1));
