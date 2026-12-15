@@ -301,6 +301,39 @@ describe("ending a command's tree", () => {
     assert.equal(fake.table.has(300), true, 'the escaped process lives on');
   });
 
+  // new behaviour
+  test('endTree names every listed process when its process table becomes unreadable', async () => {
+    const { endTree } = await import('./run-folder.mjs');
+    const unreadable = { status: 1, stdout: '' };
+    // Nothing under the root was frozen when the second scan failed, so every listed process is named.
+    const early = fakeTree({ 100: [1, 'S'], 200: [100, 'S'], 300: [200, 'S'] });
+    let scans = 0;
+    const result = await endTree(100, { ...early.seams, run: () => (++scans >= 2 ? unreadable : early.seams.run()) });
+    assert.equal(result.confirmed, false);
+    assert.deepEqual([...result.remaining].sort(), [100, 200, 300]);
+
+    // The table fails only once the root is sent SIGKILL. 200 and 400 have ended, but an unreadable table cannot show
+    // that, so every listed process is named.
+    const late = fakeTree({ 100: [1, 'S'], 200: [100, 'S'], 300: [200, 'S'], 400: [100, 'S'] }, {
+      2: (table) => {
+        table.get(200).state = 'Z';
+        table.get(300).ppid = 1;
+        table.delete(400);
+      },
+    });
+    let killed = false;
+    const lateResult = await endTree(100, {
+      ...late.seams,
+      run: () => (killed ? unreadable : late.seams.run()),
+      kill: (pid, signal) => {
+        late.seams.kill(pid, signal);
+        if (pid === 100 && signal === 'SIGKILL') killed = true;
+      },
+    });
+    assert.equal(lateResult.confirmed, false);
+    assert.deepEqual([...lateResult.remaining].sort(), [100, 200, 300, 400]);
+  });
+
   test('endTree stays inside one budget when its process tool stalls, and reports the end as unconfirmed', async () => {
     const { endTree } = await import('./run-folder.mjs');
     // A tool that stalls takes the whole timeout it was given, then reports an error.
