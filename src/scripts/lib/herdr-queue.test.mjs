@@ -2506,9 +2506,9 @@ test("queue settings-save says a tightening can be undone only when its writer n
     { command: 'main', arg: 'planApproval=true', stdout: `Saved to main as ${TIGHTENED}\n`, stderr: `Pushing main\n${undoLine(TIGHTENED)}` },
     { command: 'main', arg: 'waitForOwner=always', stdout: `Saved to main as ${PLAIN}\n`, stderr: 'Checking main\nPushing main\n' },
     { command: 'main', arg: 'waitForOwner=on-screen', stdout: `Saved to main as ${OTHER}\n`, stderr: `Pushing main\n${undoLine(NONE)}` },
-    { command: 'main', arg: 'supplementalReviewer=antigravity', stdout: `Saved to main as ${LONGER}\n`, stderr: undoLine(`${LONGER}00`) },
+    { command: 'main', arg: 'supplementalReviewer={"runtime":"antigravity"}', stdout: `Saved to main as ${LONGER}\n`, stderr: undoLine(`${LONGER}00`) },
     { command: 'main', arg: 'supplementalReviewer=default', stdout: 'Nothing to save\n', stderr: undoLine(NOTHING) },
-    { command: 'main', arg: 'claudeReviewFallback=off', stdout: `Saved to main as ${NONE}\n`, stderr: `Pushing main\n${undoLine(NONE, ` '--project=${ENROLLED}' '--clone=${route.clone}'`)}` },
+    { command: 'main', arg: 'claudeReviewFallback=default', stdout: `Saved to main as ${NONE}\n`, stderr: `Pushing main\n${undoLine(NONE, ` '--project=${ENROLLED}' '--clone=${route.clone}'`)}` },
   ];
   writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
   installSettingsReader(listed, record, replies);
