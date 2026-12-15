@@ -12410,7 +12410,7 @@ test('each settings pull request state draws its own line, and a view opened aga
   says(host.render(), '2 more open settings pull requests are not shown here.');
   isSent(host, 'settings-pulls', []);
 
-  // [number, what the queue reads, the line, its dot's role]
+  // [number, what the queue reads, the line, its dot's role]. Roles by name: the stub's done is ansi2.
   const OWED = 'Pull request #11 opened — Pending (awaiting owner approval). Applied once read back from main.';
   const UNREAD = 'Problem: pull request #17 could not be read: GitHub could not be reached. Refresh to try again.';
   /** @type {[number, object, string, string][]} */
@@ -12418,7 +12418,7 @@ test('each settings pull request state draws its own line, and a view opened aga
     [11, pullDoc(11, { changes: changes[11] }), OWED, 'ansi5'],
     [12, pullDoc(12, { hold: 'none', changes: changes[12], other: true }), 'Pull request #12 opened, pending. Applied once read back from main.', 'ansi5'],
     [13, pullDoc(13, { hold: 'approved', changes: changes[13] }), 'Pull request #13 approved, waiting to merge. Applied once read back from main.', 'ansi5'],
-    [14, pullDoc(14, { state: 'applied', hold: null }), 'Pull request #14 applied. Read back from main.', 'done'],
+    [14, pullDoc(14, { state: 'applied', hold: null }), 'Pull request #14 applied. Read back from main.', 'ansi2'],
     [15, pullDoc(15, { state: 'merged-not-read-back', hold: null, changes: [] }),
       'Pull request #15 merged, but main does not hold this change. A later change may have replaced it.', 'working'],
     [16, pullDoc(16, { state: 'closed', hold: null }), 'Pull request #16 closed without merging. Nothing changed.', 'muted'],
@@ -12698,7 +12698,8 @@ test('the seats footer is drawn only with a staged seat, a running save or a res
   await showRuntime(host, 'Claude Code');
   await openSeat(host, 'oracle');
   await press(host, control(host.render(), 'Medium'));
-  assert.ok(contains(footerOf(host.render()), control(host.render(), 'Save 1 seat change to main')), 'a staged seat draws the footer with its Save');
+  const staged = host.render();
+  assert.ok(contains(footerOf(staged), control(staged, 'Save 1 seat change to main')), 'a staged seat draws the footer with its Save');
   counts(2);
   await showRuntime(host, 'Codex');
   await openSeat(host, 'builder');
