@@ -1187,79 +1187,93 @@ describe('run temporary folder', () => {
     assert.equal(detachedReceipt(dir).temp, 'cleared-1-stopped-1');
   });
 
-  test('an interrupted run still removes its folder', { skip: NO_POSIX_SIGNALS }, async (t) => {
-    const dir = freshDir(t, 'run-log-');
-    const parent = freshDir(t, 'run-log-parent-');
-    const marker = join(dir, 'marker.json');
-    // The command waits after writing its marker, so the interrupt reaches it mid-run.
-    const command = `${recordingCommand("writeFileSync(join(tmpdir(), 'interrupted.txt'), 'x');")}\nsetTimeout(() => {}, 60000);`;
-    // run-log leads its own process group, so the interrupt reaches it and its command as a terminal's Ctrl-C does.
-    const child = spawnChild(process.execPath, [SCRIPT, 'temp interrupted', '--', process.execPath, '-e', command, marker], {
-      cwd: dir,
-      env: envWithTemp(dir, parent),
-      detached: true,
-      stdio: 'ignore',
-    });
-    const exited = once(child, 'exit');
-    const group = child.pid;
-    assert.ok(group, 'run-log did not start');
-    t.after(() => {
-      try {
-        process.kill(-group, 'SIGKILL');
-      } catch {
-        // The group has already exited.
+  for (const [leading, suffix] of [
+    [[], ''],
+    [['--timeout', '20'], ' under a time limit'],
+  ]) {
+    test(`an interrupted run still removes its folder${suffix}`, { skip: NO_POSIX_SIGNALS }, async (t) => {
+      const dir = freshDir(t, 'run-log-');
+      const parent = freshDir(t, 'run-log-parent-');
+      const marker = join(dir, 'marker.json');
+      // The command waits after writing its marker, so the interrupt reaches it mid-run.
+      const command = `${recordingCommand("writeFileSync(join(tmpdir(), 'interrupted.txt'), 'x');")}\nsetTimeout(() => {}, 60000);`;
+      // run-log leads its own process group, so the interrupt reaches it and its command as a terminal's Ctrl-C does.
+      const child = spawnChild(process.execPath, [SCRIPT, ...leading, 'temp interrupted', '--', process.execPath, '-e', command, marker], {
+        cwd: dir,
+        env: envWithTemp(dir, parent),
+        detached: true,
+        stdio: 'ignore',
+      });
+      const exited = once(child, 'exit');
+      const group = child.pid;
+      assert.ok(group, 'run-log did not start');
+      t.after(() => {
+        try {
+          process.kill(-group, 'SIGKILL');
+        } catch {
+          // The group has already exited.
+        }
+      });
+      for (let waited = 0; !existsSync(marker); waited += 20) {
+        assert.ok(waited < 10000, 'the command never wrote its marker');
+        await delay(20);
       }
+      process.kill(-group, 'SIGINT');
+      const [code, signal] = await exited;
+      const { folder } = JSON.parse(readFileSync(marker, 'utf8'));
+      assert.deepEqual(readdirSync(parent), [], 'the parent temporary folder must gain no entry');
+      assert.equal(existsSync(folder), false, 'the run folder must be removed');
+      assert.ok(existsSync(join(dir, '.claude', 'worklog', 'detached.md')), 'the interrupted run must still write its receipt');
+      assert.equal(detachedReceipt(dir).temp, process.platform === 'linux' ? 'cleared-1' : 'cleared-1-unchecked');
+      assert.equal(detachedReceipt(dir).outcome, 'killed by SIGINT', 'the receipt must record the interrupt that ended the run');
+      assert.deepEqual({ code, signal }, { code: null, signal: 'SIGINT' }, 'the logger must end by the interrupt it was sent');
     });
-    for (let waited = 0; !existsSync(marker); waited += 20) {
-      assert.ok(waited < 10000, 'the command never wrote its marker');
-      await delay(20);
-    }
-    process.kill(-group, 'SIGINT');
-    await exited;
-    const { folder } = JSON.parse(readFileSync(marker, 'utf8'));
-    assert.deepEqual(readdirSync(parent), [], 'the parent temporary folder must gain no entry');
-    assert.equal(existsSync(folder), false, 'the run folder must be removed');
-    assert.ok(existsSync(join(dir, '.claude', 'worklog', 'detached.md')), 'the interrupted run must still write its receipt');
-    assert.equal(detachedReceipt(dir).temp, process.platform === 'linux' ? 'cleared-1' : 'cleared-1-unchecked');
-  });
+  }
 
-  test('an interrupt sent to the logger alone still clears the folder and ends the logger by it', { skip: NO_POSIX_SIGNALS }, async (t) => {
-    const dir = freshDir(t, 'run-log-');
-    const parent = freshDir(t, 'run-log-parent-');
-    const marker = join(dir, 'marker.json');
-    const go = join(dir, 'go');
-    // The command writes its marker, then runs until the test creates `go`: the interrupt reaches the logger alone.
-    const command = `${recordingCommand("writeFileSync(join(tmpdir(), 'interrupted.txt'), 'x');")}
+  for (const [leading, suffix] of [
+    [[], ''],
+    [['--timeout', '20'], ' under a time limit'],
+  ]) {
+    test(`an interrupt sent to the logger alone still clears the folder and ends the logger by it${suffix}`, { skip: NO_POSIX_SIGNALS }, async (t) => {
+      const dir = freshDir(t, 'run-log-');
+      const parent = freshDir(t, 'run-log-parent-');
+      const marker = join(dir, 'marker.json');
+      const go = join(dir, 'go');
+      // The command writes its marker, then runs until the test creates `go`: the interrupt reaches the logger alone.
+      const command = `${recordingCommand("writeFileSync(join(tmpdir(), 'interrupted.txt'), 'x');")}
 const wait = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(go)})) clearInterval(wait); }, 20);`;
-    const child = spawnChild(process.execPath, [SCRIPT, 'temp logger interrupted', '--', process.execPath, '-e', command, marker], {
-      cwd: dir,
-      env: envWithTemp(dir, parent),
-      detached: true,
-      stdio: 'ignore',
-    });
-    const exited = once(child, 'exit');
-    const group = child.pid;
-    assert.ok(group, 'run-log did not start');
-    t.after(() => {
-      try {
-        process.kill(-group, 'SIGKILL');
-      } catch {
-        // The group has already exited.
+      const child = spawnChild(process.execPath, [SCRIPT, ...leading, 'temp logger interrupted', '--', process.execPath, '-e', command, marker], {
+        cwd: dir,
+        env: envWithTemp(dir, parent),
+        detached: true,
+        stdio: 'ignore',
+      });
+      const exited = once(child, 'exit');
+      const group = child.pid;
+      assert.ok(group, 'run-log did not start');
+      t.after(() => {
+        try {
+          process.kill(-group, 'SIGKILL');
+        } catch {
+          // The group has already exited.
+        }
+      });
+      for (let waited = 0; !existsSync(marker); waited += 20) {
+        assert.ok(waited < 10000, 'the command never wrote its marker');
+        await delay(20);
       }
+      process.kill(group, 'SIGINT');
+      // The command is still running for this wait, so an interrupt wrongly forwarded to it would end it before `go` lets it finish.
+      await delay(500);
+      writeFileSync(go, '');
+      const [code, signal] = await exited;
+      const { folder } = JSON.parse(readFileSync(marker, 'utf8'));
+      assert.deepEqual(readdirSync(parent), [], 'the parent temporary folder must gain no entry');
+      assert.equal(existsSync(folder), false, 'the run folder must be removed');
+      assert.equal(detachedReceipt(dir).outcome, 'exit 0', 'the command runs to its own end and its receipt is written');
+      assert.deepEqual({ code, signal }, { code: null, signal: 'SIGINT' }, 'the logger must end by the interrupt it was sent');
     });
-    for (let waited = 0; !existsSync(marker); waited += 20) {
-      assert.ok(waited < 10000, 'the command never wrote its marker');
-      await delay(20);
-    }
-    process.kill(group, 'SIGINT');
-    writeFileSync(go, '');
-    const [code, signal] = await exited;
-    const { folder } = JSON.parse(readFileSync(marker, 'utf8'));
-    assert.deepEqual(readdirSync(parent), [], 'the parent temporary folder must gain no entry');
-    assert.equal(existsSync(folder), false, 'the run folder must be removed');
-    assert.equal(detachedReceipt(dir).outcome, 'exit 0', 'the command runs to its own end and its receipt is written');
-    assert.deepEqual({ code, signal }, { code: null, signal: 'SIGINT' }, 'the logger must end by the interrupt it was sent');
-  });
+  }
 
   // Starts the logger on a dirty fixture repository whose fake Git, first on PATH, passes every call to real Git except
   // that the first `add`, inside the fingerprint, writes a marker and waits for `go`. Once the logger is fingerprinting,

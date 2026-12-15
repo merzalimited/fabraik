@@ -1825,7 +1825,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "4da80faf0c89c9d8311973b2f96a400f231f19dc3ccdcbd50dbc88eb8e7f4884"
+      "sha256": "a27ef52752c23e2689987d3ae8b0d91098f32585be5b85c8b7be04dedeb21a32"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
