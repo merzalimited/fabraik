@@ -366,6 +366,9 @@ test('factory commit: validates manifests and preserves unchanged integrity', ()
     change(policy);
     assert.throws(() => prepareCommitManifest(policy), expected, name);
   }
+  const named = policyFixture();
+  named.putEntry('src/scripts/lib/board-config.mjs', 'board config\n');
+  assert.doesNotThrow(() => prepareCommitManifest(named), 'the one named unlisted source, src/scripts/lib/board-config.mjs, is admitted');
 });
 
 test('factory commit: refuses a fingerprint already wrong at HEAD when its installed copy is added or removed', () => {
