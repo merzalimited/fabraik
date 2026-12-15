@@ -12225,6 +12225,38 @@ test('Esc collapses the open seat, then closes the settings overlay', async () =
   assert.deepEqual(host.closedOverlays, ['overlay-3'], 'the next Esc closes the overlay');
 });
 
+// Card #105 review repair R3e: a seat's own button, pressed, takes the keyboard to the button that replaces it, through the
+// handle Esc's return uses, as Esc already does. The drawn button of each seat that holds the keyboard is read after each press.
+// new behaviour
+test('opening and collapsing a seat by its button keeps the keyboard on that button', async () => {
+  const host = await settingsScene(seatRead(), undefined, undefined, SETTINGS_OVERLAY);
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  const seatButton = (seat) => seatRows(host.render()).get(seat).button;
+  const holders = () => [...seatRows(host.render())].filter(([, { button }]) => trackedFocused(button)).map(([seat, { button }]) => `${seat}: ${spoken(button)}`);
+  const seen = [];
+  for (const [what, seat] of [
+    ['Edit architect', 'architect'], ['Collapse architect', 'architect'], ['Edit builder', 'builder'], ['Collapse builder', 'builder'],
+    ['Edit architect', 'architect'], ['Edit builder, architect still open', 'builder'],
+  ]) {
+    await press(host, seatButton(seat));
+    seen.push(`${what} -> ${holders().join(', ') || 'no seat button'}`);
+  }
+  await host.press('escape');
+  seen.push(`Esc -> ${holders().join(', ') || 'no seat button'}`);
+
+  assert.deepEqual(seen, [
+    'Edit architect -> architect: Collapse',
+    'Collapse architect -> architect: Edit',
+    'Edit builder -> builder: Collapse',
+    'Collapse builder -> builder: Edit',
+    'Edit architect -> architect: Collapse',
+    'Edit builder, architect still open -> builder: Collapse',
+    'Esc -> builder: Edit',
+  ], 'after each press and the next render, the seat button that replaces the pressed one holds the keyboard');
+  assert.deepEqual(host.closedOverlays, [], 'Esc collapsed the seat and left the overlay open');
+});
+
 // Card #104 review repair, claim I: a change that leaves the open seat undrawn collapses it, so Esc has no seat to collapse.
 // new behaviour
 test('a scope, runtime or filter change that hides the open seat collapses it, so Esc closes the overlay', async (t) => {
@@ -12252,13 +12284,14 @@ test('Tab and Shift-Tab wrap inside the settings view', async (t) => {
   const host = await settingsScene(settingsReadOf(), undefined, undefined, SETTINGS_OVERLAY);
 
   // The Floor sheet test's scripted window, repeated here so that test stays as it is: each move records its direction
-  // and where focus was, then focus goes where `lands` says.
+  // and where focus was, then focus goes where `lands` says. A press also dispatches an action, which the window records.
   /** @type {{ focus: () => void } | null} */
   let lands = null;
   const moves = [];
+  const dispatched = [];
   const moveTo = (direction) => () => { moves.push([direction, focusedName()]); assert.ok(lands, 'the test says where focus lands'); lands.focus(); };
   // @ts-expect-error a scripted window stands in for Herdr's
-  globalThis.window = { focus_next: moveTo('next'), focus_prev: moveTo('prev') };
+  globalThis.window = { focus_next: moveTo('next'), focus_prev: moveTo('prev'), dispatch_action: (name) => { dispatched.push(name); } };
   // @ts-expect-error the scripted window is removed again
   t.after(() => { delete globalThis.window; });
 
@@ -12318,6 +12351,306 @@ test('Tab and Shift-Tab wrap inside the settings view', async (t) => {
     { keystroke: 'shift-tab', action: 'fabraik-queue-settings-prev', context: 'FabraikQueueSettings' },
   ], 'the settings view binds Tab and Shift+Tab to its own actions');
   assert.deepEqual(called(nodeWithId(host.render(), SETTINGS_TRAP_ID), 'key_context').at(-1), ['FabraikQueueSettings'], 'the settings view is the context those bindings name');
+});
+
+// Card #105 review repair R3d. A press of Tab in Settings or Decisions ends by dispatching REVEAL, which Herdr hands to the
+// element holding the keyboard and then to each element above it; the nearest that handles it, a row of the column or of the
+// dock, scrolls itself into view, as Herdr's scroll does not follow the keyboard. Herdr drops the keyboard from a handling
+// element whose id changes, so each id is named for what its element holds, never its position, and is the same when content
+// changes or a note or another row appears above it. The test host's `dispatch_action` records instead of dispatching, so a
+// test finds the holder from the control it says took the keyboard.
+const REVEAL = 'fabraik-queue-reveal';
+const SETTINGS_SCROLL_ID = 'fabraik-queue-settings';
+const DOCK_ROWS_ID = 'fabraik-queue-dock-rows';
+const revealOf = (node) => called(node, 'on_action').find(([name]) => name === REVEAL)?.[1];
+const focusablesIn = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => ['button', 'toggle', 'input'].includes(node.kind));
+// The element a dispatch of REVEAL reaches from `node`: the nearest one at or above it that handles it.
+function revealHolder(tree, node) {
+  const parents = new Map(walk(tree));
+  for (let at = node; at; at = parents.get(at)) if (revealOf(at)) return at;
+  return undefined;
+}
+const revealIds = (tree) => [...walk(tree)].map(([node]) => node).filter(revealOf).map((node) => node.elementId);
+// Each control of `inside` by its id, with the id of the element that scrolls for it.
+const holdersOf = (tree, inside) => new Map(focusablesIn(inside).filter((node) => node.elementId !== undefined).map((node) => [node.elementId, revealHolder(tree, node)?.elementId]));
+// What a change to the drawing took from the ids that handle the reveal: those gone, and the controls whose holder is another.
+const idsLost = (before, after) => [
+  ...revealIds(before).filter((id) => !revealIds(after).includes(id)).map((id) => `${id} is gone`),
+  ...[...holdersOf(before, before)].filter(([control, holder]) => holdersOf(after, after).has(control) && holdersOf(after, after).get(control) !== holder)
+    .map(([control]) => `${control} has another holder`),
+];
+
+// What the scroll area `scrolling` and the elements that handle REVEAL in `tree` owe the keyboard: one tracked handle, a handler
+// on each direct child that asks for the child's own index, ids that are set and distinct, and every control in one child.
+function revealProblems(host, tree, scrolling, scene) {
+  const tracked = called(scrolling, 'track_scroll');
+  if (tracked.length !== 1 || !host.scrolls.includes(tracked[0][0])) return [`${scene}: the scroll area tracks ${tracked.length} scroll handles of the panel, not one`];
+  const handle = tracked[0][0];
+  const problems = [];
+  scrolling.kids.forEach((kid, index) => {
+    const ask = revealOf(kid);
+    if (!ask) {
+      problems.push(`${scene}: child ${index} does not handle the reveal`);
+      return;
+    }
+    handle.requests.length = 0;
+    ask({ action: REVEAL }, host.cx);
+    if (JSON.stringify(handle.requests) !== JSON.stringify([index])) problems.push(`${scene}: child ${index} asked for ${JSON.stringify(handle.requests)}`);
+  });
+  const ids = revealIds(tree);
+  if (ids.some((id) => !id)) problems.push(`${scene}: an element that handles the reveal has no id`);
+  const repeated = ids.filter((id, at) => id && ids.indexOf(id) !== at);
+  if (repeated.length > 0) problems.push(`${scene}: ids shared by elements that handle the reveal: ${repeated.join(', ')}`);
+  const childOf = (node) => scrolling.kids.findIndex((kid) => contains(kid, node));
+  for (const node of focusablesIn(scrolling)) {
+    const holding = scrolling.kids.filter((kid) => contains(kid, node)).length;
+    if (holding !== 1) problems.push(`${scene}: ${node.elementId ?? node.kind} lies in ${holding} children`);
+  }
+  // Two seats, and two choice settings, never share a child.
+  const addons = ['runtimes', 'herdr', 'greptile', 'docSweep', 'docsSite', 'crossFamilyReview'];
+  for (const [what, pattern] of /** @type {[string, RegExp][]} */ ([['seats', /^fabraik-queue-seat-(?:claude|codex)-(.+)$/], ['choice settings', /^fabraik-queue-choice-([A-Za-z]+)-/]])) {
+    const named = new Map();
+    for (const node of focusablesIn(scrolling)) {
+      const found = pattern.exec(node.elementId ?? '');
+      if (!found || addons.includes(found[1])) continue;
+      named.set(childOf(node), new Set([...(named.get(childOf(node)) ?? []), found[1]]));
+    }
+    for (const [child, shared] of named) if (shared.size > 1) problems.push(`${scene}: child ${child} holds ${what} ${[...shared].join(' and ')}`);
+  }
+  const trap = revealOf(nodeWithId(tree, SETTINGS_TRAP_ID));
+  handle.requests.length = 0;
+  if (!trap) problems.push(`${scene}: the Settings view does not handle the reveal`);
+  else trap({ action: REVEAL }, host.cx);
+  if (handle.requests.length > 0) problems.push(`${scene}: the Settings view asked for ${JSON.stringify(handle.requests)}`);
+  return problems;
+}
+
+// new behaviour
+test("Tab in Settings asks for the focused control's own row, and every row of the column scrolls itself into view", async (t) => {
+  /** @type {any} any because the stand-in host and trees are the test's own loose objects */
+  let taking = null;
+  const dispatched = [];
+  const scripted = {
+    focus_next() {},
+    focus_prev() {},
+    dispatch_action: (name) => {
+      dispatched.push(name);
+      const holder = taking && revealHolder(taking.tree, taking.landed);
+      if (holder) revealOf(holder)({ action: name }, taking.host.cx);
+    },
+  };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = scripted;
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+
+  const problems = [];
+  // Draws the view, checks the column's rows, then presses Tab with the keyboard landing on each control of the column.
+  const check = (host, scene) => {
+    const tree = host.render();
+    const scrolling = nodeWithId(tree, SETTINGS_SCROLL_ID);
+    const found = revealProblems(host, tree, scrolling, scene);
+    problems.push(...found);
+    const handle = called(scrolling, 'track_scroll').at(-1)?.[0];
+    if (found.length > 0 && !handle) return tree;
+    const next = called(nodeWithId(tree, SETTINGS_TRAP_ID), 'on_action').find(([name]) => name === 'fabraik-queue-settings-next')[1];
+    for (const control of focusablesIn(scrolling)) {
+      taking = { host, tree, landed: control };
+      handle.requests.length = 0;
+      dispatched.length = 0;
+      next({ action: 'fabraik-queue-settings-next' }, host.cx);
+      const want = scrolling.kids.findIndex((kid) => contains(kid, control));
+      if (dispatched.join() !== REVEAL || JSON.stringify(handle.requests) !== JSON.stringify([want])) {
+        problems.push(`${scene}: Tab onto ${control.elementId ?? control.kind} dispatched [${dispatched}] and asked ${JSON.stringify(handle.requests)}, wanted ${want}`);
+      }
+    }
+    return tree;
+  };
+
+  // This machine, with a readable cap and two projects.
+  check(await settingsScene(seatRead([seatProject('flowgauge'), seatProject('RentCottage')])), 'This machine');
+
+  // A project scope with a seat open, a choice staged, then the filter that leaves Codex no seat to list.
+  const project = await projectScene(() => choiceRead());
+  await showRuntime(project, 'Claude Code');
+  await openSeat(project, 'oracle');
+  const before = check(project, 'a seat open');
+  await pick(project, 'Wait for you', 'Always');
+  problems.push(...idsLost(before, check(project, 'a choice staged')).map((line) => `a choice staged: ${line}`));
+  await showRuntime(project, 'Codex');
+  await press(project, controlsIn(project.render()).find((node) => spoken(node).startsWith('Changed only')));
+  const none = check(project, 'Codex, changed only');
+  if (!linesOf(none).includes('No Codex seat differs from its release default.')) problems.push('Codex, changed only: the sentence that no Codex seat differs is not drawn');
+
+  // The same scope with the add-ons editor open.
+  const addons = await projectScene(() => choiceRead(ADD_MAIN));
+  await openEditor(addons);
+  check(addons, 'the add-ons editor');
+
+  // A failed Refresh puts its note above the column, with a project's own, and moves no row's id.
+  let failing = false;
+  const unread = { repository: '/repos/broken', folder: 'broken', problem: 'settings: the reader failed' };
+  const failed = await settingsScene(() => (failing ? refusedWith('settings: main could not be fetched from origin') : readReply(seatRead([choiceProject(), unread]))));
+  await openProject(failed, 'flowgauge');
+  const clean = check(failed, 'before a failed Refresh');
+  failing = true;
+  await press(failed, refreshControl(failed.render()));
+  const noted = check(failed, 'a failed Refresh');
+  problems.push(...idsLost(clean, noted).map((line) => `a failed Refresh: ${line}`));
+  for (const note of [linesOf(noted).some((line) => line.startsWith('Refresh failed: ')), linesOf(noted).includes('Problem: broken: settings: the reader failed')]) {
+    if (!note) problems.push('a failed Refresh: a note above the column is not drawn');
+  }
+
+  assert.deepEqual(problems, [], 'every row asks for its own index, each Tab asks for the focused control\'s row, and no id moves');
+});
+
+// Card #105 review repair R3d: Decisions keeps Tab inside itself through the Settings view's stepping, then scrolls the dock.
+// new behaviour
+test('Tab and Shift-Tab wrap inside Decisions and scroll the dock to the project whose control takes the keyboard', async (t) => {
+  const DECISIONS_ID = 'fabraik-queue-decisions';
+  const DECISIONS_END_ID = 'fabraik-queue-decisions-end';
+  const opened = async (props) => {
+    const host = await loadPanel(OK, { view: 'decisions', overlay: 'overlay-4', ...props }, { lifecycle: true });
+    host.setCache({ ...panelCache([inRepository('a', 'merge', 5)]), boards: ['a', 'b', 'c'].map((folder) => floorBoard(folder, DOCK_RULES)) });
+    await host.started();
+    return host;
+  };
+  const host = await opened({});
+
+  // The Settings test's scripted window, with the dispatch recorded among the moves so the order is asserted.
+  /** @type {{ focus: () => void } | null} */
+  let lands = null;
+  const moves = [];
+  const moveTo = (direction) => () => { moves.push([direction, focusedName()]); assert.ok(lands, 'the test says where focus lands'); lands.focus(); };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = { focus_next: moveTo('next'), focus_prev: moveTo('prev'), dispatch_action: (name) => { moves.push(['dispatch', name]); } };
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+
+  const tree = host.render();
+  const trap = nodeWithId(tree, DECISIONS_ID);
+  assert.ok(trap, `the view is an element with the id ${DECISIONS_ID}`);
+  const handleOf = (node, why) => {
+    assert.ok(node, `${why} is drawn`);
+    const handle = called(node, 'track_focus').at(-1)?.[0];
+    assert.ok(handle && typeof handle.focus === 'function', `${why} tracks a focus handle`);
+    return handle;
+  };
+  assert.ok(isDisabled(tabsOf(tree)[0]), "the current view's own tab takes no focus");
+  const container = handleOf(nodeWithId(tree, 'fabraik-queue'), 'the view root');
+  const first = handleOf(tabsOf(tree)[1], 'the Floor tab');
+  const endNode = nodeWithId(tree, DECISIONS_END_ID);
+  const end = handleOf(endNode, 'the end stop');
+  const control = host.cx.focus_handle();
+  const handleNames = new Map([[container, 'view'], [first, 'Floor'], [end, 'end stop'], [control, 'control']]);
+  assert.equal(handleNames.size, 4, 'the view, the Floor tab, the end stop and a body control are four handles');
+  const focusedName = () => {
+    const focused = host.handles.filter((handle) => handle.is_focused());
+    assert.ok(focused.length <= 1, `at most one handle holds focus, found ${focused.length}`);
+    return focused.length === 0 ? 'none' : handleNames.get(focused[0]) ?? 'another handle';
+  };
+
+  // The end stop is drawn in the view, after every control of it, and draws nothing.
+  const drawn = [...walk(trap)].map(([node]) => node);
+  assert.ok(contains(trap, endNode), 'the end stop lies in the Decisions view');
+  assert.ok(focusablesIn(trap).every((found) => drawn.indexOf(found) < drawn.indexOf(endNode)), 'the end stop follows every control of the view');
+  assert.deepEqual(called(endNode, 'tab_stop').at(-1), [true], 'the end stop is a tab stop');
+  assert.deepEqual(endNode.kids, [], 'the end stop draws nothing');
+
+  const press = (start, landsOn, keystroke) => {
+    start.focus();
+    moves.length = 0;
+    lands = landsOn;
+    const action = keystroke === 'shift-tab' ? 'fabraik-queue-decisions-prev' : 'fabraik-queue-decisions-next';
+    const found = called(nodeWithId(host.render(), DECISIONS_ID), 'on_action').find(([name]) => name === action);
+    assert.ok(found, `the Decisions view handles ${action}`);
+    found[1]({ action }, host.cx);
+    return { moves: [...moves], focused: focusedName() };
+  };
+  const dispatch = ['dispatch', REVEAL];
+  assert.equal(focusedName(), 'view', 'opening puts focus on the view');
+  const before = host.stopped;
+  for (const [number, start, landsOn, keystroke, asked, after] of [
+    [1, container, first, 'tab', [['next', 'view'], dispatch], 'Floor'],
+    [2, first, control, 'tab', [['next', 'Floor'], dispatch], 'control'],
+    [3, control, end, 'tab', [['next', 'control'], dispatch], 'Floor'],
+    [4, first, control, 'shift-tab', [['prev', 'end stop'], dispatch], 'control'],
+    [5, control, first, 'shift-tab', [['prev', 'control'], dispatch], 'Floor'],
+    [6, container, control, 'shift-tab', [['prev', 'end stop'], dispatch], 'control'],
+    [7, end, control, 'tab', [dispatch], 'Floor'],
+  ]) {
+    assert.deepEqual(press(start, landsOn, keystroke), { moves: asked, focused: after }, `step ${number}: ${keystroke} from ${handleNames.get(start)}`);
+  }
+  assert.equal(host.stopped, before + 7, 'each press stops there, so Herdr takes no step of its own');
+  assert.deepEqual(host.bindings.filter(({ context }) => context === 'FabraikQueueDecisions'), [
+    { keystroke: 'tab', action: 'fabraik-queue-decisions-next', context: 'FabraikQueueDecisions' },
+    { keystroke: 'shift-tab', action: 'fabraik-queue-decisions-prev', context: 'FabraikQueueDecisions' },
+  ], 'Decisions binds Tab and Shift+Tab to its own actions');
+  const after = host.render();
+  assert.deepEqual(called(nodeWithId(after, DECISIONS_ID), 'key_context').at(-1), ['FabraikQueueDecisions'], 'the Decisions view is the context those bindings name');
+  assert.deepEqual(called(nodeWithId(after, 'fabraik-queue'), 'key_context').at(-1), ['FabraikQueuePanel'], 'the page root keeps its own key context');
+
+  // The dock's rows track one handle even where no dock row was asked for, and each asks for its own index.
+  const rows = nodeWithId(after, DOCK_ROWS_ID);
+  assert.equal(called(rows, 'track_scroll').length, 1, 'the dock rows track one scroll handle');
+  const handle = called(rows, 'track_scroll')[0][0];
+  assert.ok(host.scrolls.includes(handle), 'the handle the rows track is one the panel made');
+  const asks = rows.kids.map((row, index) => {
+    handle.requests.length = 0;
+    revealOf(row)?.({ action: REVEAL }, host.cx);
+    return [index, handle.requests.slice()];
+  });
+  assert.deepEqual(asks, [[0, [0]], [1, [1]], [2, [2]]], 'each row asks for its own index');
+  const ids = rows.kids.map((row) => row.elementId);
+  assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, `each row has an id of its own: ${ids.join(' | ')}`);
+  handle.requests.length = 0;
+  revealOf(nodeWithId(after, DECISIONS_ID))?.({ action: REVEAL }, host.cx);
+  assert.deepEqual(handle.requests, [], 'the Decisions view handles the reveal and asks for nothing');
+
+  // A row opened keeps every id, and its Project settings scrolls its own row, while the heading and the Floor tab scroll none.
+  await expandDockRow(host, 'c');
+  const opened3 = host.render();
+  assert.deepEqual(nodeWithId(opened3, DOCK_ROWS_ID).kids.map((row) => row.elementId), ids, 'opening a row keeps the ids of the rows');
+  const settingsOfC = buttonsIn(opened3).find((button) => button.elementId === 'fabraik-queue-dock-settings:/repos/c');
+  assert.equal(revealHolder(opened3, settingsOfC), nodeWithId(opened3, DOCK_ROWS_ID).kids[2], "the Project settings of c scrolls c's row");
+  assert.equal(revealHolder(opened3, tabsOf(opened3)[1]), nodeWithId(opened3, DECISIONS_ID), 'the Floor tab scrolls no row');
+
+  // Opened back from Project settings, the same handle that brings the row into view is the one the rows track.
+  const returned = await opened({ dock: '/repos/b' });
+  const returnedRows = nodeWithId(returned.render(), DOCK_ROWS_ID);
+  assert.equal(called(returnedRows, 'track_scroll').length, 1, 'the rows of a return track one handle');
+  const shared = called(returnedRows, 'track_scroll')[0][0];
+  assert.deepEqual(shared.requests, [1], 'the return asked that handle for the second of the rows a, b, c');
+  revealOf(returnedRows.kids[0])({ action: REVEAL }, returned.cx);
+  assert.deepEqual(shared.requests, [1, 0], 'a row asks the same handle');
+});
+
+// Card #105 review repair R3d. Herdr keeps the keyboard on a control by its id, so two controls drawn together never share one.
+// The Claude fallback draws a model toggle and an effort toggle, and the chosen model's own effort has the same id as the model.
+// new behaviour
+test('no two controls of the Settings view share an id, whatever is chosen', async () => {
+  const repeated = (tree) => {
+    const ids = controlsIn(tree).map((node) => node.elementId).filter((id) => id !== undefined);
+    return [...new Set(ids.filter((id, at) => ids.indexOf(id) !== at))];
+  };
+  const found = {};
+  for (const model of [null, ...FALLBACKS]) {
+    const host = await projectScene(() => choiceRead({ claudeReviewFallback: model === null ? null : fallbackTo(model) }, OPUS_HIGH));
+    found[`fallback ${model ?? 'off'}`] = repeated(host.render());
+  }
+  const seat = await projectScene(() => choiceRead());
+  await showRuntime(seat, 'Claude Code');
+  await openSeat(seat, 'oracle');
+  found['a seat open'] = repeated(seat.render());
+  const addons = await projectScene(() => choiceRead(ADD_MAIN));
+  await openEditor(addons);
+  found['the add-ons editor open'] = repeated(addons.render());
+  found['This machine'] = repeated((await settingsScene(seatRead([seatProject('flowgauge'), seatProject('RentCottage')]))).render());
+
+  assert.deepEqual(found, {
+    'fallback off': [], ...Object.fromEntries(FALLBACKS.map((model) => [`fallback ${model}`, []])),
+    'a seat open': [], 'the add-ons editor open': [], 'This machine': [],
+  }, 'each control has an id of its own, whatever is chosen');
 });
 
 // Card #104, plan repair R2. The stand-in handle is the control the pointer focused; a press that disables or removes it
@@ -12866,6 +13199,78 @@ test('each settings pull request state draws its own line, and a view opened aga
   isSent(again, 'settings-pulls', [], ['21'], []);
 });
 
+// Card #105 review repair R3a. A pull request whose approval the release cannot tell, one the panel opened that may have
+// landed on a new branch, and one merged before main was read again, each say so, and the merged one stays named until a read
+// settles it.
+// new behaviour
+test('a pull request of unknown hold, one that may have landed and one merged before main was read again each draw their own line', async () => {
+  const named = (call) => call.args.slice(3, -2).map(Number).sort((a, b) => a - b);
+  const UNKNOWN = 'Pull request #45 opened, pending. This release cannot tell whether it needs your approval. Applied once read back from main.';
+  const MAY_HAVE = 'the change may have reached GitHub on a new branch. Refresh to look for it before';
+  const merged = (number) => `Pull request #${number} merged. Refresh to read it back from main.`;
+  const WITH_CHANGE = (number) => `Pull request #${number} merged, but main does not hold this change. A later change may have replaced it.`;
+  const seen = {};
+
+  // A hold the release cannot tell draws its own line, a status.
+  try {
+    const unknown = await projectScene(() => choiceRead(), { 'settings-pulls': () => printed({ pulls: [pullDoc(45, { hold: 'unknown' })] }) });
+    const tree = unknown.render();
+    seen.unknown = [linesOf(tree).includes(UNKNOWN), roleOf(tree, UNKNOWN)];
+  } catch (error) {
+    seen.unknown = `the view could not be drawn: ${/** @type {Error} */ (error).message}`;
+  }
+
+  // A reply that says the change may have reached GitHub is not confirmed: an alert, the choices kept, Retry or Undo held.
+  const heldRetry = async (reply) => {
+    const host = await projectScene(() => choiceRead(), { 'settings-pull': reply });
+    await pick(host, 'Wait for you', 'When needed');
+    await press(host, action(host.render(), OPEN));
+    const line = linesOf(host.render()).find((text) => text.startsWith('Pull request not confirmed: ') && text.includes(MAY_HAVE));
+    const before = [line, line && roleOf(host.render(), line), isCurrent(option(host.render(), 'Wait for you', 'When needed')), takesPress(action(host.render(), `Retry: ${OPEN}`))];
+    await press(host, refreshControl(host.render()));
+    return [...before, takesPress(action(host.render(), `Retry: ${OPEN}`))];
+  };
+  seen.pull = await heldRetry(() => printed({ pull: null, unsure: true }));
+  let held = choiceRead();
+  const undone = await projectScene(() => held, {
+    'settings-save': () => {
+      held = choiceRead({ waitForOwner: 'always' }, { wait: [choice('waitForOwner', 'on-screen', 3, 'loosen'), choice('waitForOwner', 'when-needed', 3, 'loosen')] });
+      return printed({ saved: REPAIR_COMMIT, undo: true });
+    },
+    'settings-undo': () => printed({ pull: null, unsure: true }),
+  });
+  await pick(undone, 'Wait for you', 'Always');
+  await press(undone, action(undone.render(), SAVE));
+  await press(undone, action(undone.render(), UNDO));
+  const undoLine = linesOf(undone.render()).find((text) => text.startsWith('Undo not confirmed: ') && text.includes(MAY_HAVE));
+  const undoBefore = [undoLine, undoLine && roleOf(undone.render(), undoLine), takesPress(action(undone.render(), UNDO))];
+  await press(undone, refreshControl(undone.render()));
+  seen.undo = [...undoBefore, takesPress(action(undone.render(), UNDO))];
+
+  // A pull request merged before main was read again draws one line, and is named on each read until it reads another state.
+  let listing = [41, 42, 43, 44].map((number) => pullDoc(number));
+  const host = await projectScene(() => choiceRead(), { 'settings-pulls': () => printed({ pulls: listing }) });
+  const lines = (tree) => [41, 42, 43, 44].map((number) => [merged(number), WITH_CHANGE(number)].find((text) => linesOf(tree).includes(text)) ?? null);
+  const refresh = async () => { await press(host, refreshControl(host.render())); return host.render(); };
+  listing = [41, 42, 43, 44].map((number) => pullDoc(number, { state: 'merged-not-read-back', hold: null, changes: [] }));
+  const first = await refresh();
+  seen.firstRefresh = [named(commandsOf(host, 'settings-pulls').at(-1)), lines(first)];
+  listing = [pullDoc(41, { state: 'applied', hold: null }), pullDoc(42, { state: 'merged-not-read-back', hold: null, changes: [{ key: 'waitForOwner', from: 'on-screen', to: 'always' }] }),
+    pullDoc(43, { state: 'closed', hold: null }), pullDoc(44, { state: 'merged-not-read-back', hold: null, changes: [] })];
+  seen.secondRefresh = [lines(await refresh()), named(commandsOf(host, 'settings-pulls').at(-1))];
+  await refresh();
+  seen.thirdRefresh = named(commandsOf(host, 'settings-pulls').at(-1));
+
+  assert.deepEqual(seen, {
+    unknown: [true, 'status'],
+    pull: [`Pull request not confirmed: ${MAY_HAVE} Retry.`, 'alert', true, false, true],
+    undo: [`Undo not confirmed: ${MAY_HAVE} pressing Undo again.`, 'alert', false, true],
+    firstRefresh: [[41, 42, 43, 44], [merged(41), merged(42), merged(43), merged(44)]],
+    secondRefresh: [[null, WITH_CHANGE(42), null, merged(44)], [41, 42, 43, 44]],
+    thirdRefresh: [44],
+  }, 'each state draws its own line, and the merged one stays named until a read settles it');
+});
+
 // Claim P, protected.
 // new behaviour
 test('an unconfirmed save or pull request keeps the choices and holds Retry until a Refresh where it must', async () => {
@@ -13025,6 +13430,47 @@ test('Settings opened for a project shows that project, and an unread project or
   }
 });
 
+// Card #105 review repair R3c. A scope whose project a read no longer lists stays the scope, says so, and shows no other
+// project's settings in its place.
+// new behaviour
+test('a project missing from a Refresh stays the chosen scope and is named as gone, and shows again when it returns', async () => {
+  const GONE = "Problem: flowgauge is no longer among this machine's projects, so its settings are not shown. Choose another scope above.";
+  let projects = [choiceProject(), seatProject('other')];
+  const currentScopes = (tree) => controlsIn(tree).filter((node) => (labelOf(node) ?? '').endsWith('current scope')).map(labelOf);
+  const view = (tree) => ({
+    current: currentScopes(tree),
+    gone: linesOf(tree).includes(GONE),
+    footer: noSeatFooter(tree),
+    inputs: nodesOf(tree, 'input').length,
+    introduced: linesOf(tree).some((line) => line.includes('settings live in its repository')),
+  });
+  const missing = async () => {
+    const host = await projectScene(() => seatRead(projects));
+    projects = [seatProject('other')];
+    await press(host, refreshControl(host.render()));
+    return host;
+  };
+
+  const host = await missing();
+  const stays = view(host.render());
+  const toMachine = controlsIn(host.render()).find((node) => (labelOf(node) ?? '').startsWith('This machine'));
+  const pressable = takesPress(toMachine);
+  if (pressable) await press(host, toMachine);
+  const machine = { pressable, current: currentScopes(host.render()), inputs: nodesOf(host.render(), 'input').length > 0 };
+
+  projects = [choiceProject(), seatProject('other')];
+  const again = await missing();
+  projects = [choiceProject(), seatProject('other')];
+  await press(again, refreshControl(again.render()));
+  const back = view(again.render());
+
+  assert.deepEqual({ stays, machine, back }, {
+    stays: { current: ['flowgauge, current scope'], gone: true, footer: true, inputs: 0, introduced: false },
+    machine: { pressable: true, current: ['This machine, current scope'], inputs: true },
+    back: { current: ['flowgauge, current scope'], gone: false, footer: true, inputs: 0, introduced: true },
+  }, 'the missing project stays the scope with its own line, This machine opens as usual, and the project shows again when a read lists it');
+});
+
 // Claim R.
 // new behaviour
 test('the seats footer is drawn only with a staged seat, a running save or a result, and the header counts every draft', async () => {
@@ -13096,6 +13542,8 @@ const ADD_NONE = 'Change an add-on to open a pull request.';
 const LAST_RUNTIME = 'A project runs at least one runtime. Cross-family review needs both, so it is off.';
 const BRANCH_WORK = 'This draft holds only the settings change. Its checks cannot pass until a job follows "Settings chosen at install" in the update guide on its branch.';
 const ADD_MAIN = { herdr: true, greptile: false, docSweep: true, docsSite: 'local', crossFamilyReview: true, runtimes: ['claude', 'codex'] };
+// Seats with no saved change on main, so a runtime may be turned off.
+const UNSAVED_SEATS = [...CLAUDE_SEATS.map((seat) => ({ ...seat, override: {}, changed: [] })), ...CODEX_SEATS];
 const pending = (number) => `Pull request #${number} opened — Pending (awaiting owner approval). Applied once read back from main.`;
 const addonPull = (number, ...changes) => pullDoc(number, { changes: changes.map(([key, from, to]) => ({ key, from, to })) });
 // The editor's solid control, which is not the button that opens the editor.
@@ -13209,7 +13657,7 @@ test('Add-ons lists all six settings with Docs site apart from Docs sweep, and o
 // Claim T.
 // new behaviour
 test('a project keeps one runtime, and one runtime turns cross-family review off in the same pull request', async () => {
-  const host = await projectScene(() => choiceRead(ADD_MAIN), { 'settings-pull': () => printed({ pull: 7 }) });
+  const host = await projectScene(() => choiceRead(ADD_MAIN, {}, { seats: UNSAVED_SEATS }), { 'settings-pull': () => printed({ pull: 7 }) });
   await openEditor(host);
   let tree = host.render();
   assert.ok(!isDisabled(option(tree, 'Cross-family review', 'On')), 'with both runtimes cross-family review may be chosen');
@@ -13247,7 +13695,7 @@ test('a project keeps one runtime, and one runtime turns cross-family review off
     [['claude'], 'Codex', 'runtimes=claude,codex'],
     [['claude', 'codex'], 'Codex', 'runtimes=claude'],
   ])) {
-    const scene = await projectScene(() => choiceRead({ ...ADD_MAIN, runtimes, crossFamilyReview: false }), { 'settings-pull': () => printed({ pull: 7 }) });
+    const scene = await projectScene(() => choiceRead({ ...ADD_MAIN, runtimes, crossFamilyReview: false }, {}, { seats: UNSAVED_SEATS }), { 'settings-pull': () => printed({ pull: 7 }) });
     await openEditor(scene);
     if (runtimes.length === 1) says(scene.render(), LAST_RUNTIME);
     await pick(scene, 'Runtimes', toggled);
@@ -13256,6 +13704,52 @@ test('a project keeps one runtime, and one runtime turns cross-family review off
     await press(scene, solidControl(tree, 'Open pull request with 1 change'));
     isSent(scene, 'settings-pull', [sent]);
   }
+});
+
+// Card #105 review repair R3b. A runtime with a saved seat change on main stays on while the editor is open, and the editor
+// names the seats to reset first; one that is off on main can always be turned on.
+// new behaviour
+test('a runtime stays on in the add-ons editor while a seat of it holds a saved change, and the editor names the seats', async () => {
+  const withSaved = (claude, codex) => [
+    ...CLAUDE_SEATS.map((seat) => ({ ...seat, override: claude.includes(seat.seat) ? { maxTurns: 60 } : {}, changed: claude.includes(seat.seat) ? ['maxTurns'] : [] })),
+    ...CODEX_SEATS.map((seat) => ({ ...seat, override: codex.includes(seat.seat) ? { model_reasoning_effort: 'low' } : {}, changed: codex.includes(seat.seat) ? ['model_reasoning_effort'] : [] })),
+  ];
+  const stays = (name, seats) => `${name} stays on while it has saved seat changes: ${seats}. Reset each to its default first.`;
+  /** @param {(host: any) => Promise<void>} [before] any because the stand-in host is the test's own loose object */
+  const observed = async (values, seats, before) => {
+    const host = await projectScene(() => choiceRead(values, {}, { seats }));
+    await before?.(host);
+    await openEditor(host);
+    const tree = host.render();
+    return {
+      claudeHeld: isDisabled(option(tree, 'Runtimes', 'Claude Code')),
+      codexHeld: isDisabled(option(tree, 'Runtimes', 'Codex')),
+      lines: linesOf(tree).filter((line) => line.includes('stays on while it has saved seat changes')),
+    };
+  };
+  const seen = {
+    claude: await observed(ADD_MAIN, withSaved(['architect', 'oracle'], [])),
+    codex: await observed(ADD_MAIN, withSaved([], ['builder'])),
+    both: await observed(ADD_MAIN, withSaved(['oracle'], ['architect', 'builder'])),
+    neither: await observed(ADD_MAIN, withSaved([], [])),
+    // The saved override stays while its reset is only staged.
+    staged: await observed(ADD_MAIN, withSaved(['oracle'], []), async (host) => {
+      await showRuntime(host, 'Claude Code');
+      await openSeat(host, 'oracle');
+      await press(host, control(host.render(), 'Reset to default'));
+    }),
+    // A runtime that is off on main may be turned on, whatever its seats hold.
+    off: await observed({ ...ADD_MAIN, runtimes: ['codex'], crossFamilyReview: false }, withSaved(['oracle'], [])),
+  };
+
+  assert.deepEqual(seen, {
+    claude: { claudeHeld: true, codexHeld: false, lines: [stays('Claude Code', 'architect, oracle')] },
+    codex: { claudeHeld: false, codexHeld: true, lines: [stays('Codex', 'builder')] },
+    both: { claudeHeld: true, codexHeld: true, lines: [stays('Claude Code', 'oracle'), stays('Codex', 'architect, builder')] },
+    neither: { claudeHeld: false, codexHeld: false, lines: [] },
+    staged: { claudeHeld: true, codexHeld: false, lines: [stays('Claude Code', 'oracle')] },
+    off: { claudeHeld: false, codexHeld: true, lines: [] },
+  }, 'a runtime takes no press while it is on with a saved seat change, and the line names those seats');
 });
 
 // Claim U.
@@ -13315,6 +13809,52 @@ test('the add-ons editor opens nothing until confirmed, and Esc closes it and re
   await openSeat(seats, 'architect');
   assert.deepEqual(optionsOf(seats.render(), 'Herdr'), [], 'opening a seat closes the editor');
   assert.equal(collapsesIn(seats.render()).length, 1, 'and the seat is open');
+});
+
+// Card #105 review repair R3c. Esc closes the add-ons editor while a write runs and leaves the keyboard on the Settings view,
+// as the button it would return to takes no press then; with no write it returns to that button, as Cancel does.
+// new behaviour
+test('leaving the add-ons editor while a write runs gives the keyboard to the Settings view', async () => {
+  /** @type {() => void} */
+  let openSave = () => {};
+  const saveGate = new Promise((resolve) => { openSave = () => resolve(undefined); });
+  const host = await choiceScene(() => choiceRead(ADD_MAIN), { 'settings-save': async () => { await saveGate; return printed({ saved: REPAIR_COMMIT }); } }, SETTINGS_OVERLAY);
+  const holders = () => {
+    const tree = host.render();
+    return {
+      settings: trackedFocused(nodeWithId(tree, SETTINGS_TRAP_ID)),
+      openButton: trackedFocused(action(tree, ADD_REST)),
+      editorOpen: optionsOf(tree, 'Herdr').length > 0,
+    };
+  };
+
+  // With no write running, Esc and Cancel both give the Open pull request button the keyboard.
+  await openProject(host, 'flowgauge');
+  const idle = {};
+  await openEditor(host);
+  await host.press('escape');
+  idle.esc = holders();
+  await openEditor(host);
+  await press(host, action(host.render(), ADD_CANCEL));
+  idle.cancel = holders();
+
+  // A seat save running: Cancel takes no press, and Esc closes the editor and gives the Settings view the keyboard.
+  await showRuntime(host, 'Claude Code');
+  await openSeat(host, 'oracle');
+  await press(host, control(host.render(), 'Medium'));
+  await openEditor(host);
+  const saving = press(host, saveControl(host.render()));
+  await nextTurn();
+  const writing = { cancelHeld: isDisabled(action(host.render(), ADD_CANCEL)) };
+  await host.press('escape');
+  writing.esc = holders();
+  openSave();
+  await saving;
+
+  assert.deepEqual({ idle, writing }, {
+    idle: { esc: { settings: false, openButton: true, editorOpen: false }, cancel: { settings: false, openButton: true, editorOpen: false } },
+    writing: { cancelHeld: true, esc: { settings: true, openButton: false, editorOpen: false } },
+  }, 'Esc while a write runs gives the Settings view the keyboard, and with no write the Open pull request button');
 });
 
 // Claim V.
