@@ -47,10 +47,12 @@ const SOURCE = {
   engines: { node: '>=20.19.0' },
   scripts: {
     lint: 'eslint everything',
-    'lint:docs': 'node scripts/doc-lint.mjs',
+    'lint:docs': 'node scripts/gates/candidate.mjs run lint:docs',
     prepare: STOCK,
     test: 'npm run test:scripts',
-    'test:scripts': 'node --test "scripts/lib/*.test.mjs"',
+    'test:scripts': 'node scripts/gates/candidate.mjs run test:scripts',
+    'tree:lint:docs': 'node scripts/doc-lint.mjs',
+    'tree:test:scripts': 'node --test "scripts/lib/*.test.mjs"',
     'docs:build': 'eleventy',
   },
   dependencies: {

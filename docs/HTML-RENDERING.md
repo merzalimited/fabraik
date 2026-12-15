@@ -12,27 +12,36 @@ current documents. [The documentation site](DOCS-SITE.md) explains how the site 
 
 This section builds Fabraik's own site. To open or publish the site in a repository that installed Fabraik, follow [Open or publish your docs site](INSTALL-DOCS-SITE.md).
 
-For a local preview, use the repository's declared Node version and lockfile dependencies:
+For a local preview, use the repository's declared Node version:
+
+```sh title="Terminal"
+npm run docs:preview
+```
+
+The command copies your working files to one temporary folder, installs the lockfile dependencies there, then builds and
+serves the site from it. To check only that the site builds, run `npm run docs:build`. It works in a temporary copy the
+same way and keeps no output.
+
+To keep the built site in `docs-site/build/`, install the dependencies and build in your own checkout:
 
 ```sh title="Terminal"
 npm ci --ignore-scripts
 npm ci --ignore-scripts --prefix docs-site
-npm run docs:build
-npm run docs:preview
+npm --prefix docs-site run docs:build
 ```
 
-This local build needs no GitHub account or credential. It reads no published release, so its pages name only the
+A local build needs no GitHub account or credential. It reads no published release, so its pages name only the
 commit they were built from and link no release site or hosted page. To build with the release facts a published site
 shows, set `FABRAIK_DOCS_PUBLISHED` to a JSON list of release tags, as the publishing workflow does. With that set, a
 clone that lacks the tag of a published release stops the build, which names each missing tag. Run `git fetch --tags`,
 then build again. A shallow clone also stops it. `FABRAIK_DOCS_RELEASE`, which builds a release site, is refused
 without `FABRAIK_DOCS_PUBLISHED`.
 
-`docs:preview` serves the built `docs-site/build/` on a free local port the system assigns when it starts. Once it is listening,
-it prints the address to open: `Serving <folder> at http://127.0.0.1:<port>/`. It does not rebuild; rerun `docs:build`
-after changing an input. Previews from different worktrees each get their own port and run side by side. So a job's plan
+`docs:preview` serves on a free local port the system assigns once the build is done. When it is listening,
+it prints the address to open: `Serving <folder> at http://127.0.0.1:<port>/`. It does not rebuild; stop it and run it
+again after changing an input. Previews from different worktrees each get their own port and run side by side. So a job's plan
 [declares no exclusive resource](../.agents/skills/resume/references/pre-approved-run.md) for its preview. Ctrl+C stops
-the preview. It takes no arguments and exits with status 2 when given one. Build uses installed packages and local
+the preview and removes its temporary folder. It takes no arguments and exits with status 2 when given one. Build uses installed packages and local
 files and reads nothing from GitHub. Installation obtains the pinned dependencies from the registry. These commands supply no hosting or remote publication.
 
 The build reads the values that belong to this repository from `.agents/docs-site.json`. They are the site's name and address, and the GitHub repository its source links and release list name. They also include the brand folder with its logo and icons, and the documents it renders. Last come the sidebar and the sidebar groups that open with the agents note. No file under `docs-site/` holds any of

@@ -125,10 +125,12 @@ export function activatesHooks(script) {
 
 const LINT_PACKAGES = ['@eslint/js', 'eslint', 'globals'];
 const SWEEP_PACKAGES = ['htmlparser2', 'mdast-util-from-markdown', 'mdast-util-gfm', 'micromark-extension-gfm', 'nunjucks'];
-const COPIED_SCRIPTS = ['lint:docs', 'prepare', 'test', 'test:scripts'];
+// Each script a customer receives, by the script of this repository that holds its direct command: the public names of
+// the first and last run this repository's own composer.
+const COPIED_SCRIPTS = { 'lint:docs': 'tree:lint:docs', prepare: 'prepare', test: 'test', 'test:scripts': 'tree:test:scripts' };
 
 /** @param {{ scripts: Record<string, string> }} sourcePackage @param {readonly string[]} runtimes */
-const scriptsOf = (sourcePackage, runtimes) => ({ lint: lintScript(runtimes), ...Object.fromEntries(COPIED_SCRIPTS.map((script) => [script, sourcePackage.scripts[script]])) });
+const scriptsOf = (sourcePackage, runtimes) => ({ lint: lintScript(runtimes), ...Object.fromEntries(Object.entries(COPIED_SCRIPTS).map(([script, held]) => [script, sourcePackage.scripts[held]])) });
 
 /**
  * @param {{ engines: { node: string }, scripts: Record<string, string>, dependencies: Record<string, string>, devDependencies: Record<string, string> }} sourcePackage

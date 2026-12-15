@@ -5,15 +5,22 @@
     "node": ">=26.13.1"
   },
   "scripts": {
-    "lint": "eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs",
-    "lint:site": "tsc -p tsconfig.site.json",
-    "lint:docs": "node scripts/doc-lint.mjs",
+    "lint": "node scripts/gates/candidate.mjs run lint",
+    "lint:site": "node scripts/gates/candidate.mjs run lint:site",
+    "lint:docs": "node scripts/gates/candidate.mjs run lint:docs",
     "prepare": "git config core.hooksPath .githooks || true",
     "test": "npm run test:scripts",
-    "test:scripts": "node --test --test-concurrency=2 \"scripts/lib/*.test.mjs\"",
-    "test:installed": "node --test --test-concurrency=2 \"scripts/integration/*.test.mjs\"",
-    "docs:build": "node docs-site/build.mjs",
-    "docs:preview": "npm --prefix docs-site run serve --"
+    "test:scripts": "node scripts/gates/candidate.mjs run test:scripts",
+    "test:installed": "node scripts/gates/candidate.mjs run test:installed",
+    "docs:build": "node scripts/gates/candidate.mjs run docs:build",
+    "docs:preview": "node scripts/gates/candidate.mjs run docs:preview",
+    "tree:lint": "eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs",
+    "tree:lint:site": "tsc -p tsconfig.site.json",
+    "tree:lint:docs": "node scripts/doc-lint.mjs",
+    "tree:test:scripts": "node --test --test-concurrency=2 \"scripts/lib/*.test.mjs\"",
+    "tree:test:installed": "node --test --test-concurrency=2 \"scripts/integration/*.test.mjs\"",
+    "tree:docs:build": "node docs-site/build.mjs",
+    "tree:docs:preview": "node docs-site/build.mjs && npm --prefix docs-site run serve --"
   },
   "dependencies": {
     "htmlparser2": "10.1.0",

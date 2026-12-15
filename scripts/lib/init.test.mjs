@@ -89,10 +89,12 @@ const SOURCE_PACKAGE = `${JSON.stringify({
   engines: { node: '>=20.19.0' },
   scripts: {
     lint: 'eslint scripts',
-    'lint:docs': 'node scripts/doc-lint.mjs',
+    'lint:docs': 'node scripts/gates/candidate.mjs run lint:docs',
     prepare: 'git config core.hooksPath .githooks || true',
     test: 'npm run test:scripts',
-    'test:scripts': 'node --test "scripts/lib/*.test.mjs"',
+    'test:scripts': 'node scripts/gates/candidate.mjs run test:scripts',
+    'tree:lint:docs': 'node scripts/doc-lint.mjs',
+    'tree:test:scripts': 'node --test "scripts/lib/*.test.mjs"',
   },
   dependencies: {
     htmlparser2: '10.1.0',

@@ -232,7 +232,7 @@ test('the PowerShell check fails when PSScriptAnalyzer cannot load', { skip: pro
 });
 
 /**
- * A temporary repository wired like the real one: the real `lint` script, the two static-check scripts untracked, and
+ * A temporary repository wired like the real one: the real `tree:lint` script as `lint`, the two static-check scripts untracked, and
  * eslint and tsc stubs that always pass, so only the static checks decide. `files` are committed; a value starting with
  * `link:` is committed as a symlink (index mode 120000, no symlink privilege needed) to the path after it; on Windows its
  * working-tree copy is the plain file git writes there with core.symlinks off.
@@ -243,7 +243,7 @@ async function wireFixture(files) {
   const here = (path) => new URL(`../../${path}`, import.meta.url);
   const { scripts } = JSON.parse(await readFile(here('package.json'), 'utf8'));
   await mkdir(join(repo, 'scripts', 'lib'), { recursive: true });
-  await writeFile(join(repo, 'package.json'), JSON.stringify({ name: 'wire-fixture', private: true, scripts: { lint: scripts.lint } }));
+  await writeFile(join(repo, 'package.json'), JSON.stringify({ name: 'wire-fixture', private: true, scripts: { lint: scripts['tree:lint'] } }));
   const bin = join(repo, 'node_modules', '.bin');
   await mkdir(bin, { recursive: true });
   for (const name of ['eslint', 'tsc']) {

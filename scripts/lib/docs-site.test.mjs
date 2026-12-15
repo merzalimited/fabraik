@@ -2309,7 +2309,7 @@ test('docs preview serves each tree on its own free port and prints the address'
   const config = await canonicalConfig();
   const rootPackage = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
   const sitePackage = JSON.parse(readFileSync(path.join(root, 'docs-site/package.json'), 'utf8'));
-  assert.equal(rootPackage.scripts['docs:preview'], 'npm --prefix docs-site run serve --');
+  assert.equal(rootPackage.scripts['tree:docs:preview'], 'node docs-site/build.mjs && npm --prefix docs-site run serve --');
   assert.equal(sitePackage.scripts.serve, 'node preview.mjs');
   assert.equal(config.baseUrl, '/');
 

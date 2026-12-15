@@ -753,7 +753,7 @@ test('the quality job type checks the site browser code after the script suite e
     assert.equal(notice.run, 'echo "::notice::Site type check skipped because the merge result changes none of its inputs."');
   }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.scripts['lint:site'], 'tsc -p tsconfig.site.json');
+  assert.equal(pkg.scripts['tree:lint:site'], 'tsc -p tsconfig.site.json');
 });
 
 // The flags each suite step inserts after `--test-concurrency=2`, before the glob, where native sharding reads them.
@@ -770,8 +770,8 @@ test('quality runs package.json test:scripts in exactly two native shards with p
   const shards = Object.keys(workflow.jobs).filter((name) => name.startsWith('quality')).sort();
   assert.deepEqual(shards, ['quality_shard_1', 'quality_shard_2']);
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-  const command = pkg.scripts['test:scripts'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
-  assert.notEqual(command, pkg.scripts['test:scripts'], 'test:scripts must set --test-concurrency=2 before its glob');
+  const command = pkg.scripts['tree:test:scripts'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
+  assert.notEqual(command, pkg.scripts['tree:test:scripts'], 'tree:test:scripts must set --test-concurrency=2 before its glob');
   for (const [index, name] of shards.entries()) {
     const lane = job(name);
     assert.equal(lane.env?.TEST_SHARD, `${index + 1}/2`, `${name} shard`);
@@ -804,8 +804,8 @@ test('every installed lane runs package.json test:installed in exactly two nativ
     'installed_windows_shard_1', 'installed_windows_shard_2',
   ]);
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-  const command = pkg.scripts['test:installed'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
-  assert.notEqual(command, pkg.scripts['test:installed'], 'test:installed must set --test-concurrency=2 before its glob');
+  const command = pkg.scripts['tree:test:installed'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
+  assert.notEqual(command, pkg.scripts['tree:test:installed'], 'tree:test:installed must set --test-concurrency=2 before its glob');
   for (const name of shards) {
     const lane = job(name);
     assert.equal(lane.strategy, undefined, `${name} must be one job, not a matrix`);
@@ -1925,9 +1925,12 @@ test('the installed factory matrix covers all platforms and sample shapes', () =
   }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts.test, 'npm run test:scripts');
-  assert.equal(pkg.scripts.lint, 'eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs');
-  assert.equal(pkg.scripts['test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
-  assert.equal(pkg.scripts['test:installed'], 'node --test --test-concurrency=2 "scripts/integration/*.test.mjs"');
+  assert.equal(pkg.scripts['tree:lint'], 'eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs');
+  assert.equal(pkg.scripts['tree:test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
+  assert.equal(pkg.scripts['tree:test:installed'], 'node --test --test-concurrency=2 "scripts/integration/*.test.mjs"');
+  for (const name of ['lint', 'lint:site', 'lint:docs', 'test:scripts', 'test:installed', 'docs:build', 'docs:preview']) {
+    assert.equal(pkg.scripts[name], `node scripts/gates/candidate.mjs run ${name}`, name);
+  }
   assert.deepEqual(SAMPLES.map(({ name }) => name), ['empty', 'existing-manual', 'claude-only', 'codex-only', 'both-greptile']);
   const [empty, existingManual, claudeOnly, codexOnly, bothGreptile] = SAMPLES;
   for (const sample of [empty, existingManual, bothGreptile]) {
