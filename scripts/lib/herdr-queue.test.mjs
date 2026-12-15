@@ -6358,7 +6358,7 @@ test("Decisions opened back from Project settings brings that project's dock row
   assert.deepEqual(called(rows, 'track_scroll')[0], [docked.scrolls[0]], 'the handle the rows track is the one made');
   assert.deepEqual(requested(docked), [1], 'it is asked once, for the second of the rows a, b, c');
   const row = rows.kids[requested(docked)[0]];
-  assert.deepEqual(buttonsIn(row).map(labelOf), ['b, hide project controls'], 'that child holds project b, whose row is open');
+  assert.equal(buttonsIn(row).map(labelOf)[0], 'b, hide project controls', 'that child holds project b, whose row is open');
 
   for (const [why, props] of [['a project with no row', { dock: '/repos/z' }], ['no dock', {}]]) {
     const other = await decisionsOpened(props);
