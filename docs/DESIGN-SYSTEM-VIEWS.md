@@ -178,8 +178,9 @@ panel, and the progress fill's width changes over 200 milliseconds.
       after the saved default and its notes, or the line saying the saved default is unavailable, and before "Choose
       for this session". It opens Settings scoped to that project, and no Coordinator state disables it.
     - Close and Esc in the Settings view that it opened return to Decisions, with that project's row open and
-      "Project settings" holding the keyboard. There Close is labelled "Close settings and return to Decisions" with
-      the tooltip "Back to Decisions (Esc)". Settings opened any other way closes as before.
+      "Project settings" holding the keyboard, and the dock scrolls that row into view. There Close is labelled
+      "Close settings and return to Decisions" with the tooltip "Back to Decisions (Esc)". Settings opened any other
+      way closes as before.
     - The left-aligned row of outlined controls wraps with a 6 gap. Each control has a 24 by 24 minimum target and
       8 horizontal padding.
     - The label names its installed runtime: "Open Claude Code once" or "Open Codex once", and "Open Antigravity

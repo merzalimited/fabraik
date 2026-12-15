@@ -44,7 +44,7 @@
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { View, div, image, svg } from "gpui-kit";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
-import { v_flex, h_flex, TextView, Button, Toggle, InputState, Input, Progress, ProgressTrack, ProgressIndicator, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, TextView, Button, Toggle, InputState, Input, Progress, ProgressTrack, ProgressIndicator, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings } from "herdr";
 
@@ -1532,13 +1532,14 @@ export default class Queue extends View {
     this.selected = null;
     // Whether the Decisions dock is open, and the repositories whose dock rows show their project controls; both last only
     // for this opening, which starts with the row of the project the Decisions view's `dock` prop names, where Close in
-    // that project's Settings returns. That row's Project settings takes the keyboard when the first load shows the row.
+    // that project's Settings returns. That row's Project settings takes the keyboard when the first load shows the row, and
+    // the dock's rows scroll without following the keyboard, so the view's scroll handle brings the row into view.
     this.dockOpen = true;
     const dock = this.view === "decisions" ? props()?.dock : undefined;
     /** @type {Set<string>} */
     this.dockRows = new Set(typeof dock === "string" ? [dock] : []);
-    /** @type {{ repository: string, handle: Handle } | null} */
-    this.dockFocus = typeof dock === "string" ? { repository: dock, handle: cx.focus_handle() } : null;
+    /** @type {{ repository: string, handle: Handle, scroll: Handle } | null} */
+    this.dockFocus = typeof dock === "string" ? { repository: dock, handle: cx.focus_handle(), scroll: ScrollHandle.new() } : null;
     this.focusHandle = cx.focus_handle();
     // The Settings view's Tab trap: the view, its first control (the Decisions tab) and the end stop after its last; the
     // Edit or Collapse control that Esc gives the keyboard to as it collapses a seat; and the result a group's press ended
@@ -1656,9 +1657,13 @@ export default class Queue extends View {
     cx.spawn(async (cx) => {
       await this.load();
       cx.notify();
-      // Herdr refuses a focus during render, so the row's Project settings takes the keyboard here, once the read draws it;
-      // otherwise the view keeps it.
-      if (this.dockFocus !== null && this.state.kind === "read" && dockRepositories(this.state.cache).includes(this.dockFocus.repository)) this.dockFocus.handle.focus();
+      // Herdr refuses a focus during render, so the row's Project settings takes the keyboard here, once the read draws it,
+      // and the dock scrolls that row into view, as Herdr's scroll does not follow the keyboard; otherwise the view keeps it.
+      const row = this.dockFocus !== null && this.state.kind === "read" ? dockRepositories(this.state.cache).indexOf(this.dockFocus.repository) : -1;
+      if (this.dockFocus !== null && row >= 0) {
+        this.dockFocus.handle.focus();
+        this.dockFocus.scroll.scroll_to_item(row);
+      }
       if (this.view === "settings") {
         if (!this.closed) this.readSettings(cx);
         return;
@@ -3431,6 +3436,7 @@ export default class Queue extends View {
       .bg(blocked ? t.blocked : word === "working" ? t.working : word === "idle" ? t.idle : t.muted);
     return v_flex().flex_none().max_h("45%").gap(6).px(12).py(10).border_t(1).border_color(t.border).child(heading)
       .children(this.dockOpen ? [v_flex().id("fabraik-queue-dock-rows").flex_shrink(1).min_h(0).overflow_y_scrollbar().gap(6)
+        .when(this.dockFocus !== null, (el) => el.track_scroll(this.dockFocus?.scroll))
         .children(projects.map((project) => this.dockRow(t, project, dot)))]
         : projects.filter(({ line }) => line.blocked).map(({ repository, line }) => h_flex().items_center().gap(6).child(dot(line))
           .child(div().min_w(0).text_size(12).text_color(t.foreground).child(`${folderName(repository)}: Coordinator waiting on you`))));
