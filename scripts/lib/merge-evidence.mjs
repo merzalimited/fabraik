@@ -690,7 +690,8 @@ export function readSettingsApproval(head, { exec, repository }) {
   return readApproval(head, SETTINGS_CONTEXT, SETTINGS_DESCRIPTION, { exec: onHost, repository })?.[1] ?? null;
 }
 
-// The classifier fetched main judges a settings change by. A pull request's own copy is never read.
+// The classifier fetched main judges a settings change by, in every read that decides a merge or records an approval. A
+// pull request's own copy is never read.
 const CLASSIFIER_PATH = 'scripts/lib/runtimes.mjs';
 const REGULAR_MODES = ['100644', '100755'];
 // One line for every failure, since a git or classifier error can quote the settings bytes it read.
@@ -722,13 +723,23 @@ function treeEntries(git, commit, paths) {
   return entries;
 }
 
+// What `judge` gives for the two settings texts, or 'refused' where it throws, as CLASSIFIER_LOADER prints it.
+function judgedHere(judge, { before, after }) {
+  try {
+    return judge(before, after);
+  } catch {
+    return 'refused';
+  }
+}
+
 // The raw change of `head`'s settings file against fetched main's, or against commit `baseline`'s where it is given:
 // `none` for the same blob in regular files, both absent included; `held` for an entry that is not a regular file, or a
-// change that main's classifier judges past Tier 2 or refuses; otherwise `clear`. A change also gives main's settings
-// blob id (`none` where absent) and classifier blob id, the context its policy binds. Every failure throws
-// SETTINGS_VERDICT_UNAVAILABLE.
-/** @param {(args: string[]) => string} git @param {string} head @param {string} [baseline] @returns {{ change: 'none' } | { change: 'clear' | 'held', settings: string, classifier: string }} */
-function judgeSettingsChange(git, head, baseline) {
+// change that main's classifier, or `judge` in its place where given, judges past Tier 2 or refuses; otherwise `clear`.
+// A change also gives main's settings blob id (`none` where absent) and classifier blob id, the context its policy
+// binds. Every failure throws SETTINGS_VERDICT_UNAVAILABLE.
+/** @typedef {(before: string | undefined, after: string | undefined) => { tier: number }[]} SettingsJudge */
+/** @param {(args: string[]) => string} git @param {string} head @param {string} [baseline] @param {SettingsJudge} [judge] @returns {{ change: 'none' } | { change: 'clear' | 'held', settings: string, classifier: string }} */
+function judgeSettingsChange(git, head, baseline, judge) {
   try {
     const main = baseline ?? git(['--no-replace-objects', 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}']).trim();
     if (!COMMIT.test(main)) throw new Error('invalid fetched-main object');
@@ -742,9 +753,9 @@ function judgeSettingsChange(git, head, baseline) {
     const context = { settings: before?.oid ?? 'none', classifier: classifier.oid };
     if (nonregular) return { change: 'held', ...context };
     const text = (entry) => entry && git(['--no-replace-objects', 'cat-file', 'blob', entry.oid]);
-    const input = JSON.stringify({ source: text(classifier), before: text(before), after: text(after) });
-    const tiers = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', CLASSIFIER_LOADER],
-      { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: SETTINGS_READ_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES }));
+    const texts = { source: text(classifier), before: text(before), after: text(after) };
+    const tiers = judge ? judgedHere(judge, texts) : JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', CLASSIFIER_LOADER],
+      { input: JSON.stringify(texts), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: SETTINGS_READ_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES }));
     if (tiers === 'refused') return { change: 'held', ...context };
     if (!Array.isArray(tiers) || !tiers.every((entry) => isObject(entry) && Number.isInteger(entry.tier))) throw new Error('invalid tiers');
     return { change: tiers.some((entry) => entry.tier >= 3) ? 'held' : 'clear', ...context };
@@ -759,10 +770,14 @@ const settingsPolicy = (repository, { settings, classifier }) =>
   createHash('sha256').update(`${repository.nameWithOwner.toLowerCase()}\n${settings}\n${classifier}`).digest('hex');
 
 // The settings verdict of `head` in `repository`: its raw change, as judgeSettingsChange gives it against fetched main
-// or `baseline`, and the policy an owner's approval of it must name, null where nothing changed.
-/** @param {{ git: (args: string[]) => string, head: string, repository: { nameWithOwner: string }, baseline?: string }} input */
-export function settingsVerdict({ git, head, repository, baseline }) {
-  const judged = judgeSettingsChange(git, head, baseline);
+// or `baseline`, and the policy an owner's approval of it must name, null where nothing changed. A Home's settings
+// command passes `judge`, its own copy of the classifier, for an enrolled project, so that none of the project's code
+// runs; the policy still names main's classifier. No caller that decides a merge or records an approval passes it: where
+// the Home's release and the project's judge a change differently, the merge path still decides by main's copy, so the
+// difference can delay a merge and never let one through.
+/** @param {{ git: (args: string[]) => string, head: string, repository: { nameWithOwner: string }, baseline?: string, judge?: SettingsJudge }} input */
+export function settingsVerdict({ git, head, repository, baseline, judge }) {
+  const judged = judgeSettingsChange(git, head, baseline, judge);
   return { change: judged.change, policy: judged.change === 'none' ? null : settingsPolicy(repository, judged) };
 }
 

@@ -539,7 +539,7 @@ test('settings state and main through --project and --clone run no committed hoo
 });
 
 // Card #105 S1, claim C: the choices the panel offers, each judged against main's saved value. The table is worked by hand
-// from docs/INSTALL-SETTINGS-REFERENCE.md: "Changes past Tier 2" gives what is Tier 2 (a tightened waitForOwner,
+// from the settings manual: "Changes past Tier 2" gives what is Tier 2 (a tightened waitForOwner,
 // planApproval on, claudeReviewFallback removed, any supplementalReviewer) and "Keys" the values and their defaults.
 // new behaviour
 test('settings state: each offered project value carries the classifier\'s tier and direction, and the saved value is left out', async () => {
