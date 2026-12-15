@@ -2361,7 +2361,7 @@ test('settings pull, undo and status through --project and --clone act on the en
     assert.doesNotMatch(read.result.stdout, GREPTILE_DELTA);
     const listed = viaGh('status', replies, ['--json', ...client.pair], STATUS_GH);
     assert.equal(listed.result.status, 0, output(listed.result));
-    assert.deepEqual(JSON.parse(listed.result.stdout), { pulls: [22] });
+    assert.deepEqual(JSON.parse(listed.result.stdout), { repository: `https://github.com/${CLIENT}`, pulls: [22] });
     for (const { calls } of [read, listed]) {
       for (const { args } of calls.filter(({ args: [group] }) => group === 'pr')) assert.equal(flagValue(args, '--repo'), `github.com/${CLIENT}`, args.join(' '));
     }
@@ -2449,14 +2449,14 @@ test('settings status --json lists only this repository\'s open settings pull re
       row(5, 'settings/00000000000000aa'), row(12, 'settings/ffffffffffffffff'), row(9, 'settings/0123456789abcdef', true), row(8, 'job/105'),
       row(7, 'settings/0123456789abcde'), row(6, 'settings/0123456789abcdef0'), row(4, 'settings/0123456789ABCDEF'), row(3, 'my/settings/0123456789abcdef'),
     ], 0);
-    assert.equal(result.stdout, '{"pulls":[12,5]}\n');
+    assert.equal(result.stdout, '{"repository":"https://github.com/owner/canonical","pulls":[12,5]}\n');
     const asked = prCalls(calls, 'list');
     assert.equal(asked.length, 1, JSON.stringify(calls));
     assert.deepEqual(asked[0].args, ['pr', 'list', '--repo', `github.com/${CANONICAL}`, '--state', 'open', '--base', 'main', '--limit', '1000', '--json', 'number,headRefName,isCrossRepository']);
     assert.deepEqual(calls.filter(({ args: [group, verb] }) => !['repo view', 'pr list'].includes(`${group} ${verb}`)), []);
     assert.equal(refsOf(ok, repo), before, 'a ref moved');
-    assert.equal(list([], 0).result.stdout, '{"pulls":[]}\n');
-    assert.equal(list([...Array(998).keys()].map((at) => row(at + 2, 'job/1')).concat(row(1)), 0).result.stdout, '{"pulls":[1]}\n', '999 rows are a whole list');
+    assert.equal(list([], 0).result.stdout, '{"repository":"https://github.com/owner/canonical","pulls":[]}\n');
+    assert.equal(list([...Array(998).keys()].map((at) => row(at + 2, 'job/1')).concat(row(1)), 0).result.stdout, '{"repository":"https://github.com/owner/canonical","pulls":[1]}\n', '999 rows are a whole list');
 
     for (const [label, listed] of /** @type {[string, unknown][]} */ ([
       ['a number that is text', [row(5), row('6')]],

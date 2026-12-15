@@ -2186,6 +2186,71 @@ test("queue settings-read passes each project's choices and values, keeps an old
   }
 });
 
+// Card #105 review repair R2b: a project whose reader prints choices has every panel value present and well formed and no
+// choice twice; any other is that project's problem line, the others still read, and no `choices` still reads whatever its
+// `settings` hold.
+// new behaviour
+test('queue settings-read refuses a panel value that is missing or malformed and a choice offered twice, keeping the other projects', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const document = JSON.parse(stubState({ cap: 3 }));
+  const PANEL_SETTINGS = {
+    waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-sonnet-5-5-high' },
+    supplementalReviewer: null, greptile: true, herdr: false, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+  };
+  const CHOICES = [
+    { key: 'waitForOwner', value: 'always', tier: 2, direction: 'tighten' },
+    { key: 'planApproval', value: false, tier: 3, direction: 'loosen' },
+    { key: 'claudeReviewFallback', value: null, tier: 2, direction: 'tighten' },
+  ];
+  const withProject = (change) => JSON.stringify({ ...document, project: { ...document.project, ...change } });
+  const full = (change = {}) => withProject({ settings: PANEL_SETTINGS, choices: CHOICES, ...change });
+  const [good, older] = ['good', 'older'].map((name) => join(base, name));
+  installSettingsReader(good, record, [{ command: 'state', stdout: full() }]);
+  // No `choices`: the project reads, whatever its `settings` hold.
+  installSettingsReader(older, record, [{ command: 'state', stdout: withProject({ settings: { waitForOwner: 'sometimes', herdr: 'yes' } }) }]);
+  const settingsWith = (change) => ({ settings: { ...PANEL_SETTINGS, ...change } });
+  const without = (key) => ({ settings: Object.fromEntries(Object.entries(PANEL_SETTINGS).filter(([name]) => name !== key)) });
+  const MODEL_NUMBER = { runtime: 'antigravity', model: 5 };
+  const malformed = {
+    settingsLeftOut: { settings: undefined },
+    ...Object.fromEntries(Object.keys(PANEL_SETTINGS).map((key) => [`${key}Missing`, without(key)])),
+    waitForOwnerUnknown: settingsWith({ waitForOwner: 'sometimes' }),
+    planApprovalText: settingsWith({ planApproval: 'true' }),
+    claudeReviewFallbackNumericModel: settingsWith({ claudeReviewFallback: MODEL_NUMBER }),
+    claudeReviewFallbackText: settingsWith({ claudeReviewFallback: 'claude-opus-5-5-high' }),
+    supplementalReviewerText: settingsWith({ supplementalReviewer: 'antigravity' }),
+    supplementalReviewerNumericModel: settingsWith({ supplementalReviewer: MODEL_NUMBER }),
+    greptileText: settingsWith({ greptile: 'yes' }),
+    herdrNull: settingsWith({ herdr: null }),
+    docSweepNumber: settingsWith({ docSweep: 1 }),
+    docsSiteUnknown: settingsWith({ docsSite: 'remote' }),
+    crossFamilyReviewText: settingsWith({ crossFamilyReview: 'true' }),
+    choiceTwice: { choices: [...CHOICES, { ...CHOICES[0], tier: 3 }] },
+    planApprovalChoiceText: { choices: [{ key: 'planApproval', value: 'true', tier: 3, direction: 'loosen' }] },
+    waitForOwnerChoiceTrue: { choices: [{ key: 'waitForOwner', value: true, tier: 2, direction: 'tighten' }] },
+  };
+  const folders = Object.entries(malformed).map(([name, change]) => {
+    const folder = join(base, name);
+    installSettingsReader(folder, record, [{ command: 'state', stdout: full(change) }]);
+    return [name, folder];
+  });
+  const { home } = releasedHome(t, [good, older, ...folders.map(([, folder]) => folder)]);
+
+  const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const projects = JSON.parse(read.stdout).projects;
+  const byRepository = (repository) => projects.find((project) => project.repository === repository);
+  const shownOf = ({ problem, seats, choices, values }) => ({ problem, seats, choices, values });
+  assert.deepEqual(shownOf(byRepository(good)), { problem: undefined, seats: stubSeats(60), choices: CHOICES, values: { ...PANEL_SETTINGS, runtimes: ['claude', 'codex'] } },
+    'the good project still prints all');
+  assert.deepEqual({ problem: byRepository(older).problem, choices: byRepository(older).choices, values: byRepository(older).values }, { problem: undefined, choices: undefined, values: undefined },
+    "a reader that prints no choices still reads, whatever its settings hold");
+  const refused = { problem: NO_DOCUMENT, seats: undefined, choices: undefined, values: undefined };
+  assert.deepEqual(Object.fromEntries(folders.map(([name, folder]) => [name, shownOf(byRepository(folder))])),
+    Object.fromEntries(folders.map(([name]) => [name, refused])), 'each bad project is its problem line with no seats, choices or values');
+});
+
 // new behaviour
 test('queue settings-save and settings-pull map each project choice and refuse any other operand before running anything', (t) => {
   const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
@@ -2366,7 +2431,9 @@ function pullsReader({ record, events, list, reads, gate }) {
   ].join('\n');
 }
 
-const pullUrl = (number) => `https://github.com/standin/settings/pull/${number}`;
+const PULLS_REPOSITORY = 'https://github.com/standin/settings';
+const pullUrl = (number) => `${PULLS_REPOSITORY}/pull/${number}`;
+const pullList = (pulls) => ({ stdout: `${JSON.stringify({ repository: PULLS_REPOSITORY, pulls })}\n` });
 const pullDoc = (number, fields = {}) => ({
   number, url: pullUrl(number), state: 'pending', hold: 'owed', changes: [{ key: 'planApproval', from: false, to: true }], ...fields,
 });
@@ -2384,7 +2451,7 @@ test('queue settings-pulls reads named then listed pull requests four at a time,
   const FALLBACK_TO = { runtime: 'antigravity', model: 'claude-opus-5-5-high' };
   const install = (folder, recorded, options) => {
     mkdirSync(join(folder, 'scripts'), { recursive: true });
-    writeFileSync(join(folder, 'scripts', 'settings.mjs'), pullsReader({ record: recorded, events, list: { stdout: '{"pulls":[]}\n' }, gate: null, ...options }));
+    writeFileSync(join(folder, 'scripts', 'settings.mjs'), pullsReader({ record: recorded, events, list: pullList([]), gate: null, ...options }));
   };
   const reads = {
     1: pullReply(pullDoc(1, { changes: [{ key: 'waitForOwner', from: 'always', to: 'when-needed' },
@@ -2445,7 +2512,7 @@ test('queue settings-pulls reads named then listed pull requests four at a time,
   const gated = join(base, 'gated');
   // Each read answers with its own number's document.
   const gatedReads = Object.fromEntries(ORDER.map((number) => [number, pullReply(pullDoc(number))]));
-  install(gated, join(base, 'gated.jsonl'), { list: { stdout: `${JSON.stringify({ pulls: LISTED })}\n` }, gate: ORDER, reads: gatedReads });
+  install(gated, join(base, 'gated.jsonl'), { list: pullList(LISTED), gate: ORDER, reads: gatedReads });
   const { home: gatedHome } = releasedHome(t, [gated]);
   const many = spawnSync(process.execPath, [QUEUE, 'settings-pulls', gated, '20', '--home', gatedHome], { encoding: 'utf8' });
   assert.equal(many.status, 0, many.stderr);
@@ -2467,7 +2534,7 @@ test('queue settings-pulls reads named then listed pull requests four at a time,
 
   // Through the Home that enrolls the clone, with the pair on every call; a failed list is the command's failure.
   writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
-  install(route.homeRepository, record, { list: { stdout: '{"pulls":[7,6,5]}\n' }, reads: Object.fromEntries([5, 6, 7].map((number) => [number, pullReply(pullDoc(number))])) });
+  install(route.homeRepository, record, { list: pullList([7, 6, 5]), reads: Object.fromEntries([5, 6, 7].map((number) => [number, pullReply(pullDoc(number))])) });
   install(route.clone, productRecord, { reads });
   const before = recordedCalls(record).length;
   const enrolled = queue(route.clone, '5');
@@ -2492,6 +2559,136 @@ test('queue settings-pulls reads named then listed pull requests four at a time,
   assert.equal(elsewhere.status, 1, elsewhere.stderr);
   assert.ok(elsewhere.stderr.includes(`the machine record does not list ${unlisted}`), elsewhere.stderr);
   assert.equal(recordedCalls(record).length, afterList, 'a refused shape and an unlisted repository run no settings reader');
+});
+
+// Card #105 review repair R2a: each link lies under the repository address the list names and each value and hold is one its
+// setting and state can have; one bad row is its number and the no-document sentence, its siblings printed whole.
+// new behaviour
+test('queue settings-pulls ties each link to the listed repository and refuses a value or hold its setting cannot have, keeping the valid rows', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  const FALLBACK = { runtime: 'antigravity', model: 'claude-opus-5-5-high' };
+  const REVIEWER = { runtime: 'antigravity', model: 'gemini-3-pro' };
+  const change = (key, from, to) => ({ changes: [{ key, from, to }] });
+  const own = (number) => pullUrl(number);
+  // Valid rows: all ten keys with a right value, the fallback and reviewer null and set, and hold `unknown`.
+  /** @type {Record<number, object>} */
+  const valid = {
+    1: { hold: 'unknown', changes: [{ key: 'waitForOwner', from: 'always', to: 'on-screen' }, { key: 'planApproval', from: false, to: true }] },
+    2: { changes: [{ key: 'claudeReviewFallback', from: null, to: FALLBACK }, { key: 'supplementalReviewer', from: null, to: REVIEWER }] },
+    3: { changes: [{ key: 'claudeReviewFallback', from: FALLBACK, to: null }, { key: 'supplementalReviewer', from: REVIEWER, to: null }] },
+    4: { changes: [{ key: 'greptile', from: false, to: true }, { key: 'herdr', from: true, to: false }, { key: 'docSweep', from: false, to: true }] },
+    5: { changes: [{ key: 'docsSite', from: 'off', to: 'online' }, { key: 'crossFamilyReview', from: false, to: true }, { key: 'runtimes', from: ['claude'], to: ['claude', 'codex'] }] },
+    6: { state: 'applied', hold: null, ...change('docsSite', 'local', 'off') },
+  };
+  /** @type {Record<number, object>} */
+  const bad = {
+    7: { url: [own(7)] }, 8: { url: `${own(8)}/files` }, 9: { url: 9 }, 10: { url: undefined },
+    11: { url: `https://example.com/standin/settings/pull/11` }, 12: { url: 'https://github.com/other/settings/pull/12' },
+    13: { url: 'https://github.com/standin/other/pull/13' }, 14: { url: 'https://github.com:8443/standin/settings/pull/14' },
+    15: { hold: null }, 16: { state: 'applied', hold: 'owed' },
+    17: change('waitForOwner', 'sometimes', 'always'), 18: change('planApproval', false, 'true'),
+    19: change('claudeReviewFallback', { runtime: 'antigravity', model: 5 }, null), 20: change('supplementalReviewer', null, 'antigravity'),
+    21: change('greptile', 'true', true), 22: change('herdr', true, 1), 23: change('docSweep', null, true),
+    24: change('docsSite', 'off', 'remote'), 25: change('crossFamilyReview', 'yes', true),
+    26: change('runtimes', ['claude'], []), 27: change('runtimes', ['claude'], ['claude', 'claude']),
+    28: change('runtimes', ['claude', 'gemini'], ['claude']), 29: change('runtimes', ['claude'], 'claude'),
+    30: { changes: [{ key: 'planApproval', from: false, to: true }, { key: 'planApproval', from: true, to: false }] },
+    // Last, so that the command failing on it hides only its own batch.
+    31: { url: { toString: 1 } },
+  };
+  const rows = { ...valid, ...bad };
+  const reads = Object.fromEntries(Object.entries(rows).map(([number, fields]) => [number, pullReply(pullDoc(Number(number), fields))]));
+  const install = (folder, recorded, list) => {
+    mkdirSync(join(folder, 'scripts'), { recursive: true });
+    writeFileSync(join(folder, 'scripts', 'settings.mjs'), pullsReader({ record: recorded, events: join(base, 'events.log'), list, reads, gate: null }));
+  };
+  install(listed, record, pullList([]));
+  const { home } = releasedHome(t, [listed]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, 'settings-pulls', ...args, '--home', home], { encoding: 'utf8' });
+
+  const numbers = Object.keys(rows);
+  const seen = {};
+  for (let at = 0; at < numbers.length; at += 12) {
+    const batch = numbers.slice(at, at + 12);
+    const run = queue(listed, ...batch);
+    const printed = run.status === 0 ? Object.fromEntries(JSON.parse(run.stdout).pulls.map((row) => [row.number, row])) : {};
+    for (const number of batch) seen[number] = run.status === 0 ? printed[number] : `the command failed: ${run.stderr.trim().split('\n')[0]}`;
+  }
+  const expected = Object.fromEntries(numbers.map((number) => [number, Object.hasOwn(valid, number)
+    ? pullDoc(Number(number), valid[number]) : { number: Number(number), problem: NO_DOCUMENT }]));
+  assert.deepEqual(seen, expected, 'each bad row is its number and the no-document sentence, each valid row of its batch printed whole');
+
+  // A list without a valid address is the command's failure, and no pull request is read.
+  const lists = {
+    noRepository: { pulls: [] }, repositoryArray: { repository: [PULLS_REPOSITORY], pulls: [] }, http: { repository: 'http://github.com/standin/settings', pulls: [] },
+    thirdPart: { repository: `${PULLS_REPOSITORY}/extra`, pulls: [] }, script: { repository: 'javascript:alert(1)', pulls: [] },
+  };
+  const outcomes = {};
+  for (const [name, list] of Object.entries(lists)) {
+    const folder = join(base, name);
+    const recorded = join(base, `${name}.jsonl`);
+    install(folder, recorded, { stdout: `${JSON.stringify(list)}\n` });
+    const { home: listHome } = releasedHome(t, [folder]);
+    const run = spawnSync(process.execPath, [QUEUE, 'settings-pulls', folder, '1', '--home', listHome], { encoding: 'utf8' });
+    outcomes[name] = { status: run.status, stdout: run.stdout, said: run.stderr.includes(NO_DOCUMENT), calls: recordedCalls(recorded).length };
+  }
+  assert.deepEqual(outcomes, Object.fromEntries(Object.keys(lists).map((name) => [name, { status: 1, stdout: '', said: true, calls: 1 }])),
+    'each list without a valid repository fails with the no-document sentence after the one list read');
+});
+
+// Card #105 review repair R2c: nothing a broken reader printed is shown for pull, undo or the pull list, and a push that may
+// have landed is told apart from a refusal.
+// new behaviour
+test('queue settings-pull, settings-undo and settings-pulls never show what a broken reader printed, and tell a push that may have landed from a refusal', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  const failing = join(base, 'failing');
+  const MARKER = 'PRIVATE-MARKER-7316';
+  const [BROKEN, PUSHED, REFUSED, USAGE_EXIT] = ['a1', 'b2', 'c3', 'd4'].map((pair) => pair.repeat(20));
+  const NOT_PUSHED = 'settings: settings/0123456789abcdef could not be pushed to owner/project, so no pull request was opened; check for that branch before running pull again.';
+  const REFUSAL = 'settings: refused for a stated reason';
+  const USAGE_TEXT = 'usage: node scripts/settings.mjs pull <key>=<value>...';
+  const refusal = { status: 1, stdout: `${MARKER} raw out\n`, stderr: `${MARKER} before\n${REFUSAL}\n${MARKER} after\n` };
+  const replies = [
+    { command: 'pull', arg: 'planApproval=true', status: 1, stdout: `${MARKER}\n`, stderr: `${MARKER}\n` },
+    { command: 'undo', arg: BROKEN, status: 1, stdout: `${MARKER}\n`, stderr: `${MARKER}\n` },
+    { command: 'pull', arg: 'planApproval=false', status: 1, stderr: `Checking main\n${NOT_PUSHED}\n` },
+    { command: 'undo', arg: PUSHED, status: 1, stderr: `Checking main\n${NOT_PUSHED}\n` },
+    { command: 'pull', arg: 'waitForOwner=always', ...refusal },
+    { command: 'undo', arg: REFUSED, ...refusal },
+    { command: 'pull', arg: 'waitForOwner=on-screen', status: 2, stderr: `${USAGE_TEXT}\n` },
+    { command: 'undo', arg: USAGE_EXIT, status: 2, stderr: `${USAGE_TEXT}\n` },
+  ];
+  installSettingsReader(listed, record, replies);
+  mkdirSync(join(failing, 'scripts'), { recursive: true });
+  writeFileSync(join(failing, 'scripts', 'settings.mjs'), pullsReader({ record, events: join(base, 'events.log'), gate: null, reads: {},
+    list: { status: 1, stdout: `${MARKER}\n`, stderr: `${MARKER}\n` } }));
+  const { home } = releasedHome(t, [listed, failing]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8' });
+  const UNSURE = '{"pull":null,"unsure":true}';
+
+  const outcome = (run, status, stdout, sentence) => ({ run, status, stdout, sentence });
+  const cases = {
+    pullMarker: outcome(queue('settings-pull', listed, 'planApproval=true'), 0, UNSURE, null),
+    undoMarker: outcome(queue('settings-undo', listed, BROKEN), 0, UNSURE, null),
+    listMarker: outcome(queue('settings-pulls', failing), 1, '', NO_DOCUMENT),
+    pullNotPushed: outcome(queue('settings-pull', listed, 'planApproval=false'), 0, UNSURE, null),
+    undoNotPushed: outcome(queue('settings-undo', listed, PUSHED), 0, UNSURE, null),
+    pullRefused: outcome(queue('settings-pull', listed, 'waitForOwner=always'), 1, '', REFUSAL),
+    undoRefused: outcome(queue('settings-undo', listed, REFUSED), 1, '', REFUSAL),
+    pullUsage: outcome(queue('settings-pull', listed, 'waitForOwner=on-screen'), 1, '', OLDER_RELEASE),
+    undoUsage: outcome(queue('settings-undo', listed, USAGE_EXIT), 1, '', OLDER_RELEASE),
+  };
+  const observed = Object.fromEntries(Object.entries(cases).map(([name, { run, sentence }]) => [name, {
+    status: run.status, stdout: run.stdout.trim(), shown: [MARKER, USAGE_TEXT].filter((text) => run.stdout.includes(text) || run.stderr.includes(text)),
+    said: sentence === null ? null : run.stderr.includes(sentence),
+  }]));
+  const expected = Object.fromEntries(Object.entries(cases).map(([name, { status, stdout, sentence }]) => [name,
+    { status, stdout, shown: [], said: sentence === null ? null : true }]));
+  assert.deepEqual(observed, expected, 'no marker or usage text is shown; a push that may have landed is the unsure outcome and a refusal is its line');
 });
 
 // new behaviour
