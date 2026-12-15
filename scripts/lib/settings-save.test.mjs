@@ -2635,6 +2635,51 @@ test('ANTI-REGRESSION: every command of an enrolled project refuses a clone whos
   assert.deepEqual(problems, []);
 }));
 
+// Card #105 review repair R5a: an enrolled project's origin is judged in the git environment its commands run in, so git
+// configuration only the calling process carries cannot name the right repository while a command's git reaches another.
+// new behaviour
+test('ANTI-REGRESSION: every command of an enrolled project refuses a clone whose origin only git\'s inherited configuration names rightly', () => withSaveRemote({ canonical: true }, (fixture) => {
+  const { root, env, ok, repo: home, remote: homeRemote, viaGh } = fixture;
+  const client = enrollProject(fixture);
+  const receipt = pushReceipt(client);
+  const head = settingsCommit(client, [receipt], { settings: settingsText({ planApproval: true, waitForOwner: 'when-needed' }), message: 'held proposal' });
+  publish(client, head, 'refs/pull/7/head');
+  const other = join(root, 'Elsewhere', 'Client');
+  ok(root, ['init', '-q', '--bare', '-b', 'main', other]);
+  ok(client.repo, ['push', '-q', other, `${receipt}:refs/heads/main`, `${head}:refs/pull/7/head`]);
+  const everyRef = () => [homeRemote, client.remote, other, home, client.repo].map((folder) => refsOf(ok, folder));
+
+  // Git takes the longest match, so the inherited rewrite wins wherever it is read.
+  ok(client.repo, ['config', 'url.git@github.com:Elsewhere/.insteadOf', 'git@github.com:Standin/']);
+  const inherited = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.git@github.com:${CLIENT}.insteadOf`, GIT_CONFIG_VALUE_0: `git@github.com:${CLIENT}` };
+  const originOf = () => ok(client.repo, ['remote', 'get-url', 'origin']);
+  const untouched = everyRef();
+  const without = originOf();
+  Object.assign(env, inherited);
+  assert.deepEqual({ with: originOf(), without }, { with: `git@github.com:${CLIENT}`, without: 'git@github.com:Elsewhere/Client' }, 'the fixture: only the inherited configuration names the listed repository');
+
+  const replies = { name: 'Elsewhere/Client', number: 8, pulls: { 7: openPull(head) }, listed: [{ number: 7, headRefName: 'settings/0123456789abcdef', isCrossRepository: false }] };
+  const problems = [];
+  for (const [verb, args, script] of /** @type {[string, string[], string][]} */ ([
+    ['state', [], PULL_GH],
+    ['main', ['waitForOwner=always'], PULL_GH],
+    ['pull', ['waitForOwner=when-needed'], PULL_GH],
+    ['undo', [receipt], PULL_GH],
+    ['status', ['--pull=7'], STATUS_GH],
+    ['status', ['--json'], STATUS_GH],
+  ])) {
+    const label = `${verb} ${args.join(' ')}`.trim();
+    const { result, calls } = viaGh(verb, replies, [...args, ...client.pair], script);
+    if (result.status !== 1) problems.push(`${label}: exit ${result.status}, not 1`);
+    if (result.stdout !== '') problems.push(`${label}: printed ${JSON.stringify(result.stdout)}`);
+    if (!result.stderr.split('\n').some((line) => line.startsWith('settings: ') && line.includes(CLIENT))) problems.push(`${label}: no settings: line naming ${CLIENT}: ${JSON.stringify(result.stderr)}`);
+    if (calls.length > 0) problems.push(`${label}: gh was called ${JSON.stringify(calls)}`);
+  }
+  for (const name of Object.keys(inherited)) delete env[name];
+  if (!everyRef().every((refs, at) => refs === untouched[at])) problems.push(`a ref moved: ${JSON.stringify(untouched)} -> ${JSON.stringify(everyRef())}`);
+  assert.deepEqual(problems, []);
+}));
+
 // Claim R1c. The hold is read with the running copy's classifier, so where the project's own main carries another one the
 // hold is unknown, for a held change and for one nothing holds alike, and the text form says whose rule decides.
 // new behaviour
@@ -2682,4 +2727,37 @@ test('settings status says the hold is unknown where an enrolled project\'s own 
   assert.deepEqual(jsonOf(41, { state: 'CLOSED', head: heldNow }), report(41, 'closed', null, waiting), 'a closed pull request');
   const closed = textOf(41, { state: 'CLOSED', head: heldNow });
   assert.ok(!closed.includes(DIFFERS), `a closed pull request: ${closed.join('\n')}`);
+}));
+
+// Card #105 review repair R5c: where the project's own classifier differs the hold is unknown whatever was approved, so no
+// approval is read and GitHub's failing status read cannot fail the command.
+// new behaviour
+test('settings status says the hold is unknown without reading an approval where an enrolled project\'s own classifier differs', () => withSaveRemote({ canonical: true }, (fixture) => {
+  const { viaGh } = fixture;
+  const client = enrollProject(fixture, { classifier: `${readFileSync(join(ROOT, 'scripts/lib/runtimes.mjs'), 'utf8')}// differs from the release's\n` });
+  const head = settingsCommit(client, [client.main()], { settings: settingsText({ waitForOwner: 'when-needed' }), message: 'held proposal' });
+  publish(client, head, 'refs/pull/51/head');
+  const read = (form) => {
+    const { result, calls } = viaGh('status', { name: CLIENT, pulls: { 51: openPull(head) }, statuses: { [head]: null } }, [...form, '--pull=51', ...client.pair], STATUS_GH);
+    return { result, statusReads: calls.filter(({ args }) => args.some((arg) => /\/commits\/[0-9a-f]+\/status/.test(arg))).length };
+  };
+  const json = read(['--json']);
+  const text = read([]);
+  const lines = text.result.stdout.split('\n');
+  assert.deepEqual({
+    json: { exit: json.result.status, document: json.result.status === 0 ? JSON.parse(json.result.stdout) : output(json.result), statusReads: json.statusReads },
+    text: {
+      exit: text.result.status,
+      hold: lines.includes('Pull request #51: pending; hold: unknown'),
+      decides: lines.includes('This project\'s own main decides whether an approval is needed: its settings rule differs from this release\'s.'),
+      statusReads: text.statusReads,
+    },
+  }, {
+    json: {
+      exit: 0,
+      document: { number: 51, url: `https://github.com/${CLIENT}/pull/51`, state: 'pending', hold: 'unknown', changes: [{ key: 'waitForOwner', from: 'on-screen', to: 'when-needed' }] },
+      statusReads: 0,
+    },
+    text: { exit: 0, hold: true, decides: true, statusReads: 0 },
+  }, `the text form printed: ${output(text.result)}`);
 }));

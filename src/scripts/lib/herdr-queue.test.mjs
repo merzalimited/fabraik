@@ -2638,6 +2638,118 @@ test('queue settings-pulls ties each link to the listed repository and refuses a
     'each list without a valid repository fails with the no-document sentence after the one list read');
 });
 
+// Card #105 review repair R5e: a pull request is left out as changing no setting, or shown, only on a whole reply; only one
+// merged but not read back may name no change.
+// new behaviour
+test('queue settings-pulls shows a pull request or leaves it out only on a whole reply', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const listed = join(base, 'listed');
+  const LEFT_OUT = 'left out';
+  const nothing = (number, fields = {}) => pullReply(pullDoc(number, { state: 'no-settings-change', hold: null, changes: [], ...fields }), { status: 1 });
+  const refused = (number) => ({ number, problem: NO_DOCUMENT });
+  const unread = pullDoc(16, { state: 'merged-not-read-back', hold: null, changes: [] });
+  /** @type {Record<number, [object, unknown]>} */
+  const rows = {
+    1: [nothing(1), LEFT_OUT],
+    2: [pullReply({ state: 'no-settings-change' }, { status: 1 }), refused(2)],
+    3: [nothing(3, { number: 99 }), refused(3)],
+    4: [nothing(4, { number: undefined }), refused(4)],
+    5: [nothing(5, { url: 'https://github.com/standin/other/pull/5' }), refused(5)],
+    6: [nothing(6, { url: undefined }), refused(6)],
+    7: [nothing(7, { hold: 'owed' }), refused(7)],
+    8: [nothing(8, { hold: undefined }), refused(8)],
+    9: [nothing(9, { changes: [{ key: 'planApproval', from: false, to: true }] }), refused(9)],
+    10: [nothing(10, { changes: undefined }), refused(10)],
+    11: [nothing(11, { changes: {} }), refused(11)],
+    12: [nothing(12, { url: pullUrl(13) }), refused(12)],
+    13: [pullReply(pullDoc(13, { changes: [] })), refused(13)],
+    14: [pullReply(pullDoc(14, { state: 'applied', hold: null, changes: [] })), refused(14)],
+    15: [pullReply(pullDoc(15, { state: 'closed', hold: null, changes: [] })), refused(15)],
+    16: [pullReply(unread), unread],
+  };
+  const reads = Object.fromEntries(Object.entries(rows).map(([number, [reply]]) => [number, reply]));
+  mkdirSync(join(listed, 'scripts'), { recursive: true });
+  writeFileSync(join(listed, 'scripts', 'settings.mjs'), pullsReader({ record: join(base, 'settings.jsonl'), events: join(base, 'events.log'), list: pullList([]), reads, gate: null }));
+  const { home } = releasedHome(t, [listed]);
+
+  const numbers = Object.keys(rows);
+  const seen = {};
+  for (let at = 0; at < numbers.length; at += 12) {
+    const batch = numbers.slice(at, at + 12);
+    const run = spawnSync(process.execPath, [QUEUE, 'settings-pulls', listed, ...batch, '--home', home], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const printed = new Map(JSON.parse(run.stdout).pulls.map((row) => [String(row.number), row]));
+    for (const number of batch) seen[number] = printed.get(number) ?? LEFT_OUT;
+  }
+  assert.deepEqual(seen, Object.fromEntries(Object.entries(rows).map(([number, [, expected]]) => [number, expected])),
+    'only a whole reply with no change is left out, and only one merged but not read back is shown with none');
+});
+
+// Card #105 review repair R5f: a reviewer runs on Antigravity, the Claude fallback on a model its own schema lists, so the
+// queue command refuses any other, held, offered or proposed.
+// new behaviour
+test('queue settings-read and settings-pulls refuse a reviewer the reader does not support', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const document = JSON.parse(stubState({ cap: 3 }));
+  const LISTED = 'claude-opus-5-5-high';
+  const FALLBACK = { runtime: 'antigravity', model: LISTED };
+  const REVIEWER = { runtime: 'antigravity', model: 'a-model-in-no-list' };
+  const SETTINGS = {
+    waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: FALLBACK, supplementalReviewer: REVIEWER,
+    greptile: true, herdr: false, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+  };
+  const offer = (key, value) => ({ key, value, tier: 3, direction: null });
+  const CHOICES = [
+    { ...offer('claudeReviewFallback', null), direction: 'tighten' }, { ...offer('claudeReviewFallback', 'claude-sonnet-5-5-low'), direction: 'change' },
+    offer('supplementalReviewer', null), offer('supplementalReviewer', 'antigravity'),
+  ];
+  const state = ({ settings = {}, choices = CHOICES, schema = {} }) => JSON.stringify({
+    ...document, schema: { ...document.schema, ...schema }, project: { ...document.project, settings: { ...SETTINGS, ...settings }, choices },
+  });
+  const unsupported = {
+    fallbackOnCodex: { settings: { claudeReviewFallback: { ...FALLBACK, runtime: 'codex' } } },
+    reviewerOnCodex: { settings: { supplementalReviewer: { ...REVIEWER, runtime: 'codex' } } },
+    // A model another project's schema lists, but not this one's.
+    fallbackModelNotListed: { schema: { claudeFallbackModels: STUB_SCHEMA.claudeFallbackModels.filter((model) => model !== LISTED) } },
+    fallbackOfferedNotListed: { choices: [offer('claudeReviewFallback', 'claude-haiku-5-5-low')] },
+    reviewerOfferedOnCodex: { choices: [offer('supplementalReviewer', 'codex')] },
+  };
+  const folders = Object.entries({ good: {}, ...unsupported }).map(([name, change]) => {
+    const folder = join(base, name);
+    installSettingsReader(folder, record, [{ command: 'state', stdout: state(change) }]);
+    return [name, folder];
+  });
+  const pulls = join(base, 'pulls');
+  const change = (number, key, to) => pullDoc(number, { changes: [{ key, from: null, to }] });
+  const onCodex = [change(1, 'claudeReviewFallback', { ...FALLBACK, runtime: 'codex' }), change(2, 'supplementalReviewer', { ...REVIEWER, runtime: 'codex' })];
+  const onAntigravity = [change(3, 'claudeReviewFallback', FALLBACK), change(4, 'supplementalReviewer', REVIEWER)];
+  mkdirSync(join(pulls, 'scripts'), { recursive: true });
+  writeFileSync(join(pulls, 'scripts', 'settings.mjs'), pullsReader({
+    record: join(base, 'pulls.jsonl'), events: join(base, 'events.log'), list: pullList([]), gate: null,
+    reads: Object.fromEntries([...onCodex, ...onAntigravity].map((row) => [row.number, pullReply(row)])),
+  }));
+  const { home } = releasedHome(t, folders.map(([, folder]) => folder));
+  const { home: pullsHome } = releasedHome(t, [pulls]);
+
+  const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const projects = JSON.parse(read.stdout).projects;
+  const shown = Object.fromEntries(folders.map(([name, folder]) => {
+    const { problem, choices, values } = projects.find(({ repository }) => repository === folder);
+    return [name, { problem, choices, values }];
+  }));
+  const run = spawnSync(process.execPath, [QUEUE, 'settings-pulls', pulls, '1', '2', '3', '4', '--home', pullsHome], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual({ projects: shown, pulls: JSON.parse(run.stdout).pulls }, {
+    projects: {
+      good: { problem: undefined, choices: CHOICES, values: { ...SETTINGS, runtimes: ['claude', 'codex'] } },
+      ...Object.fromEntries(Object.keys(unsupported).map((name) => [name, { problem: NO_DOCUMENT, choices: undefined, values: undefined }])),
+    },
+    pulls: [{ number: 1, problem: NO_DOCUMENT }, { number: 2, problem: NO_DOCUMENT }, ...onAntigravity],
+  }, 'a reviewer outside what the reader supports is the no-document problem, and a supported one is printed whole');
+});
+
 // Card #105 review repair R2c: nothing a broken reader printed is shown for pull, undo or the pull list, and a push that may
 // have landed is told apart from a refusal.
 // new behaviour
@@ -12504,6 +12616,44 @@ test("Tab in Settings asks for the focused control's own row, and every row of t
   assert.deepEqual(problems, [], 'every row asks for its own index, each Tab asks for the focused control\'s row, and no id moves');
 });
 
+// Card #105 review repair R5h: a group's pull request lines are separate rows of the column, so Tab onto one brings that
+// line into view, however many the group holds.
+// new behaviour
+test('each pull request line of a group is its own row and scrolls itself into view', async () => {
+  const GATES = [12, 3, 8];
+  const ADDONS = [9, 14, 5];
+  const gate = (number) => pullDoc(number, { changes: [{ key: 'waitForOwner', from: 'on-screen', to: 'when-needed' }] });
+  const addon = (number) => addonPull(number, ['herdr', true, false]);
+  const host = await projectScene(() => choiceRead(ADD_MAIN), {
+    'settings-pulls': () => printed({ pulls: GATES.flatMap((number, at) => [gate(number), addon(ADDONS[at])]) }),
+  });
+  // A staged choice draws the foot of Owner gates; Add-ons always has one.
+  await pick(host, 'Wait for you', 'Always');
+  const tree = host.render();
+  const scrolling = nodeWithId(tree, SETTINGS_SCROLL_ID);
+  const problems = revealProblems(host, tree, scrolling, 'three pull requests in each group');
+  const handle = called(scrolling, 'track_scroll').at(-1)?.[0];
+  const viewsIn = (kid) => controlsIn(kid).map((node) => Number(/^View pull request #(\d+)$/.exec(labelOf(node) ?? spoken(node))?.[1])).filter((number) => !Number.isNaN(number));
+  const rowOf = (node) => scrolling.kids.findIndex((kid) => contains(kid, node));
+  const lines = [...GATES, ...ADDONS].map((number) => {
+    const row = rowOf(action(tree, `View pull request #${number}`));
+    handle.requests.length = 0;
+    revealOf(scrolling.kids[row])?.({ action: REVEAL }, host.cx);
+    return { number, rowHolds: viewsIn(scrolling.kids[row]), asksForItself: handle.requests.join() === String(row) };
+  });
+  // Each group's lines in the order drawn, then whether its foot stands in a later row than them all.
+  const drawn = (group, foot) => ({
+    order: scrolling.kids.flatMap(viewsIn).filter((number) => group.includes(number)),
+    footBelow: group.every((number) => rowOf(action(tree, `View pull request #${number}`)) < rowOf(foot)),
+  });
+  assert.deepEqual({ problems, lines, gates: drawn(GATES, action(tree, SAVE)), addons: drawn(ADDONS, action(tree, ADD_REST)) }, {
+    problems: [],
+    lines: [...GATES, ...ADDONS].map((number) => ({ number, rowHolds: [number], asksForItself: true })),
+    gates: { order: GATES, footBelow: true },
+    addons: { order: ADDONS, footBelow: true },
+  }, 'each line is a row of its own that asks for itself, in the order of the reply and above its foot');
+});
+
 // Card #105 review repair R3d: Decisions keeps Tab inside itself through the Settings view's stepping, then scrolls the dock.
 // new behaviour
 test('Tab and Shift-Tab wrap inside Decisions and scroll the dock to the project whose control takes the keyboard', async (t) => {
@@ -13685,6 +13835,64 @@ test("an add-ons pull request that may be open holds the editor's Retry until a 
   }
 });
 
+// Card #105 review repair R5b: a Refresh that could not read every pull request it lists has not looked for the one that may
+// be open, so it releases no held Retry or Undo.
+// new behaviour
+test('a Refresh that could not read every listed pull request holds an unconfirmed press until one does', async () => {
+  const UNSEEN = 'not confirmed: the change is on a new branch, but no pull request was seen. Refresh to look for it before';
+  const RETRY_LINE = `Pull request ${UNSEEN} Retry.`;
+  const observed = {};
+  for (const [name, { command, operand, before, kept, pressed, held, line }] of /** @type {[string, { command: string, operand: string, before: (host: any) => Promise<void>, kept: [string, string], pressed: (tree: any) => any, held: string, line: string }][]} any because the stand-in host and trees are the test's own loose objects */ ([
+    ['Owner gates', {
+      command: 'settings-pull', operand: 'waitForOwner=when-needed', before: (host) => pick(host, 'Wait for you', 'When needed'), kept: ['Wait for you', 'When needed'],
+      pressed: (tree) => action(tree, OPEN), held: `Retry: ${OPEN}`, line: RETRY_LINE,
+    }],
+    ['Add-ons', {
+      command: 'settings-pull', operand: 'herdr=false', before: async (host) => { await openEditor(host); await pick(host, 'Herdr', 'Off'); }, kept: ['Herdr', 'Off'],
+      pressed: (tree) => solidControl(tree, 'Open pull request with 1 change'), held: 'Retry: Open pull request', line: RETRY_LINE,
+    }],
+    ['Undo', {
+      command: 'settings-undo', operand: REPAIR_COMMIT, before: async (host) => { await pick(host, 'Wait for you', 'Always'); await press(host, action(host.render(), SAVE)); }, kept: ['Wait for you', 'Always'],
+      pressed: (tree) => action(tree, UNDO), held: UNDO, line: `Undo ${UNSEEN} pressing Undo again.`,
+    }],
+  ])) {
+    let main = choiceRead(ADD_MAIN);
+    /** @type {object[]} */
+    let listing = [];
+    const host = await projectScene(() => main, {
+      'settings-save': () => {
+        main = choiceRead({ ...ADD_MAIN, waitForOwner: 'always' }, { wait: [choice('waitForOwner', 'on-screen', 3, 'loosen'), choice('waitForOwner', 'when-needed', 3, 'loosen')] });
+        return printed({ saved: REPAIR_COMMIT, undo: true });
+      },
+      [command]: () => printed({ pull: null }),
+      'settings-pulls': () => printed({ pulls: listing }),
+    });
+    const now = () => {
+      const tree = host.render();
+      return {
+        takesPress: takesPress(action(tree, held)), saysNotConfirmed: draws(tree, line), kept: isCurrent(option(tree, ...kept)),
+        sent: commandsOf(host, command).map(({ args }) => args.slice(3, -2)),
+      };
+    };
+    await before(host);
+    await press(host, pressed(host.render()));
+    const ended = now();
+    listing = [{ number: 9, problem: 'settings: pull request #9 could not be read' }];
+    await press(host, refreshControl(host.render()));
+    const unread = now();
+    // The same pull request read whole proposes another setting, so it is not the one that may be open.
+    listing = [pullDoc(9)];
+    await press(host, refreshControl(host.render()));
+    const whole = takesPress(action(host.render(), held));
+    await press(host, action(host.render(), held));
+    observed[name] = { operand, ended, unread, whole, again: now().sent };
+  }
+  const holding = (operand) => ({ takesPress: false, saysNotConfirmed: true, kept: true, sent: [[operand]] });
+  assert.deepEqual(observed, Object.fromEntries([['Owner gates', 'waitForOwner=when-needed'], ['Add-ons', 'herdr=false'], ['Undo', REPAIR_COMMIT]].map(([name, operand]) => [name, {
+    operand, ended: holding(operand), unread: holding(operand), whole: true, again: [[operand], [operand]],
+  }])), 'only a Refresh that read every listed pull request lets the press be made again');
+});
+
 // Claim T.
 // new behaviour
 test('a project keeps one runtime, and one runtime turns cross-family review off in the same pull request', async () => {
@@ -13781,6 +13989,90 @@ test('a runtime stays on in the add-ons editor while a seat of it holds a saved 
     staged: { claudeHeld: true, codexHeld: false, lines: [stays('Claude Code', 'oracle')] },
     off: { claudeHeld: false, codexHeld: true, lines: [] },
   }, 'a runtime takes no press while it is on with a saved seat change, and the line names those seats');
+});
+
+// Card #105 review repair R5d: main may come to hold a seat change of a runtime whose removal is staged; that runtime then
+// stays on, so the removal goes and the other staged changes stay.
+// new behaviour
+test('a staged runtime removal goes when main comes to hold a seat change of that runtime', async () => {
+  const savedOn = (runtime, override) => UNSAVED_SEATS.map((seat) => (
+    seat.runtime === runtime && seat.seat === 'builder' ? { ...seat, override, changed: Object.keys(override) } : seat));
+  const afterRefresh = async (seats) => {
+    let main = choiceRead(ADD_MAIN, {}, { seats: UNSAVED_SEATS });
+    const host = await projectScene(() => main, { 'settings-pull': () => printed({ pull: 7 }) });
+    await openEditor(host);
+    await pick(host, 'Runtimes', 'Codex');
+    await pick(host, 'Herdr', 'Off');
+    solidControl(host.render(), 'Open pull request with 3 changes');
+    main = choiceRead(ADD_MAIN, {}, { seats });
+    await press(host, refreshControl(host.render()));
+    const tree = host.render();
+    const chosen = ['Runtimes', 'Herdr', 'Cross-family review'].flatMap((group) => optionsOf(tree, group)).filter(isCurrent).map(optionName).sort();
+    const [solid] = controlsIn(tree).filter((node) => /^Open pull request with \d+ changes?$/.test(spoken(node)));
+    assert.ok(solid, 'the solid control offers what is still staged');
+    await press(host, solid);
+    return {
+      chosen, namesRuntimes: flatText(tree).includes('Runtimes:'),
+      stays: linesOf(tree).filter((line) => line.includes('stays on while it has saved seat changes')),
+      sent: commandsOf(host, 'settings-pull').map(({ args }) => args.slice(3, -2)),
+    };
+  };
+  assert.deepEqual({
+    codexSeat: await afterRefresh(savedOn('codex', { model_reasoning_effort: 'low' })),
+    claudeSeat: await afterRefresh(savedOn('claude', { maxTurns: 60 })),
+  }, {
+    codexSeat: {
+      chosen: ['Cross-family review, Off', 'Herdr, Off', 'Runtimes, Claude Code', 'Runtimes, Codex'], namesRuntimes: false,
+      stays: ['Codex stays on while it has saved seat changes: builder. Reset each to its default first.'], sent: [['herdr=false', 'crossFamilyReview=false']],
+    },
+    claudeSeat: {
+      chosen: ['Cross-family review, Off', 'Herdr, Off', 'Runtimes, Claude Code'], namesRuntimes: true,
+      stays: ['Claude Code stays on while it has saved seat changes: builder. Reset each to its default first.'], sent: [['runtimes=claude', 'herdr=false', 'crossFamilyReview=false']],
+    },
+  }, 'a saved Codex seat change drops the staged removal of Codex alone, and one of a Claude Code seat leaves it');
+});
+
+// Card #105 review repair R5g: a control that is off takes no keyboard, so opening the editor gives it to the first toggle
+// that takes a press, and a press that changes which toggle is first does not move it.
+// new behaviour
+test('opening the add-ons editor gives the keyboard to its first toggle that takes a press', async () => {
+  const savedOn = (...runtimes) => UNSAVED_SEATS.map((seat) => {
+    const override = seat.runtime === 'claude' ? { maxTurns: 60 } : { model_reasoning_effort: 'low' };
+    return runtimes.includes(seat.runtime) && seat.seat === 'builder' ? { ...seat, override, changed: Object.keys(override) } : seat;
+  });
+  const CLAUDE_ONLY = { ...ADD_MAIN, runtimes: ['claude'], crossFamilyReview: false };
+  const claudeSeats = UNSAVED_SEATS.filter(({ runtime }) => runtime === 'claude');
+  const opened = async (values, seats) => {
+    const host = await choiceScene(() => choiceRead(values, {}, { seats }), {}, SETTINGS_OVERLAY);
+    await openProject(host, 'flowgauge');
+    await openEditor(host);
+    return host;
+  };
+  // Each control that holds the keyboard, and whether it is off.
+  const holders = (host) => focusablesIn(host.render()).filter(trackedFocused).map((node) => `${optionName(node)}${isDisabled(node) ? ' (off)' : ''}`);
+  const afterPress = async (host, label) => { await pick(host, 'Runtimes', label); return holders(host); };
+
+  const both = await opened(ADD_MAIN, UNSAVED_SEATS);
+  const claudeSaved = await opened(ADD_MAIN, savedOn('claude'));
+  const claudeOnly = await opened(CLAUDE_ONLY, claudeSeats);
+  const bothSaved = await opened(ADD_MAIN, savedOn('claude', 'codex'));
+  const draft = await opened(ADD_MAIN, UNSAVED_SEATS);
+  await pick(draft, 'Runtimes', 'Claude Code');
+  await draft.press('escape');
+  await openEditor(draft);
+  const opening = { both: holders(both), claudeSaved: holders(claudeSaved), claudeOnly: holders(claudeOnly), bothSaved: holders(bothSaved), draft: holders(draft) };
+  const pressed = {
+    both: await afterPress(both, 'Claude Code'),
+    claudeSaved: await afterPress(claudeSaved, 'Codex'),
+    // Codex on lets Claude Code be turned off, so it becomes the first toggle that takes a press.
+    claudeOnly: await afterPress(claudeOnly, 'Codex'),
+  };
+  assert.deepEqual({ opening, pressed }, {
+    opening: {
+      both: ['Runtimes, Claude Code'], claudeSaved: ['Runtimes, Codex'], claudeOnly: ['Runtimes, Codex'], bothSaved: ['Herdr, On'], draft: ['Runtimes, Claude Code'],
+    },
+    pressed: { both: ['Runtimes, Claude Code'], claudeSaved: ['Runtimes, Codex'], claudeOnly: ['Runtimes, Codex'] },
+  }, 'the keyboard is on the first toggle that takes a press, and stays on it through its own press');
 });
 
 // Claim U.
