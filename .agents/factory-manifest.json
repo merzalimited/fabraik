@@ -1327,7 +1327,7 @@
     },
     {
       "path": "docs-site/site-profile.mjs",
-      "sha256": "1ff1e4961a028825019ee3b3b521586418dfcb2268e8626e67dbe2b4b4ba5b58"
+      "sha256": "7a224b43518386afb0e2c2d0811c811d7fe0d57d683f2af15992975356d96b63"
     },
     {
       "path": "docs-site/src/components/ReleaseNotice.js",

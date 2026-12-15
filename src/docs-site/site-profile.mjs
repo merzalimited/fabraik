@@ -163,7 +163,7 @@ function checkReleasesWithoutSite(refuse, entries) {
     const field = `releasesWithoutSite[${index}]`;
     checkKeys(refuse, entry, field, ['tag', 'reason']);
     if (!validReleaseTag(entry.tag)) refuse(`${field}.tag`, 'is not a release tag such as v1.2.3');
-    if (!isText(entry.reason)) refuse(`${field}.reason`, 'is not a non-empty string');
+    if (!isText(entry.reason) || entry.reason.trim() === '') refuse(`${field}.reason`, 'is not a non-empty string');
   });
   if (new Set(entries.map((entry) => entry.tag)).size !== entries.length) refuse('releasesWithoutSite', 'names the same release twice');
 }
