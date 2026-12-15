@@ -10051,6 +10051,7 @@ const stallBeat = (ms) => [ms, JSON.stringify({ jsonrpc: '2.0', method: 'heartbe
 const stallInherited = nativeForwardJob('t5', '42');
 const stallOwn = nativeForwardJob('t6', '43', 't9');
 const stallNotice = (card, address) => `Fabraik job watch sp1: card #${card} terminal ${address}: quiet for 45 minutes while working.`;
+const missed = (seq, terminals) => JSON.stringify({ jsonrpc: '2.0', method: 'missed', params: { seq, terminals } });
 
 // new behaviour: a live working job quiet for 45 minutes is reported once, for own and inherited jobs alike
 test('forwardNotes sends one stall notice for each job quiet in working for 45 minutes', async () => {
@@ -10085,7 +10086,6 @@ test('forwardNotes restarts the quiet window when a working job shows activity',
 
 // new behaviour: a refresh that changes nothing keeps the window, and a job that is not working is never reported
 test('forwardNotes keeps the quiet window across an unchanged snapshot and never reports a job that is not working', async () => {
-  const missed = (seq, terminals) => JSON.stringify({ jsonrpc: '2.0', method: 'missed', params: { seq, terminals } });
   const start = [[0, nativeForwardSnapshot([stallInherited])], stallBeat(0)];
   assert.deepEqual(await observeStallNotices([...start, [1_800_000, missed(20, [stallInherited])], stallBeat(2_700_000)]),
     [stallNotice(42, 't5')], 'An unchanged missed snapshot keeps the window open since 0.');
@@ -10106,6 +10106,21 @@ test('forwardNotes keeps the quiet window across an unchanged snapshot and never
     [1_000, nativeForwardEvent(11, 'lost', 't30', { reason: 'signaled', exit_code: null, signal: 9, finished_ms: null })],
     [1_000, nativeForwardEvent(12, 'finished', 't31', NATIVE_FORWARD_FINISH)], stallBeat(9_000_000)]), [],
   'Jobs not working, lost or finished are never reported.');
+});
+
+// new behaviour: a snapshot that shows a new status message restarts the 45 minute window, one that shows the same does not
+test('forwardNotes restarts the quiet window when a snapshot shows a new status message', async () => {
+  const compiling = { ...stallInherited, status: { state: 'working', msg: 'Compiling' } };
+  const linking = { ...compiling, status: { state: 'working', msg: 'Linking' } };
+  const start = [[0, nativeForwardSnapshot([compiling])], stallBeat(0)];
+  const changed = [...start, [1_800_000, missed(20, [linking])], stallBeat(1_800_000)];
+  assert.deepEqual(await observeStallNotices([...changed, stallBeat(4_499_999)]), [],
+    'A missed snapshot with a new status message restarts the window.');
+  assert.deepEqual(await observeStallNotices([...changed, stallBeat(4_500_000)]), [stallNotice(42, 't5')]);
+  const event = nativeForwardEvent(11, 'status', 't5', { status: linking.status, records: {}, reported: true });
+  assert.deepEqual(await observeStallNotices([...start, [1_800_000, event], stallBeat(1_800_000),
+    [3_000_000, missed(20, [linking])], stallBeat(4_500_000)]), [stallNotice(42, 't5')],
+  'A snapshot that shows the same message as the status event changes nothing.');
 });
 
 // The forward-watch wire listing: the project space with its Coordinator tab holding t9.
