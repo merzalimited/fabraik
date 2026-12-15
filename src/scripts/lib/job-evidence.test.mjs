@@ -2299,6 +2299,13 @@ test('pre-review: each broken mutation triplet field is refused by name', () => 
     assert.ok(!result.lines.some((line) => line.startsWith('mutation ')), label);
   });
 
+  // A timeout the logger can write carries `tests=unread`: both its tests and its outcome are refused.
+  const timedOut = preReviewFixture('pre-review-timed-out', { red: { outcome: 'timed out after 180s', tests: 'unread' } });
+  const timeout = runPreReview(timedOut, { tests: [newTest()], mutations: [triplet()] });
+  assert.equal(timeout.status, EXIT_OWED, timeout.stderr);
+  assert.deepEqual(fieldLines(timeout).map((line) => line.split(':')[0]), ['mutations[0].red.tests', 'mutations[0].red.outcome'], timeout.lines.join(' / '));
+  assert.ok(!timeout.lines.some((line) => line.startsWith('mutation ')), timeout.lines.join(' / '));
+
   // A command without a name pattern is advised, never failed, and the restored fingerprint's change after `->` is not compared.
   const bare = ['node', '--test', 'scripts/lib/x.test.mjs'];
   const fixture = preReviewFixture('pre-review-no-pattern', {

@@ -1,8 +1,22 @@
 // run-log.mjs — run a command and append what happened to the branch's work log.
 //
-//   node scripts/run-log.mjs [--exact-test <title>]... <label words> -- <command> [args...]
+//   node scripts/run-log.mjs [--timeout <seconds>] [--exact-test <title>]... <label words> -- <command> [args...]
 //
 // The label is plain unquoted words; the first bare `--` ends it.
+//
+// A leading `--timeout <seconds>` (a whole number from 1 to 999999, given once, in either order with `--exact-test`) ends
+// a command still running at the limit together with the processes under it, as run-folder.mjs's endTree describes: the
+// receipt reads `timed out after <N>s`, `tests=unread`, and run-log exits 124, the code GNU `timeout` uses. If it cannot
+// confirm that they all ended, it says so on stderr, naming any pid left to check. Without the flag a command has no limit.
+// Only the command line takes the flag; `main` refuses it with exit 2. What the limit cannot reach:
+//   - All platforms: a process whose own parent had exited before the limit is no longer under the command. Linux still
+//     stops it if it carries the run folder in TMPDIR; macOS and Windows do not see it, and `temp=...-unchecked` says so.
+//   - All platforms: a process that starts and loses its parent between two of endTree's scans is never listed, so it is
+//     not reported. One listed under the command that outlives its parent before it is frozen is reported as unconfirmed.
+//   - All platforms: work handed to another service, such as a container or a system service.
+//   - Linux and macOS: a process run-log may not signal (another user's, such as under `sudo`), or one the kernel will not
+//     end. The budget runs out and the end is reported as unconfirmed.
+//   - Windows: the result is `taskkill`'s own report; run-log does not check it again.
 //
 // Each leading `--exact-test <title>` names one test of a plain `node --test` command (below) to run by its name or
 // its full name, its ancestors' names and its own joined by single spaces. The recorded command gets
@@ -53,7 +67,8 @@
 // alone, ends preparation, and one reaching the logger alone is seen one event-loop turn after preparation. Either way
 // the logger removes what it made, starts no command, writes no receipt and ends by that signal. One arriving after
 // that turn and before the command starts, or while the command runs, lets the command run to its end; the logger
-// clears the folder and writes the receipt, then ends by that signal. SIGTERM keeps its default.
+// clears the folder and writes the receipt, then ends by that signal. The logger forwards nothing, so under a time limit the
+// command also runs to its end or its limit. SIGTERM keeps its default.
 // Importing the module runs nothing: `main` returns `{ exitCode, signal, check, completed }`, and only the command line exits or
 // re-raises the signal, so a caller in the same process is never killed. A signal Node ignores, such as SIGPIPE,
 // survives the re-raise, so the command line then exits with 128 plus the signal number instead.
@@ -70,13 +85,13 @@
 // each the real folder of that name in its real home, each missing one made only once its parent passed; it then exits
 // non-zero naming the folder refused. The checked command and the state field stay the job checkout's.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { admittedHomeJob } from './lib/home-project.mjs';
-import { processesUsing, runFolderPrefix, stopProcesses } from './lib/run-folder.mjs';
+import { endTree, processesUsing, runFolderPrefix, stopProcesses } from './lib/run-folder.mjs';
 import { OUTCOME_COUNTS, outcomeSummaryProblem, parseReceipt } from './lib/run-receipt.mjs';
 
 export { parseReceipt };
@@ -360,7 +375,7 @@ const LEFTOVERS_SHOWN = 20;
 // Stops the processes still carrying `folder`, then removes it. Returns the receipt state and, when anything was
 // left or kept, what to name. `owned`, the verified outcome report, is not a leftover while it is still that
 // single-link regular file.
-function clearRunFolder(folder, platform, owned) {
+function clearRunFolder(folder, platform, owned, timedOut) {
   const scan = () => processesUsing(folder, { platform });
   const carriers = scan();
   const unchecked = carriers === 'unchecked';
@@ -369,7 +384,8 @@ function clearRunFolder(folder, platform, owned) {
   try {
     names = readdirSync(folder).filter((name) => name !== owned?.name || !sameFile(lstatSync(join(folder, name), { bigint: true }), owned));
     if (survivors.length) return { state: 'failed-RUNNING', names, survivors };
-    rmSync(folder, { recursive: true, force: true });
+    // Windows releases a killed process's files a moment after it ends.
+    rmSync(folder, { recursive: true, force: true, ...(timedOut && { maxRetries: 5, retryDelay: 100 }) });
   } catch (error) {
     return { state: `failed-${/** @type {NodeJS.ErrnoException} */ (error)?.code ?? 'UNKNOWN'}`, names, survivors };
   }
@@ -416,8 +432,9 @@ function choosesOwnReporting(command, nodeOptions) {
 // command's environment. Returns `{ finished }`, the result to end with, for a refused invocation or one whose Git
 // call an interrupt ended (its run folder then removed), else the state `launch` needs. `env` defaults to process.env
 // itself, never a copy: a copy loses Windows' case-insensitive Path. Only the command gets a copy, to point its
-// temporary-folder variables at the run folder.
-function prepare(args = process.argv.slice(2), dependencies = {}) {
+// temporary-folder variables at the run folder. A time limit is refused, before anything starts, unless `canWait`: only
+// the command line can wait for a bounded run.
+function prepare(args = process.argv.slice(2), dependencies = {}, canWait = false) {
   const {
     spawnSync: spawn = spawnSync,
     env = process.env,
@@ -443,28 +460,38 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
   // A receipt start inside the label would let a reader taking the rightmost start on a line (the test output filter) surface a truncated receipt.
   const receiptStart = /- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z(?: \||$)/;
   const exactTitles = [];
+  let timeoutSeconds;
   let rest = args;
-  while (rest[0] === '--exact-test') {
-    const title = rest[1];
+  while (rest[0] === '--exact-test' || rest[0] === '--timeout') {
+    const value = rest[1];
     let problem;
-    if (title === undefined || title === '--') problem = '--exact-test needs a title';
-    else if (!title.trim()) problem = '--exact-test title must be nonblank';
-    else if (unprintable.test(title)) problem = '--exact-test title must not contain control characters or line separators';
-    else if (exactTitles.includes(title)) problem = `--exact-test title "${title}" is named twice`;
+    if (rest[0] === '--timeout') {
+      // Six digits stays under the setTimeout ceiling, above which Node fires at once.
+      if (timeoutSeconds !== undefined) problem = '--timeout is given twice';
+      else if (!/^[1-9]\d{0,5}$/.test(value ?? '')) problem = '--timeout needs a whole number of seconds from 1 to 999999';
+      else timeoutSeconds = Number(value);
+    } else if (value === undefined || value === '--') problem = '--exact-test needs a title';
+    else if (!value.trim()) problem = '--exact-test title must be nonblank';
+    else if (unprintable.test(value)) problem = '--exact-test title must not contain control characters or line separators';
+    else if (exactTitles.includes(value)) problem = `--exact-test title "${value}" is named twice`;
     if (problem) {
       output.error(`run-log: ${problem}`);
       return { finished: { exitCode: 2 } };
     }
-    exactTitles.push(/** @type {string} */ (title));
+    if (rest[0] === '--exact-test') exactTitles.push(/** @type {string} */ (value));
     rest = rest.slice(2);
   }
   const separator = rest.indexOf('--');
   if (separator < 1 || separator === rest.length - 1 || rest[separator + 1] === '') {
-    output.error('usage: node scripts/run-log.mjs [--exact-test <title>]... <label words> -- <command> [args...]');
+    output.error('usage: node scripts/run-log.mjs [--timeout <seconds>] [--exact-test <title>]... <label words> -- <command> [args...]');
     return { finished: { exitCode: 2 } };
   }
   if (rest.slice(0, separator).some((word) => word === '--exact-test' || word.startsWith('--exact-test='))) {
     output.error('run-log: --exact-test goes before the label as `--exact-test <title>`');
+    return { finished: { exitCode: 2 } };
+  }
+  if (rest.slice(0, separator).some((word) => word === '--timeout' || word.startsWith('--timeout='))) {
+    output.error('run-log: --timeout goes before the label as `--timeout <seconds>`');
     return { finished: { exitCode: 2 } };
   }
   const label = rest.slice(0, separator).join(' ');
@@ -474,6 +501,11 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
   }
   if (receiptStart.test(label)) {
     output.error('run-log: label must not contain a receipt start');
+    return { finished: { exitCode: 2 } };
+  }
+  if (timeoutSeconds && !canWait) {
+    // The bounded run waits asynchronously, which a synchronous `main` cannot do.
+    output.error('run-log: --timeout works only from the command line');
     return { finished: { exitCode: 2 } };
   }
   let command = rest.slice(separator + 1);
@@ -544,7 +576,7 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
       `--test-reporter=${import.meta.url}?report=${encodeURIComponent(join(folder, REPORT_NAME))}${exactTitles.length ? '&exact=1' : ''}`,
       '--test-reporter-destination=stdout');
   }
-  return { run, env, cwd, root, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, homeJob, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
+  return { run, env, cwd, root, platform, now, hrtime, output, label, command, exactTitles, timeoutSeconds, rerunReason, tempMode, logFile, homeJob, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
 }
 
 // Removes the run folder `prepare` made, if any; writes nothing.
@@ -699,22 +731,64 @@ function appendContained(logFile, text, recorded) {
   }
 }
 
-// Runs the command, clears its run folder and appends the receipt; returns `{ exitCode, signal, check, completed }`, the
-// content-free summary the job history records and the instant the receipt gives for its end.
+// Runs the command under its time limit. Resolves `{ status, signal }` when it ends, `{ error }` when it cannot start, or,
+// at the limit, `{ status: null, timedOut: true, ended }` with endTree's result, without waiting for the command's exit.
+// The command is never detached, so a terminal's Ctrl-C and SIGHUP reach it as they do an unlimited run.
+function runBounded({ file, fileArgs, cwd, commandEnv, timeoutSeconds }) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(file, fileArgs, { cwd, env: commandEnv, stdio: 'inherit', shell: false });
+    } catch (error) {
+      resolve({ error });
+      return;
+    }
+    const finish = (result) => {
+      clearTimeout(timer);
+      resolve(result);
+    };
+    child.on('error', (error) => finish({ error }));
+    child.on('exit', (status, signal) => finish({ status, signal }));
+    const timer = setTimeout(() => finish({ status: null, timedOut: true, ended: endTree(/** @type {number} */ (child.pid), { run: (tool, toolArgs, options) => spawnSync(tool, toolArgs, /** @type {import('node:child_process').SpawnSyncOptionsWithStringEncoding} */ (options)) }) }), timeoutSeconds * 1000);
+  });
+}
+
 function launch(prepared) {
-  const { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, homeJob, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv } = prepared;
+  const { run, now, hrtime, file, fileArgs, commandEnv } = prepared;
   const started = now().toISOString();
   const startedTick = hrtime();
   const result = run(file, fileArgs, { stdio: 'inherit', shell: false, env: commandEnv });
+  return record(prepared, result, started, startedTick);
+}
+
+async function launchBounded(prepared) {
+  const { now, hrtime } = prepared;
+  const started = now().toISOString();
+  const startedTick = hrtime();
+  const result = await runBounded(prepared);
+  return record(prepared, result, started, startedTick);
+}
+
+// Clears the command's run folder and appends its receipt; returns `{ exitCode, signal, check, completed }`, the
+// content-free summary the job history records and the instant the receipt gives for its end.
+function record(prepared, result, started, startedTick) {
+  const { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, timeoutSeconds, rerunReason, tempMode, logFile, homeJob, scope, before, folder, reportFolder, unavailable, commandEnv } = prepared;
   const elapsedMs = Number(hrtime() - startedTick) / 1e6;
   const completed = now().toISOString();
   const read = reportFolder && readReport(reportFolder);
-  const cleared = folder ? clearRunFolder(folder, platform, read?.owned) : { state: /** @type {string} */ (unavailable), names: [], survivors: [] };
+  const cleared = folder ? clearRunFolder(folder, platform, read?.owned, result.timedOut) : { state: /** @type {string} */ (unavailable), names: [], survivors: [] };
   let outcome;
   let exitCode;
   let signal;
   let commandOutcome;
-  if (result.error) {
+  if (result.timedOut) {
+    outcome = `timed out after ${timeoutSeconds}s`;
+    exitCode = 124;
+    commandOutcome = 'timed-out';
+    const { confirmed, remaining } = result.ended;
+    output.error(confirmed ? `run-log: timed out after ${timeoutSeconds}s; ended the command and the processes still under it` :
+      `run-log: timed out after ${timeoutSeconds}s; could not confirm that the command and the processes under it ended${remaining.length ? `; check: ${remaining.join(', ')}` : ''}`);
+  } else if (result.error) {
     outcome = `spawn failed (${result.error.code ?? result.error.message})`;
     exitCode = 127;
     commandOutcome = 'spawn-failed';
@@ -779,7 +853,7 @@ function launch(prepared) {
     output.error(`run-log: could not write receipt (${/** @type {NodeJS.ErrnoException} */ (error)?.code ?? /** @type {NodeJS.ErrnoException} */ (error)?.message ?? error})`);
     if (exitCode === 0) exitCode = 1;
   }
-  const receiptOutcome = commandOutcome === 'killed' || commandOutcome === 'spawn-failed' ? commandOutcome : Number(/^exit (\d+)$/.exec(outcome)?.[1]);
+  const receiptOutcome = typeof commandOutcome === 'string' ? commandOutcome : Number(/^exit (\d+)$/.exec(outcome)?.[1]);
   const check = {
     started,
     elapsedMs: Math.round(elapsedMs),
@@ -795,7 +869,8 @@ function launch(prepared) {
 
 export function main(args = process.argv.slice(2), dependencies = {}) {
   const prepared = prepare(args, dependencies);
-  return prepared.finished ?? launch(prepared);
+  if (prepared.finished) return prepared.finished;
+  return launch(prepared);
 }
 
 if (import.meta.main) {
@@ -803,15 +878,16 @@ if (import.meta.main) {
   // mid-preparation or before the receipt, and the fingerprint's scratch folder is always removed. An interrupt that
   // ends a Git call of preparation finishes the run there, with that signal. Preparation is synchronous, so one
   // event-loop turn after it delivers a signal that reached the logger meanwhile: the logger then abandons the run.
-  // spawnSync cannot forward a signal sent to the logger alone, so one arriving after that turn lets the command run to
-  // its end; the logger clears its folder, writes its receipt, then ends by that signal, which a further turn delivers.
+  // Neither spawnSync nor the bounded run forwards a signal sent to the logger alone, so one arriving after that turn lets
+  // the command run to its end, or its limit; the logger clears its folder, writes its receipt, then ends by that signal,
+  // which a further turn delivers.
   let received;
   const record = (name) => {
     received ??= name;
   };
   process.on('SIGINT', record);
   process.on('SIGHUP', record);
-  const prepared = prepare();
+  const prepared = prepare(undefined, undefined, true);
   await new Promise((resolve) => setImmediate(resolve));
   let exitCode;
   let resultSignal;
@@ -829,7 +905,7 @@ if (import.meta.main) {
     } catch {
       process.stderr.write('job history: not recorded (verify): module-unavailable\n');
     }
-    const launched = launch(prepared);
+    const launched = prepared.timeoutSeconds ? await launchBounded(prepared) : launch(prepared);
     ({ exitCode, signal: resultSignal } = launched);
     if (history) history.recordJobEvent('check', { root: prepared.root || prepared.cwd, branch, check: launched.check }, { now: () => new Date(launched.completed) });
     else process.stderr.write('job history: not recorded (check): module-unavailable\n');

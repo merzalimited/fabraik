@@ -139,6 +139,9 @@ The receipt keeps outcomes apart that would otherwise read the same:
 - The logger records a command that could not start as a spawn failure with exit 127, so it never reads as a failing
   test.
 - The logger records a command a signal ended as such, never as a completed run.
+- The logger kills a command that passes its `--timeout` limit, with the processes still running under it, and records
+  it as timed out with exit 124, so a hang never reads as a pass or as a failing test. It says so when it cannot confirm
+  that they all ended.
 - A receipt the logger could not write turns a passing run into exit 1, so no session claims an unrecorded pass.
 - A tree whose state the logger could not read shows `unknown`, never `clean`.
 - A plain `node --test` run carries a `tests=` field: `unread`, or an encoded, paste-safe summary of the totals and

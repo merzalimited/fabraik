@@ -121,8 +121,8 @@ summary's keys appear in this order, and a key with no value is left out:
 |---|---|---|
 | `started` | An instant in the `at` form | Always |
 | `elapsedMs` | A non-negative safe integer, the run's elapsed milliseconds rounded | Always |
-| `command` | The command's own outcome: an integer from 0 to 4294967295, `killed` or `spawn-failed` | Always |
-| `receipt` | The exit code the receipt line records, `killed`, `spawn-failed`, or `not-written` when run-log appended no receipt line | Always |
+| `command` | The command's own outcome: an integer from 0 to 4294967295, `killed`, `spawn-failed` or `timed-out` | Always |
+| `receipt` | The exit code the receipt line records, `killed`, `spawn-failed`, `timed-out`, or `not-written` when run-log appended no receipt line | Always |
 | `tests` | An object of `pass`, `skip`, `todo`, `cancelled` and `fail`, in that order, each a non-negative safe integer | Only when the outcomes were read, which needs a plain `node --test` command |
 | `head` | The commit before the run, 40 lower-case hex characters | When known |
 | `diff` | `none`, or the fingerprint of the uncommitted changes before the run, 16 lower-case hex characters | When known |
