@@ -1714,6 +1714,38 @@ test('settings undo refuses where main has moved past the receipt\'s value', () 
   });
 });
 
+// new behaviour
+test('settings undo refuses a loosening trailer, a key main has moved on, a key outside the allowlist and a merge commit, each with its own reason', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { repo, remote, ok, remoteMain, advanceMain, undo, assertNothingLeft } = fixture;
+    const rewrite = (settings, message) => advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText(settings)), message);
+    const refuse = (commit, reason, label) => {
+      const before = ok(remote, ['for-each-ref']);
+      const { result, calls } = undo({ number: 7 }, commit);
+      assert.equal(result.status, 1, `${label}: ${output(result)}`);
+      assert.match(result.stderr, reason, `${label}: ${output(result)}`);
+      assert.deepEqual(prCalls(calls, 'create'), [], `${label}: a pull request was opened`);
+      assert.equal(ok(remote, ['for-each-ref']), before, `${label}: something was pushed`);
+    };
+    // A trailer holds the parent's effective value, and each commit is main's tip when it is undone, except the receipt
+    // main has moved on from.
+    const receipt = rewrite({ waitForOwner: 'always' }, `advance\n\n${PRIOR}waitForOwner="on-screen"`);
+    rewrite({ waitForOwner: 'when-needed' }, 'advance');
+    refuse(receipt, /main no longer holds the value that commit saved for waitForOwner/, 'a key main has moved on');
+    rewrite({ planApproval: true }, 'advance');
+    const mixed = rewrite({ waitForOwner: 'always', planApproval: false }, `advance\n\n${PRIOR}waitForOwner="on-screen"\n${PRIOR}planApproval=true`);
+    refuse(mixed, /that commit did not tighten planApproval/, 'one key tightened and one loosened');
+    const outside = rewrite({ waitForOwner: 'always', greptile: true }, `advance\n\n${PRIOR}greptile=false`);
+    refuse(outside, /lines are not one per tightening key/, 'a key outside the allowlist');
+    const side = settingsCommit(fixture, [outside], { message: 'side' });
+    const merge = settingsCommit(fixture, [outside, side], { settings: settingsText({ waitForOwner: 'always', planApproval: true, greptile: true }), message: `merge\n\n${PRIOR}planApproval=false` });
+    publish(fixture, merge, 'refs/heads/main');
+    assert.equal(remoteMain(), merge);
+    refuse(merge, /not a one-parent commit of main/, 'a merge commit');
+    assertNothingLeft('after the refusals');
+  });
+});
+
 // Card #103 S4, `status --pull=<n>`. The status names, their exits, the order of reads (the credential-checked origin,
 // then main fetched now, then the pull request), the anchors (the merge base of the head with main for an open or closed
 // pull request, with the merge commit's first parent for a merged one) and the `key: old -> new` lines are written out by
