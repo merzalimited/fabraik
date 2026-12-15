@@ -2528,3 +2528,26 @@ test('settings status --json reports one pull request\'s link, state, hold and c
     assert.match(failed.stderr, /^settings: /m);
   });
 });
+
+// The link and every gh call use the host origin names, never a fixed github.com. The origin is set the way withSaveRemote
+// sets its github.com one; the fake ssh ignores the host, so origin still reaches the scratch remote.
+// new behaviour
+test('settings status --json builds the link from origin\'s own GitHub host', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { repo, ok, remoteMain, viaGh } = fixture;
+    ok(repo, ['remote', 'set-url', 'origin', `git@github.example:${CANONICAL}`]);
+    const head = settingsCommit(fixture, [remoteMain()], { settings: settingsText({ waitForOwner: 'when-needed' }), message: 'proposal 41' });
+    publish(fixture, head, 'refs/pull/41/head');
+
+    const { result, calls } = viaGh('status', { pulls: { 41: { ...openPull(head), url: 'https://unrelated.example/owner/other/pull/99' } } }, ['--json', '--pull=41'], STATUS_GH);
+    assert.equal(result.status, 0, output(result));
+    assert.equal(JSON.parse(result.stdout).url, 'https://github.example/owner/canonical/pull/41');
+    // The repository read names origin itself, the pull request read the host and repository, and the status read the host.
+    assert.deepEqual(calls.map(({ args }) => args.filter((arg) => /github|owner\/canonical/.test(arg))), [
+      ['git@github.example:owner/canonical'],
+      ['github.example/owner/canonical'],
+      [`repos/owner/canonical/commits/${head}/status?per_page=100`, 'github.example'],
+    ]);
+    assert.ok(!JSON.stringify(calls).includes('github.com'), `a gh call named github.com: ${JSON.stringify(calls)}`);
+  });
+});
