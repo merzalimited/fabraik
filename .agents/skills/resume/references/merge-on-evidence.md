@@ -50,7 +50,8 @@ other two from the level and from the card.
 
 **The marker.** The owner holds a card for a look before it merges by giving it the `show-me-first` label. A card that
 carries it never merges on its evidence, and a card whose marker cannot be read is not judged clear.
-A job never adds it because an owner-approved reviewer fallback ran.
+For a reviewer fallback the owner approved, follow the [owner-approved primary
+fallback](review-routes.md#owner-approved-primary-fallback).
 
 **A Herdr job.** A coordinated Herdr job on either runtime merges a card taken from `Ready` with no owner question,
 including after a repair. Only `check`, `screenshot`, `settings` and `show-me-first` hold it. A declared check follows [Run before merge](#run-before-merge).
