@@ -4,6 +4,7 @@
 import { releaseOrigin } from './build-facts.mjs';
 
 const SITE_BUILD = 'docs-site/build.mjs';
+const SOURCE_SITE_BUILD = `src/${SITE_BUILD}`;
 const SITE_PROFILE = '.agents/docs-site.json';
 const LEGACY_SITE_BUILD = 'site/build.mjs';
 // What the inventory keeps of a deployment: a branch that could name a release, at a full commit.
@@ -86,14 +87,17 @@ export function missingReleases(releases, deployedText) {
 
 /**
  * How the tree of `tag` builds its site: `'delivered'` where it holds docs-site/build.mjs and the repository's own site
- * profile, `'legacy'` where `legacy` is set and it holds the original site/build.mjs, and null where it holds no site this
- * repository builds. `output(...args)` runs the version control tool in the repository and returns its trimmed output.
- * @type {(site: { output: (...args: string[]) => Promise<string>, tag: string, legacy: boolean }) => Promise<'delivered' | 'legacy' | null>}
+ * profile, and null where it holds no site this repository builds. Two more routes exist only where `inCanonical` is set:
+ * `'source'` where it holds that profile and its site build only under src/, and `'legacy'` where it holds the original
+ * site/build.mjs. `output(...args)` runs the version control tool in the repository and returns its trimmed output.
+ * @type {(site: { output: (...args: string[]) => Promise<string>, tag: string, inCanonical: boolean }) => Promise<'delivered' | 'source' | 'legacy' | null>}
  */
-export async function siteRoute({ output, tag, legacy }) {
+export async function siteRoute({ output, tag, inCanonical }) {
   const holds = async (file) => (await output('ls-tree', '--name-only', tag, file)) === file;
   if (await holds(SITE_BUILD)) return (await holds(SITE_PROFILE)) ? 'delivered' : null;
-  return legacy && (await holds(LEGACY_SITE_BUILD)) ? 'legacy' : null;
+  if (!inCanonical) return null;
+  if ((await holds(SOURCE_SITE_BUILD)) && (await holds(SITE_PROFILE))) return 'source';
+  return (await holds(LEGACY_SITE_BUILD)) ? 'legacy' : null;
 }
 
 /**
@@ -119,7 +123,7 @@ export function releaseSitesSetting(value, release) {
  * The facts of the build of HEAD. `exec(args)` runs the version control tool in the tree and returns its output;
  * `release` names the release being built, or is undefined for a main build; `published` lists the published tags;
  * `origin` is the profile's site address, which each release site's address extends. `canonical` names the repository the
- * shared files come from and `repository` this one; only the canonical repository's own history holds legacy site builds.
+ * shared files come from and `repository` this one; only the canonical repository's own history holds source-only and legacy site builds.
  * Refuses a shallow clone, a published release whose tag the clone lacks, a release that is not a published tag at HEAD,
  * and, where release sites are published, two site releases sharing one alias. A tag in `withoutSite` (the profile's releases without a site) is no site release. With `sites` false, the facts add `sites: false` and the build lists no
  * release site, though `releases` stays complete.
@@ -151,7 +155,7 @@ export async function readReleaseFacts({ exec, release, published, origin, canon
   const aliases = new Map();
   for (const tag of kept) {
     if (withoutSite.some((entry) => entry.tag === tag)) continue;
-    if ((await siteRoute({ output, tag, legacy: canonical === repository })) === null) continue;
+    if ((await siteRoute({ output, tag, inCanonical: canonical === repository })) === null) continue;
     const siteOrigin = releaseOrigin(tag, origin);
     if (sites && aliases.has(siteOrigin)) throw new Error(`releases ${aliases.get(siteOrigin)} and ${tag} share the site address ${siteOrigin}`);
     aliases.set(siteOrigin, tag);

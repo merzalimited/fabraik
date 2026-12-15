@@ -106,7 +106,7 @@ jobs:
           changed=$(git -c core.quotePath=false diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA")
           printf '%s\n' "$changed"
           hooks=false
-          if grep -qE '^(\.codex/hooks/|\.codex/hooks\.json$|\.claude/hooks/|\.claude/settings\.json$|\.claude/templates/|\.agents/templates/|\.githooks/|scripts/lib/|scripts/gates/|scripts/lane\.mjs$|\.agents/lane-policy\.json$|scripts/run-log\.mjs$|scripts/child-dispatch-archive\.mjs$|\.gitattributes$|\.github/workflows/tests\.yml$)' <<<"$changed"; then
+          if grep -qE '^(src/)?(\.codex/hooks/|\.codex/hooks\.json$|\.claude/hooks/|\.claude/settings\.json$|\.claude/templates/|\.agents/templates/|\.githooks/|scripts/lib/|scripts/gates/|scripts/lane\.mjs$|\.agents/lane-policy\.json$|scripts/run-log\.mjs$|scripts/child-dispatch-archive\.mjs$|\.gitattributes$|\.github/workflows/tests\.yml$)' <<<"$changed"; then
             hooks=true
           fi
           echo "hooks=$hooks" >> "$GITHUB_OUTPUT"
@@ -125,7 +125,7 @@ jobs:
           site=true
           if [ "$BASE_REF" = "main" ]; then
             status=0
-            git diff --quiet "$BASE_SHA" "$MERGE_SHA" -- docs-site tsconfig.json tsconfig.site.json package.json package-lock.json npm-shrinkwrap.json .npmrc .github/workflows/tests.yml || status=$?
+            git diff --quiet "$BASE_SHA" "$MERGE_SHA" -- docs-site src/docs-site tsconfig.json tsconfig.site.json package.json package-lock.json npm-shrinkwrap.json .npmrc .github/workflows/tests.yml || status=$?
             # 0 means no site input changed; 1 (a change) or an error keeps the site check on.
             if [ "$status" -eq 0 ]; then site=false; fi
           fi
@@ -149,11 +149,11 @@ jobs:
               decision='full: the checkout is not the tested merge commit'
             elif ! pin=$(git rev-parse --verify "refs/remotes/origin/main^{commit}" 2>/dev/null); then
               decision='full: the fetched main could not be read'
-            elif ! git cat-file -e "$pin:scripts/lane.mjs" 2>/dev/null; then
+            elif ! git cat-file -e "$pin:src/scripts/lane.mjs" 2>/dev/null; then
               decision='full: main holds no lane engine'
-            elif ! git archive --format=tar "$pin" scripts/lane.mjs scripts/lib | tar -x -C "$engine"; then
+            elif ! git archive --format=tar "$pin" src/scripts/lane.mjs src/scripts/lib | tar -x -C "$engine"; then
               decision='full: the lane engine could not be unpacked from main'
-            elif ! verdict=$(node "$engine/scripts/lane.mjs" verdict --json --repo . --main "$pin" --head "$MERGE_SHA"); then
+            elif ! verdict=$(node "$engine/src/scripts/lane.mjs" verdict --json --repo . --main "$pin" --head "$MERGE_SHA"); then
               decision='full: the lane engine failed'
             else
               printf '%s\n' "$verdict"

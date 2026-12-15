@@ -5,9 +5,12 @@ import path from 'node:path';
 import { SEATS, SETTINGS_KEYS, SETTINGS_PATH, leftOutCause, runtimeOf } from '../scripts/lib/runtimes.mjs';
 import { parseManifest } from '../scripts/lib/factory-sync.mjs';
 import { seatSettingValues } from '../scripts/lib/seat-settings.mjs';
+import { sharedFilesFrom } from './rule-source.mjs';
+import { readSiteProfile, readSourceOnlyOriginals } from './site-profile.mjs';
 
 const MANIFEST_PATH = '.agents/factory-manifest.json';
 const RUNTIMES_PATH = 'scripts/lib/runtimes.mjs';
+const SWITCHES_PATH = '.agents/skills/shared-files/SKILL.md';
 const NOT_SET = "Not set (the session's own)";
 const EVERY_INSTALL = 'Every install';
 const RUNTIME_NAMES = { claude: 'Claude Code', codex: 'Codex' };
@@ -72,18 +75,24 @@ const show = (cell) => (cell === null ? 'None' : String(cell));
 
 const tableOf = (firstColumn, head, rows) => ({ firstColumn, head, rows });
 
-// The data each document in docs-site/fabraik-reference/ imports: the defining file and one table per section it shows.
-export function referencePages({ whatShips, seatModels, settingsKeys }) {
+// The data each document in docs-site/fabraik-reference/ imports: the defining file, one table per section it shows, and
+// `sources`, the entries of `originals` (installed path to the original its link must reach) for the files it links.
+export function referencePages({ whatShips, seatModels, settingsKeys }, originals = {}) {
+  const pageOf = (page, named = [page.definedIn]) => {
+    const listed = Object.values(page.tables).filter((table) => table.firstColumn === 'path').flatMap((table) => table.rows.map(([file]) => file));
+    const moved = [...named, ...listed].filter((file) => Object.hasOwn(originals, file));
+    return { ...page, sources: Object.fromEntries(moved.map((file) => [file, originals[file]])) };
+  };
   const shipped = (runtime) => {
     const section = whatShips.filter((row) => row.runtime === runtime);
     return tableOf('path', ['File', 'Condition', 'Note'], section.map((row) => [row.path, show(row.condition), show(row.note)]));
   };
   return {
-    'what-ships': {
+    'what-ships': pageOf({
       definedIn: MANIFEST_PATH,
       tables: { everyInstall: shipped(EVERY_INSTALL), claude: shipped(RUNTIME_NAMES.claude), codex: shipped(RUNTIME_NAMES.codex) },
-    },
-    'seat-models': {
+    }),
+    'seat-models': pageOf({
       definedIn: MANIFEST_PATH,
       tables: {
         claude: tableOf(
@@ -97,12 +106,13 @@ export function referencePages({ whatShips, seatModels, settingsKeys }) {
           seatModels.codex.map((seat) => [seat.path, seat.model, seat.effort].map(show)),
         ),
       },
-    },
-    'settings-keys': {
+    }),
+    'settings-keys': pageOf({
       definedIn: RUNTIMES_PATH,
+      switchesIn: SWITCHES_PATH,
       settingsPath: settingsKeys.path,
       tables: { keys: tableOf('key', ['Key'], settingsKeys.keys.map((key) => [key])) },
-    },
+    }, [RUNTIMES_PATH, SWITCHES_PATH]),
   };
 }
 
@@ -114,7 +124,8 @@ export function referencePagesPlugin(context) {
     async loadContent() {
       const manifestText = readFileSync(path.join(root, MANIFEST_PATH), 'utf8');
       const readFile = (file) => readFileSync(path.join(root, file));
-      return referencePages(referenceTables({ manifestText, readFile }));
+      const { repository } = readSiteProfile(root);
+      return referencePages(referenceTables({ manifestText, readFile }), readSourceOnlyOriginals(root, { ...sharedFilesFrom(manifestText), repository }));
     },
     async contentLoaded({ content, actions: { createData } }) {
       for (const [slug, page] of Object.entries(content)) await createData(`${slug}.json`, page);

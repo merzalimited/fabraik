@@ -168,6 +168,7 @@ test('ANTI-REGRESSION: documentation deployment runs only for pushes to main in 
   assert.deepEqual(catalog.steps, [
     { uses: checkout, with: { ref: 'main', 'persist-credentials': false } },
     { uses: setupNode, with: { 'node-version': '26.13.1' } },
+    { run: 'node scripts/gates/candidate.mjs here' },
     { id: 'catalog', run: 'node docs-site/release-catalog.mjs >> "$GITHUB_OUTPUT"', env: { GH_TOKEN: '${{ github.token }}' } },
   ]);
 
@@ -186,9 +187,10 @@ test('ANTI-REGRESSION: documentation deployment runs only for pushes to main in 
       uses: setupNode,
       with: {
         'node-version': '26.13.1', cache: 'npm',
-        'cache-dependency-path': 'docs-site/package-lock.json',
+        'cache-dependency-path': 'src/docs-site/package-lock.json',
       },
     },
+    { run: 'node scripts/gates/candidate.mjs here' },
     { run: 'npm ci --ignore-scripts --prefix docs-site' },
     { id: 'source', run: 'echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"' },
     { run: 'npm --prefix docs-site run docs:build', env: published },

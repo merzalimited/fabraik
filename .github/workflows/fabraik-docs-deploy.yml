@@ -130,6 +130,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.13.1'
+      - run: node scripts/gates/candidate.mjs here
       - id: catalog
         run: node docs-site/release-catalog.mjs >> "$GITHUB_OUTPUT"
         env:
@@ -158,7 +159,8 @@ jobs:
           node-version: '26.13.1'
           cache: npm
           # Only the site's own lockfile, so a repository without a root lockfile still restores the cache.
-          cache-dependency-path: docs-site/package-lock.json
+          cache-dependency-path: src/docs-site/package-lock.json
+      - run: node scripts/gates/candidate.mjs here
       - run: npm ci --ignore-scripts --prefix docs-site
       - id: source
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

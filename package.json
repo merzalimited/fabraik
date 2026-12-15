@@ -5,6 +5,7 @@
     "node": ">=26.13.1"
   },
   "scripts": {
+    "compose": "node scripts/gates/candidate.mjs here",
     "lint": "node scripts/gates/candidate.mjs run lint",
     "lint:site": "node scripts/gates/candidate.mjs run lint:site",
     "lint:docs": "node scripts/gates/candidate.mjs run lint:docs",

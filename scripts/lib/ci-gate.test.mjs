@@ -1644,16 +1644,16 @@ if (shape === 'exit-1') process.exitCode = 1;
 
 // This checkout's classifier, rewritten to call every change inert.
 function spoofedClassifier() {
-  const classifierPath = join(LANE_ROOT, 'scripts/lib/lane/classify.mjs');
+  const classifierPath = join(LANE_ROOT, 'src/scripts/lib/lane/classify.mjs');
   const classifier = readFileSync(classifierPath, 'utf8');
   const declaration = 'export function classify({ diffs, policy, context }) {';
   assert.ok(classifier.includes(declaration), `${classifierPath} must declare classify for the spoof to replace`);
   return classifier.replace(declaration, "export function classify() {\n  return { lane: 'document', route: 'inert', direct: false, kinds: ['inert-asset'], reasons: [] };\n}\n\nfunction replaced({ diffs, policy, context }) {");
 }
 
-// A real repository for the lane step: E0 holds docs/README.md; B0 adds this checkout's lane engine, every scripts/lib
-// module but no test file, and its lane policy. The engine sits in `engineFolder`, the root or src.
-function laneFixture(t, { engineFolder = '.' } = {}) {
+// A real repository for the lane step: E0 holds docs/README.md; B0 adds this checkout's lane engine, every src/scripts/lib
+// module but no test file, and its lane policy.
+function laneFixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-gate-lane-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const target = join(dir, 'repository');
@@ -1689,10 +1689,10 @@ function laneFixture(t, { engineFolder = '.' } = {}) {
   git('add', '--all');
   git('commit', '--quiet', '-m', 'no engine');
   const noEngine = git('rev-parse', 'HEAD');
-  mkdirSync(join(target, engineFolder, 'scripts'), { recursive: true });
+  mkdirSync(join(target, 'src/scripts'), { recursive: true });
   mkdirSync(join(target, '.agents'));
-  cpSync(join(LANE_ROOT, engineFolder, 'scripts/lane.mjs'), join(target, engineFolder, 'scripts/lane.mjs'));
-  cpSync(join(LANE_ROOT, engineFolder, 'scripts/lib'), join(target, engineFolder, 'scripts/lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+  cpSync(join(LANE_ROOT, 'src/scripts/lane.mjs'), join(target, 'src/scripts/lane.mjs'));
+  cpSync(join(LANE_ROOT, 'src/scripts/lib'), join(target, 'src/scripts/lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
   cpSync(join(LANE_ROOT, '.agents/lane-policy.json'), join(target, '.agents/lane-policy.json'));
   git('add', '--all');
   git('commit', '--quiet', '-m', 'base');
@@ -1738,14 +1738,14 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const inertHead = commitOn(base, { 'docs/logo.png': image, 'docs/page.md': '# Page\n\nAn inert page.\n' });
   const inertMerge = mergeOnto(base, inertHead);
   const logoHead = commitOn(base, { 'docs/logo.png': image });
-  const firstGroup = mergeOnto(base, commitOn(base, { 'scripts/lib/lane/classify.mjs': spoofed }));
+  const firstGroup = mergeOnto(base, commitOn(base, { 'src/scripts/lib/lane/classify.mjs': spoofed }));
   const secondGroup = mergeOnto(firstGroup, logoHead);
-  const spoof = mergeOnto(base, commitOn(base, { 'scripts/lib/lane/classify.mjs': spoofed, 'docs/logo.png': image }));
+  const spoof = mergeOnto(base, commitOn(base, { 'src/scripts/lib/lane/classify.mjs': spoofed, 'docs/logo.png': image }));
   const widenedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': widened, 'scripts/notes.md': '# Notes\n' }));
   const movedMain = commitOn(base, { 'docs/Logo.png': image });
   const collision = mergeOnto(movedMain, logoHead);
   const tightenedMain = commitOn(base, { '.agents/lane-policy.json': tightened });
-  const stubMain = commitOn(base, { 'scripts/lane.mjs': STUB_ENGINE });
+  const stubMain = commitOn(base, { 'src/scripts/lane.mjs': STUB_ENGINE });
   const stubMerge = mergeOnto(stubMain, commitOn(stubMain, { 'docs/logo.png': image }));
 
   const pullRequest = { event: 'pull_request', baseRef: 'main' };
@@ -1787,7 +1787,7 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
 // new behaviour: main may hold its lane engine only under src/, and that engine judges the change whatever the candidate
 // or a root file on main holds.
 test("ANTI-REGRESSION: the lane step takes its engine from main's src/ and never from the candidate", (t) => {
-  const { base, commitOn, mergeOnto, lane } = laneFixture(t, { engineFolder: 'src' });
+  const { base, commitOn, mergeOnto, lane } = laneFixture(t);
   const image = readFileSync(join(LANE_ROOT, 'docs/brand/favicon-dark-16.png'));
   // The module makes the root engine unpack and run, so only the choice of engine can refuse its verdict.
   const rootStubMain = commitOn(base, { 'scripts/lane.mjs': STUB_ENGINE, 'scripts/lib/stub.mjs': 'export {};\n' });
