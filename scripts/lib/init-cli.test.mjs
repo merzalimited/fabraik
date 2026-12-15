@@ -24,6 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validReleaseTag } from './fabraik-release.mjs';
+import { sourcePath } from './factory-commit.mjs';
 import { gitEnvironment, parseManifest, regionText, verifyManifest } from './factory-sync.mjs';
 import { releaseFetchPreload } from '../integration/init-fixture.mjs';
 import { parseAnswers } from './init-answers.mjs';
@@ -133,7 +134,8 @@ const publicProof = (release) => [...publicRefusal(release), gh(verifyAssetLine(
 
 // Build synthetic payloads from the tagged fixture's manifest and tracked bytes. The identity of an ordinary
 // checkout comes from that same tagged manifest, including after the public distribution acquires its first tag.
-function sourceRelease(source, env) {
+// `heldAt` says where the distribution holds the bytes of a shared file.
+function sourceRelease(source, env, heldAt = (path) => path) {
   /** @param {string[]} args */
   const git = (...args) => {
     const result = spawnSync('git', ['-C', source, ...args], { encoding: 'utf8', env });
@@ -145,7 +147,7 @@ function sourceRelease(source, env) {
   const [tag] = tags;
   const { canonical, entries } = parseManifest(git('show', `${tag}:${MANIFEST}`), 'tagged manifest');
   const files = entries.map(({ path, region }) => {
-    const data = readFileSync(join(source, path));
+    const data = readFileSync(join(source, heldAt(path)));
     return { path, base64: (region === undefined ? data : Buffer.from(regionText(data.toString('utf8'), path))).toString('base64') };
   });
   const [id, assetId] = canonical === PUBLIC ? [31, 310] : [10, 100];
@@ -300,6 +302,41 @@ function taggedClone(canonical = CANONICAL, { fresh = false } = {}) {
   git(dir, 'tag', SOURCE_TAG);
   if (!fresh) tagged.set(canonical, dir);
   return dir;
+}
+
+// A fresh tagged clone that tracks its shared files only under src/: no manifest path stands at its root but AGENTS.md,
+// which holds only repository text and no shared region, so the region can come from src/ alone. The sources are the
+// commit's, as its manifest records them; the files outside the manifest are the working tree's, so the command under
+// test is the one being edited. `edited` names one source that gets a line its manifest does not record.
+/** @param {string} [edited] */
+function sourceOnlyClone(edited) {
+  const source = taggedClone(CANONICAL, { fresh: true });
+  const env = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(dirname(source), '.gitconfig-empty'), GIT_CONFIG_NOSYSTEM: '1' };
+  /** @param {string} cwd @param {string[]} args */
+  const git = (cwd, ...args) => {
+    const result = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const shared = parseManifest(readFileSync(join(source, MANIFEST), 'utf8'), 'tagged manifest').entries.map(({ path }) => path);
+  const recorded = new Set([...shared, ...shared.map(sourcePath)]);
+  for (const path of git(SOURCE, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'scripts', 'src').split('\0')) {
+    if (path === '' || recorded.has(path) || !existsSync(join(SOURCE, path))) continue;
+    mkdirSync(dirname(join(source, path)), { recursive: true });
+    writeFileSync(join(source, path), readFileSync(join(SOURCE, path)));
+  }
+  for (const path of shared) if (path !== 'AGENTS.md') rmSync(join(source, path), { force: true });
+  writeFileSync(join(source, 'AGENTS.md'), '# Workflow\n\nThis repository\'s own text.\n');
+  if (edited !== undefined) writeFileSync(join(source, edited), `${readFileSync(join(source, edited), 'utf8')}\nA line the manifest does not record.\n`);
+  git(source, 'add', '--all');
+  git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'Track only sources');
+  git(source, 'tag', '--force', SOURCE_TAG);
+  const tracked = new Set(git(source, 'ls-files', '-z').split('\0'));
+  assert.deepEqual(shared.filter((path) => tracked.has(path)), ['AGENTS.md']);
+  assert.deepEqual(shared.filter((path) => !tracked.has(sourcePath(path))), []);
+  const release = sourceRelease(source, env, sourcePath);
+  assert.ok(release, 'the source-only clone carries one release tag');
+  return { source, release };
 }
 after(() => {
   for (const base of taggedBases) rmSync(base, { recursive: true, force: true });
@@ -542,6 +579,34 @@ test('fabraik init from a copy at a release tag whose published asset digest dif
   assert.match(refused.stdout, /release tag v0\.0\.0-fixture\.1, and it cannot be proven to be that release \(release asset size or SHA-256 digest differs from canonical metadata\)/, report(refused));
   assert.deepEqual(treeDigest(target), before);
   assert.deepEqual(refused.transcript, legacyRefusal(release));
+});
+
+test('init: installs from a tagged distribution that tracks only sources', (t) => {
+  const { source, release } = sourceOnlyClone();
+  const { target, run, answersFile, receipt } = scratch(t, { source, legacy: { ...legacyReplies(release), ...attestReplies(release) }, public: {} });
+  const installed = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS), '--yes');
+  assert.equal(installed.status, 0, report(installed));
+  assertInstalledFor(target, ['claude', 'codex']);
+  const recorded = (path) => release.manifest.entries.find((entry) => entry.path === path)?.sha256;
+  assert.equal(hash(regionText(readFileSync(join(target, 'AGENTS.md'), 'utf8'), 'AGENTS.md')), recorded('AGENTS.md'));
+  const skill = '.claude/skills/resume/SKILL.md';
+  assert.equal(hash(readFileSync(join(target, skill))), recorded(skill));
+  assert.deepEqual(receipt(), { tag: 'v0.0.0-fixture.1', id: 10, assetId: 100, digest: release.receipt.digest });
+  assertFreshCalls(installed, release);
+});
+
+test('init: refuses a distribution whose source differs from its manifest', (t) => {
+  const edited = 'src/.claude/agents/reviewer.md';
+  const { source, release } = sourceOnlyClone(edited);
+  const { target, run, answersFile } = scratch(t, { source, legacy: { ...legacyReplies(release), ...attestReplies(release) }, public: {} });
+  const before = treeDigest(target);
+  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS), '--yes');
+  assert.equal(refused.status, 1, report(refused));
+  assert.deepEqual(treeDigest(target), before);
+  assert.deepEqual(refused.transcript, []);
+  // The one edited source is the whole list, so a refusal that finds every shared file missing does not pass.
+  const named = refused.stdout.match(/differs from its own manifest, .* so nothing was installed from it: (.+)\. Take a fresh copy/)?.[1];
+  assert.equal(named, `${edited} (changed)`, report(refused));
 });
 
 test('a tagged rerun on an installed target is refused when its release attestation fails', (t) => {
