@@ -13894,6 +13894,34 @@ test('a Refresh that could not read every listed pull request holds an unconfirm
   }])), 'only a Refresh that read every listed pull request lets the press be made again');
 });
 
+// Card #105 review repair R5b: discarding a choice does not release its unconfirmed press, so a Refresh that could not read
+// every listed pull request still holds it and choosing the same value again cannot send it twice.
+// existing behaviour
+test('a discarded choice whose press is unconfirmed is still held when a Refresh could not read every listed pull request', async () => {
+  const RETRY = `Retry: ${OPEN}`;
+  let listing = [];
+  const host = await projectScene(() => choiceRead(ADD_MAIN), {
+    'settings-pull': () => printed({ pull: null }),
+    'settings-pulls': () => printed({ pulls: listing }),
+  });
+  await pick(host, 'Wait for you', 'When needed');
+  await press(host, action(host.render(), OPEN));
+  await press(host, action(host.render(), 'Discard changes to Owner gates'));
+  assert.ok(isCurrent(option(host.render(), 'Wait for you', 'On screen')), "Discard puts the gate back at main's value");
+  listing = [{ number: 9, problem: 'settings: pull request #9 could not be read' }];
+  await press(host, refreshControl(host.render()));
+  await pick(host, 'Wait for you', 'When needed');
+  const tree = host.render();
+  assert.ok(!takesPress(action(tree, RETRY)), 'the control that opens the pull request takes no press');
+  assert.ok(draws(tree, 'Pull request not confirmed: the change is on a new branch, but no pull request was seen. Refresh to look for it before Retry.'), 'the not-confirmed Retry line is drawn');
+  assert.equal(commandsOf(host, 'settings-pull').length, 1, 'settings-pull was sent once');
+  listing = [pullDoc(9)];
+  await press(host, refreshControl(host.render()));
+  assert.ok(takesPress(action(host.render(), RETRY)), 'a Refresh that read every listed pull request releases the press');
+  await press(host, action(host.render(), RETRY));
+  assert.equal(commandsOf(host, 'settings-pull').length, 2, 'settings-pull was sent a second time');
+});
+
 // Claim T.
 // new behaviour
 test('a project keeps one runtime, and one runtime turns cross-family review off in the same pull request', async () => {
