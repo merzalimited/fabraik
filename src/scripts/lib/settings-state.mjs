@@ -1,5 +1,5 @@
-// settings-state.mjs — the settings schema, the cap reader, the machine and project snapshot, and the classifier of a proposed
-// change. The project half is read from the repository's fetched main, or a commit the caller names; the machine half
+// settings-state.mjs — the settings schema, the cap reader, the machine and project snapshot, the classifier of a proposed
+// change, and the reader of the change a settings pull request proposes. The project half is read from the repository's fetched main, or a commit the caller names; the machine half
 // is the lead file's cap and a home's enrolled projects.
 //
 // Taking a snapshot writes nothing; writeCap saves the cap under the caller's lock. Every refusal is a thrown Error naming its cause, and git's own output is never
@@ -12,10 +12,10 @@ import { dirname, join } from 'node:path';
 import { TURN_LIMITS } from './check-agents.mjs';
 import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from './factory-sync.mjs';
 import { coordinatedHomeProjects } from './home-project.mjs';
-import { defaultRunner } from './merge-evidence.mjs';
+import { defaultRunner, readSettingsApproval, settingsVerdict } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { change, CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, effectiveSettings, EFFORT_LEVELS, isRecord, judge, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, UNTIERED, WAIT_LEVELS } from './runtimes.mjs';
-import { overrideProblems, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
+import { overrideProblems, parseSettings, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -316,10 +316,10 @@ export function readProjectSettings({
       if (problems.length > 0) throw new Error(`${state.path}: ${problems.join('; ')}`);
       return (values[setting] ?? state.shipped[setting]) === (state.override[setting] ?? state.shipped[setting]) ? { outcome: 'unchanged' } : change(2);
     }
-    if (UNTIERED.includes(key)) throw new Error(`the tier of ${key} is not defined, so this change cannot be classified`);
     const from = { runtimes: header.runtimes, ...effectiveSettings(header) }[key];
     const to = { runtimes: after.runtimes, ...effectiveSettings(after) }[key];
-    return JSON.stringify(from) === JSON.stringify(to) ? { outcome: 'unchanged' } : judge(key, from, to);
+    if (JSON.stringify(from) === JSON.stringify(to)) return { outcome: 'unchanged' };
+    return UNTIERED.includes(key) ? { outcome: 'untiered' } : judge(key, from, to);
   };
 
   // The classifier compares against its own state, so a caller editing what is returned changes no later answer.
@@ -375,4 +375,72 @@ export async function readSettingsState({
       project: project.snapshot,
     }),
   };
+}
+
+/**
+ * The settings change pull request `pull` proposes, read with `git` from this repository's commits, where `baseline` is
+ * main fetched now and `pull.head` the head fetched and matched to the one GitHub reports. Its `delta` is each key whose
+ * effective value differs between the anchor and the head: the anchor is the merge base of the head with main for an
+ * open or closed pull request, and with the merge commit's first parent for a merged one, whose merge commit must be in
+ * main's history or it is `merged-not-read-back` with no delta. An empty delta is `no-settings-change`. A merged change
+ * is `applied` only where main holds every proposed value, and `merged-not-read-back` otherwise; an open one is
+ * `pending` with its hold: `owed` or `approved` as the owner's approval at the head, read through `exec` from
+ * `repository`, names the policy main gives it now, with that policy, or `none` where main's classifier holds nothing.
+ * The anchor's and head's settings file alone is read, through the header and seat-settings readers, which open no seat
+ * file, so a draft adding a runtime whose seat files it does not yet install reads; a settings file or anchor that cannot
+ * be read throws one fixed line, and a failed verdict or approval read throws its own.
+ * @param {{ git: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, exec: (args: string[]) => string, repository: { nameWithOwner: string, host?: string }, baseline: string, pull: { state: 'OPEN' | 'CLOSED' | 'MERGED', head: string, mergeCommit?: string } }} input
+ */
+export function settingsProposal({ git, exec, repository, baseline, pull: { state, head, mergeCommit } }) {
+  const unreadable = new Error(`the settings change at ${head} is unreadable: its settings, or the history they are measured from, cannot be read`);
+  const settingsAt = (/** @type {string} */ oid) => {
+    try {
+      const text = fileAt(git, oid, SETTINGS_PATH)?.toString('utf8');
+      parseSettings(text, SETTINGS_PATH);
+      const header = readSettingsHeader(text, SETTINGS_PATH);
+      return /** @type {Record<string, unknown>} */ ({ runtimes: header.runtimes, ...effectiveSettings(header) });
+    } catch {
+      // The readers' refusals can quote the head's bytes, so a fixed line stands in for them.
+      throw unreadable;
+    }
+  };
+  if (state === 'MERGED' && !inHistory(git, /** @type {string} */ (mergeCommit), baseline, unreadable)) return { delta: [], status: 'merged-not-read-back' };
+  let anchor;
+  try {
+    anchor = git(['merge-base', head, state === 'MERGED' ? `${mergeCommit}^1` : baseline]).trim();
+  } catch {
+    throw unreadable;
+  }
+  const [from, to] = [anchor, head].map(settingsAt);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const delta = Object.keys(to).filter((key) => !same(from[key], to[key])).map((key) => ({ key, from: from[key], to: to[key] }));
+  if (delta.length === 0) return { delta, status: 'no-settings-change' };
+  if (state === 'CLOSED') return { delta, status: 'closed' };
+  if (state === 'MERGED') {
+    const main = settingsAt(baseline);
+    return { delta, status: delta.every(({ key, to: value }) => same(main[key], value)) ? 'applied' : 'merged-not-read-back' };
+  }
+  const verdict = settingsVerdict({ git, head, repository, baseline });
+  if (verdict.change !== 'held') return { delta, status: 'pending', hold: { state: 'none' } };
+  const approved = readSettingsApproval(head, { exec, repository }) === verdict.policy;
+  return { delta, status: 'pending', hold: { state: approved ? 'approved' : 'owed', policy: verdict.policy } };
+}
+
+// Whether `commit` is in the history of `baseline`. A commit this clone lacks is not, since main's history is fetched
+// whole; any other failed read throws `unreadable`.
+function inHistory(git, commit, baseline, unreadable) {
+  // Both reads exit 1 for their plain no: not an ancestor, and no such commit.
+  const no = (error) => /** @type {{ status?: number | null }} */ (error).status === 1;
+  try {
+    git(['merge-base', '--is-ancestor', commit, baseline]);
+    return true;
+  } catch (error) {
+    if (no(error)) return false;
+  }
+  try {
+    git(['rev-parse', '--verify', '--quiet', `${commit}^{commit}`]);
+  } catch (error) {
+    if (no(error)) return false;
+  }
+  throw unreadable;
 }
