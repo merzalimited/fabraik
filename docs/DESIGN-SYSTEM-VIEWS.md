@@ -852,8 +852,8 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   once that any change but Off requires it.
 - A group's footer ends its card, below its settings, in parts that each take `popover` on a `border` upper edge with
   a 3 wide left bar in the part's role, in this order, a part drawn only while it has something to say:
-  - the pull lines the group holds, on a `border` bar, with "Problem: <warning>" where a pull request was opened and
-    the writer then reported a problem;
+  - the pull lines the group holds, each a part of its own on a `border` bar, then, in a part after them on the same
+    bar, "Problem: <warning>" where a pull request was opened and the writer then reported a problem;
   - while a press runs, "Saving to main" or "Opening the pull request" with the spinner, a `status`, on the `working`
     bar, with no control; the second stays until the read that follows the opening lands;
   - else the receipt of the group's last save, on the `done` bar: "Saved to main as <first 7 of the commit>", a `status`;
@@ -884,16 +884,16 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
     look for it before pressing Undo again." where the writer was unsure, the receipt kept.
 
   Retry and Undo are off while a save, a pull request or a read runs, and after any "not confirmed" pull request line,
-  or an Undo's, until a Refresh has read the pull requests. After "Save not confirmed" Retry stays on, and its line asks
-  for a Refresh first. A read that leaves nothing staged for the failed action clears
-  its failure, an Undo's excepted.
+  or an Undo's, until a Refresh has read every settings pull request it lists. After "Save not confirmed" Retry stays on,
+  and its line asks for a Refresh first. A read that leaves nothing staged for the failed action clears its failure, an
+  Undo's and a pull request's still held excepted.
 - The Add-ons card is a `raised` card outlined in `border`, of 10 radius, and never saves to main: its changes go in one
   pull request. It holds, in order:
   - a fact grid of the values main holds, never the draft, each label `muted` in a 166 wide column: Runtimes ("Claude
     Code, Codex"), Herdr, Greptile, Docs sweep, Docs site ("Off", "Local" or "Online") and Cross-family review, the
     others "On" or "Off";
-  - the pull lines the add-ons hold, then, in the card's foot on `popover`, at rest an outlined "Open pull request",
-    named "Open pull request, choose add-on changes", with "Choose the changes first. Nothing opens until you confirm."
+  - the pull lines the add-ons hold, each a part of its own as a group's are, then, in the card's foot on `popover`, at
+    rest an outlined "Open pull request", named "Open pull request, choose add-on changes", with "Choose the changes first. Nothing opens until you confirm."
     or "<n> change(s) chosen, not sent yet." while a draft stands, on the `border` bar, or `ansi5` while a change is
     chosen. Pressing it opens the editor and sends nothing, and it is not drawn while the editor is open;
   - the editor in that foot: Runtimes, a toggle for each of Claude Code and Codex that may both be chosen, then a toggle
@@ -904,14 +904,15 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   The last runtime chosen takes no press, and neither does the toggle of a runtime that is on in main while any of its
   seats has a saved change; under the toggles a `muted` 12 line for each such runtime reads "<Runtime> stays on while
   it has saved seat changes: <seats, in the list's order, comma separated>. Reset each to its default first." A
+  read that brings such a seat change drops a staged removal of that runtime, the other staged changes kept. A
   runtime that is off can always be chosen. With one runtime Cross-family review is Off with its On off, and "A project
   runs at least one runtime. Cross-family review needs both, so it is off." is drawn; choosing the second runtime again
   leaves Cross-family review Off until it is chosen. The solid control opens one pull request holding only what differs;
   while it runs the foot reads "Opening the pull request", and when it opens the editor closes, the changes clear and
   the pull line stands in the card. A refused or unconfirmed press keeps the editor and its changes, as a group's does,
-  with "Retry". Opening the editor gives the keyboard to its first runtime toggle and collapses an open seat; opening a
-  seat closes it. Esc closes the editor, keeping its changes, and gives the keyboard to its button, or to the view while
-  a write runs, since a write turns the button off and Cancel with it; the next Esc closes the overlay. A scope change or a read
+  with "Retry". Opening the editor gives the keyboard to the first of its Runtimes and Herdr toggles that takes a press
+  and collapses an open seat; opening a seat closes it. Esc closes the editor, keeping its changes, and gives the
+  keyboard to its button, or to the view while a write runs, since a write turns the button off and Cancel with it; the next Esc closes the overlay. A scope change or a read
   that leaves it undrawn closes it. Where the opening press's receipt says the
   pull request's branch needs more work, the line "This draft holds only the settings change. Its checks cannot pass
   until a job follows "Settings chosen at install" in the update guide on its branch." stands under that pull line in
@@ -994,9 +995,9 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   removes its own control, Refresh, Save, Retry, Discard, Undo, Open protected settings pull request, Reset to default
   or Open settings, gives the keyboard to the view. Enter or Space presses the focused control. Edit gives the keyboard
   to its seat's Collapse and Collapse gives it back to that seat's Edit. Tab and Shift-Tab scroll the column to the
-  part that holds the focused control, each seat, each choice setting and each group footer being a separate part of
-  the column, so the focused control is in view. In Decisions, Tab and Shift-Tab wrap inside the view and scroll the
-  dock to the row of the focused project. Two limits remain: a merged line below the digest's visible part holds the
+  part that holds the focused control, each seat, each choice setting, each pull line and each other part of a group
+  footer being a separate part of the column, so the focused control is in view. In Decisions, Tab and
+  Shift-Tab wrap inside the view and scroll the dock to the row of the focused project. Two limits remain: a merged line below the digest's visible part holds the
   keyboard out of view, and in a short window a once-only control of an opened row can too.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes, and no monospace beyond what this section
   names.
@@ -1019,8 +1020,8 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
 | A save refused | "Save failed: <text>" on the `blocked` bar with Retry, the drafts kept |
 | Save not confirmed | "Save not confirmed: Refresh to see whether main changed before Retry." on the `blocked` bar with Retry, the drafts kept |
 | A pull request refused | "Pull request failed: <text>. Your choices are kept." on the group's `blocked` bar with Retry |
-| A pull request not confirmed | "Pull request not confirmed: ..." on the group's `blocked` bar, including the line that says the change may have reached GitHub on a new branch, with Retry off until a Refresh has read the pull requests |
-| An Undo refused or not confirmed | "Undo failed: <text>. main is unchanged." or "Undo not confirmed: ..." under the receipt, including the line that says the change may have reached GitHub on a new branch, Undo off after the second until a Refresh has read the pull requests |
+| A pull request not confirmed | "Pull request not confirmed: ..." on the group's `blocked` bar, including the line that says the change may have reached GitHub on a new branch, with Retry off until a Refresh has read every settings pull request it lists |
+| An Undo refused or not confirmed | "Undo failed: <text>. main is unchanged." or "Undo not confirmed: ..." under the receipt, including the line that says the change may have reached GitHub on a new branch, Undo off after the second until a Refresh has read every settings pull request it lists |
 | A choice staged | The group's part on the `working` bar for a save, on the `ansi5` bar for a pull request, with its direction line, Discard and the one action |
 | A settings pull request | Its pull line, in the dot role of its state, as the pull line's table names |
 | A staged seat's turns refused | "Save is off until the turns on <seat> on <Runtime> are fixed." in the footer, the seat named even while collapsed, Save off and Discard on |

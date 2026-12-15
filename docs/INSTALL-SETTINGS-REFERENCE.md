@@ -163,7 +163,7 @@ for a merged pull request), then one line, `Pull request #<n>: <status>`:
 
 | Status | Meaning | Exit |
 |---|---|---|
-| `pending` | The pull request is open. The line adds `hold: owed`, `hold: approved` or `hold: none`. With the first two it names the head and the policy: owed until the owner's approval of that head names the current policy, approved once it does. `none` means `main`'s classifier holds nothing; for an enrolled project it means the running copy's classifier holds nothing. For an enrolled project whose own `main` carries a settings classifier that is not this release's, the hold is unknown: the line is followed by `This project's own main decides whether an approval is needed: its settings rule differs from this release's.` | 0 |
+| `pending` | The pull request is open. The line adds `hold: owed`, `hold: approved`, `hold: none` or `hold: unknown`. With the first two it names the head and the policy: owed until the owner's approval of that head names the current policy, approved once it does. `none` means `main`'s classifier holds nothing; for an enrolled project it means the running copy's classifier holds nothing. `unknown` is for an enrolled project whose own `main` carries a settings classifier that is not this release's: no approval is read, and the line is followed by `This project's own main decides whether an approval is needed: its settings rule differs from this release's.` | 0 |
 | `applied` | The pull request merged and `main` now holds every proposed value | 0 |
 | `merged-not-read-back` | The pull request merged, but its merge commit is not in `main`'s history or `main` no longer holds a proposed value, as after a later revert | 0 |
 | `closed` | The pull request closed without merging | 0 |

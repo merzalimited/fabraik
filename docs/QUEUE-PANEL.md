@@ -97,7 +97,7 @@ none while a read runs. A project whose settings cannot be read, or whose Fabrai
 a "Problem:" line while the others are drawn, as does a Home whose project list cannot be read. A failed save shows
 "Save failed:" and its cause with Retry, and keeps your drafts; a failed pull request shows "Pull request failed:" and
 keeps your choices. A save or pull request that ended with no result reads "not confirmed". After a pull request or an
-Undo, Retry or Undo stays off until a Refresh shows whether it happened. After a save Retry stays on, and the line asks
+Undo, Retry or Undo stays off until a Refresh has read every settings pull request it lists. After a save Retry stays on, and the line asks
 for a Refresh first. A project this machine no longer lists stays the chosen scope with a "Problem:" line until you
 choose another. [The Settings view](DESIGN-SYSTEM-VIEWS.md#settings-view) describes how it is drawn.
 

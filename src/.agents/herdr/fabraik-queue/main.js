@@ -1349,6 +1349,9 @@ const NEON_MODEL = "gemini-4-neon-high";
 const savedChoice = ({ values }, key) => (key === "claudeReviewFallback" ? values[key]?.model ?? null
   : key === "supplementalReviewer" ? values[key]?.runtime ?? null
     : key === "runtimes" ? ADDON_RUNTIMES.filter((runtime) => values.runtimes.includes(runtime)).join(",") : values[key]);
+// The seats of a runtime that is on in main whose saved override keeps it on, in the read's order.
+const keepingSeats = (project, runtime) => (savedChoice(project, "runtimes").split(",").includes(runtime)
+  ? project.seats.filter((seat) => seat.runtime === runtime && Object.keys(seat.override).length > 0).map(({ seat }) => seat) : []);
 // The words for a value of `key`, whether a choice's or the settings file's own.
 function choiceText(key, value) {
   if (key === "runtimes") return (Array.isArray(value) ? value : String(value).split(",")).map(runtimeName).join(", ");
@@ -1481,8 +1484,8 @@ function young(cache) {
  *   editing: string | null, branchWork: Set<string>, scopeFolder: string | null }} SettingsState The Settings view's state: `scope` the repository of the project shown, null for This machine, which stays the scope where a read no longer lists the project; `scopeFolder` the folder name that project was last read under; `editing` the repository whose add-ons editor is open, `branchWork` the `<repository>#<number>` of each pull request whose opening receipt said its branch needs more work. */
 /** @typedef {string | boolean | null} ChoiceValue A setting's value as the reader's choices name it. */
 /** @typedef {{ key: string, from: ChoiceValue, to: ChoiceValue, tier?: number, direction?: string | null }} Choice A staged choice: main's value, the one chosen and the reader's judgement of it, none where it gave none. */
-/** @typedef {{ running: string | null, receipt: { commit: string, warning: string | null, undo: boolean, sent: Choice[] } | null, failure: { step: "save" | "open" | "undo", line: string, waiting: boolean } | null, warning: string | null }} ChoiceFlow What a group's latest press is doing or ended with: `running` its words while it runs, `receipt` the save that stands, `failure.waiting` while a Refresh must land before the press is repeated, `warning` a problem reported after a pull request was opened. */
-/** @typedef {{ line: string, waiting: boolean }} HeldPull A group's pull request that may be open though none was seen: its line, and `waiting` until a Refresh has looked for it. */
+/** @typedef {{ running: string | null, receipt: { commit: string, warning: string | null, undo: boolean, sent: Choice[] } | null, failure: { step: "save" | "open" | "undo", line: string, waiting: boolean } | null, warning: string | null }} ChoiceFlow What a group's latest press is doing or ended with: `running` its words while it runs, `receipt` the save that stands, `failure.waiting` until a read has given every pull request it lists, `warning` a problem reported after a pull request was opened. */
+/** @typedef {{ line: string, waiting: boolean }} HeldPull A group's pull request that may be open though none was seen: its line, and `waiting` until a read has given every pull request it lists. */
 /** @typedef {any} SettingsPull A pull request of `queue.mjs settings-pulls`, or one just opened; any because it is parsed JSON, which `pullsRead` checks. */
 /** @typedef {{ pulls: SettingsPull[], more: number, failure: string | null, due: boolean }} ProjectPulls A project's settings pull requests as last read: how many more are open, why the latest read failed, and whether a Refresh has asked for another. */
 /** @typedef {{ repository: string, saving: boolean, commit: string | null, warning: string | null, failure: string | null, unconfirmed: boolean }} SeatSave A project's seat save: running, or what it ended with; `warning` where the writer confirmed the save and then reported a problem; `unconfirmed` where the panel's command limit ended it with no result, so main may or may not hold it. */
@@ -1577,9 +1580,12 @@ export default class Queue extends View {
     this.settingsEnd = trap ? cx.focus_handle() : null;
     this.seatReturn = trapped ? cx.focus_handle() : null;
     this.resultFocus = trapped ? cx.focus_handle() : null;
-    // The add-ons button Esc and Cancel give the keyboard to, and the editor's first runtime toggle, which opening it does.
+    // The add-ons button Esc and Cancel give the keyboard to, and the editor's toggles that opening it can. Each toggle keeps
+    // its own handle, since one that moved to another toggle would take the keyboard with it.
     this.addonReturn = trapped ? cx.focus_handle() : null;
-    this.addonFirst = trapped ? cx.focus_handle() : null;
+    const toggleFocus = () => (trapped ? cx.focus_handle() : null);
+    /** @type {Record<string, Handle>} */
+    this.addonFocus = { claude: toggleFocus(), codex: toggleFocus(), herdr: toggleFocus() };
     // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc, and in Settings for Tab.
     if (this.overlay !== null) (this.settingsFocus ?? this.focusHandle).focus();
     // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's, the Settings view's and Decisions'
@@ -2099,8 +2105,9 @@ export default class Queue extends View {
   }
 
   // Reads `project`'s settings pull requests: the open ones and, by number, those still pending when last read. A read that
-  // lands lets a held press be repeated. One that fails keeps what was drawn and says why, and draws `opened`, the pull
-  // request just opened, from what the press sent.
+  // gives every one it lists lets a held press be repeated; one with a pull request it could not read may have missed the one
+  // that may be open, so it holds the press still. One that fails keeps what was drawn and says why, and draws `opened`, the
+  // pull request just opened, from what the press sent.
   /** @param {SettingsPull} [opened] */
   async readPulls(project, opened) {
     const settings = this.settings;
@@ -2121,6 +2128,7 @@ export default class Queue extends View {
       else pending.delete(pull.number);
     }
     settings.pulls.set(repository, { ...read, failure: null, due: false });
+    if (read.pulls.some((pull) => pull.problem !== undefined)) return;
     for (const group of CHOICE_GROUPS) {
       const key = flowKey(project, group);
       const failed = settings.flows.get(key)?.failure;
@@ -2164,10 +2172,12 @@ export default class Queue extends View {
     else choices.set(project.repository, Object.fromEntries(kept));
   }
 
-  // After a read: drops each staged choice main now holds, all of them where the project's release offers none, and each
-  // failure whose press no longer fits what is staged.
+  // After a read: drops each staged choice main now holds, staged runtimes that leave out one a saved seat change keeps on,
+  // all of them where the project's release offers none, and each failure whose press no longer fits what is staged.
   settleChoices(project) {
-    this.keepChoices(project, (key, value) => Array.isArray(project.choices) && value !== savedChoice(project, key));
+    const dropsKept = (runtimes) => ADDON_RUNTIMES.some((runtime) => !runtimes.split(",").includes(runtime) && keepingSeats(project, runtime).length > 0);
+    this.keepChoices(project, (key, value) => Array.isArray(project.choices) && value !== savedChoice(project, key)
+      && !(key === "runtimes" && dropsKept(value)));
     for (const group of CHOICE_GROUPS) {
       const flow = this.settings.flows.get(flowKey(project, group));
       if (flow?.failure && flow.failure.step !== "undo" && flow.failure.step !== this.nextStep(project, group)) flow.failure = null;
@@ -2289,11 +2299,18 @@ export default class Queue extends View {
     });
   }
 
-  // Opens the add-ons editor of `project`, collapsing an open seat, and gives its first runtime toggle the keyboard.
+  // Whether `runtime`'s toggle cannot be turned off: it is the last one chosen, or a saved seat change keeps it on.
+  runtimeFixed(project, runtime) {
+    const chosen = this.choiceValue(project, "runtimes").split(",");
+    return chosen.includes(runtime) && (chosen.length === 1 || keepingSeats(project, runtime).length > 0);
+  }
+
+  // Opens the add-ons editor of `project`, collapsing an open seat, and gives the keyboard to the first of its Runtimes and
+  // Herdr toggles that takes a press, since one that is off takes no keyboard.
   openAddons(project, cx) {
     if (this.settings.open !== null) this.collapseSeat(cx);
     this.settings.editing = project.repository;
-    this.addonFirst.focus();
+    this.addonFocus[ADDON_RUNTIMES.find((runtime) => !this.runtimeFixed(project, runtime)) ?? "herdr"].focus();
     cx.notify();
   }
 
@@ -3952,23 +3969,18 @@ export default class Queue extends View {
     }
     const chosen = this.choiceValue(project, "runtimes").split(",");
     const one = chosen.length === 1;
-    const flag = (each) => settingField(t, CHOICE_LABELS.get(each), settingToggles([...CHOICE_WORDS[each]].map(([to, [word]]) => settingToggle(t,
+    const flag = (each) => settingField(t, CHOICE_LABELS.get(each), settingToggles([...CHOICE_WORDS[each]].map(([to, [word]], index) => settingToggle(t,
       `fabraik-queue-choice-${each}-${to}`, CHOICE_LABELS.get(each), word, this.choiceValue(project, each) === to,
-      off || (each === "crossFamilyReview" && one && to === true), (cx) => this.setChoice(project, ADDON_GROUP, each, to, cx)))));
-    // The seats of a runtime that is on in main whose saved override keeps it on, in the read's order.
-    const kept = (runtime) => (savedChoice(project, "runtimes").split(",").includes(runtime)
-      ? project.seats.filter((seat) => seat.runtime === runtime && Object.keys(seat.override).length > 0).map(({ seat }) => seat) : []);
-    const runtimes = ADDON_RUNTIMES.map((runtime, index) => {
-      const on = chosen.includes(runtime);
-      const toggle = settingToggle(t, `fabraik-queue-choice-runtimes-${runtime}`, "Runtimes", runtimeName(runtime), on,
-        off || (on && (one || kept(runtime).length > 0)), (cx) => this.chooseRuntime(project, runtime, cx));
-      return index === 0 ? toggle.track_focus(this.addonFirst) : toggle;
-    });
+      off || (each === "crossFamilyReview" && one && to === true), (cx) => this.setChoice(project, ADDON_GROUP, each, to, cx))
+      .when(each === "herdr" && index === 0, (toggle) => toggle.track_focus(this.addonFocus.herdr)))));
+    const runtimes = ADDON_RUNTIMES.map((runtime) => settingToggle(t, `fabraik-queue-choice-runtimes-${runtime}`, "Runtimes", runtimeName(runtime),
+      chosen.includes(runtime), off || this.runtimeFixed(project, runtime), (cx) => this.chooseRuntime(project, runtime, cx))
+      .track_focus(this.addonFocus[runtime]));
     return footPart(t, bar,
       settingField(t, "Runtimes", v_flex().flex_1().min_w(0).gap(6).child(settingToggles(runtimes))
         .when(one, (el) => el.child(mutedLine(t, LAST_RUNTIME).text_size(12)))
-        .children(ADDON_RUNTIMES.filter((runtime) => kept(runtime).length > 0).map((runtime) =>
-          mutedLine(t, `${runtimeName(runtime)} stays on while it has saved seat changes: ${kept(runtime).join(", ")}. Reset each to its default first.`).text_size(12)))),
+        .children(ADDON_RUNTIMES.filter((runtime) => keepingSeats(project, runtime).length > 0).map((runtime) =>
+          mutedLine(t, `${runtimeName(runtime)} stays on while it has saved seat changes: ${keepingSeats(project, runtime).join(", ")}. Reset each to its default first.`).text_size(12)))),
       ...["herdr", "greptile", "docSweep", "docsSite", "crossFamilyReview"].map(flag),
       staged.length === 0 ? mutedLine(t, "Change an add-on to open a pull request.").text_size(12) : div().text_size(12).child(changeText(staged)),
       ...failed,
@@ -3981,8 +3993,9 @@ export default class Queue extends View {
           .accessibility_label("Cancel add-on changes")));
   }
 
-  // The foot of a group's card, as rows `[key, element]` of it: its pull request lines; while its press runs, only what
-  // runs; else the last save's receipt, with Undo where the save can be undone, over the staged choices. Those name one
+  // The foot of a group's card, as rows `[key, element]` of it: each of its pull request lines in a row of its own, so that
+  // Tab brings each into view; the warning of its last opening; while its press runs, only what runs; else
+  // the last save's receipt, with Undo where the save can be undone, over the staged choices. Those name one
   // direction and hold one action: what main takes is saved first, and the rest then goes by pull request. Each part has a
   // 3 wide left bar in its state's role.
   choiceFooter(t, project, group) {
@@ -3995,9 +4008,8 @@ export default class Queue extends View {
     const press = (act) => this.pressing(act);
     const off = this.writing();
     const id = `fabraik-queue-${group.id}`;
-    const pulls = this.pullsIn(project, group);
-    const parts = pulls.length + (warning === null ? 0 : 1) === 0 ? []
-      : [row("pulls", t.border, ...pulls.map((pull) => this.pullLine(t, project, pull)), ...(warning === null ? [] : [this.problemNote(t, `Problem: ${warning}`)]))];
+    const parts = [...this.pullsIn(project, group).map((pull) => row(`pull-${pull.number}`, t.border, this.pullLine(t, project, pull))),
+      ...(warning === null ? [] : [row("warning", t.border, this.problemNote(t, `Problem: ${warning}`))])];
     if (running !== null) return [...parts, row("running", t.working, savingLine(t, running).role("status"))];
     if (group === ADDON_GROUP) return [...parts, [`${group.id}-foot`, this.addonEnd(t, project)]];
     if (receipt !== null) {

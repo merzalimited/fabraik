@@ -1607,7 +1607,8 @@ const isValueText = (value) => isString(value) && VALUE.test(value);
 const isTurns = (value) => value === null || isCount(value);
 const isSetting = (name, value) => (name === 'maxTurns' ? isTurns(value) : isValueText(value));
 const isFlag = (value) => typeof value === 'boolean';
-const isReviewer = (value) => value === null || (isObject(value) && isName(value.runtime) && isValueText(value.model));
+// A reviewer the reader supports, which runs on Antigravity alone, or null for none.
+const isReviewer = (value) => value === null || (isObject(value) && value.runtime === 'antigravity' && isValueText(value.model));
 const isSettingMap = (value) => isObject(value) && Object.entries(value).every(([name, entry]) => isSettingName(name) && isSetting(name, entry));
 
 // The one seat of a reader's document `seat`, less its `path` and any other field, or undefined where it breaks the format.
@@ -1671,8 +1672,10 @@ const PANEL_VALUE = {
 };
 const STORED_KEYS = PANEL_KEYS.filter((key) => key !== 'runtimes');
 
-// Whether `value` is one a reader can offer for `key`: a reviewer is offered by its runtime or model name, or null for none.
-const choiceValue = (key, value) => (key === 'claudeReviewFallback' || key === 'supplementalReviewer' ? value === null || isValueText(value) : PANEL_VALUE[key](value));
+// Whether `value` is one a reader can offer for `key`: the fallback by a model name, which `settingsDocument` checks against
+// the document's own list, the supplemental reviewer by its runtime, and either by null for none.
+const choiceValue = (key, value) => (key === 'claudeReviewFallback' ? value === null || isValueText(value)
+  : key === 'supplementalReviewer' ? value === null || value === 'antigravity' : PANEL_VALUE[key](value));
 
 // The one choice of a reader's document `choice`, less any other field, or undefined where it breaks the format.
 function settingsChoice(choice) {
@@ -1686,8 +1689,9 @@ function settingsChoice(choice) {
 // do not agree: a runtime, the project's or a seat's, with no own entry in the schema, a project runtime listed twice or
 // none, a seat outside the project's runtimes or whose shipped values its runtime's schema refuses, or one seat twice, or
 // `settings` or `choices` of the wrong shape. A reader that prints `choices` must also print each of the nine stored panel
-// keys in `settings` with a value it can have, and no key and value twice in `choices`; the `values` are those keys and the
-// runtimes, no other setting passed on. A reader that prints no `choices` has neither `choices` nor `values` here.
+// keys in `settings` with a value it can have, no key and value twice in `choices`, and no fallback model, held or offered,
+// its schema does not list; the `values` are those keys and the runtimes, no other setting passed on. A reader
+// that prints no `choices` has neither `choices` nor `values` here.
 function settingsDocument(text) {
   const document = jsonObject(text);
   const cap = printedCap(document?.cap);
@@ -1707,6 +1711,8 @@ function settingsDocument(text) {
   const checked = choices.map(settingsChoice);
   if (checked.includes(undefined) || new Set(checked.map(({ key, value }) => JSON.stringify([key, value]))).size !== checked.length
     || !isObject(settings) || !STORED_KEYS.every((key) => Object.hasOwn(settings, key) && PANEL_VALUE[key](settings[key]))) return undefined;
+  const fallbacks = [settings.claudeReviewFallback?.model ?? null, ...checked.filter(({ key }) => key === 'claudeReviewFallback').map(({ value }) => value)];
+  if (!fallbacks.every((model) => model === null || schema.claudeFallbackModels.includes(model))) return undefined;
   return { cap, runtimes, schema, seats, choices: checked, values: { ...Object.fromEntries(STORED_KEYS.map((key) => [key, settings[key]])), runtimes } };
 }
 
@@ -1867,21 +1873,25 @@ async function settingsPull({ home, key, repository, args }) {
   });
 }
 
-// The checked pull request `number` that `run` printed, `undefined` for one with no settings change, or its problem. Its link
-// must be `address`, the list's repository, and `/pull/<number>`; a pending one has a hold and any other none; each change
-// names a key once, and a panel key's values are ones it can have.
+// The checked pull request `number` that `run` printed, `undefined` for one with no settings change, or its problem. The run
+// exits 1 for one with no settings change and 0 for any other. Its link must be `address`, the list's repository, and
+// `/pull/<number>`; a pending one has a hold and any other none; one with no settings change names none, one merged but not
+// read back may name none and any other names at least one; each change names a key once, and a panel key's values are ones
+// it can have, a fallback's model being any name, since no list of models comes with this read.
 function pullRead(number, run, address) {
   const document = jsonObject(run.stdout);
-  if (document?.state === 'no-settings-change') return undefined;
-  if (run.status !== 0) return { number, problem: readerProblem(run) };
   const { url, state, hold, changes } = document ?? {};
+  const unchanged = state === 'no-settings-change';
+  if (run.status !== (unchanged ? 1 : 0)) return { number, problem: readerProblem(run) };
   const change = (entry) => isObject(entry) && isSettingName(entry.key) && Object.hasOwn(entry, 'from') && Object.hasOwn(entry, 'to')
     && (!PANEL_KEYS.includes(entry.key) || (PANEL_VALUE[entry.key](entry.from) && PANEL_VALUE[entry.key](entry.to)));
-  if (document === undefined || document.number !== number || url !== `${address}/pull/${number}` || !PULL_STATES.includes(state)
+  if (document === undefined || document.number !== number || url !== `${address}/pull/${number}` || !(unchanged || PULL_STATES.includes(state))
     || (state === 'pending' ? !PENDING_HOLDS.includes(hold) : hold !== null)
-    || !listOf(changes, change) || new Set(changes.map(({ key }) => key)).size !== changes.length) {
-    return { number, problem: SETTINGS_NO_DOCUMENT };
+    || !listOf(changes, change) || new Set(changes.map(({ key }) => key)).size !== changes.length
+    || (state !== 'merged-not-read-back' && (changes.length === 0) !== unchanged)) {
+    return { number, problem: unchanged ? readerProblem(run) : SETTINGS_NO_DOCUMENT };
   }
+  if (unchanged) return undefined;
   const panel = changes.filter(({ key }) => PANEL_KEYS.includes(key)).map(({ key, from, to }) => ({ key, from, to }));
   return { number, url, state, hold, changes: panel, ...(panel.length === changes.length ? {} : { other: true }) };
 }

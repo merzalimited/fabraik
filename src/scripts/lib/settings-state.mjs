@@ -408,8 +408,8 @@ export async function readSettingsState({
  * `pending` with its hold: `owed` or `approved` as the owner's approval at the head, read through `exec` from
  * `repository`, names the policy main gives it now, with that policy, or `none` where main's classifier holds nothing. With
  * `enrolled`, the Home's enrolled project the repository is, this copy's classifier judges in place of main's, which is
- * never run; the hold then carries `differs` where main's classifier file is missing or not this copy's, so the caller
- * can say the hold is unknown.
+ * never run; where main's classifier file is missing or not this copy's, the hold is `unknown`, with no verdict reached
+ * and no approval read.
  * The anchor's and head's settings file alone is read, through the header and seat-settings readers, which open no seat
  * file, so a draft adding a runtime whose seat files it does not yet install reads; a settings file or anchor that cannot
  * be read throws one fixed line, and a failed verdict or approval read throws its own.
@@ -444,12 +444,13 @@ export function settingsProposal({ git, exec, repository, baseline, pull: { stat
     const main = settingsAt(baseline);
     return { delta, status: delta.every(({ key, to: value }) => same(main[key], value)) ? 'applied' : 'merged-not-read-back' };
   }
-  const verdict = settingsVerdict({ git, head, repository, baseline, judge: enrolled && settingsChangeTiers });
   // The project's own classifier is only compared by its bytes, never run.
   const differs = enrolled !== undefined && !fileAt(git, baseline, CLASSIFIER_PATH)?.equals(readFileSync(new URL('./runtimes.mjs', import.meta.url)));
-  if (verdict.change !== 'held') return { delta, status: 'pending', hold: { state: 'none', differs } };
+  if (differs) return { delta, status: 'pending', hold: { state: 'unknown' } };
+  const verdict = settingsVerdict({ git, head, repository, baseline, judge: enrolled && settingsChangeTiers });
+  if (verdict.change !== 'held') return { delta, status: 'pending', hold: { state: 'none' } };
   const approved = readSettingsApproval(head, { exec, repository }) === verdict.policy;
-  return { delta, status: 'pending', hold: { state: approved ? 'approved' : 'owed', policy: verdict.policy, differs } };
+  return { delta, status: 'pending', hold: { state: approved ? 'approved' : 'owed', policy: verdict.policy } };
 }
 
 // Whether `commit` is in the history of `baseline`. A commit this clone lacks is not, since main's history is fetched

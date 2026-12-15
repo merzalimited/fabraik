@@ -2310,11 +2310,11 @@ test('ANTI-REGRESSION: status, pull and undo of an enrolled project run neither 
   const statusOf = (statuses) => viaGh('status', { name: CLIENT, pulls: { 7: openPull(head) }, statuses }, ['--pull=7', ...client.pair], STATUS_GH).result;
   const owed = statusOf({});
   assert.equal(owed.status, 0, output(owed));
-  assert.ok(owed.stdout.split('\n').includes(`Pull request #7: pending; hold: owed at ${head}, policy ${policy}`), output(owed));
+  assert.ok(owed.stdout.split('\n').includes('Pull request #7: pending; hold: unknown'), output(owed));
   assert.deepEqual(fired(), [], 'status ran the project\'s code');
   const approved = statusOf({ [head]: [ownerApproval(policy)] });
   assert.equal(approved.status, 0, output(approved));
-  assert.ok(approved.stdout.split('\n').includes(`Pull request #7: pending; hold: approved at ${head}, policy ${policy}`), output(approved));
+  assert.ok(approved.stdout.split('\n').includes('Pull request #7: pending; hold: unknown'), output(approved));
   assert.deepEqual(fired(), [], 'status of an approved head ran the project\'s code');
 
   for (const [verb, operand] of [['pull', 'waitForOwner=when-needed'], ['undo', receipt]]) {
