@@ -280,6 +280,16 @@ describe("ending a command's tree", () => {
     const cases = [
       ['a stalled ps on Linux', 'linux', stalled],
       ['a stalled taskkill on Windows', 'win32', stalled],
+      // The first two scans answer but spend time, so a third given a fresh budget would run past the one limit.
+      ['a ps that answers twice, then stalls', 'linux', (clock) => {
+        let scans = 0;
+        return (file, args, options) => {
+          scans += 1;
+          if (scans === 3) return stalled(clock)(file, args, options);
+          clock.ms += 3000;
+          return { status: 0, stdout: '    100       1 T\n' };
+        };
+      }],
       ['a table with a malformed row', 'linux', () => () => ({ status: 0, stdout: '    100       1 S\nnot a row\n' })],
       ['a table without the root', 'linux', () => () => ({ status: 0, stdout: '      1       0 S\n' })],
     ];
