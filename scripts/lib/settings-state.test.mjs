@@ -619,17 +619,17 @@ test('settings state: structural keys are tier 4', async () => {
   }
 });
 
-test('settings state: a change to a key with no tier is refused with its cause', async () => {
-  const untiered = [
-    ['version', 1],
-    ['deliveryLane', false],
-    ['coordinator', { runtime: 'codex', model: 'gpt-6-sol', effort: 'high' }],
-    ['externalReviewUnavailable', true],
-    ['jobHistory', true],
-  ];
-  for (const [key, value] of untiered) {
-    await refusedChange({}, projectChange(key, value), `the tier of ${key} is not defined, so this change cannot be classified`);
-  }
+test('settings state: a change to a key with no tier is classified untiered', async () => {
+  const untiered = { outcome: 'untiered' };
+  assert.deepEqual(await classified({}, projectChange('deliveryLane', false)), untiered);
+  assert.deepEqual(await classified({}, projectChange('coordinator', { runtime: 'codex', model: 'gpt-6-sol', effort: 'high' })), untiered);
+  assert.deepEqual(await classified({}, projectChange('externalReviewUnavailable', true)), untiered);
+  assert.deepEqual(await classified({}, projectChange('jobHistory', true)), untiered);
+  // An equal value is unchanged, so version=1 reaches the comparison.
+  assert.deepEqual(await classified({}, projectChange('version', 1)), { outcome: 'unchanged' });
+
+  // An invalid value keeps the settings reader's own refusal.
+  await refusedChange({}, projectChange('jobHistory', 'yes'), /jobHistory.*must be true or false/);
 
   // The settings reader's own causes: an unknown key, and a retired one.
   await refusedChange(

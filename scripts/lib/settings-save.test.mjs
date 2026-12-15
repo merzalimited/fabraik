@@ -430,6 +430,21 @@ test('ANTI-REGRESSION Tier 3 and Tier 4 edits are refused before any worktree or
 });
 
 // new behaviour
+test('settings main refuses an untiered key naming the pull route', () => {
+  withSaveRemote({}, ({ remoteMain, repo, ok, marker, save, tripwire, assertNothingLeft }) => {
+    tripwire();
+    const before = remoteMain();
+    const result = save('jobHistory=true', 'planApproval=true');
+    assert.notEqual(result.status, 0, output(result));
+    assert.ok(output(result).includes('node scripts/settings.mjs pull'), output(result));
+    assert.equal(remoteMain(), before);
+    assert.equal(existsSync(marker('worktree')), false, 'a worktree was made');
+    assert.equal(ok(repo, ['status', '--porcelain']), '');
+    assertNothingLeft('after an untiered key');
+  });
+});
+
+// new behaviour
 test('a no-op batch saves nothing', () => {
   withSaveRemote({}, ({ remoteMain, marker, save, tripwire, assertNothingLeft }) => {
     tripwire();
