@@ -156,6 +156,21 @@ function checkSidebarItem(refuse, item, at) {
   if (item.type === 'unplaced' && !isText(item.label)) refuse(`${at}.label`, 'is not a non-empty string');
 }
 
+// The releases the profile records without a site: each a tag and the reason it has none, a tag at most once.
+function checkReleasesWithoutSite(refuse, entries) {
+  if (!Array.isArray(entries)) refuse('releasesWithoutSite', 'is not a list');
+  entries.forEach((entry, index) => {
+    const field = `releasesWithoutSite[${index}]`;
+    checkKeys(refuse, entry, field, ['tag', 'reason']);
+    if (!validReleaseTag(entry.tag)) refuse(`${field}.tag`, 'is not a release tag such as v1.2.3');
+    if (!isText(entry.reason) || entry.reason.trim() === '') refuse(`${field}.reason`, 'is not a non-empty string');
+  });
+  if (new Set(entries.map((entry) => entry.tag)).size !== entries.length) refuse('releasesWithoutSite', 'names the same release twice');
+}
+
+/**
+ * Parses a site profile; a workflow profile may also hold `releasesWithoutSite`, a list of `{ tag, reason }`.
+ */
 export function parseSiteProfile(text, { product = false } = {}) {
   const refuse = profileRefusal(product ? PRODUCT_PROFILE_PATH : PROFILE_PATH);
   let profile;
@@ -165,7 +180,7 @@ export function parseSiteProfile(text, { product = false } = {}) {
     refuse('file', `is not JSON: ${/** @type {Error} */ (error).message}`);
   }
   if (!isObject(profile)) refuse('file', 'is not one JSON object');
-  checkKeys(refuse, profile, 'file', product ? PRODUCT_KEYS : WORKFLOW_KEYS);
+  checkKeys(refuse, profile, 'file', product ? PRODUCT_KEYS : WORKFLOW_KEYS, product ? [] : ['releasesWithoutSite']);
   if (!isText(profile.title)) refuse('title', 'is not a non-empty string');
   checkUrl(refuse, profile.url);
   checkRepository(refuse, profile.repository);
@@ -174,6 +189,7 @@ export function parseSiteProfile(text, { product = false } = {}) {
   checkDistinctList(refuse, profile.documents, 'documents', (glob, field) => checkGlob(refuse, glob, field));
   walkSidebar(refuse, profile.sidebar, 'sidebar', (item, at) => checkSidebarItem(refuse, item, at));
   if (product) return profile;
+  if (profile.releasesWithoutSite !== undefined) checkReleasesWithoutSite(refuse, profile.releasesWithoutSite);
   const topLabels = profile.sidebar.filter((item) => isObject(item) && item.type === 'category').map((item) => item.label);
   checkDistinctList(refuse, profile.agentsNoteGroups, 'agentsNoteGroups', (group, field) => {
     if (!topLabels.includes(group)) refuse(field, 'is not the label of a top-level category of the sidebar');

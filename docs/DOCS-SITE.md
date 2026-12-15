@@ -97,8 +97,8 @@ reference pages point at the release tag in a release site. In any other build t
 ## The site profile
 
 `.agents/docs-site.json` holds the values that belong to one repository, so no file under `docs-site/` names any of them.
-A standalone site uses `docs-site.json` at the Git worktree root, with the same fields except `agentsNoteGroups`.
-Both profiles are JSON objects with exactly the keys for their mode, all required. The build refuses an absent file, text that is
+A standalone site uses `docs-site.json` at the Git worktree root, with the same fields except `agentsNoteGroups` and `releasesWithoutSite`.
+Both profiles are JSON objects with exactly the keys for their mode, all required except `releasesWithoutSite`, which only `.agents/docs-site.json` may hold. The build refuses an absent file, text that is
 not JSON, a key not listed and a missing key. A refusal names the profile and the field to fix.
 
 | Key | What it holds | What the build refuses |
@@ -112,6 +112,7 @@ not JSON, a key not listed and a missing key. A refusal names the profile and th
 | `documents` | The globs of the documents the site renders. | An empty list, a repeated glob, or a glob with a leading slash, a backslash or a `..` segment. A standalone build also refuses a match that fails to resolve to a regular file inside the worktree. |
 | `sidebar` | The one sidebar, in the generator's item form, with two more item types: `releaseNotes` lists a folder's top-level pages newest release first, and `unplaced` is a collapsed group, with its `label`, of that folder's top-level pages no other item places, left out when none remain. Both take a `dirName`. | An entry that is neither a document id nor an item with a type, an `unplaced` item without a label, or a `dirName` that is not an existing folder of plain segments inside the repository. A `releaseNotes` file not named after a release tag fails the build when it reads the folder. |
 | `agentsNoteGroups` | The labels of the top-level sidebar groups whose pages open with the agents note. | A repeated label, or one that is not the label of a top-level group of the sidebar. |
+| `releasesWithoutSite` | Optional. The published releases that get no release site, each with its `tag` and the `reason` its own tree cannot build one. The build leaves each out of the Releases menu and out of the release sites the deploy job checks; its release notes stay listed. | A value that is not a list, an entry with a key other than `tag` and `reason` or without one of them, a `tag` that is not a release tag, an empty or blank `reason`, or a tag named twice. |
 
 ## How another repository gets the site
 
@@ -189,8 +190,12 @@ builds only the releases that have no deployment at their tag and commit. The de
 before production, so production never links to a release site that is not live.
 
 A tag gets an address when all of these hold. The catalog lists it as published, not a draft and immutable. `main`
-contains it, and its tree carries `docs-site/build.mjs`, or, in Fabraik's own repository, the older `site/build.mjs`.
-The releases made before the site existed lack both files, so they have no address. The catalog job reads the published
+contains it, and its tree carries `docs-site/build.mjs`, or, in Fabraik's own repository, the older `site/build.mjs`. The profile's `releasesWithoutSite` does not name it.
+The releases made before the site existed lack both files, so they have no address.
+
+`v0.21.0` has no release site: its own tree cannot build one, because `.agents/skills/create-verification-skill/SKILL.md` there links `LICENSE`, a file the site does not render, and the site build refuses broken links. Its release notes stay in the main site's release history. The release site of `v0.22.0`, built from its own tree, still lists `v0.21.0` in its Releases menu, and that link does not resolve. Any other release whose site fails to build fails the run; a release that cannot build is recorded in `releasesWithoutSite` with its reason, never by relaxing the link checks.
+
+The catalog job reads the published
 releases with the run token, which only its catalog step receives. It runs only `main`'s own modules and hands the list
 to the build job as an output.
 
