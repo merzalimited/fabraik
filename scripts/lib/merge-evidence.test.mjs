@@ -810,6 +810,43 @@ test('ANTI-REGRESSION: an evidenced Claude Code fallback for a Codex outage clea
     rows.map(([label, , , , expected]) => ({ label, held: expected })));
 });
 
+// new behaviour: the owner-approved cause clears the reviewer part of check on the three fallback lines and nothing else.
+test('ANTI-REGRESSION: an owner-approved reviewer fallback clears only the routine review hold', (t) => {
+  const { current, held } = antigravityReviewFolder(t);
+  const codexEvidence = 'Codex refused its own hook files before launch; the owner approved this stand-in.';
+  const claudeEvidence = 'Claude Code refused its own hook files before launch; the owner approved this stand-in.';
+  const approved = (line, evidence, was) => edit(edit(line, 'cause=quota', 'cause=owner-approved'), was, evidence);
+  const claudeCode = approved(CLAUDE_CODE_FALLBACK, codexEvidence, CLAUDE_CODE_FALLBACK_EVIDENCE);
+  const codex = approved(`Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=${ANTIGRAVITY_EVIDENCE}`, claudeEvidence, ANTIGRAVITY_EVIDENCE);
+  const antigravity = approved(ANTIGRAVITY_FALLBACK, claudeEvidence, ANTIGRAVITY_EVIDENCE);
+  const opus = antigravitySettings(false);
+  const withLine = (line) => edit(CLEAR, REVIEW, `${REVIEW}\n\n${line}`);
+  const fallback = withLine(claudeCode);
+  const greptileOff = edit(current(SIGN_OFF_REVIEW), ANTIGRAVITY_FALLBACK, claudeCode);
+  const deferred = edit(greptileOff, 'raised=0 fixed=0 dismissed=0 deferred=0', 'raised=1 fixed=0 dismissed=0 deferred=1');
+
+  /** @type {[string, string, string | undefined, object, string[]][]} */
+  const rows = [
+    ['Claude Code for Codex, code tier, saved only', fallback, undefined, {}, []],
+    ['Claude Code for Codex, matching saved and published', fallback, fallback, {}, []],
+    ['Codex for Claude Code, code tier', withLine(codex), undefined, {}, []],
+    ['Antigravity, model named by settings', withLine(antigravity), undefined, opus, []],
+    ['Antigravity, claudeReviewFallback null', withLine(antigravity), undefined, { claudeReviewFallback: null }, ['check']],
+    ['Claude Code for Codex, sign-off, Greptile off, both copies', greptileOff, greptileOff, opus, ['sign-off']],
+    ['the same with a deferred finding', deferred, deferred, opus, ['check', 'sign-off']],
+    ['cause owner', edit(fallback, 'cause=owner-approved', 'cause=owner'), undefined, {}, ['check']],
+    ['cause owner-approved,quota', edit(fallback, 'cause=owner-approved', 'cause=owner-approved,quota'), undefined, {}, ['check']],
+    ['empty evidence', edit(fallback, `evidence=${codexEvidence}`, 'evidence='), undefined, {}, ['check']],
+    ['saved owner-approved, published quota', fallback, withLine(CLAUDE_CODE_FALLBACK), {}, ['check']],
+    ['declaration only in the saved copy', fallback, CLEAR, {}, ['check']],
+    ['document tier', edit(fallback, 'tier=code', 'tier=document'), undefined, {}, ['check']],
+    ['a failed check', edit(fallback, 'Failed: none', 'Failed: lint, cause unknown'), undefined, {}, ['check']],
+    ['card marked show-me-first', fallback, undefined, { marked: true }, ['show-me-first']],
+  ];
+  assert.deepEqual(rows.map(([label, saved, published, options]) => ({ label, held: held(saved, published, options) })),
+    rows.map(([label, , , , expected]) => ({ label, held: expected })));
+});
+
 test('ANTI-REGRESSION: work on screen with no current screenshot, or one not attached to its pull request, holds under screenshot', (t) => {
   assert.deepEqual(waitReasons(ON_SCREEN, []), ['screenshot']);
   assert.deepEqual(waitReasons(ON_SCREEN, [SHOT_NAME]), []);

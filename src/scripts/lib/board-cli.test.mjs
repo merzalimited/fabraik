@@ -780,6 +780,8 @@ test('ANTI-REGRESSION: board waits accepts current saved sign-off fallback for p
   const disabled = (head) => writeUp(head, [signOffReview, fallback]);
   const antigravityDisabled = (head) => writeUp(head, [signOffReview, antigravity]);
   const completedExternal = (head) => writeUp(head, [signOffReview.replace('rounds=1', 'rounds=2') + ' greptile_rounds=1 greptile_raised=0 greptile_true=0', antigravity]);
+  const approvedDisabled = (head) => writeUp(head, [signOffReview, fallback.replace('cause=quota', 'cause=owner-approved')]);
+  const unknownCauseDisabled = (head) => writeUp(head, [signOffReview, fallback.replace('cause=quota', 'cause=owner')]);
   const stale = '1'.repeat(40);
   const opus = { runtime: 'antigravity', model: 'claude-opus-5-5-high' };
   const dualRuntime = { runtimes: ['claude', 'codex'] };
@@ -802,6 +804,8 @@ test('ANTI-REGRESSION: board waits accepts current saved sign-off fallback for p
     ['current Antigravity fallback with the model set on a Codex-only repository', { settings: settings(false, opus, { runtimes: ['codex'] }), writeUp: antigravityDisabled }, 'waits 7: check\n'],
     ['current Antigravity fallback, Greptile disabled, no model set', { settings: settings(false), writeUp: antigravityDisabled }, 'waits 7: check\n'],
     ['authorized Antigravity fallback after one primary and one external round', { settings: settings(true, opus, authorized), writeUp: completedExternal }, 'merges 7\n'],
+    ['owner-approved fallback, Greptile disabled', { settings: settings(false), writeUp: approvedDisabled }, 'merges 7\n'],
+    ['fallback with an unknown owner cause, Greptile disabled', { settings: settings(false), writeUp: unknownCauseDisabled }, 'waits 7: check\n'],
   ];
   const observed = rows.map(([label, repository]) => {
     const { calls, ...run } = runWaits(['--waits', '7', '--herdr'], waitsRepository(repository), board);

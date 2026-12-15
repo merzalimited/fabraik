@@ -1441,7 +1441,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "2a41c590f24b373d06dda774bd1679bc107665ab140ad9d5e4ab7d613402cc8b"
+      "sha256": "3d4db34dbbcb63f22f3ad44e3c69fededdf0fe3cf0760c1479df0c861540aee8"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1461,7 +1461,7 @@
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
-      "sha256": "ca22373cfe76af7932239e4a82dc8b44d4a233a32d58b3235d74af4787e6255f"
+      "sha256": "39d04ca9d4a1936629bdb1c4514683a6e8209850d5909892e5f706a8e2da7ce7"
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
