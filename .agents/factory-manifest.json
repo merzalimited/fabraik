@@ -1861,7 +1861,7 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "abfb04d2272c9323d2be9e40685633ebef9a3bb1ab95c05c0a6686a4c6b09f1d"
+      "sha256": "89a7c8eb575a00c1efd78cd029c92ed5a3ef4830ae93a9286ca506d283218527"
     },
     {
       "path": "scripts/lib/settings-state.mjs",

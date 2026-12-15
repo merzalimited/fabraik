@@ -499,7 +499,7 @@ function priorChanges(commit, { root, run, owned }) {
   };
   const [before, after, current] = [parent, commit, pinned].map(read);
   for (const [key, value] of priors) {
-    if (JSON.stringify(before[key]) === JSON.stringify(after[key]) || judge(key, before[key], after[key]).direction !== 'tighten') throw new Error(`that commit did not tighten ${key}`);
+    if (judge(key, before[key], after[key]).direction !== 'tighten') throw new Error(`that commit did not tighten ${key}`);
     if (JSON.stringify(value) !== JSON.stringify(before[key])) throw new Error(`that commit's ${key} line is not the value its parent held`);
     if (JSON.stringify(current[key]) !== JSON.stringify(after[key])) throw new Error(`main no longer holds the value that commit saved for ${key}`);
   }
