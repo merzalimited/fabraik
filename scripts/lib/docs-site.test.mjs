@@ -537,7 +537,9 @@ test('site profile refuses a missing, malformed or hostile .agents/docs-site.jso
   assert.deepEqual(parseSiteProfile(JSON.stringify(recorded)), recorded, 'a release recorded without a site round-trips');
   place(JSON.stringify(recorded));
   assert.deepEqual(readSiteProfile(dir), recorded);
-  assert.throws(() => parseSiteProfile(JSON.stringify(recorded), { product: true }), { message: 'Cannot read docs-site.json: releasesWithoutSite is not a key this file holds' },
+  const { agentsNoteGroups: _workflowOnly, ...baseProductShaped } = SITE_PROFILE;
+  const productShaped = { ...baseProductShaped, releasesWithoutSite: recorded.releasesWithoutSite };
+  assert.throws(() => parseSiteProfile(JSON.stringify(productShaped), { product: true }), { message: 'Cannot read docs-site.json: releasesWithoutSite is not a key this file holds' },
     'a product profile holds no releasesWithoutSite');
 
   // Each refusal is asserted as the whole message.

@@ -1267,11 +1267,11 @@
     },
     {
       "path": "docs-site/build-releases.mjs",
-      "sha256": "0ac04a6a85a20401b17825055ead6a1e072e8718631b29a3638eb27009158db1"
+      "sha256": "baa7ae9b9c391089a093de5b217ed03c265cdefc48899cbf0039d91be88db88d"
     },
     {
       "path": "docs-site/build.mjs",
-      "sha256": "5026d3bca136fe43340a8f962d98f536e43824fafc3b2820c6182406df178e38"
+      "sha256": "2f0f6e0ca7407764f1fd38e16525f7eafe19d40b3078b5b29c57f858a211a929"
     },
     {
       "path": "docs-site/docusaurus.config.mjs",
@@ -1303,7 +1303,7 @@
     },
     {
       "path": "docs-site/releases.mjs",
-      "sha256": "048703f1937cbbdb098998177920932cfc4e8343181ec984f8620a5a7701a8d3"
+      "sha256": "d0ab74a5cc4cea4e7728eff4e35712f59a089ff4c9f2b81c95ce6a0221a737a3"
     },
     {
       "path": "docs-site/rule-source.mjs",
@@ -1327,7 +1327,7 @@
     },
     {
       "path": "docs-site/site-profile.mjs",
-      "sha256": "7c6edce6aea868f33db71dea5da4d036c8a830db7b7de8a298cfbe5962534a8e"
+      "sha256": "1ff1e4961a028825019ee3b3b521586418dfcb2268e8626e67dbe2b4b4ba5b58"
     },
     {
       "path": "docs-site/src/components/ReleaseNotice.js",

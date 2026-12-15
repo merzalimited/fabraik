@@ -1,5 +1,5 @@
 // Works out a build's facts from the tree and the release catalog: a tag counts as a release only when the host
-// publishes it, and as a site release only when its tree holds a site build that this repository builds (`siteRoute`). A local build reads no catalog, so its
+// publishes it, and as a site release only when its tree holds a site build that this repository builds (`siteRoute`) and the profile does not record it without a site. A local build reads no catalog, so its
 // facts hold its commit alone. Also works out which site releases the host has no site for yet.
 import { releaseOrigin } from './build-facts.mjs';
 
@@ -121,11 +121,11 @@ export function releaseSitesSetting(value, release) {
  * `origin` is the profile's site address, which each release site's address extends. `canonical` names the repository the
  * shared files come from and `repository` this one; only the canonical repository's own history holds legacy site builds.
  * Refuses a shallow clone, a published release whose tag the clone lacks, a release that is not a published tag at HEAD,
- * and, where release sites are published, two site releases sharing one alias. With `sites` false, the facts add `sites: false` and the build lists no
+ * and, where release sites are published, two site releases sharing one alias. A tag in `withoutSite` (the profile's releases without a site) is no site release. With `sites` false, the facts add `sites: false` and the build lists no
  * release site, though `releases` stays complete.
- * @type {(facts: { exec: (args: string[]) => string | Promise<string>, release?: string, published: string[], origin: string, canonical: string, repository: string, sites?: boolean }) => Promise<{ commit: string, release: string | null, latest: string | null, releases: { tag: string, commit: string, origin: string }[], sites?: false }>}
+ * @type {(facts: { exec: (args: string[]) => string | Promise<string>, release?: string, published: string[], origin: string, canonical: string, repository: string, sites?: boolean, withoutSite?: { tag: string, reason: string }[] }) => Promise<{ commit: string, release: string | null, latest: string | null, releases: { tag: string, commit: string, origin: string }[], sites?: false }>}
  */
-export async function readReleaseFacts({ exec, release, published, origin, canonical, repository, sites = true }) {
+export async function readReleaseFacts({ exec, release, published, origin, canonical, repository, sites = true, withoutSite = [] }) {
   const output = async (...args) => (await exec(args)).trim();
   if ((await output('rev-parse', '--is-shallow-repository')) !== 'false') {
     throw new Error('the clone is shallow, so its release tags are incomplete; fetch the full history and tags first');
@@ -150,6 +150,7 @@ export async function readReleaseFacts({ exec, release, published, origin, canon
   const releases = [];
   const aliases = new Map();
   for (const tag of kept) {
+    if (withoutSite.some((entry) => entry.tag === tag)) continue;
     if ((await siteRoute({ output, tag, legacy: canonical === repository })) === null) continue;
     const siteOrigin = releaseOrigin(tag, origin);
     if (sites && aliases.has(siteOrigin)) throw new Error(`releases ${aliases.get(siteOrigin)} and ${tag} share the site address ${siteOrigin}`);

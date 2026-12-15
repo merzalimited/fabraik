@@ -55,7 +55,7 @@ async function readBuildFacts({ root, product }) {
   const exec = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
   if (published === undefined) return readLocalFacts({ exec });
   return readReleaseFacts({
-    exec, release, published: parsePublished(published), origin: profile.url, repository: profile.repository, sites,
+    exec, release, published: parsePublished(published), origin: profile.url, repository: profile.repository, sites, withoutSite: profile.releasesWithoutSite,
     canonical: sharedFilesFrom(readFileSync(path.join(root, '.agents/factory-manifest.json'), 'utf8')).canonical,
   });
 }
