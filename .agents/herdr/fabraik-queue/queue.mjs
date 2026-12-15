@@ -110,6 +110,18 @@
 // enrolled clone in the Home with `--project=<name> --clone=<repository>`, with no shell and the collector's timeout, and
 // prints nothing. A refusal there exits 1 with the reason.
 //
+// The settings commands, `settings-read`, `settings-cap`, `settings-save`, `settings-pull`, `settings-undo` and
+// `settings-pulls`, run the settings reader of the repository, or of the registered Home that enrolls it with `--project`
+// and `--clone`, never a script in an enrolled clone. `settings-read` also prints each project's `choices`, the
+// values the panel offers with their tier and direction, and `values`, its ten panel settings, both only where its reader
+// prints `choices`, and no other setting. `settings-save` takes seat changes and project operands of the first four panel
+// keys, `settings-pull` project operands of all ten, each `<key>=<value>` mapped by one table, anything else exiting 2
+// before a reader runs. A save prints `"undo":true` only where its writer names the undo of that commit. `settings-pull`
+// and `settings-undo` print `{"pull":<n>}`, `{"pull":<n>,"unconfirmed":true}` or `{"pull":null}`, with `warning` and
+// `branchWork` as `settingsPull` says; `settings-pulls <repository> [<number>...]` prints the named pull requests, then
+// the newest open ones, at most 12 in batches of four, each a checked `{number, url, state, hold, changes}` or
+// `{number, problem}`, with `more` for those not read. Writes and pull request reads run with no deadline.
+//
 // `report <key>` prints the report of the merge in `key`, `<repository>@<sha>`, the sha 40 or 64 lowercase hex. The
 // repository must be one the machine record lists or a listed Home enrolls. It runs `node <repository>/scripts/owner-queue.mjs
 // report --sha=<sha>` there, or for an enrolled clone `node <home>/scripts/owner-queue.mjs report --sha=<sha>
@@ -195,7 +207,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -1563,6 +1575,23 @@ const VALUE = /^[A-Za-z0-9][\w.-]*$/;
 const CAP_OPERAND = /^(off|[1-9]\d*)$/;
 const CHANGE = /^seat\.([a-z][a-z0-9-]*)\.([a-z][a-z0-9-]*)\.([A-Za-z]\w*)=([A-Za-z0-9][\w.-]*)$/;
 const SAVED = /^Saved to main as ([0-9a-f]{40}|[0-9a-f]{64})$/;
+const UNDO_HINT = 'Undo the tightening with: node scripts/settings.mjs undo ';
+const COMMIT_OPERAND = /^[0-9a-f]{40}$/;
+const MODEL_OPERAND = /^[A-Za-z][A-Za-z0-9.-]*$/;
+// The ten settings the panel reads and offers, and the four of them a `main` save takes; the settings reader's `status`
+// prints a pull request's change in the same keys, and the panel draws no other.
+const PANEL_KEYS = ['waitForOwner', 'planApproval', 'claudeReviewFallback', 'supplementalReviewer', 'greptile', 'herdr', 'docSweep', 'docsSite',
+  'crossFamilyReview', 'runtimes'];
+const SAVE_KEYS = PANEL_KEYS.slice(0, 4);
+const CHOICE_DIRECTIONS = ['tighten', 'loosen', 'change', null];
+// The line `settings.mjs pull` prints when the pull request's branch needs the update guide, restated because this file loads
+// Node built-ins only.
+const STRUCTURAL_POINTER = 'This draft holds only the settings change. Before CI can pass, follow \'Settings chosen at install\' in Fabraik\'s Update an install guide on this branch, then approve the head that results.';
+const PULL_STATES = ['pending', 'applied', 'merged-not-read-back', 'closed'];
+const PULL_HOLDS = ['owed', 'approved', 'none', null];
+const PULL_ADDRESS = /^https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(?::\d+)?\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/([1-9]\d*)$/;
+const PULLS_MOST = 12;
+const PULLS_BATCH = 4;
 const isName = (value) => isString(value) && NAME.test(value);
 const isSettingName = (value) => isString(value) && SETTING_NAME.test(value);
 const isValueText = (value) => isString(value) && VALUE.test(value);
@@ -1616,9 +1645,24 @@ function shippedFits({ shipped }, entry, schema) {
     && (!entry.settings.includes('maxTurns') || isCount(shipped.maxTurns));
 }
 
+// The one choice of a reader's document `choice`, less any other field, or undefined where it breaks the format.
+function settingsChoice(choice) {
+  if (!isObject(choice) || !SAVE_KEYS.includes(choice.key) || !(choice.value === null || typeof choice.value === 'boolean' || isValueText(choice.value))
+    || !isCount(choice.tier) || !CHOICE_DIRECTIONS.includes(choice.direction)) return undefined;
+  const { key, value, tier, direction } = choice;
+  return { key, value, tier, direction };
+}
+
+// The project's panel keys, copied one by one from its `settings`, and its runtimes: no other setting is passed on.
+function panelValues(settings, runtimes) {
+  const copied = PANEL_KEYS.filter((key) => key !== 'runtimes' && Object.hasOwn(settings, key)).map((key) => [key, settings[key]]);
+  return { ...Object.fromEntries(copied), runtimes };
+}
+
 // The checked fields of the document `text` a reader's `state` printed, or undefined where it breaks the format or its parts
 // do not agree: a runtime, the project's or a seat's, with no own entry in the schema, a project runtime listed twice or
-// none, a seat outside the project's runtimes or whose shipped values its runtime's schema refuses, or one seat twice.
+// none, a seat outside the project's runtimes or whose shipped values its runtime's schema refuses, or one seat twice, or
+// `settings` or `choices` of the wrong shape. A reader that prints no `choices` has neither `choices` nor `values` here.
 function settingsDocument(text) {
   const document = jsonObject(text);
   const cap = printedCap(document?.cap);
@@ -1632,7 +1676,10 @@ function settingsDocument(text) {
   if (runtimes.length === 0 || !runtimes.every(known) || new Set(runtimes).size !== runtimes.length
     || !seats.every((seat) => runtimes.includes(seat.runtime) && shippedFits(seat, schema.seats[seat.runtime], schema))
     || new Set(seats.map(({ runtime, seat }) => `${runtime}.${seat}`)).size !== seats.length) return undefined;
-  return { cap, runtimes, schema, seats };
+  const { settings, choices } = document.project;
+  const checked = Array.isArray(choices) ? choices.map(settingsChoice) : choices;
+  if ((settings !== undefined && !isObject(settings)) || (choices !== undefined && !Array.isArray(choices)) || checked?.includes(undefined)) return undefined;
+  return { cap, runtimes, schema, seats, ...(checked === undefined ? {} : { choices: checked, values: panelValues(settings ?? {}, runtimes) }) };
 }
 
 // What `<folder>/scripts/settings.mjs <args>` ended with, run in `folder` with no shell: its `status` (null where it did not
@@ -1718,9 +1765,10 @@ async function settingsCap({ home, value, settingsDeadlineMs }) {
 }
 
 /**
- * Saves the seat `changes` to main through the `scripts/settings.mjs main` that serves `repository` (a clone a registered
- * Home enrolls through that Home with `--project` and `--clone`, as `readerSource` says), and prints `{"saved":"<commit>"}`,
- * or `{"saved":null}` where nothing changed. A writer that printed its save receipt and then failed, as a cleanup after
+ * Saves the seat and project `changes` to main through the `scripts/settings.mjs main` that serves `repository` (a clone a
+ * registered Home enrolls through that Home with `--project` and `--clone`, as `readerSource` says), and prints
+ * `{"saved":"<commit>"}`, or `{"saved":null}` where nothing changed, with `"undo":true` only where the writer named the
+ * undo of that same commit on stderr. A writer that printed its save receipt and then failed, as a cleanup after
  * the push, landed the save, so it prints `{"saved":"<commit>","warning":"<first line of its stderr>"}`. It throws,
  * running no settings reader but the registered Homes' roster reads, where the machine record does not list the
  * repository, as `readerSource` says, and throws the reader's `settings:` lines where it refuses or fails otherwise.
@@ -1731,14 +1779,123 @@ async function settingsSave({ home, repository, changes }) {
   // unconfirmed and its worktree behind.
   const run = await runSettings(folder, ['main', ...changes, ...pair], { timeout: 0 });
   const line = run.stdout.trim();
+  // The undo line of exactly this commit: it ends there or goes on after a space, as the pair does.
+  const undoable = (commit) => run.stderr.split('\n').some((hint) => hint === `${UNDO_HINT}${commit}` || hint.startsWith(`${UNDO_HINT}${commit} `));
   if (run.status !== 0) {
     const landed = SAVED.exec(line);
     if (landed === null) throw new Error(settingsFailure(run));
-    return JSON.stringify({ saved: landed[1], warning: oneLine(run.stderr.trim().split('\n')[0]) });
+    return JSON.stringify({ saved: landed[1], ...(undoable(landed[1]) ? { undo: true } : {}), warning: oneLine(run.stderr.trim().split('\n')[0]) });
   }
   const saved = SAVED.exec(line);
   if (saved === null && line !== 'Nothing to save') throw new Error(`its settings reader printed no save receipt: ${oneLine(line)}`);
-  return JSON.stringify({ saved: saved === null ? null : saved[1] });
+  return JSON.stringify({ saved: saved === null ? null : saved[1], ...(saved !== null && undoable(saved[1]) ? { undo: true } : {}) });
+}
+
+// The outcome a `pull` or `undo` printed on one stdout line, or undefined where the line is none.
+function pullOutcome(line) {
+  const opened = /^Opened draft pull request #([1-9]\d*) at /.exec(line);
+  if (opened !== null) return { pull: Number(opened[1]), opened: true };
+  const unconfirmed = /^Opened #([1-9]\d*), but its head could not be confirmed: /.exec(line);
+  if (unconfirmed !== null) return { pull: Number(unconfirmed[1]), unconfirmed: true };
+  return /^Pushed \S+ to \S+, but no pull request was confirmed: /.test(line) ? { pull: null } : undefined;
+}
+
+/**
+ * Opens a settings pull request through the `scripts/settings.mjs` command `args` of the reader that serves `repository`, as
+ * `settingsSave` finds it, and prints its outcome, read from its last outcome line whatever the exit code: `{"pull":<n>}`,
+ * `{"pull":<n>,"unconfirmed":true}` where the draft opened but its head was not confirmed, or `{"pull":null}` where the
+ * branch was pushed and no pull request was seen. An opened draft whose run then failed carries `warning`, the first
+ * `settings:` line of its stderr, and one whose run printed the update-guide line `"branchWork":true`. It throws the
+ * reader's `settings:` lines where it printed no outcome, and `readerSource`'s refusal.
+ */
+async function settingsPull({ home, key, repository, args }) {
+  const { folder, pair } = await readerSource(home, key, repository, { write: true });
+  const run = await runSettings(folder, [...args, ...pair], { timeout: 0 });
+  const lines = run.stdout.split('\n');
+  const outcome = lines.map(pullOutcome).findLast((entry) => entry !== undefined);
+  if (outcome === undefined) throw new Error(settingsFailure(run));
+  const { opened, ...printed } = outcome;
+  const warning = run.stderr.split('\n').find((line) => line.startsWith('settings:'));
+  return JSON.stringify({
+    ...printed,
+    ...(opened && run.status !== 0 && warning !== undefined ? { warning: oneLine(warning) } : {}),
+    ...(opened && lines.includes(STRUCTURAL_POINTER) ? { branchWork: true } : {}),
+  });
+}
+
+// Why a `status --json --pull` read of `run` gave no pull request: the reader's own `settings:` lines, else the no-document
+// sentence, never what it printed.
+function pullProblem(run) {
+  if (run.missing) return SETTINGS_OLDER_RELEASE;
+  const lines = run.stderr.split('\n').filter((line) => line.startsWith('settings:'));
+  return lines.length === 0 ? SETTINGS_NO_DOCUMENT : oneLine(lines.join(' '));
+}
+
+// The checked pull request `number` that `run` printed, `undefined` for one with no settings change, or its problem.
+function pullRead(number, run) {
+  const document = jsonObject(run.stdout);
+  if (document?.state === 'no-settings-change') return undefined;
+  const { url, state, hold, changes } = document ?? {};
+  const address = PULL_ADDRESS.exec(url);
+  if (run.status !== 0) return { number, problem: pullProblem(run) };
+  if (document === undefined || document.number !== number || address === null || Number(address[1]) !== number || !PULL_STATES.includes(state)
+    || !PULL_HOLDS.includes(hold) || !listOf(changes, (change) => isObject(change) && isSettingName(change.key) && Object.hasOwn(change, 'from') && Object.hasOwn(change, 'to'))) {
+    return { number, problem: SETTINGS_NO_DOCUMENT };
+  }
+  const panel = changes.filter(({ key }) => PANEL_KEYS.includes(key)).map(({ key, from, to }) => ({ key, from, to }));
+  return { number, url, state, hold, changes: panel, ...(panel.length === changes.length ? {} : { other: true }) };
+}
+
+/**
+ * Prints `{"pulls":[...]}`, the settings pull requests of `repository` as `scripts/settings.mjs status --json --pull` reads
+ * them, those `named` first and the newest of the open ones its `status --json` lists after them, each once, at most 12, in
+ * batches of four read together, and `"more":<count>` where others were not read. A read that fails or prints a document the
+ * checks refuse is `{number, problem}` alone; one with no settings change is left out. It throws where the open list cannot
+ * be read, as `settingsSave` does where it fails.
+ */
+async function settingsPulls({ home, repository, named }) {
+  const { folder, pair } = await readerSource(home, 'settings-pulls', repository, { write: true });
+  const run = await runSettings(folder, ['status', '--json', ...pair], { timeout: 0 });
+  if (run.status !== 0) throw new Error(settingsFailure(run));
+  const pulls = jsonObject(run.stdout)?.pulls;
+  if (!listOf(pulls, isCount)) throw new Error(SETTINGS_NO_DOCUMENT);
+  const wanted = [...new Set([...named, ...pulls])];
+  const asked = wanted.slice(0, PULLS_MOST);
+  const reads = [];
+  for (let at = 0; at < asked.length; at += PULLS_BATCH) {
+    reads.push(...await Promise.all(asked.slice(at, at + PULLS_BATCH).map(async (number) => pullRead(number,
+      await runSettings(folder, ['status', '--json', `--pull=${number}`, ...pair], { timeout: 0 })))));
+  }
+  const more = wanted.length - asked.length;
+  return JSON.stringify({ pulls: reads.filter((read) => read !== undefined), ...(more > 0 ? { more } : {}) });
+}
+
+// How each project key's typed value is sent to the settings command, or undefined where the key takes no such value.
+const oneOf = (...values) => (value) => (values.includes(value) ? value : undefined);
+const mapped = (table) => (value) => (Object.hasOwn(table, value) ? table[value] : undefined);
+const PROJECT_VALUES = {
+  waitForOwner: oneOf('always', 'on-screen', 'when-needed'),
+  planApproval: oneOf('true', 'false'),
+  // The model's name is judged by the settings command; here it is only a plain name, built into JSON, never into an option.
+  claudeReviewFallback: (value) => (value === 'off' ? 'default'
+    : MODEL_OPERAND.test(value) ? JSON.stringify({ runtime: 'antigravity', model: value }) : undefined),
+  supplementalReviewer: mapped({ default: 'default', antigravity: '{"runtime":"antigravity"}' }),
+  runtimes: mapped({ claude: '["claude"]', codex: '["codex"]', 'claude,codex': '["claude","codex"]' }),
+  herdr: oneOf('true', 'false'),
+  greptile: oneOf('true', 'false'),
+  docSweep: oneOf('true', 'false'),
+  docsSite: oneOf('off', 'local', 'online'),
+  crossFamilyReview: mapped({ true: 'true', false: 'default' }),
+};
+
+// One project operand `key=value` for the settings command, or undefined where `keys` does not name its key or its value is
+// not one the key takes: the operand table of the contract, which this file alone writes.
+function projectOperand(operand, keys) {
+  const at = operand.indexOf('=');
+  const key = operand.slice(0, at);
+  const value = operand.slice(at + 1);
+  const sent = at === -1 || !keys.includes(key) ? undefined : PROJECT_VALUES[key](value);
+  return sent === undefined ? undefined : `${key}=${sent}`;
 }
 
 // Throws, running nothing, where the machine record does not list `repository`, the one `key` names.
@@ -3048,8 +3205,15 @@ const COMMANDS = {
   delegate: ({ home, operands: [verb, ...rest] }) => DELEGATE[verb]({ home, operands: rest }),
   'settings-read': settingsRead,
   'settings-cap': ({ home, operands: [value], settingsDeadlineMs }) => settingsCap({ home, value, settingsDeadlineMs }),
-  'settings-save': ({ home, operands: [repository, ...changes] }) => settingsSave({ home, repository, changes }),
+  'settings-save': ({ home, operands: [repository, ...changes] }) => settingsSave({ home, repository, changes: sentChanges(changes, SAVE_KEYS) }),
+  'settings-pull': ({ home, operands: [repository, ...changes] }) => settingsPull({
+    home, key: 'settings-pull', repository, args: ['pull', ...sentChanges(changes, PANEL_KEYS)] }),
+  'settings-undo': ({ home, operands: [repository, commit] }) => settingsPull({ home, key: 'settings-undo', repository, args: ['undo', commit] }),
+  'settings-pulls': ({ home, operands: [repository, ...numbers] }) => settingsPulls({ home, repository, named: numbers.map(Number) }),
 };
+
+// Each of `changes` as the settings command takes it: a seat change as typed, a project operand as the table sends it.
+const sentChanges = (changes, keys) => changes.map((change) => (CHANGE.test(change) ? change : projectOperand(change, keys)));
 
 const isValue = (value) => Boolean(value) && !value.startsWith('--');
 
@@ -3063,7 +3227,10 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
 // end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone;
 // `settings-read` nothing; `settings-cap` `off` or a whole number from 1; `settings-save` the registered repository and one
-// or more `seat.<runtime>.<seat>.<setting>=<value>` changes whose parts start with no `-`.
+// or more `seat.<runtime>.<seat>.<setting>=<value>` changes whose parts start with no `-`, or project operands of its first
+// four keys; `settings-pull` the repository and one or more project operands of all ten keys, no seat; `settings-undo` the
+// repository and one commit of 40 lowercase hex; `settings-pulls` the repository and any whole numbers from 1. A project
+// operand is `<key>=<value>` with one of the values `PROJECT_VALUES` lists for its key, any other being refused.
 const OPERANDS = {
   notify: (operands) => operands.length === 0 || (operands.length === 1 && operands[0] === '--initialize'),
   refresh: ([terminals, ...extra]) => !terminals?.startsWith('-') && extra.length === 0,
@@ -3090,7 +3257,13 @@ const OPERANDS = {
   },
   'settings-read': (operands) => operands.length === 0,
   'settings-cap': ([value, ...extra]) => CAP_OPERAND.test(value ?? '') && extra.length === 0,
-  'settings-save': ([repository, ...changes]) => isValue(repository) && changes.length > 0 && changes.every((change) => CHANGE.test(change)),
+  'settings-save': ([repository, ...changes]) => isValue(repository) && changes.length > 0
+    && changes.every((change) => CHANGE.test(change) || projectOperand(change, SAVE_KEYS) !== undefined),
+  'settings-pull': ([repository, ...changes]) => isValue(repository) && changes.length > 0
+    && changes.every((change) => projectOperand(change, PANEL_KEYS) !== undefined),
+  'settings-undo': ([repository, commit, ...extra]) => isValue(repository) && COMMIT_OPERAND.test(commit ?? '') && extra.length === 0,
+  'settings-pulls': ([repository, ...numbers]) => isValue(repository)
+    && numbers.every((number) => POSITIVE_WHOLE.test(number) && Number.isSafeInteger(Number(number))),
 };
 
 /** @param {string[]} [argv] @param {{ settingsDeadlineMs?: number }} [options] */
