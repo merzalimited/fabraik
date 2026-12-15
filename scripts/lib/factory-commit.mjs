@@ -111,7 +111,8 @@ export function recordCommitFingerprints({ root, run = spawnSync, writeManifest 
    * @returns {string}
    */
   function git(args, options = {}) {
-    const result = run('git', ['-C', root, ...args], { encoding: 'utf8', ...options });
+    // A shared file can exceed the 1 MiB that spawnSync reads by default.
+    const result = run('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options });
     if (result.error || result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.error?.message ?? result.stderr?.toString().trim() ?? result.status}`);
     return result.stdout;
   }

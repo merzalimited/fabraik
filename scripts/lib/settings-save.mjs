@@ -13,8 +13,8 @@
 // change above Tier 2, naming its route, before any worktree or write; a batch that changes nothing saves nothing, and
 // an adopter's change or clear of a stored seat override is a change even where the seat's effective value stays. It
 // then makes a detached worktree of that commit in a reserved folder under git's common directory, whose add runs the
-// checkout's own hooks, writes the settings there from the pinned commit's settings blob, never the checked-out file,
-// and renders them over the seat files and manifest reset to their pinned blobs (in the canonical repository it
+// checkout's own hooks unless it is an enrolled project's, writes the settings there from the pinned commit's settings
+// blob, never the checked-out file, and renders them over the seat files and manifest reset to their pinned blobs (in the canonical repository it
 // retunes the seat files instead, over the same reset), checks the result is still Tier 2,
 // and builds one commit from the written bytes over an index started from the pinned commit, with no hook and no clean
 // filter, so it holds exactly those bytes on main's tree. It pushes that commit to
@@ -29,9 +29,9 @@
 //
 // The pull pins origin's URL, reads origin's repository through gh and fetches main into its private ref as the save
 // does, with no push gate check. It validates the batch once as the settings file it gives, refusing it whole, and
-// commits that file alone over the pinned commit from a throwaway worktree. It refuses a batch that main's classifier,
-// at the pinned commit, does not hold for the owner, and reads no GitHub status. It pushes the commit, with no hook, no
-// tag and no force, to a new branch `settings/<16 hex>`, opens a draft pull request of it against main and reads its
+// commits that file alone over the pinned commit from a throwaway worktree that checks nothing out, so no filter the clone configures runs. It refuses a batch that main's classifier,
+// at the pinned commit, or for an enrolled project this copy's, does not hold for the owner, and reads no GitHub status.
+// It pushes the commit, with no hook, no tag and no force, to a new branch `settings/<16 hex>`, opens a draft pull request of it against main and reads its
 // head back. stdout lists each changed key's old and new value with its effect, then one outcome: the pull request
 // opened at its head with the status command and the approval command, or, for an adopter's structural key, the
 // pointer to the update guide; a pushed branch with no confirmed pull request; or a pull request whose head could not
@@ -43,13 +43,20 @@
 // its parent had, while main still holds the commit's value of each key; it refuses otherwise, before any push or gh
 // call, and sends only those keys' prior values through the pull, so the loosening waits for the owner.
 //
-// The status read, `node scripts/settings.mjs status --pull=<n>`, runs through ownedRun with the same origin pin and
-// private-ref fetch, so it reads with replacement objects off and leaves no private ref.
+// The status read, `node scripts/settings.mjs status [--json] --pull=<n>`, runs through ownedRun with the same origin pin
+// and private-ref fetch, so it reads with replacement objects off and leaves no private ref. The list of open settings
+// pull requests, `status --json` alone, runs through it with the origin pin and fetches nothing.
+//
+// Each run takes an optional `enrolled`, `{ name, clone }`: the Home's enrolled project whose clone `root` is. No code of
+// that project then runs, since its clone's core.hooksPath can name a folder it commits: every git command has hooks off,
+// and this copy's classifier judges in place of main's. The save's one push is the exception, because main's own pre-push
+// hook and gate must judge it. Commands printed to be run from the Home then end with the project's quoted
+// `--project=<name>` and `--clone=<path>`.
 
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, sep } from 'node:path';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { gitEnvironment, isGithubRepository, longRealpath, MANIFEST_PATH, parseManifest, renderSettings, retuneCanonicalSeats, settingsWithSeats } from './factory-sync.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRemote, originRepository, settingsVerdict } from './merge-evidence.mjs';
@@ -68,7 +75,7 @@ const RESERVATIONS = 'fabraik-settings';
 // The pre-push hook's own sentence for a refusal by main's gate.
 const GATE_REFUSED = 'refused this push or could not be run';
 const REWRITTEN = 'a URL rewrite sends the save to another repository than origin\'s';
-// Runs a git command that would run a hook of the checkout's with none.
+// Runs a git command that would run a hook of the checkout's with none. A later `-c core.hooksPath` wins over it.
 export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
 const NO_SETTINGS = '{"version":1,"seats":{}}';
 const NOT_HELD = 'nothing here needs a pull request; use main';
@@ -102,6 +109,11 @@ const EFFECTS = Object.freeze({
 });
 
 /** @typedef {{ address: string, proposal: { scope: 'project', key: string, runtime?: string, seat?: string, setting?: string, value?: unknown } }} Change */
+/** @typedef {{ name: string, clone: string }} Enrolled */
+
+// What a printed command ends with for an enrolled project: its pair, each argument quoted whole for a POSIX shell.
+const pairOf = (/** @type {Enrolled | undefined} */ enrolled) => (enrolled === undefined ? ''
+  : [`--project=${enrolled.name}`, `--clone=${enrolled.clone}`].map((word) => ` '${word.replaceAll("'", "'\\''")}'`).join(''));
 
 /**
  * The changes `node scripts/settings.mjs main` takes, one per address, each as { address, proposal } where proposal is
@@ -141,10 +153,10 @@ export function parseChanges(args) {
  * Saves `changes`, as parseChanges gives them, to the remote main of the checkout at `root`, as the contract at the
  * top of this file says. Returns the exit status: 0 saved or nothing to save, 1 refused, failed or unconfirmed.
  * @param {Change[]} changes
- * @param {{ root: string, print: (line: string) => void, printError: (line: string) => void, printProgress: (line: string) => void }} options
+ * @param {{ root: string, print: (line: string) => void, printError: (line: string) => void, printProgress: (line: string) => void, enrolled?: Enrolled }} options
  */
-export async function saveToMain(changes, { root, print, printError, printProgress }) {
-  return ownedRun(root, printError, (context) => save(changes, { ...context, root, print, printError, printProgress }));
+export async function saveToMain(changes, { root, print, printError, printProgress, enrolled }) {
+  return ownedRun(root, printError, (context) => save(changes, { ...context, root, print, printError, printProgress, enrolled }), enrolled);
 }
 
 /**
@@ -152,28 +164,28 @@ export async function saveToMain(changes, { root, print, printError, printProgre
  * one draft pull request opened through `gh`, as the contract at the top of this file says. Returns the exit status: 0
  * opened and read back, 1 refused, failed or unconfirmed.
  * @param {Change[]} changes
- * @param {{ root: string, gh: (args: string[]) => string, print: (line: string) => void, printError: (line: string) => void, printProgress: (line: string) => void }} options
+ * @param {{ root: string, gh: (args: string[]) => string, print: (line: string) => void, printError: (line: string) => void, printProgress: (line: string) => void, enrolled?: Enrolled }} options
  */
-export async function openSettingsPull(changes, { root, gh, print, printError, printProgress }) {
-  return ownedRun(root, printError, (context) => propose(changes, { ...context, root, gh, print, printError, printProgress }));
+export async function openSettingsPull(changes, { root, gh, print, printError, printProgress, enrolled }) {
+  return ownedRun(root, printError, (context) => propose(changes, { ...context, root, gh, print, printError, printProgress, enrolled }), enrolled);
 }
 
 /**
  * Undoes the tightening `commit` recorded, as the contract at the top of this file says, by opening a draft pull request
  * through `gh` that restores only the keys of its `Settings-Prior` trailers. Returns the exit status as openSettingsPull does.
  * @param {string} commit
- * @param {{ root: string, gh: (args: string[]) => string, print: (line: string) => void, printError: (line: string) => void, printProgress: (line: string) => void }} options
+ * @param {{ root: string, gh: (args: string[]) => string, print: (line: string) => void, printError: (line: string) => void, printProgress: (line: string) => void, enrolled?: Enrolled }} options
  */
-export async function undoSettingsSave(commit, { root, gh, print, printError, printProgress }) {
+export async function undoSettingsSave(commit, { root, gh, print, printError, printProgress, enrolled }) {
   return ownedRun(root, printError, (context) => {
     const { changes, pinned } = priorChanges(commit, { ...context, root });
-    return propose(changes, { ...context, root, gh, print, printError, printProgress, pinned });
-  });
+    return propose(changes, { ...context, root, gh, print, printError, printProgress, pinned, enrolled });
+  }, enrolled);
 }
 
 // Runs `work` with git, and removes what it made, as the contract at the top of this file says, adding any leftover to
 // its exit status. `owned.head` is a second private ref a status read fetches a pull request head into.
-export async function ownedRun(root, printError, work) {
+export async function ownedRun(root, printError, work, /** @type {Enrolled | undefined} */ enrolled = undefined) {
   const executable = gitExecutable();
   if (!executable) {
     printError('settings: found no git.exe in an absolute PATH entry; nothing was saved.');
@@ -181,20 +193,22 @@ export async function ownedRun(root, printError, work) {
   }
   // No replacement object changes what the save reads or what it pushes.
   const env = { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' };
+  const hooks = enrolled === undefined ? [] : NO_HOOKS;
   const run = (cwd, args) => {
-    const result = spawnSync(executable, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const result = spawnSync(executable, [...hooks, ...args], { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     return { status: result.error ? null : result.status, signal: result.signal, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
   };
   // A blob's exact bytes, which a text read would alter where they are not UTF-8.
   const blobBytes = (object) => {
-    const result = spawnSync(executable, ['cat-file', 'blob', object], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const result = spawnSync(executable, [...hooks, 'cat-file', 'blob', object], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
     if (result.error || result.status !== 0) throw new Error('main could not be read');
     return result.stdout;
   };
   const owned = { ref: `refs/${RESERVATIONS}/${randomBytes(8).toString('hex')}`, reservation: '', worktree: false, head: '' };
   let code;
   try {
-    const git = defaultRunner(executable, 'git.exe', { cwd: root, env: { ...env, GIT_NO_LAZY_FETCH: '1' } });
+    const runner = defaultRunner(executable, 'git.exe', { cwd: root, env: { ...env, GIT_NO_LAZY_FETCH: '1' } });
+    const git = (/** @type {string[]} */ args, /** @type {((bytes: Buffer) => void) | undefined} */ captureBytes) => runner([...hooks, ...args], captureBytes);
     code = await work({ run, blobBytes, git, owned });
   } catch (error) {
     printError(`settings: ${/** @type {Error} */ (error).message}; nothing was saved.`);
@@ -205,7 +219,7 @@ export async function ownedRun(root, printError, work) {
   return left.length > 0 ? 1 : code;
 }
 
-async function save(changes, { root, run, blobBytes, git, owned, print, printError, printProgress }) {
+async function save(changes, { root, run, blobBytes, git, owned, print, printError, printProgress, enrolled }) {
   const { ok, destination } = gitSteps(root, run);
 
   printProgress('Reading main from the remote');
@@ -351,7 +365,7 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
   const holds = main === null ? null : run(root, ['merge-base', '--is-ancestor', sha, main]).status;
   if (holds === 0) {
     print(`Saved to main as ${sha}`);
-    if (receipt.length > 0) printProgress(`Undo the tightening with: node scripts/settings.mjs undo ${sha}`);
+    if (receipt.length > 0) printProgress(`Undo the tightening with: node scripts/settings.mjs undo ${sha}${pairOf(enrolled)}`);
     return 0;
   }
   if (push.status !== 0 && holds === 1) {
@@ -367,7 +381,7 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
 
 // `pinned`, where given, is the main the caller fetched and validated the changes against, which the proposal builds on
 // in place of a fresh fetch.
-async function propose(changes, { root, run, blobBytes, git, gh, owned, print, printError, printProgress, pinned: validated }) {
+async function propose(changes, { root, run, blobBytes, git, gh, owned, print, printError, printProgress, pinned: validated, enrolled }) {
   const { ok, destination } = gitSteps(root, run);
 
   printProgress('Reading main from the remote');
@@ -396,10 +410,11 @@ async function propose(changes, { root, run, blobBytes, git, gh, owned, print, p
   }
 
   printProgress('Preparing a throwaway copy of main');
-  const tree = throwawayCopy(root, run, ok, owned, pinned);
+  const tree = throwawayCopy(root, run, ok, owned, pinned, false);
 
   printProgress('Committing the settings change');
   const title = `Settings: ${changes.map(({ address }) => address).join(', ')}`;
+  mkdirSync(dirname(join(tree, SETTINGS_PATH)), { recursive: true });
   writeAnew(join(tree, SETTINGS_PATH), after);
   // The commit is built by plumbing over an index started from the pinned commit, with no hook and no clean filter, as
   // the save's is, so it holds the written settings file and nothing a checkout hook staged.
@@ -409,7 +424,7 @@ async function propose(changes, { root, run, blobBytes, git, gh, owned, print, p
   ok(tree, [...NO_HOOKS, 'update-index', '--add', '--cacheinfo', `${mode},${blob},${SETTINGS_PATH}`], 'the settings change could not be staged');
   const proposalTree = ok(tree, [...NO_HOOKS, 'write-tree'], 'the settings change could not be staged');
   const sha = ok(tree, ['commit-tree', proposalTree, '-p', pinned, '-m', title], 'the settings change could not be committed');
-  const verdict = settingsVerdict({ git, head: sha, repository, baseline: pinned });
+  const verdict = settingsVerdict({ git, head: sha, repository, baseline: pinned, judge: enrolled && settingsChangeTiers });
   if (verdict.change !== 'held') {
     printError(`settings: ${NOT_HELD}.`);
     return 1;
@@ -449,7 +464,7 @@ async function propose(changes, { root, run, blobBytes, git, gh, owned, print, p
     print(`Pushed ${branch} to ${where}, but no pull request was confirmed: check that branch for a draft before running pull again`);
     return 1;
   }
-  const status = `node scripts/settings.mjs status --pull=${number}`;
+  const status = `node scripts/settings.mjs status --pull=${number}${pairOf(enrolled)}`;
   let view;
   try {
     view = JSON.parse(gh(['pr', 'view', String(number), '--repo', where, '--json', 'number,state,isDraft,baseRefName,headRefOid']));
@@ -465,7 +480,7 @@ async function propose(changes, { root, run, blobBytes, git, gh, owned, print, p
   if (structural && !isGithubRepository(url, project.canonical)) print(STRUCTURAL_POINTER);
   else {
     // approve-settings judges against origin/main, which this run never moves.
-    print('To approve it, run `git fetch origin` first, then:');
+    print(`To approve it, ${enrolled === undefined ? '' : `in ${enrolled.name}'s own clone `}run \`git fetch origin\` first, then:`);
     print(`node scripts/settings.mjs approve-settings --pull=${number} --head=${sha} --base=${verdict.policy}`);
   }
   return 0;
@@ -577,12 +592,14 @@ function pinnedProject(root, pinned, git) {
   }
 }
 
-// A detached worktree of the pinned commit in the run's reservation under git's common directory, recorded as owned.
-function throwawayCopy(root, run, ok, owned, pinned) {
+// A detached worktree of the pinned commit in the run's reservation under git's common directory, recorded as owned. A
+// proposal checks nothing out (`checkout` false), since a checkout would run the filters the clone configures and the
+// proposal builds its commit by plumbing and writes only the files it names.
+function throwawayCopy(root, run, ok, owned, pinned, checkout = true) {
   const commonDir = longRealpath(ok(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'], 'the git directory could not be read'));
   const tree = checkWorktreeDestination(commonDir, [RESERVATIONS, owned.ref.slice(owned.ref.lastIndexOf('/') + 1)], process.platform);
   owned.reservation = tree;
-  const added = run(root, ['worktree', 'add', '--detach', '--', tree, pinned]);
+  const added = run(root, ['worktree', 'add', '--detach', ...(checkout ? [] : ['--no-checkout']), '--', tree, pinned]);
   owned.worktree = registered(root, run, tree);
   if (added.status !== 0 || owned.worktree !== true) throw new Error('the throwaway copy of main could not be made');
   return tree;

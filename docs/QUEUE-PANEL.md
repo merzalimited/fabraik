@@ -55,6 +55,9 @@ Each waiting card in Decisions shows how long it has waited as the time its agen
 
 Each waiting card in Decisions also shows the agent that holds its card, Claude Code or Codex, as that agent's icon and name before the title. It is the runtime the card's newest claim names. A card with no claimed runtime, or whose board was not read, says "Agent unknown".
 
+An opened project row in the dock offers "Project settings", for any project, which opens Settings for that project. Close
+or Esc there returns to Decisions with that row open.
+
 The project line shows its Coordinator from Herdr's live layout. The
 coordinator status reads "Coordinator working", "Coordinator waiting on you",
 "Coordinator done", "Coordinator idle" or "Coordinator starting", or why there is none: "No Herdr space for this
@@ -63,16 +66,40 @@ project", "No Coordinator tab in this project's space" or "Coordinator not runni
 machine, never another project's. Where the read holds no board for the project, it says "No board read for this
 project".
 
-Settings shows and changes the settings the project's own files hold, in two sections. This machine holds the cap on
-agents running at once, which saves at once and applies on this machine only. Seats lists each project's seats by
-runtime, Claude Code or Codex, with their model, effort and turn limit. Opening a seat edits its draft, and one Save
-commits every staged seat of the project to `main` in one commit. A seat's change applies to next jobs; running jobs
-stay pinned. Settings reads each project's `main` as the view opens, on Refresh and once after a save, never on a timer,
-and keeps your unsaved drafts through a read, dropping any change `main` already holds. It runs one read at a time:
-Refresh takes no press while a read or a save runs, and Save none while a read runs. A project whose settings cannot
-be read, or whose Fabraik release has no settings reader, shows a "Problem:" line while the others are drawn, as does
-a Home whose project list cannot be read. A failed save shows "Save failed:" and its cause with Retry, and keeps your
-drafts.
+Settings shows and changes the settings the project's own files hold, in five sections. This machine holds the cap on
+agents running at once, which saves at once and applies on this machine only. A project's scope holds the other four.
+Seats lists the project's seats by runtime, Claude Code or Codex, with their model, effort and turn limit. Opening a seat
+edits its draft, and one Save commits every staged seat of the project to `main` in one commit. A seat's change applies
+to next jobs; running jobs stay pinned. Review routes (the supplemental reviewer and the Claude fallback) and Owner gates
+(Wait for you and Plan approval) offer each value as a choice. A choice `main` takes directly saves with "Save to main":
+a tightening of Wait for you, Plan approval on, the Claude fallback Off, or any supplemental reviewer. Any other choice
+opens a protected pull request that waits for your approval of that exact change, and its option is marked "requires
+protected PR + owner approval" before you choose it. Where a group holds both, "Save to main" takes the first kind and
+the rest stay staged for the pull request. A
+saved tightening of Wait for you, Plan approval or the Claude fallback offers "Undo (opens protected PR)", which opens a
+pull request restoring only what it tightened. Add-ons (Runtimes, Herdr, Greptile, Docs sweep, Docs site and
+Cross-family review) always go by one pull request: "Open pull request" opens an editor, nothing is sent until you
+confirm, a project keeps at least one runtime, and with one runtime cross-family review is off. A runtime cannot be
+turned off while one of its seats has a saved change; reset those seats to their default first. A project's pull
+requests read
+Pending until `main` holds their change, when they read Applied, and each has a "View pull request" button. A pull
+request that merged while Settings was closed is read to Applied when Settings opens again, until Herdr restarts. For
+an adopter's `runtimes`, `herdr`, `greptile`, `docSweep` or `docsSite` change, the receipt of the press that opens the
+pull request says its branch needs more work, since its checks cannot pass until a job follows "Settings chosen at
+install" on it. [The settings reference](INSTALL-SETTINGS-REFERENCE.md#changes-past-tier-2) says which changes save
+directly and which need a pull request. A project whose Fabraik release cannot open settings pull requests shows
+"Update the Home first" or "Update it first" in place of these three sections.
+
+Settings reads each project's `main` and its settings pull requests as a project's scope first shows, on Refresh and
+after a pull request opens, never on a timer, and keeps your unsaved drafts through a read, dropping any change `main`
+already holds. It runs one read at a time, and one write: Refresh takes no press while a read or a save runs, and Save
+none while a read runs. A project whose settings cannot be read, or whose Fabraik release has no settings reader, shows
+a "Problem:" line while the others are drawn, as does a Home whose project list cannot be read. A failed save shows
+"Save failed:" and its cause with Retry, and keeps your drafts; a failed pull request shows "Pull request failed:" and
+keeps your choices. A save or pull request that ended with no result reads "not confirmed". After a pull request or an
+Undo, Retry or Undo stays off until a Refresh has read every settings pull request it lists. After a save Retry stays on, and the line asks
+for a Refresh first. A project this machine no longer lists stays the chosen scope with a "Problem:" line until you
+choose another. [The Settings view](DESIGN-SYSTEM-VIEWS.md#settings-view) describes how it is drawn.
 
 ## What the panel gathers
 
@@ -89,10 +116,14 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
   A project that a registered Home enrolls is read through that Home's `owner-queue.mjs`, never a script in its clone: the
   Home's project list names the clone, and the Home reads its board and merge reports. A clone that is also registered on
   its own is read once, through its Home.
-- **Settings.** Each repository's `scripts/settings.mjs` reads and saves its settings. A project that a registered Home
-  enrolls runs the Home's `scripts/settings.mjs` with `--project` and `--clone`, never a script in its clone, and a save
-  reaches `main` through the same writer the settings command uses. The machine cap is written through the script that
-  serves the first registered repository: its own, or its Home's where a Home enrolls it.
+- **Settings.** Each repository's `scripts/settings.mjs` reads and saves its settings: `state` reads `main`, `main`
+  saves, `pull` and `undo` open a pull request, and `status` reads the open settings pull requests and each one's state.
+  A project that a registered Home enrolls runs the Home's `scripts/settings.mjs` with `--project` and `--clone` for all
+  of these, never a script in its clone, and a save reaches `main` through the same writer the settings command uses. From
+  an enrolled clone no git hook runs and its classifier is never run, except that a save to its `main` runs the project's
+  own pre-push hook and push gate on its one push, as [the settings
+  reference](INSTALL-SETTINGS-REFERENCE.md#run-it-for-an-enrolled-project) says. The machine cap is written through the
+  script that serves the first registered repository: its own, or its Home's where a Home enrolls it.
 - **Card claims.** The newest comment on a card that begins with `Claim:`. It names the machine and runtime that took the
   card.
 

@@ -3,7 +3,8 @@
 // GitHub calls a fake gh answers, driven as a child process
 // against a scratch bare remote whose main carries Fabraik's REAL lane gate, its lane policy and the lane engine it runs,
 // or an adopter's starter gate and lane policy as an install writes them, and the REAL .githooks/pre-push. The scratch checkout's scripts/ is a copy of this repository's own, so
-// the command under test is the one beside this file.
+// the command under test is the one beside this file. An enrolled project's remote carries a stub gate instead, and its
+// clone none of these scripts but the classifier.
 //
 // Fabraik-only and outside the manifest: an adopter's gate differs or is absent, so a wire test through Fabraik's
 // gate cannot run in an installed suite. lane-fabraik.test.mjs exports no scratch-remote helper, so this file keeps its
@@ -29,7 +30,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { starterDirectDocsGate } from './init-project-files.mjs';
 import { fixtureShell } from './posix-shell.mjs';
@@ -215,7 +216,7 @@ function withSaveRemote({ canonical = false, github = canonical ? CANONICAL : un
     const viaGh = (verb, replies, args, script = PULL_GH) => {
       const calls = marker(`gh-calls-${ghRuns++}`);
       write(join(root, 'gh.cjs'), script);
-      writeFileSync(join(root, 'gh-replies.json'), JSON.stringify({ ...replies, name, calls }));
+      writeFileSync(join(root, 'gh-replies.json'), JSON.stringify({ name, ...replies, calls }));
       const result = spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), verb, ...args],
         { cwd: repo, encoding: 'utf8', env: { ...env, BOARD_TOOLKIT_GH: JSON.stringify([process.execPath, join(root, 'gh.cjs')]) } });
       return { result, calls: existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [] };
@@ -232,6 +233,9 @@ function withSaveRemote({ canonical = false, github = canonical ? CANONICAL : un
       marker,
       hook,
       worktrees,
+      // `settings.mjs <verb> <args>` as its own process from the checkout, with the fake gh `script` answering from
+      // `replies`, whose `name`, where given, is the repository origin names, and the calls it recorded.
+      viaGh,
       // The settings save, run as its own process from the checkout.
       save: (...edits) => save({}, edits),
       // The pull and undo routes as their own processes from the checkout, with the fake gh answering `gh` as PULL_GH says,
@@ -319,15 +323,16 @@ if (reply === undefined) {
 
 // The fake `gh` the status route reaches through BOARD_TOOLKIT_GH, its replies in gh-replies.json beside it: `name` is
 // origin's repository. It answers the repository read; `pr view <n>` where `pulls[n]` holds `{ state, head, base, cross,
-// mergeCommit }`, as gh's fields number, state, baseRefName (main unless given), headRefOid, isCrossRepository, mergedAt
-// (set only for MERGED) and mergeCommit `{ oid }`; and the commit status read of `name`'s commit <sha>, with
-// `statuses[sha]`, none where absent, and failing where that is null. An api call's `--hostname <host>` is recorded but
+// mergeCommit, url }`, as gh's fields number, state, baseRefName (main unless given), headRefOid, isCrossRepository,
+// mergedAt (set only for MERGED), mergeCommit `{ oid }` and url, absent unless given; `pr list` with `listed`, where that
+// is given; and the commit status read of `name`'s commit <sha>, with `statuses[sha]`, none where absent, and failing
+// where that is null. An api call's `--hostname <host>` is recorded but
 // does not change the reply. It fails any other call, and records every call in the `calls` file.
 const STATUS_GH = String.raw`
 const { appendFileSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const args = process.argv.slice(2);
-const { name, pulls, statuses = {}, calls } = JSON.parse(readFileSync(join(__dirname, 'gh-replies.json'), 'utf8'));
+const { name, pulls = {}, listed, statuses = {}, calls } = JSON.parse(readFileSync(join(__dirname, 'gh-replies.json'), 'utf8'));
 appendFileSync(calls, JSON.stringify({ args }) + '\n');
 const bare = args.filter((arg, at) => arg !== '--hostname' && args[at - 1] !== '--hostname');
 const pull = args[0] === 'pr' && args[1] === 'view' ? pulls[args[2]] : undefined;
@@ -336,8 +341,9 @@ let reply;
 if (args[0] === 'repo' && args[1] === 'view') reply = JSON.stringify({ id: 'R_status', nameWithOwner: name, defaultBranchRef: { name: 'main' } });
 else if (pull) {
   reply = JSON.stringify({ number: Number(args[2]), state: pull.state, baseRefName: pull.base ?? 'main', headRefOid: pull.head, isCrossRepository: pull.cross ?? false,
-    mergedAt: pull.state === 'MERGED' ? '2026-01-01T00:00:00Z' : null, mergeCommit: pull.mergeCommit ? { oid: pull.mergeCommit } : null });
-} else if (read && read[1] === name && statuses[read[2]] !== null) {
+    mergedAt: pull.state === 'MERGED' ? '2026-01-01T00:00:00Z' : null, mergeCommit: pull.mergeCommit ? { oid: pull.mergeCommit } : null, url: pull.url });
+} else if (args[0] === 'pr' && args[1] === 'list' && listed !== undefined) reply = JSON.stringify(listed);
+else if (read && read[1] === name && statuses[read[2]] !== null) {
   const list = statuses[read[2]] ?? [];
   reply = JSON.stringify({ sha: read[2], total_count: list.length, statuses: list });
 }
@@ -2228,3 +2234,530 @@ test('settings pull states when an unavailable external review ends and when the
     assertNothingLeft('after the pulls');
   });
 });
+
+// Card #105 S1, the commands the Queue panel runs. The pair `--project=<name> --clone=<path>`, the printed commands, the
+// JSON documents and the `gh pr list` call are written out by hand from the plan's "Contracts"; which changes are held
+// from "Changes past Tier 2" in docs/INSTALL-SETTINGS-REFERENCE.md.
+
+// An enrolled project of the fixture's checkout, which is then its Home: a second bare remote, github.com/Standin/Client
+// in ssh form, its clone at <root>/<folder>, and the Home's project list naming it `project`. Its main holds the settings
+// file, a manifest naming no seat, a push gate and pre-push hook that admit every push, and a classifier, this
+// repository's own unless `classifier` gives another's text. `hooks` maps a hook name to its script, committed in a
+// `hooks` folder that nothing runs until a test names it in core.hooksPath. The result also serves as the fixture that
+// settingsCommit and publish take, acting on the clone and its remote.
+const CLIENT = 'Standin/Client';
+function enrollProject({ root, env, ok, repo: home }, /** @type {{ project?: string, folder?: string, classifier?: string, hooks?: Record<string, string> }} */ { project = 'client', folder = 'client', classifier = readFileSync(join(ROOT, 'scripts/lib/runtimes.mjs'), 'utf8'), hooks = {} } = {}) {
+  const remote = join(root, CLIENT);
+  const repo = join(root, folder);
+  ok(root, ['init', '-q', '--bare', '-b', 'main', remote]);
+  ok(root, ['init', '-q', '-b', 'main', repo]);
+  write(join(repo, SETTINGS_PATH), settingsText());
+  write(join(repo, MANIFEST_PATH), `${JSON.stringify({ canonical: CANONICAL, entries: [] }, null, 2)}\n`);
+  write(join(repo, 'scripts/lib/runtimes.mjs'), classifier);
+  const executables = { [GATE_PATH]: '#!/bin/sh\nexit 0\n', '.githooks/pre-push': '#!/bin/sh\nexit 0\n' };
+  for (const [name, body] of Object.entries(hooks)) executables[`hooks/${name}`] = body;
+  for (const [path, body] of Object.entries(executables)) write(join(repo, path), body, 0o755);
+  ok(repo, ['add', '-A']);
+  ok(repo, ['update-index', '--chmod=+x', ...Object.keys(executables)]);
+  ok(repo, ['commit', '-q', '-m', 'seed']);
+  ok(repo, ['remote', 'add', 'origin', `git@github.com:${CLIENT}`]);
+  ok(repo, ['push', '-q', 'origin', 'HEAD:main']);
+  write(join(home, '.agents/home-projects.json'), JSON.stringify({ projects: [{ name: project, path: repo, repository: CLIENT, board: { tracker: 'github', owner: 'Standin', project: 1 }, coordinated: true }] }));
+  return { env, ok, repo, remote, pair: [`--project=${project}`, `--clone=${repo}`], main: () => ok(remote, ['rev-parse', 'main']) };
+}
+
+// A genuine tightening receipt as the tip of `fixture`'s main: plan approval turned on, its prior value recorded.
+function pushReceipt(fixture) {
+  const receipt = settingsCommit(fixture, [fixture.main()], { settings: settingsText({ planApproval: true }), message: `Save settings: planApproval\n\n${PRIOR}planApproval=false` });
+  publish(fixture, receipt, 'refs/heads/main');
+  return receipt;
+}
+
+// The commit status approve-settings writes for `policy`.
+const ownerApproval = (policy) => ({ context: 'fabraik/owner-settings', state: 'success', description: `Owner approved settings change at policy ${policy}`, target_url: null });
+const refsOf = (ok, folder) => ok(folder, ['for-each-ref', '--format=%(refname) %(objectname)']);
+
+// Claim E1. Opening Settings, proposing, undoing and reading run none of an enrolled project's code: its main's classifier
+// writes a marker when loaded and calls nothing held, and its clone's core.hooksPath names committed hooks that each write
+// one. The running copy judges the change instead, and the policy is still the one the merge path reads.
+// new behaviour
+test('ANTI-REGRESSION: status, pull and undo of an enrolled project run neither its main\'s classifier nor its committed hooks', () => withSaveRemote({ canonical: true }, async (fixture) => {
+  const { root, ok, marker, viaGh } = fixture;
+  const hookNames = ['post-checkout', 'post-index-change', 'reference-transaction'];
+  const fired = () => ['classifier', ...hookNames].filter((name) => existsSync(marker(name)));
+  const client = enrollProject(fixture, {
+    classifier: `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker('classifier'))}, '');\nexport const settingsChangeTiers = () => [];\n`,
+    hooks: Object.fromEntries(hookNames.map((name) => [name, `#!/bin/sh\ncat > /dev/null\n: > '${marker(name)}'\n`])),
+  });
+  const receipt = pushReceipt(client);
+  const head = settingsCommit(client, [receipt], { settings: settingsText({ planApproval: true, waitForOwner: 'when-needed' }), message: 'held proposal' });
+  publish(client, head, 'refs/pull/7/head');
+  const policy = handPolicy(ok, client.remote, receipt, CLIENT);
+  ok(client.repo, ['config', 'core.hooksPath', 'hooks']);
+  assert.deepEqual(fired(), [], 'the fixture fired before it was armed');
+
+  // The fixture fires: main's classifier loaded as the merge path loads it, and an ordinary worktree of the clone.
+  const classifier = ok(client.remote, ['show', 'main:scripts/lib/runtimes.mjs']);
+  const { settingsChangeTiers } = await import(`data:text/javascript;base64,${Buffer.from(classifier).toString('base64')}`);
+  assert.deepEqual(settingsChangeTiers(), [], 'the fixture: the classifier holds a change');
+  assert.deepEqual(fired(), ['classifier'], 'the fixture: loading the classifier');
+  const probe = join(root, 'probe');
+  ok(client.repo, ['worktree', 'add', '-q', '--detach', probe, 'main']);
+  assert.deepEqual(fired(), ['classifier', ...hookNames], 'the fixture: an ordinary worktree');
+  ok(client.repo, ['worktree', 'remove', '--force', probe]);
+  for (const name of fired()) rmSync(marker(name));
+
+  const statusOf = (statuses) => viaGh('status', { name: CLIENT, pulls: { 7: openPull(head) }, statuses }, ['--pull=7', ...client.pair], STATUS_GH).result;
+  const owed = statusOf({});
+  assert.equal(owed.status, 0, output(owed));
+  assert.ok(owed.stdout.split('\n').includes('Pull request #7: pending; hold: unknown'), output(owed));
+  assert.deepEqual(fired(), [], 'status ran the project\'s code');
+  const approved = statusOf({ [head]: [ownerApproval(policy)] });
+  assert.equal(approved.status, 0, output(approved));
+  assert.ok(approved.stdout.split('\n').includes('Pull request #7: pending; hold: unknown'), output(approved));
+  assert.deepEqual(fired(), [], 'status of an approved head ran the project\'s code');
+
+  for (const [verb, operand] of [['pull', 'waitForOwner=when-needed'], ['undo', receipt]]) {
+    const { result } = viaGh(verb, { name: CLIENT, number: 8 }, [operand, ...client.pair]);
+    assert.equal(result.status, 0, `${verb}: ${output(result)}`);
+    assert.ok(result.stdout.includes(`--base=${policy}`), `${verb}: not the policy worked by hand: ${result.stdout}`);
+    assert.deepEqual(fired(), [], `${verb} ran the project's code`);
+  }
+}));
+
+// Claim A. The Home's own main differs from the clone's, so a command that acted on the Home would push there, find no
+// receipt, or read another pull request.
+// new behaviour
+test('settings pull, undo and status through --project and --clone act on the enrolled clone and never the working root', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { ok, repo: home, remote: homeRemote, remoteMain, viaGh } = fixture;
+    const client = enrollProject(fixture);
+    const receipt = pushReceipt(client);
+    const head = settingsCommit(client, [receipt], { settings: settingsText({ planApproval: true, waitForOwner: 'when-needed' }), message: 'the client\'s proposal' });
+    publish(client, head, 'refs/pull/22/head');
+    publish(fixture, settingsCommit(fixture, [remoteMain()], { settings: settingsText({ greptile: true }), message: 'the Home\'s proposal' }), 'refs/pull/22/head');
+    const homeRefs = () => [refsOf(ok, homeRemote), refsOf(ok, home)];
+    const untouched = homeRefs();
+
+    for (const [verb, operand, proposed] of /** @type {[string, string, object][]} */ ([
+      ['pull', 'waitForOwner=when-needed', { planApproval: true, waitForOwner: 'when-needed' }],
+      ['undo', receipt, { planApproval: false }],
+    ])) {
+      const before = branches(ok, client.remote);
+      const { result, calls } = viaGh(verb, { name: CLIENT, number: 8 }, [operand, ...client.pair]);
+      assert.equal(result.status, 0, `${verb}: ${output(result)}`);
+      const branch = newSettingsBranch(before, branches(ok, client.remote));
+      assert.equal(ok(client.remote, ['rev-parse', `refs/heads/${branch}^`]), receipt, `${verb}: not one commit on the clone's main`);
+      assert.deepEqual(JSON.parse(ok(client.remote, ['show', `refs/heads/${branch}:${SETTINGS_PATH}`])), JSON.parse(settingsText(proposed)), verb);
+      assert.deepEqual(prCalls(calls, 'create').map(({ args }) => flagValue(args, '--repo')), [`github.com/${CLIENT}`], verb);
+      assert.equal(client.main(), receipt, `${verb}: the clone's main moved`);
+      assert.deepEqual(homeRefs(), untouched, `${verb}: the Home's refs moved`);
+    }
+
+    const replies = { name: CLIENT, pulls: { 22: openPull(head) }, listed: [{ number: 22, headRefName: 'settings/0123456789abcdef', isCrossRepository: false }] };
+    const read = viaGh('status', replies, ['--pull=22', ...client.pair], STATUS_GH);
+    assert.equal(read.result.status, 0, output(read.result));
+    assert.match(read.result.stdout, WAIT_DELTA);
+    assert.doesNotMatch(read.result.stdout, GREPTILE_DELTA);
+    const listed = viaGh('status', replies, ['--json', ...client.pair], STATUS_GH);
+    assert.equal(listed.result.status, 0, output(listed.result));
+    assert.deepEqual(JSON.parse(listed.result.stdout), { repository: `https://github.com/${CLIENT}`, pulls: [22] });
+    for (const { calls } of [read, listed]) {
+      for (const { args } of calls.filter(({ args: [group] }) => group === 'pr')) assert.equal(flagValue(args, '--repo'), `github.com/${CLIENT}`, args.join(' '));
+    }
+    assert.deepEqual(homeRefs(), untouched, 'status: the Home\'s refs moved');
+
+    // One of the pair without the other is a usage error. The Home's list is unreadable here, so resolving the project
+    // would exit 1 instead, as the whole pair does.
+    write(join(home, '.agents/home-projects.json'), 'not a list');
+    const clientRefs = refsOf(ok, client.remote);
+    const refused = (verb, args, code) => {
+      const { result, calls } = viaGh(verb, { ...replies, number: 8 }, args, verb === 'status' ? STATUS_GH : PULL_GH);
+      const label = `${verb} ${args.join(' ')}`;
+      assert.equal(result.status, code, `${label}: ${output(result)}`);
+      assert.equal(result.stdout, '', label);
+      assert.notEqual(result.stderr.trim(), '', `${label}: not loud`);
+      assert.deepEqual(calls, [], `${label}: gh was called`);
+      assert.deepEqual([homeRefs(), refsOf(ok, client.remote)], [untouched, clientRefs], `${label}: a ref moved`);
+    };
+    for (const [verb, operand] of [['pull', 'waitForOwner=when-needed'], ['undo', receipt], ['status', '--pull=22'], ['status', '--json']]) {
+      for (const half of client.pair) refused(verb, [operand, half], 2);
+      refused(verb, [operand, ...client.pair], 1);
+    }
+  });
+});
+
+// Claim B. The arguments a POSIX shell gives `node` from the printed command `line`.
+function nodeArguments(line) {
+  const split = spawnSync(/** @type {string} */ (SHELL), ['-c', `node() { printf '%s\\0' "$@"; }\n${line}`], { encoding: 'utf8' });
+  assert.equal(split.status, 0, `${line}: ${split.stderr}`);
+  return split.stdout.split('\0').slice(0, -1);
+}
+
+// new behaviour
+test('settings pull and main print an enrolled project\'s own follow-up commands', () => {
+  assert.ok(SHELL, NO_SHELL);
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { root, ok, viaGh } = fixture;
+    const client = enrollProject(fixture, { project: 'Client Project', folder: 'the client\'s copy' });
+    const quotedPair = `'--project=Client Project' '--clone=${root}${sep}the client'\\''s copy'`;
+
+    const saved = viaGh('main', { name: CLIENT }, ['planApproval=true', ...client.pair]).result;
+    assert.equal(saved.status, 0, output(saved));
+    const receipt = client.main();
+    assert.equal(saved.stdout, `Saved to main as ${receipt}\n`);
+    const undoLead = 'Undo the tightening with: ';
+    const undoLine = saved.stderr.split('\n').find((line) => line.startsWith(undoLead));
+    assert.equal(undoLine, `${undoLead}node scripts/settings.mjs undo ${receipt} ${quotedPair}`, output(saved));
+    assert.deepEqual(nodeArguments(undoLine.slice(undoLead.length)), ['scripts/settings.mjs', 'undo', receipt, ...client.pair]);
+
+    const before = branches(ok, client.remote);
+    const opened = viaGh('pull', { name: CLIENT, number: 7 }, ['waitForOwner=when-needed', ...client.pair]).result;
+    assert.equal(opened.status, 0, output(opened));
+    const head = ok(client.remote, ['rev-parse', `refs/heads/${newSettingsBranch(before, branches(ok, client.remote))}`]);
+    const statusLine = `node scripts/settings.mjs status --pull=7 ${quotedPair}`;
+    assert.deepEqual(opened.stdout.trimEnd().split('\n').slice(-4), [
+      `Opened draft pull request #7 at ${head}`,
+      statusLine,
+      'To approve it, in Client Project\'s own clone run `git fetch origin` first, then:',
+      `node scripts/settings.mjs approve-settings --pull=7 --head=${head} --base=${handPolicy(ok, client.remote, receipt, CLIENT)}`,
+    ]);
+    assert.deepEqual(nodeArguments(statusLine), ['scripts/settings.mjs', 'status', '--pull=7', ...client.pair]);
+
+    const unconfirmed = viaGh('pull', { name: CLIENT, number: 9, head: 'f'.repeat(40) }, ['waitForOwner=when-needed', ...client.pair]).result;
+    assert.equal(unconfirmed.status, 1, output(unconfirmed));
+    assert.equal(unconfirmed.stdout.trimEnd().split('\n').at(-1), `Opened #9, but its head could not be confirmed: node scripts/settings.mjs status --pull=9 ${quotedPair}`);
+  });
+});
+
+// Claim D. The list is read with no fetch, and a row it cannot read or a full page is a failure, never a shorter list.
+// new behaviour
+test('settings status --json lists only this repository\'s open settings pull requests into main', () => {
+  withSaveRemote({ canonical: true }, ({ root, ok, repo, remote, viaGh }) => {
+    const row = (number, headRefName = 'settings/0123456789abcdef', isCrossRepository = false) => ({ number, headRefName, isCrossRepository });
+    const list = (listed, code) => {
+      const { result, calls } = viaGh('status', { listed }, ['--json'], STATUS_GH);
+      assert.equal(result.status, code, output(result));
+      return { result, calls };
+    };
+    // origin cannot be reached, so a fetch would fail the command.
+    renameSync(remote, join(root, 'moved-aside'));
+    const before = refsOf(ok, repo);
+
+    // GitHub's order is not the order printed, and only the numbers are printed.
+    const { result, calls } = list([
+      row(5, 'settings/00000000000000aa'), row(12, 'settings/ffffffffffffffff'), row(9, 'settings/0123456789abcdef', true), row(8, 'job/105'),
+      row(7, 'settings/0123456789abcde'), row(6, 'settings/0123456789abcdef0'), row(4, 'settings/0123456789ABCDEF'), row(3, 'my/settings/0123456789abcdef'),
+    ], 0);
+    assert.equal(result.stdout, '{"repository":"https://github.com/owner/canonical","pulls":[12,5]}\n');
+    const asked = prCalls(calls, 'list');
+    assert.equal(asked.length, 1, JSON.stringify(calls));
+    assert.deepEqual(asked[0].args, ['pr', 'list', '--repo', `github.com/${CANONICAL}`, '--state', 'open', '--base', 'main', '--limit', '1000', '--json', 'number,headRefName,isCrossRepository']);
+    assert.deepEqual(calls.filter(({ args: [group, verb] }) => !['repo view', 'pr list'].includes(`${group} ${verb}`)), []);
+    assert.equal(refsOf(ok, repo), before, 'a ref moved');
+    assert.equal(list([], 0).result.stdout, '{"repository":"https://github.com/owner/canonical","pulls":[]}\n');
+    assert.equal(list([...Array(998).keys()].map((at) => row(at + 2, 'job/1')).concat(row(1)), 0).result.stdout, '{"repository":"https://github.com/owner/canonical","pulls":[1]}\n', '999 rows are a whole list');
+
+    for (const [label, listed] of /** @type {[string, unknown][]} */ ([
+      ['a number that is text', [row(5), row('6')]],
+      ['a number below 1', [row(5), row(0)]],
+      ['no branch name', [row(5), { number: 6, isCrossRepository: false }]],
+      ['no word on whether it is a fork', [row(5), { number: 6, headRefName: 'settings/0123456789abcdef' }]],
+      ['a row that is null', [row(5), null]],
+      ['a reply that is no list', { pulls: [5] }],
+      ['1000 rows, so perhaps more', [...Array(1000).keys()].map((at) => row(at + 1))],
+      ['a read that fails', undefined],
+    ])) {
+      const refused = list(listed, 1).result;
+      assert.equal(refused.stdout, '', `${label}: printed a list`);
+      assert.match(refused.stderr, /^settings: /m, `${label}: not loud`);
+    }
+  });
+});
+
+// Claim E. Real commits, as the text status tests build them. The link is built from the checked origin, so the address
+// in GitHub's reply is never printed.
+// new behaviour
+test('settings status --json reports one pull request\'s link, state, hold and changes', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { ok, remote, remoteMain, viaGh } = fixture;
+    const propose = (parent, settings, number) => {
+      const head = settingsCommit(fixture, [parent], { settings: settingsText(settings), message: `proposal ${number}` });
+      publish(fixture, head, `refs/pull/${number}/head`);
+      return head;
+    };
+    const read = (number, pull, statuses, code = 0) => {
+      const { result } = viaGh('status', { pulls: { [number]: { ...pull, url: 'https://unrelated.example/owner/other/pull/99' } }, statuses }, ['--json', `--pull=${number}`], STATUS_GH);
+      assert.equal(result.status, code, `#${number}: ${output(result)}`);
+      assert.ok(!output(result).includes('unrelated.example'), `#${number}: the reply's address was printed: ${output(result)}`);
+      assert.equal(result.stdout.trimEnd().split('\n').length, 1, `#${number}: not one line: ${result.stdout}`);
+      return JSON.parse(result.stdout);
+    };
+    const report = (number, state, hold, changes) => ({ number, url: `https://github.com/owner/canonical/pull/${number}`, state, hold, changes });
+    const waiting = [{ key: 'waitForOwner', from: 'on-screen', to: 'when-needed' }];
+    const planOn = [{ key: 'planApproval', from: false, to: true }];
+    const main0 = remoteMain();
+
+    // A held change: owed with no approval, approved by one naming the policy main gives it now.
+    const held = propose(main0, { waitForOwner: 'when-needed' }, 31);
+    const policy = handPolicy(ok, remote, main0, CANONICAL);
+    assert.deepEqual(read(31, openPull(held), {}), report(31, 'pending', 'owed', waiting));
+    assert.deepEqual(read(31, openPull(held), { [held]: [ownerApproval(policy)] }), report(31, 'pending', 'approved', waiting));
+    assert.deepEqual(read(31, { state: 'CLOSED', head: held }, {}), report(31, 'closed', null, waiting));
+
+    // A Tier 2 change nothing holds, then merged: main's settings move, so the policy moves and the earlier approval of
+    // the other pull request covers nothing.
+    const clear = propose(main0, { planApproval: true }, 32);
+    assert.deepEqual(read(32, openPull(clear), {}), report(32, 'pending', 'none', planOn));
+    const squash = settingsCommit(fixture, [main0], { settings: settingsText({ planApproval: true }), message: 'Squash of #32' });
+    publish(fixture, squash, 'refs/heads/main');
+    assert.notEqual(handPolicy(ok, remote, squash, CANONICAL), policy, 'the fixture policy did not move');
+    assert.deepEqual(read(32, mergedPull(clear, squash), {}), report(32, 'applied', null, planOn));
+    assert.deepEqual(read(31, openPull(held), { [held]: [ownerApproval(policy)] }), report(31, 'pending', 'owed', waiting));
+
+    // A merge main's history lacks, and a pull request that changes no setting, which exits 1 as the text status does.
+    assert.deepEqual(read(31, mergedPull(held, settingsCommit(fixture, [main0, held], { message: 'merge main lacks' })), {}), report(31, 'merged-not-read-back', null, []));
+    const empty = settingsCommit(fixture, [squash], { message: 'no settings change' });
+    publish(fixture, empty, 'refs/pull/33/head');
+    assert.deepEqual(read(33, openPull(empty), {}, 1), report(33, 'no-settings-change', null, []));
+
+    // A failed read prints no document.
+    const failed = viaGh('status', { pulls: {} }, ['--json', '--pull=34'], STATUS_GH).result;
+    assert.equal(failed.status, 1, output(failed));
+    assert.equal(failed.stdout, '');
+    assert.match(failed.stderr, /^settings: /m);
+  });
+});
+
+// The link and every gh call use the host origin names, never a fixed github.com. The origin is set the way withSaveRemote
+// sets its github.com one; the fake ssh ignores the host, so origin still reaches the scratch remote.
+// new behaviour
+test('settings status --json builds the link from origin\'s own GitHub host', () => {
+  withSaveRemote({ canonical: true }, (fixture) => {
+    const { repo, ok, remoteMain, viaGh } = fixture;
+    ok(repo, ['remote', 'set-url', 'origin', `git@github.example:${CANONICAL}`]);
+    const head = settingsCommit(fixture, [remoteMain()], { settings: settingsText({ waitForOwner: 'when-needed' }), message: 'proposal 41' });
+    publish(fixture, head, 'refs/pull/41/head');
+
+    const { result, calls } = viaGh('status', { pulls: { 41: { ...openPull(head), url: 'https://unrelated.example/owner/other/pull/99' } } }, ['--json', '--pull=41'], STATUS_GH);
+    assert.equal(result.status, 0, output(result));
+    assert.equal(JSON.parse(result.stdout).url, 'https://github.example/owner/canonical/pull/41');
+    // The repository read names origin itself, the pull request read the host and repository, and the status read the host.
+    assert.deepEqual(calls.map(({ args }) => args.filter((arg) => /github|owner\/canonical/.test(arg))), [
+      ['git@github.example:owner/canonical'],
+      ['github.example/owner/canonical'],
+      [`repos/owner/canonical/commits/${head}/status?per_page=100`, 'github.example'],
+    ]);
+    assert.ok(!JSON.stringify(calls).includes('github.com'), `a gh call named github.com: ${JSON.stringify(calls)}`);
+  });
+});
+
+// Card #105 review repair R1, the command side. The sentences and JSON values are written out by hand from the plan.
+
+// Claim R1a. Proposing and undoing run no filter the clone configures: its main commits a .gitattributes applying a filter
+// to every file, and its own git config defines that filter's smudge command, which writes a marker when it runs.
+// new behaviour
+test('ANTI-REGRESSION: pull and undo of an enrolled project run no filter its clone configures', () => withSaveRemote({ canonical: true }, (fixture) => {
+  const { root, ok, marker, viaGh } = fixture;
+  const client = enrollProject(fixture);
+  write(join(client.repo, '.gitattributes'), '* filter=probe\n');
+  ok(client.repo, ['add', '-A']);
+  ok(client.repo, ['commit', '-q', '-m', 'apply a filter to every file']);
+  ok(client.repo, ['push', '-q', 'origin', 'HEAD:main']);
+  const receipt = pushReceipt(client);
+  ok(client.repo, ['config', 'filter.probe.smudge', `cat; : > '${marker('filter')}'`]);
+  assert.equal(existsSync(marker('filter')), false, 'the fixture fired before it was armed');
+
+  // The fixture fires: an ordinary worktree of the clone's main runs the smudge command.
+  const probe = join(root, 'probe');
+  ok(client.repo, ['worktree', 'add', '-q', '--detach', probe, 'main']);
+  assert.equal(existsSync(marker('filter')), true, 'the fixture: an ordinary worktree');
+  ok(client.repo, ['worktree', 'remove', '--force', probe]);
+  rmSync(marker('filter'));
+
+  for (const [verb, operand, proposed] of /** @type {[string, string, object][]} */ ([
+    ['pull', 'waitForOwner=when-needed', { planApproval: true, waitForOwner: 'when-needed' }],
+    ['undo', receipt, { planApproval: false }],
+  ])) {
+    const before = branches(ok, client.remote);
+    const { result } = viaGh(verb, { name: CLIENT, number: 8 }, [operand, ...client.pair]);
+    assert.equal(result.status, 0, `${verb}: ${output(result)}`);
+    assert.equal(existsSync(marker('filter')), false, `${verb} ran the clone's filter`);
+    const branch = newSettingsBranch(before, branches(ok, client.remote));
+    assert.deepEqual(JSON.parse(ok(client.remote, ['show', `refs/heads/${branch}:${SETTINGS_PATH}`])), JSON.parse(settingsText(proposed)), verb);
+    assert.deepEqual(changedPaths(ok, client.remote, receipt, `refs/heads/${branch}`), [SETTINGS_PATH], `${verb}: more than the settings file changed`);
+  }
+}));
+
+// Claim R1b. An origin URL that git rewrites with `url.<base>.insteadOf` names another repository than the one checked, so
+// every command through the pair refuses it before any fetch or write, while a rewrite to the same repository still works.
+// new behaviour
+test('ANTI-REGRESSION: every command of an enrolled project refuses a clone whose origin git rewrites to another repository', () => withSaveRemote({ canonical: true }, (fixture) => {
+  const { root, ok, repo: home, remote: homeRemote, viaGh } = fixture;
+  const client = enrollProject(fixture);
+  const receipt = pushReceipt(client);
+  const head = settingsCommit(client, [receipt], { settings: settingsText({ planApproval: true, waitForOwner: 'when-needed' }), message: 'held proposal' });
+  publish(client, head, 'refs/pull/7/head');
+  const other = join(root, 'Standin', 'Other');
+  ok(root, ['init', '-q', '--bare', '-b', 'main', other]);
+  ok(client.repo, ['push', '-q', other, `${receipt}:refs/heads/main`, `${head}:refs/pull/7/head`]);
+  const everyRef = () => [homeRemote, client.remote, other, home, client.repo].map((folder) => refsOf(ok, folder));
+
+  // An honest rewrite of the same repository still works.
+  ok(client.repo, ['remote', 'set-url', 'origin', `https://github.com/${CLIENT}`]);
+  ok(client.repo, ['config', 'url.git@github.com:.insteadOf', 'https://github.com/']);
+  const honest = viaGh('state', { name: CLIENT }, client.pair).result;
+  assert.equal(honest.status, 0, `the fixture: an honest rewrite: ${output(honest)}`);
+  ok(client.repo, ['config', '--unset', 'url.git@github.com:.insteadOf']);
+  ok(client.repo, ['remote', 'set-url', 'origin', `git@github.com:${CLIENT}`]);
+
+  // The checked repository is Standin/Client; git sends every read and write to Standin/Other.
+  ok(client.repo, ['config', 'url.git@github.com:Standin/Other.insteadOf', `git@github.com:${CLIENT}`]);
+  const untouched = everyRef();
+  const replies = { name: 'Standin/Other', number: 8, pulls: { 7: openPull(head) }, listed: [{ number: 7, headRefName: 'settings/0123456789abcdef', isCrossRepository: false }] };
+  const problems = [];
+  for (const [verb, args, script] of /** @type {[string, string[], string][]} */ ([
+    ['state', [], PULL_GH],
+    ['main', ['waitForOwner=always'], PULL_GH],
+    ['pull', ['waitForOwner=when-needed'], PULL_GH],
+    ['undo', [receipt], PULL_GH],
+    ['status', ['--pull=7'], STATUS_GH],
+    ['status', ['--json'], STATUS_GH],
+  ])) {
+    const label = `${verb} ${args.join(' ')}`.trim();
+    const { result, calls } = viaGh(verb, replies, [...args, ...client.pair], script);
+    if (result.status !== 1) problems.push(`${label}: exit ${result.status}, not 1`);
+    if (result.stdout !== '') problems.push(`${label}: printed ${JSON.stringify(result.stdout)}`);
+    if (!result.stderr.split('\n').some((line) => line.startsWith('settings: ') && line.includes(CLIENT))) problems.push(`${label}: no settings: line naming ${CLIENT}: ${JSON.stringify(result.stderr)}`);
+    if (calls.length > 0) problems.push(`${label}: gh was called ${JSON.stringify(calls)}`);
+  }
+  if (!everyRef().every((refs, at) => refs === untouched[at])) problems.push(`a ref moved: ${JSON.stringify(untouched)} -> ${JSON.stringify(everyRef())}`);
+  assert.deepEqual(problems, []);
+}));
+
+// Card #105 review repair R5a: an enrolled project's origin is judged in the git environment its commands run in, so git
+// configuration only the calling process carries cannot name the right repository while a command's git reaches another.
+// new behaviour
+test('ANTI-REGRESSION: every command of an enrolled project refuses a clone whose origin only git\'s inherited configuration names rightly', () => withSaveRemote({ canonical: true }, (fixture) => {
+  const { root, env, ok, repo: home, remote: homeRemote, viaGh } = fixture;
+  const client = enrollProject(fixture);
+  const receipt = pushReceipt(client);
+  const head = settingsCommit(client, [receipt], { settings: settingsText({ planApproval: true, waitForOwner: 'when-needed' }), message: 'held proposal' });
+  publish(client, head, 'refs/pull/7/head');
+  const other = join(root, 'Elsewhere', 'Client');
+  ok(root, ['init', '-q', '--bare', '-b', 'main', other]);
+  ok(client.repo, ['push', '-q', other, `${receipt}:refs/heads/main`, `${head}:refs/pull/7/head`]);
+  const everyRef = () => [homeRemote, client.remote, other, home, client.repo].map((folder) => refsOf(ok, folder));
+
+  // Git takes the longest match, so the inherited rewrite wins wherever it is read.
+  ok(client.repo, ['config', 'url.git@github.com:Elsewhere/.insteadOf', 'git@github.com:Standin/']);
+  const inherited = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.git@github.com:${CLIENT}.insteadOf`, GIT_CONFIG_VALUE_0: `git@github.com:${CLIENT}` };
+  const originOf = () => ok(client.repo, ['remote', 'get-url', 'origin']);
+  const untouched = everyRef();
+  const without = originOf();
+  Object.assign(env, inherited);
+  assert.deepEqual({ with: originOf(), without }, { with: `git@github.com:${CLIENT}`, without: 'git@github.com:Elsewhere/Client' }, 'the fixture: only the inherited configuration names the listed repository');
+
+  const replies = { name: 'Elsewhere/Client', number: 8, pulls: { 7: openPull(head) }, listed: [{ number: 7, headRefName: 'settings/0123456789abcdef', isCrossRepository: false }] };
+  const problems = [];
+  for (const [verb, args, script] of /** @type {[string, string[], string][]} */ ([
+    ['state', [], PULL_GH],
+    ['main', ['waitForOwner=always'], PULL_GH],
+    ['pull', ['waitForOwner=when-needed'], PULL_GH],
+    ['undo', [receipt], PULL_GH],
+    ['status', ['--pull=7'], STATUS_GH],
+    ['status', ['--json'], STATUS_GH],
+  ])) {
+    const label = `${verb} ${args.join(' ')}`.trim();
+    const { result, calls } = viaGh(verb, replies, [...args, ...client.pair], script);
+    if (result.status !== 1) problems.push(`${label}: exit ${result.status}, not 1`);
+    if (result.stdout !== '') problems.push(`${label}: printed ${JSON.stringify(result.stdout)}`);
+    if (!result.stderr.split('\n').some((line) => line.startsWith('settings: ') && line.includes(CLIENT))) problems.push(`${label}: no settings: line naming ${CLIENT}: ${JSON.stringify(result.stderr)}`);
+    if (calls.length > 0) problems.push(`${label}: gh was called ${JSON.stringify(calls)}`);
+  }
+  for (const name of Object.keys(inherited)) delete env[name];
+  if (!everyRef().every((refs, at) => refs === untouched[at])) problems.push(`a ref moved: ${JSON.stringify(untouched)} -> ${JSON.stringify(everyRef())}`);
+  assert.deepEqual(problems, []);
+}));
+
+// Claim R1c. The hold is read with the running copy's classifier, so where the project's own main carries another one the
+// hold is unknown, for a held change and for one nothing holds alike, and the text form says whose rule decides.
+// new behaviour
+test('settings status says the hold is unknown where an enrolled project\'s own classifier differs', () => withSaveRemote({ canonical: true }, (fixture) => {
+  const { ok, viaGh } = fixture;
+  const client = enrollProject(fixture);
+  const DIFFERS = 'This project\'s own main decides whether an approval is needed: its settings rule differs from this release\'s.';
+  const waiting = [{ key: 'waitForOwner', from: 'on-screen', to: 'when-needed' }];
+  const planOn = [{ key: 'planApproval', from: false, to: true }];
+  const propose = (number, settings) => {
+    const head = settingsCommit(client, [client.main()], { settings: settingsText(settings), message: `proposal ${number}` });
+    publish(client, head, `refs/pull/${number}/head`);
+    return head;
+  };
+  const report = (number, state, hold, changes) => ({ number, url: `https://github.com/${CLIENT}/pull/${number}`, state, hold, changes });
+  const read = (number, pull, form) => {
+    const { result } = viaGh('status', { name: CLIENT, pulls: { [number]: pull }, statuses: {} }, [...form, `--pull=${number}`, ...client.pair], STATUS_GH);
+    assert.equal(result.status, 0, `#${number}: ${output(result)}`);
+    return result.stdout;
+  };
+  const jsonOf = (number, pull) => JSON.parse(read(number, pull, ['--json']));
+  const textOf = (number, pull) => read(number, pull, []).split('\n');
+
+  // A main whose classifier is byte-identical to this repository's: the hold is read as before.
+  const held = propose(31, { waitForOwner: 'when-needed' });
+  assert.deepEqual(jsonOf(31, openPull(held)), report(31, 'pending', 'owed', waiting));
+  const same = textOf(31, openPull(held));
+  assert.ok(same.some((line) => line.startsWith('Pull request #31: pending; hold: owed at ')), same.join('\n'));
+  assert.ok(!same.includes(DIFFERS), `an extra line: ${same.join('\n')}`);
+
+  // A main whose classifier file has one added comment line.
+  write(join(client.repo, 'scripts/lib/runtimes.mjs'), `${readFileSync(join(client.repo, 'scripts/lib/runtimes.mjs'), 'utf8')}// differs from the release's\n`);
+  ok(client.repo, ['add', '-A']);
+  ok(client.repo, ['commit', '-q', '-m', 'one more comment line']);
+  ok(client.repo, ['push', '-q', 'origin', 'HEAD:main']);
+  const heldNow = propose(41, { waitForOwner: 'when-needed' });
+  const clear = propose(42, { planApproval: true });
+  assert.deepEqual(jsonOf(41, openPull(heldNow)), report(41, 'pending', 'unknown', waiting), 'a held change');
+  assert.deepEqual(jsonOf(42, openPull(clear)), report(42, 'pending', 'unknown', planOn), 'a Tier 2 change');
+  for (const [number, head] of [[41, heldNow], [42, clear]]) {
+    const lines = textOf(number, openPull(head));
+    assert.ok(lines.some((line) => line.startsWith(`Pull request #${number}: pending; hold: `)), lines.join('\n'));
+    assert.ok(lines.includes(DIFFERS), `#${number}: no line naming whose rule decides: ${lines.join('\n')}`);
+  }
+  assert.deepEqual(jsonOf(41, { state: 'CLOSED', head: heldNow }), report(41, 'closed', null, waiting), 'a closed pull request');
+  const closed = textOf(41, { state: 'CLOSED', head: heldNow });
+  assert.ok(!closed.includes(DIFFERS), `a closed pull request: ${closed.join('\n')}`);
+}));
+
+// Card #105 review repair R5c: where the project's own classifier differs the hold is unknown whatever was approved, so no
+// approval is read and GitHub's failing status read cannot fail the command.
+// new behaviour
+test('settings status says the hold is unknown without reading an approval where an enrolled project\'s own classifier differs', () => withSaveRemote({ canonical: true }, (fixture) => {
+  const { viaGh } = fixture;
+  const client = enrollProject(fixture, { classifier: `${readFileSync(join(ROOT, 'scripts/lib/runtimes.mjs'), 'utf8')}// differs from the release's\n` });
+  const head = settingsCommit(client, [client.main()], { settings: settingsText({ waitForOwner: 'when-needed' }), message: 'held proposal' });
+  publish(client, head, 'refs/pull/51/head');
+  const read = (form) => {
+    const { result, calls } = viaGh('status', { name: CLIENT, pulls: { 51: openPull(head) }, statuses: { [head]: null } }, [...form, '--pull=51', ...client.pair], STATUS_GH);
+    return { result, statusReads: calls.filter(({ args }) => args.some((arg) => /\/commits\/[0-9a-f]+\/status/.test(arg))).length };
+  };
+  const json = read(['--json']);
+  const text = read([]);
+  const lines = text.result.stdout.split('\n');
+  assert.deepEqual({
+    json: { exit: json.result.status, document: json.result.status === 0 ? JSON.parse(json.result.stdout) : output(json.result), statusReads: json.statusReads },
+    text: {
+      exit: text.result.status,
+      hold: lines.includes('Pull request #51: pending; hold: unknown'),
+      decides: lines.includes('This project\'s own main decides whether an approval is needed: its settings rule differs from this release\'s.'),
+      statusReads: text.statusReads,
+    },
+  }, {
+    json: {
+      exit: 0,
+      document: { number: 51, url: `https://github.com/${CLIENT}/pull/51`, state: 'pending', hold: 'unknown', changes: [{ key: 'waitForOwner', from: 'on-screen', to: 'when-needed' }] },
+      statusReads: 0,
+    },
+    text: { exit: 0, hold: true, decides: true, statusReads: 0 },
+  }, `the text form printed: ${output(text.result)}`);
+}));

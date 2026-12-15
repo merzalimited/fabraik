@@ -25,11 +25,16 @@ for one view.
 - Take each capture after the identity checks, logged through `node scripts/run-log.mjs`, and record the feature and
   entry point with it.
 - Drive the pages in this order, since each starts where the last ends: Inbox, Floor, Board, Decisions, then Settings.
+  Settings and Decisions' Project settings run in a window started with the fixture [settings.md](settings.md) builds,
+  whose fake `gh` answers every `gh` call of that window.
 
 ## Pages
 
 - [Inbox](inbox.md): the panel's home view, its Needs you list and the controls that open the other views.
 - [Floor](floor.md): every project as a row of stage columns, and a card's side sheet.
 - [Board](board.md): one project's five-column board, opened from the Floor.
-- [Decisions](decisions.md): each project's waiting cards and its Coordinator line.
-- [Settings](settings.md): the cap, saved on this machine, and each project's seats, saved to `main` in one commit.
+- [Decisions](decisions.md): each project's waiting cards and its Coordinator line, and the Project settings shortcut on
+  an opened dock row.
+- [Settings](settings.md): the cap, saved on this machine, and each project's seats, Review routes, Owner gates and
+  Add-ons, saved to `main` or proposed by pull request, with the stand-in fixture that keeps every save and pull request
+  off GitHub.

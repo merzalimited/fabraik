@@ -7,7 +7,7 @@
 
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
-import { githubRepositoryOf, longRealpath } from './factory-sync.mjs';
+import { gitEnvironment, githubRepositoryOf, longRealpath } from './factory-sync.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRepository, readFetchedSettings, readOrigin } from './merge-evidence.mjs';
@@ -442,7 +442,10 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
 }
 
 // The enrolled project `name` of the Home the working directory is in: listed, coordinated and its clone's origin the
-// listed repository, as localHomeProject checks with no GitHub read, and its clone the folder `clone` names.
+// listed repository, as localHomeProject checks with no GitHub read, and its clone the folder `clone` names. The clone's
+// effective origin, as enrollment reads it with git's URL rewrites applied, must name the listed repository too, so a
+// rewrite cannot send a command's fetch or push to another one. It is read in the environment a command's git runs in, since
+// configuration only the caller's environment carries could otherwise name the right repository here and not there.
 export function enrolledProject({ project: name, clone }) {
   const listed = localHomeProject({ home: workingHome(), name });
   let same;
@@ -452,6 +455,16 @@ export function enrolledProject({ project: name, clone }) {
     same = false;
   }
   if (!same) throw new Error(`--clone ${clone} is not project "${name}"'s clone ${listed.root}`);
+  const git = defaultRunner(gitExecutable(), 'git.exe', { cwd: listed.root, env: gitEnvironment() });
+  let slug;
+  try {
+    slug = deliveryOriginSlug(readOrigin({ git }));
+  } catch {
+    slug = undefined;
+  }
+  if (slug?.toLowerCase() !== listed.repository.toLowerCase()) {
+    throw new Error(`git sends project "${name}"'s clone origin somewhere other than ${listed.repository}`);
+  }
   return listed;
 }
 

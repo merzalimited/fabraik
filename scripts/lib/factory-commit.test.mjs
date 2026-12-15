@@ -110,6 +110,17 @@ test('factory commit: records only staged canonical bytes and modes', () => {
   });
 });
 
+// new behaviour
+test('factory commit: records a shared file larger than 1 MiB', () => {
+  fixture((repo) => {
+    const large = 'x'.repeat(1024 * 1024 + 1);
+    stagePair(repo, large);
+    const result = spawnSync('git', ['commit', '-q', '-m', 'record large shared file'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(committedManifest(repo).entries[0].sha256, hash(large));
+  });
+});
+
 test('factory commit: honors commit -a and path-only indexes', () => {
   fixture((repo) => {
     put(repo, 'src/shared.txt', 'all tracked\n');

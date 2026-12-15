@@ -373,8 +373,11 @@ syncBuiltinESMExports();
 });
 
 // A checkout of a scratch bare origin whose main holds a project settings file at `waitForOwner`, an empty manifest and
-// a push gate and pre-push hook that admit every push, with its own committer, so a save can land on it.
-function checkoutWith(waitForOwner) {
+// a push gate and pre-push hook that admit every push, with its own committer, so a save can land on it. `settings` adds
+// further settings keys. `hookMarkers`, a folder, also commits a `hooks` folder whose CLONE_HOOKS each write a file of
+// their name there, as the pre-push hook then does, and makes `hooks` the clone's hook path.
+const CLONE_HOOKS = ['post-checkout', 'post-index-change', 'reference-transaction'];
+function checkoutWith(waitForOwner, /** @type {{ settings?: object, hookMarkers?: string }} */ { settings = {}, hookMarkers } = {}) {
   const base = folder();
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))), GIT_CONFIG_GLOBAL: join(base, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
   writeFileSync(join(base, 'gitconfig'), '[user]\n\tname = Test\n\temail = test@test.dev\n[commit]\n\tgpgsign = false\n');
@@ -384,12 +387,21 @@ function checkoutWith(waitForOwner) {
   git(base, 'init', '-q', '--bare', '-b', 'main', origin);
   git(base, 'init', '-q', '-b', 'main', root);
   mkdirSync(join(root, '.agents'));
-  writeFileSync(join(root, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner }));
+  writeFileSync(join(root, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner, ...settings }));
   writeFileSync(join(root, '.agents', 'factory-manifest.json'), JSON.stringify({ canonical: 'example/workflow', entries: [] }));
   const gates = [join('scripts', 'gates', 'pre-push-main'), join('.githooks', 'pre-push')];
   for (const gate of gates) {
     mkdirSync(dirname(join(root, gate)), { recursive: true });
     writeFileSync(join(root, gate), '#!/bin/sh\nexit 0\n');
+  }
+  if (hookMarkers !== undefined) {
+    const marking = (name) => `#!/bin/sh\ncat > /dev/null\n: > '${join(hookMarkers, name)}'\n`;
+    writeFileSync(join(root, '.githooks', 'pre-push'), marking('pre-push'));
+    mkdirSync(join(root, 'hooks'));
+    for (const name of CLONE_HOOKS) {
+      writeFileSync(join(root, 'hooks', name), marking(name), { mode: 0o755 });
+      gates.push(join('hooks', name));
+    }
   }
   git(root, 'add', '-A');
   git(root, 'update-index', '--chmod=+x', ...gates);
@@ -398,6 +410,7 @@ function checkoutWith(waitForOwner) {
   for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@test.dev'], ['commit.gpgsign', 'false']]) git(root, 'config', key, value);
   git(root, 'remote', 'add', 'origin', origin);
   git(root, 'push', '-q', 'origin', 'HEAD:main');
+  if (hookMarkers !== undefined) git(root, 'config', 'core.hooksPath', 'hooks');
   return { root, oid: git(root, 'rev-parse', 'HEAD'), env };
 }
 
@@ -471,6 +484,131 @@ test('settings main through --project and --clone saves to the clone\'s main and
   const settings = JSON.parse(git(target.root, 'show', `${landed}:.agents/factory-settings.json`));
   assert.equal(settings.planApproval, true, 'the saved commit holds the change');
   assert.equal(originMain(working.root), working.oid, "the working root's origin main did not move");
+});
+
+// Card #105 S1, claim E2: a clone's core.hooksPath can name a folder its project commits, so opening Settings and saving
+// run none of those hooks. The push gate's own pre-push hook is the one exception, and only for the save's push.
+// new behaviour
+test('settings state and main through --project and --clone run no committed hook but the push gate\'s', async () => {
+  const hookMarkers = folder();
+  const target = checkoutWith('on-screen', { hookMarkers });
+  const working = checkoutWith('on-screen');
+  const git = (...args) => execFileSync('git', args, { cwd: target.root, env: target.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const run = async (args) => {
+    const printed = [];
+    const errors = [];
+    const code = await main([...args, '--project=flowgauge', `--clone=${target.root}`], {
+      root: working.root,
+      env: { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() },
+      enrolled: () => ({ root: target.root }),
+      print: (line) => printed.push(line),
+      printError: (line) => errors.push(line),
+      printProgress: () => {},
+    });
+    assert.equal(code, 0, [...printed, ...errors].join('\n'));
+  };
+  const clearMarkers = () => listing(hookMarkers).forEach((name) => rmSync(join(hookMarkers, name)));
+  // A fetch moves origin/main only where the clone does not already hold it, so each fetch below starts without it.
+  const forgetMain = () => git('-c', `core.hooksPath=${folder()}`, 'update-ref', '-d', 'refs/remotes/origin/main');
+
+  // The fixture fires: an ordinary fetch of main runs the clone's reference-transaction hook, and an ordinary worktree
+  // all three.
+  forgetMain();
+  git('fetch', '-q', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main');
+  assert.deepEqual(listing(hookMarkers), ['reference-transaction'], 'the fixture: an ordinary fetch');
+  const probe = join(folder(), 'probe');
+  git('worktree', 'add', '-q', '--detach', probe, target.oid);
+  assert.deepEqual(listing(hookMarkers), CLONE_HOOKS, 'the fixture: an ordinary worktree');
+  git('worktree', 'remove', '--force', probe);
+  forgetMain();
+  clearMarkers();
+
+  // The in-process commands spawn git from process.env, which would otherwise inherit the runner's global git configuration.
+  const runnerEnv = process.env;
+  process.env = target.env;
+  try {
+    await run(['state']);
+    assert.equal(git('rev-parse', 'refs/remotes/origin/main').trim(), target.oid, 'state fetched main');
+    assert.deepEqual(listing(hookMarkers), [], 'hooks state ran');
+    await run(['main', 'planApproval=true']);
+    assert.notEqual(git('ls-remote', 'origin', 'refs/heads/main').split('\t')[0], target.oid, 'main saved nothing');
+    assert.deepEqual(listing(hookMarkers), ['pre-push'], 'hooks main ran');
+  } finally {
+    process.env = runnerEnv;
+  }
+});
+
+// Card #105 S1, claim C: the choices the panel offers, each judged against main's saved value. The table is worked by hand
+// from the settings manual: "Changes past Tier 2" gives what is Tier 2 (a tightened waitForOwner,
+// planApproval on, claudeReviewFallback removed, any supplementalReviewer) and "Keys" the values and their defaults.
+// new behaviour
+test('settings state: each offered project value carries the classifier\'s tier and direction, and the saved value is left out', async () => {
+  const choice = (key, value, tier, direction) => ({ key, value, tier, direction });
+  /** @type {[string, { root: string }, object[]][]} */
+  const starts = [
+    ['the gates half open and no review route set', checkoutWith('on-screen'), [
+      choice('waitForOwner', 'always', 2, 'tighten'),
+      choice('waitForOwner', 'when-needed', 3, 'loosen'),
+      choice('planApproval', true, 2, 'tighten'),
+      choice('claudeReviewFallback', 'claude-opus-5-5-low', 3, 'loosen'),
+      choice('claudeReviewFallback', 'claude-opus-5-5-medium', 3, 'loosen'),
+      choice('claudeReviewFallback', 'claude-opus-5-5-high', 3, 'loosen'),
+      choice('claudeReviewFallback', 'claude-sonnet-5-5-low', 3, 'loosen'),
+      choice('claudeReviewFallback', 'claude-sonnet-5-5-medium', 3, 'loosen'),
+      choice('claudeReviewFallback', 'claude-sonnet-5-5-high', 3, 'loosen'),
+      choice('supplementalReviewer', 'antigravity', 2, null),
+    ]],
+    ['the gates shut and both review routes set', checkoutWith('always', { settings: {
+      planApproval: true,
+      claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-medium' },
+      supplementalReviewer: { runtime: 'antigravity' },
+    } }), [
+      choice('waitForOwner', 'on-screen', 3, 'loosen'),
+      choice('waitForOwner', 'when-needed', 3, 'loosen'),
+      choice('planApproval', false, 3, 'loosen'),
+      choice('claudeReviewFallback', null, 2, 'tighten'),
+      choice('claudeReviewFallback', 'claude-opus-5-5-low', 3, 'change'),
+      choice('claudeReviewFallback', 'claude-opus-5-5-high', 3, 'change'),
+      choice('claudeReviewFallback', 'claude-sonnet-5-5-low', 3, 'change'),
+      choice('claudeReviewFallback', 'claude-sonnet-5-5-medium', 3, 'change'),
+      choice('claudeReviewFallback', 'claude-sonnet-5-5-high', 3, 'change'),
+      choice('supplementalReviewer', null, 2, null),
+    ]],
+    // "antigravity" stands for its default model, so it is still a change where another model is saved.
+    ['the gates open and another reviewer model', checkoutWith('when-needed', { settings: {
+      claudeReviewFallback: { runtime: 'antigravity', model: 'claude-sonnet-5-5-high' },
+      supplementalReviewer: { runtime: 'antigravity', model: 'another-model' },
+    } }), [
+      choice('waitForOwner', 'always', 2, 'tighten'),
+      choice('waitForOwner', 'on-screen', 2, 'tighten'),
+      choice('planApproval', true, 2, 'tighten'),
+      choice('claudeReviewFallback', null, 2, 'tighten'),
+      choice('claudeReviewFallback', 'claude-opus-5-5-low', 3, 'change'),
+      choice('claudeReviewFallback', 'claude-opus-5-5-medium', 3, 'change'),
+      choice('claudeReviewFallback', 'claude-opus-5-5-high', 3, 'change'),
+      choice('claudeReviewFallback', 'claude-sonnet-5-5-low', 3, 'change'),
+      choice('claudeReviewFallback', 'claude-sonnet-5-5-medium', 3, 'change'),
+      choice('supplementalReviewer', null, 2, null),
+      choice('supplementalReviewer', 'antigravity', 2, null),
+    ]],
+  ];
+  // The list is compared whole but in no order, which the contract leaves open.
+  const address = ({ key, value }) => JSON.stringify([key, value]);
+  const unordered = (choices) => choices.toSorted((a, b) => (address(a) < address(b) ? -1 : 1));
+  for (const [label, { root }, expected] of starts) {
+    const printed = [];
+    const errors = [];
+    const code = await main(['state'], {
+      root,
+      env: { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() },
+      print: (line) => printed.push(line),
+      printError: (line) => errors.push(line),
+    });
+    assert.equal(code, 0, `${label}: ${[...printed, ...errors].join('\n')}`);
+    const { project } = JSON.parse(printed[0]);
+    assert.ok(Array.isArray(project.choices), `${label}: project.choices is ${JSON.stringify(project.choices)}`);
+    assert.deepEqual(unordered(project.choices), unordered(expected), label);
+  }
 });
 
 // ── the settings approval command ─────────────────────────────────────────────

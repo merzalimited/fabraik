@@ -24,7 +24,7 @@ import { FORMAT } from './owner-queue.mjs';
 
 const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 // What `queue.mjs` prints on stderr, with exit 2, for any argument shape it does not take.
-const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir>\n';
+const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>\n';
 
 const A = join('/', 'repos', 'a');
 const B = join('/', 'repos', 'b');
@@ -2113,6 +2113,731 @@ test('queue settings-cap and settings-save refuse malformed operands with the us
   assert.equal(settingsCalls(record).length, 2, 'a refused shape runs no settings reader');
 });
 
+// --- Settings routes for the panel: project choices, pull requests, undo ---
+//
+// The stubs' output and the recorded arguments are written by hand from the queue contracts: the operand table, the
+// outcome lines `settings.mjs pull` and `undo` print, and the documents `settings.mjs state` and `status --json` print.
+
+const OUTCOME_COMMIT = 'e5'.repeat(20);
+// The line `settings.mjs` prints when the pull request's branch needs the update guide, written out by hand.
+const UPDATE_GUIDE_LINE = "This draft holds only the settings change. Before CI can pass, follow 'Settings chosen at install' in Fabraik's Update an install guide on this branch, then approve the head that results.";
+const openedOutput = (number, ...tail) => [
+  'Settings change for owner/project:', '- planApproval: false -> true', '  Plan approval is required again',
+  `Opened draft pull request #${number} at ${OUTCOME_COMMIT}`, `node scripts/settings.mjs status --pull=${number}`, ...tail, '',
+].join('\n');
+
+// new behaviour
+test("queue settings-read passes each project's choices and values, keeps an older reader's seats and refuses malformed choices", (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const document = JSON.parse(stubState({ cap: 3 }));
+  const PANEL_SETTINGS = {
+    waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-sonnet-5-5-high' },
+    supplementalReviewer: null, greptile: true, herdr: false, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+  };
+  const PRIVATE = 'PRIVATE-NOTE-4821';
+  const CHOICES = [
+    { key: 'waitForOwner', value: 'always', tier: 2, direction: 'tighten' },
+    { key: 'waitForOwner', value: 'when-needed', tier: 3, direction: 'loosen' },
+    { key: 'planApproval', value: false, tier: 3, direction: 'loosen' },
+    { key: 'claudeReviewFallback', value: null, tier: 2, direction: 'tighten' },
+    { key: 'claudeReviewFallback', value: 'claude-opus-5-5-high', tier: 3, direction: 'change' },
+    { key: 'supplementalReviewer', value: 'antigravity', tier: 2, direction: null },
+  ];
+  const withProject = (change) => JSON.stringify({ ...document, project: { ...document.project, ...change } });
+  const full = (change = {}) => withProject({ settings: { ...PANEL_SETTINGS, coordinator: 'claude', jobHistory: PRIVATE }, choices: CHOICES, ...change });
+  const [good, older] = ['good', 'older'].map((name) => join(base, name));
+  installSettingsReader(good, record, [{ command: 'state', stdout: full() }]);
+  installSettingsReader(older, record, [{ command: 'state', stdout: stubState({ cap: 3 }) }]);
+  const bad = (entry) => ({ choices: [{ ...CHOICES[0], ...entry }] });
+  const malformed = {
+    choicesString: { choices: 'x' },
+    choiceNull: { choices: [null] },
+    tierText: bad({ tier: '2' }),
+    directionUnknown: bad({ direction: 'sideways' }),
+    keyNotOffered: bad({ key: 'jobHistory' }),
+    valueMissing: bad({ value: undefined }),
+    valueObject: bad({ value: {} }),
+    settingsArray: { settings: [] },
+    settingsString: { settings: 'x' },
+  };
+  const folders = Object.entries(malformed).map(([name, change]) => {
+    const folder = join(base, name);
+    installSettingsReader(folder, record, [{ command: 'state', stdout: full(change) }]);
+    return [name, folder];
+  });
+  const { home } = releasedHome(t, [good, older, ...folders.map(([, folder]) => folder)]);
+
+  const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  assert.ok(!read.stdout.includes(PRIVATE), 'a setting outside the panel keys is never printed');
+  const projects = JSON.parse(read.stdout).projects;
+  const byRepository = (repository) => projects.find((project) => project.repository === repository);
+  const shown = byRepository(good);
+  assert.deepEqual({ choices: shown.choices, values: shown.values, settings: shown.settings, seats: shown.seats },
+    { choices: CHOICES, values: { ...PANEL_SETTINGS, runtimes: ['claude', 'codex'] }, settings: undefined, seats: stubSeats(60) });
+  const former = byRepository(older);
+  assert.deepEqual({ choices: former.choices, values: former.values, problem: former.problem, seats: former.seats },
+    { choices: undefined, values: undefined, problem: undefined, seats: stubSeats(60) }, "an older reader's project still reads");
+  for (const [name, folder] of folders) {
+    const entry = byRepository(folder);
+    assert.deepEqual({ name, problem: entry.problem, seats: entry.seats, choices: entry.choices, values: entry.values },
+      { name, problem: NO_DOCUMENT, seats: undefined, choices: undefined, values: undefined });
+  }
+});
+
+// Card #105 review repair R2b: a project whose reader prints choices has every panel value present and well formed and no
+// choice twice; any other is that project's problem line, the others still read, and no `choices` still reads whatever its
+// `settings` hold.
+// new behaviour
+test('queue settings-read refuses a panel value that is missing or malformed and a choice offered twice, keeping the other projects', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const document = JSON.parse(stubState({ cap: 3 }));
+  const PANEL_SETTINGS = {
+    waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-sonnet-5-5-high' },
+    supplementalReviewer: null, greptile: true, herdr: false, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+  };
+  const CHOICES = [
+    { key: 'waitForOwner', value: 'always', tier: 2, direction: 'tighten' },
+    { key: 'planApproval', value: false, tier: 3, direction: 'loosen' },
+    { key: 'claudeReviewFallback', value: null, tier: 2, direction: 'tighten' },
+  ];
+  const withProject = (change) => JSON.stringify({ ...document, project: { ...document.project, ...change } });
+  const full = (change = {}) => withProject({ settings: PANEL_SETTINGS, choices: CHOICES, ...change });
+  const [good, older] = ['good', 'older'].map((name) => join(base, name));
+  installSettingsReader(good, record, [{ command: 'state', stdout: full() }]);
+  // No `choices`: the project reads, whatever its `settings` hold.
+  installSettingsReader(older, record, [{ command: 'state', stdout: withProject({ settings: { waitForOwner: 'sometimes', herdr: 'yes' } }) }]);
+  const settingsWith = (change) => ({ settings: { ...PANEL_SETTINGS, ...change } });
+  const without = (key) => ({ settings: Object.fromEntries(Object.entries(PANEL_SETTINGS).filter(([name]) => name !== key)) });
+  const MODEL_NUMBER = { runtime: 'antigravity', model: 5 };
+  const malformed = {
+    settingsLeftOut: { settings: undefined },
+    ...Object.fromEntries(Object.keys(PANEL_SETTINGS).map((key) => [`${key}Missing`, without(key)])),
+    waitForOwnerUnknown: settingsWith({ waitForOwner: 'sometimes' }),
+    planApprovalText: settingsWith({ planApproval: 'true' }),
+    claudeReviewFallbackNumericModel: settingsWith({ claudeReviewFallback: MODEL_NUMBER }),
+    claudeReviewFallbackText: settingsWith({ claudeReviewFallback: 'claude-opus-5-5-high' }),
+    supplementalReviewerText: settingsWith({ supplementalReviewer: 'antigravity' }),
+    supplementalReviewerNumericModel: settingsWith({ supplementalReviewer: MODEL_NUMBER }),
+    greptileText: settingsWith({ greptile: 'yes' }),
+    herdrNull: settingsWith({ herdr: null }),
+    docSweepNumber: settingsWith({ docSweep: 1 }),
+    docsSiteUnknown: settingsWith({ docsSite: 'remote' }),
+    crossFamilyReviewText: settingsWith({ crossFamilyReview: 'true' }),
+    choiceTwice: { choices: [...CHOICES, { ...CHOICES[0], tier: 3 }] },
+    planApprovalChoiceText: { choices: [{ key: 'planApproval', value: 'true', tier: 3, direction: 'loosen' }] },
+    waitForOwnerChoiceTrue: { choices: [{ key: 'waitForOwner', value: true, tier: 2, direction: 'tighten' }] },
+  };
+  const folders = Object.entries(malformed).map(([name, change]) => {
+    const folder = join(base, name);
+    installSettingsReader(folder, record, [{ command: 'state', stdout: full(change) }]);
+    return [name, folder];
+  });
+  const { home } = releasedHome(t, [good, older, ...folders.map(([, folder]) => folder)]);
+
+  const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const projects = JSON.parse(read.stdout).projects;
+  const byRepository = (repository) => projects.find((project) => project.repository === repository);
+  const shownOf = ({ problem, seats, choices, values }) => ({ problem, seats, choices, values });
+  assert.deepEqual(shownOf(byRepository(good)), { problem: undefined, seats: stubSeats(60), choices: CHOICES, values: { ...PANEL_SETTINGS, runtimes: ['claude', 'codex'] } },
+    'the good project still prints all');
+  assert.deepEqual({ problem: byRepository(older).problem, choices: byRepository(older).choices, values: byRepository(older).values }, { problem: undefined, choices: undefined, values: undefined },
+    "a reader that prints no choices still reads, whatever its settings hold");
+  const refused = { problem: NO_DOCUMENT, seats: undefined, choices: undefined, values: undefined };
+  assert.deepEqual(Object.fromEntries(folders.map(([name, folder]) => [name, shownOf(byRepository(folder))])),
+    Object.fromEntries(folders.map(([name]) => [name, refused])), 'each bad project is its problem line with no seats, choices or values');
+});
+
+// new behaviour
+test('queue settings-save and settings-pull map each project choice and refuse any other operand before running anything', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  installSettingsReader(listed, record, [
+    { command: 'main', stdout: 'Nothing to save\n' },
+    { command: 'pull', stdout: openedOutput(7) },
+  ]);
+  const { home } = releasedHome(t, [listed]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8' });
+  const OPUS_FALLBACK = 'claudeReviewFallback={"runtime":"antigravity","model":"claude-opus-5-5-high"}';
+  const SEAT = 'seat.claude.oracle.model=opus';
+
+  // [operands typed, arguments sent after the command]
+  /** @type {[string[], string[]?][]} */
+  const saves = [
+    [['waitForOwner=always']], [['waitForOwner=on-screen']], [['waitForOwner=when-needed']],
+    [['planApproval=true']], [['planApproval=false']],
+    [['claudeReviewFallback=off'], ['claudeReviewFallback=default']],
+    [['claudeReviewFallback=claude-opus-5-5-high'], [OPUS_FALLBACK]],
+    [['claudeReviewFallback=claude-sonnet-5-5-low'], ['claudeReviewFallback={"runtime":"antigravity","model":"claude-sonnet-5-5-low"}']],
+    [['supplementalReviewer=default']],
+    [['supplementalReviewer=antigravity'], ['supplementalReviewer={"runtime":"antigravity"}']],
+    [[SEAT, 'planApproval=false']],
+    [['waitForOwner=always', 'claudeReviewFallback=off'], ['waitForOwner=always', 'claudeReviewFallback=default']],
+  ];
+  /** @type {[string[], string[]?][]} */
+  const pulls = [
+    ...saves.filter(([typed]) => !typed.includes(SEAT)),
+    [['runtimes=claude'], ['runtimes=["claude"]']], [['runtimes=codex'], ['runtimes=["codex"]']],
+    [['runtimes=claude,codex'], ['runtimes=["claude","codex"]']],
+    [['herdr=true']], [['herdr=false']], [['greptile=true']], [['greptile=false']], [['docSweep=true']], [['docSweep=false']],
+    [['docsSite=off']], [['docsSite=local']], [['docsSite=online']],
+    [['crossFamilyReview=true']], [['crossFamilyReview=false'], ['crossFamilyReview=default']],
+    [['waitForOwner=always', 'herdr=true', 'docsSite=local']],
+  ];
+  const expected = [];
+  for (const [command, cases] of /** @type {[string, [string[], string[]?][]][]} */ ([['settings-save', saves], ['settings-pull', pulls]])) {
+    for (const [typed, sent = typed] of cases) {
+      const done = queue(command, listed, ...typed);
+      assert.equal(done.status, 0, `${command} ${typed.join(' ')}: ${done.stderr}`);
+      expected.push(settingsCall([command === 'settings-save' ? 'main' : 'pull', ...sent], listed));
+    }
+  }
+  assert.deepEqual(settingsCalls(record), expected.sort(), 'each operand is sent as the table says');
+
+  const refusedSaves = [
+    ['jobHistory=true'], ['coordinator=x'], ['herdr=true'], ['runtimes=claude'], ['docsSite=off'], ['crossFamilyReview=true'],
+    ['waitForOwner=-always'], ['waitForOwner=sometimes'], ['waitForOwner=default'], ['waitForOwner'],
+    ['planApproval=yes'], ['planApproval=True'],
+    ['claudeReviewFallback='], ['claudeReviewFallback=-opus'], ['claudeReviewFallback=op us'], ['claudeReviewFallback=--clone=/x'],
+    ['supplementalReviewer=off'], ['supplementalReviewer=gemini'],
+    ['planApproval=true', 'jobHistory=true'], ['--project=x'], ['planApproval=true', '--project=x'],
+  ];
+  const refusedPulls = [
+    [], ['jobHistory=true'], ['coordinator=x'], ['version=2'], ['deliveryLane=x'], [SEAT], ['planApproval=true', SEAT],
+    ['herdr=yes'], ['herdr=1'], ['greptile=-true'], ['runtimes=antigravity'], ['runtimes=claude,'], ['runtimes=Claude'],
+    ['docsSite=on'], ['docsSite=ONLINE'], ['crossFamilyReview=default'], ['crossFamilyReview=yes'],
+    ['waitForOwner=-always'], ['planApproval=true', '--clone=/x'],
+  ];
+  for (const [command, shapes] of [['settings-save', refusedSaves], ['settings-pull', refusedPulls]]) {
+    for (const operands of shapes) {
+      const refused = queue(command, listed, ...operands);
+      assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
+        { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify([command, ...operands]));
+    }
+  }
+  assert.equal(settingsCalls(record).length, expected.length, 'a refused shape runs no settings reader');
+});
+
+// new behaviour
+test('queue settings-pull and settings-undo run through the Home that enrolls the clone and report opened, unconfirmed and unseen pull requests', (t) => {
+  const route = homeRoute(t);
+  const base = route.base;
+  const record = join(base, 'settings.jsonl');
+  const productRecord = join(base, 'product-settings.jsonl');
+  const listed = join(base, 'listed');
+  const unlisted = join(base, 'unlisted');
+  const COMMIT = 'a1'.repeat(20);
+  const WARNING = 'settings: the private ref refs/fabraik/settings-pull could not be removed';
+  const replies = [
+    { command: 'pull', arg: 'planApproval=true', stdout: openedOutput(7) },
+    { command: 'pull', arg: 'planApproval=false', status: 1, stdout: 'Opened #8, but its head could not be confirmed: node scripts/settings.mjs status --pull=8\n' },
+    { command: 'pull', arg: 'waitForOwner=always', status: 1,
+      stdout: 'Pushed settings/0123456789abcdef to owner/project, but no pull request was confirmed: check that branch for a draft before running pull again\n' },
+    { command: 'pull', arg: 'waitForOwner=on-screen', status: 1, stdout: openedOutput(9),
+      stderr: `Checking main\nOpening the draft pull request\n${WARNING}\nsettings: remove it by hand\n` },
+    { command: 'pull', arg: 'herdr=true', stdout: openedOutput(10, UPDATE_GUIDE_LINE) },
+    { command: 'pull', arg: 'docSweep=true', status: 1, stderr: 'Checking main\nsettings: refused one\nsettings: refused two\n' },
+    { command: 'undo', arg: COMMIT, stdout: openedOutput(11) },
+  ];
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
+  installSettingsReader(route.homeRepository, record, replies);
+  installSettingsReader(route.clone, productRecord, replies);
+  installSettingsReader(listed, record, replies);
+  const { home } = releasedHome(t, [listed, route.homeRepository]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8' });
+  const outcome = ({ status, stdout }) => ({ status, printed: stdout === '' ? undefined : JSON.parse(stdout) });
+  const PAIR = [`--project=${ENROLLED}`, `--clone=${route.clone}`];
+
+  const opened = queue('settings-pull', route.clone, 'planApproval=true');
+  assert.deepEqual(outcome(opened), { status: 0, printed: { pull: 7 } }, opened.stderr);
+  assert.equal(opened.stdout.trim(), '{"pull":7}', 'one JSON line');
+  const unconfirmed = queue('settings-pull', route.clone, 'planApproval=false');
+  assert.deepEqual(outcome(unconfirmed), { status: 0, printed: { pull: 8, unconfirmed: true } }, unconfirmed.stderr);
+  const unseen = queue('settings-pull', route.clone, 'waitForOwner=always');
+  assert.deepEqual(outcome(unseen), { status: 0, printed: { pull: null } }, unseen.stderr);
+  const warned = queue('settings-pull', route.clone, 'waitForOwner=on-screen');
+  assert.deepEqual(outcome(warned), { status: 0, printed: { pull: 9, warning: WARNING } }, warned.stderr);
+  const guided = queue('settings-pull', route.clone, 'herdr=true');
+  assert.deepEqual(outcome(guided), { status: 0, printed: { pull: 10, branchWork: true } }, guided.stderr);
+  const undone = queue('settings-undo', route.clone, COMMIT);
+  assert.deepEqual(outcome(undone), { status: 0, printed: { pull: 11 } }, undone.stderr);
+  const failed = queue('settings-pull', route.clone, 'docSweep=true');
+  assert.deepEqual({ status: failed.status, stdout: failed.stdout }, { status: 1, stdout: '' });
+  assert.ok(failed.stderr.includes('settings: refused one settings: refused two'), failed.stderr);
+  const standalone = queue('settings-pull', listed, 'planApproval=true');
+  assert.deepEqual(outcome(standalone), { status: 0, printed: { pull: 7 } }, standalone.stderr);
+
+  assert.deepEqual(settingsCalls(record), [
+    settingsCall(['pull', 'planApproval=true', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'planApproval=false', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'waitForOwner=always', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'waitForOwner=on-screen', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'herdr=true', ...PAIR], route.homeRepository),
+    settingsCall(['undo', COMMIT, ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'docSweep=true', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'planApproval=true'], listed),
+  ].sort());
+  assert.deepEqual(recordedCalls(productRecord), [], "the enrolled product's own script is never run");
+
+  const before = recordedCalls(record).length;
+  for (const shape of [['settings-undo', listed], ['settings-undo', listed, 'abc123'], ['settings-undo', listed, COMMIT.toUpperCase()],
+    ['settings-undo', listed, `${COMMIT}a`], ['settings-undo', listed, 'b2'.repeat(32)], ['settings-undo', listed, COMMIT, 'x'],
+    ['settings-undo', listed, '--x']]) {
+    const refused = queue(...shape);
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr }, { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify(shape));
+  }
+  for (const shape of [['settings-pull', unlisted, 'planApproval=true'], ['settings-undo', unlisted, COMMIT]]) {
+    const elsewhere = queue(...shape);
+    assert.equal(elsewhere.status, 1, elsewhere.stderr);
+    assert.equal(elsewhere.stdout, '');
+    assert.ok(elsewhere.stderr.includes(`the machine record does not list ${unlisted}`), elsewhere.stderr);
+  }
+  assert.equal(recordedCalls(record).length, before, 'a refused shape and an unlisted repository run no settings reader');
+});
+
+// A reader stub for `status --json` (no `--pull`: the list) and `status --json --pull=<n>`, which records each call to
+// `record`. Where `gate` lists the numbers in the order they must be read, each read logs `start <n>` to `events`, waits
+// until every read of its batch of four has started (at most 10 s, so a reader that starts fewer fails by assertion and
+// cannot hang), then logs `end <n>`.
+function pullsReader({ record, events, list, reads, gate }) {
+  return [
+    "import { appendFileSync, readFileSync } from 'node:fs';",
+    "import { setTimeout as sleep } from 'node:timers/promises';",
+    'const args = process.argv.slice(2);',
+    `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+    `const list = ${JSON.stringify(list)};`,
+    `const reads = ${JSON.stringify(reads)};`,
+    `const gate = ${JSON.stringify(gate)};`,
+    `const events = ${JSON.stringify(events)};`,
+    "const pull = args.find((arg) => arg.startsWith('--pull='))?.slice('--pull='.length);",
+    'const reply = pull === undefined ? list : reads[pull] ?? reads.default;',
+    "if (args[0] !== 'status' || !args.includes('--json') || reply === undefined) { process.stderr.write('this stub takes no ' + args.join(' ')); process.exit(3); }",
+    'if (pull !== undefined && gate !== null) {',
+    '  const at = gate.indexOf(Number(pull));',
+    '  const batch = gate.slice(at - (at % 4), at - (at % 4) + 4);',
+    "  appendFileSync(events, `start ${pull}\\n`);",
+    "  const started = () => { const seen = readFileSync(events, 'utf8').split('\\n'); return batch.every((number) => seen.includes(`start ${number}`)); };",
+    '  for (let waited = 0; waited < 10000 && !started(); waited += 10) await sleep(10);',
+    "  appendFileSync(events, `end ${pull}\\n`);",
+    '}',
+    'process.stderr.write(reply.stderr ?? "");',
+    'process.stdout.write(reply.stdout ?? "");',
+    'process.exitCode = reply.status ?? 0;',
+    '',
+  ].join('\n');
+}
+
+const PULLS_REPOSITORY = 'https://github.com/standin/settings';
+const pullUrl = (number) => `${PULLS_REPOSITORY}/pull/${number}`;
+const pullList = (pulls) => ({ stdout: `${JSON.stringify({ repository: PULLS_REPOSITORY, pulls })}\n` });
+const pullDoc = (number, fields = {}) => ({
+  number, url: pullUrl(number), state: 'pending', hold: 'owed', changes: [{ key: 'planApproval', from: false, to: true }], ...fields,
+});
+const pullReply = (document, fields = {}) => ({ stdout: `${JSON.stringify(document)}\n`, ...fields });
+
+// new behaviour
+test('queue settings-pulls reads named then listed pull requests four at a time, and one failed or hostile read leaves the others', (t) => {
+  const route = homeRoute(t);
+  const base = route.base;
+  const record = join(base, 'settings.jsonl');
+  const productRecord = join(base, 'product-settings.jsonl');
+  const events = join(base, 'events.log');
+  const listed = join(base, 'listed');
+  const unlisted = join(base, 'unlisted');
+  const FALLBACK_TO = { runtime: 'antigravity', model: 'claude-opus-5-5-high' };
+  const install = (folder, recorded, options) => {
+    mkdirSync(join(folder, 'scripts'), { recursive: true });
+    writeFileSync(join(folder, 'scripts', 'settings.mjs'), pullsReader({ record: recorded, events, list: pullList([]), gate: null, ...options }));
+  };
+  const reads = {
+    1: pullReply(pullDoc(1, { changes: [{ key: 'waitForOwner', from: 'always', to: 'when-needed' },
+      { key: 'claudeReviewFallback', from: null, to: FALLBACK_TO }, { key: 'runtimes', from: ['claude'], to: ['claude', 'codex'] }] })),
+    2: pullReply(pullDoc(2, { changes: [{ key: 'planApproval', from: false, to: true }, { key: 'jobHistory', from: 'a', to: 'b' }] })),
+    3: pullReply(pullDoc(3, { state: 'no-settings-change', hold: null, changes: [] }), { status: 1 }),
+    4: pullReply(pullDoc(4, { state: 'applied', hold: null })),
+    5: pullReply(pullDoc(5, { state: 'merged-not-read-back', hold: null })),
+    6: pullReply(pullDoc(6, { state: 'closed', hold: null })),
+    7: pullReply(pullDoc(7, { hold: 'approved' })),
+    8: pullReply(pullDoc(8, { hold: 'none' })),
+    9: pullReply({ ...pullDoc(9), number: '9' }),
+    10: pullReply(pullDoc(10, { state: 5 })),
+    11: pullReply(pullDoc(11, { changes: 'all' })),
+    12: pullReply(pullDoc(12, { url: 'javascript:alert(1)' })),
+    13: pullReply(pullDoc(13, { url: 'https://example.com/pull/13/login' })),
+    14: pullReply(pullDoc(14, { url: pullUrl(15) })),
+    15: { stdout: 'this is not json\n' },
+    16: { status: 1, stderr: 'Fetching\nsettings: pull request #16 is not from standin/settings\n' },
+    17: pullReply(pullDoc(17, { url: 'http://github.com/standin/settings/pull/17' })),
+    18: pullReply(pullDoc(18, { url: `${pullUrl(18)}/files` })),
+    19: pullReply(pullDoc(19, { hold: 'maybe' })),
+    20: pullReply(pullDoc(20, { state: 'exploded' })),
+  };
+  install(listed, record, { reads });
+  const { home } = releasedHome(t, [listed, route.homeRepository]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, 'settings-pulls', ...args, '--home', home], { encoding: 'utf8' });
+  const numbers = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => String(from + index));
+  const callShape = (args) => [...args].sort();
+
+  const named = queue(listed, ...numbers(1, 8));
+  assert.equal(named.status, 0, named.stderr);
+  assert.deepEqual(JSON.parse(named.stdout), { pulls: [
+    pullDoc(1, { changes: [{ key: 'waitForOwner', from: 'always', to: 'when-needed' },
+      { key: 'claudeReviewFallback', from: null, to: FALLBACK_TO }, { key: 'runtimes', from: ['claude'], to: ['claude', 'codex'] }] }),
+    pullDoc(2, { changes: [{ key: 'planApproval', from: false, to: true }], other: true }),
+    pullDoc(4, { state: 'applied', hold: null }),
+    pullDoc(5, { state: 'merged-not-read-back', hold: null }),
+    pullDoc(6, { state: 'closed', hold: null }),
+    pullDoc(7, { hold: 'approved' }),
+    pullDoc(8, { hold: 'none' }),
+  ] }, 'each read keeps its fields and panel changes, and a pull request with no settings change is left out');
+
+  const hostile = queue(listed, ...numbers(9, 20));
+  assert.equal(hostile.status, 0, hostile.stderr);
+  const problems = JSON.parse(hostile.stdout);
+  assert.deepEqual(Object.keys(problems), ['pulls'], 'twelve reads leave nothing unread');
+  assert.deepEqual(problems.pulls.map((entry) => Object.keys(entry).sort()), numbers(9, 20).map(() => ['number', 'problem']),
+    'a failed or hostile read is its number and a problem, with no link');
+  assert.deepEqual(problems.pulls.map(({ number }) => number), numbers(9, 20).map(Number));
+  assert.ok(problems.pulls.every(({ problem }) => typeof problem === 'string' && problem !== ''), hostile.stdout);
+  assert.ok(problems.pulls[7].problem.includes('settings: pull request #16 is not from standin/settings'), 'the reader\'s own line is the cause');
+  for (const hidden of ['javascript:', 'example.com', 'this is not json']) assert.ok(!hostile.stdout.includes(hidden), `${hidden} is never echoed`);
+
+  // Twelve reads fill three batches of four exactly: the named 20 first and once, then the newest listed.
+  const LISTED = Array.from({ length: 14 }, (_, index) => 30 - index);
+  const ORDER = [20, ...LISTED.filter((number) => number !== 20).slice(0, 11)];
+  const gated = join(base, 'gated');
+  // Each read answers with its own number's document.
+  const gatedReads = Object.fromEntries(ORDER.map((number) => [number, pullReply(pullDoc(number))]));
+  install(gated, join(base, 'gated.jsonl'), { list: pullList(LISTED), gate: ORDER, reads: gatedReads });
+  const { home: gatedHome } = releasedHome(t, [gated]);
+  const many = spawnSync(process.execPath, [QUEUE, 'settings-pulls', gated, '20', '--home', gatedHome], { encoding: 'utf8' });
+  assert.equal(many.status, 0, many.stderr);
+  assert.deepEqual(JSON.parse(many.stdout), { pulls: ORDER.map((number) => pullDoc(number)), more: 2 });
+  const log = readFileSync(events, 'utf8').split('\n').filter(Boolean).map((line) => line.split(' '));
+  const started = log.filter(([kind]) => kind === 'start').map(([, number]) => Number(number));
+  assert.deepEqual([...started].sort((a, b) => a - b), [...ORDER].sort((a, b) => a - b), 'twelve reads, each once, the named one among them');
+  assert.deepEqual(started.slice(0, 4).sort((a, b) => a - b), ORDER.slice(0, 4).sort((a, b) => a - b), 'the named number is read in the first batch');
+  let open = 0;
+  let mostOpen = 0;
+  for (const [kind] of log) {
+    open += kind === 'start' ? 1 : -1;
+    mostOpen = Math.max(mostOpen, open);
+  }
+  assert.equal(mostOpen, 4, 'exactly four reads are open at once');
+  const gatedCalls = recordedCalls(join(base, 'gated.jsonl')).map(({ args }) => callShape(args));
+  assert.deepEqual(gatedCalls.sort(), [['--json', 'status'], ...ORDER.map((number) => ['--json', `--pull=${number}`, 'status'])].sort(),
+    'one list and each read once');
+
+  // Through the Home that enrolls the clone, with the pair on every call; a failed list is the command's failure.
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
+  install(route.homeRepository, record, { list: pullList([7, 6, 5]), reads: Object.fromEntries([5, 6, 7].map((number) => [number, pullReply(pullDoc(number))])) });
+  install(route.clone, productRecord, { reads });
+  const before = recordedCalls(record).length;
+  const enrolled = queue(route.clone, '5');
+  assert.equal(enrolled.status, 0, enrolled.stderr);
+  assert.deepEqual(JSON.parse(enrolled.stdout).pulls.map(({ number }) => number), [5, 7, 6]);
+  const PAIR = [`--project=${ENROLLED}`, `--clone=${route.clone}`];
+  assert.deepEqual(recordedCalls(record).slice(before).map(({ args, cwd }) => JSON.stringify({ args: callShape(args), cwd })).sort(),
+    [['--json', 'status'], ['--json', '--pull=5', 'status'], ['--json', '--pull=6', 'status'], ['--json', '--pull=7', 'status']]
+      .map((args) => JSON.stringify({ args: callShape([...args, ...PAIR]), cwd: route.homeRepository })).sort());
+  assert.deepEqual(recordedCalls(productRecord), [], "the enrolled product's own script is never run");
+
+  install(listed, record, { list: { status: 1, stderr: 'settings: the open list is not whole\n' }, reads });
+  const failedList = queue(listed);
+  assert.deepEqual({ status: failedList.status, stdout: failedList.stdout }, { status: 1, stdout: '' });
+  assert.ok(failedList.stderr.includes('settings: the open list is not whole'), failedList.stderr);
+  const afterList = recordedCalls(record).length;
+  for (const operands of [[listed, '0'], [listed, '01'], [listed, '-1'], [listed, 'x'], [listed, '1.5'], [listed, '--pull=1'], []]) {
+    const refused = queue(...operands);
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr }, { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify(operands));
+  }
+  const elsewhere = queue(unlisted);
+  assert.equal(elsewhere.status, 1, elsewhere.stderr);
+  assert.ok(elsewhere.stderr.includes(`the machine record does not list ${unlisted}`), elsewhere.stderr);
+  assert.equal(recordedCalls(record).length, afterList, 'a refused shape and an unlisted repository run no settings reader');
+});
+
+// Card #105 review repair R2a: each link lies under the repository address the list names and each value and hold is one its
+// setting and state can have; one bad row is its number and the no-document sentence, its siblings printed whole.
+// new behaviour
+test('queue settings-pulls ties each link to the listed repository and refuses a value or hold its setting cannot have, keeping the valid rows', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  const FALLBACK = { runtime: 'antigravity', model: 'claude-opus-5-5-high' };
+  const REVIEWER = { runtime: 'antigravity', model: 'gemini-3-pro' };
+  const change = (key, from, to) => ({ changes: [{ key, from, to }] });
+  const own = (number) => pullUrl(number);
+  // Valid rows: all ten keys with a right value, the fallback and reviewer null and set, and hold `unknown`.
+  /** @type {Record<number, object>} */
+  const valid = {
+    1: { hold: 'unknown', changes: [{ key: 'waitForOwner', from: 'always', to: 'on-screen' }, { key: 'planApproval', from: false, to: true }] },
+    2: { changes: [{ key: 'claudeReviewFallback', from: null, to: FALLBACK }, { key: 'supplementalReviewer', from: null, to: REVIEWER }] },
+    3: { changes: [{ key: 'claudeReviewFallback', from: FALLBACK, to: null }, { key: 'supplementalReviewer', from: REVIEWER, to: null }] },
+    4: { changes: [{ key: 'greptile', from: false, to: true }, { key: 'herdr', from: true, to: false }, { key: 'docSweep', from: false, to: true }] },
+    5: { changes: [{ key: 'docsSite', from: 'off', to: 'online' }, { key: 'crossFamilyReview', from: false, to: true }, { key: 'runtimes', from: ['claude'], to: ['claude', 'codex'] }] },
+    6: { state: 'applied', hold: null, ...change('docsSite', 'local', 'off') },
+  };
+  /** @type {Record<number, object>} */
+  const bad = {
+    7: { url: [own(7)] }, 8: { url: `${own(8)}/files` }, 9: { url: 9 }, 10: { url: undefined },
+    11: { url: `https://example.com/standin/settings/pull/11` }, 12: { url: 'https://github.com/other/settings/pull/12' },
+    13: { url: 'https://github.com/standin/other/pull/13' }, 14: { url: 'https://github.com:8443/standin/settings/pull/14' },
+    15: { hold: null }, 16: { state: 'applied', hold: 'owed' },
+    17: change('waitForOwner', 'sometimes', 'always'), 18: change('planApproval', false, 'true'),
+    19: change('claudeReviewFallback', { runtime: 'antigravity', model: 5 }, null), 20: change('supplementalReviewer', null, 'antigravity'),
+    21: change('greptile', 'true', true), 22: change('herdr', true, 1), 23: change('docSweep', null, true),
+    24: change('docsSite', 'off', 'remote'), 25: change('crossFamilyReview', 'yes', true),
+    26: change('runtimes', ['claude'], []), 27: change('runtimes', ['claude'], ['claude', 'claude']),
+    28: change('runtimes', ['claude', 'gemini'], ['claude']), 29: change('runtimes', ['claude'], 'claude'),
+    30: { changes: [{ key: 'planApproval', from: false, to: true }, { key: 'planApproval', from: true, to: false }] },
+    // Last, so that the command failing on it hides only its own batch.
+    31: { url: { toString: 1 } },
+  };
+  const rows = { ...valid, ...bad };
+  const reads = Object.fromEntries(Object.entries(rows).map(([number, fields]) => [number, pullReply(pullDoc(Number(number), fields))]));
+  const install = (folder, recorded, list) => {
+    mkdirSync(join(folder, 'scripts'), { recursive: true });
+    writeFileSync(join(folder, 'scripts', 'settings.mjs'), pullsReader({ record: recorded, events: join(base, 'events.log'), list, reads, gate: null }));
+  };
+  install(listed, record, pullList([]));
+  const { home } = releasedHome(t, [listed]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, 'settings-pulls', ...args, '--home', home], { encoding: 'utf8' });
+
+  const numbers = Object.keys(rows);
+  const seen = {};
+  for (let at = 0; at < numbers.length; at += 12) {
+    const batch = numbers.slice(at, at + 12);
+    const run = queue(listed, ...batch);
+    const printed = run.status === 0 ? Object.fromEntries(JSON.parse(run.stdout).pulls.map((row) => [row.number, row])) : {};
+    for (const number of batch) seen[number] = run.status === 0 ? printed[number] : `the command failed: ${run.stderr.trim().split('\n')[0]}`;
+  }
+  const expected = Object.fromEntries(numbers.map((number) => [number, Object.hasOwn(valid, number)
+    ? pullDoc(Number(number), valid[number]) : { number: Number(number), problem: NO_DOCUMENT }]));
+  assert.deepEqual(seen, expected, 'each bad row is its number and the no-document sentence, each valid row of its batch printed whole');
+
+  // A list without a valid address is the command's failure, and no pull request is read.
+  const lists = {
+    noRepository: { pulls: [] }, repositoryArray: { repository: [PULLS_REPOSITORY], pulls: [] }, http: { repository: 'http://github.com/standin/settings', pulls: [] },
+    thirdPart: { repository: `${PULLS_REPOSITORY}/extra`, pulls: [] }, script: { repository: 'javascript:alert(1)', pulls: [] },
+  };
+  const outcomes = {};
+  for (const [name, list] of Object.entries(lists)) {
+    const folder = join(base, name);
+    const recorded = join(base, `${name}.jsonl`);
+    install(folder, recorded, { stdout: `${JSON.stringify(list)}\n` });
+    const { home: listHome } = releasedHome(t, [folder]);
+    const run = spawnSync(process.execPath, [QUEUE, 'settings-pulls', folder, '1', '--home', listHome], { encoding: 'utf8' });
+    outcomes[name] = { status: run.status, stdout: run.stdout, said: run.stderr.includes(NO_DOCUMENT), calls: recordedCalls(recorded).length };
+  }
+  assert.deepEqual(outcomes, Object.fromEntries(Object.keys(lists).map((name) => [name, { status: 1, stdout: '', said: true, calls: 1 }])),
+    'each list without a valid repository fails with the no-document sentence after the one list read');
+});
+
+// Card #105 review repair R5e: a pull request is left out as changing no setting, or shown, only on a whole reply; only one
+// merged but not read back may name no change.
+// new behaviour
+test('queue settings-pulls shows a pull request or leaves it out only on a whole reply', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const listed = join(base, 'listed');
+  const LEFT_OUT = 'left out';
+  const nothing = (number, fields = {}) => pullReply(pullDoc(number, { state: 'no-settings-change', hold: null, changes: [], ...fields }), { status: 1 });
+  const refused = (number) => ({ number, problem: NO_DOCUMENT });
+  const unread = pullDoc(16, { state: 'merged-not-read-back', hold: null, changes: [] });
+  /** @type {Record<number, [object, unknown]>} */
+  const rows = {
+    1: [nothing(1), LEFT_OUT],
+    2: [pullReply({ state: 'no-settings-change' }, { status: 1 }), refused(2)],
+    3: [nothing(3, { number: 99 }), refused(3)],
+    4: [nothing(4, { number: undefined }), refused(4)],
+    5: [nothing(5, { url: 'https://github.com/standin/other/pull/5' }), refused(5)],
+    6: [nothing(6, { url: undefined }), refused(6)],
+    7: [nothing(7, { hold: 'owed' }), refused(7)],
+    8: [nothing(8, { hold: undefined }), refused(8)],
+    9: [nothing(9, { changes: [{ key: 'planApproval', from: false, to: true }] }), refused(9)],
+    10: [nothing(10, { changes: undefined }), refused(10)],
+    11: [nothing(11, { changes: {} }), refused(11)],
+    12: [nothing(12, { url: pullUrl(13) }), refused(12)],
+    13: [pullReply(pullDoc(13, { changes: [] })), refused(13)],
+    14: [pullReply(pullDoc(14, { state: 'applied', hold: null, changes: [] })), refused(14)],
+    15: [pullReply(pullDoc(15, { state: 'closed', hold: null, changes: [] })), refused(15)],
+    16: [pullReply(unread), unread],
+    17: [pullReply(pullDoc(17, { state: 'no-settings-change', hold: null, changes: [] })), refused(17)],
+  };
+  const reads = Object.fromEntries(Object.entries(rows).map(([number, [reply]]) => [number, reply]));
+  mkdirSync(join(listed, 'scripts'), { recursive: true });
+  writeFileSync(join(listed, 'scripts', 'settings.mjs'), pullsReader({ record: join(base, 'settings.jsonl'), events: join(base, 'events.log'), list: pullList([]), reads, gate: null }));
+  const { home } = releasedHome(t, [listed]);
+
+  const numbers = Object.keys(rows);
+  const seen = {};
+  for (let at = 0; at < numbers.length; at += 12) {
+    const batch = numbers.slice(at, at + 12);
+    const run = spawnSync(process.execPath, [QUEUE, 'settings-pulls', listed, ...batch, '--home', home], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const printed = new Map(JSON.parse(run.stdout).pulls.map((row) => [String(row.number), row]));
+    for (const number of batch) seen[number] = printed.get(number) ?? LEFT_OUT;
+  }
+  assert.deepEqual(seen, Object.fromEntries(Object.entries(rows).map(([number, [, expected]]) => [number, expected])),
+    'only a whole reply with no change is left out, and only one merged but not read back is shown with none');
+});
+
+// Card #105 review repair R5f: a reviewer runs on Antigravity, the Claude fallback on a model its own schema lists, so the
+// queue command refuses any other, held, offered or proposed.
+// new behaviour
+test('queue settings-read and settings-pulls refuse a reviewer the reader does not support', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const document = JSON.parse(stubState({ cap: 3 }));
+  const LISTED = 'claude-opus-5-5-high';
+  const FALLBACK = { runtime: 'antigravity', model: LISTED };
+  const REVIEWER = { runtime: 'antigravity', model: 'a-model-in-no-list' };
+  const SETTINGS = {
+    waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: FALLBACK, supplementalReviewer: REVIEWER,
+    greptile: true, herdr: false, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+  };
+  const offer = (key, value) => ({ key, value, tier: 3, direction: null });
+  const CHOICES = [
+    { ...offer('claudeReviewFallback', null), direction: 'tighten' }, { ...offer('claudeReviewFallback', 'claude-sonnet-5-5-low'), direction: 'change' },
+    offer('supplementalReviewer', null), offer('supplementalReviewer', 'antigravity'),
+  ];
+  const state = ({ settings = {}, choices = CHOICES, schema = {} }) => JSON.stringify({
+    ...document, schema: { ...document.schema, ...schema }, project: { ...document.project, settings: { ...SETTINGS, ...settings }, choices },
+  });
+  const unsupported = {
+    fallbackOnCodex: { settings: { claudeReviewFallback: { ...FALLBACK, runtime: 'codex' } } },
+    reviewerOnCodex: { settings: { supplementalReviewer: { ...REVIEWER, runtime: 'codex' } } },
+    // A model another project's schema lists, but not this one's.
+    fallbackModelNotListed: { schema: { claudeFallbackModels: STUB_SCHEMA.claudeFallbackModels.filter((model) => model !== LISTED) } },
+    fallbackOfferedNotListed: { choices: [offer('claudeReviewFallback', 'claude-haiku-5-5-low')] },
+    reviewerOfferedOnCodex: { choices: [offer('supplementalReviewer', 'codex')] },
+  };
+  const folders = Object.entries({ good: {}, ...unsupported }).map(([name, change]) => {
+    const folder = join(base, name);
+    installSettingsReader(folder, record, [{ command: 'state', stdout: state(change) }]);
+    return [name, folder];
+  });
+  const pulls = join(base, 'pulls');
+  const change = (number, key, to) => pullDoc(number, { changes: [{ key, from: null, to }] });
+  const onCodex = [change(1, 'claudeReviewFallback', { ...FALLBACK, runtime: 'codex' }), change(2, 'supplementalReviewer', { ...REVIEWER, runtime: 'codex' })];
+  const onAntigravity = [change(3, 'claudeReviewFallback', FALLBACK), change(4, 'supplementalReviewer', REVIEWER)];
+  mkdirSync(join(pulls, 'scripts'), { recursive: true });
+  writeFileSync(join(pulls, 'scripts', 'settings.mjs'), pullsReader({
+    record: join(base, 'pulls.jsonl'), events: join(base, 'events.log'), list: pullList([]), gate: null,
+    reads: Object.fromEntries([...onCodex, ...onAntigravity].map((row) => [row.number, pullReply(row)])),
+  }));
+  const { home } = releasedHome(t, folders.map(([, folder]) => folder));
+  const { home: pullsHome } = releasedHome(t, [pulls]);
+
+  const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const projects = JSON.parse(read.stdout).projects;
+  const shown = Object.fromEntries(folders.map(([name, folder]) => {
+    const { problem, choices, values } = projects.find(({ repository }) => repository === folder);
+    return [name, { problem, choices, values }];
+  }));
+  const run = spawnSync(process.execPath, [QUEUE, 'settings-pulls', pulls, '1', '2', '3', '4', '--home', pullsHome], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual({ projects: shown, pulls: JSON.parse(run.stdout).pulls }, {
+    projects: {
+      good: { problem: undefined, choices: CHOICES, values: { ...SETTINGS, runtimes: ['claude', 'codex'] } },
+      ...Object.fromEntries(Object.keys(unsupported).map((name) => [name, { problem: NO_DOCUMENT, choices: undefined, values: undefined }])),
+    },
+    pulls: [{ number: 1, problem: NO_DOCUMENT }, { number: 2, problem: NO_DOCUMENT }, ...onAntigravity],
+  }, 'a reviewer outside what the reader supports is the no-document problem, and a supported one is printed whole');
+});
+
+// Card #105 review repair R2c: nothing a broken reader printed is shown for pull, undo or the pull list, and a push that may
+// have landed is told apart from a refusal.
+// new behaviour
+test('queue settings-pull, settings-undo and settings-pulls never show what a broken reader printed, and tell a push that may have landed from a refusal', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  const failing = join(base, 'failing');
+  const MARKER = 'PRIVATE-MARKER-7316';
+  const [BROKEN, PUSHED, REFUSED, USAGE_EXIT] = ['a1', 'b2', 'c3', 'd4'].map((pair) => pair.repeat(20));
+  const NOT_PUSHED = 'settings: settings/0123456789abcdef could not be pushed to owner/project, so no pull request was opened; check for that branch before running pull again.';
+  const REFUSAL = 'settings: refused for a stated reason';
+  const USAGE_TEXT = 'usage: node scripts/settings.mjs pull <key>=<value>...';
+  const refusal = { status: 1, stdout: `${MARKER} raw out\n`, stderr: `${MARKER} before\n${REFUSAL}\n${MARKER} after\n` };
+  const replies = [
+    { command: 'pull', arg: 'planApproval=true', status: 1, stdout: `${MARKER}\n`, stderr: `${MARKER}\n` },
+    { command: 'undo', arg: BROKEN, status: 1, stdout: `${MARKER}\n`, stderr: `${MARKER}\n` },
+    { command: 'pull', arg: 'planApproval=false', status: 1, stderr: `Checking main\n${NOT_PUSHED}\n` },
+    { command: 'undo', arg: PUSHED, status: 1, stderr: `Checking main\n${NOT_PUSHED}\n` },
+    { command: 'pull', arg: 'waitForOwner=always', ...refusal },
+    { command: 'undo', arg: REFUSED, ...refusal },
+    { command: 'pull', arg: 'waitForOwner=on-screen', status: 2, stderr: `${USAGE_TEXT}\n` },
+    { command: 'undo', arg: USAGE_EXIT, status: 2, stderr: `${USAGE_TEXT}\n` },
+  ];
+  installSettingsReader(listed, record, replies);
+  mkdirSync(join(failing, 'scripts'), { recursive: true });
+  writeFileSync(join(failing, 'scripts', 'settings.mjs'), pullsReader({ record, events: join(base, 'events.log'), gate: null, reads: {},
+    list: { status: 1, stdout: `${MARKER}\n`, stderr: `${MARKER}\n` } }));
+  const { home } = releasedHome(t, [listed, failing]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8' });
+  const UNSURE = '{"pull":null,"unsure":true}';
+
+  const outcome = (run, status, stdout, sentence) => ({ run, status, stdout, sentence });
+  const cases = {
+    pullMarker: outcome(queue('settings-pull', listed, 'planApproval=true'), 0, UNSURE, null),
+    undoMarker: outcome(queue('settings-undo', listed, BROKEN), 0, UNSURE, null),
+    listMarker: outcome(queue('settings-pulls', failing), 1, '', NO_DOCUMENT),
+    pullNotPushed: outcome(queue('settings-pull', listed, 'planApproval=false'), 0, UNSURE, null),
+    undoNotPushed: outcome(queue('settings-undo', listed, PUSHED), 0, UNSURE, null),
+    pullRefused: outcome(queue('settings-pull', listed, 'waitForOwner=always'), 1, '', REFUSAL),
+    undoRefused: outcome(queue('settings-undo', listed, REFUSED), 1, '', REFUSAL),
+    pullUsage: outcome(queue('settings-pull', listed, 'waitForOwner=on-screen'), 1, '', OLDER_RELEASE),
+    undoUsage: outcome(queue('settings-undo', listed, USAGE_EXIT), 1, '', OLDER_RELEASE),
+  };
+  const observed = Object.fromEntries(Object.entries(cases).map(([name, { run, sentence }]) => [name, {
+    status: run.status, stdout: run.stdout.trim(), shown: [MARKER, USAGE_TEXT].filter((text) => run.stdout.includes(text) || run.stderr.includes(text)),
+    said: sentence === null ? null : run.stderr.includes(sentence),
+  }]));
+  const expected = Object.fromEntries(Object.entries(cases).map(([name, { status, stdout, sentence }]) => [name,
+    { status, stdout, shown: [], said: sentence === null ? null : true }]));
+  assert.deepEqual(observed, expected, 'no marker or usage text is shown; a push that may have landed is the unsure outcome and a refusal is its line');
+});
+
+// new behaviour
+test("queue settings-save says a tightening can be undone only when its writer names that commit's undo", (t) => {
+  const route = homeRoute(t);
+  const base = route.base;
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  const [TIGHTENED, PLAIN, OTHER, NONE, LONGER, NOTHING] = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6'].map((pair) => pair.repeat(20));
+  const undoLine = (commit, tail = '') => `Undo the tightening with: node scripts/settings.mjs undo ${commit}${tail}\n`;
+  const replies = [
+    { command: 'main', arg: 'planApproval=true', stdout: `Saved to main as ${TIGHTENED}\n`, stderr: `Pushing main\n${undoLine(TIGHTENED)}` },
+    { command: 'main', arg: 'waitForOwner=always', stdout: `Saved to main as ${PLAIN}\n`, stderr: 'Checking main\nPushing main\n' },
+    { command: 'main', arg: 'waitForOwner=on-screen', stdout: `Saved to main as ${OTHER}\n`, stderr: `Pushing main\n${undoLine(NONE)}` },
+    { command: 'main', arg: 'supplementalReviewer={"runtime":"antigravity"}', stdout: `Saved to main as ${LONGER}\n`, stderr: undoLine(`${LONGER}00`) },
+    { command: 'main', arg: 'supplementalReviewer=default', stdout: 'Nothing to save\n', stderr: undoLine(NOTHING) },
+    { command: 'main', arg: 'claudeReviewFallback=default', stdout: `Saved to main as ${NONE}\n`, stderr: `Pushing main\n${undoLine(NONE, ` '--project=${ENROLLED}' '--clone=${route.clone}'`)}` },
+  ];
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
+  installSettingsReader(listed, record, replies);
+  installSettingsReader(route.homeRepository, record, replies);
+  const { home } = releasedHome(t, [listed, route.homeRepository]);
+  const saved = (repository, change) => {
+    const done = spawnSync(process.execPath, [QUEUE, 'settings-save', repository, change, '--home', home], { encoding: 'utf8' });
+    assert.equal(done.status, 0, done.stderr);
+    return JSON.parse(done.stdout);
+  };
+
+  assert.deepEqual(saved(listed, 'planApproval=true'), { saved: TIGHTENED, undo: true }, "the writer names this commit's undo");
+  assert.deepEqual(saved(listed, 'waitForOwner=always'), { saved: PLAIN }, 'a save whose writer names no undo offers none');
+  assert.deepEqual(saved(listed, 'waitForOwner=on-screen'), { saved: OTHER }, "another commit's undo is not this save's");
+  assert.deepEqual(saved(listed, 'supplementalReviewer=antigravity'), { saved: LONGER }, "the undo of a longer commit name is not this commit's");
+  assert.deepEqual(saved(listed, 'supplementalReviewer=default'), { saved: null }, 'nothing saved offers no undo');
+  assert.deepEqual(saved(route.clone, 'claudeReviewFallback=off'), { saved: NONE, undo: true }, "an enrolled project's undo carries its pair");
+});
+
 // Two folders hold the same stub reader, which records its arguments and folder to the one reports.jsonl and prints the
 // text of the `report.txt` beside its `scripts/` folder, as the reader's `report` prints its document; only `repository`
 // is listed in the machine record. `reading(document)` sets what both readers print, a document as JSON or text.
@@ -3023,7 +3748,8 @@ test('a board whose card version, answered marker, moves or places flag or show-
 // panel's own render() and click handlers run. The stub kit follows the kit's own types (gpui-kit.d.ts): its elements
 // record their children, calls, click and key handlers, and a table row, head or cell its one-based `index`; a switch
 // records its `checked` and `on_change` as calls; `InputState` holds a value the test types; `cx` records the focus
-// handles made; a disabled button ignores a click.
+// handles made; a `ScrollHandle` records each index it is asked to `scroll_to_item`, and `host.scrolls` lists the handles made;
+// a disabled button ignores a click.
 const PANEL = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/main.js', import.meta.url));
 const HOST_IMPORT = /^import \{ ([^}]*) \} from "(gpui-kit|gpui-base|herdr)";\n/gm;
 let panelLoads = 0;
@@ -3077,6 +3803,8 @@ const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === true;
 // with `as` keeps its new name. `bindings` records `cx.bind_keys`; `clipboard` is the text, or undefined, that `cx.read_from_clipboard` gives, and `clipboardReads` counts those reads.
 // By default `init` runs at load with a `spawn` that starts nothing, so no start-up work runs. With `lifecycle`, `init` waits
 // for `started()`, which runs it with the recording `cx`, so a test sets the cache first, and settles every task it started.
+// `reopen()` starts a second view made from the module already loaded, as closing a view and opening it again does: the
+// module's own state lasts, the view's does not.
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
  * @typedef {ExecResult | ((program: string, args: string[], options?: { timeout?: number }) => ExecResult | Promise<ExecResult>)} Exec what the stub `exec` resolves
@@ -3097,6 +3825,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
   const runs = [];
   const timers = [];
   const handles = [];
+  const scrolls = [];
   const bindings = [];
   const madeWhileRendering = [];
   let cacheText;
@@ -3147,6 +3876,17 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
           focus() { refuseFocusWhileRendering(); this.focused = true; },
           release() { return true; },
         };
+      },
+    },
+    // Herdr documents a scroll handle as made in `init()`, so one made while the panel renders fails the test.
+    ScrollHandle: {
+      new: () => {
+        if (rendering) throw new Error('ScrollHandle.new() cannot run during render; create it in init()');
+        /** @type {number[]} */
+        const requests = [];
+        const handle = { requests, scroll_to_item(index) { requests.push(index); } };
+        scrolls.push(handle);
+        return handle;
       },
     },
     Progress: { new: (id) => element('progress', id) },
@@ -3240,7 +3980,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     bind_keys: (list) => { bindings.push(...list); return list.length; },
     read_from_clipboard: () => { host.clipboardReads += 1; return host.clipboard; },
   };
-  const panel = new mod.default();
+  let panel = new mod.default();
   if (!lifecycle) panel.init({}, { ...cx, spawn() {} });
   // What the tasks a handler started are still doing, from the handler's own start.
   const settled = (before) => Promise.all(pending.slice(before));
@@ -3291,6 +4031,7 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     watches: [],
     refusedWatches: new Map(),
     handles,
+    scrolls,
     bindings,
     notified: 0,
     stopped: 0,
@@ -3300,6 +4041,11 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
     render,
     task,
     started: () => task((recording) => panel.init({}, recording)),
+    reopen: () => {
+      panel = new mod.default();
+      host.panel = panel;
+      return host.started();
+    },
     setCache: (cache) => { cacheText = cache === null ? null : JSON.stringify(cache); },
     batch: async (path, paths) => {
       const open = host.watches.filter((watch) => watch.path === path && !watch.settled);
@@ -3644,7 +4390,7 @@ test('one key clears the digest', async () => {
   const host = await itemScene([queueItem('merge', 5), digestEntry]);
   const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
   assert.ok(root, 'the panel root handles key presses');
-  assert.equal(host.handles.length, 1, 'init makes one focus handle and render makes none');
+  assert.equal(host.handles.length, 3, "init makes the view's handle and its Tab trap's two, and render makes none");
   assert.deepEqual(called(root, 'track_focus'), [[host.handles[0]]], 'the root that takes the key tracks that handle');
 
   await host.press('x');
@@ -5664,7 +6410,7 @@ async function dockScene() {
   });
 }
 const dockHeadings = (tree) => buttonsIn(tree).filter((button) => labelOf(button)?.startsWith(`${DOCK},`));
-const dockRowsOf = (tree) => buttonsIn(tree).filter((button) => /^\w+, (show|hide) Coordinator controls$/.test(labelOf(button) ?? ''));
+const dockRowsOf = (tree) => buttonsIn(tree).filter((button) => /^\w+, (show|hide) project controls$/.test(labelOf(button) ?? ''));
 const dockRowOf = (tree, folder) => dockRowsOf(tree).find((button) => labelOf(button).startsWith(`${folder}, `));
 const alertsOf = (tree, folder) => [...walk(tree)].map(([node]) => node).filter((node) => node.kind === 'div' && flatText(node) === `${folder}: Coordinator waiting on you`);
 // A dock row with the line and controls under it: the highest element above the row that holds no other project's row.
@@ -5677,7 +6423,7 @@ function dockEntryOf(tree, folder) {
 }
 // A host whose dock row for `folder` has been pressed open.
 async function expandDockRow(host, folder) {
-  await host.click(buttonsIn(host.render()).find((button) => labelOf(button) === `${folder}, show Coordinator controls`));
+  await host.click(buttonsIn(host.render()).find((button) => labelOf(button) === `${folder}, show project controls`));
   return host;
 }
 // Each closed dock row's texts, its folder, its count, then its Coordinator line, and the element holding the row, which
@@ -5697,7 +6443,7 @@ test("the Decisions dock closes from its heading, names its state, and keeps a w
   let tree = host.render();
   assert.deepEqual(dockHeadings(tree).map(labelOf), [`${DOCK}, open`], 'the dock opens showing its state');
   assert.equal(flatText(dockHeadings(tree)[0]), `${DOCK}2`, 'the heading names the dock and counts exactly its two projects');
-  assert.deepEqual(dockRowsOf(tree).map(labelOf), ['a, show Coordinator controls', 'b, show Coordinator controls'], 'an open dock lists a row per project');
+  assert.deepEqual(dockRowsOf(tree).map(labelOf), ['a, show project controls', 'b, show project controls'], 'an open dock lists a row per project');
   assert.deepEqual(alertsOf(tree, 'a'), [], 'an open dock shows its waiting Coordinator on the row, with no extra line');
 
   await host.click(dockHeadings(tree)[0]);
@@ -5750,13 +6496,13 @@ test('a dock row opens to its Coordinator controls and draws its whole Coordinat
 
   await host.click(dockRowOf(tree, 'b'));
   tree = host.render();
-  assert.deepEqual(rowLabels(tree), ['a, show Coordinator controls', 'b, hide Coordinator controls'], 'the pressed row reports its state');
+  assert.deepEqual(rowLabels(tree), ['a, show project controls', 'b, hide project controls'], 'the pressed row reports its state');
   assert.deepEqual(dockOpeners(tree, 'b'), ['Open Claude Code once', 'Open Codex once'], 'the pressed row shows its controls');
   assert.deepEqual(dockOpeners(tree, 'a'), [], 'the other row stays closed');
 
   await host.click(dockRowOf(tree, 'a'));
   tree = host.render();
-  assert.deepEqual(rowLabels(tree), ['a, hide Coordinator controls', 'b, hide Coordinator controls'], 'a second row opens beside the first');
+  assert.deepEqual(rowLabels(tree), ['a, hide project controls', 'b, hide project controls'], 'a second row opens beside the first');
   assert.equal(dockOpeners(tree, 'a').length, 2, 'the second row shows its controls');
   assert.equal(dockOpeners(tree, 'b').length, 2, 'the first row keeps its controls');
 
@@ -5780,6 +6526,154 @@ test('a dock row opens to its Coordinator controls and draws its whole Coordinat
     }
     const below = pathTo(entry, text).slice(1);
     assert.ok(below.length > 0 && below.every((node) => !/need you|Nothing for you/.test(flatText(node))), `${folder}: the line is not on the row of its folder and count`);
+  }
+});
+
+// Card #105 criterion 4, claim W. The expectations are written by hand from the card ("opens Settings directly scoped to that
+// repository", on a standalone and a Home-enrolled tile) and the plan's S5 section, never read off the panel.
+// new behaviour: an opened row of any kind offers Project settings, which opens Settings scoped to its project; a closed row offers none.
+test('an opened dock row offers Project settings for a standalone, an enrolled and an unreadable project, scoped to it', async () => {
+  const ENROLLED = 'this project is enrolled in a Home, which runs its coordinator';
+  const host = await decisionsAgentScene([inRepository('d', 'merge', 7)], [
+    floorBoard('a', DOCK_RULES),
+    floorBoard('b', { moves: true, places: true, coordinator: { unread: ENROLLED } }),
+    floorBoard('c', { unreadable: 'the board could not be read' }),
+  ]);
+  const folders = ['a', 'b', 'c', 'd'];
+  const shortcutsIn = (tree) => buttonsIn(tree).filter((button) => labelOf(button)?.startsWith('Project settings for'));
+  let tree = host.render();
+  assert.deepEqual(shortcutsIn(tree), [], 'closed rows draw no Project settings');
+  assert.deepEqual(dockRowsOf(tree).map(labelOf), folders.map((folder) => `${folder}, show project controls`), 'each row is labelled "<folder>, show project controls"');
+
+  const opened = [];
+  for (const folder of folders) {
+    await expandDockRow(host, folder);
+    opened.push(`Project settings for ${folder}`);
+    assert.deepEqual(shortcutsIn(host.render()).map(labelOf), opened, `${folder}: its opened row draws Project settings and the rows still closed draw none`);
+  }
+
+  tree = host.render();
+  const standalone = strings(dockEntryOf(tree, 'a'));
+  assert.ok(standalone.indexOf('Saved default: Claude Code') >= 0 && standalone.indexOf('Saved default: Claude Code') < standalone.indexOf('Project settings')
+    && standalone.indexOf('Project settings') < standalone.indexOf('Choose for this session'), `a standalone row reads its saved default, Project settings, then Choose for this session: ${standalone.join(' | ')}`);
+  const enrolled = strings(dockEntryOf(tree, 'b'));
+  assert.ok(enrolled.indexOf(`Saved default unavailable: ${ENROLLED}`) >= 0 && enrolled.indexOf(`Saved default unavailable: ${ENROLLED}`) < enrolled.indexOf('Project settings'),
+    `an enrolled row says its saved default is unavailable above Project settings: ${enrolled.join(' | ')}`);
+
+  const expected = [];
+  for (const folder of folders) {
+    tree = host.render();
+    const found = shortcutsIn(dockEntryOf(tree, folder));
+    assert.equal(found.length, 1, `${folder}: its row holds one Project settings`);
+    assert.equal(nameOf(found[0]), 'Project settings', `${folder}: the button reads Project settings`);
+    await host.click(found[0]);
+    expected.push(viewSpec('settings', `/repos/${folder}`, { from: 'decisions' }));
+    assert.deepEqual(host.overlays, expected, `${folder}: the press opens Settings scoped to /repos/${folder}, from Decisions`);
+  }
+});
+
+// Card #105 criterion 4, claim X.
+// new behaviour: Settings opened from a dock row returns to Decisions with that row open and its button focused; opened elsewhere it closes as before.
+test('Close and Esc return from Project settings to Decisions with its row open and the control focused, and close as before when opened elsewhere', async () => {
+  const FROM_DECISIONS = { view: 'settings', repository: FLOWGAUGE, from: 'decisions', overlay: 'overlay-3' };
+  const back = viewSpec('decisions', undefined, { dock: FLOWGAUGE });
+  const closeOf = (host) => nodeWithId(host.render(), 'fabraik-queue-view-close');
+  const returned = (host, why) => {
+    assert.deepEqual(host.overlays, [back], `${why}: Decisions opens with the project's row`);
+    assert.deepEqual(host.closedOverlays, [], `${why}: nothing is closed, since the one keyed overlay is replaced in place`);
+  };
+  const stays = (host, why) => {
+    assert.deepEqual(host.overlays, [], `${why}: opens nothing`);
+    assert.deepEqual(host.closedOverlays, [], `${why}: closes nothing`);
+  };
+
+  const closing = await settingsScene(seatRead(), undefined, undefined, FROM_DECISIONS);
+  assert.equal(labelOf(closeOf(closing)), 'Close settings and return to Decisions', 'Close names where it returns');
+  assert.equal(tooltipOf(closeOf(closing)), 'Back to Decisions (Esc)', 'and its tooltip says so');
+  await press(closing, control(closing.render(), 'This machine'));
+  await closing.click(closeOf(closing));
+  returned(closing, 'Close after another scope is picked');
+
+  const escaping = await settingsScene(seatRead(), undefined, undefined, FROM_DECISIONS);
+  await escaping.press('escape');
+  returned(escaping, 'Esc');
+
+  const seated = await settingsScene(seatRead(), undefined, undefined, FROM_DECISIONS);
+  await showRuntime(seated, 'Claude Code');
+  await openSeat(seated, 'oracle');
+  assert.equal(collapsesIn(seated.render()).length, 1, 'oracle is open');
+  await seated.press('escape');
+  assert.deepEqual(collapsesIn(seated.render()), [], 'Esc with a seat open collapses it');
+  stays(seated, 'Esc with a seat open');
+  await seated.press('escape');
+  returned(seated, 'the next Esc');
+
+  const editing = await choiceScene(() => choiceRead(ADD_MAIN), {}, FROM_DECISIONS);
+  await openEditor(editing);
+  assert.equal(optionsOf(editing.render(), 'Herdr').length, 2, 'the add-ons editor is open');
+  await editing.press('escape');
+  assert.deepEqual(optionsOf(editing.render(), 'Herdr'), [], 'Esc with the editor open closes it');
+  stays(editing, 'Esc with the editor open');
+  await editing.press('escape');
+  returned(editing, 'the next Esc');
+
+  for (const [how, leave] of /** @type {[string, (host: PanelHost) => Promise<void>][]} */ ([['Close', (host) => host.click(closeOf(host))], ['Esc', (host) => host.press('escape')]])) {
+    const elsewhere = await settingsScene(seatRead(), undefined, undefined, { view: 'settings', repository: FLOWGAUGE, overlay: 'overlay-3' });
+    assert.equal(labelOf(closeOf(elsewhere)), 'Close overlay', `${how}: opened elsewhere, Close keeps its name`);
+    assert.equal(tooltipOf(closeOf(elsewhere)), 'Close (Esc)', `${how}: and its tooltip`);
+    await leave(elsewhere);
+    assert.deepEqual(elsewhere.closedOverlays, ['overlay-3'], `${how}: opened elsewhere, it closes the overlay`);
+    assert.deepEqual(elsewhere.overlays, [], `${how}: and opens nothing`);
+  }
+
+  const decisionsOpened = async (props) => {
+    const host = await loadPanel(OK, { view: 'decisions', overlay: 'overlay-4', ...props }, { lifecycle: true });
+    host.setCache({ ...panelCache([inRepository('a', 'merge', 5)]), boards: [floorBoard('a', DOCK_RULES), floorBoard('b', DOCK_RULES)] });
+    await host.started();
+    return host;
+  };
+  const closedRows = ['a, show project controls', 'b, show project controls'];
+  const docked = await decisionsOpened({ dock: '/repos/b' });
+  const tree = docked.render();
+  assert.deepEqual(dockRowsOf(tree).map(labelOf), ['a, show project controls', 'b, hide project controls'], "the dock opens with that project's row open and the other closed");
+  const shortcut = buttonsIn(tree).find((button) => labelOf(button) === 'Project settings for b');
+  assert.ok(shortcut, "the open row draws its project's Project settings");
+  assert.ok(trackedFocused(shortcut), 'Project settings holds the keyboard');
+
+  const absent = await decisionsOpened({ dock: '/repos/z' });
+  assert.deepEqual(dockRowsOf(absent.render()).map(labelOf), closedRows, 'a project with no row opens none');
+  assert.ok(absent.panel.focusHandle.is_focused(), "and the view's own handle holds the keyboard");
+
+  const plain = await decisionsOpened({});
+  assert.deepEqual(dockRowsOf(plain.render()).map(labelOf), closedRows, 'opened with no dock, every row is closed');
+  assert.ok(plain.panel.focusHandle.is_focused(), 'and the view holds the keyboard');
+});
+
+// Card #105 criterion 4, claim AA.
+// new behaviour: Decisions opened back from Project settings scrolls that project's dock row into view; any other opening scrolls nothing.
+test("Decisions opened back from Project settings brings that project's dock row into view, and any other opening scrolls nothing", async () => {
+  const decisionsOpened = async (props) => {
+    const host = await loadPanel(OK, { view: 'decisions', overlay: 'overlay-4', ...props }, { lifecycle: true });
+    host.setCache({ ...panelCache([inRepository('a', 'merge', 5)]), boards: [floorBoard('a', DOCK_RULES), floorBoard('b', DOCK_RULES), floorBoard('c', DOCK_RULES)] });
+    await host.started();
+    return host;
+  };
+  const requested = (host) => host.scrolls.flatMap((handle) => handle.requests);
+
+  const docked = await decisionsOpened({ dock: '/repos/b' });
+  const tree = docked.render();
+  const rows = nodeWithId(tree, 'fabraik-queue-dock-rows');
+  assert.ok(rows, 'the dock draws its rows');
+  assert.equal(called(rows, 'track_scroll').length, 1, 'the rows track one scroll handle');
+  assert.deepEqual(called(rows, 'track_scroll')[0], [docked.scrolls[0]], 'the handle the rows track is the one made');
+  assert.deepEqual(requested(docked), [1], 'it is asked once, for the second of the rows a, b, c');
+  const row = rows.kids[requested(docked)[0]];
+  assert.equal(buttonsIn(row).map(labelOf)[0], 'b, hide project controls', 'that child holds project b, whose row is open');
+
+  for (const [why, props] of [['a project with no row', { dock: '/repos/z' }], ['no dock', {}]]) {
+    const other = await decisionsOpened(props);
+    other.render();
+    assert.deepEqual(requested(other), [], `${why}: nothing is scrolled`);
   }
 });
 
@@ -10616,13 +11510,14 @@ const settingsReadOf = (fields) => ({ readAt: '2026-12-14T14:02:00.000Z', cap: {
 const readReply = (read) => ({ code: 0, stdout: JSON.stringify(read), stderr: '' });
 // A Settings view that has started, its exec printing `read` for settings-read (or, where it is a function, what it returns
 // at each read, so a test changes main between reads), `cap` for settings-cap (a function of the value, so a test changes
-// the reply between presses) and `save` for settings-save, opened with `props`.
+// the reply between presses) and `save` for settings-save, with no settings pull request open, opened with `props`.
 async function settingsScene(/** @type {unknown} */ read, /** @type {(value: string) => ExecResult} */ cap = () => ({ code: 0, stdout: 'The cap is saved and applies at once.\n', stderr: '' }),
   /** @type {() => ExecResult | Promise<ExecResult>} */ save = () => OK, props = SETTINGS_VIEW) {
   const host = await loadPanel((program, args) => {
     if (args[1] === 'settings-read') return typeof read === 'function' ? read() : readReply(read);
     if (args[1] === 'settings-cap') return cap(args[2]);
     if (args[1] === 'settings-save') return save();
+    if (args[1] === 'settings-pulls') return { code: 0, stdout: '{"pulls":[]}\n', stderr: '' };
     return OK;
   }, props, { lifecycle: true });
   host.setCache(panelCache([]));
@@ -10787,9 +11682,9 @@ const press = (host, node) => host.task((cx) => {
 // Whether some drawn node reads `text` as one line, its spans joined.
 const draws = (tree, text) => [...walk(tree)].some(([node]) => flatText(node) === text);
 const contains = (node, target) => [...walk(node)].some(([found]) => found === target);
-// The footer's Save, whose count the plan's copy carries: "Save <n> changes to main".
+// The footer's Save, whose count the plan's copy carries: "Save <n> seat changes to main".
 function saveControl(tree) {
-  const found = controlsIn(tree).filter((node) => /^Save \d+ changes? to main$/.test(spoken(node)));
+  const found = controlsIn(tree).filter((node) => /^Save \d+ seat changes? to main$/.test(spoken(node)));
   assert.equal(found.length, 1, `exactly one Save control is drawn, found ${found.length}`);
   return found[0];
 }
@@ -10874,7 +11769,7 @@ test('seat edits across both runtimes batch into one settings-save and show work
   assert.ok(!draws(tree, 'Everything is saved'), 'with drafts staged the header does not read Everything is saved');
   assert.ok(draws(tree, NAMING), 'the footer names the staged seats');
   assert.ok(draws(tree, 'Applies to next jobs; running jobs stay pinned.'), 'the footer carries the pinning note');
-  assert.ok(!isDisabled(control(tree, 'Save 2 changes to main')), 'Save is on');
+  assert.ok(!isDisabled(control(tree, 'Save 2 seat changes to main')), 'Save is on');
   assert.ok(!isDisabled(control(tree, 'Discard')), 'Discard is on');
   assert.deepEqual(saveCalls(host), [], 'nothing is saved before Save');
 
@@ -10883,7 +11778,7 @@ test('seat edits across both runtimes batch into one settings-save and show work
   let open = () => {};
   gate = new Promise((resolve) => { open = resolve; });
   const reads = commandsOf(host, 'settings-read').length;
-  const saving = press(host, control(tree, 'Save 2 changes to main'));
+  const saving = press(host, control(tree, 'Save 2 seat changes to main'));
   await new Promise((resolve) => { setImmediate(resolve); });
   tree = host.render();
   assert.ok(draws(tree, 'Saving to main'), 'the footer reads Saving to main while the save runs');
@@ -11109,6 +12004,13 @@ function footerOf(tree) {
   assert.ok(footer, 'the save footer is drawn');
   return footer;
 }
+// Whether nothing is drawn after the view's one scroll area, so no save footer.
+function noSeatFooter(tree) {
+  const scrolls = [...walk(tree)].filter(([node]) => called(node, 'overflow_y_scrollbar').length > 0);
+  assert.equal(scrolls.length, 1, `the Settings view has one scroll area, found ${scrolls.length}`);
+  const [[scroll, parent]] = scrolls;
+  return parent.kids.slice(parent.kids.indexOf(scroll) + 1).every((kid) => typeof kid === 'string');
+}
 // The role the footer's 3 wide left bar is drawn in.
 function footerBar(tree) {
   const bar = [...walk(footerOf(tree))].map(([node]) => node).find((node) => node.kind === 'div' && called(node, 'w').at(-1)?.[0] === 3);
@@ -11181,11 +12083,7 @@ test('a Refresh that leaves nothing staged clears a failed save, and Retry is of
   main = withOracle({ override: { maxTurns: 60, effort: 'medium' }, changed: ['maxTurns', 'effort'] });
   await press(host, refreshControl(host.render()));
   let tree = host.render();
-  assert.ok(footerLines(tree).includes('Nothing to save'), `the footer reads Nothing to save: ${footerLines(tree).join(' | ')}`);
-  assert.ok(!footerLines(tree).some((line) => line.startsWith('Save failed:')), 'the failure no longer stands');
-  assert.deepEqual(controlsIn(footerOf(tree)).map(spoken).filter((name) => name === 'Retry'), [], 'no Retry is offered');
-  assert.ok(isDisabled(saveControl(tree)), 'Save is off');
-  assert.equal(footerBar(tree), 'border', 'the footer takes the rest bar');
+  assert.ok(noSeatFooter(tree), 'with nothing staged and the failure cleared, no save footer is drawn');
 
   // A staged seat whose turns a Refresh makes refused keeps Retry off.
   main = seatRead();
@@ -11347,12 +12245,12 @@ test('a draft main confirms is dropped, so a later Refresh that moves main stage
   // Another save puts the owner's draft on main.
   main = withOracle({ override: { maxTurns: 50, effort: 'medium' }, changed: ['maxTurns', 'effort'] });
   await press(host, refreshControl(host.render()));
-  assert.ok(footerLines(host.render()).includes('Nothing to save'), `main holds the draft: ${footerLines(host.render()).join(' | ')}`);
+  assert.ok(noSeatFooter(host.render()), 'main holds the draft, so no save footer is drawn');
   // A later save moves oracle on again.
   main = withOracle({ override: { maxTurns: 75, effort: 'low' }, changed: ['maxTurns', 'effort'] });
   await press(host, refreshControl(host.render()));
   const tree = host.render();
-  assert.ok(footerLines(tree).includes('Nothing to save'), `nothing is staged: ${footerLines(tree).join(' | ')}`);
+  assert.ok(noSeatFooter(tree), 'nothing is staged, so no save footer is drawn');
   assert.ok(draws(tree, 'Everything is saved'), 'the header reads Everything is saved');
   assert.equal(seatSummaryOf(host, 'oracle'), 'Fable, low, 75 turns', "the seat shows main's values");
   assert.equal(turnsBox(tree).state.value(), '75', "the open seat's Turns box follows main");
@@ -11440,6 +12338,38 @@ test('Esc collapses the open seat, then closes the settings overlay', async () =
   assert.deepEqual(host.closedOverlays, ['overlay-3'], 'the next Esc closes the overlay');
 });
 
+// Card #105 review repair R3e: a seat's own button, pressed, takes the keyboard to the button that replaces it, through the
+// handle Esc's return uses, as Esc already does. The drawn button of each seat that holds the keyboard is read after each press.
+// new behaviour
+test('opening and collapsing a seat by its button keeps the keyboard on that button', async () => {
+  const host = await settingsScene(seatRead(), undefined, undefined, SETTINGS_OVERLAY);
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  const seatButton = (seat) => seatRows(host.render()).get(seat).button;
+  const holders = () => [...seatRows(host.render())].filter(([, { button }]) => trackedFocused(button)).map(([seat, { button }]) => `${seat}: ${spoken(button)}`);
+  const seen = [];
+  for (const [what, seat] of [
+    ['Edit architect', 'architect'], ['Collapse architect', 'architect'], ['Edit builder', 'builder'], ['Collapse builder', 'builder'],
+    ['Edit architect', 'architect'], ['Edit builder, architect still open', 'builder'],
+  ]) {
+    await press(host, seatButton(seat));
+    seen.push(`${what} -> ${holders().join(', ') || 'no seat button'}`);
+  }
+  await host.press('escape');
+  seen.push(`Esc -> ${holders().join(', ') || 'no seat button'}`);
+
+  assert.deepEqual(seen, [
+    'Edit architect -> architect: Collapse',
+    'Collapse architect -> architect: Edit',
+    'Edit builder -> builder: Collapse',
+    'Collapse builder -> builder: Edit',
+    'Edit architect -> architect: Collapse',
+    'Edit builder, architect still open -> builder: Collapse',
+    'Esc -> builder: Edit',
+  ], 'after each press and the next render, the seat button that replaces the pressed one holds the keyboard');
+  assert.deepEqual(host.closedOverlays, [], 'Esc collapsed the seat and left the overlay open');
+});
+
 // Card #104 review repair, claim I: a change that leaves the open seat undrawn collapses it, so Esc has no seat to collapse.
 // new behaviour
 test('a scope, runtime or filter change that hides the open seat collapses it, so Esc closes the overlay', async (t) => {
@@ -11467,13 +12397,14 @@ test('Tab and Shift-Tab wrap inside the settings view', async (t) => {
   const host = await settingsScene(settingsReadOf(), undefined, undefined, SETTINGS_OVERLAY);
 
   // The Floor sheet test's scripted window, repeated here so that test stays as it is: each move records its direction
-  // and where focus was, then focus goes where `lands` says.
+  // and where focus was, then focus goes where `lands` says. A press also dispatches an action, which the window records.
   /** @type {{ focus: () => void } | null} */
   let lands = null;
   const moves = [];
+  const dispatched = [];
   const moveTo = (direction) => () => { moves.push([direction, focusedName()]); assert.ok(lands, 'the test says where focus lands'); lands.focus(); };
   // @ts-expect-error a scripted window stands in for Herdr's
-  globalThis.window = { focus_next: moveTo('next'), focus_prev: moveTo('prev') };
+  globalThis.window = { focus_next: moveTo('next'), focus_prev: moveTo('prev'), dispatch_action: (name) => { dispatched.push(name); } };
   // @ts-expect-error the scripted window is removed again
   t.after(() => { delete globalThis.window; });
 
@@ -11535,6 +12466,344 @@ test('Tab and Shift-Tab wrap inside the settings view', async (t) => {
   assert.deepEqual(called(nodeWithId(host.render(), SETTINGS_TRAP_ID), 'key_context').at(-1), ['FabraikQueueSettings'], 'the settings view is the context those bindings name');
 });
 
+// Card #105 review repair R3d. A press of Tab in Settings or Decisions ends by dispatching REVEAL, which Herdr hands to the
+// element holding the keyboard and then to each element above it; the nearest that handles it, a row of the column or of the
+// dock, scrolls itself into view, as Herdr's scroll does not follow the keyboard. Herdr drops the keyboard from a handling
+// element whose id changes, so each id is named for what its element holds, never its position, and is the same when content
+// changes or a note or another row appears above it. The test host's `dispatch_action` records instead of dispatching, so a
+// test finds the holder from the control it says took the keyboard.
+const REVEAL = 'fabraik-queue-reveal';
+const SETTINGS_SCROLL_ID = 'fabraik-queue-settings';
+const DOCK_ROWS_ID = 'fabraik-queue-dock-rows';
+const revealOf = (node) => called(node, 'on_action').find(([name]) => name === REVEAL)?.[1];
+const focusablesIn = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => ['button', 'toggle', 'input'].includes(node.kind));
+// The element a dispatch of REVEAL reaches from `node`: the nearest one at or above it that handles it.
+function revealHolder(tree, node) {
+  const parents = new Map(walk(tree));
+  for (let at = node; at; at = parents.get(at)) if (revealOf(at)) return at;
+  return undefined;
+}
+const revealIds = (tree) => [...walk(tree)].map(([node]) => node).filter(revealOf).map((node) => node.elementId);
+// Each control of `inside` by its id, with the id of the element that scrolls for it.
+const holdersOf = (tree, inside) => new Map(focusablesIn(inside).filter((node) => node.elementId !== undefined).map((node) => [node.elementId, revealHolder(tree, node)?.elementId]));
+// What a change to the drawing took from the ids that handle the reveal: those gone, and the controls whose holder is another.
+const idsLost = (before, after) => [
+  ...revealIds(before).filter((id) => !revealIds(after).includes(id)).map((id) => `${id} is gone`),
+  ...[...holdersOf(before, before)].filter(([control, holder]) => holdersOf(after, after).has(control) && holdersOf(after, after).get(control) !== holder)
+    .map(([control]) => `${control} has another holder`),
+];
+
+// What the scroll area `scrolling` and the elements that handle REVEAL in `tree` owe the keyboard: one tracked handle, a handler
+// on each direct child that asks for the child's own index, ids that are set and distinct, and every control in one child.
+function revealProblems(host, tree, scrolling, scene) {
+  const tracked = called(scrolling, 'track_scroll');
+  if (tracked.length !== 1 || !host.scrolls.includes(tracked[0][0])) return [`${scene}: the scroll area tracks ${tracked.length} scroll handles of the panel, not one`];
+  const handle = tracked[0][0];
+  const problems = [];
+  scrolling.kids.forEach((kid, index) => {
+    const ask = revealOf(kid);
+    if (!ask) {
+      problems.push(`${scene}: child ${index} does not handle the reveal`);
+      return;
+    }
+    handle.requests.length = 0;
+    ask({ action: REVEAL }, host.cx);
+    if (JSON.stringify(handle.requests) !== JSON.stringify([index])) problems.push(`${scene}: child ${index} asked for ${JSON.stringify(handle.requests)}`);
+  });
+  const ids = revealIds(tree);
+  if (ids.some((id) => !id)) problems.push(`${scene}: an element that handles the reveal has no id`);
+  const repeated = ids.filter((id, at) => id && ids.indexOf(id) !== at);
+  if (repeated.length > 0) problems.push(`${scene}: ids shared by elements that handle the reveal: ${repeated.join(', ')}`);
+  const childOf = (node) => scrolling.kids.findIndex((kid) => contains(kid, node));
+  for (const node of focusablesIn(scrolling)) {
+    const holding = scrolling.kids.filter((kid) => contains(kid, node)).length;
+    if (holding !== 1) problems.push(`${scene}: ${node.elementId ?? node.kind} lies in ${holding} children`);
+  }
+  // Two seats, and two choice settings, never share a child.
+  const addons = ['runtimes', 'herdr', 'greptile', 'docSweep', 'docsSite', 'crossFamilyReview'];
+  for (const [what, pattern] of /** @type {[string, RegExp][]} */ ([['seats', /^fabraik-queue-seat-(?:claude|codex)-(.+)$/], ['choice settings', /^fabraik-queue-choice-([A-Za-z]+)-/]])) {
+    const named = new Map();
+    for (const node of focusablesIn(scrolling)) {
+      const found = pattern.exec(node.elementId ?? '');
+      if (!found || addons.includes(found[1])) continue;
+      named.set(childOf(node), new Set([...(named.get(childOf(node)) ?? []), found[1]]));
+    }
+    for (const [child, shared] of named) if (shared.size > 1) problems.push(`${scene}: child ${child} holds ${what} ${[...shared].join(' and ')}`);
+  }
+  const trap = revealOf(nodeWithId(tree, SETTINGS_TRAP_ID));
+  handle.requests.length = 0;
+  if (!trap) problems.push(`${scene}: the Settings view does not handle the reveal`);
+  else trap({ action: REVEAL }, host.cx);
+  if (handle.requests.length > 0) problems.push(`${scene}: the Settings view asked for ${JSON.stringify(handle.requests)}`);
+  return problems;
+}
+
+// new behaviour
+test("Tab in Settings asks for the focused control's own row, and every row of the column scrolls itself into view", async (t) => {
+  /** @type {any} any because the stand-in host and trees are the test's own loose objects */
+  let taking = null;
+  const dispatched = [];
+  const scripted = {
+    focus_next() {},
+    focus_prev() {},
+    dispatch_action: (name) => {
+      dispatched.push(name);
+      const holder = taking && revealHolder(taking.tree, taking.landed);
+      if (holder) revealOf(holder)({ action: name }, taking.host.cx);
+    },
+  };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = scripted;
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+
+  const problems = [];
+  // Draws the view, checks the column's rows, then presses Tab with the keyboard landing on each control of the column.
+  const check = (host, scene) => {
+    const tree = host.render();
+    const scrolling = nodeWithId(tree, SETTINGS_SCROLL_ID);
+    const found = revealProblems(host, tree, scrolling, scene);
+    problems.push(...found);
+    const handle = called(scrolling, 'track_scroll').at(-1)?.[0];
+    if (found.length > 0 && !handle) return tree;
+    const next = called(nodeWithId(tree, SETTINGS_TRAP_ID), 'on_action').find(([name]) => name === 'fabraik-queue-settings-next')[1];
+    for (const control of focusablesIn(scrolling)) {
+      taking = { host, tree, landed: control };
+      handle.requests.length = 0;
+      dispatched.length = 0;
+      next({ action: 'fabraik-queue-settings-next' }, host.cx);
+      const want = scrolling.kids.findIndex((kid) => contains(kid, control));
+      if (dispatched.join() !== REVEAL || JSON.stringify(handle.requests) !== JSON.stringify([want])) {
+        problems.push(`${scene}: Tab onto ${control.elementId ?? control.kind} dispatched [${dispatched}] and asked ${JSON.stringify(handle.requests)}, wanted ${want}`);
+      }
+    }
+    return tree;
+  };
+
+  // This machine, with a readable cap and two projects.
+  check(await settingsScene(seatRead([seatProject('flowgauge'), seatProject('RentCottage')])), 'This machine');
+
+  // A project scope with a seat open, a choice staged, then the filter that leaves Codex no seat to list.
+  const project = await projectScene(() => choiceRead());
+  await showRuntime(project, 'Claude Code');
+  await openSeat(project, 'oracle');
+  const before = check(project, 'a seat open');
+  await pick(project, 'Wait for you', 'Always');
+  problems.push(...idsLost(before, check(project, 'a choice staged')).map((line) => `a choice staged: ${line}`));
+  await showRuntime(project, 'Codex');
+  await press(project, controlsIn(project.render()).find((node) => spoken(node).startsWith('Changed only')));
+  const none = check(project, 'Codex, changed only');
+  if (!linesOf(none).includes('No Codex seat differs from its release default.')) problems.push('Codex, changed only: the sentence that no Codex seat differs is not drawn');
+
+  // The same scope with the add-ons editor open.
+  const addons = await projectScene(() => choiceRead(ADD_MAIN));
+  await openEditor(addons);
+  check(addons, 'the add-ons editor');
+
+  // A failed Refresh puts its note above the column, with a project's own, and moves no row's id.
+  let failing = false;
+  const unread = { repository: '/repos/broken', folder: 'broken', problem: 'settings: the reader failed' };
+  const failed = await settingsScene(() => (failing ? refusedWith('settings: main could not be fetched from origin') : readReply(seatRead([choiceProject(), unread]))));
+  await openProject(failed, 'flowgauge');
+  const clean = check(failed, 'before a failed Refresh');
+  failing = true;
+  await press(failed, refreshControl(failed.render()));
+  const noted = check(failed, 'a failed Refresh');
+  problems.push(...idsLost(clean, noted).map((line) => `a failed Refresh: ${line}`));
+  for (const note of [linesOf(noted).some((line) => line.startsWith('Refresh failed: ')), linesOf(noted).includes('Problem: broken: settings: the reader failed')]) {
+    if (!note) problems.push('a failed Refresh: a note above the column is not drawn');
+  }
+
+  assert.deepEqual(problems, [], 'every row asks for its own index, each Tab asks for the focused control\'s row, and no id moves');
+});
+
+// Card #105 review repair R5h: a group's pull request lines are separate rows of the column, so Tab onto one brings that
+// line into view, however many the group holds.
+// new behaviour
+test('each pull request line of a group is its own row and scrolls itself into view', async () => {
+  const GATES = [12, 3, 8];
+  const ADDONS = [9, 14, 5];
+  const gate = (number) => pullDoc(number, { changes: [{ key: 'waitForOwner', from: 'on-screen', to: 'when-needed' }] });
+  const addon = (number) => addonPull(number, ['herdr', true, false]);
+  const host = await projectScene(() => choiceRead(ADD_MAIN), {
+    'settings-pulls': () => printed({ pulls: GATES.flatMap((number, at) => [gate(number), addon(ADDONS[at])]) }),
+  });
+  // A staged choice draws the foot of Owner gates; Add-ons always has one.
+  await pick(host, 'Wait for you', 'Always');
+  const tree = host.render();
+  const scrolling = nodeWithId(tree, SETTINGS_SCROLL_ID);
+  const problems = revealProblems(host, tree, scrolling, 'three pull requests in each group');
+  const handle = called(scrolling, 'track_scroll').at(-1)?.[0];
+  const viewsIn = (kid) => controlsIn(kid).map((node) => Number(/^View pull request #(\d+)$/.exec(labelOf(node) ?? spoken(node))?.[1])).filter((number) => !Number.isNaN(number));
+  const rowOf = (node) => scrolling.kids.findIndex((kid) => contains(kid, node));
+  const lines = [...GATES, ...ADDONS].map((number) => {
+    const row = rowOf(action(tree, `View pull request #${number}`));
+    handle.requests.length = 0;
+    revealOf(scrolling.kids[row])?.({ action: REVEAL }, host.cx);
+    return { number, rowHolds: viewsIn(scrolling.kids[row]), asksForItself: handle.requests.join() === String(row) };
+  });
+  // Each group's lines in the order drawn, then whether its foot stands in a later row than them all.
+  const drawn = (group, foot) => ({
+    order: scrolling.kids.flatMap(viewsIn).filter((number) => group.includes(number)),
+    footBelow: group.every((number) => rowOf(action(tree, `View pull request #${number}`)) < rowOf(foot)),
+  });
+  assert.deepEqual({ problems, lines, gates: drawn(GATES, action(tree, SAVE)), addons: drawn(ADDONS, action(tree, ADD_REST)) }, {
+    problems: [],
+    lines: [...GATES, ...ADDONS].map((number) => ({ number, rowHolds: [number], asksForItself: true })),
+    gates: { order: GATES, footBelow: true },
+    addons: { order: ADDONS, footBelow: true },
+  }, 'each line is a row of its own that asks for itself, in the order of the reply and above its foot');
+});
+
+// Card #105 review repair R3d: Decisions keeps Tab inside itself through the Settings view's stepping, then scrolls the dock.
+// new behaviour
+test('Tab and Shift-Tab wrap inside Decisions and scroll the dock to the project whose control takes the keyboard', async (t) => {
+  const DECISIONS_ID = 'fabraik-queue-decisions';
+  const DECISIONS_END_ID = 'fabraik-queue-decisions-end';
+  const opened = async (props) => {
+    const host = await loadPanel(OK, { view: 'decisions', overlay: 'overlay-4', ...props }, { lifecycle: true });
+    host.setCache({ ...panelCache([inRepository('a', 'merge', 5)]), boards: ['a', 'b', 'c'].map((folder) => floorBoard(folder, DOCK_RULES)) });
+    await host.started();
+    return host;
+  };
+  const host = await opened({});
+
+  // The Settings test's scripted window, with the dispatch recorded among the moves so the order is asserted.
+  /** @type {{ focus: () => void } | null} */
+  let lands = null;
+  const moves = [];
+  const moveTo = (direction) => () => { moves.push([direction, focusedName()]); assert.ok(lands, 'the test says where focus lands'); lands.focus(); };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = { focus_next: moveTo('next'), focus_prev: moveTo('prev'), dispatch_action: (name) => { moves.push(['dispatch', name]); } };
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+
+  const tree = host.render();
+  const trap = nodeWithId(tree, DECISIONS_ID);
+  assert.ok(trap, `the view is an element with the id ${DECISIONS_ID}`);
+  const handleOf = (node, why) => {
+    assert.ok(node, `${why} is drawn`);
+    const handle = called(node, 'track_focus').at(-1)?.[0];
+    assert.ok(handle && typeof handle.focus === 'function', `${why} tracks a focus handle`);
+    return handle;
+  };
+  assert.ok(isDisabled(tabsOf(tree)[0]), "the current view's own tab takes no focus");
+  const container = handleOf(nodeWithId(tree, 'fabraik-queue'), 'the view root');
+  const first = handleOf(tabsOf(tree)[1], 'the Floor tab');
+  const endNode = nodeWithId(tree, DECISIONS_END_ID);
+  const end = handleOf(endNode, 'the end stop');
+  const control = host.cx.focus_handle();
+  const handleNames = new Map([[container, 'view'], [first, 'Floor'], [end, 'end stop'], [control, 'control']]);
+  assert.equal(handleNames.size, 4, 'the view, the Floor tab, the end stop and a body control are four handles');
+  const focusedName = () => {
+    const focused = host.handles.filter((handle) => handle.is_focused());
+    assert.ok(focused.length <= 1, `at most one handle holds focus, found ${focused.length}`);
+    return focused.length === 0 ? 'none' : handleNames.get(focused[0]) ?? 'another handle';
+  };
+
+  // The end stop is drawn in the view, after every control of it, and draws nothing.
+  const drawn = [...walk(trap)].map(([node]) => node);
+  assert.ok(contains(trap, endNode), 'the end stop lies in the Decisions view');
+  assert.ok(focusablesIn(trap).every((found) => drawn.indexOf(found) < drawn.indexOf(endNode)), 'the end stop follows every control of the view');
+  assert.deepEqual(called(endNode, 'tab_stop').at(-1), [true], 'the end stop is a tab stop');
+  assert.deepEqual(endNode.kids, [], 'the end stop draws nothing');
+
+  const press = (start, landsOn, keystroke) => {
+    start.focus();
+    moves.length = 0;
+    lands = landsOn;
+    const action = keystroke === 'shift-tab' ? 'fabraik-queue-decisions-prev' : 'fabraik-queue-decisions-next';
+    const found = called(nodeWithId(host.render(), DECISIONS_ID), 'on_action').find(([name]) => name === action);
+    assert.ok(found, `the Decisions view handles ${action}`);
+    found[1]({ action }, host.cx);
+    return { moves: [...moves], focused: focusedName() };
+  };
+  const dispatch = ['dispatch', REVEAL];
+  assert.equal(focusedName(), 'view', 'opening puts focus on the view');
+  const before = host.stopped;
+  for (const [number, start, landsOn, keystroke, asked, after] of [
+    [1, container, first, 'tab', [['next', 'view'], dispatch], 'Floor'],
+    [2, first, control, 'tab', [['next', 'Floor'], dispatch], 'control'],
+    [3, control, end, 'tab', [['next', 'control'], dispatch], 'Floor'],
+    [4, first, control, 'shift-tab', [['prev', 'end stop'], dispatch], 'control'],
+    [5, control, first, 'shift-tab', [['prev', 'control'], dispatch], 'Floor'],
+    [6, container, control, 'shift-tab', [['prev', 'end stop'], dispatch], 'control'],
+    [7, end, control, 'tab', [dispatch], 'Floor'],
+  ]) {
+    assert.deepEqual(press(start, landsOn, keystroke), { moves: asked, focused: after }, `step ${number}: ${keystroke} from ${handleNames.get(start)}`);
+  }
+  assert.equal(host.stopped, before + 7, 'each press stops there, so Herdr takes no step of its own');
+  assert.deepEqual(host.bindings.filter(({ context }) => context === 'FabraikQueueDecisions'), [
+    { keystroke: 'tab', action: 'fabraik-queue-decisions-next', context: 'FabraikQueueDecisions' },
+    { keystroke: 'shift-tab', action: 'fabraik-queue-decisions-prev', context: 'FabraikQueueDecisions' },
+  ], 'Decisions binds Tab and Shift+Tab to its own actions');
+  const after = host.render();
+  assert.deepEqual(called(nodeWithId(after, DECISIONS_ID), 'key_context').at(-1), ['FabraikQueueDecisions'], 'the Decisions view is the context those bindings name');
+  assert.deepEqual(called(nodeWithId(after, 'fabraik-queue'), 'key_context').at(-1), ['FabraikQueuePanel'], 'the page root keeps its own key context');
+
+  // The dock's rows track one handle even where no dock row was asked for, and each asks for its own index.
+  const rows = nodeWithId(after, DOCK_ROWS_ID);
+  assert.equal(called(rows, 'track_scroll').length, 1, 'the dock rows track one scroll handle');
+  const handle = called(rows, 'track_scroll')[0][0];
+  assert.ok(host.scrolls.includes(handle), 'the handle the rows track is one the panel made');
+  const asks = rows.kids.map((row, index) => {
+    handle.requests.length = 0;
+    revealOf(row)?.({ action: REVEAL }, host.cx);
+    return [index, handle.requests.slice()];
+  });
+  assert.deepEqual(asks, [[0, [0]], [1, [1]], [2, [2]]], 'each row asks for its own index');
+  const ids = rows.kids.map((row) => row.elementId);
+  assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, `each row has an id of its own: ${ids.join(' | ')}`);
+  handle.requests.length = 0;
+  revealOf(nodeWithId(after, DECISIONS_ID))?.({ action: REVEAL }, host.cx);
+  assert.deepEqual(handle.requests, [], 'the Decisions view handles the reveal and asks for nothing');
+
+  // A row opened keeps every id, and its Project settings scrolls its own row, while the heading and the Floor tab scroll none.
+  await expandDockRow(host, 'c');
+  const opened3 = host.render();
+  assert.deepEqual(nodeWithId(opened3, DOCK_ROWS_ID).kids.map((row) => row.elementId), ids, 'opening a row keeps the ids of the rows');
+  const settingsOfC = buttonsIn(opened3).find((button) => button.elementId === 'fabraik-queue-dock-settings:/repos/c');
+  assert.equal(revealHolder(opened3, settingsOfC), nodeWithId(opened3, DOCK_ROWS_ID).kids[2], "the Project settings of c scrolls c's row");
+  assert.equal(revealHolder(opened3, tabsOf(opened3)[1]), nodeWithId(opened3, DECISIONS_ID), 'the Floor tab scrolls no row');
+
+  // Opened back from Project settings, the same handle that brings the row into view is the one the rows track.
+  const returned = await opened({ dock: '/repos/b' });
+  const returnedRows = nodeWithId(returned.render(), DOCK_ROWS_ID);
+  assert.equal(called(returnedRows, 'track_scroll').length, 1, 'the rows of a return track one handle');
+  const shared = called(returnedRows, 'track_scroll')[0][0];
+  assert.deepEqual(shared.requests, [1], 'the return asked that handle for the second of the rows a, b, c');
+  revealOf(returnedRows.kids[0])({ action: REVEAL }, returned.cx);
+  assert.deepEqual(shared.requests, [1, 0], 'a row asks the same handle');
+});
+
+// Card #105 review repair R3d. Herdr keeps the keyboard on a control by its id, so two controls drawn together never share one.
+// The Claude fallback draws a model toggle and an effort toggle, and the chosen model's own effort has the same id as the model.
+// new behaviour
+test('no two controls of the Settings view share an id, whatever is chosen', async () => {
+  const repeated = (tree) => {
+    const ids = controlsIn(tree).map((node) => node.elementId).filter((id) => id !== undefined);
+    return [...new Set(ids.filter((id, at) => ids.indexOf(id) !== at))];
+  };
+  const found = {};
+  for (const model of [null, ...FALLBACKS]) {
+    const host = await projectScene(() => choiceRead({ claudeReviewFallback: model === null ? null : fallbackTo(model) }, OPUS_HIGH));
+    found[`fallback ${model ?? 'off'}`] = repeated(host.render());
+  }
+  const seat = await projectScene(() => choiceRead());
+  await showRuntime(seat, 'Claude Code');
+  await openSeat(seat, 'oracle');
+  found['a seat open'] = repeated(seat.render());
+  const addons = await projectScene(() => choiceRead(ADD_MAIN));
+  await openEditor(addons);
+  found['the add-ons editor open'] = repeated(addons.render());
+  found['This machine'] = repeated((await settingsScene(seatRead([seatProject('flowgauge'), seatProject('RentCottage')]))).render());
+
+  assert.deepEqual(found, {
+    'fallback off': [], ...Object.fromEntries(FALLBACKS.map((model) => [`fallback ${model}`, []])),
+    'a seat open': [], 'the add-ons editor open': [], 'This machine': [],
+  }, 'each control has an id of its own, whatever is chosen');
+});
+
 // Card #104, plan repair R2. The stand-in handle is the control the pointer focused; a press that disables or removes it
 // leaves nothing holding the keyboard, so the Settings view's own handle, where opening puts it, must take it back.
 // new behaviour
@@ -11594,6 +12863,1392 @@ test('a Settings press that disables or removes its own control gives the keyboa
       assert.ok(!stand.is_focused(), `the control the pointer focused does not after ${name}`);
     });
   }
+});
+
+// Review routes, Owner gates and pull request lines (card #105, plan S3). Every expected text, argument list and state is
+// written by hand from the plan's Visual direction and claims table and the settled preview. The stub replies are what
+// `queue.mjs` prints for settings-read, settings-save, settings-pull, settings-undo and settings-pulls; `choices` is the
+// reader's judgement of each offered value, so a test says by hand which way each choice goes.
+const PR_MARK = 'requires protected PR + owner approval';
+const FLOWGAUGE = '/repos/flowgauge';
+const FALLBACKS = ['claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high'];
+const NEON = { runtime: 'antigravity', model: 'gemini-4-neon-high' };
+const fallbackTo = (model) => ({ runtime: 'antigravity', model });
+const choice = (key, value, tier, direction) => ({ key, value, tier, direction });
+// The choices of a project at On screen, with no plan approval, no fallback and the default supplemental seat.
+const REST_CHOICES = {
+  wait: [choice('waitForOwner', 'always', 2, 'tighten'), choice('waitForOwner', 'when-needed', 3, 'loosen')],
+  plan: [choice('planApproval', true, 2, 'tighten')],
+  fallback: FALLBACKS.map((model) => choice('claudeReviewFallback', model, 3, 'loosen')),
+  supplemental: [choice('supplementalReviewer', 'antigravity', 2, null)],
+};
+// What changes in those choices where main holds a fallback of Claude Opus 5.5 at High.
+const OPUS_HIGH = {
+  fallback: [choice('claudeReviewFallback', null, 2, 'tighten'),
+    ...FALLBACKS.filter((model) => model !== 'claude-opus-5-5-high').map((model) => choice('claudeReviewFallback', model, 3, 'change'))],
+};
+// A read whose flowgauge holds `values` over that project's, judged as REST_CHOICES with `judged` in place of a key's own.
+const choiceProject = (values = {}, judged = {}, fields = {}) => seatProject('flowgauge', {
+  schema: { ...SEAT_SCHEMA, claudeFallbackModels: FALLBACKS },
+  values: { waitForOwner: 'on-screen', planApproval: false, claudeReviewFallback: null, supplementalReviewer: null, greptile: false,
+    herdr: false, docSweep: true, docsSite: 'off', crossFamilyReview: false, runtimes: ['claude', 'codex'], ...values },
+  choices: Object.values({ ...REST_CHOICES, ...judged }).flat(),
+  ...fields,
+});
+const choiceRead = (values = {}, judged = {}, fields = {}) => seatRead([choiceProject(values, judged, fields)]);
+
+/** @type {(document: object) => ExecResult} */
+const printed = (document) => ({ code: 0, stdout: `${JSON.stringify(document)}\n`, stderr: '' });
+/** @type {(cause: string) => ExecResult} */
+const refusedWith = (cause) => ({ code: 1, stdout: '', stderr: `queue: ${cause}\n` });
+// A Settings view that has started, `read` giving what each settings-read prints and `replies` what each other settings
+// command prints for its operands. A command with no reply is refused, but settings-pulls, which then reads each
+// pull request named to it as pending and lists no other.
+async function choiceScene(/** @type {() => object} */ read, /** @type {Record<string, (operands: string[]) => ExecResult | Promise<ExecResult>>} */ replies = {}, props = SETTINGS_VIEW) {
+  const host = await loadPanel((program, [, command, ...rest]) => {
+    if (command === 'settings-read') return readReply(read());
+    if (replies[command] !== undefined) return replies[command](rest.slice(0, -2));
+    if (command === 'settings-pulls') return printed({ pulls: rest.slice(1, -2).map((number) => pullDoc(Number(number))) });
+    return command.startsWith('settings-') ? refusedWith(`this stub takes no ${command}`) : OK;
+  }, props, { lifecycle: true });
+  host.setCache(panelCache([]));
+  await host.started();
+  return host;
+}
+// The choice scene opened on flowgauge's scope.
+async function projectScene(/** @type {() => object} */ read, /** @type {Record<string, (operands: string[]) => ExecResult | Promise<ExecResult>>} */ replies = {}) {
+  const host = await choiceScene(read, replies);
+  await openProject(host, 'flowgauge');
+  return host;
+}
+
+// A toggle's name, less the word the view's toggles may end with while on.
+const optionName = (node) => (labelOf(node) ?? spoken(node)).replace(', chosen', '');
+const optionsOf = (tree, group) => controlsIn(tree).filter((node) => optionName(node).startsWith(`${group}, `));
+function option(tree, group, label) {
+  const found = optionsOf(tree, group).filter((node) => [`${group}, ${label}`, `${group}, ${label}, ${PR_MARK}`].includes(optionName(node)));
+  assert.equal(found.length, 1, `exactly one "${group}, ${label}" option is drawn, found ${found.length}`);
+  return found[0];
+}
+const pick = (host, group, label) => press(host, option(host.render(), group, label));
+// Whether an option carries the marker, which its chip and its accessible name must say alike.
+function isMarked(node) {
+  const said = optionName(node).endsWith(`, ${PR_MARK}`);
+  assert.equal(flatText(node).includes(PR_MARK), said, `${optionName(node)}: the chip and the accessible name agree`);
+  return said;
+}
+const actionsIn = (tree, name) => controlsIn(tree).filter((node) => labelOf(node) === name || spoken(node) === name);
+function action(tree, name) {
+  const found = actionsIn(tree, name);
+  assert.equal(found.length, 1, `exactly one "${name}" control is drawn, found ${found.length}`);
+  return found[0];
+}
+const takesPress = (node) => node.click !== null && !isDisabled(node);
+const says = (tree, text) => assert.ok(draws(tree, text), `"${text}" is drawn: ${linesOf(tree).join(' | ')}`);
+const saysNot = (tree, text) => assert.ok(!flatText(tree).includes(text), `"${text}" is not drawn`);
+function isSent(host, command, ...calls) {
+  assert.deepEqual(commandsOf(host, command), calls.map((operands) => queueCall(command, FLOWGAUGE, ...operands)), `the ${command} commands sent`);
+}
+const SAVE = 'Save to main';
+const OPEN = 'Open protected settings pull request';
+const UNDO = 'Undo (opens protected PR)';
+const SAVED_LINE = 'Saved to main as a1b2c3d';
+
+// Claim K.
+// new behaviour
+test("the Claude fallback's Model and Effort compose each of the six values, and Off disables it", async () => {
+  const MODEL = 'Claude fallback model';
+  const EFFORT = 'Claude fallback effort';
+  const NONE = 'No fallback runs when a Claude review seat cannot review a job Codex built.';
+  const cases = [
+    ['Claude Opus 5.5', 'Low', 'claude-opus-5-5-low'],
+    ['Claude Opus 5.5', 'Medium', 'claude-opus-5-5-medium'],
+    ['Claude Opus 5.5', 'High', 'claude-opus-5-5-high'],
+    ['Claude Sonnet 5.5', 'Low', 'claude-sonnet-5-5-low'],
+    ['Claude Sonnet 5.5', 'Medium', 'claude-sonnet-5-5-medium'],
+    ['Claude Sonnet 5.5', 'High', 'claude-sonnet-5-5-high'],
+  ];
+  for (const [model, effort, value] of cases) {
+    const host = await projectScene(() => choiceRead(), { 'settings-pull': () => printed({ pull: 7 }) });
+    let tree = host.render();
+    assert.ok(isCurrent(option(tree, MODEL, 'Off')), 'with no fallback on main, Off is chosen');
+    assert.deepEqual(optionsOf(tree, EFFORT), [], 'Effort is drawn only with a model');
+    says(tree, NONE);
+
+    await pick(host, MODEL, model);
+    assert.ok(isCurrent(option(host.render(), EFFORT, 'Medium')), 'with no effort on main, Effort starts at Medium');
+    if (effort !== 'Medium') await pick(host, EFFORT, effort);
+    tree = host.render();
+    assert.ok(isCurrent(option(tree, MODEL, model)) && isCurrent(option(tree, EFFORT, effort)), `${model} at ${effort} is chosen`);
+    says(tree, `Saves as ${value}. It runs on Antigravity when a Claude review seat cannot review a job Codex built. Any change but Off requires protected PR + owner approval.`);
+    says(tree, `Claude fallback: ${value}.`);
+    await press(host, action(tree, OPEN));
+    isSent(host, 'settings-pull', [`claudeReviewFallback=${value}`]);
+  }
+
+  // With a fallback on main, another model keeps its effort, and Off is a tightening that takes the fallback away.
+  const host = await projectScene(() => choiceRead({ claudeReviewFallback: fallbackTo('claude-opus-5-5-high') }, OPUS_HIGH),
+    { 'settings-save': () => printed({ saved: REPAIR_COMMIT, undo: true }) });
+  assert.ok(isCurrent(option(host.render(), MODEL, 'Claude Opus 5.5')) && isCurrent(option(host.render(), EFFORT, 'High')), "main's fallback is chosen");
+  await pick(host, MODEL, 'Claude Sonnet 5.5');
+  says(host.render(), 'Claude fallback: claude-sonnet-5-5-high.');
+  await pick(host, MODEL, 'Off');
+  const tree = host.render();
+  assert.deepEqual(optionsOf(tree, EFFORT), [], 'Off takes Effort away');
+  says(tree, NONE);
+  says(tree, 'Claude fallback: Off.');
+  await press(host, action(tree, SAVE));
+  isSent(host, 'settings-save', ['claudeReviewFallback=off']);
+  isSent(host, 'settings-pull');
+});
+
+// Claim Y.
+// new behaviour
+test('a supplemental reviewer choice saves directly to main and shows its commit with no Undo', async () => {
+  const GROUP = 'Supplemental reviewer';
+  let main = choiceRead();
+  const host = await projectScene(() => main, {
+    'settings-save': () => {
+      main = choiceRead({ supplementalReviewer: NEON }, { supplemental: [choice('supplementalReviewer', null, 2, null)] });
+      return printed({ saved: REPAIR_COMMIT });
+    },
+  });
+  let tree = host.render();
+  assert.ok(isCurrent(option(tree, GROUP, 'Default seat')), 'the default seat is chosen');
+  says(tree, "The repository's own supplemental reviewer seat.");
+  assert.ok(!isMarked(option(tree, GROUP, 'Gemini Neon on Antigravity')), 'a choice main takes directly carries no marker');
+
+  await pick(host, GROUP, 'Gemini Neon on Antigravity');
+  tree = host.render();
+  says(tree, "Uses Antigravity where this machine has it, else the repository's own seat.");
+  says(tree, 'Not saved yet');
+  says(tree, 'Saves directly to main');
+  saysNot(tree, 'Tightens:');
+  says(tree, 'Supplemental reviewer: Gemini Neon on Antigravity.');
+  assert.deepEqual(actionsIn(tree, OPEN), [], 'no pull request is offered');
+  await press(host, action(tree, SAVE));
+  isSent(host, 'settings-save', ['supplementalReviewer=antigravity']);
+  tree = host.render();
+  says(tree, SAVED_LINE);
+  assert.ok(isCurrent(option(tree, GROUP, 'Gemini Neon on Antigravity')), 'the saved choice is chosen');
+  says(tree, 'Everything is saved');
+  assert.deepEqual(actionsIn(tree, UNDO), [], 'a save that did not tighten offers no Undo');
+  isSent(host, 'settings-pull');
+  isSent(host, 'settings-undo');
+
+  // A model main already names other than the default is named by its own id.
+  const other = await projectScene(() => choiceRead({ supplementalReviewer: { runtime: 'antigravity', model: 'gemini-5-pro' } },
+    { supplemental: [choice('supplementalReviewer', null, 2, null), choice('supplementalReviewer', 'antigravity', 2, null)] }));
+  option(other.render(), GROUP, 'gemini-5-pro on Antigravity');
+});
+
+// Claim L, protected.
+// new behaviour
+test('a tightening saves to main and offers Undo, which opens a pull request and shows it pending', async () => {
+  let main = choiceRead();
+  /** @type {() => void} */
+  let openSave = () => {};
+  const saveGate = new Promise((resolve) => { openSave = () => resolve(undefined); });
+  const host = await projectScene(() => main, {
+    'settings-save': async () => {
+      await saveGate;
+      main = choiceRead({ planApproval: true }, { plan: [choice('planApproval', false, 3, 'loosen')] });
+      return printed({ saved: REPAIR_COMMIT, undo: true });
+    },
+    'settings-undo': () => printed({ pull: 7 }),
+    'settings-pulls': (operands) => printed({ pulls: operands.includes('7') ? [pullDoc(7, { changes: [{ key: 'planApproval', from: true, to: false }] })] : [] }),
+  });
+  await pick(host, 'Plan approval', 'Required');
+  let tree = host.render();
+  says(tree, 'Each plan waits for your approval before anything is built.');
+  says(tree, 'Tightens: saves directly to main');
+  says(tree, 'Plan approval: Required.');
+  assert.deepEqual(actionsIn(tree, OPEN), [], 'a tightening offers no pull request');
+
+  const saving = press(host, action(tree, SAVE));
+  await nextTurn();
+  tree = host.render();
+  says(tree, 'Saving to main');
+  assert.ok(!takesPress(refreshControl(tree)), 'Refresh is off while the save runs');
+  openSave();
+  await saving;
+  isSent(host, 'settings-save', ['planApproval=true']);
+  isSent(host, 'settings-pull');
+  tree = host.render();
+  says(tree, SAVED_LINE);
+  assert.equal(roleOf(tree, SAVED_LINE), 'status', 'the receipt is a status');
+  saysNot(tree, 'Undo restores');
+  assert.ok(isCurrent(option(tree, 'Plan approval', 'Required')), 'the saved choice is chosen');
+
+  await press(host, action(tree, UNDO));
+  isSent(host, 'settings-undo', [REPAIR_COMMIT]);
+  assert.deepEqual(commandsOf(host, 'settings-pulls').at(-1), queueCall('settings-pulls', FLOWGAUGE, '7'), 'the opened pull request is read by its number');
+  tree = host.render();
+  says(tree, 'Pull request #7 opened — Pending (awaiting owner approval). Applied once read back from main.');
+  says(tree, 'Plan approval: Required to Off.');
+  assert.deepEqual(actionsIn(tree, UNDO), [], 'Undo is not offered again once its pull request is open');
+  await press(host, action(tree, 'View pull request #7'));
+  assert.deepEqual(host.opened, ['https://github.com/standin/settings/pull/7'], 'the link opens the pull request');
+
+  // A save whose reply names no undo offers none, whatever direction the choice had.
+  let plainMain = choiceRead();
+  const plain = await projectScene(() => plainMain, {
+    'settings-save': () => {
+      plainMain = choiceRead({ planApproval: true }, { plan: [choice('planApproval', false, 3, 'loosen')] });
+      return printed({ saved: REPAIR_COMMIT });
+    },
+  });
+  await pick(plain, 'Plan approval', 'Required');
+  await press(plain, action(plain.render(), SAVE));
+  says(plain.render(), SAVED_LINE);
+  assert.deepEqual(actionsIn(plain.render(), UNDO), [], 'no Undo without `undo` in the reply');
+});
+
+// Claim M, protected.
+// new behaviour
+test('a loosening opens a protected pull request and never a save, and is marked before it is chosen', async () => {
+  const WAIT = 'Wait for you';
+  const PENDING = 'Pull request #7 opened — Pending (awaiting owner approval). Applied once read back from main.';
+  let opened = false;
+  /** @type {() => void} */
+  let openRead = () => {};
+  const readGate = new Promise((resolve) => { openRead = () => resolve(undefined); });
+  const host = await projectScene(() => choiceRead(), {
+    'settings-pull': () => { opened = true; return printed({ pull: 7 }); },
+    'settings-pulls': async () => {
+      if (!opened) return printed({ pulls: [] });
+      await readGate;
+      return printed({ pulls: [pullDoc(7, { changes: [{ key: 'waitForOwner', from: 'on-screen', to: 'when-needed' }] })] });
+    },
+  });
+  let tree = host.render();
+  assert.deepEqual(['Always', 'On screen', 'When needed'].map((label) => isMarked(option(tree, WAIT, label))), [false, false, true],
+    'only the loosening is marked, before anything is chosen');
+  assert.deepEqual(['Off', 'Claude Opus 5.5', 'Claude Sonnet 5.5'].map((label) => isMarked(option(tree, 'Claude fallback model', label))), [false, true, true],
+    'each fallback model is marked and Off is not');
+
+  await pick(host, WAIT, 'When needed');
+  tree = host.render();
+  says(tree, 'A card merges on its evidence unless a wait reason holds.');
+  says(tree, 'Loosens: requires your approval');
+  says(tree, 'Wait for you: When needed.');
+  assert.deepEqual(actionsIn(tree, SAVE), [], 'no save is offered for a loosening');
+  const opening = press(host, action(tree, OPEN));
+  await settleTurns();
+  isSent(host, 'settings-pull', ['waitForOwner=when-needed']);
+  tree = host.render();
+  says(tree, 'Opening the pull request');
+  assert.ok(!takesPress(refreshControl(tree)), 'Refresh is off until the read after the opening lands');
+  openRead();
+  await opening;
+  tree = host.render();
+  saysNot(tree, 'Opening the pull request');
+  says(tree, PENDING);
+  says(tree, 'Wait for you: On screen to When needed.');
+  assert.ok(isCurrent(option(tree, WAIT, 'On screen')), "the choice shows main's value until it is applied");
+  says(tree, 'Everything is saved');
+
+  // The same key chosen again says another pull request already proposes it.
+  await pick(host, WAIT, 'When needed');
+  says(host.render(), 'Pull request #7 already proposes a change to this. Opening another leaves both waiting.');
+  isSent(host, 'settings-save');
+
+  // Another fallback in place of the one on main is a change, not a loosening.
+  const changed = await projectScene(() => choiceRead({ claudeReviewFallback: fallbackTo('claude-opus-5-5-high') }, OPUS_HIGH));
+  assert.deepEqual(['Claude Opus 5.5', 'Claude Sonnet 5.5'].map((label) => isMarked(option(changed.render(), 'Claude fallback model', label))), [false, true],
+    'the model main holds is not marked');
+  await pick(changed, 'Claude fallback model', 'Claude Sonnet 5.5');
+  says(changed.render(), 'Changes the fallback: requires your approval');
+  action(changed.render(), OPEN);
+
+  // The reader judges: where its tiers are the other way round, the panel follows them.
+  const inverted = await projectScene(() => choiceRead({}, {
+    wait: [choice('waitForOwner', 'always', 3, 'loosen'), choice('waitForOwner', 'when-needed', 2, 'tighten')],
+  }), { 'settings-pull': () => printed({ pull: 7 }), 'settings-save': () => printed({ saved: REPAIR_COMMIT }) });
+  assert.deepEqual(['Always', 'On screen', 'When needed'].map((label) => isMarked(option(inverted.render(), WAIT, label))), [true, false, false],
+    "the marker follows the reader's tier");
+  await pick(inverted, WAIT, 'When needed');
+  says(inverted.render(), 'Tightens: saves directly to main');
+  action(inverted.render(), SAVE);
+  await pick(inverted, WAIT, 'Always');
+  says(inverted.render(), 'Loosens: requires your approval');
+  await press(inverted, action(inverted.render(), OPEN));
+  isSent(inverted, 'settings-pull', ['waitForOwner=always']);
+  isSent(inverted, 'settings-save');
+});
+
+// Claim N.
+// new behaviour
+test('a mixed group saves what main takes first and keeps the rest staged', async () => {
+  let main = choiceRead({ waitForOwner: 'when-needed', planApproval: true }, {
+    wait: [choice('waitForOwner', 'always', 2, 'tighten'), choice('waitForOwner', 'on-screen', 2, 'tighten')],
+    plan: [choice('planApproval', false, 3, 'loosen')],
+  });
+  const host = await projectScene(() => main, {
+    'settings-save': () => {
+      main = choiceRead({ waitForOwner: 'always', planApproval: true }, {
+        wait: [choice('waitForOwner', 'on-screen', 3, 'loosen'), choice('waitForOwner', 'when-needed', 3, 'loosen')],
+        plan: [choice('planApproval', false, 3, 'loosen')],
+      });
+      return printed({ saved: REPAIR_COMMIT, undo: true });
+    },
+    'settings-pull': () => printed({ pull: 7 }),
+  });
+  await pick(host, 'Plan approval', 'Off');
+  await pick(host, 'Wait for you', 'Always');
+  let tree = host.render();
+  says(tree, '2 not saved in flowgauge');
+  says(tree, 'Tightens: saves directly to main');
+  says(tree, 'Wait for you: Always.');
+  says(tree, 'Plan approval needs your approval, so it stays here and goes by pull request next.');
+  assert.deepEqual(actionsIn(tree, OPEN), [], 'one action at a time: the save goes first');
+
+  await press(host, action(tree, SAVE));
+  isSent(host, 'settings-save', ['waitForOwner=always']);
+  isSent(host, 'settings-pull');
+  tree = host.render();
+  says(tree, SAVED_LINE);
+  saysNot(tree, 'Undo restores');
+  assert.ok(isCurrent(option(tree, 'Plan approval', 'Off')), 'the held choice stays staged');
+  says(tree, '1 not saved in flowgauge');
+  says(tree, 'Loosens: requires your approval');
+  says(tree, 'Plan approval: Off.');
+  await press(host, action(tree, OPEN));
+  isSent(host, 'settings-pull', ['planApproval=false']);
+  isSent(host, 'settings-save', ['waitForOwner=always']);
+
+  // Two choices main takes go in one save in the group's own order, not the order pressed.
+  const both = await projectScene(() => choiceRead(), { 'settings-save': () => printed({ saved: REPAIR_COMMIT, undo: true }) });
+  await pick(both, 'Plan approval', 'Required');
+  await pick(both, 'Wait for you', 'Always');
+  says(both.render(), 'Wait for you: Always. Plan approval: Required.');
+  await press(both, action(both.render(), SAVE));
+  isSent(both, 'settings-save', ['waitForOwner=always', 'planApproval=true']);
+
+  // A save that also held a choice with no direction says directly, not tightens, and what its Undo restores.
+  const routes = await projectScene(() => choiceRead({ claudeReviewFallback: fallbackTo('claude-opus-5-5-high') }, OPUS_HIGH),
+    { 'settings-save': () => printed({ saved: REPAIR_COMMIT, undo: true }) });
+  await pick(routes, 'Claude fallback model', 'Off');
+  await pick(routes, 'Supplemental reviewer', 'Gemini Neon on Antigravity');
+  tree = routes.render();
+  says(tree, 'Saves directly to main');
+  says(tree, 'Supplemental reviewer: Gemini Neon on Antigravity. Claude fallback: Off.');
+  await press(routes, action(tree, SAVE));
+  isSent(routes, 'settings-save', ['supplementalReviewer=antigravity', 'claudeReviewFallback=off']);
+  says(routes.render(), 'Undo restores Claude fallback only.');
+});
+
+// Claim O, protected.
+// new behaviour
+test('each settings pull request state draws its own line, and a view opened again reads a pending one to Applied', async () => {
+  const changes = {
+    11: [{ key: 'waitForOwner', from: 'on-screen', to: 'when-needed' }],
+    12: [{ key: 'planApproval', from: true, to: false }, { key: 'supplementalReviewer', from: null, to: NEON }],
+    13: [{ key: 'claudeReviewFallback', from: null, to: fallbackTo('claude-opus-5-5-high') }],
+  };
+  const NUMBERS = [11, 12, 13, 14, 15, 16, 17];
+  /** @type {{ pulls: object[], more: number }} */
+  let listing = { pulls: NUMBERS.map((number) => pullDoc(number)), more: 2 };
+  const host = await projectScene(() => choiceRead(), { 'settings-pulls': () => printed(listing) });
+  says(host.render(), '2 more open settings pull requests are not shown here.');
+  isSent(host, 'settings-pulls', []);
+
+  // [number, what the queue reads, the line, its dot's role]. Roles by name: the stub's done is ansi2.
+  const OWED = 'Pull request #11 opened — Pending (awaiting owner approval). Applied once read back from main.';
+  const UNREAD = 'Problem: pull request #17 could not be read: GitHub could not be reached. Refresh to try again.';
+  /** @type {[number, object, string, string][]} */
+  const states = [
+    [11, pullDoc(11, { changes: changes[11] }), OWED, 'ansi5'],
+    [12, pullDoc(12, { hold: 'none', changes: changes[12], other: true }), 'Pull request #12 opened, pending. Applied once read back from main.', 'ansi5'],
+    [13, pullDoc(13, { hold: 'approved', changes: changes[13] }), 'Pull request #13 approved, waiting to merge. Applied once read back from main.', 'ansi5'],
+    [14, pullDoc(14, { state: 'applied', hold: null }), 'Pull request #14 applied. Read back from main.', 'ansi2'],
+    [15, pullDoc(15, { state: 'merged-not-read-back', hold: null, changes: [], other: true }),
+      'Pull request #15 merged, but main does not hold this change. A later change may have replaced it.', 'working'],
+    [16, pullDoc(16, { state: 'closed', hold: null }), 'Pull request #16 closed without merging. Nothing changed.', 'muted'],
+    [17, { number: 17, problem: 'GitHub could not be reached' }, UNREAD, 'blocked'],
+  ];
+  listing = { pulls: states.map(([, read]) => read), more: 1 };
+  await press(host, refreshControl(host.render()));
+  const named = (call) => call.args.slice(3, -2).map(Number).sort((a, b) => a - b);
+  assert.deepEqual(named(commandsOf(host, 'settings-pulls').at(-1)), NUMBERS, 'a Refresh asks for each pull request read pending by its number');
+  const tree = host.render();
+  const parents = new Map([...walk(tree)].map(([node, parent]) => [node, parent]));
+  const isDot = (node) => called(node, 'size').at(-1)?.[0] === 6 || (called(node, 'w').at(-1)?.[0] === 6 && called(node, 'h').at(-1)?.[0] === 6);
+  // The role the dot beside `text` is drawn in: the dot in the nearest node around the text that holds one.
+  const dotOf = (text) => {
+    let around = [...walk(tree)].map(([node]) => node).filter((node) => flatText(node) === text).at(-1);
+    while (around && ![...walk(around)].some(([node]) => isDot(node))) around = parents.get(around);
+    const dot = [...walk(around)].map(([node]) => node).find(isDot);
+    return called(dot, 'bg').at(-1)?.[0];
+  };
+  for (const [number, , line, role] of states) {
+    says(tree, line);
+    assert.equal(dotOf(line), role, `#${number}'s dot is ${role}`);
+    assert.equal(roleOf(tree, line), number === 17 ? 'alert' : 'status', `#${number}'s role for assistive technology`);
+    assert.equal(actionsIn(tree, `View pull request #${number}`).length, number === 17 ? 0 : 1, `#${number}: a link only where one was read`);
+  }
+  for (const detail of ['Wait for you: On screen to When needed.', 'Plan approval: Required to Off', 'Supplemental reviewer: Default seat to Gemini Neon on Antigravity',
+    'Other settings change too.', 'Claude fallback: Off to claude-opus-5-5-high.']) {
+    assert.ok(flatText(tree).includes(detail), `"${detail}" is drawn`);
+  }
+  says(tree, '1 more open settings pull request is not shown here.');
+  // Each line stands in the first group that holds one of its keys, and one with no known key above the sections.
+  const placeOf = (text) => [...walk(tree)].findIndex(([node]) => flatText(node) === text);
+  const [seats, routes, gates] = ['Seats', 'Review routes', 'Owner gates'].map(placeOf);
+  assert.ok(seats !== -1 && seats < routes && routes < gates, 'the sections stand in order: Seats, Review routes, Owner gates');
+  const lineOf = new Map(states.map(([number, , line]) => [number, line]));
+  for (const number of [12, 13]) {
+    const place = placeOf(lineOf.get(number));
+    assert.ok(place > routes && place < gates, `#${number} stands in Review routes`);
+  }
+  for (const number of [11, 14, 16]) assert.ok(placeOf(lineOf.get(number)) > gates, `#${number} stands in Owner gates`);
+  for (const number of [15, 17]) assert.ok(placeOf(lineOf.get(number)) < seats, `#${number}, with no known key, stands under the intro line`);
+  await press(host, action(tree, 'View pull request #13'));
+  assert.deepEqual(host.opened, ['https://github.com/standin/settings/pull/13'], 'the link opens its own pull request');
+
+  // A final state read is not asked for again; one pending or unread is.
+  await press(host, refreshControl(host.render()));
+  assert.deepEqual(named(commandsOf(host, 'settings-pulls').at(-1)), [11, 12, 13, 17], 'only what is still pending or unread is named');
+
+  // A list that could not be read says so, under the project's intro line.
+  const failed = await projectScene(() => choiceRead(), { 'settings-pulls': () => refusedWith('settings: GitHub could not be reached') });
+  const listProblem = problemLines(failed.render()).find((line) => line.startsWith('Problem: settings pull requests could not be read: '));
+  assert.ok(listProblem?.endsWith('settings: GitHub could not be reached. Refresh to try again.'), `the failed list is a problem line: ${problemLines(failed.render()).join(' | ')}`);
+
+  // A pull request opened with its content unconfirmed, whose read then fails, says so with no link until a Refresh reads it.
+  let reach = true;
+  const unconfirmed = await projectScene(() => choiceRead(), {
+    'settings-pull': () => { reach = false; return printed({ pull: 8, unconfirmed: true }); },
+    'settings-pulls': (operands) => (reach ? printed({ pulls: operands.includes('8') ? [pullDoc(8, { changes: changes[11] })] : [] })
+      : refusedWith('settings: GitHub could not be reached')),
+  });
+  await pick(unconfirmed, 'Wait for you', 'When needed');
+  await press(unconfirmed, action(unconfirmed.render(), OPEN));
+  says(unconfirmed.render(), 'Pull request #8 opened, but its content could not be confirmed. Refresh to read it.');
+  assert.deepEqual(actionsIn(unconfirmed.render(), 'View pull request #8'), [], 'no link before a read gives one');
+  reach = true;
+  await press(unconfirmed, refreshControl(unconfirmed.render()));
+  says(unconfirmed.render(), 'Pull request #8 opened — Pending (awaiting owner approval). Applied once read back from main.');
+
+  // The pull request merges while the view is closed, so the open list no longer holds it: a second view made from the same
+  // module asks for it by its number, reads Applied, and a third asks for it no more.
+  let merged = false;
+  const again = await projectScene(() => choiceRead(), {
+    'settings-pulls': (operands) => {
+      if (!merged) return printed({ pulls: [pullDoc(21)] });
+      return printed({ pulls: operands.includes('21') ? [pullDoc(21, { state: 'applied', hold: null })] : [] });
+    },
+  });
+  says(again.render(), 'Pull request #21 opened — Pending (awaiting owner approval). Applied once read back from main.');
+  merged = true;
+  await again.reopen();
+  await openProject(again, 'flowgauge');
+  assert.deepEqual(commandsOf(again, 'settings-pulls').at(-1), queueCall('settings-pulls', FLOWGAUGE, '21'), 'the second view asks for the number the first read pending');
+  says(again.render(), 'Pull request #21 applied. Read back from main.');
+  await again.reopen();
+  await openProject(again, 'flowgauge');
+  isSent(again, 'settings-pulls', [], ['21'], []);
+});
+
+// Card #105 review repair R3a. A pull request whose approval the release cannot tell, one the panel opened that may have
+// landed on a new branch, and one merged before main was read again, each say so, and the merged one stays named until a read
+// settles it.
+// new behaviour
+test('a pull request of unknown hold, one that may have landed and one merged before main was read again each draw their own line', async () => {
+  const named = (call) => call.args.slice(3, -2).map(Number).sort((a, b) => a - b);
+  const UNKNOWN = 'Pull request #45 opened, pending. This release cannot tell whether it needs your approval. Applied once read back from main.';
+  const MAY_HAVE = 'the change may have reached GitHub on a new branch. Refresh to look for it before';
+  const merged = (number) => `Pull request #${number} merged. Refresh to read it back from main.`;
+  const WITH_CHANGE = (number) => `Pull request #${number} merged, but main does not hold this change. A later change may have replaced it.`;
+  const seen = {};
+
+  // A hold the release cannot tell draws its own line, a status.
+  try {
+    const unknown = await projectScene(() => choiceRead(), { 'settings-pulls': () => printed({ pulls: [pullDoc(45, { hold: 'unknown' })] }) });
+    const tree = unknown.render();
+    seen.unknown = [linesOf(tree).includes(UNKNOWN), roleOf(tree, UNKNOWN)];
+  } catch (error) {
+    seen.unknown = `the view could not be drawn: ${/** @type {Error} */ (error).message}`;
+  }
+
+  // A reply that says the change may have reached GitHub is not confirmed: an alert, the choices kept, Retry or Undo held.
+  const heldRetry = async (reply) => {
+    const host = await projectScene(() => choiceRead(), { 'settings-pull': reply });
+    await pick(host, 'Wait for you', 'When needed');
+    await press(host, action(host.render(), OPEN));
+    const line = linesOf(host.render()).find((text) => text.startsWith('Pull request not confirmed: ') && text.includes(MAY_HAVE));
+    const before = [line, line && roleOf(host.render(), line), isCurrent(option(host.render(), 'Wait for you', 'When needed')), takesPress(action(host.render(), `Retry: ${OPEN}`))];
+    await press(host, refreshControl(host.render()));
+    return [...before, takesPress(action(host.render(), `Retry: ${OPEN}`))];
+  };
+  seen.pull = await heldRetry(() => printed({ pull: null, unsure: true }));
+  let held = choiceRead();
+  const undone = await projectScene(() => held, {
+    'settings-save': () => {
+      held = choiceRead({ waitForOwner: 'always' }, { wait: [choice('waitForOwner', 'on-screen', 3, 'loosen'), choice('waitForOwner', 'when-needed', 3, 'loosen')] });
+      return printed({ saved: REPAIR_COMMIT, undo: true });
+    },
+    'settings-undo': () => printed({ pull: null, unsure: true }),
+  });
+  await pick(undone, 'Wait for you', 'Always');
+  await press(undone, action(undone.render(), SAVE));
+  await press(undone, action(undone.render(), UNDO));
+  const undoLine = linesOf(undone.render()).find((text) => text.startsWith('Undo not confirmed: ') && text.includes(MAY_HAVE));
+  const undoBefore = [undoLine, undoLine && roleOf(undone.render(), undoLine), takesPress(action(undone.render(), UNDO))];
+  await press(undone, refreshControl(undone.render()));
+  seen.undo = [...undoBefore, takesPress(action(undone.render(), UNDO))];
+
+  // A pull request merged before main was read again draws one line, and is named on each read until it reads another state.
+  let listing = [41, 42, 43, 44].map((number) => pullDoc(number));
+  const host = await projectScene(() => choiceRead(), { 'settings-pulls': () => printed({ pulls: listing }) });
+  const lines = (tree) => [41, 42, 43, 44].map((number) => [merged(number), WITH_CHANGE(number)].find((text) => linesOf(tree).includes(text)) ?? null);
+  const refresh = async () => { await press(host, refreshControl(host.render())); return host.render(); };
+  listing = [41, 42, 43, 44].map((number) => pullDoc(number, { state: 'merged-not-read-back', hold: null, changes: [] }));
+  const first = await refresh();
+  seen.firstRefresh = [named(commandsOf(host, 'settings-pulls').at(-1)), lines(first)];
+  listing = [pullDoc(41, { state: 'applied', hold: null }), pullDoc(42, { state: 'merged-not-read-back', hold: null, changes: [{ key: 'waitForOwner', from: 'on-screen', to: 'always' }] }),
+    pullDoc(43, { state: 'closed', hold: null }), pullDoc(44, { state: 'merged-not-read-back', hold: null, changes: [] })];
+  seen.secondRefresh = [lines(await refresh()), named(commandsOf(host, 'settings-pulls').at(-1))];
+  await refresh();
+  seen.thirdRefresh = named(commandsOf(host, 'settings-pulls').at(-1));
+
+  assert.deepEqual(seen, {
+    unknown: [true, 'status'],
+    pull: [`Pull request not confirmed: ${MAY_HAVE} Retry.`, 'alert', true, false, true],
+    undo: [`Undo not confirmed: ${MAY_HAVE} pressing Undo again.`, 'alert', false, true],
+    firstRefresh: [[41, 42, 43, 44], [merged(41), merged(42), merged(43), merged(44)]],
+    secondRefresh: [[null, WITH_CHANGE(42), null, merged(44)], [41, 42, 43, 44]],
+    thirdRefresh: [44],
+  }, 'each state draws its own line, and the merged one stays named until a read settles it');
+});
+
+// Claim P, protected.
+// new behaviour
+test('an unconfirmed save or pull request keeps the choices and holds Retry until a Refresh where it must', async () => {
+  const CAUSE = 'settings: main could not be fetched from origin';
+  const UNSEEN = 'Pull request not confirmed: the change is on a new branch, but no pull request was seen. Refresh to look for it before Retry.';
+  const LIMIT = 'Pull request not confirmed: Refresh to look for it before Retry.';
+  const RETRY_SAVE = 'Retry: Save to main';
+  const RETRY_OPEN = `Retry: ${OPEN}`;
+  /** @type {() => ExecResult} */
+  const ended = () => { throw new Error('the command timed out'); };
+  const keeps = (host, label) => {
+    assert.ok(isCurrent(option(host.render(), 'Wait for you', label)), `${label} stays chosen`);
+    says(host.render(), '1 not saved in flowgauge');
+  };
+
+  // A save the panel's limit ended is not called failed; a Refresh that finds it on main clears it.
+  let main = choiceRead();
+  let saveReply = ended;
+  const save = await projectScene(() => main, { 'settings-save': () => saveReply() });
+  await pick(save, 'Wait for you', 'Always');
+  await press(save, action(save.render(), SAVE));
+  says(save.render(), NOT_CONFIRMED);
+  assert.equal(roleOf(save.render(), NOT_CONFIRMED), 'alert', 'Save not confirmed is an alert');
+  saysNot(save.render(), 'Save failed');
+  keeps(save, 'Always');
+  assert.ok(takesPress(action(save.render(), RETRY_SAVE)), 'Retry of a save is on: saving the same value twice changes nothing');
+  main = choiceRead({ waitForOwner: 'always' }, { wait: [choice('waitForOwner', 'on-screen', 3, 'loosen'), choice('waitForOwner', 'when-needed', 3, 'loosen')] });
+  await press(save, refreshControl(save.render()));
+  saysNot(save.render(), NOT_CONFIRMED);
+  says(save.render(), 'Everything is saved');
+
+  // A refused save names its cause, and Retry sends the same choice.
+  main = choiceRead();
+  saveReply = () => refusedWith(CAUSE);
+  const refused = await projectScene(() => main, { 'settings-save': () => saveReply() });
+  await pick(refused, 'Wait for you', 'Always');
+  await press(refused, action(refused.render(), SAVE));
+  assert.ok(linesOf(refused.render()).some((line) => line.startsWith('Save failed: ') && line.endsWith(CAUSE)), `the cause is drawn: ${linesOf(refused.render()).join(' | ')}`);
+  keeps(refused, 'Always');
+  saveReply = savedReply;
+  await press(refused, action(refused.render(), RETRY_SAVE));
+  isSent(refused, 'settings-save', ['waitForOwner=always'], ['waitForOwner=always']);
+  says(refused.render(), SAVED_LINE);
+
+  // A refused pull request opened nothing, so Retry is on at once.
+  const failed = await projectScene(() => choiceRead(), { 'settings-pull': () => refusedWith(CAUSE) });
+  await pick(failed, 'Wait for you', 'When needed');
+  await press(failed, action(failed.render(), OPEN));
+  assert.ok(linesOf(failed.render()).some((line) => line.startsWith('Pull request failed: ') && line.endsWith(`${CAUSE}. Your choices are kept.`)),
+    `the cause is drawn: ${linesOf(failed.render()).join(' | ')}`);
+  keeps(failed, 'When needed');
+  assert.ok(takesPress(action(failed.render(), RETRY_OPEN)), 'Retry is on after a refused pull request');
+
+  // One that may be open holds Retry until a Refresh has looked for it, so no second one is opened by mistake.
+  for (const [name, reply, text] of /** @type {[string, () => ExecResult, string][]} */ ([
+    ['a branch with no pull request seen', () => printed({ pull: null }), UNSEEN],
+    ["the panel's limit", ended, LIMIT],
+  ])) {
+    const host = await projectScene(() => choiceRead(), { 'settings-pull': reply });
+    await pick(host, 'Wait for you', 'When needed');
+    await press(host, action(host.render(), OPEN));
+    says(host.render(), text);
+    assert.equal(roleOf(host.render(), text), 'alert', `${name}: the result is an alert`);
+    saysNot(host.render(), 'Pull request failed');
+    keeps(host, 'When needed');
+    assert.ok(!takesPress(action(host.render(), RETRY_OPEN)), `${name}: Retry is off before a Refresh`);
+    await press(host, refreshControl(host.render()));
+    keeps(host, 'When needed');
+    const retry = action(host.render(), RETRY_OPEN);
+    assert.ok(takesPress(retry), `${name}: Retry is on once a Refresh has landed`);
+    await press(host, retry);
+    isSent(host, 'settings-pull', ['waitForOwner=when-needed'], ['waitForOwner=when-needed']);
+  }
+
+  // An Undo that opened no pull request, or may have, leaves the save it would undo standing, and is held the same way.
+  const savedAlways = async (/** @type {() => ExecResult} */ undoReply) => {
+    let held = choiceRead();
+    const host = await projectScene(() => held, {
+      'settings-save': () => {
+        held = choiceRead({ waitForOwner: 'always' }, { wait: [choice('waitForOwner', 'on-screen', 3, 'loosen'), choice('waitForOwner', 'when-needed', 3, 'loosen')] });
+        return printed({ saved: REPAIR_COMMIT, undo: true });
+      },
+      'settings-undo': undoReply,
+    });
+    await pick(host, 'Wait for you', 'Always');
+    await press(host, action(host.render(), SAVE));
+    await press(host, action(host.render(), UNDO));
+    isSent(host, 'settings-undo', [REPAIR_COMMIT]);
+    says(host.render(), SAVED_LINE);
+    return host;
+  };
+  const undoRefused = await savedAlways(() => refusedWith(CAUSE));
+  const undoFailed = linesOf(undoRefused.render()).find((line) => line.startsWith('Undo failed: ') && line.endsWith(`${CAUSE}. main is unchanged.`));
+  assert.ok(undoFailed, `the cause is drawn: ${linesOf(undoRefused.render()).join(' | ')}`);
+  assert.equal(roleOf(undoRefused.render(), undoFailed), 'alert', 'Undo failed is an alert');
+  assert.ok(takesPress(action(undoRefused.render(), UNDO)), 'Undo is on after a refused one');
+  for (const [name, reply, text] of /** @type {[string, () => ExecResult, string][]} */ ([
+    ['an Undo branch with no pull request seen', () => printed({ pull: null }),
+      'Undo not confirmed: the change is on a new branch, but no pull request was seen. Refresh to look for it before pressing Undo again.'],
+    ["an Undo the panel's limit ended", ended, 'Undo not confirmed: Refresh to look for it before pressing Undo again.'],
+  ])) {
+    const host = await savedAlways(reply);
+    says(host.render(), text);
+    assert.equal(roleOf(host.render(), text), 'alert', `${name}: the result is an alert`);
+    saysNot(host.render(), 'Undo failed');
+    assert.ok(!takesPress(action(host.render(), UNDO)), `${name}: Undo is off before a Refresh`);
+    await press(host, refreshControl(host.render()));
+    const undo = action(host.render(), UNDO);
+    assert.ok(takesPress(undo), `${name}: Undo is on once a Refresh has landed`);
+    await press(host, undo);
+    isSent(host, 'settings-undo', [REPAIR_COMMIT], [REPAIR_COMMIT]);
+  }
+});
+
+// Claim Q.
+// new behaviour
+test('Settings opened for a project shows that project, and an unread project or an older release says why', async () => {
+  const CAUSE = 'settings: the reader failed';
+  const older = (folder, fields) => seatProject(folder, fields);
+  const read = () => seatRead([
+    choiceProject(),
+    /** @type {any} */ ({ repository: '/repos/broken', folder: 'broken', problem: CAUSE }), // any because an unread project has none of a read one's fields
+    older('RentCottage', { clone: '/clones/RentCottage' }),
+    older('standalone', {}),
+  ]);
+  const openedFor = (folder) => choiceScene(read, {}, /** @type {typeof SETTINGS_VIEW} */ ({ view: 'settings', repository: `/repos/${folder}` }));
+  const currentScopes = (tree) => controlsIn(tree).filter((node) => (labelOf(node) ?? '').endsWith('current scope')).map(labelOf);
+
+  const host = await openedFor('flowgauge');
+  assert.deepEqual(currentScopes(host.render()), ['flowgauge, current scope'], "the project's scope is current at once");
+  for (const line of ['Saves to main in one commit.', 'Running jobs read this at their next review.', 'Running jobs read this at delivery.']) says(host.render(), line);
+  assert.deepEqual(nodesOf(host.render(), 'input'), [], "the machine scope's cap box is not drawn");
+  isSent(host, 'settings-pulls', []);
+
+  const broken = await openedFor('broken');
+  const unread = () => {
+    assert.deepEqual(currentScopes(broken.render()), ['broken, current scope'], 'an unread project keeps its pill');
+    says(broken.render(), `Problem: broken: ${CAUSE}`);
+    assert.deepEqual(nodesOf(broken.render(), 'input'), [], "the machine scope is not drawn in the unread project's place");
+  };
+  unread();
+  await press(broken, refreshControl(broken.render()));
+  unread();
+  assert.deepEqual(commandsOf(broken, 'settings-pulls'), [], 'no pull request is read for an unread project');
+
+  for (const [folder, sentence] of [
+    ['RentCottage', "RentCottage's Home runs a Fabraik release that cannot open settings pull requests from here. Update the Home first."],
+    ['standalone', 'standalone runs a Fabraik release that cannot open settings pull requests from here. Update it first.'],
+  ]) {
+    const old = await openedFor(folder);
+    assert.deepEqual(currentScopes(old.render()), [`${folder}, current scope`], `${folder}'s scope is current`);
+    says(old.render(), 'Saves to main in one commit.');
+    says(old.render(), sentence);
+    for (const heading of ['Review routes', 'Owner gates']) assert.ok(!draws(old.render(), heading), `${folder}: ${heading} is not drawn`);
+    await press(old, refreshControl(old.render()));
+    assert.deepEqual(commandsOf(old, 'settings-pulls'), [], `${folder}: no pull request is read for an older release`);
+  }
+});
+
+// Card #105 review repair R3c. A scope whose project a read no longer lists stays the scope, says so, and shows no other
+// project's settings in its place.
+// new behaviour
+test('a project missing from a Refresh stays the chosen scope and is named as gone, and shows again when it returns', async () => {
+  const GONE = "Problem: flowgauge is no longer among this machine's projects, so its settings are not shown. Choose another scope above.";
+  let projects = [choiceProject(), seatProject('other')];
+  const currentScopes = (tree) => controlsIn(tree).filter((node) => (labelOf(node) ?? '').endsWith('current scope')).map(labelOf);
+  const view = (tree) => ({
+    current: currentScopes(tree),
+    gone: linesOf(tree).includes(GONE),
+    footer: noSeatFooter(tree),
+    inputs: nodesOf(tree, 'input').length,
+    introduced: linesOf(tree).some((line) => line.includes('settings live in its repository')),
+  });
+  const missing = async () => {
+    const host = await projectScene(() => seatRead(projects));
+    projects = [seatProject('other')];
+    await press(host, refreshControl(host.render()));
+    return host;
+  };
+
+  const host = await missing();
+  const stays = view(host.render());
+  const toMachine = controlsIn(host.render()).find((node) => (labelOf(node) ?? '').startsWith('This machine'));
+  const pressable = takesPress(toMachine);
+  if (pressable) await press(host, toMachine);
+  const machine = { pressable, current: currentScopes(host.render()), inputs: nodesOf(host.render(), 'input').length > 0 };
+
+  projects = [choiceProject(), seatProject('other')];
+  const again = await missing();
+  projects = [choiceProject(), seatProject('other')];
+  await press(again, refreshControl(again.render()));
+  const back = view(again.render());
+
+  assert.deepEqual({ stays, machine, back }, {
+    stays: { current: ['flowgauge, current scope'], gone: true, footer: true, inputs: 0, introduced: false },
+    machine: { pressable: true, current: ['This machine, current scope'], inputs: true },
+    back: { current: ['flowgauge, current scope'], gone: false, footer: true, inputs: 0, introduced: true },
+  }, 'the missing project stays the scope with its own line, This machine opens as usual, and the project shows again when a read lists it');
+});
+
+// Claim R.
+// new behaviour
+test('the seats footer is drawn only with a staged seat, a running save or a result, and the header counts every draft', async () => {
+  let main = choiceRead();
+  /** @type {() => void} */
+  let openSave = () => {};
+  const saveGate = new Promise((resolve) => { openSave = () => resolve(undefined); });
+  const host = await projectScene(() => main, {
+    'settings-save': async () => {
+      await saveGate;
+      main = choiceRead({}, {}, { seats: [
+        ...CLAUDE_SEATS.map((seat) => (seat.seat === 'oracle' ? { ...seat, override: { maxTurns: 60, effort: 'medium' }, changed: ['maxTurns', 'effort'] } : seat)),
+        ...CODEX_SEATS.map((seat) => (seat.seat === 'builder' ? { ...seat, override: { model_reasoning_effort: 'low' }, changed: ['model_reasoning_effort'] } : seat)),
+      ] });
+      return printed({ saved: REPAIR_COMMIT });
+    },
+  });
+  const counts = (count) => {
+    const tree = host.render();
+    says(tree, count === 0 ? 'Everything is saved' : `${count} not saved in flowgauge`);
+    const pills = controlsIn(tree).map((node) => labelOf(node) ?? '').filter((label) => label.startsWith('flowgauge, '));
+    assert.deepEqual(pills, [count === 0 ? 'flowgauge, current scope' : `flowgauge, ${count} not saved, current scope`], 'the scope pill counts the same drafts');
+  };
+  assert.ok(noSeatFooter(host.render()), 'with nothing staged no seats footer is drawn');
+  counts(0);
+  await pick(host, 'Wait for you', 'Always');
+  assert.ok(noSeatFooter(host.render()), 'a staged gate draws no seats footer');
+  counts(1);
+
+  await showRuntime(host, 'Claude Code');
+  await openSeat(host, 'oracle');
+  await press(host, control(host.render(), 'Medium'));
+  const staged = host.render();
+  assert.ok(contains(footerOf(staged), control(staged, 'Save 1 seat change to main')), 'a staged seat draws the footer with its Save');
+  counts(2);
+  await showRuntime(host, 'Codex');
+  await openSeat(host, 'builder');
+  await press(host, control(host.render(), 'Low'));
+  counts(3);
+
+  const saving = press(host, control(host.render(), 'Save 2 seat changes to main'));
+  await nextTurn();
+  assert.ok(footerLines(host.render()).includes('Saving to main'), 'the footer says the save runs');
+  openSave();
+  await saving;
+  isSent(host, 'settings-save', ['seat.claude.oracle.effort=medium', 'seat.codex.builder.model_reasoning_effort=low']);
+  assert.ok(footerLines(host.render()).includes(SAVED_LINE), 'the footer holds the receipt with no seat staged');
+  counts(1);
+
+  await openSeat(host, 'architect');
+  await press(host, control(host.render(), 'Low'));
+  counts(2);
+  await press(host, control(footerOf(host.render()), 'Discard'));
+  assert.ok(noSeatFooter(host.render()), 'Discard leaves no seat staged and no result, so no footer');
+  counts(1);
+  await press(host, action(host.render(), 'Discard changes to Owner gates'));
+  assert.ok(isCurrent(option(host.render(), 'Wait for you', 'On screen')), "Discard puts the gate back at main's value");
+  counts(0);
+});
+
+// Add-ons (card #105, plan S4). Expectations are written by hand from the plan's Visual direction and claims table and the
+// settled preview. The stub replies are what `queue.mjs` prints; `branchWork` is the flag settings-pull prints on its own.
+const ADD_REST = 'Open pull request, choose add-on changes';
+const ADD_OPEN = 'Open pull request';
+const ADD_CANCEL = 'Cancel add-on changes';
+const ADD_NOTE = 'Changed by pull request with your sign-off.';
+const ADD_CHOOSE = 'Choose the changes first. Nothing opens until you confirm.';
+const ADD_NONE = 'Change an add-on to open a pull request.';
+const LAST_RUNTIME = 'A project runs at least one runtime. Cross-family review needs both, so it is off.';
+const BRANCH_WORK = 'This draft holds only the settings change. Its checks cannot pass until a job follows "Settings chosen at install" in the update guide on its branch.';
+const ADD_MAIN = { herdr: true, greptile: false, docSweep: true, docsSite: 'local', crossFamilyReview: true, runtimes: ['claude', 'codex'] };
+// Seats with no saved change on main, so a runtime may be turned off.
+const UNSAVED_SEATS = [...CLAUDE_SEATS.map((seat) => ({ ...seat, override: {}, changed: [] })), ...CODEX_SEATS];
+const pending = (number) => `Pull request #${number} opened — Pending (awaiting owner approval). Applied once read back from main.`;
+const addonPull = (number, ...changes) => pullDoc(number, { changes: changes.map(([key, from, to]) => ({ key, from, to })) });
+// The editor's solid control, which is not the button that opens the editor.
+function solidControl(tree, name) {
+  const found = controlsIn(tree).filter((node) => spoken(node) === name && labelOf(node) !== ADD_REST);
+  assert.equal(found.length, 1, `exactly one "${name}" editor control is drawn, found ${found.length}`);
+  return found[0];
+}
+const openEditor = (host) => press(host, action(host.render(), ADD_REST));
+// The strings Add-ons draws as facts, each label then its value, in order.
+function factsOf(tree) {
+  const all = strings(tree);
+  const heading = all.filter((text) => text === 'Add-ons');
+  assert.equal(heading.length, 1, `one Add-ons heading is drawn, found ${heading.length}`);
+  const labels = ['Runtimes', 'Herdr', 'Greptile', 'Docs sweep', 'Docs site', 'Cross-family review'];
+  let at = all.indexOf('Add-ons');
+  const places = labels.map((label) => { at = all.indexOf(label, at + 1); assert.notEqual(at, -1, `the fact "${label}" is drawn after the heading`); return at; });
+  return places.map((place, index) => all.slice(place + 1, places[index + 1] ?? place + 2));
+}
+const factValues = (...values) => values.map((value) => [value]);
+
+// Claim S.
+// new behaviour
+test('Add-ons lists all six settings with Docs site apart from Docs sweep, and one press opens one pull request with every change', async () => {
+  const CAUSE = 'settings: main could not be fetched from origin';
+  const OTHER = pending(9);
+  const OTHER_CHANGES = [['waitForOwner', 'on-screen', 'always'], ['herdr', true, false]];
+  let opened = false;
+  /** @type {() => void} */
+  let openRead = () => {};
+  const readGate = new Promise((resolve) => { openRead = () => resolve(undefined); });
+  const host = await projectScene(() => choiceRead(ADD_MAIN), {
+    'settings-pull': () => { opened = true; return printed({ pull: 7 }); },
+    'settings-pulls': async () => {
+      if (!opened) return printed({ pulls: [addonPull(9, ...OTHER_CHANGES)] });
+      await readGate;
+      return printed({ pulls: [addonPull(7, ['herdr', true, false], ['greptile', false, true], ['docsSite', 'local', 'online']), addonPull(9, ...OTHER_CHANGES)] });
+    },
+  });
+  let tree = host.render();
+  const placeOf = (text) => [...walk(tree)].findIndex(([node]) => flatText(node) === text);
+  const [gates, addons] = ['Owner gates', 'Add-ons'].map(placeOf);
+  assert.ok(gates !== -1 && gates < addons, 'Add-ons stands after Owner gates');
+  says(tree, ADD_NOTE);
+  assert.deepEqual(factsOf(tree), factValues('Claude Code, Codex', 'On', 'Off', 'On', 'Local', 'On'), "the facts are main's values, in order");
+  assert.ok(placeOf(OTHER) > gates && placeOf(OTHER) < addons, 'a pull request that holds a gate key and an add-on key stands in Owner gates');
+  says(tree, ADD_CHOOSE);
+  isSent(host, 'settings-pull');
+
+  await openEditor(host);
+  isSent(host, 'settings-pull');
+  tree = host.render();
+  assert.deepEqual(['Runtimes', 'Herdr', 'Greptile', 'Docs sweep', 'Docs site', 'Cross-family review'].map((group) => optionsOf(tree, group).map(optionName).sort()), [
+    ['Runtimes, Claude Code', 'Runtimes, Codex'], ['Herdr, Off', 'Herdr, On'], ['Greptile, Off', 'Greptile, On'], ['Docs sweep, Off', 'Docs sweep, On'],
+    ['Docs site, Local', 'Docs site, Off', 'Docs site, Online'], ['Cross-family review, Off', 'Cross-family review, On']], 'each setting offers its own choices');
+  for (const group of ['Runtimes', 'Herdr', 'Greptile', 'Docs sweep', 'Docs site', 'Cross-family review']) {
+    for (const node of optionsOf(tree, group)) assert.ok(!isMarked(node), `${optionName(node)} carries no pull request chip`);
+  }
+  assert.ok(isCurrent(option(tree, 'Runtimes', 'Claude Code')) && isCurrent(option(tree, 'Runtimes', 'Codex')), 'both runtimes may be chosen');
+  assert.ok(isCurrent(option(tree, 'Herdr', 'On')) && isCurrent(option(tree, 'Docs site', 'Local')), "main's values are chosen");
+  says(tree, ADD_NONE);
+  assert.ok(isDisabled(solidControl(tree, ADD_OPEN)), 'the solid control is off while nothing differs');
+  action(tree, ADD_CANCEL);
+
+  await pick(host, 'Herdr', 'Off');
+  await pick(host, 'Greptile', 'On');
+  await pick(host, 'Docs site', 'Online');
+  tree = host.render();
+  assert.ok(flatText(tree).includes('Herdr: On to Off. Greptile: Off to On. Docs site: Local to Online.'), 'the changes are named in the order of the facts');
+  assert.deepEqual(factsOf(tree), factValues('Claude Code, Codex', 'On', 'Off', 'On', 'Local', 'On'), 'the facts still read main');
+  says(tree, '3 not saved in flowgauge');
+  assert.deepEqual(controlsIn(tree).map((node) => labelOf(node) ?? '').filter((label) => label.startsWith('flowgauge, ')), ['flowgauge, 3 not saved, current scope'],
+    'the scope pill counts each changed add-on');
+  isSent(host, 'settings-pull');
+  const solid = solidControl(tree, 'Open pull request with 3 changes');
+  assert.ok(takesPress(solid), 'the solid control is on once something differs');
+
+  const opening = press(host, solid);
+  await settleTurns();
+  isSent(host, 'settings-pull', ['herdr=false', 'greptile=true', 'docsSite=online']);
+  isSent(host, 'settings-save');
+  says(host.render(), 'Opening the pull request');
+  openRead();
+  await opening;
+  tree = host.render();
+  saysNot(tree, 'Opening the pull request');
+  assert.deepEqual(optionsOf(tree, 'Herdr'), [], 'the editor closes');
+  action(tree, ADD_REST);
+  says(tree, 'Everything is saved');
+  says(tree, ADD_CHOOSE);
+  says(tree, pending(7));
+  assert.ok(flatText(tree).includes('Herdr: On to Off. Greptile: Off to On. Docs site: Local to Online.'), 'the pull line names its changes with the same words');
+  const place = [...walk(tree)].findIndex(([node]) => flatText(node) === pending(7));
+  assert.ok(place > [...walk(tree)].findIndex(([node]) => flatText(node) === 'Add-ons'), 'the pull line stands in Add-ons');
+  await press(host, action(tree, 'View pull request #7'));
+  assert.deepEqual(host.opened, ['https://github.com/standin/settings/pull/7'], 'the link opens exactly the address the read gave');
+
+  // A refused pull request keeps the editor and its changes and offers Retry.
+  const failed = await projectScene(() => choiceRead(ADD_MAIN), { 'settings-pull': () => refusedWith(CAUSE) });
+  await openEditor(failed);
+  await pick(failed, 'Herdr', 'Off');
+  await press(failed, solidControl(failed.render(), 'Open pull request with 1 change'));
+  tree = failed.render();
+  assert.ok(linesOf(tree).some((line) => line.startsWith('Pull request failed: ') && line.endsWith(`${CAUSE}. Your choices are kept.`)), `the cause is drawn: ${linesOf(tree).join(' | ')}`);
+  assert.ok(isCurrent(option(tree, 'Herdr', 'Off')), 'the editor keeps its choice');
+  assert.ok(flatText(tree).includes('Herdr: On to Off.'), 'the editor keeps its change');
+  await press(failed, action(tree, 'Retry'));
+  isSent(failed, 'settings-pull', ['herdr=false'], ['herdr=false']);
+});
+
+// Card #105 review repair, claim P for Add-ons: the editor draws its own Retry, held as the one in Owner gates is.
+// new behaviour
+test("an add-ons pull request that may be open holds the editor's Retry until a Refresh has looked for it", async () => {
+  const UNSEEN = 'Pull request not confirmed: the change is on a new branch, but no pull request was seen. Refresh to look for it before Retry.';
+  const LIMIT = 'Pull request not confirmed: Refresh to look for it before Retry.';
+  const RETRY = 'Retry: Open pull request';
+  /** @type {() => ExecResult} */
+  const ended = () => { throw new Error('the command timed out'); };
+  for (const [name, reply, text] of /** @type {[string, () => ExecResult, string][]} */ ([
+    ['a branch with no pull request seen', () => printed({ pull: null }), UNSEEN],
+    ["the panel's limit", ended, LIMIT],
+  ])) {
+    const host = await projectScene(() => choiceRead(ADD_MAIN), { 'settings-pull': reply });
+    await openEditor(host);
+    await pick(host, 'Herdr', 'Off');
+    await press(host, solidControl(host.render(), 'Open pull request with 1 change'));
+    says(host.render(), text);
+    assert.equal(roleOf(host.render(), text), 'alert', `${name}: the result is an alert`);
+    assert.ok(isCurrent(option(host.render(), 'Herdr', 'Off')), `${name}: the editor is open and Herdr, Off stays chosen`);
+    assert.ok(!takesPress(action(host.render(), RETRY)), `${name}: Retry is off before a Refresh`);
+    isSent(host, 'settings-pull', ['herdr=false']);
+    await press(host, refreshControl(host.render()));
+    assert.ok(isCurrent(option(host.render(), 'Herdr', 'Off')), `${name}: Herdr, Off stays chosen after the Refresh`);
+    const retry = action(host.render(), RETRY);
+    assert.ok(takesPress(retry), `${name}: Retry is on once a Refresh has landed`);
+    isSent(host, 'settings-pull', ['herdr=false']);
+    await press(host, retry);
+    isSent(host, 'settings-pull', ['herdr=false'], ['herdr=false']);
+  }
+});
+
+// Card #105 review repair R5b: a Refresh that could not read every pull request it lists has not looked for the one that may
+// be open, so it releases no held Retry or Undo.
+// new behaviour
+test('a Refresh that could not read every listed pull request holds an unconfirmed press until one does', async () => {
+  const UNSEEN = 'not confirmed: the change is on a new branch, but no pull request was seen. Refresh to look for it before';
+  const RETRY_LINE = `Pull request ${UNSEEN} Retry.`;
+  const observed = {};
+  for (const [name, { command, operand, before, kept, pressed, held, line }] of /** @type {[string, { command: string, operand: string, before: (host: any) => Promise<void>, kept: [string, string], pressed: (tree: any) => any, held: string, line: string }][]} any because the stand-in host and trees are the test's own loose objects */ ([
+    ['Owner gates', {
+      command: 'settings-pull', operand: 'waitForOwner=when-needed', before: (host) => pick(host, 'Wait for you', 'When needed'), kept: ['Wait for you', 'When needed'],
+      pressed: (tree) => action(tree, OPEN), held: `Retry: ${OPEN}`, line: RETRY_LINE,
+    }],
+    ['Add-ons', {
+      command: 'settings-pull', operand: 'herdr=false', before: async (host) => { await openEditor(host); await pick(host, 'Herdr', 'Off'); }, kept: ['Herdr', 'Off'],
+      pressed: (tree) => solidControl(tree, 'Open pull request with 1 change'), held: 'Retry: Open pull request', line: RETRY_LINE,
+    }],
+    ['Undo', {
+      command: 'settings-undo', operand: REPAIR_COMMIT, before: async (host) => { await pick(host, 'Wait for you', 'Always'); await press(host, action(host.render(), SAVE)); }, kept: ['Wait for you', 'Always'],
+      pressed: (tree) => action(tree, UNDO), held: UNDO, line: `Undo ${UNSEEN} pressing Undo again.`,
+    }],
+  ])) {
+    let main = choiceRead(ADD_MAIN);
+    /** @type {object[]} */
+    let listing = [];
+    const host = await projectScene(() => main, {
+      'settings-save': () => {
+        main = choiceRead({ ...ADD_MAIN, waitForOwner: 'always' }, { wait: [choice('waitForOwner', 'on-screen', 3, 'loosen'), choice('waitForOwner', 'when-needed', 3, 'loosen')] });
+        return printed({ saved: REPAIR_COMMIT, undo: true });
+      },
+      [command]: () => printed({ pull: null }),
+      'settings-pulls': () => printed({ pulls: listing }),
+    });
+    const now = () => {
+      const tree = host.render();
+      return {
+        takesPress: takesPress(action(tree, held)), saysNotConfirmed: draws(tree, line), kept: isCurrent(option(tree, ...kept)),
+        sent: commandsOf(host, command).map(({ args }) => args.slice(3, -2)),
+      };
+    };
+    await before(host);
+    await press(host, pressed(host.render()));
+    const ended = now();
+    listing = [{ number: 9, problem: 'settings: pull request #9 could not be read' }];
+    await press(host, refreshControl(host.render()));
+    const unread = now();
+    // The same pull request read whole proposes another setting, so it is not the one that may be open.
+    listing = [pullDoc(9)];
+    await press(host, refreshControl(host.render()));
+    const whole = takesPress(action(host.render(), held));
+    await press(host, action(host.render(), held));
+    observed[name] = { operand, ended, unread, whole, again: now().sent };
+  }
+  const holding = (operand) => ({ takesPress: false, saysNotConfirmed: true, kept: true, sent: [[operand]] });
+  assert.deepEqual(observed, Object.fromEntries([['Owner gates', 'waitForOwner=when-needed'], ['Add-ons', 'herdr=false'], ['Undo', REPAIR_COMMIT]].map(([name, operand]) => [name, {
+    operand, ended: holding(operand), unread: holding(operand), whole: true, again: [[operand], [operand]],
+  }])), 'only a Refresh that read every listed pull request lets the press be made again');
+});
+
+// Card #105 review repair R5b: discarding a choice does not release its unconfirmed press, so a Refresh that could not read
+// every listed pull request still holds it and choosing the same value again cannot send it twice.
+// new behaviour
+test('a discarded choice whose press is unconfirmed is still held when a Refresh could not read every listed pull request', async () => {
+  const RETRY = `Retry: ${OPEN}`;
+  let listing = [];
+  const host = await projectScene(() => choiceRead(ADD_MAIN), {
+    'settings-pull': () => printed({ pull: null }),
+    'settings-pulls': () => printed({ pulls: listing }),
+  });
+  await pick(host, 'Wait for you', 'When needed');
+  await press(host, action(host.render(), OPEN));
+  await press(host, action(host.render(), 'Discard changes to Owner gates'));
+  assert.ok(isCurrent(option(host.render(), 'Wait for you', 'On screen')), "Discard puts the gate back at main's value");
+  listing = [{ number: 9, problem: 'settings: pull request #9 could not be read' }];
+  await press(host, refreshControl(host.render()));
+  await pick(host, 'Wait for you', 'When needed');
+  const tree = host.render();
+  assert.ok(!takesPress(action(tree, RETRY)), 'the control that opens the pull request takes no press');
+  assert.ok(draws(tree, 'Pull request not confirmed: the change is on a new branch, but no pull request was seen. Refresh to look for it before Retry.'), 'the not-confirmed Retry line is drawn');
+  assert.equal(commandsOf(host, 'settings-pull').length, 1, 'settings-pull was sent once');
+  listing = [pullDoc(9)];
+  await press(host, refreshControl(host.render()));
+  assert.ok(takesPress(action(host.render(), RETRY)), 'a Refresh that read every listed pull request releases the press');
+  await press(host, action(host.render(), RETRY));
+  assert.equal(commandsOf(host, 'settings-pull').length, 2, 'settings-pull was sent a second time');
+});
+
+// Claim T.
+// new behaviour
+test('a project keeps one runtime, and one runtime turns cross-family review off in the same pull request', async () => {
+  const host = await projectScene(() => choiceRead(ADD_MAIN, {}, { seats: UNSAVED_SEATS }), { 'settings-pull': () => printed({ pull: 7 }) });
+  await openEditor(host);
+  let tree = host.render();
+  assert.ok(!isDisabled(option(tree, 'Cross-family review', 'On')), 'with both runtimes cross-family review may be chosen');
+  saysNot(tree, LAST_RUNTIME);
+
+  await pick(host, 'Runtimes', 'Claude Code');
+  tree = host.render();
+  assert.ok(!isCurrent(option(tree, 'Runtimes', 'Claude Code')) && isCurrent(option(tree, 'Runtimes', 'Codex')), 'Claude Code is turned off');
+  says(tree, LAST_RUNTIME);
+  assert.ok(isCurrent(option(tree, 'Cross-family review', 'Off')), 'one runtime turns cross-family review off');
+  assert.ok(isDisabled(option(tree, 'Cross-family review', 'On')), 'and its On cannot be chosen');
+  assert.ok(flatText(tree).includes('Runtimes: Claude Code, Codex to Codex. Cross-family review: On to Off.'), 'both changes are named');
+  solidControl(tree, 'Open pull request with 2 changes');
+  const last = option(tree, 'Runtimes', 'Codex');
+  if (!isDisabled(last) && called(last, 'on_change').length > 0) await press(host, last);
+  assert.ok(isCurrent(option(host.render(), 'Runtimes', 'Codex')), 'the only runtime left takes no press');
+  says(host.render(), LAST_RUNTIME);
+
+  // The runtime back on leaves cross-family review off until it is chosen.
+  await pick(host, 'Runtimes', 'Claude Code');
+  tree = host.render();
+  saysNot(tree, LAST_RUNTIME);
+  assert.ok(isCurrent(option(tree, 'Cross-family review', 'Off')) && !isDisabled(option(tree, 'Cross-family review', 'On')), 'cross-family review stays off but may be chosen');
+  assert.ok(flatText(tree).includes('Cross-family review: On to Off.') && !flatText(tree).includes('Runtimes:'), 'only cross-family review differs');
+  solidControl(tree, 'Open pull request with 1 change');
+
+  await pick(host, 'Runtimes', 'Claude Code');
+  isSent(host, 'settings-pull');
+  await press(host, solidControl(host.render(), 'Open pull request with 2 changes'));
+  isSent(host, 'settings-pull', ['runtimes=codex', 'crossFamilyReview=false']);
+  action(host.render(), ADD_REST);
+
+  // Each form of the runtimes argument, with cross-family review off on main and left alone.
+  for (const [runtimes, toggled, sent] of /** @type {[string[], string, string][]} */ ([
+    [['claude'], 'Codex', 'runtimes=claude,codex'],
+    [['claude', 'codex'], 'Codex', 'runtimes=claude'],
+  ])) {
+    const scene = await projectScene(() => choiceRead({ ...ADD_MAIN, runtimes, crossFamilyReview: false }, {}, { seats: UNSAVED_SEATS }), { 'settings-pull': () => printed({ pull: 7 }) });
+    await openEditor(scene);
+    if (runtimes.length === 1) says(scene.render(), LAST_RUNTIME);
+    await pick(scene, 'Runtimes', toggled);
+    tree = scene.render();
+    assert.ok(isCurrent(option(tree, 'Cross-family review', 'Off')), 'cross-family review is off');
+    await press(scene, solidControl(tree, 'Open pull request with 1 change'));
+    isSent(scene, 'settings-pull', [sent]);
+  }
+});
+
+// Card #105 review repair R3b. A runtime with a saved seat change on main stays on while the editor is open, and the editor
+// names the seats to reset first; one that is off on main can always be turned on.
+// new behaviour
+test('a runtime stays on in the add-ons editor while a seat of it holds a saved change, and the editor names the seats', async () => {
+  const withSaved = (claude, codex) => [
+    ...CLAUDE_SEATS.map((seat) => ({ ...seat, override: claude.includes(seat.seat) ? { maxTurns: 60 } : {}, changed: claude.includes(seat.seat) ? ['maxTurns'] : [] })),
+    ...CODEX_SEATS.map((seat) => ({ ...seat, override: codex.includes(seat.seat) ? { model_reasoning_effort: 'low' } : {}, changed: codex.includes(seat.seat) ? ['model_reasoning_effort'] : [] })),
+  ];
+  const stays = (name, seats) => `${name} stays on while it has saved seat changes: ${seats}. Reset each to its default first.`;
+  /** @param {(host: any) => Promise<void>} [before] any because the stand-in host is the test's own loose object */
+  const observed = async (values, seats, before) => {
+    const host = await projectScene(() => choiceRead(values, {}, { seats }));
+    await before?.(host);
+    await openEditor(host);
+    const tree = host.render();
+    return {
+      claudeHeld: isDisabled(option(tree, 'Runtimes', 'Claude Code')),
+      codexHeld: isDisabled(option(tree, 'Runtimes', 'Codex')),
+      lines: linesOf(tree).filter((line) => line.includes('stays on while it has saved seat changes')),
+    };
+  };
+  const seen = {
+    claude: await observed(ADD_MAIN, withSaved(['architect', 'oracle'], [])),
+    codex: await observed(ADD_MAIN, withSaved([], ['builder'])),
+    both: await observed(ADD_MAIN, withSaved(['oracle'], ['architect', 'builder'])),
+    neither: await observed(ADD_MAIN, withSaved([], [])),
+    // The saved override stays while its reset is only staged.
+    staged: await observed(ADD_MAIN, withSaved(['oracle'], []), async (host) => {
+      await showRuntime(host, 'Claude Code');
+      await openSeat(host, 'oracle');
+      await press(host, control(host.render(), 'Reset to default'));
+    }),
+    // A runtime that is off on main may be turned on, whatever its seats hold.
+    off: await observed({ ...ADD_MAIN, runtimes: ['codex'], crossFamilyReview: false }, withSaved(['oracle'], [])),
+  };
+
+  assert.deepEqual(seen, {
+    claude: { claudeHeld: true, codexHeld: false, lines: [stays('Claude Code', 'architect, oracle')] },
+    codex: { claudeHeld: false, codexHeld: true, lines: [stays('Codex', 'builder')] },
+    both: { claudeHeld: true, codexHeld: true, lines: [stays('Claude Code', 'oracle'), stays('Codex', 'architect, builder')] },
+    neither: { claudeHeld: false, codexHeld: false, lines: [] },
+    staged: { claudeHeld: true, codexHeld: false, lines: [stays('Claude Code', 'oracle')] },
+    off: { claudeHeld: false, codexHeld: true, lines: [] },
+  }, 'a runtime takes no press while it is on with a saved seat change, and the line names those seats');
+});
+
+// Card #105 review repair R5d: main may come to hold a seat change of a runtime whose removal is staged; that runtime then
+// stays on, so the removal goes and the other staged changes stay.
+// new behaviour
+test('a staged runtime removal goes when main comes to hold a seat change of that runtime', async () => {
+  const savedOn = (runtime, override) => UNSAVED_SEATS.map((seat) => (
+    seat.runtime === runtime && seat.seat === 'builder' ? { ...seat, override, changed: Object.keys(override) } : seat));
+  const afterRefresh = async (seats) => {
+    let main = choiceRead(ADD_MAIN, {}, { seats: UNSAVED_SEATS });
+    const host = await projectScene(() => main, { 'settings-pull': () => printed({ pull: 7 }) });
+    await openEditor(host);
+    await pick(host, 'Runtimes', 'Codex');
+    await pick(host, 'Herdr', 'Off');
+    solidControl(host.render(), 'Open pull request with 3 changes');
+    main = choiceRead(ADD_MAIN, {}, { seats });
+    await press(host, refreshControl(host.render()));
+    const tree = host.render();
+    const chosen = ['Runtimes', 'Herdr', 'Cross-family review'].flatMap((group) => optionsOf(tree, group)).filter(isCurrent).map(optionName).sort();
+    const [solid] = controlsIn(tree).filter((node) => /^Open pull request with \d+ changes?$/.test(spoken(node)));
+    assert.ok(solid, 'the solid control offers what is still staged');
+    await press(host, solid);
+    return {
+      chosen, namesRuntimes: flatText(tree).includes('Runtimes:'),
+      stays: linesOf(tree).filter((line) => line.includes('stays on while it has saved seat changes')),
+      sent: commandsOf(host, 'settings-pull').map(({ args }) => args.slice(3, -2)),
+    };
+  };
+  assert.deepEqual({
+    codexSeat: await afterRefresh(savedOn('codex', { model_reasoning_effort: 'low' })),
+    claudeSeat: await afterRefresh(savedOn('claude', { maxTurns: 60 })),
+  }, {
+    codexSeat: {
+      chosen: ['Cross-family review, Off', 'Herdr, Off', 'Runtimes, Claude Code', 'Runtimes, Codex'], namesRuntimes: false,
+      stays: ['Codex stays on while it has saved seat changes: builder. Reset each to its default first.'], sent: [['herdr=false', 'crossFamilyReview=false']],
+    },
+    claudeSeat: {
+      chosen: ['Cross-family review, Off', 'Herdr, Off', 'Runtimes, Claude Code'], namesRuntimes: true,
+      stays: ['Claude Code stays on while it has saved seat changes: builder. Reset each to its default first.'], sent: [['runtimes=claude', 'herdr=false', 'crossFamilyReview=false']],
+    },
+  }, 'a saved Codex seat change drops the staged removal of Codex alone, and one of a Claude Code seat leaves it');
+});
+
+// Card #105 review repair R5g: a control that is off takes no keyboard, so opening the editor gives it to the first toggle
+// that takes a press, and a press that changes which toggle is first does not move it.
+// new behaviour
+test('opening the add-ons editor gives the keyboard to its first toggle that takes a press', async () => {
+  const savedOn = (...runtimes) => UNSAVED_SEATS.map((seat) => {
+    const override = seat.runtime === 'claude' ? { maxTurns: 60 } : { model_reasoning_effort: 'low' };
+    return runtimes.includes(seat.runtime) && seat.seat === 'builder' ? { ...seat, override, changed: Object.keys(override) } : seat;
+  });
+  const CLAUDE_ONLY = { ...ADD_MAIN, runtimes: ['claude'], crossFamilyReview: false };
+  const claudeSeats = UNSAVED_SEATS.filter(({ runtime }) => runtime === 'claude');
+  const opened = async (values, seats) => {
+    const host = await choiceScene(() => choiceRead(values, {}, { seats }), {}, SETTINGS_OVERLAY);
+    await openProject(host, 'flowgauge');
+    await openEditor(host);
+    return host;
+  };
+  // Each control that holds the keyboard, and whether it is off.
+  const holders = (host) => focusablesIn(host.render()).filter(trackedFocused).map((node) => `${optionName(node)}${isDisabled(node) ? ' (off)' : ''}`);
+  const afterPress = async (host, label) => { await pick(host, 'Runtimes', label); return holders(host); };
+
+  const both = await opened(ADD_MAIN, UNSAVED_SEATS);
+  const claudeSaved = await opened(ADD_MAIN, savedOn('claude'));
+  const claudeOnly = await opened(CLAUDE_ONLY, claudeSeats);
+  const bothSaved = await opened(ADD_MAIN, savedOn('claude', 'codex'));
+  const draft = await opened(ADD_MAIN, UNSAVED_SEATS);
+  await pick(draft, 'Runtimes', 'Claude Code');
+  await draft.press('escape');
+  await openEditor(draft);
+  const opening = { both: holders(both), claudeSaved: holders(claudeSaved), claudeOnly: holders(claudeOnly), bothSaved: holders(bothSaved), draft: holders(draft) };
+  const pressed = {
+    both: await afterPress(both, 'Claude Code'),
+    claudeSaved: await afterPress(claudeSaved, 'Codex'),
+    // Codex on lets Claude Code be turned off, so it becomes the first toggle that takes a press.
+    claudeOnly: await afterPress(claudeOnly, 'Codex'),
+  };
+  assert.deepEqual({ opening, pressed }, {
+    opening: {
+      both: ['Runtimes, Claude Code'], claudeSaved: ['Runtimes, Codex'], claudeOnly: ['Runtimes, Codex'], bothSaved: ['Herdr, On'], draft: ['Runtimes, Claude Code'],
+    },
+    pressed: { both: ['Runtimes, Claude Code'], claudeSaved: ['Runtimes, Codex'], claudeOnly: ['Runtimes, Codex'] },
+  }, 'the keyboard is on the first toggle that takes a press, and stays on it through its own press');
+});
+
+// Claim U.
+// new behaviour
+test('the add-ons editor opens nothing until confirmed, and Esc closes it and returns focus to its button', async () => {
+  const host = await choiceScene(() => choiceRead(ADD_MAIN), { 'settings-pull': () => printed({ pull: 7 }) }, SETTINGS_OVERLAY);
+  await openProject(host, 'flowgauge');
+  const tree = host.render();
+  action(tree, ADD_REST);
+  says(tree, ADD_CHOOSE);
+  isSent(host, 'settings-pull');
+
+  await openEditor(host);
+  isSent(host, 'settings-pull');
+  assert.equal(optionsOf(host.render(), 'Herdr').length, 2, 'the press opens the editor');
+  says(host.render(), ADD_NONE);
+
+  // Cancel drops the changes, closes the editor and gives its button the keyboard.
+  await pick(host, 'Herdr', 'Off');
+  await press(host, action(host.render(), ADD_CANCEL));
+  assert.deepEqual(optionsOf(host.render(), 'Herdr'), [], 'Cancel closes the editor');
+  says(host.render(), ADD_CHOOSE);
+  says(host.render(), 'Everything is saved');
+  assert.ok(trackedFocused(action(host.render(), ADD_REST)), 'Cancel gives the button the keyboard');
+  await openEditor(host);
+  assert.ok(isCurrent(option(host.render(), 'Herdr', 'On')), 'the dropped change is gone');
+  says(host.render(), ADD_NONE);
+
+  // Esc closes the editor and keeps its changes; a second Esc closes the overlay.
+  await pick(host, 'Herdr', 'Off');
+  await host.press('escape');
+  assert.deepEqual(optionsOf(host.render(), 'Herdr'), [], 'Esc closes the editor');
+  assert.deepEqual(host.closedOverlays, [], 'and leaves the overlay open');
+  assert.ok(trackedFocused(action(host.render(), ADD_REST)), 'Esc gives the button the keyboard');
+  says(host.render(), '1 change chosen, not sent yet.');
+  says(host.render(), '1 not saved in flowgauge');
+  isSent(host, 'settings-pull');
+  await host.press('escape');
+  assert.deepEqual(host.closedOverlays, ['overlay-3'], 'the next Esc closes the overlay');
+
+  // The changes were kept, and only the second press of the solid control sends them.
+  await openEditor(host);
+  assert.ok(isCurrent(option(host.render(), 'Herdr', 'Off')), 'the kept change is chosen again');
+  assert.ok(flatText(host.render()).includes('Herdr: On to Off.'), 'and named');
+  isSent(host, 'settings-pull');
+  await press(host, solidControl(host.render(), 'Open pull request with 1 change'));
+  isSent(host, 'settings-pull', ['herdr=false']);
+
+  // Opening the editor collapses an open seat, and opening a seat closes the editor.
+  const seats = await projectScene(() => choiceRead(ADD_MAIN));
+  await showRuntime(seats, 'Claude Code');
+  await openSeat(seats, 'oracle');
+  assert.equal(collapsesIn(seats.render()).length, 1, 'oracle is open');
+  await openEditor(seats);
+  assert.deepEqual(collapsesIn(seats.render()), [], 'opening the editor collapses the seat');
+  assert.equal(optionsOf(seats.render(), 'Herdr').length, 2, 'and the editor is open');
+  await openSeat(seats, 'architect');
+  assert.deepEqual(optionsOf(seats.render(), 'Herdr'), [], 'opening a seat closes the editor');
+  assert.equal(collapsesIn(seats.render()).length, 1, 'and the seat is open');
+});
+
+// Card #105 review repair R3c. Esc closes the add-ons editor while a write runs and leaves the keyboard on the Settings view,
+// as the button it would return to takes no press then; with no write it returns to that button, as Cancel does.
+// new behaviour
+test('leaving the add-ons editor while a write runs gives the keyboard to the Settings view', async () => {
+  /** @type {() => void} */
+  let openSave = () => {};
+  const saveGate = new Promise((resolve) => { openSave = () => resolve(undefined); });
+  const host = await choiceScene(() => choiceRead(ADD_MAIN), { 'settings-save': async () => { await saveGate; return printed({ saved: REPAIR_COMMIT }); } }, SETTINGS_OVERLAY);
+  const holders = () => {
+    const tree = host.render();
+    return {
+      settings: trackedFocused(nodeWithId(tree, SETTINGS_TRAP_ID)),
+      openButton: trackedFocused(action(tree, ADD_REST)),
+      editorOpen: optionsOf(tree, 'Herdr').length > 0,
+    };
+  };
+
+  // With no write running, Esc and Cancel both give the Open pull request button the keyboard.
+  await openProject(host, 'flowgauge');
+  const idle = {};
+  await openEditor(host);
+  await host.press('escape');
+  idle.esc = holders();
+  await openEditor(host);
+  await press(host, action(host.render(), ADD_CANCEL));
+  idle.cancel = holders();
+
+  // A seat save running: Cancel takes no press, and Esc closes the editor and gives the Settings view the keyboard.
+  await showRuntime(host, 'Claude Code');
+  await openSeat(host, 'oracle');
+  await press(host, control(host.render(), 'Medium'));
+  await openEditor(host);
+  const saving = press(host, saveControl(host.render()));
+  await nextTurn();
+  const writing = { cancelHeld: isDisabled(action(host.render(), ADD_CANCEL)) };
+  await host.press('escape');
+  writing.esc = holders();
+  openSave();
+  await saving;
+
+  assert.deepEqual({ idle, writing }, {
+    idle: { esc: { settings: false, openButton: true, editorOpen: false }, cancel: { settings: false, openButton: true, editorOpen: false } },
+    writing: { cancelHeld: true, esc: { settings: true, openButton: false, editorOpen: false } },
+  }, 'Esc while a write runs gives the Settings view the keyboard, and with no write the Open pull request button');
+});
+
+// Claim V.
+// new behaviour
+test("an adopter's add-on pull request says its branch needs more work on its opening receipt only", async () => {
+  const opens = async (/** @type {object} */ reply) => {
+    let opened = false;
+    const host = await projectScene(() => choiceRead(ADD_MAIN), {
+      'settings-pull': () => { opened = true; return printed(reply); },
+      'settings-pulls': () => printed({ pulls: opened ? [addonPull(7, ['herdr', true, false])] : [] }),
+    });
+    await openEditor(host);
+    await pick(host, 'Herdr', 'Off');
+    await press(host, solidControl(host.render(), 'Open pull request with 1 change'));
+    isSent(host, 'settings-pull', ['herdr=false']);
+    return host;
+  };
+  const lineIndex = (tree, text) => linesOf(tree).findIndex((line) => line.includes(text));
+
+  // With the flag, the line stands under its pull line, and the automatic read after the opening keeps it.
+  const host = await opens({ pull: 7, branchWork: true });
+  let tree = host.render();
+  says(tree, pending(7));
+  assert.ok(lineIndex(tree, BRANCH_WORK) !== -1, `the branch work line is drawn: ${linesOf(tree).join(' | ')}`);
+  assert.ok(lineIndex(tree, BRANCH_WORK) > lineIndex(tree, pending(7)), 'under the pull line');
+
+  // A Refresh while the pull request is still pending removes it.
+  await press(host, refreshControl(tree));
+  tree = host.render();
+  says(tree, pending(7));
+  assert.equal(lineIndex(tree, BRANCH_WORK), -1, 'a Refresh removes the branch work line');
+
+  // A view opened again never draws it.
+  await host.reopen();
+  await openProject(host, 'flowgauge');
+  says(host.render(), pending(7));
+  assert.equal(lineIndex(host.render(), BRANCH_WORK), -1, 'a reopened view does not draw the line');
+
+  // A reply without the flag never does.
+  const plain = await opens({ pull: 7 });
+  says(plain.render(), pending(7));
+  assert.equal(lineIndex(plain.render(), BRANCH_WORK), -1, 'no flag, no line');
 });
 
 // Views over the window. The expectations are written by hand from card #858's criteria 1 and 5 (the workflow makes no

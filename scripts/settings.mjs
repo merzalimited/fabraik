@@ -4,16 +4,20 @@
 // request's settings change past Tier 2, or saves this machine's Herdr job cap to its lead file.
 // `state`: reads the shared cap, fetches origin's main, then prints one JSON line, `{ readAt, cap, schema, project }`: the cap,
 // or `{ "problem": <cause> }` where it cannot be read, the settings schema and fetched main's project settings and seat
-// values. Exit 0 when printed; 1, with only `{ cap }` on stdout, when main cannot be fetched or read, the reason on stderr.
+// values, with `choices`: each value the Queue panel offers that main does not already hold, as `{ key, value, tier,
+// direction }` from the classifier, null for the key left out. Exit 0 when printed; 1, with only `{ cap }` on
+// stdout, when main cannot be fetched or read, the reason on stderr.
 // No refusal quotes the lead file or the settings file, which can hold a private value pasted into the wrong field.
-// `main` and `state` take `--project=<name> --clone=<path>` together, to act on that enrolled project's clone of the
-// working Home in place of this one.
+// `main`, `state`, `pull`, `undo` and `status` take `--project=<name> --clone=<path>` together, to act on that enrolled
+// project's clone of the working Home in place of this one. They then run none of the project's code but the pre-push hook
+// and push gate that judge a `main` save: its hooks are off, this copy's classifier judges a pull request's change in
+// place of its main's, and the `status` and `undo` commands they print carry the pair. A clone whose origin git sends
+// to another repository than the listed one, by a URL rewrite, exits 1 before any fetch or write.
 // `main`: settings-save.mjs owns the save. Step lines go to stderr; stdout is exactly `Saved to main as <commit>` or
 // `Nothing to save`. Exit 0 when saved or nothing changes; 1 when the batch is refused, the save fails or its landing
 // cannot be confirmed, the reason on stderr.
-// `pull`: settings-save.mjs owns the proposal, of this repository's main only, with no seat address. Step lines go to
-// stderr; stdout lists each change and its effect, then one outcome. Exit 0 when the draft pull request is opened and its
-// head read back; 1 when the batch is refused, the push fails, or no pull request or head is confirmed.
+// `pull`: settings-save.mjs owns the proposal, with no seat address. Step lines go to stderr; stdout lists each
+// change and its effect, then one outcome. Exit 0 when the draft pull request is opened and its head read back; 1 when the batch is refused, the push fails, or no pull request or head is confirmed.
 // `undo`: settings-save.mjs owns the undo of one tightening a `main` save recorded, which that save names on stderr; the
 // commit must be a one-parent commit of main's history whose `Settings-Prior` lines are genuine tightenings main still
 // holds. It opens a draft pull request restoring only those keys' prior values, with the pull's outcomes and exit codes;
@@ -21,10 +25,18 @@
 // `status`: reads pull request <n> of origin's repository, based on main, through origin pinned as `pull` pins it and main
 // fetched now, never moving origin/main, and fetches its head into a private ref, which must be the head GitHub reports.
 // settingsProposal in settings-state.mjs measures its change. stdout lists each changed key's old and new value, then
-// `Pull request #<n>: <status>`: pending with its hold (owed or approved with its head and policy, or none), applied,
-// merged-not-read-back or closed, exit 0; or no-settings-change, exit 1. It prints no approval command. A failed or
+// `Pull request #<n>: <status>`: pending with its hold (owed or approved with its head and policy, none or unknown), applied,
+// merged-not-read-back or closed, exit 0; or no-settings-change, exit 1. For an enrolled project whose own main carries a
+// settings classifier other than this copy's, the hold is unknown, no approval is read, and the pending line is followed by
+// one line saying that main decides whether an approval is needed. It prints no approval command. A failed or
 // refused read exits 1 with the reason on stderr and nothing on stdout; a private ref it could not remove is named on
-// stderr and turns the exit to 1.
+// stderr and turns the exit to 1. With `--json`, stdout is one line in place of that text, with the same exit codes:
+// `{ number, url, state, hold, changes }`, where `url` is built from origin and <n>, `state` is the status, `hold` is
+// owed, approved, none or unknown, or null where the pull request is not pending, and `changes` lists `{ key, from, to }`.
+// `status --json` alone fetches nothing and prints `{ "repository", "pulls": [<n>, ...] }`, `repository` being
+// `https://<host>/<owner>/<name>` as the links above are built, and the numbers newest first: the open pull requests from
+// origin's repository into main whose branch is one `pull` names. Exit 1, with nothing on stdout, where GitHub's list
+// cannot be read or is not whole.
 // `approve-settings`: approveSettings in merge-evidence.mjs writes the fabraik/owner-settings commit status on <head>
 // only where open pull request <n> of origin's repository is at <head>, based on main, and carries a settings change past
 // Tier 2 whose policy, as fetched main gives it now, is <base>, and not where that approval is already the latest. Exit 0
@@ -34,7 +46,7 @@
 // lacks the Herdr add-on's files, or the save failed, the reason on stdout.
 // Each exits 2 on a bad argument, before any file is read, the reason and usage on stderr.
 // Run: node scripts/settings.mjs state | main <key>=<value|default>... | pull <key>=<value|default>...
-//   | undo <40 lowercase hex> | status --pull=<n> | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> | machine cap=<whole number from 1|off>
+//   | undo <40 lowercase hex> | status [--json] --pull=<n> | status --json | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> | machine cap=<whole number from 1|off>
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -46,15 +58,16 @@ import { approveSettings, COMMIT_TEXT, defaultRunner, originRepository } from '.
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { fetchHomeCommit } from './lib/resume-start.mjs';
 import { SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
-import { fetchPinned, gitSteps, openSettingsPull, ownedRun, parseChanges, saveToMain, undoSettingsSave } from './lib/settings-save.mjs';
-import { SETTINGS_SCHEMA, leadFilePath, parseCap, readCap, readProjectSettings, settingsProposal, writeCap } from './lib/settings-state.mjs';
+import { fetchPinned, gitSteps, NO_HOOKS, openSettingsPull, ownedRun, parseChanges, saveToMain, undoSettingsSave } from './lib/settings-save.mjs';
+import { SETTINGS_SCHEMA, leadFilePath, parseCap, projectChoices, readCap, readProjectSettings, settingsProposal, writeCap } from './lib/settings-state.mjs';
 
 const USAGE = [
   'usage: node scripts/settings.mjs main <key>=<value|default> | seat.<runtime>.<seat>.<setting>=<value|default> ... [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs state [--project=<name> --clone=<path>]',
-  'usage: node scripts/settings.mjs pull <key>=<value|default> ...',
-  'usage: node scripts/settings.mjs undo <40 lowercase hex>',
-  'usage: node scripts/settings.mjs status --pull=<n>',
+  'usage: node scripts/settings.mjs pull <key>=<value|default> ... [--project=<name> --clone=<path>]',
+  'usage: node scripts/settings.mjs undo <40 lowercase hex> [--project=<name> --clone=<path>]',
+  'usage: node scripts/settings.mjs status [--json] --pull=<n> [--project=<name> --clone=<path>]',
+  'usage: node scripts/settings.mjs status --json [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex>',
   'usage: node scripts/settings.mjs machine cap=<whole number from 1|off>',
 ];
@@ -77,17 +90,19 @@ function takeEnrolled(args) {
   return project.length === 1 && clone.length === 1 && project[0] !== '' && clone[0] !== '' ? { rest, enrolled: { project: project[0], clone: clone[0] } } : null;
 }
 
-// Fetched main's project settings, read from `root` after fetching origin's main. A reader's refusal can quote the settings
+// Fetched main's project settings with the judged choices, read from `root` after fetching origin's main, with no hook
+// where `root` is the clone of the enrolled project `enrolled`. A reader's refusal can quote the settings
 // file, so a fixed sentence naming the file stands in for it. A fetch that outruns `fetchTimeoutMs` is a failed fetch, so
 // the reader still prints the cap inside the queue's own deadline.
-function fetchedProject(root, fetchTimeoutMs) {
+function fetchedProject(root, fetchTimeoutMs, enrolled) {
   const executable = gitExecutable();
   if (!executable) throw new Error('found no git.exe in an absolute PATH entry');
-  const fetched = spawnSync(executable, ['fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'],
+  const fetched = spawnSync(executable, [...(enrolled ? NO_HOOKS : []), 'fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'],
     { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' }, stdio: 'ignore', timeout: fetchTimeoutMs });
   if (fetched.error || fetched.status !== 0) throw new Error('main could not be fetched from origin');
   try {
-    return readProjectSettings({ root }).snapshot;
+    const project = readProjectSettings({ root });
+    return { ...project.snapshot, choices: projectChoices(project) };
   } catch {
     throw new Error(`the settings on fetched main cannot be read; repair ${SETTINGS_PATH} there through a pull request`);
   }
@@ -96,7 +111,7 @@ function fetchedProject(root, fetchTimeoutMs) {
 // The shared cap and fetched main's project settings as one JSON line. The cap is read first and apart: one that cannot be
 // read is its problem, a fixed sentence naming the lead file, since the reader's refusal can quote it; a project that
 // cannot be read prints the cap alone before the throw.
-function printState(root, env, print, fetchTimeoutMs) {
+function printState(root, env, print, fetchTimeoutMs, enrolled) {
   const lead = leadFilePath(env);
   let cap;
   try {
@@ -106,7 +121,7 @@ function printState(root, env, print, fetchTimeoutMs) {
   }
   let project;
   try {
-    project = fetchedProject(root, fetchTimeoutMs);
+    project = fetchedProject(root, fetchTimeoutMs, enrolled);
   } catch (error) {
     print(JSON.stringify({ cap }));
     throw error;
@@ -134,15 +149,46 @@ function readApproval(args) {
   return { pull: Number(pull), head: /** @type {string} */ (head), base: /** @type {string} */ (base) };
 }
 
-// The `status` request's pull request number, or null for any other shape: `--pull=<n>` with no other option or operand.
+// The `status` request, `{ pull, json }`, or null for any other shape: `--pull=<n>`, `--json` or both, with no other option
+// or operand. `pull` is undefined for `--json` alone.
 function readStatus(args) {
-  let pull;
+  let values;
   try {
-    pull = parseArgs({ args, options: { pull: { type: 'string' } }, strict: true, allowPositionals: false }).values.pull;
+    values = parseArgs({ args, options: { pull: { type: 'string' }, json: { type: 'boolean', default: false } }, strict: true, allowPositionals: false }).values;
   } catch {
     return null;
   }
-  return isPullNumber(pull) ? Number(pull) : null;
+  const { pull, json } = values;
+  if (pull === undefined) return json ? { pull, json } : null;
+  return isPullNumber(pull) ? { pull: Number(pull), json } : null;
+}
+
+// origin's repository as `gh` reads it, at the GitHub host origin names, or a thrown line where origin names none.
+function githubRepository({ git, gh, origin }) {
+  const repository = originRepository({ git, exec: gh, origin });
+  const { host, nameWithOwner } = repository;
+  if (host === undefined) throw new Error(`origin names no GitHub host for ${nameWithOwner}`);
+  return { ...repository, host };
+}
+
+// The branch `pull` pushes, and the rows asked of GitHub: a full page may not be the whole list.
+const PULL_BRANCH = /^settings\/[0-9a-f]{16}$/;
+const LISTED_ROWS = 1000;
+
+// The numbers of the open settings pull requests of `repository` into main, newest first, or a thrown line, quoting
+// nothing from gh's reply, for a list it cannot read or that may not be whole. The rows are filtered here because
+// GitHub's search index, which its own head filter reads, can lag a new pull request.
+function openPulls(gh, { host, nameWithOwner }) {
+  const unreadable = new Error(`the open pull requests of ${nameWithOwner} cannot be read`);
+  let rows;
+  try {
+    rows = JSON.parse(gh(['pr', 'list', '--repo', `${host}/${nameWithOwner}`, '--state', 'open', '--base', 'main', '--limit', String(LISTED_ROWS), '--json', 'number,headRefName,isCrossRepository']));
+  } catch {
+    throw unreadable;
+  }
+  if (!Array.isArray(rows) || !rows.every((row) => Number.isSafeInteger(row?.number) && row.number > 0 && typeof row.headRefName === 'string' && typeof row.isCrossRepository === 'boolean')) throw unreadable;
+  if (rows.length >= LISTED_ROWS) throw new Error(`${nameWithOwner} has ${LISTED_ROWS} or more open pull requests into main, so the list may be incomplete`);
+  return rows.filter(({ headRefName, isCrossRepository }) => !isCrossRepository && PULL_BRANCH.test(headRefName)).map(({ number }) => number).sort((a, b) => b - a);
 }
 
 // Pull request `number` of `repository` as GitHub reports it now, or a thrown line, quoting nothing from gh's reply, for
@@ -165,14 +211,22 @@ function readPull(number, gh, { host, nameWithOwner }) {
   return { state: view.state, head: view.headRefOid, mergeCommit: merged ? view.mergeCommit.oid : undefined };
 }
 
-// The `status` read of pull request `number`, as the contract at the top of this file says.
-function printStatus(number, { root, gh, print, printError }) {
+// The address of `repository` as the links of its pull requests are built.
+const repositoryAddress = ({ host, nameWithOwner }) => `https://${host}/${nameWithOwner}`;
+
+// The `status` read of pull request `number`, or of the open list where it is undefined, as the contract at the top of this
+// file says.
+function printStatus({ pull: number, json }, { root, gh, print, printError, enrolled }) {
   return ownedRun(root, printError, ({ run, git, owned }) => {
     try {
       const url = gitSteps(root, run).destination(root);
+      if (number === undefined) {
+        const repository = githubRepository({ git, gh, origin: url });
+        print(JSON.stringify({ repository: repositoryAddress(repository), pulls: openPulls(gh, repository) }));
+        return 0;
+      }
       const baseline = fetchPinned(root, run, owned, url);
-      const repository = originRepository({ git, exec: gh, origin: url });
-      if (repository.host === undefined) throw new Error(`origin names no GitHub host for ${repository.nameWithOwner}`);
+      const repository = githubRepository({ git, gh, origin: url });
       const pull = readPull(number, gh, repository);
       owned.head = `${owned.ref}-head`;
       let head;
@@ -182,18 +236,42 @@ function printStatus(number, { root, gh, print, printError }) {
         throw new Error(`the head of pull request #${number} could not be fetched from origin`);
       }
       if (head !== pull.head) throw new Error(`pull request #${number} is at ${head} on origin, not the ${pull.head} GitHub reports; run status again`);
-      const { delta, status, hold } = settingsProposal({ git, exec: gh, repository, baseline, pull });
-      for (const { key, from, to } of delta) print(`${key}: ${JSON.stringify(from) ?? 'none'} -> ${JSON.stringify(to) ?? 'none'}`);
-      let held = '';
-      if (hold !== undefined) held = hold.state === 'none' ? '; hold: none' : `; hold: ${hold.state} at ${head}, policy ${hold.policy}`;
-      print(`Pull request #${number}: ${status}${held}`);
+      const { delta, status, hold } = settingsProposal({ git, exec: gh, repository, baseline, pull, enrolled });
+      if (json) {
+        // The link is built from the checked origin and the asked number, never read from GitHub's reply.
+        print(JSON.stringify({ number, url: `${repositoryAddress(repository)}/pull/${number}`, state: status, hold: hold?.state ?? null, changes: delta }));
+      } else {
+        for (const { key, from, to } of delta) print(`${key}: ${JSON.stringify(from) ?? 'none'} -> ${JSON.stringify(to) ?? 'none'}`);
+        let held = '';
+        if (hold !== undefined) held = `; hold: ${hold.state}${hold.policy === undefined ? '' : ` at ${head}, policy ${hold.policy}`}`;
+        print(`Pull request #${number}: ${status}${held}`);
+        if (hold?.state === 'unknown') print('This project\'s own main decides whether an approval is needed: its settings rule differs from this release\'s.');
+      }
       return status === 'no-settings-change' ? 1 : 0;
     } catch (error) {
       printError(`settings: ${/** @type {Error} */ (error).message}`);
       return 1;
     }
-  });
+  }, enrolled);
 }
+
+// The commands that act on a project's main, each reading its arguments, without the enrolled pair, as its request: null
+// for a usage error, or a throw naming the argument.
+const PROJECT_COMMANDS = {
+  state: (args) => {
+    if (args.length > 0) throw new Error(`state takes no argument but --project and --clone, not ${args[0]}`);
+    return {};
+  },
+  main: parseChanges,
+  pull: (args) => {
+    const changes = parseChanges(args);
+    const seat = changes.find(({ proposal }) => proposal.key === 'seats');
+    if (seat) throw new Error(`${seat.address} is a seat setting, which needs no pull request: save it with node scripts/settings.mjs main`);
+    return changes;
+  },
+  undo: (args) => (args.length === 1 && /^[0-9a-f]{40}$/.test(args[0]) ? args[0] : null),
+  status: readStatus,
+};
 
 /** @param {string[]} args @param {{ root?: string, env?: NodeJS.ProcessEnv, print?: (line: string) => void, printError?: (line: string) => void, printProgress?: (line: string) => void, enrolled?: (request: { project: string, clone: string }) => { root: string }, loadCapLock?: () => Promise<{ lockMachineCap: (work: () => unknown, env: NodeJS.ProcessEnv) => Promise<unknown> }>, fetchTimeoutMs?: number }} [dependencies] */
 export async function main(args, {
@@ -207,55 +285,38 @@ export async function main(args, {
   fetchTimeoutMs = FETCH_TIMEOUT_MS,
 } = {}) {
   const usage = () => USAGE.forEach((line) => printError(line));
-  if (args[0] === 'main' || args[0] === 'state') {
+  if (Object.hasOwn(PROJECT_COMMANDS, args[0] ?? '')) {
     const target = takeEnrolled(args.slice(1));
-    let changes;
+    let request;
     try {
       if (target === null) throw new Error('--project and --clone are used together, each with a value');
-      if (args[0] === 'main') changes = parseChanges(target.rest);
-      else if (target.rest.length > 0) throw new Error(`state takes no argument but --project and --clone, not ${target.rest[0]}`);
+      request = PROJECT_COMMANDS[args[0]](target.rest);
     } catch (error) {
       printError(/** @type {Error} */ (error).message);
       usage();
       return 2;
     }
+    if (request === null) {
+      usage();
+      return 2;
+    }
     try {
-      const folder = target?.enrolled ? enrolled(target.enrolled).root : root;
-      if (args[0] === 'main') return await saveToMain(changes, { root: folder, print, printError, printProgress });
-      printState(folder, env, print, fetchTimeoutMs);
-      return 0;
+      const named = target?.enrolled;
+      const folder = named ? enrolled(named).root : root;
+      const project = named && { name: named.project, clone: named.clone };
+      if (args[0] === 'state') {
+        printState(folder, env, print, fetchTimeoutMs, project);
+        return 0;
+      }
+      if (args[0] === 'main') return await saveToMain(request, { root: folder, print, printError, printProgress, enrolled: project });
+      const gh = ghRunner(folder, env);
+      if (args[0] === 'pull') return await openSettingsPull(request, { root: folder, gh, print, printError, printProgress, enrolled: project });
+      if (args[0] === 'undo') return await undoSettingsSave(request, { root: folder, gh, print, printError, printProgress, enrolled: project });
+      return await printStatus(request, { root: folder, gh, print, printError, enrolled: project });
     } catch (error) {
       printError(`settings: ${/** @type {Error} */ (error).message}`);
       return 1;
     }
-  }
-  if (args[0] === 'pull') {
-    let changes;
-    try {
-      changes = parseChanges(args.slice(1));
-      const seat = changes.find(({ proposal }) => proposal.key === 'seats');
-      if (seat) throw new Error(`${seat.address} is a seat setting, which needs no pull request: save it with node scripts/settings.mjs main`);
-    } catch (error) {
-      printError(/** @type {Error} */ (error).message);
-      usage();
-      return 2;
-    }
-    return openSettingsPull(changes, { root, gh: ghRunner(root, env), print, printError, printProgress });
-  }
-  if (args[0] === 'undo') {
-    if (args.length !== 2 || !/^[0-9a-f]{40}$/.test(args[1])) {
-      usage();
-      return 2;
-    }
-    return undoSettingsSave(args[1], { root, gh: ghRunner(root, env), print, printError, printProgress });
-  }
-  if (args[0] === 'status') {
-    const pull = readStatus(args.slice(1));
-    if (pull === null) {
-      usage();
-      return 2;
-    }
-    return printStatus(pull, { root, gh: ghRunner(root, env), print, printError });
   }
   if (args[0] === 'approve-settings') {
     const request = readApproval(args.slice(1));

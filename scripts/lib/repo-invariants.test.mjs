@@ -368,7 +368,7 @@ test('shared workflow files exclude the listed product-specific terms', () => {
 // files, vendored copies and, for AGENTS.md, text outside the shared region, only these files may name Greptile: the
 // two skills, the resume skill's deliver, delivery reservation, review-and-push and review-routes references, the pull request template, which defines the
 // add-on's review line fields, and the guide that define the setting and explain the add-on, and the scripts and tests
-// that implement it or read its review line fields.
+// that implement it, read its review line fields or offer its setting in the queue panel.
 // Every path and relative link to an add-on file holds `greptile/`, which only a script may carry.
 const GREPTILE_NAMING_PATHS = [
   '.agents/skills/resume/references/deliver.md',
@@ -382,6 +382,9 @@ const GREPTILE_NAMING_PATHS = [
   '.agents/skills/shared-files/SKILL.md',
   '.claude/skills/shared-files/SKILL.md',
   '.github/pull_request_template.md',
+  '.agents/herdr/fabraik-queue/queue.mjs',
+  '.agents/herdr/fabraik-queue/main.js',
+  'scripts/lib/herdr-queue.test.mjs',
   'scripts/lib/doc-lint-links.test.mjs',
   'scripts/lib/runtimes.mjs',
   'scripts/lib/runtimes.test.mjs',

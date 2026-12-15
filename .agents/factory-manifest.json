@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "023c8671f3302752403ec710d4b924dd883c46a0d968f7ef73b6e6754f8d524e"
+      "sha256": "f6761904b80a54db339652a994f8916032803764a043bd62c4c92bca1a025659"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "bba1b90197810a01ab73f2ec9f128bbc4e638b1c55c3d4192c8c399f3b09c068"
+      "sha256": "6f3825afc44a5c77903276689c4a19a61675a21011a0ac461e6346af107e43c0"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -1437,11 +1437,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "20d8cad4b4e539b9f9ce833a3130c8ba7515e2b5bd96982e2c51403b1988bfe5"
+      "sha256": "02849a6dd3ddacea9d8dbe98cd31e95996eb7ae8b80c70a791d3713759f34be2"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "3d4db34dbbcb63f22f3ad44e3c69fededdf0fe3cf0760c1479df0c861540aee8"
+      "sha256": "f07e8305dcd09eec5a9435cbf0aa2debbe30c6a5319df9525f30c1689977caba"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1641,7 +1641,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "c2ee87217a68851b8e6660031950f0d2e9f82e4310c07526ef3a7cfac3025459"
+      "sha256": "2f49a971087295f4220ec9ad8a2be8ce1a0da54fe6673dde785799d94c5c7279"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1649,7 +1649,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "a7d5280280da39b8b6c0c81cf1dad42f0a4f8ed785e8b9ec19d4e6e1bd9d2969"
+      "sha256": "98d0255b4cb9d167961bcaa8e288712d267c8af704791fd8dac675c8d350cd7c"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
@@ -1861,11 +1861,11 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "713b0c953ab4fb1b5442618c80b577cd9fc32780ed0205054f935fcb928bd993"
+      "sha256": "36c24ec021505c1a9cb8bbbe7ecc365ad3607c3733dcf161e5b8ad9731a29868"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "f1def9570939a01828800e76f8c045df1240c42a5cd264d4e4414da8af3de2fb"
+      "sha256": "aa6e137f6f22b3ea560465270726524d443b19b2ab21a522509b0ec65bf4dd7b"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
@@ -1873,7 +1873,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "e034e846826932a4885da2aa49950417a2763362fdea39678c7846757d4024e3"
+      "sha256": "707025405e703e17ea3aca7ff131eecac51f80c369c3297d80180205fe01cad5"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "scripts/settings.mjs",
-      "sha256": "3e053a06f10bb6a62c73410a03d4aeaaa8ae769e1b9ebf90f957a63e1011a16c"
+      "sha256": "eda7bd4de6e5542cf7e741eb79f3b9b7ec930181b72cde14023e0b99004f782c"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",

@@ -10,8 +10,9 @@ import { tmpdir } from 'node:os';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
+import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
 import * as homeProject from './home-project.mjs';
+import { settingsChangeTiers } from './runtimes.mjs';
 
 /** @param {number} card @param {string} cwd @param {{ git, exec? }} runners @param {object | undefined} pull @param {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: import('./merge-evidence.mjs').ClaudeReviewFallback, level: string, marked: boolean, herdr?: boolean }} options */
 function heldReasons(card, cwd, runners, pull, options) {
@@ -1073,4 +1074,44 @@ test('every production subprocess of the settings reads passes SETTINGS_READ_TIM
   calls.length = 0;
   assert.equal(settingsVerdict({ git, head, repository: { id: 'R_project', nameWithOwner: 'example/project' } }).change, 'held', 'the real classifier judged the greptile change');
   assert.deepEqual(calls, [{ file: process.execPath, timeout: SETTINGS_READ_TIMEOUT_MS }], 'the settings verdict\'s classifier run');
+});
+
+// existing behaviour: a read that decides a merge judges a settings change by fetched main's classifier, never the
+// running copy. Main's classifier calls every change Tier 4, the running copy calls the head's change Tier 2.
+test('ANTI-REGRESSION: settingsOwed judges by fetched main\'s classifier, never the running copy', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'settings-owed-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const run = (...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const settingsPath = '.agents/factory-settings.json';
+  const settingsOf = (waitForOwner) => JSON.stringify({ version: 1, waitForOwner });
+
+  run('init', '-q', '-b', 'main');
+  mkdirSync(join(cwd, '.agents'));
+  mkdirSync(join(cwd, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(join(cwd, settingsPath), settingsOf('when-needed'));
+  writeFileSync(join(cwd, 'scripts', 'lib', 'runtimes.mjs'), 'export const settingsChangeTiers = () => [{ key: "waitForOwner", tier: 4, direction: "change" }];\n');
+  run('add', '.');
+  run('commit', '-q', '-m', 'main');
+  run('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  writeFileSync(join(cwd, settingsPath), settingsOf('always'));
+  run('commit', '-q', '-am', 'tighten waitForOwner');
+  const head = run('rev-parse', 'HEAD');
+
+  const tiers = settingsChangeTiers(settingsOf('when-needed'), settingsOf('always'));
+  assert.ok(tiers.length > 0 && tiers.every((entry) => entry.tier <= 2), 'the running copy calls the change no tier above 2');
+
+  /** @type {(args: string[]) => string} */
+  const git = (args) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: environment });
+    if (result.status !== 0) throw new Error(result.stderr);
+    return result.stdout;
+  };
+  const exec = () => JSON.stringify({ sha: head, total_count: 0, statuses: [] });
+  const repository = () => ({ nameWithOwner: 'example/project' });
+  assert.equal(settingsOwed(head, { git, exec, repository }), true, 'fetched main\'s Tier 4 classifier holds the change, with no approval on the head');
 });

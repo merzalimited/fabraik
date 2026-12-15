@@ -1,5 +1,5 @@
 // settings-state.mjs — the settings schema, the cap reader, the machine and project snapshot, the classifier of a proposed
-// change, and the reader of the change a settings pull request proposes. The project half is read from the repository's fetched main, or a commit the caller names; the machine half
+// change, the judged choices the Queue panel offers, and the reader of the change a settings pull request proposes. The project half is read from the repository's fetched main, or a commit the caller names; the machine half
 // is the lead file's cap and a home's enrolled projects.
 //
 // Taking a snapshot writes nothing; writeCap saves the cap under the caller's lock. Every refusal is a thrown Error naming its cause, and git's own output is never
@@ -12,9 +12,9 @@ import { dirname, join } from 'node:path';
 import { TURN_LIMITS } from './check-agents.mjs';
 import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from './factory-sync.mjs';
 import { coordinatedHomeProjects } from './home-project.mjs';
-import { defaultRunner, readSettingsApproval, settingsVerdict } from './merge-evidence.mjs';
+import { CLASSIFIER_PATH, defaultRunner, readSettingsApproval, settingsVerdict } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
-import { change, CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, effectiveSettings, EFFORT_LEVELS, isRecord, judge, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, UNTIERED, WAIT_LEVELS } from './runtimes.mjs';
+import { change, CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, effectiveSettings, EFFORT_LEVELS, isRecord, judge, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, settingsChangeTiers, SUPPLEMENTAL_REVIEWER_RUNTIMES, UNTIERED, WAIT_LEVELS } from './runtimes.mjs';
 import { overrideProblems, parseSettings, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -331,6 +331,27 @@ export function readProjectSettings({
   };
 }
 
+// The project values the Queue panel offers: null leaves the key out, and `stored` gives the value the settings file holds
+// for any other. A reviewer runtime stands for its default model.
+/** @type {{ key: string, values: readonly (string | boolean | null)[], stored?: (value: string | boolean) => unknown }[]} */
+const OFFERED = [
+  { key: 'waitForOwner', values: WAIT_LEVELS },
+  { key: 'planApproval', values: [true, false] },
+  { key: 'claudeReviewFallback', values: [null, ...CLAUDE_FALLBACK_MODELS], stored: (model) => ({ runtime: 'antigravity', model }) },
+  { key: 'supplementalReviewer', values: [null, ...SUPPLEMENTAL_REVIEWER_RUNTIMES], stored: (runtime) => ({ runtime }) },
+];
+
+/**
+ * Each offered value that would change the project readProjectSettings read, with the tier and direction its classifier gives.
+ * @param {Pick<ReturnType<typeof readProjectSettings>, 'classify'>} project
+ */
+export function projectChoices({ classify }) {
+  return OFFERED.flatMap(({ key, values, stored = (value) => value }) => values.flatMap((value) => {
+    const { outcome, tier, direction } = classify({ scope: 'project', key, value: value === null ? undefined : stored(value) });
+    return outcome === 'unchanged' ? [] : [{ key, value, tier, direction }];
+  }));
+}
+
 /**
  * Fetched main's project settings and seat values, with the time they were read; with `oid`, those of that commit,
  * which the caller has fetched, in place of fetched main.
@@ -385,13 +406,16 @@ export async function readSettingsState({
  * main's history or it is `merged-not-read-back` with no delta. An empty delta is `no-settings-change`. A merged change
  * is `applied` only where main holds every proposed value, and `merged-not-read-back` otherwise; an open one is
  * `pending` with its hold: `owed` or `approved` as the owner's approval at the head, read through `exec` from
- * `repository`, names the policy main gives it now, with that policy, or `none` where main's classifier holds nothing.
+ * `repository`, names the policy main gives it now, with that policy, or `none` where main's classifier holds nothing. With
+ * `enrolled`, the Home's enrolled project the repository is, this copy's classifier judges in place of main's, which is
+ * never run; where main's classifier file is missing or not this copy's, the hold is `unknown`, with no verdict reached
+ * and no approval read.
  * The anchor's and head's settings file alone is read, through the header and seat-settings readers, which open no seat
  * file, so a draft adding a runtime whose seat files it does not yet install reads; a settings file or anchor that cannot
  * be read throws one fixed line, and a failed verdict or approval read throws its own.
- * @param {{ git: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, exec: (args: string[]) => string, repository: { nameWithOwner: string, host?: string }, baseline: string, pull: { state: 'OPEN' | 'CLOSED' | 'MERGED', head: string, mergeCommit?: string } }} input
+ * @param {{ git: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, exec: (args: string[]) => string, repository: { nameWithOwner: string, host?: string }, baseline: string, pull: { state: 'OPEN' | 'CLOSED' | 'MERGED', head: string, mergeCommit?: string }, enrolled?: { name: string, clone: string } }} input
  */
-export function settingsProposal({ git, exec, repository, baseline, pull: { state, head, mergeCommit } }) {
+export function settingsProposal({ git, exec, repository, baseline, pull: { state, head, mergeCommit }, enrolled }) {
   const unreadable = new Error(`the settings change at ${head} is unreadable: its settings, or the history they are measured from, cannot be read`);
   const settingsAt = (/** @type {string} */ oid) => {
     try {
@@ -420,7 +444,10 @@ export function settingsProposal({ git, exec, repository, baseline, pull: { stat
     const main = settingsAt(baseline);
     return { delta, status: delta.every(({ key, to: value }) => same(main[key], value)) ? 'applied' : 'merged-not-read-back' };
   }
-  const verdict = settingsVerdict({ git, head, repository, baseline });
+  // The project's own classifier is only compared by its bytes, never run.
+  const differs = enrolled !== undefined && !fileAt(git, baseline, CLASSIFIER_PATH)?.equals(readFileSync(new URL('./runtimes.mjs', import.meta.url)));
+  if (differs) return { delta, status: 'pending', hold: { state: 'unknown' } };
+  const verdict = settingsVerdict({ git, head, repository, baseline, judge: enrolled && settingsChangeTiers });
   if (verdict.change !== 'held') return { delta, status: 'pending', hold: { state: 'none' } };
   const approved = readSettingsApproval(head, { exec, repository }) === verdict.policy;
   return { delta, status: 'pending', hold: { state: approved ? 'approved' : 'owed', policy: verdict.policy } };
