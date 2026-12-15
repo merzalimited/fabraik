@@ -13654,6 +13654,37 @@ test('Add-ons lists all six settings with Docs site apart from Docs sweep, and o
   isSent(failed, 'settings-pull', ['herdr=false'], ['herdr=false']);
 });
 
+// Card #105 review repair, claim P for Add-ons: the editor draws its own Retry, held as the one in Owner gates is.
+// new behaviour
+test("an add-ons pull request that may be open holds the editor's Retry until a Refresh has looked for it", async () => {
+  const UNSEEN = 'Pull request not confirmed: the change is on a new branch, but no pull request was seen. Refresh to look for it before Retry.';
+  const LIMIT = 'Pull request not confirmed: Refresh to look for it before Retry.';
+  const RETRY = 'Retry: Open pull request';
+  /** @type {() => ExecResult} */
+  const ended = () => { throw new Error('the command timed out'); };
+  for (const [name, reply, text] of /** @type {[string, () => ExecResult, string][]} */ ([
+    ['a branch with no pull request seen', () => printed({ pull: null }), UNSEEN],
+    ["the panel's limit", ended, LIMIT],
+  ])) {
+    const host = await projectScene(() => choiceRead(ADD_MAIN), { 'settings-pull': reply });
+    await openEditor(host);
+    await pick(host, 'Herdr', 'Off');
+    await press(host, solidControl(host.render(), 'Open pull request with 1 change'));
+    says(host.render(), text);
+    assert.equal(roleOf(host.render(), text), 'alert', `${name}: the result is an alert`);
+    assert.ok(isCurrent(option(host.render(), 'Herdr', 'Off')), `${name}: the editor is open and Herdr, Off stays chosen`);
+    assert.ok(!takesPress(action(host.render(), RETRY)), `${name}: Retry is off before a Refresh`);
+    isSent(host, 'settings-pull', ['herdr=false']);
+    await press(host, refreshControl(host.render()));
+    assert.ok(isCurrent(option(host.render(), 'Herdr', 'Off')), `${name}: Herdr, Off stays chosen after the Refresh`);
+    const retry = action(host.render(), RETRY);
+    assert.ok(takesPress(retry), `${name}: Retry is on once a Refresh has landed`);
+    isSent(host, 'settings-pull', ['herdr=false']);
+    await press(host, retry);
+    isSent(host, 'settings-pull', ['herdr=false'], ['herdr=false']);
+  }
+});
+
 // Claim T.
 // new behaviour
 test('a project keeps one runtime, and one runtime turns cross-family review off in the same pull request', async () => {
