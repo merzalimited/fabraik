@@ -2551,3 +2551,135 @@ test('settings status --json builds the link from origin\'s own GitHub host', ()
     assert.ok(!JSON.stringify(calls).includes('github.com'), `a gh call named github.com: ${JSON.stringify(calls)}`);
   });
 });
+
+// Card #105 review repair R1, the command side. The sentences and JSON values are written out by hand from the plan.
+
+// Claim R1a. Proposing and undoing run no filter the clone configures: its main commits a .gitattributes applying a filter
+// to every file, and its own git config defines that filter's smudge command, which writes a marker when it runs.
+// new behaviour
+test('ANTI-REGRESSION: pull and undo of an enrolled project run no filter its clone configures', () => withSaveRemote({ canonical: true }, (fixture) => {
+  const { root, ok, marker, viaGh } = fixture;
+  const client = enrollProject(fixture);
+  write(join(client.repo, '.gitattributes'), '* filter=probe\n');
+  ok(client.repo, ['add', '-A']);
+  ok(client.repo, ['commit', '-q', '-m', 'apply a filter to every file']);
+  ok(client.repo, ['push', '-q', 'origin', 'HEAD:main']);
+  const receipt = pushReceipt(client);
+  ok(client.repo, ['config', 'filter.probe.smudge', `cat; : > '${marker('filter')}'`]);
+  assert.equal(existsSync(marker('filter')), false, 'the fixture fired before it was armed');
+
+  // The fixture fires: an ordinary worktree of the clone's main runs the smudge command.
+  const probe = join(root, 'probe');
+  ok(client.repo, ['worktree', 'add', '-q', '--detach', probe, 'main']);
+  assert.equal(existsSync(marker('filter')), true, 'the fixture: an ordinary worktree');
+  ok(client.repo, ['worktree', 'remove', '--force', probe]);
+  rmSync(marker('filter'));
+
+  for (const [verb, operand, proposed] of /** @type {[string, string, object][]} */ ([
+    ['pull', 'waitForOwner=when-needed', { planApproval: true, waitForOwner: 'when-needed' }],
+    ['undo', receipt, { planApproval: false }],
+  ])) {
+    const before = branches(ok, client.remote);
+    const { result } = viaGh(verb, { name: CLIENT, number: 8 }, [operand, ...client.pair]);
+    assert.equal(result.status, 0, `${verb}: ${output(result)}`);
+    assert.equal(existsSync(marker('filter')), false, `${verb} ran the clone's filter`);
+    const branch = newSettingsBranch(before, branches(ok, client.remote));
+    assert.deepEqual(JSON.parse(ok(client.remote, ['show', `refs/heads/${branch}:${SETTINGS_PATH}`])), JSON.parse(settingsText(proposed)), verb);
+    assert.deepEqual(changedPaths(ok, client.remote, receipt, `refs/heads/${branch}`), [SETTINGS_PATH], `${verb}: more than the settings file changed`);
+  }
+}));
+
+// Claim R1b. An origin URL that git rewrites with `url.<base>.insteadOf` names another repository than the one checked, so
+// every command through the pair refuses it before any fetch or write, while a rewrite to the same repository still works.
+// new behaviour
+test('ANTI-REGRESSION: every command of an enrolled project refuses a clone whose origin git rewrites to another repository', () => withSaveRemote({ canonical: true }, (fixture) => {
+  const { root, ok, repo: home, remote: homeRemote, viaGh } = fixture;
+  const client = enrollProject(fixture);
+  const receipt = pushReceipt(client);
+  const head = settingsCommit(client, [receipt], { settings: settingsText({ planApproval: true, waitForOwner: 'when-needed' }), message: 'held proposal' });
+  publish(client, head, 'refs/pull/7/head');
+  const other = join(root, 'Standin', 'Other');
+  ok(root, ['init', '-q', '--bare', '-b', 'main', other]);
+  ok(client.repo, ['push', '-q', other, `${receipt}:refs/heads/main`, `${head}:refs/pull/7/head`]);
+  const everyRef = () => [homeRemote, client.remote, other, home, client.repo].map((folder) => refsOf(ok, folder));
+
+  // An honest rewrite of the same repository still works.
+  ok(client.repo, ['remote', 'set-url', 'origin', `https://github.com/${CLIENT}`]);
+  ok(client.repo, ['config', 'url.git@github.com:.insteadOf', 'https://github.com/']);
+  const honest = viaGh('state', { name: CLIENT }, client.pair).result;
+  assert.equal(honest.status, 0, `the fixture: an honest rewrite: ${output(honest)}`);
+  ok(client.repo, ['config', '--unset', 'url.git@github.com:.insteadOf']);
+  ok(client.repo, ['remote', 'set-url', 'origin', `git@github.com:${CLIENT}`]);
+
+  // The checked repository is Standin/Client; git sends every read and write to Standin/Other.
+  ok(client.repo, ['config', 'url.git@github.com:Standin/Other.insteadOf', `git@github.com:${CLIENT}`]);
+  const untouched = everyRef();
+  const replies = { name: 'Standin/Other', number: 8, pulls: { 7: openPull(head) }, listed: [{ number: 7, headRefName: 'settings/0123456789abcdef', isCrossRepository: false }] };
+  const problems = [];
+  for (const [verb, args, script] of /** @type {[string, string[], string][]} */ ([
+    ['state', [], PULL_GH],
+    ['main', ['waitForOwner=always'], PULL_GH],
+    ['pull', ['waitForOwner=when-needed'], PULL_GH],
+    ['undo', [receipt], PULL_GH],
+    ['status', ['--pull=7'], STATUS_GH],
+    ['status', ['--json'], STATUS_GH],
+  ])) {
+    const label = `${verb} ${args.join(' ')}`.trim();
+    const { result, calls } = viaGh(verb, replies, [...args, ...client.pair], script);
+    if (result.status !== 1) problems.push(`${label}: exit ${result.status}, not 1`);
+    if (result.stdout !== '') problems.push(`${label}: printed ${JSON.stringify(result.stdout)}`);
+    if (!result.stderr.split('\n').some((line) => line.startsWith('settings: ') && line.includes(CLIENT))) problems.push(`${label}: no settings: line naming ${CLIENT}: ${JSON.stringify(result.stderr)}`);
+    if (calls.length > 0) problems.push(`${label}: gh was called ${JSON.stringify(calls)}`);
+  }
+  if (!everyRef().every((refs, at) => refs === untouched[at])) problems.push(`a ref moved: ${JSON.stringify(untouched)} -> ${JSON.stringify(everyRef())}`);
+  assert.deepEqual(problems, []);
+}));
+
+// Claim R1c. The hold is read with the running copy's classifier, so where the project's own main carries another one the
+// hold is unknown, for a held change and for one nothing holds alike, and the text form says whose rule decides.
+// new behaviour
+test('settings status says the hold is unknown where an enrolled project\'s own classifier differs', () => withSaveRemote({ canonical: true }, (fixture) => {
+  const { ok, viaGh } = fixture;
+  const client = enrollProject(fixture);
+  const DIFFERS = 'This project\'s own main decides whether an approval is needed: its settings rule differs from this release\'s.';
+  const waiting = [{ key: 'waitForOwner', from: 'on-screen', to: 'when-needed' }];
+  const planOn = [{ key: 'planApproval', from: false, to: true }];
+  const propose = (number, settings) => {
+    const head = settingsCommit(client, [client.main()], { settings: settingsText(settings), message: `proposal ${number}` });
+    publish(client, head, `refs/pull/${number}/head`);
+    return head;
+  };
+  const report = (number, state, hold, changes) => ({ number, url: `https://github.com/${CLIENT}/pull/${number}`, state, hold, changes });
+  const read = (number, pull, form) => {
+    const { result } = viaGh('status', { name: CLIENT, pulls: { [number]: pull }, statuses: {} }, [...form, `--pull=${number}`, ...client.pair], STATUS_GH);
+    assert.equal(result.status, 0, `#${number}: ${output(result)}`);
+    return result.stdout;
+  };
+  const jsonOf = (number, pull) => JSON.parse(read(number, pull, ['--json']));
+  const textOf = (number, pull) => read(number, pull, []).split('\n');
+
+  // A main whose classifier is byte-identical to this repository's: the hold is read as before.
+  const held = propose(31, { waitForOwner: 'when-needed' });
+  assert.deepEqual(jsonOf(31, openPull(held)), report(31, 'pending', 'owed', waiting));
+  const same = textOf(31, openPull(held));
+  assert.ok(same.some((line) => line.startsWith('Pull request #31: pending; hold: owed at ')), same.join('\n'));
+  assert.ok(!same.includes(DIFFERS), `an extra line: ${same.join('\n')}`);
+
+  // A main whose classifier file has one added comment line.
+  write(join(client.repo, 'scripts/lib/runtimes.mjs'), `${readFileSync(join(client.repo, 'scripts/lib/runtimes.mjs'), 'utf8')}// differs from the release's\n`);
+  ok(client.repo, ['add', '-A']);
+  ok(client.repo, ['commit', '-q', '-m', 'one more comment line']);
+  ok(client.repo, ['push', '-q', 'origin', 'HEAD:main']);
+  const heldNow = propose(41, { waitForOwner: 'when-needed' });
+  const clear = propose(42, { planApproval: true });
+  assert.deepEqual(jsonOf(41, openPull(heldNow)), report(41, 'pending', 'unknown', waiting), 'a held change');
+  assert.deepEqual(jsonOf(42, openPull(clear)), report(42, 'pending', 'unknown', planOn), 'a Tier 2 change');
+  for (const [number, head] of [[41, heldNow], [42, clear]]) {
+    const lines = textOf(number, openPull(head));
+    assert.ok(lines.some((line) => line.startsWith(`Pull request #${number}: pending; hold: `)), lines.join('\n'));
+    assert.ok(lines.includes(DIFFERS), `#${number}: no line naming whose rule decides: ${lines.join('\n')}`);
+  }
+  assert.deepEqual(jsonOf(41, { state: 'CLOSED', head: heldNow }), report(41, 'closed', null, waiting), 'a closed pull request');
+  const closed = textOf(41, { state: 'CLOSED', head: heldNow });
+  assert.ok(!closed.includes(DIFFERS), `a closed pull request: ${closed.join('\n')}`);
+}));
