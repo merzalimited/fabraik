@@ -22,7 +22,8 @@ for the owner's yes, except a job a Herdr coordinator starts, which ignores the 
 | [Changes past Tier 2](#changes-past-tier-2) | What holds a pull request's settings change for the owner's approval, and what that hold does not stop |
 | [Propose a change with pull](#propose-a-change-with-pull) | How a change past Tier 2 becomes a held draft pull request, and what it prints |
 | [Take back a tightening with undo](#take-back-a-tightening-with-undo) | How a tightening a `main` save recorded is proposed back |
-| [Read a pull request with status](#read-a-pull-request-with-status) | The statuses of a settings pull request |
+| [Read a pull request with status](#read-a-pull-request-with-status) | The statuses of a settings pull request, and the list of open ones |
+| [Run it for an enrolled project](#run-it-for-an-enrolled-project) | The pair that aims `main`, `pull`, `undo` and `status` at a Home's project, and what then runs |
 | [Keys with no tier](#keys-with-no-tier) | Which keys `main` refuses, and the pointer to `pull` |
 | [One push destination](#one-push-destination) | The remote configuration a run refuses |
 
@@ -101,11 +102,13 @@ asks again. Every merge, `--auto` or not, names the judged head with `--match-he
 ### Propose a change with pull
 
 `node scripts/settings.mjs pull <key>=<value|default> ...` takes the same changes as `main`, except a seat address, which
-it refuses with a pointer to `main`. It acts only on the repository it runs in.
+it refuses with a pointer to `main`. It acts on the repository it runs in, or on an enrolled project's clone where it is
+given that project's pair, as [Run it for an enrolled project](#run-it-for-an-enrolled-project) says.
 
 1. It fetches `main` from `origin` now, never moving `origin/main`, and judges the batch as the one settings file it
    gives, so a change valid only beside another in the batch is admitted. It refuses a batch that `main`'s classifier does
-   not hold for the owner, saying that nothing needs a pull request and that `main` takes it.
+   not hold for the owner, saying that nothing needs a pull request and that `main` takes it. For an enrolled project the
+   running copy's own tier rules judge the change, and the project's classifier is never run.
 2. From a disposable copy of `main` it commits that settings file alone, pushes the commit to a new branch
    `settings/<16 hex>` with no hook, no tag and no force, and opens a draft pull request of it against `main`. It reads
    no GitHub status first, and it never touches `main`'s push gate.
@@ -122,9 +125,11 @@ A refused batch, or a push that fails, exits 1 with the reason on stderr and no 
 branch before running `pull` again after a failed push or an unconfirmed pull request: the command never deletes a remote
 branch.
 
-The printed approval command is preceded by `git fetch origin`, because `approve-settings` does not fetch. The order is the
-draft, `git fetch origin`, the owner's `approve-settings`, `gh pr ready`, the pull request's checks and the merge. A
-change to `waitForOwner` in a repository with `herdr` on also prints that Herdr jobs ignore it and keep their
+The printed approval command is preceded by the line "To approve it, run `git fetch origin` first, then:", because
+`approve-settings` does not fetch. For an enrolled project that line reads "To approve it, in <name>'s own clone run
+`git fetch origin` first, then:", and the approval command is run in that project's own clone, where it takes no pair.
+The order is the draft, `git fetch origin`, the owner's `approve-settings`, `gh pr ready`, the pull request's checks and
+the merge. A change to `waitForOwner` in a repository with `herdr` on also prints that Herdr jobs ignore it and keep their
 `show-me-first` hold.
 
 In an adopter, `runtimes`, `herdr`, `greptile`, `docSweep` and `docsSite` also install or remove files. For them `pull`
@@ -138,6 +143,8 @@ manual states no result for them.
 A `main` save that tightens `waitForOwner`, `planApproval` or `claudeReviewFallback` records each such key's prior
 effective value in its commit message, as `Settings-Prior: <key>=<JSON value>`, and prints the line
 `Undo the tightening with: node scripts/settings.mjs undo <40 hex>` on stderr. Its stdout stays `Saved to main as <commit>`.
+For an enrolled project that line ends with the project's pair, as [Run it for an enrolled
+project](#run-it-for-an-enrolled-project) says.
 
 `node scripts/settings.mjs undo <40 hex>` accepts only a commit that has one parent and is in `main`'s history as fetched
 now, whose every `Settings-Prior` key is one of those three, once each, and really tightened between the commit's parent
@@ -156,7 +163,7 @@ for a merged pull request), then one line, `Pull request #<n>: <status>`:
 
 | Status | Meaning | Exit |
 |---|---|---|
-| `pending` | The pull request is open. The line adds `hold: owed`, `hold: approved` or `hold: none`. With the first two it names the head and the policy: owed until the owner's approval of that head names the current policy, approved once it does. `none` means `main`'s classifier holds nothing | 0 |
+| `pending` | The pull request is open. The line adds `hold: owed`, `hold: approved` or `hold: none`. With the first two it names the head and the policy: owed until the owner's approval of that head names the current policy, approved once it does. `none` means `main`'s classifier holds nothing; for an enrolled project it means the running copy's classifier holds nothing | 0 |
 | `applied` | The pull request merged and `main` now holds every proposed value | 0 |
 | `merged-not-read-back` | The pull request merged, but its merge commit is not in `main`'s history or `main` no longer holds a proposed value, as after a later revert | 0 |
 | `closed` | The pull request closed without merging | 0 |
@@ -166,6 +173,41 @@ A read that fails, a head that moved since GitHub reported it, or a pull request
 `main` exits 1 with the reason on stderr and nothing on stdout. A private ref that could not be removed is named on
 stderr and turns the exit status to 1, after any status already printed. `status` never prints an approval command, so
 it cannot send an adopter to approve a head whose files are not yet prepared.
+
+`status --json --pull=<n>` makes the same read and exit codes, and prints one JSON line in place of the text:
+`{"number","url","state","hold","changes"}`. `url` is built from the checked origin and `<n>`, as
+`https://<host>/<owner>/<name>/pull/<n>`, never taken from GitHub's reply. `state` is the status in the table, `hold` is
+`owed`, `approved` or `none`, or null where the pull request is not pending, and `changes` lists `{ "key", "from", "to" }`
+for each key the text form prints.
+
+`status --json` alone lists the open settings pull requests and fetches nothing. It prints `{"pulls":[<n>,...]}`, the
+numbers newest first, of the open pull requests from `origin`'s repository into `main` whose branch is `settings/` and 16
+hex, the form `pull` pushes. It leaves out pull requests from a fork, onto another branch or from any other branch name.
+GitHub's search index can lag a new pull request, so the rows are filtered here. It exits 1, with the reason on stderr and
+nothing on stdout, where the list cannot be read or holds 1000 rows, which may not be the whole list.
+
+### Run it for an enrolled project
+
+A Home runs `state`, `main`, `pull`, `undo` and `status` for a project it enrolls by adding the pair
+`--project=<name> --clone=<path>`: `<name>` is the project's entry in the Home's `home-projects.json`, listed as
+`"coordinated": true`, and `<path>` is that entry's clone. Run them in the Home. The command is the Home's own copy and
+acts on the clone. Give both options, each with a value: half a pair exits 2 with the usage on stderr. A name the Home does
+not enroll, or a clone that is not that project's clone, exits 1 with the reason on stderr. `approve-settings` takes no
+pair.
+
+No code of the project runs, since its clone's `core.hooksPath` can name a folder the project commits:
+
+- Every git command of the run has hooks off, the fetch of `main` included.
+- The running copy's tier rules judge the change, and the project's classifier is never run. The policy an approval names
+  is still the one the merge path reads, since it hashes the repository name and the blob ids of `main`'s settings file
+  and classifier, and runs nothing. Where the Home's release and the project's judge a change differently, the merge path
+  still decides by the project's own `main`, so the difference can delay a merge and never let one through.
+- A `main` save is the one exception, and it is a limit of this route: its one push still runs the project's own pre-push
+  hook and push gate from its `main`, because skipping them would let through what the gate refuses.
+
+The commands an enrolled run prints for the Home to run end with the pair, each argument in single quotes for a POSIX
+shell, as in `node scripts/settings.mjs status --pull=<n> '--project=<name>' '--clone=<path>'`. The `undo` line a `main`
+save prints and the `status` line a `pull` prints carry it. The approval command does not, as above.
 
 ### Keys with no tier
 
