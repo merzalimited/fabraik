@@ -973,3 +973,81 @@ syncBuiltinESMExports();
   assert.deepEqual({ code: done.status, stdout: done.stdout, stderr: done.stderr, started },
     { code: 1, stdout: '', stderr: 'found no gh.exe in an absolute PATH entry\n', started: ['C:\\Git\\cmd\\git.exe'] });
 });
+
+// new behaviour: `approve-settings` accepts `--project=<name> --clone=<path>` from a Home root, resolving the enrolled
+// clone through `enrolled()` and refusing half a pair (exit 2) or an unenrolled project (exit 1) before any write.
+test('ANTI-REGRESSION: approve-settings records an enrolled Home project approval and refuses half-pairs or unenrolled targets', async (t) => {
+  const repository = approvalRepository({ settings: '{"version":1,"herdr":true,"waitForOwner":"when-needed"}', herdrFiles: true });
+  const held = repository.changed('{"version":1,"herdr":true,"waitForOwner":"when-needed","greptile":true}');
+  const { change, policy } = repository.verdict(held);
+  assert.equal(change, 'held', 'the fixture head');
+  const fake = installFakeGh('settings-approve-enrolled-', SETTINGS_GH);
+  t.after(() => fake.cleanup());
+  const calls = fake.newCallsFile();
+  const replies = {
+    slug: APPROVAL_SLUG,
+    pull: { number: 913, state: 'OPEN', cross: false, base: 'main', head: held },
+    status: { sha: held, total_count: 0, statuses: [] },
+  };
+  const env = fake.env({ SETTINGS_REPLIES: JSON.stringify(replies), SETTINGS_CALLS: calls });
+  const savedGh = process.env.BOARD_TOOLKIT_GH;
+  process.env.BOARD_TOOLKIT_GH = env.BOARD_TOOLKIT_GH;
+  t.after(() => {
+    if (savedGh === undefined) delete process.env.BOARD_TOOLKIT_GH;
+    else process.env.BOARD_TOOLKIT_GH = savedGh;
+  });
+
+  const out = [];
+  const err = [];
+  const seen = [];
+  const code = await main(
+    ['approve-settings', '--pull=913', `--head=${held}`, `--base=${policy}`, '--project=widgets', `--clone=${repository.cwd}`],
+    {
+      root: folder(),
+      env,
+      print: (line) => out.push(line),
+      printError: (line) => err.push(line),
+      enrolled: (req) => {
+        seen.push(req);
+        return { root: repository.cwd };
+      },
+    },
+  );
+  assert.deepEqual({ code, err, seen }, { code: 0, err: [], seen: [{ project: 'widgets', clone: repository.cwd }] });
+  assert.match(out.join('\n'), /pull request #913: settings change approved at/);
+  const recorded = readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.equal(recorded.filter(({ kind }) => kind === 'write').length, 1);
+
+  const halfErr = [];
+  let halfCalled = false;
+  for (const bad of [
+    ['approve-settings', '--pull=913', `--head=${held}`, `--base=${policy}`, '--project=widgets'],
+    ['approve-settings', '--pull=913', `--head=${held}`, `--base=${policy}`, `--clone=${repository.cwd}`],
+  ]) {
+    const halfCode = await main(bad, {
+      root: folder(),
+      env,
+      print: () => {},
+      printError: (line) => halfErr.push(line),
+      enrolled: () => { halfCalled = true; return { root: repository.cwd }; },
+    });
+    assert.equal(halfCode, 2);
+  }
+  assert.equal(halfCalled, false);
+  assert.match(halfErr[0], /--project and --clone are used together/);
+
+  const badErr = [];
+  const badCode = await main(
+    ['approve-settings', '--pull=913', `--head=${held}`, `--base=${policy}`, '--project=unknown', `--clone=${repository.cwd}`],
+    {
+      root: folder(),
+      env,
+      print: () => {},
+      printError: (line) => badErr.push(line),
+      enrolled: () => { throw new Error('project unknown is not enrolled'); },
+    },
+  );
+  assert.equal(badCode, 1);
+  assert.match(badErr[0], /project unknown is not enrolled/);
+  assert.equal(readFileSync(calls, 'utf8').split('\n').filter(Boolean).length, recorded.length);
+});

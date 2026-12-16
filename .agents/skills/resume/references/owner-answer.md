@@ -68,8 +68,7 @@ the head.
   | Last line, exactly | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and settings policy <64 hex>.` |
 
   The URL is the one `gh pr view --json url` prints. Before the last line, both say: `Answer in the Queue panel or tell
-  the Coordinator. An answer in this tab cannot record your approval.` A settings question for a Home's enrolled project
-  instead says: `Tell the Coordinator. The Queue panel and this tab cannot record this approval.`
+  the Coordinator. An answer in this tab cannot record your approval.`
 - **The deferral approval.** The review value is the fingerprint the job prints from its saved write-up with
   `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reviewFingerprint} from './scripts/lib/merge-evidence.mjs'; console.log(reviewFingerprint(readFileSync(process.argv[1], 'utf8'), 'body.md'))" <body.md>`:
   the lowercase 64 hex SHA-256 of the body from its one `## Review` line through its end, with line endings read as
@@ -89,8 +88,9 @@ the head.
   permission prompt and then answers the job. Through the coordinator, on the owner's own message,
   `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` runs first with the values of
   the question he answered, never of the current draft, and he allows it at the runtime's permission prompt in the
-  coordinator's pane; the relay, which records nothing itself, follows only after exit 0. An enrolled project's settings
-  change is approved only through the coordinator, as [herdr-home.md](herdr-home.md) gives. Each route writes the
+  coordinator's pane; the relay, which records nothing itself, follows only after exit 0. For an enrolled project under a
+  Home, the Queue panel and the Home coordinator pass `--project=<name> --clone=<path>` to the Home's `scripts/settings.mjs`,
+  as [herdr-home.md](herdr-home.md) gives. Each route writes the
   `fabraik/owner-settings` status on that head and refuses a stale head, a moved policy, a pull request that is not open,
   from this repository and based on `main`, and one holding no such change; a repeat prints `already approved` and
   writes nothing. The guard refuses a job's own plainly written approval with `a Herdr job never approves its own

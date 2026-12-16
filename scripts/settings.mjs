@@ -46,7 +46,7 @@
 // lacks the Herdr add-on's files, or the save failed, the reason on stdout.
 // Each exits 2 on a bad argument, before any file is read, the reason and usage on stderr.
 // Run: node scripts/settings.mjs state | main <key>=<value|default>... | pull <key>=<value|default>...
-//   | undo <40 lowercase hex> | status [--json] --pull=<n> | status --json | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> [--url=<pull request URL>] | machine cap=<whole number from 1|off>
+//   | undo <40 lowercase hex> | status [--json] --pull=<n> | status --json | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> [--url=<pull request URL>] [--project=<name> --clone=<path>] | machine cap=<whole number from 1|off>
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -68,7 +68,7 @@ const USAGE = [
   'usage: node scripts/settings.mjs undo <40 lowercase hex> [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs status [--json] --pull=<n> [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs status --json [--project=<name> --clone=<path>]',
-  'usage: node scripts/settings.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> [--url=<pull request URL>]',
+  'usage: node scripts/settings.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> [--url=<pull request URL>] [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs machine cap=<whole number from 1|off>',
 ];
 // The cap lock is a Herdr add-on file, so it is loaded only after the tree's settings turn Herdr on.
@@ -321,13 +321,26 @@ export async function main(args, {
     }
   }
   if (args[0] === 'approve-settings') {
-    const request = readApproval(args.slice(1));
+    const target = takeEnrolled(args.slice(1));
+    let request;
+    try {
+      if (target === null) throw new Error('--project and --clone are used together, each with a value');
+      request = readApproval(target.rest);
+    } catch (error) {
+      printError(/** @type {Error} */ (error).message);
+      usage();
+      return 2;
+    }
     if (request === null) {
       usage();
       return 2;
     }
     try {
-      approveSettings({ ...request, git: defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env }), exec: ghRunner(root, env), print });
+      const named = target.enrolled;
+      const folder = named ? enrolled(named).root : root;
+      const baseGit = defaultRunner(gitExecutable(), 'git.exe', { cwd: folder, env });
+      const git = named ? (gitArgs) => baseGit([...NO_HOOKS, ...gitArgs]) : baseGit;
+      approveSettings({ ...request, git, exec: ghRunner(folder, env), print });
       return 0;
     } catch (error) {
       printError(/** @type {Error} */ (error).message.replace(/\s*[\r\n]+\s*/g, ' '));
