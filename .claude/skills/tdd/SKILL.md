@@ -56,9 +56,9 @@ evidence does not change the strict test-first learning cycle below.
 - **Rejects plausible wrong behaviour.** Meet the proof "Discrimination proof" below selects; the orchestrator
   validates qualifying ordinary red-green evidence and performs required convergence mutations.
 - **Earns its keep.** It guards a realistic future regression that no existing test would catch. Every permanent test
-  is a recurring cost, so delete a new test that guards none, unless its claim's proof rests on it or a protected
-  invariant or local rule requires it, and delete or inline any helper, fixture or option the remaining assertions do
-  not need.
+  is a recurring cost, so delete a new test that guards none, unless a protected invariant or local rule requires it,
+  or its claim's proof rests on it and "Throwaway proof" below does not admit deleting it. Delete or inline any helper,
+  fixture or option the remaining assertions do not need.
 
 ## Anti-patterns (the three ways a test lies)
 
