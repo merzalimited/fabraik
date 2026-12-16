@@ -445,7 +445,7 @@ function proofPlaceCause(proof, expectedCwd, expectedProcessCwd) {
       ? 'the named proof is missing its physical checkout or it differs from the current physical checkout' : null;
   }
   if (proof.physicalCwd !== expectedProcessCwd) return "the named proof did not run at its Home's root checkout";
-  if (proof.checkout !== expectedCwd) return 'the named proof is missing its reviewed checkout or it differs from the current physical checkout';
+  if (expectedCwd === undefined || proof.checkout !== expectedCwd) return 'the named proof is missing its reviewed checkout or it differs from the current physical checkout';
   return null;
 }
 
@@ -1063,11 +1063,11 @@ function readSeatArtifact(seatDir, name) {
   }
 }
 
-/** The cause an owed herdr-direct seat's outcome.json records for a launch that left no prompt.md, else null. */
-function recordedHerdrDirectCause(seatDir, seat) {
+/** The cause an owed herdr-direct or direct-exec seat's outcome.json records for a launch that left no prompt.md, else null. */
+function recordedOwedDirectCause(seatDir, seat) {
   try {
     const outcome = parseSeatOutcome(readSeatArtifact(seatDir, 'outcome.json')?.toString() ?? null, seat);
-    return outcome.ok && outcome.transport === 'herdr-direct' && !outcome.recordedValid ? outcome.recordedCause : null;
+    return outcome.ok && outcome.transport !== undefined && STANDALONE_TRANSPORTS.includes(outcome.transport) && !outcome.recordedValid ? outcome.recordedCause : null;
   } catch (error) {
     if (!(error instanceof InputError)) throw error;
     return null;
@@ -1096,7 +1096,7 @@ function readAttemptSeats(expectedCwd, expectedProcessCwd, attemptDir, attemptNa
       continue;
     }
     if (promptText === null) {
-      const cause = recordedHerdrDirectCause(seatDir, spec.seat);
+      const cause = recordedOwedDirectCause(seatDir, spec.seat);
       if (cause !== null) recordedCauses.push(`${spec.seat}: ${cause}`);
       continue;
     }
