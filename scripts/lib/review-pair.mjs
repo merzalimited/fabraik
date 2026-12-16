@@ -319,14 +319,17 @@ function reviewTarget(cwd, { project, issue }, env) {
     if (!homeJob || longRealpath(homeJob.home) !== cwd || homeJob.entry.name !== project) {
       throw new UsageError(`the Home at ${cwd} admits no job worktree of ${project} for ${cardRef(issue)}`);
     }
-    // The branch names the attempt folder, so only the card's own branch is reviewed.
-    const branch = git(cwd, '-C', homeJob.worktree, 'branch', '--show-current');
-    if (branch !== `job/${issue}`) {
-      throw new UsageError(`the job worktree ${homeJob.worktree} is on ${branch || 'no branch'}, not job/${issue}`);
-    }
+    requireJobBranch(homeJob.worktree, git(cwd, '-C', homeJob.worktree, 'branch', '--show-current'), issue);
     return { checkout: homeJob.worktree, worklog: homeJob.worklog, homeJob };
   } catch (error) {
     throw error instanceof UsageError ? error : new UsageError(messageOf(error));
+  }
+}
+
+// The branch names the attempt folder, so a Home review reads only the card's own branch, at admission and at freezing.
+function requireJobBranch(worktree, branch, issue) {
+  if (branch !== `job/${issue}`) {
+    throw new UsageError(`the job worktree ${worktree} is on ${branch || 'no branch'}, not job/${issue}`);
   }
 }
 
@@ -849,8 +852,10 @@ export async function prepareDirectExec({ cwd, issue, seat, requested, homeRoot 
     cause = 'the physical native Codex home or SQLite index could not be pinned';
     const { codexHome, sqliteHome, indexPath } = nativeIndex(new Set([cwd]));
 
+    // A Home review's seat starts with the inherited variables that would select another repository cleared.
     /** @type {NodeJS.ProcessEnv} */
-    const env = { ...process.env, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome, FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
+    const env = { ...(homeRoot ? gitEnv() : process.env), CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome,
+      FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
     for (const name of HOOK_ENV_UNSET) delete env[name];
     const options = { cwd, env };
     const flags = [...DIRECT_REVIEWER_FLAGS, '-c', `sqlite_home=${tomlString(sqliteHome)}`,
@@ -1069,7 +1074,8 @@ function saveDirectExecReview(exit, seatDir, attempt, homeCheckout) {
 /** @typedef {NonNullable<Awaited<ReturnType<typeof prepareDirectExec>>['context']>} DirectExecContext */
 
 // Starts one launcher, or a prepared `direct-exec` reviewer, and returns the promise of its exit; nothing is awaited here.
-// A Home review's seats start at the Home root, reading its project worktree `homeCheckout` only through `git -C`.
+// A Home review's seats start at the Home root, with the inherited variables that would select another repository
+// cleared, reading its project worktree `homeCheckout` only through `git -C`.
 function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd, gitCommonDir,
   homeCheckout = /** @type {string | undefined} */ (undefined),
   expectedDispatch = /** @type {string | undefined} */ (undefined),
@@ -1107,7 +1113,7 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
       const command = direct ? direct.command : isWindows ? commandOnPath(name) : { file: name, prefix: [] };
       if (command) {
         child = spawn(command.file, [...command.prefix, ...args], {
-          cwd: physicalCwd, env: direct?.env, stdio: promptOnStdin ? fds : ['ignore', ...fds],
+          cwd: physicalCwd, env: direct?.env ?? (homeCheckout ? gitEnv() : undefined), stdio: promptOnStdin ? fds : ['ignore', ...fds],
         });
       }
     } catch (error) {
@@ -1234,6 +1240,7 @@ export async function main(args = process.argv.slice(2), {
       throw new UsageError(preReview.error ? messageOf(preReview.error) : preReview.stderr.trimEnd() || 'pre-review evidence is owed');
     }
     const branch = frozen('branch', '--show-current');
+    if (homeJob) requireJobBranch(checkout, branch, options.issue);
     const physicalCwd = longRealpath(cwd);
     const outDir = join(worklog, `${branch}-cross-review`, options.attempt);
     if (existsSync(outDir)) throw new UsageError(`the attempt folder ${outDir} exists: name a new attempt`);
