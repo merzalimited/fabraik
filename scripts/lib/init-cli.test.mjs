@@ -132,10 +132,9 @@ const legacyProof = (release) => [...legacyRefusal(release), gh(verifyAssetLine(
 const publicRefusal = (release) => [gh(verifyLine(release)), publicGet(publicTag(release.tag)), publicGet(publicAsset(release.receipt.assetId), true)];
 const publicProof = (release) => [...publicRefusal(release), gh(verifyAssetLine(release))];
 
-// Build synthetic payloads from the tagged fixture's manifest and tracked bytes. The identity of an ordinary
+// Build synthetic payloads from the tagged fixture's manifest and the sources it tracks under src/. The identity of an ordinary
 // checkout comes from that same tagged manifest, including after the public distribution acquires its first tag.
-// `heldAt` says where the distribution holds the bytes of a shared file.
-function sourceRelease(source, env, heldAt = (path) => path) {
+function sourceRelease(source, env) {
   /** @param {string[]} args */
   const git = (...args) => {
     const result = spawnSync('git', ['-C', source, ...args], { encoding: 'utf8', env });
@@ -147,7 +146,7 @@ function sourceRelease(source, env, heldAt = (path) => path) {
   const [tag] = tags;
   const { canonical, entries } = parseManifest(git('show', `${tag}:${MANIFEST}`), 'tagged manifest');
   const files = entries.map(({ path, region }) => {
-    const data = readFileSync(join(source, heldAt(path)));
+    const data = readFileSync(join(source, sourcePath(path)));
     return { path, base64: (region === undefined ? data : Buffer.from(regionText(data.toString('utf8'), path))).toString('base64') };
   });
   const [id, assetId] = canonical === PUBLIC ? [31, 310] : [10, 100];
@@ -334,7 +333,7 @@ function sourceOnlyClone(edited) {
   const tracked = new Set(git(source, 'ls-files', '-z').split('\0'));
   assert.deepEqual(shared.filter((path) => tracked.has(path)), ['AGENTS.md']);
   assert.deepEqual(shared.filter((path) => !tracked.has(sourcePath(path))), []);
-  const release = sourceRelease(source, env, sourcePath);
+  const release = sourceRelease(source, env);
   assert.ok(release, 'the source-only clone carries one release tag');
   return { source, release };
 }
