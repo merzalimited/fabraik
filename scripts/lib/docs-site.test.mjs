@@ -764,7 +764,6 @@ test('site config keeps strict link checks and renders each skill once', async (
   const parse = (frontMatter, filePath = 'docs/x.md') => config.markdown.parseFrontMatter({ filePath, fileContent: '', defaultParseFrontMatter: async () => ({ frontMatter }) });
   assert.deepEqual((await parse({ tags: 'a, b', title: 't' })).frontMatter, { title: 't' });
   assert.deepEqual((await parse({ tags: ['a'], title: 't' })).frontMatter, { title: 't' });
-  assert.deepEqual((await parse({}, path.join(root, '.github/pull_request_template.md'))).frontMatter, { title: 'Pull request template' }, 'the template, which carries no front matter, is titled by the site');
   assert.deepEqual((await parse({})).frontMatter, {}, 'another file without front matter stays untitled');
 
   assert.equal(sitePackage.scripts.build, 'docusaurus build');
@@ -793,113 +792,6 @@ test('site config keeps strict link checks and renders each skill once', async (
   const loaded = (entries, key) => entries.map((entry) => (typeof entry === 'string' ? entry : entry[key]));
   assert.ok(loaded(config.scripts ?? [], 'src').includes('/pagefind/pagefind-component-ui.js'), 'the site loads the Pagefind component script');
   assert.ok(loaded(config.stylesheets ?? [], 'href').includes('/pagefind/pagefind-component-ui.css'), 'the site loads the Pagefind component stylesheet');
-});
-
-test('markdown preprocessor gives the vendored pr skill diagram its text equivalent on that page only', async () => {
-  const config = await canonicalConfig();
-  const prPath = path.join(root, '.agents/skills/pr/SKILL.md');
-  const prContent = readFileSync(prPath, 'utf8');
-  const preprocess = (filePath, fileContent) => config.markdown.preprocessor({ filePath, fileContent });
-
-  const withText = prContent
-    .replace(
-      'sequenceDiagram\n',
-      'sequenceDiagram\n'
-        + '    accTitle: Example sequence diagram: a command from the user to the daemon\n'
-        + '    accDescr: The user chooses a command in the UI, the UI sends the expanded prompt to the daemon, and the daemon streams the result back to the UI.\n',
-    )
-    .replace(
-      '    Daemon-->>UI: stream result\n```\n',
-      '    Daemon-->>UI: stream result\n```\n\n'
-        + 'In words: the user chooses a command in the UI, the UI sends the expanded prompt to the daemon, and the daemon streams the result back to the UI.\n',
-    );
-  assert.notEqual(withText, prContent);
-  assert.equal(preprocess(prPath, prContent), withText);
-
-  const upstreamPath = path.join(root, '.agents/upstream/mattpocock-skills/pr/SKILL.md');
-  const upstreamContent = readFileSync(upstreamPath, 'utf8');
-  assert.equal(upstreamContent, prContent);
-  assert.equal(preprocess(upstreamPath, upstreamContent), upstreamContent);
-
-  assert.throws(
-    () => preprocess(prPath, prContent.replace('stream result', 'return result')),
-    (error) => error instanceof Error && error.message.includes('.agents/skills/pr/SKILL.md'),
-  );
-});
-
-// The markup the preprocessor wraps each template comment's guidance in, written out here rather than imported.
-const templateGuidanceOpen = '<div class="template-guidance" role="note">\n<p class="template-guidance-label">Guidance, hidden on GitHub</p>\n\n';
-const templateGuidanceClose = '\n\n</div>\n';
-
-test('markdown preprocessor shows the pull request template comment guidance on that page only', async () => {
-  const { config, rendered } = await siteRenderedSet();
-  const preprocess = (filePath, fileContent) => config.markdown.preprocessor({ filePath, fileContent });
-  const templatePath = path.join(root, '.github/pull_request_template.md');
-
-  const fixture = '<!-- One line. -->\n\n## Merge Danger\n\n<!-- Two\n\n~~~text\nReview: x\n~~~\n\n| Field | Value |\n|---|---|\n| a | b |\n-->\nUndo:\n';
-  assert.equal(
-    preprocess(templatePath, fixture),
-    templateGuidanceOpen + 'One line.' + templateGuidanceClose + '\n\n## Merge Danger\n\n' + templateGuidanceOpen + 'Two\n\n~~~text\nReview: x\n~~~\n\n| Field | Value |\n|---|---|\n| a | b |' + templateGuidanceClose + '\nUndo:\n',
-  );
-  assert.equal(preprocess(path.join(root, 'docs/x.md'), fixture), fixture);
-
-  const output = preprocess(templatePath, readFileSync(templatePath, 'utf8'));
-  assert.equal(output.split(templateGuidanceOpen).length - 1, 10, 'each of the template\'s ten comments is shown');
-  assert.ok(!output.includes('<!--') && !output.includes('-->'), 'no comment opener or closer remains');
-  const danger = output.indexOf('## Merge Danger');
-  const answers = output.indexOf('The two answers the review tier was chosen from');
-  const undo = output.indexOf('\nUndo:');
-  assert.ok(danger !== -1 && danger < answers && answers < undo, 'the Merge Danger guidance stays in its place');
-  const reviewStart = output.indexOf('## Review\n');
-  const slot = output.indexOf('\nReview: tier= rounds=');
-  assert.ok(reviewStart !== -1 && slot !== -1, 'the Review section and its slot line are found');
-  const positions = [
-    'title="Review line, base form"',
-    'title="Review line, add-on form"',
-    '| `deferred` |',
-    '| `greptile_true` |',
-    'did not look, never that it found the change clean.',
-  ].map((needle) => output.indexOf(needle, reviewStart));
-  assert.ok(positions.every((position) => position !== -1 && position < slot), 'the Review guidance lies before the slot line');
-  assert.ok(output.lastIndexOf(templateGuidanceClose, slot) > Math.max(...positions), 'a guidance block closes before the slot line');
-
-  for (const file of rendered.filter((name) => name !== '.github/pull_request_template.md' && name !== '.agents/skills/pr/SKILL.md')) {
-    const content = readFileSync(path.join(root, file), 'utf8');
-    assert.equal(preprocess(path.join(root, file), content), content, `${file} is returned unchanged`);
-  }
-});
-
-test('markdown preprocessor refuses a pull request template comment it cannot show', async () => {
-  const { config } = await siteRenderedSet();
-  const templatePath = path.join(root, '.github/pull_request_template.md');
-  for (const fileContent of ['## Summary\n\n<!-- never closed\n', '## Summary\n\nText <!-- inline --> more\n', '<!-- first\n\n## Summary\n\n<!-- second -->\n']) {
-    assert.throws(
-      () => config.markdown.preprocessor({ filePath: templatePath, fileContent }),
-      (error) => error instanceof Error && error.message.includes('.github/pull_request_template.md'),
-    );
-  }
-});
-
-test('markdown preprocessor leaves comments inside fenced code blocks as code', async () => {
-  const { config } = await siteRenderedSet();
-  const templatePath = path.join(root, '.github/pull_request_template.md');
-  const fences = '```md\n<!-- example comment -->\n```\n\n~~~\n<!-- unclosed example\n~~~\n';
-  const fileContent = `<!-- Outer guidance. -->\n\n${fences}`;
-  assert.equal(
-    config.markdown.preprocessor({ filePath: templatePath, fileContent }),
-    `${templateGuidanceOpen}Outer guidance.${templateGuidanceClose}\n\n${fences}`,
-  );
-});
-
-test('markdown preprocessor closes a fenced code block on a longer closing fence', async () => {
-  const { config } = await siteRenderedSet();
-  const templatePath = path.join(root, '.github/pull_request_template.md');
-  const fence = '````md\n<!-- example -->\n`````\n';
-  const fileContent = `<!-- First guidance. -->\n\n${fence}\n\n<!-- Second guidance. -->\n`;
-  assert.equal(
-    config.markdown.preprocessor({ filePath: templatePath, fileContent }),
-    `${templateGuidanceOpen}First guidance.${templateGuidanceClose}\n\n${fence}\n\n${templateGuidanceOpen}Second guidance.${templateGuidanceClose}\n`,
-  );
 });
 
 // Three pages and the 404 page: the sitemap and the index list the three.
@@ -1117,29 +1009,6 @@ test('page checks name every failing page in one error', async (t) => {
     assert.ok(!error.message.includes('/docs/GUIDE'), 'a passing page is not named');
     return true;
   });
-});
-
-test('page checks refuse the pull request template page when its guidance does not show', async (t) => {
-  const { checkBuiltPages } = await import('../../docs-site/page-checks.mjs');
-  const address = '/.github/pull_request_template';
-  const label = '<p class="template-guidance-label">Guidance, hidden on GitHub</p>';
-  const shown = `${CODE_BLOCK}<div class="template-guidance" role="note">${label}<p>Say what changed.</p></div>`;
-  const file = '.github/pull_request_template/index.html';
-
-  const passing = builtSite(t, {
-    [file]: builtPage({ address, body: shown }),
-    'docs/GUIDE/index.html': builtPage({ body: shown }),
-  });
-  assert.doesNotThrow(() => checkBuiltPages({ outDir: passing }));
-
-  const broken = {
-    'no guidance block': CODE_BLOCK,
-    'a block holding only its label': `${CODE_BLOCK}<div class="template-guidance" role="note">${label}</div>`,
-  };
-  for (const [name, body] of Object.entries(broken)) {
-    const outDir = builtSite(t, { [file]: builtPage({ address, body }) });
-    assert.throws(() => checkBuiltPages({ outDir }), (error) => error instanceof Error && error.message.includes(`${address}: `), name);
-  }
 });
 
 test('site build refuses loader marks in local link targets', async () => {
@@ -2748,7 +2617,7 @@ test('a workflow site renders the pull request template, the pr skill and every 
   }));
 
   assert.deepEqual(config.presets[0][1].docs.exclude, ['**/_*.{js,jsx,ts,tsx,md,mdx}', '**/_*/**']);
-  assert.equal(config.markdown.preprocessor, undefined);
+  assert.equal(Reflect.get(config.markdown, 'preprocessor'), undefined);
   const { frontMatter } = await config.markdown.parseFrontMatter({
     filePath: path.join(root, '.github/pull_request_template.md'),
     fileContent: '',

@@ -475,8 +475,7 @@ test('ANTI-REGRESSION: a repository build whose profile lists only product docum
   // Mutation: send the full fields to the browser (the source notes plugin sets them whole) and this goes red.
   const { target, outputFiles, searched } = buildStartingSample(t, { profile: { agentsNoteGroups: ['Start'] } });
   assert.ok(outputFiles.includes('handbook/guide/index.html'), 'the product guide is rendered');
-  // 'accessibility-review' is the vendored skill a workflow site excludes by name.
-  const workflowStrings = [CANONICAL, ...MANIFEST.entries.map((entry) => entry.path), 'zephyr-vendored', 'accessibility-review'];
+  const workflowStrings = [CANONICAL, ...MANIFEST.entries.map((entry) => entry.path), 'zephyr-vendored'];
   assert.deepEqual(namesIn(searched, workflowStrings), []);
   assert.deepEqual(await clientWorkflowFields(target), []);
 });

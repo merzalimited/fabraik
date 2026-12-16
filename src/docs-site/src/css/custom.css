@@ -1,6 +1,6 @@
 /* Maps the documentation tokens of the design system onto the generator's theme variables and Pagefind's, then
    sets the type scale, the navbar rule, the sidebar active item and the focus outline, caps the prose width, and
-   styles the landing page, the rule-page banner, the release notice, the source line, the pull request template's guidance blocks, the search marker's landing
+   styles the landing page, the rule-page banner, the release notice, the source line, the search marker's landing
    offset, the search trigger, the build footer and the colour swatch and its inline-code hex value. */
 @import '@fontsource-variable/instrument-sans/wght.css';
 @import '@fontsource-variable/instrument-sans/wght-italic.css';
@@ -229,31 +229,6 @@ html.docs-doc-id-README .theme-doc-markdown.markdown h1:first-child {
   font-size: .875rem;
   margin: 2rem 0 0;
   overflow-wrap: anywhere;
-}
-
-/* The pull request template's guidance blocks. The dashed rule marks text GitHub hides in the published pull request
-   and reads apart from the filled banner and the outlined release notice. */
-.template-guidance {
-  border: 1px dashed var(--ifm-color-emphasis-700);
-  border-radius: .5rem;
-  color: var(--ifm-font-color-base);
-  font-size: .875rem;
-  margin: 1rem 0;
-  padding: .75rem 1rem;
-}
-
-.template-guidance > :is(p, ul, ol, blockquote) {
-  max-width: 68ch;
-}
-
-.template-guidance > :last-child {
-  margin-bottom: 0;
-}
-
-.template-guidance-label {
-  color: var(--ifm-color-emphasis-700);
-  font-weight: 600;
-  margin-bottom: .5rem;
 }
 
 /* A link to the search marker lands space-2 below the top bar, as heading anchors do. */
