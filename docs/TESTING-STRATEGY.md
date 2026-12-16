@@ -134,6 +134,9 @@ Within one claim, a list of inputs the code handles the same way stays one behav
 one mutation. A spelling an accident-catcher does not read, which the first standing security guarantee in
 `AGENTS.md` calls a known limit, is no protected invariant and takes no such mutation.
 
+A narrow fix may rest on a throwaway check. The `tdd` skill's "Throwaway proof" owns its admission rule, its failing and
+passing receipts and its removal. The subject floor above and every protected invariant keep their permanent tests.
+
 Independent break-and-restore proofs by the `tester` seat are required only where a claim changes a protected invariant:
 one the subject floor above names, or one on a surface the `security review`, `sign-off` or `hard to undo` row of the
 Surfaces table in `AGENTS.md` names. A claim whose test's discrimination is genuinely in doubt takes one as well. A

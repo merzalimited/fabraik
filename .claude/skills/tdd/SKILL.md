@@ -55,6 +55,10 @@ evidence does not change the strict test-first learning cycle below.
   assert the RENDERED result (computed style, bounding box, `toBeVisible`), never DOM order or an attribute.
 - **Rejects plausible wrong behaviour.** Meet the proof "Discrimination proof" below selects; the orchestrator
   validates qualifying ordinary red-green evidence and performs required convergence mutations.
+- **Earns its keep.** It guards a realistic future regression that no existing test would catch. Every permanent test
+  is a recurring cost, so delete a new test that guards none, unless a protected invariant or local rule requires it,
+  or its claim's proof rests on it and "Throwaway proof" below does not admit deleting it. Delete or inline any helper,
+  fixture or option the remaining assertions do not need.
 
 ## Anti-patterns (the three ways a test lies)
 
@@ -123,6 +127,32 @@ code and choose a break of the same behaviour that ends, such as a wrong bound i
 For every claim, the plan or pull request body records the observer, independent oracle, plausible mutation, selected
 discrimination route and focused evidence; for `preservation`, the plausible mutation is `not-applicable` and the
 unchanged protected contract is named. A required but unexecuted mutation is a review finding.
+
+## Throwaway proof
+
+A throwaway check is a test written to prove one narrow fix and deleted before review. This route settles only whether
+the test stays: the claim keeps its construction mode, its stages and its independent expected value. Use it only where
+all of these hold, and otherwise keep the test:
+
+- The fix corrects one defect in one place and adds no feature, input or interface.
+- The defect is present at the job base, so the test is labelled `new behaviour`. An `existing behaviour` test keeps its
+  mutation route and stays.
+- The plan, or the review repair's record, names why no realistic later change would bring the defect back unseen, such
+  as an existing check that would catch it.
+- The claim touches no protected invariant, including trust, security, privacy and honesty, and no local rule requires
+  a permanent or named test for it.
+- Nothing in the check or its receipts, a rerun reason included, is private, because both are published and sent to
+  reviewers.
+
+The proof is two receipts of the identical check: one failing because of the claimed defect before the fix, and one
+passing after it. Commit the whole check, with every helper, fixture and setting that decides its result, before the
+fix, as the test-only stage does, and run it unchanged for the passing receipt. Where the failing receipt is missing, or
+the check changed between the two runs, keep the test and prove it under "Discrimination proof".
+
+Then, before the convergence checks, delete the check and everything added only for it, so the final diff holds none of
+it. This deletion changes no frozen test contract. The proof record names this route, the admission reason and both
+receipts, and quotes the whole check, because a rebase can rewrite the commit that held it. Put the record in the
+worklog, in every review dispatch and in the pull request body.
 
 ## Receipts
 

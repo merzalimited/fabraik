@@ -58,6 +58,10 @@ before reading any result. It writes the snapshot and private seat outcomes unde
 `.claude/worklog/<branch>-cross-review/<attempt>/`. Exit 0 means every selected seat validated. Exit 1 reports a
 failure; exit 2 refuses the inputs or starting state.
 
+A throwaway check deleted under the `tdd` skill's "Throwaway proof" is still declared under `tests` with its label. Give
+its proof record to every reviewer, in the `--context` file or, for a seat run by hand or natively, in its frozen
+prompt, because the final tree no longer holds the check.
+
 A card snapshot passed with `--card` is read once without a GitHub lookup. To retry one failed seat, use a
 new attempt name, the original attempt's `card.md`, `plan.md` and `settled.md`, the same pending text, context,
 writer, base and head, and `--seats primary` or `--seats supplemental`. Confirm the frozen refs still match before
