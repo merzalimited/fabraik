@@ -3093,7 +3093,7 @@ test('ANTI-REGRESSION: review pair command: --project from a Home root reviews t
 const { appendFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(gitLog)}, JSON.stringify({ args, cwd: process.cwd(),
+appendFileSync(${JSON.stringify(gitLog)}, JSON.stringify({ args, cwd: process.cwd(), ppid: process.ppid,
   foreign: ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'].filter((name) => process.env[name] !== undefined) }) + '\\n');
 process.exit(spawnSync(${JSON.stringify(prepared.gitExecutable)}, args, { stdio: 'inherit' }).status ?? 1);
 `, { mode: 0o755 });
@@ -3146,7 +3146,8 @@ process.exitCode = await main(args, { cwd, output: console, prepareDirectExec: (
   const freezeReads = [['--no-optional-locks', 'status', '--porcelain'], ['branch', '--show-current'],
     ['merge-base', 'origin/main', 'HEAD'], ['rev-parse', 'HEAD'], ['rev-parse', '--path-format=absolute', '--git-common-dir']];
   assert.deepEqual(freezeReads.map((tail) => {
-    const runs = pair.gitCalls.filter(({ args }) => JSON.stringify(args) === JSON.stringify(['-C', worktree, ...tail]));
+    const runs = pair.gitCalls.filter(({ args, ppid }) => ppid === pair.result.pid
+      && JSON.stringify(args) === JSON.stringify(['-C', worktree, ...tail]));
     return { read: tail.join(' '), ran: runs.length > 0, cwds: [...new Set(runs.map(({ cwd }) => cwd))],
       foreign: [...new Set(runs.flatMap(({ foreign }) => foreign))] };
   }), freezeReads.map((tail) => ({ read: tail.join(' '), ran: true, cwds: [home], foreign: [] })), pair.output);
