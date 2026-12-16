@@ -127,10 +127,16 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   says what the other parts take; where two parts take the same heaviest tier, either is the part named. An external
   review not requested, on tier grounds or because the add-on is off, is neither `UNAVAILABLE` nor a clean review.
 - **Finding bar.** A finding names a concrete wrong action, a wrong result or a broken written rule that the change
-  causes; a candidate that names none of them is false. A summary that only explains, and links the manual that owns the
+  causes; a candidate that names none of them is false. On documentation and release notes, as distinct from an
+  instruction document such as a skill, a seat charter or `AGENTS.md`, which keeps the bar above, a finding is true only
+  where the text would cause material harm: a wrong command or flag, lost settings or data, a broken upgrade path, a
+  broken guard or security step, or a false safety or compatibility promise. A harmless edge case that corrects itself,
+  such as an optional step that cleanly refuses or does nothing under an uncommon configuration, is false and is
+  dismissed on the spot with that reason, never repaired. A summary that only explains, and links the manual that owns the
   rule it summarizes, is no finding for leaving out an edge-case precondition that manual holds, unless it contradicts
   the manual or makes a false safety or compatibility promise. An instruction that tells its reader what to do is no
-  such summary: an omission there is a finding when it causes a concrete wrong action or breaks a written rule.
+  such summary: an omission there is a finding when it causes a concrete wrong action or breaks a written rule, and in
+  documentation or release notes only where that harm is material as above.
   A finding that asks the change to support or recover from a record shape the changed code never writes itself, such
   as a damaged or half-written older record, is work beyond the card unless the card or the local coding standards
   name that shape; a finding that such a record is accepted as valid is a true finding.
@@ -157,13 +163,15 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   dismissed, with a reason, only when it is false or when the first standing security guarantee in `AGENTS.md` calls it
   a known limit of an accident-catcher. A repair pass by a reviewer seat, the
   same reviewer with its context intact where it can be reached, runs for a repair that adds behaviour no test covers,
-  changes a guard the guard rule above names or a surface in the Surfaces table's `security review` row, or edits a
-  release decision bullet that publication makes immutable, and for no other repair; a passing test or a checked source
-  never settles such a repair without that pass. That pass is given the last reviewed commit, the repair's head commit
+  changes a guard the guard rule above names or a surface in the Surfaces table's `security review` row, or, in release
+  notes, materially changes what the reader must run, what a guard requires or what safety or compatibility the notes
+  promise, removing the sole statement of a required step included, and for no other repair; a passing test or a
+  checked source never settles such a repair without that pass. That pass is given the last reviewed commit, the repair's head commit
   and the behaviours the repair can affect, and judges the repair against those, never the whole job afresh; no third
   full review follows the paired initial passes. The session settles every other repair itself against its source or a
-  passing test: a wording fix that cuts and links, a factual correction it checks against the source, and a code fix a
-  test proves. It records each settlement in the pull request body's Review findings block, naming the source or test
+  passing test: a wording fix that cuts and links, in release notes too: shortening a sentence, deleting a redundant
+  one or replacing inline text with a pointer to the manual that owns it, a factual correction it checks against the
+  source, and a code fix a test proves. It records each settlement in the pull request body's Review findings block, naming the source or test
   and the head it checked. That record covers that head, once every repair up to it is settled and any reviewer pass one
   needs has run, wherever a rule reads the commit a review covered, a `Reviewed commit:` line included; it is no seat
   verdict and adds no round. Record the review in the pull request body's review line, in the format the Review section
