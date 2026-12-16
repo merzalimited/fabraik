@@ -768,8 +768,9 @@ function deferralApprovalFor(head, card, number, { git, exec, repository }) {
   let approvedBases;
   try {
     approvedBases = mergeBases(git, earlier.oid);
-  } catch {
-    throw new Error(`the approved commit ${earlier.oid} is not in this repository: run git fetch origin ${earlier.oid}`);
+  } catch (error) {
+    const cause = /** @type {Error} */ (error).message.replace(/\s+/g, ' ').trim();
+    throw new Error(`the approved commit ${earlier.oid} cannot be compared with main: ${cause}; where it is missing, run git fetch origin ${earlier.oid}`);
   }
   const headBases = mergeBases(git, head);
   if (approvedBases.length !== 1 || headBases.length !== 1
@@ -957,21 +958,22 @@ export function pullSettingsRefusal({ kind, selector, pin, git, exec }) {
  * the head is local, its settings change is held and `base` is the policy fetched main gives it now. Prints
  * `pull request #<n>: settings change approved at <head>`, or `already approved` where the latest status at `head`
  * already names that policy and it wrote nothing. Throws, writing nothing, for any other pull request, head or policy,
- * an unreadable reply, or a failed write.
- * @param {{ pull: number, head: string, base: string, git: (args: string[]) => string, exec: (args: string[]) => string, print: (line: string) => void }} request
+ * an unreadable reply, or a failed write. Where `url` is given, the pull request must also be the one at that URL.
+ * @param {{ pull: number, head: string, base: string, url?: string, git: (args: string[]) => string, exec: (args: string[]) => string, print: (line: string) => void }} request
  */
-export function approveSettings({ pull, head, base, git, exec, print }) {
+export function approveSettings({ pull, head, base, url, git, exec, print }) {
   const repository = originRepository({ git, exec });
   const { nameWithOwner, host } = repository;
   if (host === undefined) throw new Error(`origin names no GitHub host for ${nameWithOwner}`);
   const label = `pull request #${pull}`;
   let view;
   try {
-    view = JSON.parse(exec(['pr', 'view', String(pull), '--repo', `${host}/${nameWithOwner}`, '--json', 'number,state,isCrossRepository,baseRefName,headRefOid']));
+    view = JSON.parse(exec(['pr', 'view', String(pull), '--repo', `${host}/${nameWithOwner}`, '--json', 'number,url,state,isCrossRepository,baseRefName,headRefOid']));
   } catch (error) {
     throw new Error(`${label} cannot be read: ${/** @type {Error} */ (error).message}`);
   }
   if (view?.number !== pull || view.state !== 'OPEN') throw new Error(`${label} is not open in ${nameWithOwner}`);
+  if (url !== undefined && view.url !== url) throw new Error(`${label} is ${view.url}, not ${url}`);
   if (view.isCrossRepository !== false) throw new Error(`${label} is not from ${nameWithOwner}`);
   if (view.baseRefName !== 'main') throw new Error(`${label} is not based on main`);
   if (view.headRefOid !== head) throw new Error(`${label} is at ${view.headRefOid}, not ${head}: ask the owner about its current head`);

@@ -2767,8 +2767,9 @@ async function recordApproval({ home, ask, kind, line, writers }) {
     return;
   }
   if (pair.length > 0) throw new Error("a Home project's settings change is approved through the Coordinator");
-  const run = await writers.settings(folder, ['approve-settings', `--pull=${number}`, `--head=${commit}`, `--base=${digest}`], { timeout: COLLECTOR_TIMEOUT_MS });
-  if (run.missing) throw new Error(SETTINGS_OLDER_RELEASE);
+  const run = await writers.settings(folder, ['approve-settings', `--pull=${number}`, `--url=${pull}`, `--head=${commit}`, `--base=${digest}`], { timeout: COLLECTOR_TIMEOUT_MS });
+  // A checkout's older settings script exits 2 on the `--url` operand it does not know.
+  if (run.missing || run.status === 2) throw new Error(SETTINGS_OLDER_RELEASE);
   if (run.status !== 0) throw new Error(oneLine(run.stderr));
 }
 
