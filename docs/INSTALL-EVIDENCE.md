@@ -14,7 +14,7 @@ behind them reaches.
 
 The canonical [`tests` workflow](../.github/workflows/tests.yml) requires the installed suite, the `scripts/integration/*.test.mjs` selection, on each native host
 in the following table, after composing the installed layout from `src/` with `scripts/gates/candidate.mjs here`, for every ready pull request, with two exceptions. It skips every installed job on a pull request
-or merge group that `reach` reports `suites=inert`, as [Which suites run
+or merge group that `reach` reports `suites=inert` or `suites=notes`, as [Which suites run
 where](TESTING-STRATEGY.md#6-which-suites-run-where) says, including its limit for a candidate that edits a workflow. It
 also skips the Windows jobs on a pull request whose base is `main` and whose every changed path is on the skip list of
 its `reach` job; any other merge group always requires Windows. Each platform runs in two shard jobs that together run

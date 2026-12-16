@@ -1,6 +1,7 @@
 # The required `test` check covers ready pull requests and synthetic merge groups. Both check the
 # proposed merge result so the required check catches failures introduced by combining changes.
-# When `reach` reports `suites=inert`, every shard is skipped and only `docs_check` runs; otherwise
+# When `reach` reports `suites=inert`, every shard is skipped and only `docs_check` runs; on
+# `suites=notes`, a change made only of Markdown release notes, `docs_check` also trial-builds them; otherwise
 # Windows is skipped only on a pull request whose base is main and whose every changed path is on
 # the `reach` skip list; a merge group always runs Windows.
 #
@@ -45,6 +46,7 @@ jobs:
       windows_runner: ${{ steps.windows_runner.outputs.windows_runner }}
       macos_runner: ${{ steps.macos_runner.outputs.macos_runner }}
       suites: ${{ steps.lane.outputs.suites }}
+      notes_base: ${{ steps.lane.outputs.notes_base }}
     steps:
       - name: Validate the Linux runner selection
         id: linux_runner
@@ -162,16 +164,38 @@ jobs:
           const keys = (o) => (o !== null && typeof o === "object" && !Array.isArray(o) ? Object.keys(o).sort().join() : "");
           const b = keys(v) === "binding,direct,kinds,lane,reasons,route" ? v.binding : null;
           const ok = keys(b) === "head,main,policy" && b.main === process.env.PIN && b.head === process.env.MERGE_SHA && typeof b.policy === "string" && /^[0-9a-f]{64}$/.test(b.policy) &&
-            v.lane === "document" && v.route === "inert" && typeof v.direct === "boolean" && Array.isArray(v.reasons) &&
-            Array.isArray(v.kinds) && v.kinds.length > 0 && v.kinds.every((k) => k === "prose" || k === "inert-asset");
-          process.stdout.write(ok ? "inert" : "full: the verdict is not an inert document verdict bound to main and the tested commit");
+            v.lane === "document" && typeof v.direct === "boolean" && Array.isArray(v.reasons) && Array.isArray(v.kinds) && v.kinds.length > 0;
+          const inert = ok && v.route === "inert" && v.kinds.every((k) => k === "prose" || k === "inert-asset");
+          const notes = ok && v.route === "release-notes" && v.kinds.every((k) => k === "prose");
+          process.stdout.write(inert ? "inert" : notes ? "notes" : "full: the verdict is not an inert document verdict bound to main and the tested commit");
           ') || decision='full: the verdict could not be read'
+              # The engine's release-notes route folds case and admits subfolders and any prose file, so every path over
+              # the engine's own range must be exactly docs/releases/<name>.md. Paths are read NUL-separated as data.
+              if [[ "$decision" == "notes" ]]; then
+                paths=$(mktemp "$RUNNER_TEMP/notes-paths.XXXXXX")
+                if ! range_base=$(git merge-base "$pin" "$MERGE_SHA"); then
+                  decision='full: the release-notes range base could not be read'
+                elif ! git -c core.quotePath=false diff-tree -r -z --no-renames --name-only "$range_base" "$MERGE_SHA" > "$paths"; then
+                  decision='full: the release-notes paths could not be listed'
+                else
+                  while IFS= read -r -d '' path; do
+                    if [[ ! "$path" =~ ^docs/releases/[^/]+\.md$ ]]; then
+                      decision='full: a release-notes change holds a path that is not a Markdown note'
+                      break
+                    fi
+                  done < "$paths"
+                fi
+              fi
             fi
           fi
           suites=full
           if [[ "$decision" == "inert" ]]; then
             suites=inert
             echo "::notice::Only the documentation check runs: the lane engine on main judged every change inert."
+          elif [[ "$decision" == "notes" ]]; then
+            suites=notes
+            echo "notes_base=$range_base" >> "$GITHUB_OUTPUT"
+            echo "::notice::Only the documentation check and the release-notes trial build run: the lane engine on main judged every change a Markdown release note."
           else
             echo "::notice::The standard suite rules apply (${decision#full: })."
           fi
@@ -218,7 +242,7 @@ jobs:
   # The script suite runs in two native shards; lint and the site type check run once, on shard 1/2.
   quality_shard_1:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
     runs-on: *linux_test_runner
     timeout-minutes: 10
     env:
@@ -262,7 +286,7 @@ jobs:
 
   quality_shard_2:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
     runs-on: *linux_test_runner
     timeout-minutes: 10
     env:
@@ -272,7 +296,7 @@ jobs:
   # Each installed lane runs in two native shards, one job per shard, so the gate reads every shard's own result.
   installed_linux_shard_1:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
     runs-on: *linux_test_runner
     timeout-minutes: 20
     env:
@@ -297,7 +321,7 @@ jobs:
 
   installed_linux_shard_2:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
     runs-on: *linux_test_runner
     timeout-minutes: 20
     env:
@@ -308,7 +332,7 @@ jobs:
   # The static checks run once, on shard 1/2.
   installed_macos_shard_1:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
     runs-on: ${{ fromJSON(needs.reach.outputs.macos_runner) }}
     timeout-minutes: ${{ contains(needs.reach.outputs.macos_runner, 'macos-latest') && 35 || 20 }}
     env:
@@ -325,7 +349,7 @@ jobs:
 
   installed_macos_shard_2:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
     runs-on: ${{ fromJSON(needs.reach.outputs.macos_runner) }}
     timeout-minutes: ${{ contains(needs.reach.outputs.macos_runner, 'macos-latest') && 35 || 20 }}
     env:
@@ -337,7 +361,7 @@ jobs:
   # folder; the native follow-up checks after the suite run once, on shard 2/2.
   installed_windows_shard_1:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
     runs-on: ${{ fromJSON(needs.reach.outputs.windows_runner) }}
     timeout-minutes: 30
     env:
@@ -415,7 +439,7 @@ jobs:
 
   installed_windows_shard_2:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
     runs-on: ${{ fromJSON(needs.reach.outputs.windows_runner) }}
     timeout-minutes: 30
     env:
@@ -424,14 +448,18 @@ jobs:
       TEST_SHARD: '2/2'
     steps: *installed_windows_steps
 
+  # The documentation check that stands in for every shard on `suites=inert` and `suites=notes`; on
+  # `suites=notes` it also runs the release builder on each note the change adds or edits.
   docs_check:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites == 'inert'
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && (needs.reach.outputs.suites == 'inert' || needs.reach.outputs.suites == 'notes')
     runs-on: *linux_test_runner
     timeout-minutes: 5
     steps:
+      # Full history, so the trial build can read each note at the engine's comparison base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -439,9 +467,55 @@ jobs:
       - run: node scripts/gates/candidate.mjs here
       - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - run: npm run tree:lint:docs
+      # A note the builder refuses fails the job unless its copies at NOTES_BASE and at the tested commit are both
+      # in an older notes format, which the builder refuses as malformed notes or for a missing Required settings line.
+      # Paths are read NUL-separated and passed only as quoted arguments.
+      - name: Trial-build each release note the change adds or edits
+        if: needs.reach.outputs.suites == 'notes'
+        env:
+          NOTES_BASE: ${{ needs.reach.outputs.notes_base }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${NOTES_BASE:-}" =~ ^[0-9a-f]{40}$ || "$(git cat-file -t "$NOTES_BASE" 2>/dev/null)" != "commit" ]]; then
+            echo '::error::NOTES_BASE must be the 40-character commit reach compared the change against.' >&2
+            exit 1
+          fi
+          head=$(git rev-parse HEAD)
+          work=$(mktemp -d "$RUNNER_TEMP/notes-trial.XXXXXX")
+          if ! git diff -z --no-renames --diff-filter=AM --name-only "$NOTES_BASE" HEAD -- docs/releases/ > "$work/paths"; then
+            echo '::error::The release notes the change adds or edits could not be listed.' >&2
+            exit 1
+          fi
+          # True when the builder's stderr in $1 refuses note $2 for an older notes format.
+          older() {
+            local refusal
+            refusal=$(cat "$1")
+            [[ "$refusal" == "release asset: refused: malformed release notes $2: "* || "$refusal" == "release asset: refused: invalid required settings declaration in $2: no Required settings line"* ]]
+          }
+          n=0
+          while IFS= read -r -d '' path; do
+            n=$((n + 1))
+            tag=${path#docs/releases/}
+            tag=${tag%.md}
+            status=0
+            node "$GITHUB_WORKSPACE/scripts/release-asset.mjs" "$tag" --revision "$head" --out "$work/$n.json" 2> "$work/$n.err" || status=$?
+            [[ "$status" -eq 0 ]] && continue
+            cat "$work/$n.err" >&2
+            if older "$work/$n.err" "$path" && git cat-file -e "$NOTES_BASE:$path" 2>/dev/null; then
+              status=0
+              node "$GITHUB_WORKSPACE/scripts/release-asset.mjs" "$tag" --revision "$NOTES_BASE" --out "$work/$n.base.json" 2> "$work/$n.base.err" || status=$?
+              if [[ "$status" -ne 0 ]] && older "$work/$n.base.err" "$path"; then
+                echo "::notice::$path predates the current release-notes format, so it is not trial-built."
+                continue
+              fi
+              cat "$work/$n.base.err" >&2
+            fi
+            echo "::error::The release builder refused $path; see its message above."
+            exit 1
+          done < "$work/paths"
 
-  # Branch protection requires the stable `test` check. On `suites=inert` it passes only when reach
-  # and `docs_check` succeeded and all eight shards were skipped; otherwise it passes only when
+  # Branch protection requires the stable `test` check. On `suites=inert` or `suites=notes` it passes
+  # only when reach and `docs_check` succeeded and all eight shards were skipped; otherwise it passes only when
   # reach, both quality shards and both Linux and both macOS installed shards succeeded, and the two
   # Windows shards either both succeeded with `reach` saying Windows was reached or, on a pull
   # request only, were both skipped with `reach` saying it was not; a merge group on `suites=full`
@@ -478,9 +552,13 @@ jobs:
           DOCS_CHECK: ${{ needs.docs_check.result }}
         run: |
           echo "reach=$REACH quality_shard_1=$QUALITY_SHARD_1 quality_shard_2=$QUALITY_SHARD_2 installed_linux_shard_1=$INSTALLED_LINUX_SHARD_1 installed_linux_shard_2=$INSTALLED_LINUX_SHARD_2 installed_macos_shard_1=$INSTALLED_MACOS_SHARD_1 installed_macos_shard_2=$INSTALLED_MACOS_SHARD_2 installed_windows_shard_1=$INSTALLED_WINDOWS_SHARD_1 installed_windows_shard_2=$INSTALLED_WINDOWS_SHARD_2 windows_reached=$WINDOWS_REACHED suites=$SUITES docs_check=$DOCS_CHECK"
-          if [[ "$SUITES" == "inert" ]]; then
+          if [[ "$SUITES" == "inert" || "$SUITES" == "notes" ]]; then
             [[ "$REACH" == "success" && "$DOCS_CHECK" == "success" && "$QUALITY_SHARD_1" == "skipped" && "$QUALITY_SHARD_2" == "skipped" && "$INSTALLED_LINUX_SHARD_1" == "skipped" && "$INSTALLED_LINUX_SHARD_2" == "skipped" && "$INSTALLED_MACOS_SHARD_1" == "skipped" && "$INSTALLED_MACOS_SHARD_2" == "skipped" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]] || { echo "::error::reach chose the documentation check alone, so it must pass and every shard must be skipped."; exit 1; }
-            echo "::notice::Inert document change: the lane engine on main judged it inert, so only the documentation check ran."
+            if [[ "$SUITES" == "notes" ]]; then
+              echo "::notice::Markdown release notes: the lane engine on main judged them so, so only the documentation check and the trial build ran."
+            else
+              echo "::notice::Inert document change: the lane engine on main judged it inert, so only the documentation check ran."
+            fi
             exit 0
           fi
           if [[ "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]]; then echo "::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows."; fi

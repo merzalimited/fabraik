@@ -201,7 +201,7 @@ The [local-suite allocation](LOCAL-CI.md#bound-ordinary-local-suites) owns worke
 slots and representative resource verification. Changes to the installer, manifest-listed shared files, Git-hook wiring
 or installed-proof fixtures run applicable focused installed evidence locally before review. The required matrix
 supplies the configured per-platform installed proof; a pull request based on `main` and wholly on the Windows skip list
-gets none for Windows, and a change `reach` reports `suites=inert` gets none at all. Continuous integration (CI) runs on
+gets none for Windows, and a change `reach` reports `suites=inert` gets none at all, and a change `reach` reports `suites=notes`, made only of files `docs/releases/<name>.md`, gets none either; on it `docs_check` also runs the release builder on each note added or edited since the engine's comparison base, excusing only a note the builder refuses for the older notes format, as malformed notes or for a missing `Required settings:` line, at that base and at the tested commit alike. Continuous integration (CI) runs on
 a pull request only once it is no longer a draft. Its `reach` job classifies the base-to-head change set by path: a
 change to the hook directories and settings, the handoff templates, `scripts/lib/`, `scripts/gates/`,
 `scripts/run-log.mjs`, `scripts/child-dispatch-archive.mjs`, `.gitattributes`, or the workflow itself, each also under
@@ -210,7 +210,7 @@ when the base is `main` and every changed path is on the skip list in its `Class
 (documents and runner files that cannot affect hooks, installing or Windows); any other base, because changing a pull
 request's base starts no new run, any other path, an empty list or a classifier error keeps Windows on, and neither a
 hook-surface path nor a PowerShell file is ever on the list. Lint and the script suite are unconditional unless `reach`
-reports `suites=inert`. Both quality shards wait for `reach`, so on a single Linux runner `reach` never queues behind
+reports `suites=inert` or `suites=notes`. Both quality shards wait for `reach`, so on a single Linux runner `reach` never queues behind
 them. Every shard job and `docs_check` composes the installed layout from `src/` with
 `node scripts/gates/candidate.mjs here`, then checks that tree: lint, the site check and the document check through their
 `tree:` commands, the suites through `node --test` on the selections `package.json` names. The composer's own tests run on the first quality shard only, before it composes. Lint and the site steps run on the first quality shard
@@ -265,7 +265,7 @@ Linux and macOS installed lanes, and `init-samples.test.mjs` for the Windows ins
 and how the laptop, guest and Mac runners are operated, belong to [Local CI operations](LOCAL-CI.md#select-a-route). For
 the `resume` skill's deliver step, the required `test` check on `suites=full` therefore covers `npm run lint`, `npm run
 test:scripts` and `npm run test:installed` across their shards, and `npm run lint:site` unless `reach` reports
-`site=false`, each in the composed tree; on `suites=inert` it covers `npm run lint:docs` alone, and on `suites=full` no workflow job runs `npm run
+`site=false`, each in the composed tree; on `suites=inert` it covers `npm run lint:docs` alone, on `suites=notes` it covers `npm run lint:docs` and the trial builds, and on `suites=full` no workflow job runs `npm run
 lint:docs`, which reruns locally on a new head. The `sweep-scope` workflow also starts from `main` on every pull request
 and is the second required check: off a sweep or triage branch its job is skipped, which starts no runner and which
 GitHub reports as passing, and on one it holds the branch to the scope [DOC-SWEEP.md](DOC-SWEEP.md) and
@@ -356,7 +356,7 @@ pattern matches the intended file and no other, and run-log checks the tests it 
 test-output hook runs that command as one plain command, so a focused run adds no pipe or redirect of its own.
 
 On the selected native Windows runner, continuous integration runs the five installed samples and real Git-hook observer
-through the two `installed_windows_shard_*` jobs, unless `reach` reports `suites=inert` or a pull request's base is
+through the two `installed_windows_shard_*` jobs, unless `reach` reports `suites=inert` or `suites=notes` or a pull request's base is
 `main` and every changed path is on the skip list (a merge group on `suites=full` always runs them), plus, on the second
 shard, the test files its `Run the hook tests` step lists when the change reaches the hooks. That second shard also runs
 the static checks, the static-check tests, the cap lock tests, the short-name tests and the activation rollback test
