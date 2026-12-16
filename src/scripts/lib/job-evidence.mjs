@@ -435,13 +435,26 @@ const STANDALONE_TRANSPORTS = ['herdr-direct', 'direct-exec'];
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-function nativeProofCause({ proof, attempt, seat, recordedThreadId, threadIds, paths, prompt, review, events, expectedCwd }) {
+/**
+ * Why the named proof is not bound to this checkout, or null. A Home job's reviewer runs at its Home root
+ * `expectedProcessCwd` and its proof names the reviewed `checkout`; any other runs in the checkout itself.
+ */
+function proofPlaceCause(proof, expectedCwd, expectedProcessCwd) {
+  if (expectedProcessCwd === undefined) {
+    return expectedCwd === undefined || proof.physicalCwd !== expectedCwd
+      ? 'the named proof is missing its physical checkout or it differs from the current physical checkout' : null;
+  }
+  if (proof.physicalCwd !== expectedProcessCwd) return "the named proof did not run at its Home's root checkout";
+  if (proof.checkout !== expectedCwd) return 'the named proof is missing its reviewed checkout or it differs from the current physical checkout';
+  return null;
+}
+
+function nativeProofCause({ proof, attempt, seat, recordedThreadId, threadIds, paths, prompt, review, events, expectedCwd, expectedProcessCwd }) {
   if (!proof || typeof proof !== 'object' || Array.isArray(proof)) return 'expected a JSON object';
   if (proof.version !== 1) return 'unsupported proof version';
   if (attempt === undefined || proof.attempt !== attempt) return 'saved attempt does not match the selected attempt reservation';
-  if (expectedCwd === undefined || proof.physicalCwd !== expectedCwd) {
-    return 'the named proof is missing its physical checkout or it differs from the current physical checkout';
-  }
+  const placeCause = proofPlaceCause(proof, expectedCwd, expectedProcessCwd);
+  if (placeCause) return placeCause;
   const { launcherThreadId, childThreadId, role, agentPath, model, effort, reviewSha256 } = proof;
   if (!isNativeThreadId(launcherThreadId) || launcherThreadId !== recordedThreadId ||
       threadIds.length !== 1 || launcherThreadId !== threadIds[0]) {
@@ -476,10 +489,9 @@ function uuidV7Ms(threadId) {
   return Number.parseInt(threadId.slice(0, 13).replace('-', ''), 16);
 }
 
-function directExecCause(outcome, expectedCwd) {
-  if (expectedCwd === undefined || outcome.nativeProof.physicalCwd !== expectedCwd) {
-    return 'the named proof is missing its physical checkout or it differs from the current physical checkout';
-  }
+function directExecCause(outcome, expectedCwd, expectedProcessCwd) {
+  const placeCause = proofPlaceCause(outcome.nativeProof, expectedCwd, expectedProcessCwd);
+  if (placeCause) return placeCause;
   const createdMs = uuidV7Ms(outcome.nativeProof.threadId);
   if (createdMs === null) return 'standalone thread ID is not a standard UUIDv7';
   const launched = timestamp(outcome.launchedAt);
@@ -520,7 +532,7 @@ function standaloneTerminalCause(terminal, attempt, expectedCwd, threadId) {
   return null;
 }
 
-function inspectStandaloneProof({ attempt, seat, outcome, prompt, review, events, readTerminal, expectedCwd }) {
+function inspectStandaloneProof({ attempt, seat, outcome, prompt, review, events, readTerminal, expectedCwd, expectedProcessCwd }) {
   const invalid = (cause) => ({ cause, usage: null, verdict: null });
   const proof = outcome.nativeProof;
   if (attempt === undefined || proof.attempt !== attempt) return invalid('saved attempt does not match the selected attempt reservation');
@@ -536,7 +548,7 @@ function inspectStandaloneProof({ attempt, seat, outcome, prompt, review, events
     ['events.jsonl', events, proof.eventsSha256],
   ];
   if (outcome.transport === 'direct-exec') {
-    const directCause = directExecCause(outcome, expectedCwd);
+    const directCause = directExecCause(outcome, expectedCwd, expectedProcessCwd);
     if (directCause) return invalid(directCause);
   } else {
     let terminal;
@@ -573,6 +585,7 @@ function inspectStandaloneProof({ attempt, seat, outcome, prompt, review, events
  *   outcomeText?: string | null,
  *   readTerminal?: () => Buffer | null,
  *   expectedCwd?: string, // Required for native evidence. The caller resolves the local checkout.
+ *   expectedProcessCwd?: string, // A Home job's resolved Home root, where its native reviewer runs.
  * }} input
  * @returns {SeatReport}
  */
@@ -600,7 +613,7 @@ export function inspectSeatArtifacts(input) {
 
 /** @param {Parameters<typeof inspectSeatArtifacts>[0]} input */
 function inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport) {
-  const { attempt, seat, dir, promptText, outcomeText = null, readTerminal, expectedCwd } = input;
+  const { attempt, seat, dir, promptText, outcomeText = null, readTerminal, expectedCwd, expectedProcessCwd } = input;
   const outcome = parseSeatOutcome(outcomeText, seat);
   if (!outcome.ok) {
     return invalidReport('unknown', outcome.cause, { outcomeReadable: false, recordedFailure: false });
@@ -652,7 +665,7 @@ function inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport)
   }
   if (outcome.nativeVerification === 'verified' && outcome.transport !== undefined) {
     const { cause, verdict, usage } = inspectStandaloneProof({
-      attempt, seat, outcome, prompt: promptText, review: reviewText, events: eventsText, readTerminal, expectedCwd,
+      attempt, seat, outcome, prompt: promptText, review: reviewText, events: eventsText, readTerminal, expectedCwd, expectedProcessCwd,
     });
     const { threadId } = outcome;
     if (cause !== null) return invalidReport('codex', `invalid standalone Codex proof: ${cause}`, { outcomeReadable: true, threadId });
@@ -679,7 +692,7 @@ function inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport)
   if (hasNativeProof) {
     const cause = nativeProofCause({
       proof: outcome.nativeProof, attempt, seat, recordedThreadId: outcome.threadId, threadIds, paths,
-      prompt: promptText, review: reviewText, events: eventsText, expectedCwd,
+      prompt: promptText, review: reviewText, events: eventsText, expectedCwd, expectedProcessCwd,
     });
     if (cause !== null) {
       return invalidReport('codex', `invalid native Codex proof: ${cause}`, {
@@ -1061,7 +1074,7 @@ function recordedHerdrDirectCause(seatDir, seat) {
   }
 }
 
-function readAttemptSeats(expectedCwd, attemptDir, attemptName) {
+function readAttemptSeats(expectedCwd, expectedProcessCwd, attemptDir, attemptName) {
   if (!existsSync(attemptDir) || !statSync(attemptDir).isDirectory()) {
     throw new InputError(`review attempt folder ${attemptDir} does not exist or is not a directory`);
   }
@@ -1102,17 +1115,19 @@ function readAttemptSeats(expectedCwd, attemptDir, attemptName) {
       get outcomeText() { return readSeatArtifact(seatDir, 'outcome.json')?.toString() ?? null; },
       readTerminal: () => readSeatArtifact(seatDir, 'terminal.json'),
       expectedCwd,
+      expectedProcessCwd,
     });
     seats.push({ ...report, attempt: attemptName });
   }
   return { attempt: attemptName, seats, isFocusedFollowUp, promptFailures, recordedCauses };
 }
 
-function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair, codexNativeVerified, gitEnv }) {
+function inspectReviews({ root, home, branch, head, tier, requestedAttempts, needsPair, codexNativeVerified, gitEnv }) {
   if (tier === 'document' && requestedAttempts.length === 0) {
     return { status: 'reusable', reason: 'document tier (self-review)', seats: [], attempts: [], evidencedSupplementalOutage: null };
   }
   const expectedCwd = longRealpath(root);
+  const expectedProcessCwd = home === null ? undefined : longRealpath(home);
   const crossReviewRoot = join(jobWorklogDir(expectedCwd, gitEnv), `${branch}-cross-review`);
 
   /** @type {string[]} */
@@ -1142,7 +1157,7 @@ function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair
   const stale = [];
   for (const name of candidateNames) {
     const attemptDir = join(crossReviewRoot, name);
-    const read = readAttemptSeats(expectedCwd, attemptDir, name);
+    const read = readAttemptSeats(expectedCwd, expectedProcessCwd, attemptDir, name);
     if (read.seats.length === 0) {
       if (read.isFocusedFollowUp) {
         if (requestedAttempts.length > 0) {
@@ -1467,9 +1482,9 @@ const LOCK_PATH = '.agents/fabraik-lock.json';
 const LOCK_LIMIT = 4096;
 const LOCK_DIGEST = /^sha256:[0-9a-f]{64}$/;
 
-/** @typedef {{ route: string, floor: Tier, summary: string, productMain: string | null, head: string }} Lane */
+/** @typedef {{ route: string, floor: Tier, summary: string, productMain: string | null, head: string, home: string | null }} Lane */
 
-/** @param {string} cause @param {{ productMain: string | null, head: string }} pins @returns {Lane} */
+/** @param {string} cause @param {{ productMain: string | null, head: string, home: string | null }} pins @returns {Lane} */
 const unavailableLane = (cause, pins) => ({ route: 'unavailable', floor: 'code', summary: `Lane: unavailable (${cause})`, ...pins });
 
 /**
@@ -1539,7 +1554,7 @@ function laneOf(root, env) {
   } catch (error) {
     throw new InputError(messageOf(error));
   }
-  const pins = { productMain: isCommitId(productMain) ? productMain : null, head };
+  const pins = { productMain: isCommitId(productMain) ? productMain : null, head, home: job?.home ?? null };
   if (!isCommitId(productMain)) return unavailableLane('origin/main is not fetched', pins);
   const homeMain = job === null ? null : pin(job.home, 'origin/main');
   if (job !== null && !isCommitId(homeMain)) return unavailableLane("the Home's origin/main is not fetched", pins);
@@ -1598,8 +1613,7 @@ function laneOf(root, env) {
     return {
       route,
       floor: ROUTE_FLOOR[route],
-      productMain,
-      head,
+      ...pins,
       summary: `Lane: ${verdict.lane} route=${route} main=${productMain} head=${head} policy=${binding.policy}` +
         (job === null ? '' : ` homeMain=${homeMain}`) + (release === null ? '' : ` release=${release}`),
     };
@@ -1696,7 +1710,9 @@ export function owedConvergenceChecks(strategyText, changedPaths, route = '') {
 /**
  * Reads the testing strategy and the paths the branch changed between the merge base and the lane's pinned head, and
  * derives the owed convergence checks; an absent strategy is `unavailable`, never "nothing owed". Under route `inert` or
- * `release-notes` the strategy is the one on fetched main, never the worktree's; any other route reads `<root>/docs/TESTING-STRATEGY.md`.
+ * `release-notes` the strategy is the one on fetched main, never the worktree's; any other route of a Home job reads the
+ * regular-file blob at the pinned head, so a committed link never opens a file outside the worktree, and any other job's
+ * reads `<root>/docs/TESTING-STRATEGY.md`.
  * Every Git read runs under the scrubbed `gitEnv`, so a replacement object cannot shrink the changed paths.
  * @param {string} root @param {string} base @param {NodeJS.ProcessEnv} gitEnv @param {Lane} lane
  */
@@ -1707,6 +1723,16 @@ function readOwedConvergenceChecks(root, base, gitEnv, lane) {
     if (gitRun(root, gitEnv, ['cat-file', '-e', spec]) === null) return { unavailable: `${STRATEGY_PATH} is absent on fetched main` };
     strategy = gitRun(root, gitEnv, ['show', spec]);
     if (strategy === null) throw new InputError(`testing strategy ${spec} is unreadable`);
+  } else if (lane.home !== null) {
+    const listed = gitRun(root, gitEnv, ['ls-tree', '--full-tree', lane.head, '--', STRATEGY_PATH]);
+    if (listed === null) throw new InputError(`the tree of the pinned head ${shortHead(lane.head)} is unreadable`);
+    if (listed === '') return { unavailable: `${STRATEGY_PATH} is absent at the pinned head ${shortHead(lane.head)}` };
+    const [mode, , blob] = listed.split('\t')[0].split(' ');
+    if (mode !== '100644' && mode !== '100755') {
+      throw new InputError(`testing strategy ${STRATEGY_PATH} at ${shortHead(lane.head)} has mode ${mode}, not a regular file`);
+    }
+    strategy = gitRun(root, gitEnv, ['cat-file', 'blob', blob]);
+    if (strategy === null) throw new InputError(`testing strategy ${lane.head}:${STRATEGY_PATH} is unreadable`);
   } else {
     const strategyPath = join(root, STRATEGY_PATH);
     try {
@@ -1987,7 +2013,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       : !isClean
         ? { status: 'owed', reason: 'working tree is dirty; pull request review evidence requires a clean tree', seats: [], attempts: [], evidencedSupplementalOutage: null }
         : inspectReviews({
-          root, branch: before.branch, head: before.head, tier,
+          root, home: lane.home, branch: before.branch, head: before.head, tier,
           requestedAttempts: opts.reviewAttempts, needsPair, codexNativeVerified: opts.codexNativeVerified, gitEnv,
         });
 
