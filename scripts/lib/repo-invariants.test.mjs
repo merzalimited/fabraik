@@ -978,7 +978,7 @@ test("the testing strategy's convergence block names exactly the convergence tab
 // new behaviour
 test('the convergence block owes only the documentation lint for a change made only of Markdown release notes', async () => {
   const strategy = readFileSync('docs/TESTING-STRATEGY.md', 'utf8');
-  // Imported at run time, through unknown, so the type check passes before the export exists.
+  // Typed as the checks result alone: this strategy's block always reads, so the unavailable form never comes back.
   const { owedConvergenceChecks } = /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[], route: string) => { checks: { argv: string[], owed: boolean }[] } }} */ (
     /** @type {unknown} */ (await import('./job-evidence.mjs')));
   const owes = (paths, route) => Object.fromEntries(owedConvergenceChecks(strategy, paths, route).checks

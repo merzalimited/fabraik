@@ -1674,7 +1674,7 @@ const LANE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const INERT_DECISION = '::notice::Only the documentation check runs: the lane engine on main judged every change inert.';
 const NOT_INERT_VERDICT = 'the verdict is not an inert document verdict bound to main and the tested commit';
 const NOTES_DECISION = '::notice::Only the documentation check and the release-notes trial build run: the lane engine on main judged every change a Markdown release note.';
-const NOT_A_NOTE = 'a release-notes change holds a path that is not a Markdown note';
+const NOT_A_NOTE = 'a release-notes change holds a path that is not a stable release note';
 
 // A stub engine for the lane step: it prints a verdict that is acceptable except for the one change STUB_SHAPE names,
 // bound to the commits it was given, with STUB_OTHER as the other commit.
@@ -1862,7 +1862,7 @@ test("ANTI-REGRESSION: the lane step takes its engine from main's src/ and never
 });
 
 // new behaviour: the engine's release-notes route folds case and admits subfolders and any prose file, so the lane step
-// itself holds every changed path to exactly docs/releases/<name>.md before it skips the shards for release notes.
+// itself holds every changed path to exactly docs/releases/v<major>.<minor>.<patch>.md before it skips the shards for release notes.
 test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verdict on main whose every changed path is a Markdown note', (t) => {
   const { base, commitOn, mergeOnto, lane } = laneFixture(t);
   const note = '# Fabraik v9.9.9\n\nA release note.\n';

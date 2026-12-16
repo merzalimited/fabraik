@@ -693,7 +693,8 @@ without any shard job, where before such a change ran every suite: both quality 
 site type check and the script suite, and the six installed shards are skipped, as on `suites=inert`. `reach` reports
 `suites=notes` only where the lane engine and policy on fetched `main` judge the change route `release-notes`, bound to
 main and the tested commit with every kind prose, and every path over the engine's own commit range is exactly
-`docs/releases/<name>.md`, in that case and with no subfolder. `docs_check` then runs the documentation lint and the
+a stable release note, `docs/releases/v<major>.<minor>.<patch>.md`, in that case, with no subfolder and no prerelease suffix.
+`docs_check` then runs the documentation lint and the
 release builder on each note added or edited over that same range, excusing only a note whose copies at the range's base
 and at the tested commit the builder both refuses for the older notes format, as malformed notes or for a missing
 `Required settings:` line; any other refusal, and an unreadable base or diff, fails it. The workflow file itself still

@@ -170,7 +170,8 @@ jobs:
           process.stdout.write(inert ? "inert" : notes ? "notes" : "full: the verdict is not an inert document verdict bound to main and the tested commit");
           ') || decision='full: the verdict could not be read'
               # The engine's release-notes route folds case and admits subfolders and any prose file, so every path over
-              # the engine's own range must be exactly docs/releases/<name>.md. Paths are read NUL-separated as data.
+              # the engine's own range must be exactly a stable release note, docs/releases/v<major>.<minor>.<patch>.md. Paths are read
+              # NUL-separated as data.
               if [[ "$decision" == "notes" ]]; then
                 paths=$(mktemp "$RUNNER_TEMP/notes-paths.XXXXXX")
                 if ! range_base=$(git merge-base "$pin" "$MERGE_SHA"); then
@@ -179,8 +180,8 @@ jobs:
                   decision='full: the release-notes paths could not be listed'
                 else
                   while IFS= read -r -d '' path; do
-                    if [[ ! "$path" =~ ^docs/releases/[^/]+\.md$ ]]; then
-                      decision='full: a release-notes change holds a path that is not a Markdown note'
+                    if [[ ! "$path" =~ ^docs/releases/v[0-9]+\.[0-9]+\.[0-9]+\.md$ ]]; then
+                      decision='full: a release-notes change holds a path that is not a stable release note'
                       break
                     fi
                   done < "$paths"
