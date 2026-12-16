@@ -45,17 +45,16 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   at its right end. The logo and Guides link to `/`.
 - The top bar has no shadow (`--ifm-navbar-shadow: none`) and a `border` rule in `panel` along its bottom, in both
   modes.
-- The sidebar is one list in `.agents/docs-site.json`, and pagination follows its order. It places most pages by hand and
-  reads the release notes and unplaced pages from their folders. Its groups are Start here, The workflow guide, Install
-  and update, Rules for agents, Card trackers, Operations, Skills, Seats, Templates, Reference and Records.
+- The sidebar is one list in `.agents/docs-site.json`, and pagination follows its order. It places each public page by
+  hand and reads the release notes from their folder. Its groups are Start here, The workflow guide, Install and update,
+  Reference and Release notes.
   - Start here and The workflow guide start expanded; the other groups start collapsed.
-  - Skills, Seats and Templates list their folders' pages as the generator finds them; Templates also places the pull
-    request template from `.github/`. Each skill takes its folder's name: one item for a lone `SKILL.md`, or a category
+  - Where a site lists vendored skills, each takes its folder's name: one item for a lone `SKILL.md`, or a category
     linked to it that holds the skill's other pages. Previous and Next also name a vendored skill's `SKILL.md` by its
     folder, through a label the site adds at build time. A vendored file is never edited and may open without a heading.
-  - Records ends with the release notes, listed newest version first from `docs/releases` with no edit to the sidebar.
+  - Release notes lists the stable notes from `v0.20.0` onward, newest version first from `docs/releases` with no edit
+    to the sidebar.
   - Reference lists the three reference pages in the Reference menu's order.
-  - A new top-level `docs/` page with no hand-placed item shows under "Other documents" until someone places it.
   - Labels are distinct among siblings, and no hand-written label repeats another. An item whose page title would
     repeat a label takes a label of its own.
   - The docs site test fails when a document the site renders has no place in the sidebar, or has two.
@@ -91,9 +90,6 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
     label background.
   - Each first-party diagram has an `accTitle` line naming it and an `accDescr` line of one sentence, taken from the
     text beneath it. Mermaid turns them into the drawing's accessible name and description.
-  - A vendored skill's diagram is never edited. The site adds its title, description and a one-sentence text
-    equivalent beneath it at build time, through `markdown.preprocessor` in `docs-site/docusaurus.config.mjs`. The build
-    fails if the vendored diagram changes, so the added text is revisited rather than lost.
 - The logo shows the full logo `logo-height` tall. The navbar title gives its link the accessible name Fabraik
   documentation. The title is visually clipped and remains available to assistive technology. The decorative images are
   `logo-on-light.svg` in light mode and `logo-on-dark.svg` under `data-theme="dark"`. The 24px floor is the brand's
@@ -111,9 +107,10 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   `docs/brand/favicon.svg`. The head tags and the logo use five of its files: `favicon.svg`, `favicon-light-32.png`,
   `icon-180.png`, `logo-on-light.svg` and `logo-on-dark.svg`. The site config test checks that each of these names a
   file in `docs/brand/`. The folder owns the artwork and its rules.
-- One rule-source banner opens every page of the Rules for agents, Skills, Seats and Templates groups, before its title
-  and after the release notice a main build shows, and no other page. The docs site test fails when it would open a
-  page outside those groups or miss one inside them. It names the paths agents read the page from, each followed by
+- On a site whose profile names `agentsNoteGroups`, one rule-source banner opens every page of those groups, before its
+  title and after the release notice a main build shows, and no other page. Fabraik's profile names none, so none of
+  its pages shows the banner. The docs site test fails when the banner would open a page outside those groups or miss
+  one inside them. It names the paths agents read the page from, each followed by
   its runtime in parentheses where there are two, and the original to edit. Each path links to its file on GitHub as
   it was at the build. On a release site that is the release tag, and otherwise the build's commit. The banner has no
   label and no icon. It uses:
@@ -129,14 +126,8 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   - `space-8` above it and no margin below;
   - an underlined link in `link`, which shows the site-wide focus outline;
   - wrapping at any character, so a long path never widens the page.
-- On workflow sites, the pull request template page shows each of the template's HTML comments, which GitHub hides,
-  as a guidance block in the comment's place. The site adds the blocks at build time, through
-  `markdown.preprocessor` in `docs-site/docusaurus.config.mjs`, so the template keeps its comments and no other page
-  has the blocks. A guidance block uses:
-  - a dashed `border` rule in `muted` with `radius` and no background, which marks text the published pull request does not show and reads apart from the banner and the release notice;
-  - a first line, "Guidance, hidden on GitHub", in `muted` at `weight-heading`, in sentence case with no icon, `space-2` above the guidance;
-  - `ink` text at `text-small`, its paragraphs and lists at most `prose-width` wide and its tables and code blocks the block's full width;
-  - `space-3` vertical and `space-4` horizontal padding, `space-4` above and below, and no margin after its last element.
+- A link to a repository file the site does not render opens that file on GitHub at the build's release tag or commit
+  and reads as an ordinary `link` link.
 - The search item is Pagefind's component UI, one trigger and one modal, loaded from `/pagefind/`. No search code is
   ours. Pagefind's variables take the values of the theme mapping, with `panel` as `--rule-banner-panel`. The site sets
   them on Pagefind's own elements, so the mapping wins whichever stylesheet loads last. Dark mode comes from the token

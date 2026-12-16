@@ -9,7 +9,7 @@ shipping a first card and updating. Copy the block into a new card and file it a
 [the to-tickets skill](../.agents/skills/to-tickets/SKILL.md) says. Before the card goes to Ready, replace every
 placeholder:
 
-- `{{JOURNEY_REPOSITORY}}` with the throwaway repository's full name, such as `zaingulel/fabraik-journey-` followed
+- `{{JOURNEY_REPOSITORY}}` with the throwaway repository's full name, such as `octocat/fabraik-journey-` followed
   by the card's own number. It must not exist yet.
 - `{{START_TAG}}` with the release the reader installs. Its own site must open: on the hosted site, choose it in the
   Releases menu and open its Ship your first Fabraik card page. A release missing from the menu has no site.
