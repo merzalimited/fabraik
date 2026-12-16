@@ -2739,3 +2739,20 @@ test('docs open stops before serving when the build fails, refuses an argument o
   assert.equal(scripts['docs:build'], 'node build.mjs');
   assert.equal(scripts['docs:open'], 'node open.mjs');
 });
+
+// new behaviour: the site renders the pull request template and every skill as written, with Docusaurus's own default
+// underscore excludes, no markdown preprocessor and no title the site gives the template.
+test('a workflow site renders the pull request template, the pr skill and every vendored skill as written', async (t) => {
+  const config = await canonicalConfig(siteClone(t, {
+    profile: { documents: ['.agents/skills/**/*.md', '.github/pull_request_template.md'], sidebar: [], agentsNoteGroups: [] },
+  }));
+
+  assert.deepEqual(config.presets[0][1].docs.exclude, ['**/_*.{js,jsx,ts,tsx,md,mdx}', '**/_*/**']);
+  assert.equal(config.markdown.preprocessor, undefined);
+  const { frontMatter } = await config.markdown.parseFrontMatter({
+    filePath: path.join(root, '.github/pull_request_template.md'),
+    fileContent: '',
+    defaultParseFrontMatter: async () => ({ frontMatter: {} }),
+  });
+  assert.deepEqual(frontMatter, {});
+});
