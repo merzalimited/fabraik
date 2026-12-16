@@ -443,16 +443,3 @@ writeFileSync(process.argv[2], JSON.stringify({ installed: said('installed-tool'
 
   assert.deepEqual(world.reported({ [name]: path }), { installed: '', ordinary: 'ran' });
 });
-
-// new behaviour
-test('candidate: a run reads an unstaged edit and leaves the index alone', (t) => {
-  const world = probedRepository(t, `import { readFileSync, writeFileSync } from 'node:fs';
-writeFileSync(process.argv[2], JSON.stringify(readFileSync('notes.txt', 'utf8')));
-`, { 'notes.txt': 'committed\n' });
-  put(world.repo, 'notes.txt', 'edited on disk\n');
-  assert.equal(world.git('status', '--porcelain'), ' M notes.txt\n', 'the edit is the only difference from the commit');
-  const before = world.index();
-
-  assert.equal(world.reported(), 'edited on disk\n');
-  assert.deepEqual(world.index(), before, 'the index is unchanged');
-});

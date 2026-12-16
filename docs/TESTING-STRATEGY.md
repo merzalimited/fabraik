@@ -274,7 +274,7 @@ rule under "8. Deliver" owns how a receipt is carried.
 
 | Convergence check | What reruns it |
 |---|---|
-| `npm run lint` | A path under `scripts/`, `.claude/hooks/`, `.codex/hooks/`, `docs-site/` or `.agents/herdr/`; a shell script, PowerShell script or GitHub workflow file anywhere in the tree, or actionlint's configuration file `actionlint.yaml` or `actionlint.yml` in `.github/`; an ESLint configuration file at the repository root (`eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` or `eslint.config.cts`); `tsconfig.json` at the repository root; or `package.json`, `package-lock.json` or `.npmrc` |
+| `npm run lint` | A path under `scripts/`, `.claude/hooks/`, `.codex/hooks/`, `docs-site/` or `.agents/herdr/`, or under `src/` followed by one of them; a shell script, PowerShell script or GitHub workflow file anywhere in the tree, or actionlint's configuration file `actionlint.yaml` or `actionlint.yml` in `.github/`; an ESLint configuration file at the repository root (`eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` or `eslint.config.cts`); `tsconfig.json` at the repository root; or `package.json`, `package-lock.json` or `.npmrc` |
 | `npm run test:scripts` | Any path, and any new head even when no path changed: the suite reads the tracked tree as a whole and queries git about the repository itself |
 | `npm run lint:docs`, in a job that changes documentation | Any path: it resolves every cited path and link against the whole tracked tree |
 
@@ -285,7 +285,7 @@ For `node scripts/job-evidence.mjs --pre-review`, the block below lists the path
   {
     "argv": ["npm", "run", "lint"],
     "owedWhen": {
-      "prefixes": ["scripts/", ".claude/hooks/", ".codex/hooks/", "docs-site/", ".agents/herdr/", ".githooks/", "src/.githooks/", ".github/workflows/", "src/.github/workflows/"],
+      "prefixes": ["scripts/", ".claude/hooks/", ".codex/hooks/", "docs-site/", ".agents/herdr/", ".githooks/", "src/.githooks/", "src/scripts/", "src/.claude/hooks/", "src/.codex/hooks/", "src/docs-site/", "src/.agents/herdr/", ".github/workflows/", "src/.github/workflows/"],
       "suffixes": [".sh", ".ps1", ".psm1", ".psd1"],
       "paths": [".github/actionlint.yaml", ".github/actionlint.yml", "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts", "tsconfig.json", "package.json", "package-lock.json", ".npmrc"]
     },
@@ -302,7 +302,7 @@ For `node scripts/job-evidence.mjs --pre-review`, the block below lists the path
   {
     "argv": ["npm", "run", "lint:docs"],
     "owedWhen": {
-      "prefixes": ["docs/", "docs-site/", ".codex/agents/", "src/.codex/agents/"],
+      "prefixes": ["docs/", "docs-site/", "src/docs-site/", ".codex/agents/", "src/.codex/agents/"],
       "suffixes": [".md"]
     },
     "inert": true
