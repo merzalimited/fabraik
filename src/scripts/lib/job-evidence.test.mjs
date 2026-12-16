@@ -3025,3 +3025,19 @@ require('node:module').syncBuiltinESMExports();
   assert.equal(readFileSync(marker, 'utf8'), '', 'the linked file outside the worktree is never opened');
   assert.doesNotMatch(run.stdout, /`npm run test:scripts`: owed/, said(run));
 });
+
+// new behaviour: a Home job's project is untrusted, so the checks its pre-review owes come from the strategy committed at
+// the pinned head, never from an uncommitted copy on disk that drops one.
+test("ANTI-REGRESSION job-evidence: a Home job's pre-review owes the checks its committed testing strategy names, not those of the uncommitted copy on disk", (t) => {
+  const { base, home, worktree, git } = homeJob(t, 'home-strategy-live-', { home: {}, clone: {} });
+  const env = { ...process.env, ...lockHomeLane(git, home, base) };
+  writeFiles(worktree, { 'scripts/lib/feature.mjs': 'export const value = 1;\n', [STRATEGY_PATH]: convergenceStrategy([ALWAYS_SCRIPTS]) });
+  git(worktree, 'add', 'scripts/lib/feature.mjs', STRATEGY_PATH);
+  git(worktree, 'commit', '-q', '-m', 'strategy owing the script suite');
+  assert.match(git(worktree, 'ls-tree', 'HEAD', '--', STRATEGY_PATH), /^100644 /, 'the strategy is committed as a regular file');
+  writeFileSync(join(worktree, STRATEGY_PATH), convergenceStrategy([]));
+
+  const run = runCli(worktree, ['--pre-review', '--evidence', 'none'], '', env);
+
+  assert.match(run.stdout, /`npm run test:scripts`: owed/, said(run));
+});
