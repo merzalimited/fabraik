@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "043ffe16eb6f726709c3ba44139ccad7df42ec6e61ae9ca3e9fffb2ee0c772a1"
+      "sha256": "0f879b22e4d3dfbcdf01ee771f3aac30713ee09c1d15df5a21fb19b2ff39ce70"
     },
     {
       "path": ".agents/skills/resume/references/herdr-rate-limit.md",
@@ -967,7 +967,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "043ffe16eb6f726709c3ba44139ccad7df42ec6e61ae9ca3e9fffb2ee0c772a1"
+      "sha256": "0f879b22e4d3dfbcdf01ee771f3aac30713ee09c1d15df5a21fb19b2ff39ce70"
     },
     {
       "path": ".claude/skills/resume/references/herdr-rate-limit.md",
