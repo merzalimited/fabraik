@@ -18637,8 +18637,8 @@ const lastLineOf = (question) => question.question.split('\n').at(-1);
 const argShape = (args) => [args[0], ...args.slice(1).sort()];
 const deferralCall = (folder, pair = []) => ({ kind: 'deferral', folder, answered: false,
   args: argShape(['approve-deferral', '--card=857', `--pull=${APPROVAL_PULL}`, `--head=${APPROVED_COMMIT}`, `--review=${APPROVED_REVIEW}`, ...pair]) });
-const approvedSettingsCall = (folder) => ({ kind: 'settings', folder, answered: false, timeout: true,
-  args: argShape(['approve-settings', '--pull=12', `--url=${APPROVAL_PULL}`, `--head=${APPROVED_COMMIT}`, `--base=${APPROVED_POLICY}`]) });
+const approvedSettingsCall = (folder, pair = []) => ({ kind: 'settings', folder, answered: false, timeout: true,
+  args: argShape(['approve-settings', '--pull=12', `--url=${APPROVAL_PULL}`, `--head=${APPROVED_COMMIT}`, `--base=${APPROVED_POLICY}`, ...pair]) });
 
 // Clears the launch mark and the terminal mark this test's own process may carry, so an in-process pick passes both as it means.
 function clearHerdrMarks(t) {
@@ -18977,7 +18977,7 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
     ["another pull request's line", ask(), { label: SETTINGS_LABEL, covers: settingsLine(APPROVAL_OTHER_PULL) }, () => refused('the question changed since you answered it: read it again')],
   ];
   const homeAsk = askApproval(home, question, { repository: home.route.clone });
-  rows.push(['a Home project', homeAsk, { label: SETTINGS_LABEL }, () => refused('the approval was not recorded, so nothing was answered')]);
+  rows.push(['a Home project', homeAsk, { label: SETTINGS_LABEL }, (body) => recorded([approvedSettingsCall(home.route.homeRepository, [`--project=${ENROLLED}`, `--clone=${home.route.clone}`])], body)]);
   const failing = ask();
   rows.push(['a failing writer answers nothing', failing, { label: SETTINGS_LABEL, writerOptions: { settingsResult: { missing: false, status: 1, stdout: '', stderr: 'settings: the head moved' } } },
     () => ({ ...refused('the approval was not recorded, so nothing was answered'), calls: [approvedSettingsCall(fx.link)] })]);
@@ -18991,7 +18991,6 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
   rows.push(["a deferral's line on a settings question", ask({ questions: [deferralLined] }), { label: SETTINGS_LABEL, covers: lastLineOf(deferralLined), key: deferralLined.question }, () => refused('another refusal')]);
   const messages = await checkApprovalRows(rows);
   assert.match(messages["a deferral's line on a settings question"], /the question is not one approval question of its card/);
-  assert.match(messages['a Home project'], /a Home project's settings change is approved through the Coordinator/);
   assert.match(messages['a failing writer answers nothing'], /the head moved/);
   assert.match(messages['a settings script that exits 2 answers nothing'], /its Fabraik release has no settings reader; update it to read its settings here/);
   });

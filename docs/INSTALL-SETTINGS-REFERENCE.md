@@ -193,12 +193,11 @@ nothing on stdout, where the list cannot be read or holds 1000 rows, which may n
 
 ### Run it for an enrolled project
 
-A Home runs `state`, `main`, `pull`, `undo` and `status` for a project it enrolls by adding the pair
+A Home runs `state`, `main`, `pull`, `undo`, `status` and `approve-settings` for a project it enrolls by adding the pair
 `--project=<name> --clone=<path>`: `<name>` is the project's entry in the Home's `home-projects.json`, listed as
 `"coordinated": true`, and `<path>` is that entry's clone. Run them in the Home. The command is the Home's own copy and
 acts on the clone. Give both options, each with a value: half a pair exits 2 with the usage on stderr. A name the Home does
-not enroll, a clone that is not that project's clone, or a clone whose `origin` git sends to another repository than the listed one by a URL rewrite, exits 1 with the reason on stderr, before any fetch or write. `approve-settings` takes no
-pair.
+not enroll, a clone that is not that project's clone, or a clone whose `origin` git sends to another repository than the listed one by a URL rewrite, exits 1 with the reason on stderr, before any fetch or write.
 
 No code of the project runs, since its clone's `core.hooksPath` can name a folder the project commits:
 
