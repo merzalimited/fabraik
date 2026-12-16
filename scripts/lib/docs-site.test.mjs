@@ -723,7 +723,7 @@ const PUBLIC_DOCUMENTS = [
   'docs-site/fabraik-reference/settings-keys.mdx',
 ];
 // The stable release notes from v0.20.0 are published; the patterns match digits only, so no prerelease note matches.
-const PUBLISHED_RELEASE_PATTERNS = ['docs/releases/v0.[2-9][0-9].[0-9].md', 'docs/releases/v0.[2-9][0-9].[0-9][0-9].md'];
+const PUBLISHED_RELEASE_PATTERNS = ['docs/releases/v0.[2-9][0-9].+([0-9]).md', 'docs/releases/v0.[1-9][0-9]+([0-9]).+([0-9]).md', 'docs/releases/v[1-9]*([0-9]).+([0-9]).+([0-9]).md'];
 const PUBLIC_DOCUMENT_PATTERNS = [...PUBLIC_DOCUMENTS, ...PUBLISHED_RELEASE_PATTERNS];
 
 // The release notes on disk named after a stable release from v0.20.0, newest first, by numeric comparison.
@@ -1457,18 +1457,10 @@ test('ANTI-REGRESSION: the site profile publishes no unlisted Markdown file: no 
   }
 });
 
-test('ANTI-REGRESSION: the brand folder the site serves holds no Markdown file', async () => {
-  const config = await canonicalConfig();
-  const served = config.staticDirectories.flatMap((folder) => readdirSync(path.resolve(root, 'docs-site', folder), { recursive: true, encoding: 'utf8' }));
-
-  assert.ok(served.includes('logo-on-light.svg'), 'the served brand folder is found');
-  assert.deepEqual(served.filter((file) => /\.mdx?$/i.test(file)), [], 'no Markdown file sits in a served folder');
-});
-
 test('ANTI-REGRESSION: the site build refuses a Markdown file in a served static folder', async (t) => {
+  await canonicalConfig(siteClone(t));
   const clone = siteClone(t);
 
-  await canonicalConfig(clone);
   writeFileSync(path.join(clone, 'docs/brand/OPS-DRAFT.md'), '# Operations draft\n');
   await assert.rejects(canonicalConfig(clone), (error) => error instanceof Error && error.message.includes('docs/brand/OPS-DRAFT.md'));
 });

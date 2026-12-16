@@ -61,7 +61,7 @@ produced a current page. [Testing strategy](TESTING-STRATEGY.md#1-the-decision-p
 authoritative. The generator fails the build on any link, anchor or Markdown link between rendered documents that does
 not resolve.
 
-The site serves every file in the brand folder the profile names, `docs/brand/` here, at its root. It does so because the config sets `staticDirectories` to that folder, which holds no Markdown file. The logo and icons therefore load
+The site serves every file in the brand folder the profile names, `docs/brand/` here, at its root. It does so because the config sets `staticDirectories` to that folder, and the profile reader refuses a Markdown file in that folder. The logo and icons therefore load
 from addresses such as `/favicon.svg`.
 [The design system](DESIGN-SYSTEM-SITE.md#component-patterns) names the five files the pages use.
 
@@ -114,7 +114,7 @@ not JSON, a key not listed and a missing key. A refusal names the profile and th
 | `title` | The site's name: the page title and the navbar logo link's accessible name. | An empty or non-text value. |
 | `url` | The site's address, which each release site's address extends. | Anything but an `https:` origin: a path, query or credentials, or another scheme. |
 | `repository` | The GitHub `owner/name` that source links, commit links and the release list name. | A value that is not `owner/name`, or whose name is `.` or `..`. |
-| `brand.folder` | The folder of brand files, served at the site's root. | A path that is not a relative folder of plain segments (no empty, `.` or `..` segment, no backslash, no leading slash), or a folder that is absent or whose real path leaves the repository. A standalone build refuses special files under the brand folder. It accepts a symbolic link only if it resolves to a regular file inside the resolved brand folder. |
+| `brand.folder` | The folder of brand files, served at the site's root. | A path that is not a relative folder of plain segments (no empty, `.` or `..` segment, no backslash, no leading slash), or a folder that is absent or whose real path leaves the repository. It also refuses a folder holding a Markdown file, which the site would publish as a plain file. A standalone build refuses special files under the brand folder. It accepts a symbolic link only if it resolves to a regular file inside the resolved brand folder. |
 | `brand.logo` | The logo's `light` and `dark` file names in that folder. | A name that has a slash, `#` or `?` or is `.` or `..`, or a file that is not a regular file inside the folder. |
 | `brand.icons` | The icon links of every page head, in the listed order: each has `rel` (`icon` or `apple-touch-icon`) and `file`, and may have `type` and `sizes`. | Another `rel`, a `type` that is not an `image/` media type, `sizes` that are not like `32x32`, a file name that has a slash, `#` or `?` or is `.` or `..`, or a file that is not a regular file inside the folder. |
 | `documents` | The globs of the documents the site renders. | An empty list, a repeated glob, or a glob with a leading slash, a backslash or a `..` segment. A standalone build also refuses a match that fails to resolve to a regular file inside the worktree. |
@@ -189,8 +189,9 @@ code. It also refuses any local image or link target holding `!`, written plainl
 would decode such a target and hand it to webpack as loader syntax. The build refuses any local target with malformed
 percent-encoding too. A target counts as local when the generator judges it local. The refusal therefore also covers
 targets written with a scheme or starting with `//` that the generator still treats as local. Raw HTML in them reaches
-readers' browsers. A link from a rendered document to a script or workflow file opens that file on GitHub, so a reader needs
-repository permission to open it there.
+readers' browsers. In a workflow build, a relative Markdown link to a committed file the site does not render opens that file on
+GitHub at the build's commit or release tag. A local image target, and every local link in a standalone product build, is
+still copied onto the site.
 
 The publisher builds each release site once, from the release's own tree, on the first eligible push after you
 publish the release. The inventory job lists the successful preview deployments the host already serves. The build job
@@ -322,8 +323,7 @@ GitHub copies of documents the site shows. Two link plugin cases require a link 
 does not render to open its GitHub copy at the build's commit or release tag, and a link outside the repository, an
 encoded escape, an absolute or schemed link, a missing file and a rendered page to stay as written. Three cases keep
 the publication boundary: the rendered set is exactly the public documents and the stable release notes, the profile
-has no `unplaced` item and no pattern that matches a new `docs/` file or a prerelease note, and the brand folder holds
-no Markdown file. One case requires a workflow site to render the pull request template and every skill as written,
+has no `unplaced` item and no pattern that matches a new `docs/` file or a prerelease note, and the profile reader refuses a Markdown file in the brand folder. One case requires a workflow site to render the pull request template and every skill as written,
 with the generator's own exclude list, no Markdown preprocessor and no template title. Two preview cases run the real `docs-site/preview.mjs` as its own process, each in
 a fresh tree. The first starts two previews together and checks that each prints its own address on its own port. A
 stand-in serve-handler echoes each request back with the serving options, including its own tree's `docs-site/build/`. The second

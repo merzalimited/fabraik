@@ -239,6 +239,15 @@ function checkProductBrandEntries(refuse, brandFolder, configuredFolder, relativ
   }
 }
 
+// The site serves the brand folder as plain files, so a Markdown file in it would be published unrendered and unlisted.
+function checkBrandMarkdown(refuse, brandFolder, configuredFolder) {
+  const markdown = readdirSync(brandFolder, { recursive: true, encoding: 'utf8' }).filter((entry) => /\.mdx?$/i.test(entry));
+  if (markdown.length > 0) {
+    const named = markdown.map((entry) => `${configuredFolder}/${entry.split(path.sep).join('/')}`).join(', ');
+    refuse('brand.folder', `holds a Markdown file the site would publish as a plain file: ${named}`);
+  }
+}
+
 export function readSiteProfile(root, { product = false } = {}) {
   const profilePath = product ? PRODUCT_PROFILE_PATH : PROFILE_PATH;
   const refuse = profileRefusal(profilePath);
@@ -254,6 +263,7 @@ export function readSiteProfile(root, { product = false } = {}) {
 
   const brandFolder = resolveInside(realRoot, profile.brand.folder, isDirectory);
   if (brandFolder === null) refuse('brand.folder', `is not a folder inside the repository: ${profile.brand.folder}`);
+  checkBrandMarkdown(refuse, brandFolder, profile.brand.folder);
   if (product) checkProductBrandEntries(refuse, brandFolder, profile.brand.folder);
   const brandFiles = [
     ['brand.logo.light', profile.brand.logo.light],
