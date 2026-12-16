@@ -107,7 +107,7 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "1708628299307feab7ab897c6cc03a8ea9e9a98fd82b5f4bdb05e7ebb37f6078"
+      "sha256": "5c6b5ea0142d100aad3b601be996467c03d10595db549492ac30493c516efa6e"
     },
     {
       "path": ".agents/skills/cross-review/references/run-plan-review.md",
@@ -423,7 +423,7 @@
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
-      "sha256": "4aa7fef7b1434ab67e5a188b76e020124e79ed5f20a168dff70e708316f99b72"
+      "sha256": "870a855c8b7da55a0aa29d783e563cd3ce095de47067e0dcde2b59d0d5f918b1"
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
@@ -667,7 +667,7 @@
     },
     {
       "path": ".claude/agents/reviewer.md",
-      "sha256": "88184ab78e14f3d591584859f0d34283891b40d120035e3fc40921ff7b552667"
+      "sha256": "de4dc019278f284bfef67c2c64d3fc347a79eae679d97f3334c65337403537ad"
     },
     {
       "path": ".claude/agents/security-reviewer.md",
@@ -775,7 +775,7 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "1708628299307feab7ab897c6cc03a8ea9e9a98fd82b5f4bdb05e7ebb37f6078"
+      "sha256": "5c6b5ea0142d100aad3b601be996467c03d10595db549492ac30493c516efa6e"
     },
     {
       "path": ".claude/skills/cross-review/references/run-plan-review.md",
@@ -1091,7 +1091,7 @@
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
-      "sha256": "4aa7fef7b1434ab67e5a188b76e020124e79ed5f20a168dff70e708316f99b72"
+      "sha256": "870a855c8b7da55a0aa29d783e563cd3ce095de47067e0dcde2b59d0d5f918b1"
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
@@ -1163,7 +1163,7 @@
     },
     {
       "path": ".codex/agents/reviewer.toml",
-      "sha256": "bbd5ac05be7bffd088f10872ea3beb8df7501ac716e0f16ab85822487958eaee"
+      "sha256": "01d4d90078c19bc76107d56ad2a17801e77cd254b18e62eb6c62de51ecc67c07"
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
@@ -1234,7 +1234,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "f1d82f2cbc6cd71fc49fedbb9f07469da275022d80cf357ea2cbf954d97a1914"
+      "sha256": "06d8de1b5702365c1efab6affb17468792971b5786c1f0b9a17795362b797883"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",

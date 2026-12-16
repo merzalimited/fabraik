@@ -109,6 +109,14 @@ Lenses:
    behaviour, is a finding. The pre-review check, which every review route runs before dispatch, has already compared
    each declared mutation's receipts; judge whether each mutation breaks the behaviour its claim names and whether its
    test discriminates it.
+   Once the change itself is verified, judge each new test and helper by the `tdd` skill's "Earns its keep" rule. A new
+   test that guards no realistic regression, or only one an existing test already catches, is an `evidence` finding
+   that names the existing test or why nothing can regress; its fix deletes the new test. Never ask to delete a test, or
+   weaken an assertion, that its claim's proof rests on or that a protected invariant, a subject floor or a named
+   anti-regression rule requires, because that would drop required evidence. A test helper, fixture or option the
+   remaining assertions do not need is a `quality` finding, in a required test too; its fix inlines or deletes it.
+   Where a fix rests on a throwaway check, judge its admission, both receipts and its complete removal against that
+   skill's "Throwaway proof"; the absent permanent test is a finding only where that section is not met.
 7. **Spec conformance**: does the diff deliver what the originating board issue asked, and only that? Read the
    acceptance criteria and relevant comments from the supplied frozen card snapshot. Flag missing
    or partial acceptance criteria, scope creep, and requirements implemented wrong. No issue: say so and skip this lens.

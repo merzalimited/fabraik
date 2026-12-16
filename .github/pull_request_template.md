@@ -47,7 +47,7 @@ Untested:
 
 <summary>Test receipts</summary>
 
-<!-- Insert or refresh the approved raw receipts from the render here, outside comments and code fences. The indented `reasons:` lines stay in the log. Keep the claim table and name the selected route there: qualifying ordinary pre-fix red/unchanged-test green, required mutation red/restored green, or a declared alternative. -->
+<!-- Insert or refresh the approved raw receipts from the render here, outside comments and code fences. The indented `reasons:` lines stay in the log. Keep the claim table and name the selected route there: qualifying ordinary pre-fix red/unchanged-test green, required mutation red/restored green, or a declared alternative. For a narrow fix proven by a throwaway check, name the route `throwaway proof` and give the proof record the `tdd` skill's "Throwaway proof" requires: the admission reason, the failing and the passing receipt, and the whole check, quoted, now removed from the final diff. -->
 
 | Claim | Construction mode | Focused test | Discrimination proof | Result |
 |---|---|---|---|---|

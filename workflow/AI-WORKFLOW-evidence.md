@@ -117,6 +117,10 @@ a mutation: the coordinating session breaks the code on purpose, sees the check 
 pass. A builder never runs a mutation cycle. Every changed protected rule, such as a trust or honesty rule, keeps one
 deliberate mutation even when a qualifying failure exists.
 
+A narrow fix can sometimes rest on a throwaway check, which is deleted before review once its failing and passing runs
+are on record. The [`tdd`](../.agents/skills/tdd/SKILL.md) skill says when that is allowed under "Throwaway proof", and
+protected rules always keep their tests.
+
 Nobody can recreate a missed sequence afterwards. A later mutation cannot show that a failure came first, but it shows
 what test-first order exists to show: the check fails without the code and passes with it. The final audit under "6.
 Verify and review" in the `resume` skill sorts each gap. Sometimes the commits and receipts still show the failure came
