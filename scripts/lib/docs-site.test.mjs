@@ -739,7 +739,7 @@ function publishedReleaseNotes() {
     .map(({ file }) => file);
 }
 
-test('site config keeps strict link checks and renders each skill once', async () => {
+test('site config keeps strict link checks and selects exactly the public documents', async () => {
   const config = await canonicalConfig();
   const sitePackage = JSON.parse(readFileSync(path.join(root, 'docs-site/package.json'), 'utf8'));
   const presetOptions = config.presets[0][1];
@@ -756,7 +756,6 @@ test('site config keeps strict link checks and renders each skill once', async (
   assert.equal(Reflect.get(config, 'trailingSlash'), undefined);
 
   assert.deepEqual([...include].sort(), [...PUBLIC_DOCUMENT_PATTERNS].sort(), 'include selects exactly the public documents and the stable release note patterns');
-  assert.ok(include.every((pattern) => !pattern.includes('.claude/skills')), 'each skill renders from .agents/skills only');
   for (const pattern of ['**/_*.{js,jsx,ts,tsx,md,mdx}', '**/_*/**']) {
     assert.ok(exclude.includes(pattern), `exclude holds ${pattern}`);
   }
@@ -1449,7 +1448,11 @@ test('ANTI-REGRESSION: the site profile publishes no unlisted Markdown file: no 
 
   assert.deepEqual(unplaced(sidebar), [], 'an unplaced item would publish every Markdown file of its folder');
   assert.ok(documents.some((pattern) => path.matchesGlob('docs/releases/v0.23.1.md', pattern)), 'a stable release note is selected');
-  for (const probe of ['docs/NEW-UNLISTED.md', 'docs/releases/v0.24.0-rc.1.md']) {
+  for (const note of ['v0.20.0', 'v0.24.100', 'v0.100.0', 'v1.0.0', 'v10.2.3']) {
+    assert.ok(documents.some((pattern) => path.matchesGlob(`docs/releases/${note}.md`, pattern)), `docs/releases/${note}.md is a stable note from v0.20.0 and a pattern selects it`);
+  }
+  const unpublished = ['v0.19.0', 'v0.9.9', 'v0.1.0', 'v1.0.0-rc.1', 'v0.100.0-rc.1'].map((note) => `docs/releases/${note}.md`);
+  for (const probe of ['docs/NEW-UNLISTED.md', 'docs/releases/v0.24.0-rc.1.md', ...unpublished]) {
     assert.deepEqual(documents.filter((pattern) => path.matchesGlob(probe, pattern)), [], `${probe} matches no documents pattern`);
   }
 });
@@ -1460,6 +1463,14 @@ test('ANTI-REGRESSION: the brand folder the site serves holds no Markdown file',
 
   assert.ok(served.includes('logo-on-light.svg'), 'the served brand folder is found');
   assert.deepEqual(served.filter((file) => /\.mdx?$/i.test(file)), [], 'no Markdown file sits in a served folder');
+});
+
+test('ANTI-REGRESSION: the site build refuses a Markdown file in a served static folder', async (t) => {
+  const clone = siteClone(t);
+
+  await canonicalConfig(clone);
+  writeFileSync(path.join(clone, 'docs/brand/OPS-DRAFT.md'), '# Operations draft\n');
+  await assert.rejects(canonicalConfig(clone), (error) => error instanceof Error && error.message.includes('docs/brand/OPS-DRAFT.md'));
 });
 
 test('no page the site renders carries the agents note, and each shows its source link', async () => {
@@ -2612,14 +2623,15 @@ test('docs open stops before serving when the build fails, refuses an argument o
 // new behaviour: the site renders the pull request template and every skill as written, with Docusaurus's own default
 // underscore excludes, no markdown preprocessor and no title the site gives the template.
 test('a workflow site renders the pull request template, the pr skill and every vendored skill as written', async (t) => {
-  const config = await canonicalConfig(siteClone(t, {
+  const clone = siteClone(t, {
     profile: { documents: ['.agents/skills/**/*.md', '.github/pull_request_template.md'], sidebar: [], agentsNoteGroups: [] },
-  }));
+  });
+  const config = await canonicalConfig(clone);
 
   assert.deepEqual(config.presets[0][1].docs.exclude, ['**/_*.{js,jsx,ts,tsx,md,mdx}', '**/_*/**']);
   assert.equal(Reflect.get(config.markdown, 'preprocessor'), undefined);
   const { frontMatter } = await config.markdown.parseFrontMatter({
-    filePath: path.join(root, '.github/pull_request_template.md'),
+    filePath: path.join(clone, '.github/pull_request_template.md'),
     fileContent: '',
     defaultParseFrontMatter: async () => ({ frontMatter: {} }),
   });
