@@ -12,8 +12,8 @@ behind them reaches.
 
 ## Installation matrix and evidence
 
-The canonical [`tests` workflow](../.github/workflows/tests.yml) requires `npm run test:installed` on each native host
-in the following table for every ready pull request, with two exceptions. It skips every installed job on a pull request
+The canonical [`tests` workflow](../.github/workflows/tests.yml) requires the installed suite, the `scripts/integration/*.test.mjs` selection, on each native host
+in the following table, after composing the installed layout from `src/` with `scripts/gates/candidate.mjs here`, for every ready pull request, with two exceptions. It skips every installed job on a pull request
 or merge group that `reach` reports `suites=inert`, as [Which suites run
 where](TESTING-STRATEGY.md#6-which-suites-run-where) says, including its limit for a candidate that edits a workflow. It
 also skips the Windows jobs on a pull request whose base is `main` and whose every changed path is on the skip list of
@@ -75,7 +75,7 @@ other four on each retain all installation acceptance checks and emit an explici
 The command selects the tests its manifest delivers, plus the carried `doc-lint.test.mjs`. It does not run Fabraik's
 source-only installer or integration tests, or a customer's application suite. Init does not add the canonical
 `npm run test:installed` command to customer packages. The integration proof repeats from a Fabraik source checkout with
-`npm ci`, then `npm run test:installed`.
+`npm run test:installed`, which composes the installed layout in a temporary copy and installs its packages there.
 
 A separate fresh `both-greptile` install, with the documentation sweep on, supplies the
 [real Git-hook proof](../scripts/integration/init-hooks.test.mjs). It runs `npm install --no-audit --no-fund` so push

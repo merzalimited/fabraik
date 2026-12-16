@@ -195,22 +195,25 @@ supplies the configured per-platform installed proof; a pull request based on `m
 gets none for Windows, and a change `reach` reports `suites=inert` gets none at all. Continuous integration (CI) runs on
 a pull request only once it is no longer a draft. Its `reach` job classifies the base-to-head change set by path: a
 change to the hook directories and settings, the handoff templates, `scripts/lib/`, `scripts/gates/`,
-`scripts/run-log.mjs`, `scripts/child-dispatch-archive.mjs`, `.gitattributes`, or the workflow itself runs the Windows
-hook step. A hook test that reads a repository path outside that pattern extends the pattern. `reach` also skips Windows
+`scripts/run-log.mjs`, `scripts/child-dispatch-archive.mjs`, `.gitattributes`, or the workflow itself, each also under
+`src/`, runs the Windows hook step. A hook test that reads a repository path outside that pattern extends the pattern. `reach` also skips Windows
 when the base is `main` and every changed path is on the skip list in its `Classify the base-to-head change set` step
 (documents and runner files that cannot affect hooks, installing or Windows); any other base, because changing a pull
 request's base starts no new run, any other path, an empty list or a classifier error keeps Windows on, and neither a
 hook-surface path nor a PowerShell file is ever on the list. Lint and the script suite are unconditional unless `reach`
 reports `suites=inert`. Both quality shards wait for `reach`, so on a single Linux runner `reach` never queues behind
-them. Lint and the site steps run on the first quality shard only. That shard skips the site package install and `npm
-run lint:site`, and says so in a notice, only when `reach` reports `site=false`. `reach` reports it only when the base
-is `main` and its comparison of that base with the merge result finds no change to `docs-site/`, `tsconfig.json`,
+them. Every shard job and `docs_check` composes the installed layout from `src/` with
+`node scripts/gates/candidate.mjs here`, then checks that tree: lint, the site check and the document check through their
+`tree:` commands, the suites through `node --test` on the selections `package.json` names. The composer's own tests run on the first quality shard only, before it composes. Lint and the site steps run on the first quality shard
+only. That shard skips the site package install and `tree:lint:site`, and says so in a notice, only when `reach` reports
+`site=false`. `reach` reports it only when the base is `main` and its comparison of that base with the merge result finds
+no change to `docs-site/`, `src/docs-site/`, `tsconfig.json`,
 `tsconfig.site.json`, `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `.npmrc` or the workflow itself; a
 site comparison that fails after the rest of the classification succeeded reports `site=true`.
 
 `reach` also reports `suites`, once its classification step has accepted the event: a merge group with an invalid base
 or a checkout that is not its head fails `reach`, and so `test`, before any `suites` decision. On a ready pull request
-or merge group targeting `main`, it then pins the fetched `main` commit, unpacks `scripts/lane.mjs` and `scripts/lib/`
+or merge group targeting `main`, it then pins the fetched `main` commit, unpacks `src/scripts/lane.mjs` and `src/scripts/lib/`
 from that commit with `git archive`, outside the checkout, and runs that engine's `verdict --json` from it to the tested
 commit, the commit every job checks out; the engine reads its lane policy from the same pinned commit and diffs from its
 merge-base with the tested commit. The classifier, its lane policy and the judged change therefore come from `main` and
@@ -220,7 +223,7 @@ six keys and route `inert`, lane `document`, inert kinds and a policy digest, bo
 commit. Any other base, a missing `main` or engine, a checkout that is not the tested commit, a failed run or any other
 verdict reports `suites=full`, also with a notice; a branch whose merge brings in a non-inert change from `main` is
 judged with it. On `suites=inert` every shard job is skipped and the `docs_check` job installs the production packages
-with lifecycle scripts off and runs `npm run lint:docs`; the required `test` check then passes only when `reach` and
+with lifecycle scripts off and runs `tree:lint:docs` in the composed tree; the required `test` check then passes only when `reach` and
 `docs_check` succeeded and all eight shard jobs were skipped, and fails otherwise. Limit: GitHub runs a `pull_request`
 or `merge_group` workflow from the candidate's own commit, so a candidate that edits a workflow file runs its own copy.
 On the reviewed route such an edit, which the lane engine holds at the sign-off lane, still requires the full suites,
@@ -239,7 +242,7 @@ Node's native `--test-shard`, which assigns whole test files to a shard, so the 
 files. The Windows hook step runs, on the second Windows shard, exactly when the change reaches the hooks, so a failing
 hook step fails that shard; the hook test files the `existing-manual` profile receives run in its installed suite
 instead, as described below. The quality shards and the installed shards on Linux, macOS and Windows use Node.js
-26.13.1; each installed shard runs its share of `npm run test:installed`, and between them the two shards of a platform
+26.13.1; each installed shard runs its share of the `test:installed` selection, and between them the two shards of a platform
 run all five samples. All five samples per platform retain fresh init and installation acceptance; full child suites run
 in the selected profiles and the separate real Git-hook observer. The [installation
 matrix](INSTALL.md#installation-matrix-and-evidence) names the samples, configured platform coverage and proof limits;
@@ -253,7 +256,7 @@ Linux and macOS installed lanes, and `init-samples.test.mjs` for the Windows ins
 and how the laptop, guest and Mac runners are operated, belong to [Local CI operations](LOCAL-CI.md#select-a-route). For
 the `resume` skill's deliver step, the required `test` check on `suites=full` therefore covers `npm run lint`, `npm run
 test:scripts` and `npm run test:installed` across their shards, and `npm run lint:site` unless `reach` reports
-`site=false`; on `suites=inert` it covers `npm run lint:docs` alone, and on `suites=full` no workflow job runs `npm run
+`site=false`, each in the composed tree; on `suites=inert` it covers `npm run lint:docs` alone, and on `suites=full` no workflow job runs `npm run
 lint:docs`, which reruns locally on a new head. The `sweep-scope` workflow also starts from `main` on every pull request
 and is the second required check: off a sweep or triage branch its job is skipped, which starts no runner and which
 GitHub reports as passing, and on one it holds the branch to the scope [DOC-SWEEP.md](DOC-SWEEP.md) and
@@ -327,7 +330,7 @@ at a time, and so does the generated `test:scripts` command inside the Windows `
 witnesses and repeated-init refusal; the empty and existing-manual samples run the isolation proof. All samples validate the
 generated package command before any full-suite omission diagnostic. It adds no application-suite run.
 For `npm run lint`, a changed Markdown file, a
-`.codex/agents/` seat file, a file under `src/`, `docs/`, `.github/` or `.agents/` outside `.agents/herdr/` that is not a shell script, PowerShell script, workflow file or actionlint's configuration file cannot affect it; any other path the lint row does not name is not covered by this table and is settled by finding out, as the Receipt reuse rule says.
+`.codex/agents/` seat file, a file under `docs/`, `.github/` or `.agents/` outside `.agents/herdr/` that is not a shell script, PowerShell script, workflow file or actionlint's configuration file cannot affect it; a file under `src/` is an input exactly when the composed copy places it at a path the lint row names, as `src/scripts/` and `src/docs-site/` do; any other path the lint row does not name is not covered by this table and is settled by finding out, as the Receipt reuse rule says.
 The other inputs of `npm run lint` show in no path: the installed packages, which an unchanged `package-lock.json`
 shows unchanged, the pinned tool archives, which `scripts/static-checks.mjs` checks against their digests on every run, and the Node version, which holds for the life of a job; installing packages again or changing the
 Node version after the receipt was written is a known invalidation and runs it again.

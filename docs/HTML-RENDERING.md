@@ -18,9 +18,9 @@ For a local preview, use the repository's declared Node version:
 npm run docs:preview
 ```
 
-The command copies your working files to one temporary folder, installs the lockfile dependencies there, then builds and
-serves the site from it. To check only that the site builds, run `npm run docs:build`. It works in a temporary copy the
-same way and keeps no output.
+The command copies your working files to one temporary folder, composes the installed layout from `src/` there with
+`scripts/gates/candidate.mjs`, installs the lockfile dependencies, then builds and serves the site from it. To check only that
+the site builds, run `npm run docs:build`. It works in a temporary copy the same way and keeps no output.
 
 To keep the built site in `docs-site/build/`, install the dependencies and build in your own checkout:
 

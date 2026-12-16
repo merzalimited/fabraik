@@ -46,7 +46,7 @@ campaign. They supplement, and never reopen, the installed-copy, guard, test, re
   to pass.
   `tsconfig.site.json` extends it over the site's browser code in `docs-site/src/`, whose packages only the site
   installs: `npm run lint:site` installs them in its own temporary copy and runs it there, and the first quality shard (`quality_shard_1`)
-  runs that command on every pull request marked ready unless `reach` reports `site=false`. No file opts out of the check: `npm run lint` refuses a `@ts-nocheck` directive. A type error is fixed with a
+  runs its `tree:` form on every pull request marked ready unless `reach` reports `site=false`. No file opts out of the check: `npm run lint` refuses a `@ts-nocheck` directive. A type error is fixed with a
   correct type; where the checker is wrong for the code, the error is allowed at its site with `@ts-expect-error` and a
   one-line reason. An explicit `any` in a JSDoc type fails `npm run lint`, whose message gives the same-line exception.
 - **TypeScript preserves type safety.** Enable `noImplicitAny` in first-party TypeScript source files, including tests.

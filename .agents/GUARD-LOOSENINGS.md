@@ -639,8 +639,8 @@ job whose bound tab is still listed and a version 1 binding keep the exact place
 `scripts/lib/coordinator.test.mjs` pin it. This grants no other placement or binding permission.
 
 Fifty-fifth, on card #351 the owner approved that the required `test` check passes a ready pull request or merge group
-targeting `main` that the lane engine judges route `inert` with `npm run lint:docs` as its only check, where before
-every such change ran every shard. The engine comes through `git archive` from the fetched `main` commit and reads its
+targeting `main` that the lane engine judges route `inert` with `tree:lint:docs` as its only check, where before
+every such change ran every shard. The engine, `src/scripts/lane.mjs` and `src/scripts/lib/`, comes through `git archive` from the fetched `main` commit and reads its
 lane policy from that same commit, and the verdict must bind that commit and the tested commit, as [Which suites run
 where](../docs/TESTING-STRATEGY.md#6-which-suites-run-where) says. A fast pass for any other route, any other base, an
 engine or policy taken from the candidate or an unmerged group, or a verdict on another tree is a finding. A candidate

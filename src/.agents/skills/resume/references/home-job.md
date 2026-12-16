@@ -145,7 +145,7 @@ home's rule wins.
 
 6. **Evidence.** Receipts follow the ordinary rules. No pre-push hook runs, so the session itself runs each
    convergence check that has no applicable evidence through `node scripts/run-log.mjs` before each push, at review,
-   at Ready and at repair. In the canonical repository, run `node scripts/factory-sync.mjs --write` before a commit
+   at Ready and at repair. In the canonical repository, run the recording command its Conventions table's `generated artifacts` row names before a commit
    that changes a shared file, and stage the manifest it writes with the file.
 7. **Delivery.** Deliver by pull request only, and run no `scripts/gates/pre-push-main` from the project.
 8. **An enrolled project's job.** Where the entry is coordinated and records a `repositoryId`, the clone lives at
@@ -153,8 +153,9 @@ home's rule wins.
    - **Files.** The worklog, each receipt of the Home's `scripts/run-log.mjs` and the saved review folder are under
      `<home>/.claude/worklog/<name>/`, never in the project's worktree. Run `run-log.mjs` from the job worktree through
      the scratch-script form.
-   - **No Fabraik file or git setting.** The project carries no `.agents`, hook, script, skill, seat or settings file
-     of Fabraik's and no Fabraik git setting. The guard refuses `git config core.hooksPath .githooks` in its clone and
+   - **No Fabraik file or git setting.** An adopter's project carries no `.agents`, hook, script, skill, seat or settings file
+     of Fabraik's and no Fabraik git setting. The canonical repository is the one exception: it carries them as the
+     product under change, and the job loads none of them as its workflow. The hooks-path refusal holds for both. The guard refuses `git config core.hooksPath .githooks` in its clone and
      job worktrees, so the Home's hooks are never armed there.
    - **Name.** The entry's `path` is `<home>/projects/<name>`, and `<name>` holds only letters, digits, `.`, `_` and
      `-`, ends in no `.` and is no Windows device name, because the job folder path carries it. A name or path outside

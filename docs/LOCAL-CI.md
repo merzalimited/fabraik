@@ -336,7 +336,8 @@ fence, not proof of the live host's topology, privileged firewall state or effec
 
 ## Bound ordinary local suites
 
-The [package commands](../package.json) route `npm test` through `npm run test:scripts`, which runs the full
+The [package commands](../package.json) route `npm test` through `npm run test:scripts`, which composes the installed
+layout from `src/` in a temporary copy of the checkout with `scripts/gates/candidate.mjs` and there runs the full
 `scripts/lib/*.test.mjs` selection with `--test-concurrency=2`. Freshly generated package commands receive this
 default; existing customer-owned scripts retain their values under the [installer's ownership rules](INSTALL.md#what-it-writes).
 
@@ -563,7 +564,8 @@ files retain line-feed (LF) endings. Do not copy the wrapper's inherited scripts
 Start only the reviewed service; it obtains Fabraik's new registration before boot. Verify real standard `ci`
 membership, limited scheduled-task identity, runner labels, Windows release, tool versions and symbolic-link
 capability. Use `Get-CimInstance Win32_ComputerSystemProduct` and `Get-NetAdapter` to read UUID/MAC and compare the
-SID and firmware identity across resets. Run `npm run test:installed` across the two Windows installed shards and the exact
+SID and firmware identity across resets. Run the two Windows installed shards as the `tests` workflow does, composing the installed layout with
+`node scripts/gates/candidate.mjs here` and then running the `scripts/integration/*.test.mjs` selection through `node scripts/run-log.mjs suite installed`, and the exact
 `Run the hook tests` command on the second shard, on the selected native runner, preserving actual pass/fail/skip counts, the 20 slowest
 top-level test lines each full child suite logs (`slowest test`, or `test timings unavailable` when none exist) and
 guest exit codes.

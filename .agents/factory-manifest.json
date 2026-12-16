@@ -271,7 +271,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "caf75b4026ebe4295660d84efdbd23a9a4e0e7530db6ba1c984094df9fbe62fe"
+      "sha256": "b0b8d54c5f9591934d4e04b2a7f1311c6bebd82fc68100d8f250110c0e50d346"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "1ceab8d2be6e17fa789633179bee442772546182476cabcc8e6ef26c66e94107"
+      "sha256": "24595017ce13eaf7c25c79c1e5bd5d3583a46dc7120eb07b73897848565f928b"
     },
     {
       "path": ".agents/skills/resume/references/herdr-rate-limit.md",
@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
-      "sha256": "ce1e80c8044439fa9140c319533bb87e827fbd3c33e20ec099727ed26abce34d"
+      "sha256": "49e78d094dc31a8a8aa3f5cc01dc3a292484082b78d530500630d54145c7f4cd"
     },
     {
       "path": ".agents/skills/resume/references/pick-table.md",
@@ -375,7 +375,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "918775c36c7f052a2dd5ee59b522c328cb241e6a74e5c1d2a027f2ffb3ef4017"
+      "sha256": "32c654a0705df62bdaff68921a8f4659aa6fe0c5c85e1fd0a4fa1322c0a0ccb5"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
@@ -415,7 +415,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "38d06a5a69b8904f24cf57f71bf5ed27ec7f8af87b3a5ea701125e6de339ba4b"
+      "sha256": "dc8dc62830578586441ddefdf057a46aac46d9efd637c3f319aff8507d560e37"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "caf75b4026ebe4295660d84efdbd23a9a4e0e7530db6ba1c984094df9fbe62fe"
+      "sha256": "b0b8d54c5f9591934d4e04b2a7f1311c6bebd82fc68100d8f250110c0e50d346"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -967,7 +967,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "1ceab8d2be6e17fa789633179bee442772546182476cabcc8e6ef26c66e94107"
+      "sha256": "24595017ce13eaf7c25c79c1e5bd5d3583a46dc7120eb07b73897848565f928b"
     },
     {
       "path": ".claude/skills/resume/references/herdr-rate-limit.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
-      "sha256": "ce1e80c8044439fa9140c319533bb87e827fbd3c33e20ec099727ed26abce34d"
+      "sha256": "49e78d094dc31a8a8aa3f5cc01dc3a292484082b78d530500630d54145c7f4cd"
     },
     {
       "path": ".claude/skills/resume/references/pick-table.md",
@@ -1043,7 +1043,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "918775c36c7f052a2dd5ee59b522c328cb241e6a74e5c1d2a027f2ffb3ef4017"
+      "sha256": "32c654a0705df62bdaff68921a8f4659aa6fe0c5c85e1fd0a4fa1322c0a0ccb5"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
@@ -1083,7 +1083,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "38d06a5a69b8904f24cf57f71bf5ed27ec7f8af87b3a5ea701125e6de339ba4b"
+      "sha256": "dc8dc62830578586441ddefdf057a46aac46d9efd637c3f319aff8507d560e37"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -1229,7 +1229,7 @@
     },
     {
       "path": ".githooks/pre-push",
-      "sha256": "1616983b90dbb7e119763767af53941d38082a90a7ccf80f68d7e474bbff9351",
+      "sha256": "54529684c8e0a4f3b0cd6177742cb44a893383e23bf3b8b60a60d12e0bf95fc0",
       "executable": true
     },
     {
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "b16665ca806b341008088498f2a58933a6e0b2d3fe088bb37d31950c29bfd70a"
+      "sha256": "fccf9f5127504025b58dea11959099ca04813b37ad8d0e88fc937464a3d37f81"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
