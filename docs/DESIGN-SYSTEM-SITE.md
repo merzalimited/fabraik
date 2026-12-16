@@ -98,7 +98,7 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   documentation. The title is visually clipped and remains available to assistive technology. The decorative images are
   `logo-on-light.svg` in light mode and `logo-on-dark.svg` under `data-theme="dark"`. The 24px floor is the brand's
   smallest full-logo size. The logo keeps the artwork's colours: never recolour it or draw it with the semantic tokens.
-  Choose the version made for the mode, as [the brand rules](brand/README.md#rules) say.
+  Choose the version made for the mode, as [the brand rules](BRAND.md#rules) say.
 - Every page head links the brand icons in this order:
   - `favicon.svg` as `rel="icon"` with `type="image/svg+xml"` and no `sizes`;
   - `favicon-light-32.png` as `rel="icon"` with `type="image/png"` and `sizes="32x32"`, the fallback where SVG icons
@@ -107,7 +107,7 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
 
   The SVG switches colours with the browser's own light or dark preference, not the page's `data-theme`. The browser
   draws the tab strip it sits in.
-- The site serves the whole [docs/brand/](brand/README.md) folder at its root, so `/favicon.svg` is
+- The site serves the whole [docs/brand/](BRAND.md) folder at its root, so `/favicon.svg` is
   `docs/brand/favicon.svg`. The head tags and the logo use five of its files: `favicon.svg`, `favicon-light-32.png`,
   `icon-180.png`, `logo-on-light.svg` and `logo-on-dark.svg`. The site config test checks that each of these names a
   file in `docs/brand/`. The folder owns the artwork and its rules.

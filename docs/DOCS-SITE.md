@@ -34,7 +34,7 @@ The shared site also builds standalone product documentation without the Fabraik
 | [The Mermaid wrapper](../docs-site/src/theme/Mermaid/index.js) | Mounts each diagram afresh when the colour mode changes, so every diagram renders on a first load in either mode. |
 | [The MDX components wrapper](../docs-site/src/theme/MDXComponents.js) | Makes every markdown table keyboard-focusable, so one that scrolls inside its column can be scrolled from the keyboard. |
 | [docs-site/package.json](../docs-site/package.json) and its lockfile | Pinned generator dependencies, the self-hosted text font package, overrides, the `build` and `serve` scripts and the browser targets the client build needs. |
-| [docs/brand/](brand/README.md) | The folder this repository's profile names as `brand.folder`: the logo and icon files the site serves at its root, and the rules for using them. |
+| [docs/brand/](BRAND.md) | The folder this repository's profile names as `brand.folder`: the logo and icon files the site serves at its root, and the rules for using them. |
 | [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) and [DESIGN-SYSTEM-SITE.md](DESIGN-SYSTEM-SITE.md) | The tokens, their mapping onto the generator theme and Pagefind, and the navbar, logo, icon, banner, release notice, source line, search, footer, reference table, sidebar, prose-width, type scale, focus outline, code-theme, diagram and landing page patterns. |
 
 [The design system](DESIGN-SYSTEM-SITE.md#component-patterns) owns the appearance and component patterns.
