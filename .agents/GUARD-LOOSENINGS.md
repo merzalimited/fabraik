@@ -675,3 +675,15 @@ pushed. `ANTI-REGRESSION: an owner's deferral approval follows a rebase only whe
 `scripts/lib/merge-evidence.test.mjs` and `ANTI-REGRESSION: a Herdr merge accepts a carried deferral approval only for
 the identical change in the same pull request` in `scripts/lib/unsafe-git.test.mjs` pin it. This grants no carry of a
 settings approval and no other merge permission.
+
+Fifty-eighth, on card #393 the owner approved that his one pick in the Queue panel records his approval of a Herdr job's
+settings change past Tier 2, where before every such approval also needed him to allow the exact command at a permission
+prompt. `queue.mjs answer-menu` runs `approve-settings` without that prompt only for a waiting settings question, whose
+last line the panel showed and sent back unchanged, for that line's card, pull request, commit and settings policy. The
+residual risk he accepted: every process runs under his account, so an agent in a terminal outside Herdr, or one that
+strips its terminal mark, could imitate that pick while such a question waits. A pick marked as the panel's from a terminal
+carrying Herdr's mark, any pick under a Herdr job's launch mark, a Coordinator's or Chief's answer and an enrolled
+project's settings change record nothing. The direct command keeps its permission prompt, the Coordinator keeps that
+prompted route, a Herdr job's own attempt and every raw status write stay refused, and the writer still checks the pull
+request, commit and policy. `ANTI-REGRESSION: a settings pick records the approval only from the owner's panel` in
+`scripts/lib/herdr-queue.test.mjs` pins it. This grants no other unprompted command.

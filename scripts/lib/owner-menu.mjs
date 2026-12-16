@@ -21,7 +21,8 @@
 // follows, gets its delivered end from its own hook just before it prints its decision.
 //
 // PostToolUse ends the newest open ask whose questions or plan this call carries by writing its `end.json`. No answer it
-// sees is recorded as approval: a Herdr job's merge waits only on its card's show-me-first marker. Codex records a panel answer as
+// sees is recorded as approval: the owner's approval of deferred findings or of a settings change is recorded only by `queue.mjs
+// answer-menu`, before it answers the job. Codex records a panel answer as
 // sent only when the hook writes the result to stdout. Antigravity gets the answer only as a deny whose reason carries it, one
 // JSON value per question, and never an approval, so its own review stays in charge.
 //
@@ -47,6 +48,9 @@ import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
 /** @typedef {import('./board-claim.mjs').HerdrCommand} HerdrCommand */
 
 export const APPROVE_LABEL = 'Yes, deliver';
+// The approving options of a deferral and of a settings question; an ask offering either records its product checkout.
+const DEFER_LABEL = 'Merge and defer these findings';
+const SETTINGS_LABEL = 'Approve this settings change';
 
 // The choices of a permission prompt and of a plan, approving choice first.
 const PERMISSION_LABELS = ['Allow once', 'Deny'];
@@ -280,8 +284,9 @@ async function awaitAnswer(input, context) {
   let repository;
   let checkout = { worktree: input.cwd, git: context.git };
   const deliver = !coordinator && kind === 'question' ? deliverQuestion(toolInput.questions) : undefined;
-  // A checkpoint Chief may answer records its job's own checkout, as a deliver menu does, so its extra-pass cap keys on it.
-  const checkpoint = !coordinator && kind === 'question' && toolInput.questions.some((q) => Object.hasOwn(CHIEF_CHECKPOINTS, q.header));
+  // A checkpoint Chief may answer, or a question offering an approval, records its job's own checkout, as a deliver menu does.
+  const checkpoint = !coordinator && kind === 'question' && toolInput.questions.some((q) => Object.hasOwn(CHIEF_CHECKPOINTS, q.header)
+    || q.options.some((option) => option.label === DEFER_LABEL || option.label === SETTINGS_LABEL));
   if (deliver?.cause) version = { versionUnread: deliver.cause };
   else if (deliver || checkpoint) {
     // Where deliverCheckout throws, the product checkout the ask belongs to is unknown, so its repository is unread too.
