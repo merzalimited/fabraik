@@ -43,67 +43,81 @@ shown again, so the fix path above never carries `settings`.
 ## A Herdr job
 
 A Herdr job reads no card comment, local file or menu answer as approval to merge or defer, on either runtime and at
-every review level. The `show-me-first` marker on its card is the only hold the owner clears, and removing it is the
-only approval, except for a deferral or a settings change, which **The deferral approval** and **The settings approval** below cover. The owner removes the marker on the
+every review level, except the two picks under **The two approval questions** below. The `show-me-first` marker on its
+card clears only by its removal, and a deferral and a settings change each only by its own question. The owner removes the marker on the
 Queue panel's switch or on the tracker, or tells the coordinator to, as [herdr-lead.md](herdr-lead.md) says under
 **Releasing a marked job**; the guard refuses a job's own plainly written attempt with `a Herdr job never clears the
 show-me-first marker: the owner removes it`. The owner's yes to the job's own native question naming the one pass the
 **Repair stop** in [review-routes.md](review-routes.md#repair-stop) asks for buys that pass alone. Once the marker is
 gone every later repair merges when its checks and review are clear, with no further question until the **Repair stop**
-asks one, and adding it again holds again; a deferral asks again on a moved head, as **A deferral question** says.
+asks one, and adding it again holds again; a deferral or a settings change asks again where its approval does not cover
+the head.
 
-- **The question.** A job whose card still carries the marker asks one question through its question menu,
+- **The marker question.** A job whose card still carries the marker asks one question through its question menu,
   AskUserQuestion on Claude Code and `request_user_input` on Codex, with the answer `I removed the marker` as its first
   choice. The answer admits nothing to the guard and only wakes the job.
-- **A deferral question.** Where the only hold is a true review finding the owner deferred, the job asks the same
-  question with its first answer `I removed the marker`. It names the card, the full head, the deferred count with
-  each follow-up card and the review fingerprint, which the job prints from its saved write-up with
+- **The two approval questions.** Each is one single-choice question, asked alone through the same menu, with the
+  header, options and last line exactly as given; a recommendation goes in the text, never in an option. A job holding
+  both asks the deferral first.
+
+  | | Deferral | Settings change past Tier 2 |
+  |---|---|---|
+  | Header | `Deferral` | `Settings` |
+  | Options, in order | `Merge and defer these findings`, `Run one more pass`, `Park the card` | `Approve this settings change`, `Park the card` |
+  | Text names | The card, each finding in plain words, its follow-up card | The card, the pull request, each changed setting with its old and new value and what it allows |
+  | Last line, exactly | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and settings policy <64 hex>.` |
+
+  The URL is the one `gh pr view --json url` prints. Before the last line, both say: `Answer in the Queue panel or tell
+  the Coordinator. An answer in this tab cannot record your approval.` A settings question for a Home's enrolled project
+  instead says: `Tell the Coordinator. The Queue panel and this tab cannot record this approval.`
+- **The deferral approval.** The review value is the fingerprint the job prints from its saved write-up with
   `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reviewFingerprint} from './scripts/lib/merge-evidence.mjs'; console.log(reviewFingerprint(readFileSync(process.argv[1], 'utf8'), 'body.md'))" <body.md>`:
   the lowercase 64 hex SHA-256 of the body from its one `## Review` line through its end, with line endings read as
-  line feeds.
-  The coordinator's step below records the owner's approval; the guard refuses a job's own plainly written attempt with `a Herdr job never
-  approves its own deferred findings: the owner does`. A moved head or a changed finding asks again.
-- **The deferral approval.** On the owner's own message releasing that card, before `show-first --state=off`, the
-  coordinator runs `node scripts/owner-queue.mjs approve-deferral --card=<card> --head=<head> --review=<fingerprint>`
-  with the head and fingerprint copied from the question the owner answered, never from the current draft. It writes the
-  `fabraik/owner-deferral` status on that head and refuses a stale head, a changed review or a review with no
-  deferral. For an enrolled project it runs that command from the project's clone, as [herdr-home.md](herdr-home.md)
-  gives. Only after its exit 0 does the coordinator release the marker and relay `I removed the marker`; on any other
-  exit it leaves the marker on, runs no `show-first --state=off`, answers nothing and tells the owner what printed. A
-  marker removed on the panel alone approves no deferral, and the job asks again.
-- **A settings question.** Where the job's pull request holds a settings change past Tier 2 and `--waits <card> --herdr`
-  names `settings`, the job raises the marker itself and asks the same question with its first answer `I removed the
-  marker`. It names the card, the pull request, the full head and the base policy, which the job reads from the
-  `settings` verdict of its pinned head with the invocation under **A version held by `settings`** above. The guard refuses a job's own plainly written approval with `a Herdr job never
-  approves its own settings change: the owner does`. A moved head, or a change to fetched main's settings file or
-  classifier, asks again.
-- **The settings approval.** On the owner's own message releasing that card, before `show-first --state=off`, the
-  coordinator runs `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` with the
-  values copied from the question the owner answered, never from the current draft. It writes the
+  line feeds. The owner's pick in the Queue panel, or the coordinator's relay of his own message as
+  [herdr-lead.md](herdr-lead.md) says under **A job that needs the owner**, records the approval and then answers the
+  job. By hand the coordinator runs
+  `node scripts/owner-queue.mjs approve-deferral --card=<card> --pull=<url> --head=<head> --review=<fingerprint>` with
+  the values of the question the owner answered, never of the current draft. Each route writes the
+  `fabraik/owner-deferral` status on that head, naming the pull request, and refuses another pull request, a stale head,
+  a changed review or a review with no deferral. The guard refuses a job's own plainly written attempt with `a Herdr job
+  never approves its own deferred findings: the owner does`. The approval follows a rebase only within its pull request
+  and only for the identical change, as **The `check` contract** in
+  [merge-on-evidence.md](merge-on-evidence.md#7-push-authorisation-merging-on-evidence) says; any other moved head or a
+  changed finding asks again.
+- **The settings approval.** The job reads the policy from the `settings` verdict of its pinned head with the invocation
+  under **A version held by `settings`** above. The owner's pick in the Queue panel records the approval with no
+  permission prompt and then answers the job. Through the coordinator, on the owner's own message,
+  `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` runs first with the values of
+  the question he answered, never of the current draft, and he allows it at the runtime's permission prompt in the
+  coordinator's pane; the relay, which records nothing itself, follows only after exit 0. An enrolled project's settings
+  change is approved only through the coordinator, as [herdr-home.md](herdr-home.md) gives. Each route writes the
   `fabraik/owner-settings` status on that head and refuses a stale head, a moved policy, a pull request that is not open,
   from this repository and based on `main`, and one holding no such change; a repeat prints `already approved` and
-  writes nothing. The runtime's permission prompt for that command appears in the coordinator's pane for the owner.
-  For an enrolled project it runs from the project's clone, as [herdr-home.md](herdr-home.md) gives. Only after its
-  exit 0 does the coordinator release the marker and relay `I removed the marker`; on any other exit it leaves the
-  marker on, runs no `show-first --state=off`, answers nothing and tells the owner what printed. A marker removed on
-  the panel alone approves no settings change, and the job asks again.
+  writes nothing. The guard refuses a job's own plainly written approval with `a Herdr job never approves its own
+  settings change: the owner does`. The approval never follows a rebase: a moved head, or a change to fetched main's
+  settings file or classifier, asks again.
+- **What records nothing.** A pick in the job's own tab, a panel answer sent from a Herdr terminal and a Chief answer
+  approve neither. Where an approval was not recorded, the job asks again, naming the Queue panel and the Coordinator.
 - **What the job does with it.** It runs `node scripts/board.mjs --waits <card> --herdr` once. On `merges <card>` it
   carries on to delivery. A declared check uses [Before Ready](merge-on-evidence.md#before-ready) for this
-  judgement, including reuse of a matching same-head pass. On a line still naming `show-me-first` or `settings` it
-  raises the marker if the card lacks it and asks again. It never polls.
-- **After a restart.** A job waiting in `Awaiting push` is restarted, and the resumed job runs the same command before
+  judgement, including reuse of a matching same-head pass. On a line still naming `show-me-first` it asks again with `I
+  removed the marker`. On `settings` or an unapproved deferral it asks that question again, as **A deferral or a settings
+  change** in [the merge route](herdr-job.md#the-merge-route) says. It never polls.
+- **After a restart.** A job waiting on the marker in `Awaiting push`, or on an approval question in its own column, is
+  restarted, and the resumed job runs the same command before
   anything else, then follows [Before Ready](merge-on-evidence.md#before-ready) for a declared check.
 
 ## Waiting jobs
 
 | Waiting job | Who acts on the answer | Route |
 |---|---|---|
-| A Herdr job open in its tab, on either runtime | The job session, woken by the answer `I removed the marker` once the owner has removed the marker | [Herdr job](herdr-job.md#the-merge-route) |
+| A Herdr job open in its tab, on either runtime, whose card carries the marker | The job session, woken by the answer `I removed the marker` once the owner has removed the marker | [Herdr job](herdr-job.md#the-merge-route) |
+| A Herdr job waiting on a deferral or settings question | The job session, woken once the owner's pick in the Queue panel or his message to the coordinator has recorded the approval | [A Herdr job](#a-herdr-job) |
 | A pre-approved run card whose session is open in the sidebar | The run session, in its own chat; a card session merges no held work | [pre-approved-sidebar.md](pre-approved-sidebar.md), item 6 |
 | A waiting merge answered in the queue panel | The coordinator that receives the panel's line | [A queue panel answer](#a-queue-panel-answer) |
 | Any other waiting job | The coordinating session, when the owner next asks what is waiting; a named session still running is stopped first | [batch-review.md](batch-review.md), step 2 |
 
-The owner removes a Herdr job's marker and answers its question in its tab, or tells the coordinator to do both. The
+The owner removes a Herdr job's marker and answers its marker question in its tab, or tells the coordinator to do both. The
 queue panel's answer box for a waiting merge sends his words to the coordinator's chat and writes nothing to the card;
 it wakes no card session.
 
@@ -111,8 +125,8 @@ it wakes no card session.
 
 The owner can open a window in which the home's Chief answers a few bounded engineering checkpoints for the jobs of his
 Herdr home. Delegation is off until he turns it on, and it settles only the one Class-B checkpoint a Chief answer
-names. A Chief answer is never a gate's yes: it never releases the `show-me-first` marker, approves a deferral, answers
-a Class-A question or pushes anything, and every other question waits for the owner. Delegation works only on Linux.
+names. A Chief answer is never a gate's yes: it never releases the `show-me-first` marker, approves a deferral or a
+settings change, answers a Class-A question or pushes anything, and every other question waits for the owner. Delegation works only on Linux.
 
 **The two classes.**
 
@@ -237,8 +251,9 @@ this file does not hold names a part of that file's "Coordinator" section.
   must all name the line's head and identity, and the worktree must be clean. Otherwise it tells him the answer is for
   a version no longer waiting and acts on nothing. For example, it reads a clean H1, the job commits H2 before the
   stop completes, the read after it shows H2, and the answer is refused. Where they match, step 3 takes the line's
-  words as the reply, bound to that head, and step 4 delivers. A panel answer never releases a Herdr job's marker,
-  which **Releasing a marked job** keeps for the owner's own message. Where the line names a Herdr job whose card still
+  words as the reply, bound to that head, and step 4 delivers. Such a line never releases a Herdr job's marker,
+  which **Releasing a marked job** keeps for the owner's own message, and approves no deferral or settings change, which
+  its own question does. Where the line names a Herdr job whose card still
   carries `show-me-first`, it acts on nothing and tells him in one line that a panel answer cannot release the marker:
   he removes it on the Queue panel's switch or on the tracker, or tells the coordinator to.
 
@@ -248,7 +263,9 @@ The Herdr coordinator reads this section whole where [herdr-lead.md](herdr-lead.
 that this file does not hold names a part of that file's "Coordinator" section.
 
 - **Typing an answer into a job.** Carry the owner's answer to the ask reported to him, or `I removed the marker`
-  after **Releasing a marked job** rechecks the card. Type one offered option in a single-select menu with one
+  after **Releasing a marked job** rechecks the card. A typed option records no approval: never type `Merge and defer
+  these findings` or `Approve this settings change` before its writer under [A Herdr job](#a-herdr-job), run by hand on
+  the owner's own message, has exited 0. Type one offered option in a single-select menu with one
   question, or the owner's `No` in a Claude Code permission prompt. The owner answers all other prompts in the original tab, including an
   allow, a plan or a Codex permission prompt. Enter submits the highlight, so use `hc keys` for each key.
   1. Record `status_ms` and `turn` from `hc get <address> --json` when reporting the ask or first reading the marker

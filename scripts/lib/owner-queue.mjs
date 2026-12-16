@@ -956,28 +956,34 @@ export function markShowFirst({ card, state, output, ...readers }) {
 
 /**
  * Writes the owner's approval of card `card`'s deferred findings: the commit status DEFERRAL_CONTEXT on `head`, its
- * description naming the deferred count and `review`, the fingerprint of the write-up the owner was shown. It reads the
- * one open pull request from `job/<card>` in the configured repository and writes only where that pull request's head
- * is `head`, its body's review fingerprint is `review` and its review line balances and defers a finding. Logs
- * `owner-queue: card <n>: deferral approved at <head>`, or `already approved` where the latest status at `head` already
- * approves that review and it wrote nothing. Throws one line, writing nothing, for any other pull request, head or
+ * description naming the deferred count and `review`, the fingerprint of the write-up the owner was shown, and its
+ * `target_url` the pull request URL `pull` he was shown. It reads the one open pull request from `job/<card>` in the
+ * configured repository, or `repositoryName` where a Home gives an enrolled project's, and writes only where that pull
+ * request is on main with URL `pull`, its head is `head`, its body's review fingerprint is `review` and its review line
+ * balances and defers a finding. Logs `owner-queue: card <n>: deferral approved at <head>`, or `already approved` where
+ * the latest status at `head` already approves that review for that pull request and it wrote nothing; an older status
+ * that names no pull request is written again. Throws one line, writing nothing, for any other pull request, head or
  * review, an unreadable reply, or a failed write.
- * @param {{ card: number, head: string, review: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor }} request
+ * @param {{ card: number, head: string, review: string, pull: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string }} request
  */
-export function approveDeferral({ card, head, review, output, executor }) {
-  const nameWithOwner = `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
+export function approveDeferral({ card, head, review, pull, output, executor, repositoryName }) {
+  const nameWithOwner = repositoryName ?? `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
   const branch = `job/${card}`;
   let pulls;
   try {
-    pulls = JSON.parse(executor(['pr', 'list', '--repo', nameWithOwner, '--head', branch, '--state', 'open', '--json', 'headRefName,headRefOid,isCrossRepository,body']));
+    pulls = JSON.parse(executor(['pr', 'list', '--repo', nameWithOwner, '--head', branch, '--state', 'open', '--json', 'headRefName,headRefOid,isCrossRepository,body,url,baseRefName']));
   } catch (error) {
     throw new Error(`the open pull request of ${branch} cannot be read: ${cause(error)}`);
   }
   if (!Array.isArray(pulls)) throw new Error(`the pull-request list for ${branch} is malformed`);
-  const own = pulls.filter((pull) => pull?.headRefName === branch && pull.isCrossRepository === false);
+  const own = pulls.filter((open) => open?.headRefName === branch && open.isCrossRepository === false);
   if (own.length !== 1) throw new Error(`${branch} has ${own.length} open pull requests in ${nameWithOwner}, not one`);
-  const [{ headRefOid, body }] = own;
-  if (typeof headRefOid !== 'string' || typeof body !== 'string') throw new Error(`the pull request of ${branch} is malformed`);
+  const [{ headRefOid, body, url, baseRefName }] = own;
+  if (typeof headRefOid !== 'string' || typeof body !== 'string' || typeof url !== 'string' || typeof baseRefName !== 'string') {
+    throw new Error(`the pull request of ${branch} is malformed`);
+  }
+  if (baseRefName !== 'main') throw new Error(`the pull request of ${branch} is on ${baseRefName}, not main`);
+  if (url !== pull) throw new Error(`the pull request of ${branch} is ${url}, not ${pull}: ask the owner about its current pull request`);
   if (headRefOid !== head) throw new Error(`the pull request of ${branch} is at ${headRefOid}, not ${head}: ask the owner about its current head`);
   const source = `the pull request body of ${branch}`;
   const deferred = balancedDeferred(body, source);
@@ -985,13 +991,14 @@ export function approveDeferral({ card, head, review, output, executor }) {
   if (deferred === 0n) throw new Error(`${source} defers no finding`);
   if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
   const repository = { nameWithOwner };
-  if (deferralCovered(body, source, readDeferralApproval(head, { exec: executor, repository }))) {
+  const approved = readDeferralApproval(head, { exec: executor, repository });
+  if (approved?.pull === pull && deferralCovered(body, source, approved)) {
     output.log(`owner-queue: card ${card}: deferral already approved at ${head}`);
     return;
   }
   const description = `Owner approved ${deferred} deferred finding${deferred > 1n ? 's' : ''} at review ${review}`;
   try {
-    executor(['api', `repos/${nameWithOwner}/statuses/${head}`, '-f', 'state=success', '-f', `context=${DEFERRAL_CONTEXT}`, '-f', `description=${description}`]);
+    executor(['api', `repos/${nameWithOwner}/statuses/${head}`, '-f', 'state=success', '-f', `context=${DEFERRAL_CONTEXT}`, '-f', `description=${description}`, '-f', `target_url=${pull}`]);
   } catch (error) {
     throw new Error(`card ${card}: the deferral approval was not written: ${cause(error)}`);
   }

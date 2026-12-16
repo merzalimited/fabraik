@@ -2219,7 +2219,7 @@ export const homeJobPrompt = (card, name) => `Run the resume skill for card #${c
 // A path the shell would split or expand is one single-quoted word, each embedded quote written '\''.
 const shellWord = (text) => (/^[A-Za-z0-9_./:@%+,=-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 // A home job, given its `home` and project `name`, reads its waits through its project and its home job worktree.
-const resumePrompt = (card, homeJob) => `Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs ${homeJob ? `--project ${homeJob.name} --waits ${card} --worktree ${shellWord(join(homeJob.home, 'worktrees', homeJob.name, `job-${card}`))}` : `--waits ${card}`} --herdr; if it still names show-me-first or settings, ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #${card}.`;
+const resumePrompt = (card, homeJob) => `Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs ${homeJob ? `--project ${homeJob.name} --waits ${card} --worktree ${shellWord(join(homeJob.home, 'worktrees', homeJob.name, `job-${card}`))}` : `--waits ${card}`} --herdr; if it still names show-me-first, ask again through your question menu with the answer I removed the marker. If it names settings or check, follow the merge route in .agents/skills/resume/references/herdr-job.md, whose verdict for your delivery phase decides whether to ask that question again. Otherwise carry on with card #${card}.`;
 const bindFirst = 'First run exactly node scripts/coordinator.mjs bind-job from the integration root. Stop if it fails. ';
 
 // The coordinator setting of fetched main, or a throw naming the specific fault: readCoordinator redacts the validator's refusal for the guard, and the coordinator's own output may name it (doc-lint and the fabraik check print the same refusals).
@@ -4338,9 +4338,9 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       if (codexPreflight) {
         const { executable, codexHome, verifyExecutable } = codexPreflight;
         const thread = predecessor?.binding.threadId;
-        const resumeText = entry ? resumePrompt(card, { home: owner, name: entry.name }) : `Your session was resumed after a restart. Carry on with card #${card}.`;
+        const resumeText = resumePrompt(card, entry && { home: owner, name: entry.name });
         const prompt = thread ? resumeText : entry ? homeJobPrompt(card, entry.name) : jobPrompt(card);
-        const deliveryGuidance = 'For delivery follow the Codex Herdr job route in .agents/skills/resume/references/herdr-job.md. Merge only with the pinned merge once the required checks pass; only the show-me-first label waits for the owner.';
+        const deliveryGuidance = 'For delivery follow the Codex Herdr job route in .agents/skills/resume/references/herdr-job.md. Merge only with the pinned merge once the required checks pass; only the show-me-first label, a deferral question and a settings question wait for the owner.';
         const choice = predecessor ? predecessor.choice : jobChoice;
         const argv = [...marks, `${CODEX_HOME_WORD}${codexHome}`, executable, ...CODEX_JOB_FLAGS, ...(thread ? ['resume', thread] : []),
           ...(choice ? ['-m', choice.model, '-c', `model_reasoning_effort=${choice.effort}`] : []),

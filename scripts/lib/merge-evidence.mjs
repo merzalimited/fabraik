@@ -644,8 +644,9 @@ export const reviewFingerprint = (body, source) => {
   return createHash('sha256').update(lines.slice(start).join('\n')).digest('hex');
 };
 
-// The fields `description` matches of the owner's approval of context `context` at `head`, or null where no status
-// has that context or its latest state is not success. It throws a one-line reason for a reply it cannot trust or a
+// The fields `description` matches of the owner's approval of context `context` at `head`, with the status's
+// `target_url` (null where it has none), as { fields, url }, or null where no status has that context or its latest state
+// is not success. It throws a one-line reason for a reply it cannot trust, a URL that is neither absent nor text or a
 // description that does not match, so an unreadable approval never reads as given or as absent.
 function readApproval(head, context, description, { exec, repository }) {
   const unreadable = `the commit status of ${head} is unreadable`;
@@ -666,14 +667,115 @@ function readApproval(head, context, description, { exec, repository }) {
   if (entries[0]?.state !== 'success') return null;
   const fields = isText(entries[0].description) ? description.exec(entries[0].description) : null;
   if (!fields) throw new Error(`the ${context} status of ${head} has a malformed description`);
-  return fields;
+  const url = entries[0].target_url ?? null;
+  if (url !== null && !isText(url)) throw new Error(`the ${context} status of ${head} has a malformed URL`);
+  return { fields, url };
 }
 
-// The owner's approval of deferred findings at `head` as { count, fingerprint }, or null, as readApproval reads it.
-/** @returns {{ count: bigint, fingerprint: string } | null} */
+// The owner's approval of deferred findings at `head` as { count, fingerprint, pull }, the pull request URL he was shown
+// or null for an older approval that names none, or null, as readApproval reads it.
+/** @returns {{ count: bigint, fingerprint: string, pull: string | null } | null} */
 export function readDeferralApproval(head, runners) {
-  const fields = readApproval(head, DEFERRAL_CONTEXT, DEFERRAL_DESCRIPTION, runners);
-  return fields && { count: BigInt(fields[1] ?? fields[2]), fingerprint: fields[3] };
+  const approval = readApproval(head, DEFERRAL_CONTEXT, DEFERRAL_DESCRIPTION, runners);
+  return approval && { count: BigInt(approval.fields[1] ?? approval.fields[2]), fingerprint: approval.fields[3], pull: approval.url };
+}
+
+// A pull request's URL, as the owner's approval records it.
+export const PULL_URL = /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/;
+const CHECK_STATES = ['EXPECTED', 'ERROR', 'FAILURE', 'PENDING', 'SUCCESS'];
+// The open pull requests of one branch and each one's newest 100 force pushes, oldest first, with the deferral approval's
+// state and URL of the head each replaced.
+const DEFERRAL_CARRY_QUERY = `query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    id
+    pullRequests(states: OPEN, headRefName: $branch, first: 100) {
+      nodes {
+        number url baseRefName headRefOid isCrossRepository
+        timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+          nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid status { context(name: "${DEFERRAL_CONTEXT}") { state targetUrl } } } } }
+        }
+      }
+    }
+  }
+}`;
+
+// Whether `event` is a force push as DEFERRAL_CARRY_QUERY reads it: its earlier head null, or a commit with no status, no
+// deferral status or one in a known state whose URL is null or a pull request's.
+const isForcePush = (event) => {
+  if (!isObject(event) || event.beforeCommit === undefined) return false;
+  if (event.beforeCommit === null) return true;
+  const { oid, status } = event.beforeCommit;
+  if (!isText(oid) || !COMMIT.test(oid)) return false;
+  const context = status?.context;
+  return status === null || context === null || (isObject(context) && CHECK_STATES.includes(context.state)
+    && (context.targetUrl === null || (isText(context.targetUrl) && PULL_URL.test(context.targetUrl))));
+};
+
+// The merge bases of `commit` and fetched main, none where they share no history.
+function mergeBases(git, commit) {
+  try {
+    return git(['--no-replace-objects', 'merge-base', '--all', 'refs/remotes/origin/main', commit]).split('\n').filter(Boolean);
+  } catch (error) {
+    if (/** @type {{ status?: number | null }} */ (error).status === 1) return [];
+    throw error;
+  }
+}
+
+// `commit`'s raw change against `base`: git's reversible quoted paths, modes and blobs, submodules and binary files included.
+const rawChange = (git, base, commit) => git(['--no-replace-objects', '-c', 'core.quotePath=true', 'diff-tree', '-r', '--raw', '--no-abbrev',
+  '--no-renames', '--ignore-submodules=none', base, commit]);
+
+// The owner's approval of deferred findings for the head `head` of card `card`'s one open pull request, as { count,
+// fingerprint }, or null. An older approval at `head` that names no pull request counts, as it always did. Otherwise the
+// pull request is read once from GitHub, with the earlier heads of its force pushes and their approval; an approval at
+// `head` counts where it names this pull request, and else the newest earlier head with an approval naming it counts
+// where git shows the identical change at both heads, each against its one merge base with fetched main. `number` is the
+// pinned pull request's, undefined where the caller has none. It throws one line for a reply it cannot trust, a pull
+// request that is not exactly one on main at `head` with that number, or an approved commit that is not local.
+/** @param {string} head @param {number | string} card @param {number | string | undefined} number @param {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: { id: string, nameWithOwner: string } }} runners @returns {{ count: bigint, fingerprint: string } | null} */
+function deferralApprovalFor(head, card, number, { git, exec, repository }) {
+  const atHead = readDeferralApproval(head, { exec, repository });
+  if (atHead?.pull === null) return { count: atHead.count, fingerprint: atHead.fingerprint };
+  const unreadable = `the open pull requests of job/${card} are unreadable`;
+  const [owner, name] = repository.nameWithOwner.split('/');
+  let reply;
+  try {
+    reply = JSON.parse(decodeReviewText(exec(['api', 'graphql', '-f', `query=${DEFERRAL_CARRY_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`,
+      '-f', `branch=job/${card}`]), 'the pull request read'));
+  } catch {
+    throw new Error(unreadable);
+  }
+  const answered = reply?.data?.repository;
+  const nodes = answered?.pullRequests?.nodes;
+  if (reply?.errors !== undefined || answered?.id !== repository.id || !Array.isArray(nodes)
+    || !nodes.every((node) => isObject(node) && typeof node.isCrossRepository === 'boolean')) throw new Error(unreadable);
+  const own = nodes.filter((node) => !node.isCrossRepository);
+  if (own.length !== 1) throw new Error(`job/${card} needs exactly one open pull request from this repository, and has ${own.length}`);
+  const [pull] = own;
+  const events = pull.timelineItems?.nodes;
+  if (!Number.isInteger(pull.number) || !isText(pull.url) || !PULL_URL.test(pull.url) || !isText(pull.baseRefName) || !isText(pull.headRefOid) || !Array.isArray(events)
+    || !events.every(isForcePush)) {
+    throw new Error(unreadable);
+  }
+  if (pull.baseRefName !== 'main') throw new Error(`pull request #${pull.number} is on ${pull.baseRefName}, not main`);
+  if (pull.headRefOid !== head) throw new Error(`pull request #${pull.number} head ${pull.headRefOid} does not match the checked HEAD ${head}: push it first`);
+  if (number !== undefined && String(pull.number) !== String(number)) throw new Error(`pull request #${pull.number} is not the pinned pull request #${number}`);
+  if (atHead) return atHead.pull === pull.url ? { count: atHead.count, fingerprint: atHead.fingerprint } : null;
+  const earlier = events.map((event) => event.beforeCommit).findLast((before) => before !== null && before.oid !== head && before.status?.context?.state === 'SUCCESS');
+  if (earlier === undefined || earlier.status.context.targetUrl !== pull.url) return null;
+  const approved = readDeferralApproval(earlier.oid, { exec, repository });
+  if (!approved || approved.pull !== pull.url) return null;
+  let approvedBases;
+  try {
+    approvedBases = mergeBases(git, earlier.oid);
+  } catch (error) {
+    const cause = /** @type {Error} */ (error).message.replace(/\s+/g, ' ').trim();
+    throw new Error(`the approved commit ${earlier.oid} cannot be compared with main: ${cause}; where it is missing, run git fetch origin ${earlier.oid}`);
+  }
+  const headBases = mergeBases(git, head);
+  if (approvedBases.length !== 1 || headBases.length !== 1
+    || rawChange(git, approvedBases[0], earlier.oid) !== rawChange(git, headBases[0], head)) return null;
+  return { count: approved.count, fingerprint: approved.fingerprint };
 }
 
 // The owner's approval of a settings change past Tier 2: a commit status of this context on the approved head, naming
@@ -687,7 +789,7 @@ const SETTINGS_DESCRIPTION = /^Owner approved settings change at policy ([0-9a-f
 export function readSettingsApproval(head, { exec, repository }) {
   const { host } = repository;
   const onHost = host === undefined ? exec : (args) => exec([...args, '--hostname', host]);
-  return readApproval(head, SETTINGS_CONTEXT, SETTINGS_DESCRIPTION, { exec: onHost, repository })?.[1] ?? null;
+  return readApproval(head, SETTINGS_CONTEXT, SETTINGS_DESCRIPTION, { exec: onHost, repository })?.fields[1] ?? null;
 }
 
 // The classifier fetched main judges a settings change by, in every read that decides a merge or records an approval. A
@@ -856,21 +958,22 @@ export function pullSettingsRefusal({ kind, selector, pin, git, exec }) {
  * the head is local, its settings change is held and `base` is the policy fetched main gives it now. Prints
  * `pull request #<n>: settings change approved at <head>`, or `already approved` where the latest status at `head`
  * already names that policy and it wrote nothing. Throws, writing nothing, for any other pull request, head or policy,
- * an unreadable reply, or a failed write.
- * @param {{ pull: number, head: string, base: string, git: (args: string[]) => string, exec: (args: string[]) => string, print: (line: string) => void }} request
+ * an unreadable reply, or a failed write. Where `url` is given, the pull request must also be the one at that URL.
+ * @param {{ pull: number, head: string, base: string, url?: string, git: (args: string[]) => string, exec: (args: string[]) => string, print: (line: string) => void }} request
  */
-export function approveSettings({ pull, head, base, git, exec, print }) {
+export function approveSettings({ pull, head, base, url, git, exec, print }) {
   const repository = originRepository({ git, exec });
   const { nameWithOwner, host } = repository;
   if (host === undefined) throw new Error(`origin names no GitHub host for ${nameWithOwner}`);
   const label = `pull request #${pull}`;
   let view;
   try {
-    view = JSON.parse(exec(['pr', 'view', String(pull), '--repo', `${host}/${nameWithOwner}`, '--json', 'number,state,isCrossRepository,baseRefName,headRefOid']));
+    view = JSON.parse(exec(['pr', 'view', String(pull), '--repo', `${host}/${nameWithOwner}`, '--json', 'number,url,state,isCrossRepository,baseRefName,headRefOid']));
   } catch (error) {
     throw new Error(`${label} cannot be read: ${/** @type {Error} */ (error).message}`);
   }
   if (view?.number !== pull || view.state !== 'OPEN') throw new Error(`${label} is not open in ${nameWithOwner}`);
+  if (url !== undefined && view.url !== url) throw new Error(`${label} is ${view.url}, not ${url}`);
   if (view.isCrossRepository !== false) throw new Error(`${label} is not from ${nameWithOwner}`);
   if (view.baseRefName !== 'main') throw new Error(`${label} is not based on main`);
   if (view.headRefOid !== head) throw new Error(`${label} is at ${view.headRefOid}, not ${head}: ask the owner about its current head`);
@@ -1045,7 +1148,7 @@ export function waitReasons(body, screenshots, source = SAVED_WRITE_UP) {
 
 // A fallback without a known delivery head is a historical candidate whose delivery eligibility is unproven.
 // `claudeReviewFallback` is the eligible setting from validated repository settings.
-// `deferralApproval` is the owner's approval readDeferralApproval read at the head, which lifts only the deferral cause.
+// `deferralApproval` is the owner's approval deferralApprovalFor read for the head, which lifts only the deferral cause.
 /** @typedef {{ signOffFallback?: SignOffFallback, head?: string, beforeReady?: boolean, claudeReviewFallback?: ClaudeReviewFallback,
  *   deferralApproval?: { count: bigint, fingerprint: string } | null }} ReviewAssessment */
 /** @param {ReviewAssessment} options */
@@ -1169,7 +1272,8 @@ export function savedIdentity(card, cwd, head, git) {
 // where the write-up, or given `pull` either copy, does not say no visual change. withHolds adds what wait level
 // `level` and whether the card carries the marker, `marked`, hold, in Herdr mode where `herdr` is set. `settingsHeld` is
 // settingsOwed's verdict on HEAD, which withHolds adds on every route. In Herdr mode a saved write-up that defers a
-// finding reads the owner's approval at HEAD from the origin repository, and every body assessed is judged with it; a
+// finding reads the owner's approval from the origin repository, at HEAD or carried from an earlier head of its pull
+// request as deferralApprovalFor says, and every body assessed is judged with it; a
 // settings change past Tier 2 reads the owner's settings approval there on every route; otherwise no status is read. It
 // throws for a folder with no readable write-up, a head other than HEAD, a published body it cannot fetch, a write-up or
 // published body the assessor cannot read, a settings change it cannot judge, or an approval reply it cannot trust.
@@ -1184,7 +1288,7 @@ export function reviewHolds(card, cwd, { git, exec }, pull, { beforeReady, befor
   const assessment = { signOffFallback, head, beforeReady, claudeReviewFallback };
   let origin;
   const repository = () => (origin ??= originRepository({ git, exec }));
-  const deferral = herdr ? () => readDeferralApproval(head, { exec, repository: repository() }) : undefined;
+  const deferral = herdr ? () => deferralApprovalFor(head, card, beforeMerge ?? pull?.number, { git, exec, repository: repository() }) : undefined;
   const saved = savedCard(card, cwd, head, assessment, beforeReady || beforeMerge !== undefined, deferral);
   const settingsHeld = settingsOwed(head, { git, exec, repository });
   const { reasons, onScreen, postReady } = saved;
@@ -1404,7 +1508,8 @@ function readPinnedPull(number, origin, exec) {
 
 // The guard keeps a run session's publish in its own checkout and origin and its push on its own branch, and refuses a
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
-// push also need the head its review named, its merge of owner-deferred findings the owner's approval at HEAD, and its
+// push also need the head its review named, its merge of owner-deferred findings the owner's approval at HEAD or carried
+// to it (deferralApprovalFor), and its
 // ready and merge of a settings change past Tier 2 the owner's approval at HEAD (pullSettingsRefusal judges every other
 // session's). `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
 // `repository`, the owner/name a home ready or merge names, gh acts on that repository and `cwd`'s origin must be it.
@@ -1556,11 +1661,12 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
         ?? reviewLapse(publishedSource, reviewedCommit(published, publishedSource), localHead);
       if (lapse) return refuse(lapse);
       if (!hasPublishedReceipt(published)) return refuse(`publishes nothing: ${publishedSource} carries no run-log receipt`);
-      // A merge of owner-deferred findings needs the owner's approval at HEAD of the exact review each body carries; a
+      // A merge of owner-deferred findings needs the owner's approval of the exact review each body carries, at HEAD or
+      // carried to it for the identical change in this pull request; a
       // merge deferring nothing reads no status.
       const bodies = [[SAVED_WRITE_UP, saved], [publishedSource, publishedText]];
       if (kind === 'merge' && bodies.some(([source, body]) => deferredFindings(readable(body), source) > 0n)) {
-        const approval = readDeferralApproval(localHead, { exec: runners.exec, repository: origin });
+        const approval = deferralApprovalFor(localHead, card, number, { git: runners.git, exec: runners.exec, repository: origin });
         if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
           return refuse("merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD");
         }

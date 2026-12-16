@@ -10,6 +10,7 @@ project's Coordinator line.
 - `decisions.coordinator`: the Coordinator line, such as "Coordinator working" or "No Herdr space for this project".
 - `decisions.waiting`: each waiting card, how long it has waited and the agent that holds it.
 - `decisions.tabs`: the header's Decisions, Floor, Board and Settings tabs.
+- `decisions.deferral`: the pick that records the owner's approval of deferred findings, and its refusal.
 - `decisions.settings`: an opened dock row's "Project settings", which opens Settings for that project and which Close
   and Esc there return from.
 
@@ -72,13 +73,31 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   reads `Green` and Red is no longer pressed. Capture with
   `node scripts/run-log.mjs <slice>-decisions-toggle -- herdr-app shot $R/decisions/toggle.png`. Do not press Send
   answers.
+- Deferral approval (`decisions.deferral`), on a stand-in scene of its own that starts no agent and reaches no GitHub:
+  - Make a stand-in repository `$R/standin` with a linked worktree on `job/901`, and install the panel for it. Its
+    `scripts/owner-queue.mjs` prints a fixed read as in [board.md](board.md), logs the arguments of every write, fails
+    the first `approve-deferral` and lets the next succeed.
+  - Open a space whose terminal runs a script that prints `ESC ]7501;state=blocked:app=claude:kind=question BEL` and
+    then sleeps, so Herdr lists it as a session waiting on a question.
+  - Save `$P/home/data/fabraik-asks/<terminal>/<32 hex>/ask.json` with `format` 1, its `id`, `terminal`, the sleeping
+    script's `pid`, `card`, `worktree`, `repository`, `kind` `question`, `toolName` `AskUserQuestion`, `askedAt` and one question that
+    follows the deferral form in [the Herdr job reference](../../resume/references/herdr-job.md).
+  - Read the findings, the sentence on where to answer and the whole "Approval covers" line, uncut, and capture as
+    `<slice>-decisions-question`. Press the approving choice: the card stays, its choices stay live, and the refusal
+    reads "the approval was not recorded, so nothing was answered" with the cause. Capture as
+    `<slice>-decisions-refusal`.
+  - Press it again: the choices give way to "Sent; waiting for the job to take it", and the folder holds an
+    `answer.json` written `by` `panel`. Both logged writes carry exactly the card, pull request, commit and review the
+    line shows.
+  - An `answer.json` after the refused press, a logged value that differs from the line, or a line cut short fails the
+    proof. The same press on a settings question is not driven here.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
 ## Gotchas
 
-- Answer, put aside, keep, drop, pick, Undo and open coordinator write to the live board or start a session. They are
-  unverified here: the run cannot safely write to live data.
+- Answer, put aside, keep, drop, pick, Undo and open coordinator write to the live board or start a session. Outside a
+  stand-in scene they are unverified here: the run cannot safely write to live data.
 - The "Agent unknown" and wait-time lines depend on live claims and asks, so they are not part of the frozen
   observation.
 - The "Open Claude Code once", "Open Codex once" and "Open Antigravity once" controls start a coordinator session. Do

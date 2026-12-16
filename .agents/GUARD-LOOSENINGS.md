@@ -53,12 +53,12 @@ and every other hold still apply. `ANTI-REGRESSION: evidenced Codex fallback cle
 `scripts/lib/merge-evidence.test.mjs` pins these bounds.
 
 Thirteenth, on card #967 the owner approved that a Herdr job, on either runtime, merges a card taken from `Ready` with
-no owner question unless the card carries `show-me-first`, and that removing the marker is its only approval. On card
-#929 the owner approved the Codex Herdr job route under the existing same-account trust model, and on card #935 that a
-coordinated job pushes `main` directly. The guard marks a Herdr job by the launch mark of the eighth entry or by the
-Codex Herdr binding it verifies, and for that job only:
+no owner question unless the card carries `show-me-first`, and that removing the marker is the only approval of a marked
+card. On card #929 the owner approved the Codex Herdr job route under the existing same-account trust model, and on card
+#935 that a coordinated job pushes `main` directly. The guard marks a Herdr job by the launch mark of the eighth entry
+or by the Codex Herdr binding it verifies, and for that job only:
 
-- It holds only the marker, the head its review named and, at a merge, an owner-deferred finding the owner's approval at that head does not cover. It reads no other wait reason, `waitForOwner` level, review tier,
+- It holds only the marker, the head its review named and, at a merge, an owner-deferred finding the owner's approval does not cover, as the fifty-seventh entry bounds it. It reads no other wait reason, `waitForOwner` level, review tier,
   note, receipt, menu answer, card comment or fix line: the session judges `check` and `screenshot` from
   `node scripts/board.mjs --waits <card> --herdr`, and GitHub's required checks gate the merge. Only its own card's
   labels count, so a marker the owner removed carries through every later repair, and a marker added again holds again.
@@ -662,3 +662,28 @@ approval from the private record the job gives it. Any other cause holds `check`
 the routine review hold` in `scripts/lib/merge-evidence.test.mjs` and `ANTI-REGRESSION: board waits accepts current
 saved sign-off fallback for pull request delivery` in `scripts/lib/board-cli.test.mjs` pin these bounds. This grants no
 other permission.
+
+Fifty-seventh, on card #393 the owner approved that his approval of a Herdr job's deferred findings follows a rebase,
+where before it covered only the commit he was shown. The verdict and the guard accept it only where the approval names
+the pull request being judged, GitHub's timeline shows the approved commit was that pull request's head just before a
+force push, and git lists the same paths, modes and blobs before and after for the change at both commits, each from its
+one merge base with fetched `main`. The deferred count and review fingerprint must still match both bodies. Any file
+`main` also changed, a resolved conflict, an added or dropped byte, another pull request, an approval that names no pull
+request or a missing proof holds or refuses. Nothing the job writes is read as a pointer. The timeline does not show who
+pushed. `ANTI-REGRESSION: an owner's deferral approval follows a rebase only where git shows the identical change` and
+`ANTI-REGRESSION: an owner's deferral approval counts only for the pull request it names` in
+`scripts/lib/merge-evidence.test.mjs` and `ANTI-REGRESSION: a Herdr merge accepts a carried deferral approval only for
+the identical change in the same pull request` in `scripts/lib/unsafe-git.test.mjs` pin it. This grants no carry of a
+settings approval and no other merge permission.
+
+Fifty-eighth, on card #393 the owner approved that his one pick in the Queue panel records his approval of a Herdr job's
+settings change past Tier 2, where before every such approval also needed him to allow the exact command at a permission
+prompt. `queue.mjs answer-menu` runs `approve-settings` without that prompt only for a waiting settings question, whose
+last line the panel showed and sent back unchanged, for that line's card, pull request, commit and settings policy. The
+residual risk he accepted: every process runs under his account, so an agent in a terminal outside Herdr, or one that
+strips its terminal mark, could imitate that pick while such a question waits. A pick marked as the panel's from a terminal
+carrying Herdr's mark, any pick under a Herdr job's launch mark, a Coordinator's or Chief's answer and an enrolled
+project's settings change record nothing. The direct command keeps its permission prompt, the Coordinator keeps that
+prompted route, a Herdr job's own attempt and every raw status write stay refused, and the writer still checks the pull
+request, commit and policy. `ANTI-REGRESSION: a settings pick records the approval only from the owner's panel` in
+`scripts/lib/herdr-queue.test.mjs` pins it. This grants no other unprompted command.

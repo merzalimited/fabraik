@@ -39,14 +39,14 @@
 // cannot be read or is not whole.
 // `approve-settings`: approveSettings in merge-evidence.mjs writes the fabraik/owner-settings commit status on <head>
 // only where open pull request <n> of origin's repository is at <head>, based on main, and carries a settings change past
-// Tier 2 whose policy, as fetched main gives it now, is <base>, and not where that approval is already the latest. Exit 0
+// Tier 2 whose policy, as fetched main gives it now, is <base>, and, where `--url=<pull request URL>` is given, whose URL is that one, and not where that approval is already the latest. Exit 0
 // when written or already the latest, the line on stdout; 1 when refused, the reason as one line on stderr.
 // `machine`: the cap, under the coordinator's cap lock, is a whole number from 1, or `off`, which skips the running-place
 // count; a running coordinator applies it at its next start. Exit 0 when saved; 1 when this repository has Herdr off or
 // lacks the Herdr add-on's files, or the save failed, the reason on stdout.
 // Each exits 2 on a bad argument, before any file is read, the reason and usage on stderr.
 // Run: node scripts/settings.mjs state | main <key>=<value|default>... | pull <key>=<value|default>...
-//   | undo <40 lowercase hex> | status [--json] --pull=<n> | status --json | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> | machine cap=<whole number from 1|off>
+//   | undo <40 lowercase hex> | status [--json] --pull=<n> | status --json | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> [--url=<pull request URL>] | machine cap=<whole number from 1|off>
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +54,7 @@ import { parseArgs } from 'node:util';
 import { gitEnvironment } from './lib/factory-sync.mjs';
 import { runGh } from './lib/gh-exec.mjs';
 import { enrolledProject } from './lib/home-project.mjs';
-import { approveSettings, COMMIT_TEXT, defaultRunner, originRepository } from './lib/merge-evidence.mjs';
+import { approveSettings, COMMIT_TEXT, defaultRunner, originRepository, PULL_URL } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { fetchHomeCommit } from './lib/resume-start.mjs';
 import { SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
@@ -68,7 +68,7 @@ const USAGE = [
   'usage: node scripts/settings.mjs undo <40 lowercase hex> [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs status [--json] --pull=<n> [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs status --json [--project=<name> --clone=<path>]',
-  'usage: node scripts/settings.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex>',
+  'usage: node scripts/settings.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> [--url=<pull request URL>]',
   'usage: node scripts/settings.mjs machine cap=<whole number from 1|off>',
 ];
 // The cap lock is a Herdr add-on file, so it is loaded only after the tree's settings turn Herdr on.
@@ -136,17 +136,19 @@ const PULL_STATES = ['OPEN', 'CLOSED', 'MERGED'];
 const isPullNumber = (text) => /^[1-9]\d*$/.test(text ?? '') && Number.isSafeInteger(Number(text));
 
 // The `approve-settings` request, or null for any other shape: a positive pull request number a JavaScript number holds
-// exactly, a head of 40 lowercase hex and a settings policy of 64 lowercase hex, with no other option or operand.
+// exactly, a head of 40 lowercase hex and a settings policy of 64 lowercase hex, and optionally the pull request URL the owner was
+// shown, with no other option or operand.
 function readApproval(args) {
   let values;
   try {
-    values = parseArgs({ args, options: { pull: { type: 'string' }, head: { type: 'string' }, base: { type: 'string' } }, strict: true, allowPositionals: false }).values;
+    values = parseArgs({ args, options: { pull: { type: 'string' }, head: { type: 'string' }, base: { type: 'string' }, url: { type: 'string' } }, strict: true, allowPositionals: false }).values;
   } catch {
     return null;
   }
-  const { pull, head, base } = values;
+  const { pull, head, base, url } = values;
   if (!isPullNumber(pull) || !/^[0-9a-f]{40}$/.test(head ?? '') || !/^[0-9a-f]{64}$/.test(base ?? '')) return null;
-  return { pull: Number(pull), head: /** @type {string} */ (head), base: /** @type {string} */ (base) };
+  if (url !== undefined && !PULL_URL.test(url)) return null;
+  return { pull: Number(pull), head: /** @type {string} */ (head), base: /** @type {string} */ (base), url };
 }
 
 // The `status` request, `{ pull, json }`, or null for any other shape: `--pull=<n>`, `--json` or both, with no other option

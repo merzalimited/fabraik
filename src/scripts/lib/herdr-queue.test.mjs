@@ -21,10 +21,11 @@ import { COLLECTOR_FORMAT, main as queueMain, rank, refresh, waitingMenu as wait
 import * as queueModule from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { ownerMenu } from './owner-menu.mjs';
 import { FORMAT } from './owner-queue.mjs';
+import { shortAlias } from './board-toolkit-copy.mjs';
 
 const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 // What `queue.mjs` prints on stderr, with exit 2, for any argument shape it does not take.
-const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>\n';
+const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line>] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>\n';
 
 const A = join('/', 'repos', 'a');
 const B = join('/', 'repos', 'b');
@@ -18603,3 +18604,460 @@ test('review repair: P4 panel an answerable undelivered ask keeps its answer con
     assert.deepEqual(itemNames(await draw(closed), closed.key), ['Dismiss'], `${why}: an undelivered item that is not answerable keeps only Dismiss`);
   }
 });
+
+// --- Card #393, slice 2: one pick records the approval ---
+//
+// Expectations from the approved plan's "The two questions", "Who can record an approval" and S2, never read off the code:
+// a pick of the approving option in the Queue panel, or relayed by the Coordinator, first records the owner's approval for the
+// line the question showed, and only then answers the job. Labels, last lines and refusal sentences are spelled out here.
+
+const APPROVAL_PULL = 'https://github.com/example-owner/palette/pull/12';
+const APPROVAL_OTHER_PULL = 'https://github.com/example-owner/second/pull/12';
+const APPROVED_COMMIT = '3f2a9c1e5b7d4068a1c2e3f4a5b6c7d8e9f0a1b2';
+const APPROVED_REVIEW = 'c1'.repeat(32);
+const CHANGED_REVIEW = 'c2'.repeat(32);
+const APPROVED_POLICY = 'd2'.repeat(32);
+const DEFER_LABEL = 'Merge and defer these findings';
+const SETTINGS_LABEL = 'Approve this settings change';
+const deferralLine = (pull = APPROVAL_PULL, review = APPROVED_REVIEW, card = '857') => `Approval covers card ${card}, ${pull}, commit ${APPROVED_COMMIT} and review ${review}.`;
+const settingsLine = (pull = APPROVAL_PULL, policy = APPROVED_POLICY) => `Approval covers card 857, ${pull}, commit ${APPROVED_COMMIT} and settings policy ${policy}.`;
+const IN_THIS_TAB = 'Answer in the Queue panel or tell the Coordinator. An answer in this tab cannot record your approval.';
+
+// The deferral or settings question whose last line is `line`, with the plan's header and options in order.
+const approvalQuestion = (kind, line, extra = {}) => ({
+  question: [kind === 'deferral' ? 'Card 857 defers one finding: the retry wording is a follow-up card.' : 'Card 857 changes waitForOwner from always to on-screen.', IN_THIS_TAB, line].join('\n'),
+  header: kind === 'deferral' ? 'Deferral' : 'Settings', multiSelect: false,
+  options: (kind === 'deferral' ? [DEFER_LABEL, 'Run one more pass', 'Park the card'] : [SETTINGS_LABEL, 'Park the card'])
+    .map((label) => ({ label, description: `Choose ${label}` })),
+  ...extra,
+});
+const lastLineOf = (question) => question.question.split('\n').at(-1);
+
+// The arguments after the verb in a fixed order, so the order a call names its operands in is not pinned.
+const argShape = (args) => [args[0], ...args.slice(1).sort()];
+const deferralCall = (folder, pair = []) => ({ kind: 'deferral', folder, answered: false,
+  args: argShape(['approve-deferral', '--card=857', `--pull=${APPROVAL_PULL}`, `--head=${APPROVED_COMMIT}`, `--review=${APPROVED_REVIEW}`, ...pair]) });
+const approvedSettingsCall = (folder) => ({ kind: 'settings', folder, answered: false, timeout: true,
+  args: argShape(['approve-settings', '--pull=12', `--url=${APPROVAL_PULL}`, `--head=${APPROVED_COMMIT}`, `--base=${APPROVED_POLICY}`]) });
+
+// Clears the launch mark and the terminal mark this test's own process may carry, so an in-process pick passes both as it means.
+function clearHerdrMarks(t) {
+  const saved = { HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, FABRAIK_COORDINATED_JOB: process.env.FABRAIK_COORDINATED_JOB };
+  for (const name of Object.keys(saved)) delete process.env[name];
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) if (value !== undefined) process.env[name] = value;
+  });
+}
+const commandEnv = (extra = {}) => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'HC_TERMINAL_ID' && name !== 'FABRAIK_COORDINATED_JOB')), ...extra,
+});
+
+const approvalGitEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+function approvalGit(cwd, ...args) {
+  const result = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8', env: approvalGitEnv });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+// A repository at `path` with one commit and a worktree for each card in `cards`, on its branch job/<card>.
+function repositoryWithJobs(path, cards) {
+  approvalGit(dirname(path), 'init', '-q', '-b', 'main', path);
+  approvalGit(path, 'commit', '-q', '--allow-empty', '-m', 'start');
+  return Object.fromEntries(cards.map((card) => {
+    const worktree = `${path}-job-${card}`;
+    approvalGit(path, 'worktree', 'add', '-q', '-b', `job/${card}`, worktree);
+    return [card, worktree];
+  }));
+}
+
+// A stand-in for scripts/owner-queue.mjs and scripts/settings.mjs: it logs its arguments, the path it was started by and whether
+// the ask's answer.json already existed, then fails where STANDIN_FAIL says so.
+const APPROVAL_WRITER = [
+  "import { appendFileSync, existsSync } from 'node:fs';",
+  'const { STANDIN_LOG: log, STANDIN_ANSWER: answer, STANDIN_FAIL: fail } = process.env;',
+  "appendFileSync(log, `${JSON.stringify({ argv: process.argv.slice(2), script: process.argv[1], answered: existsSync(answer) })}\\n`);",
+  "if (fail === '1') {",
+  "  process.stderr.write('approve: GitHub refused the status write\\n');",
+  '  process.exit(1);',
+  '}',
+  '',
+].join('\n');
+
+// A registered checkout `link` (a folder link to the real `clone`, so git names the other spelling) with job worktrees for cards 857
+// and 858; a second registered project with its own 857 worktree; an unregistered checkout with one; and a folder whose .git file
+// points at the registered clone, which the clone does not list. `registered(clone, link)` is the spelling the machine record
+// holds.
+function approvalFixture(t, { registered = (_clone, link) => link } = {}) {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-approval-'));
+  const clone = join(base, 'clone');
+  const worktrees = repositoryWithJobs(clone, ['857', '858']);
+  const link = join(base, 'link');
+  symlinkSync(clone, link, 'junction');
+  mkdirSync(join(clone, 'scripts'));
+  for (const name of ['owner-queue.mjs', 'settings.mjs']) writeFileSync(join(clone, 'scripts', name), APPROVAL_WRITER);
+  const second = join(base, 'second');
+  const secondWorktrees = repositoryWithJobs(second, ['857']);
+  const stray = join(base, 'stray');
+  const strayWorktrees = repositoryWithJobs(stray, ['857']);
+  const forged = join(base, 'forged');
+  mkdirSync(forged);
+  writeFileSync(join(forged, '.git'), `gitdir: ${join(clone, '.git')}\n`);
+  const spelling = registered(clone, link);
+  const { home } = releasedHome(t, [spelling, second]);
+  return { base, home, clone, link: spelling, worktree: worktrees['857'], otherCard: worktrees['858'], second, secondWorktree: secondWorktrees['857'],
+    strayWorktree: strayWorktrees['857'], forged, log: join(base, 'writer-log.jsonl'), serial: 0 };
+}
+
+// The Home route with its clone made a git checkout, the clone's 857 worktree, and a Home whose stand-in reader lists it.
+function enrolledApprovalFixture(t) {
+  const route = homeRoute(t);
+  const worktrees = repositoryWithJobs(route.clone, ['857']);
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(route.base, 'home-calls.jsonl'), { projects: route.roster, enrolled: {} }));
+  const { home } = releasedHome(t, [route.homeRepository]);
+  return { route, home, worktree: worktrees['857'], serial: 0 };
+}
+
+// Ask `n` of the fixture on its own terminal, a Claude Code question of card 857 in the fixture's job worktree unless `fields` say
+// otherwise.
+function askApproval(fx, question, fields = {}) {
+  fx.serial += 1;
+  const terminal = fields.terminal ?? `r${fx.serial}`;
+  const id = writeAsk(fx.home, terminal, fx.serial, { fields: { worktree: fx.worktree, repository: fx.clone ?? fx.route.clone, card: '857', questions: [question], ...fields, terminal } });
+  return { home: fx.home, terminal, id, question: fields.questions?.[0] ?? question, folder: askFolder(fx.home, terminal, id), n: fx.serial };
+}
+const approvalRecord = (ask, label, by = 'panel', key = ask.question.question) => ({ format: 1, askId: ask.id, by, answers: { [key]: { choices: [label] } } });
+const readAnswer = (ask) => (existsSync(join(ask.folder, 'answer.json')) ? JSON.parse(readFileSync(join(ask.folder, 'answer.json'), 'utf8')) : null);
+
+// The two writers `answerMenu` takes, recording each call with whether the ask's answer.json already existed. `during` runs inside
+// a deferral write, `failWith` makes it throw and `settingsResult` is what a settings write returns.
+/** @typedef {{ during?: () => void, failWith?: string, settingsResult?: { missing: boolean, status: number | null, stdout: string, stderr: string } }} WriterOptions */
+function approvalWriters(ask, /** @type {WriterOptions} */ { during, failWith, settingsResult = { missing: false, status: 0, stdout: '', stderr: '' } } = {}) {
+  const calls = [];
+  const writers = {
+    deferral: async (_key, folder, args) => {
+      calls.push({ kind: 'deferral', folder, args: argShape(args), answered: existsSync(join(ask.folder, 'answer.json')) });
+      during?.();
+      if (failWith !== undefined) throw new Error(failWith);
+      return '';
+    },
+    settings: async (folder, args, { timeout }) => {
+      calls.push({ kind: 'settings', folder, args: argShape(args), answered: existsSync(join(ask.folder, 'answer.json')), timeout: timeout > 0 });
+      return settingsResult;
+    },
+  };
+  return { calls, writers };
+}
+
+const APPROVAL_CAUSES = [
+  'a Herdr job never approves its own deferred findings: the owner does',
+  'a Herdr job never approves its own settings change: the owner does',
+  "a Herdr terminal cannot record the owner's panel answer",
+  'the question changed since you answered it: read it again',
+  'the approval was not recorded, so nothing was answered',
+  'the approval was recorded, but the question no longer waits',
+];
+// Which of the plan's sentences a refusal opens with, after the ask's name where it carries one; any other refusal is named
+// `another refusal`, as the plan fixes no sentence for the checks of the question's own shape.
+function causeOf(error) {
+  const cause = error.message.replace(/^[A-Za-z0-9_-]+\/[0-9a-f]{32}: /, '');
+  return APPROVAL_CAUSES.find((known) => cause.startsWith(known)) ?? 'another refusal';
+}
+
+// Picks `label` on `ask` in process and returns what the pick did: how it ended, the writer calls and the answer it published,
+// with the refusal's whole message beside it for a failing run's report.
+/** @typedef {{ label?: string, by?: string, covers?: string | null, coordinated?: boolean, caller?: string, record?: object, writerOptions?: WriterOptions, key?: string }} PickOptions */
+async function pickApproval(ask, /** @type {PickOptions} */ { label = DEFER_LABEL, by = 'panel', covers = lastLineOf(ask.question), coordinated = false, caller, record, writerOptions, key } = {}) {
+  const { calls, writers } = approvalWriters(ask, writerOptions);
+  const body = record ?? approvalRecord(ask, label, by, key);
+  let cause = 'answered';
+  let message = '';
+  try {
+    await queueExports.answerMenu({ home: ask.home, terminal: ask.terminal, askId: ask.id, payload: JSON.stringify(body), coordinated, writers,
+      ...(covers !== null && { covers }), ...(caller !== undefined && { caller }) });
+  } catch (error) {
+    cause = causeOf(/** @type {Error} */ (error));
+    message = /** @type {Error} */ (error).message;
+  }
+  return { actual: { cause, calls, answered: readAnswer(ask) }, message, body };
+}
+const recorded = (calls, body) => ({ cause: 'answered', calls, answered: body });
+const refused = (cause) => ({ cause, calls: [], answered: null });
+
+// Runs `rows`, each `[name, ask, pickOptions, want]` where `want(body)` is the expected outcome, and compares every row at once.
+async function checkApprovalRows(rows) {
+  const actual = {};
+  const expected = {};
+  const messages = {};
+  for (const [name, ask, options, want] of rows) {
+    const result = await pickApproval(ask, options);
+    actual[name] = result.actual;
+    expected[name] = want(result.body);
+    messages[name] = result.message;
+  }
+  assert.deepEqual(actual, expected, `refusal messages: ${JSON.stringify(messages)}`);
+  return messages;
+}
+
+const writerCalls = (log) => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => {
+  const { argv, ...rest } = JSON.parse(line);
+  return { argv: argShape(argv), ...rest };
+}) : []);
+// Runs answer-menu for `ask` as a command, with the stand-in writers logging to the fixture and `env` added.
+function approvalCommand(fx, ask, { record, covers = lastLineOf(ask.question), env = {}, log = fx.log }) {
+  return spawnSync(process.execPath, [QUEUE, 'answer-menu', ask.terminal, ask.id, '--answer', JSON.stringify(record), ...(covers === null ? [] : [`--covers=${covers}`]), '--home', fx.home],
+    { encoding: 'utf8', env: commandEnv({ STANDIN_LOG: log, STANDIN_ANSWER: join(ask.folder, 'answer.json'), ...env }) });
+}
+
+// new behaviour (card #393, claim F)
+test("ANTI-REGRESSION: the owner's one pick to defer records the approval for the commit and review shown before the job is answered", async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const question = approvalQuestion('deferral', deferralLine());
+  const ask = (fields) => askApproval(fx, question, fields);
+
+  await t.test('the in-process rows', async () => {
+  // The panel's pick and the Coordinator's relay record for the line shown, with no answer there yet, then answer the job.
+  /** @type {[string, ReturnType<typeof askApproval>, object, (body: object) => object][]} */
+  const rows = [];
+  const add = (name, asked, options, want) => rows.push([name, asked, options, want]);
+  add('a panel pick records, then answers', ask(), {}, (body) => recorded([deferralCall(fx.link)], body));
+  add('a Coordinator relay records, then answers', ask(), { by: 'coordinator', caller: 't9' }, (body) => recorded([deferralCall(fx.link)], body));
+  add('another option runs no writer and answers', ask(), { label: 'Run one more pass' }, (body) => recorded([], body));
+  const typed = ask();
+  add('typed words run no writer and answer', typed, { record: { format: 1, askId: typed.id, by: 'panel', answers: { [question.question]: { text: DEFER_LABEL } } } }, (body) => recorded([], body));
+
+  // Zero writer calls, no answer: the click is bound to the whole line shown, and the ask must be a registered job's.
+  const changed = refused('the question changed since you answered it: read it again');
+  add('no covers', ask(), { covers: null }, () => changed);
+  add('a changed review', ask(), { covers: deferralLine(APPROVAL_PULL, CHANGED_REVIEW) }, () => changed);
+  const swapped = ask();
+  const replacement = approvalQuestion('deferral', deferralLine(APPROVAL_OTHER_PULL));
+  writeAsk(fx.home, swapped.terminal, swapped.n, { fields: { worktree: fx.secondWorktree, repository: fx.second, card: '857', terminal: swapped.terminal,
+    questions: [replacement] } });
+  add("the ask replaced under its ID by a second registered project's with the same commit and review", swapped, { key: replacement.question }, () => changed);
+
+  const shape = refused('another refusal');
+  const noLine = ask({ questions: [approvalQuestion('deferral', 'Merge and defer these findings?')] });
+  add('a question with no approval line', noLine, { covers: deferralLine(), record: approvalRecord(noLine, DEFER_LABEL) }, () => shape);
+  const malformed = approvalQuestion('deferral', `Approval covers card 857, ${APPROVAL_PULL}, commit ${APPROVED_COMMIT}.`);
+  add('a malformed last line', ask({ questions: [malformed] }), { covers: lastLineOf(malformed), key: malformed.question }, () => shape);
+  const otherCard = approvalQuestion('deferral', deferralLine(APPROVAL_PULL, APPROVED_REVIEW, '858'));
+  add("another card's line", ask({ questions: [otherCard] }), { covers: lastLineOf(otherCard), key: otherCard.question }, () => shape);
+  add('a repository that could not be read', ask({ repository: undefined, repositoryUnread: 'the job folder is no git checkout' }), {}, () => shape);
+  const two = ask({ questions: [question, COLOUR] });
+  add('two questions', two, { record: { format: 1, askId: two.id, by: 'panel',
+    answers: { [question.question]: { choices: [DEFER_LABEL] }, [COLOUR.question]: { choices: ['Blue'] } } } }, () => shape);
+  const multi = approvalQuestion('deferral', deferralLine(), { multiSelect: true });
+  add('a multi-select question', ask({ questions: [multi] }), { key: multi.question }, () => shape);
+
+  const notRecorded = refused('the approval was not recorded, so nothing was answered');
+  add('an unregistered checkout', ask({ worktree: fx.strayWorktree, repository: join(fx.base, 'stray') }), {}, () => notRecorded);
+  add("a folder whose .git file points at a registered clone that does not list it", ask({ worktree: fx.forged }), {}, () => notRecorded);
+  add("a worktree on another card's branch", ask({ worktree: fx.otherCard }), {}, () => notRecorded);
+
+  // A failed write answers nothing; a question that ended during a write leaves the approval recorded and no answer.
+  add('a failing writer', ask(), { writerOptions: { failWith: 'approve: GitHub refused the status write' } }, () => ({ ...notRecorded, calls: [deferralCall(fx.link)] }));
+  const ending = ask();
+  add('the question ended during the write', ending, { writerOptions: { during: () => writeFileSync(join(ending.folder, 'end.json'), JSON.stringify(TAB)) } },
+    () => ({ cause: 'the approval was recorded, but the question no longer waits', calls: [deferralCall(fx.link)], answered: null }));
+  // The ask replaced during the write by one whose option description differs: the answer's key still names the question, so only
+  // a recheck of the ask itself can refuse it (a changed question text would change the key).
+  const replaced = ask();
+  const changedOptions = { ...question, options: question.options.map((option, index) => (index === 0 ? { ...option, description: 'Merge and defer, changed during the write' } : option)) };
+  add('the ask replaced by another during the write', replaced, { writerOptions: { during: () => writeAsk(fx.home, replaced.terminal, replaced.n, { fields: {
+    worktree: fx.worktree, repository: fx.clone, card: '857', terminal: replaced.terminal, questions: [changedOptions] } }) } },
+  () => ({ cause: 'the approval was recorded, but the question no longer waits', calls: [deferralCall(fx.link)], answered: null }));
+
+  const messages = await checkApprovalRows(rows);
+  for (const name of ['a question with no approval line', 'a malformed last line', "another card's line", 'a repository that could not be read', 'two questions', 'a multi-select question']) {
+    assert.match(messages[name], /the question is not one approval question of its card/, name);
+  }
+  assert.match(messages['an unregistered checkout'], /the machine record does not list/);
+  assert.match(messages['a failing writer'], /GitHub refused the status write/);
+  });
+
+  // Through the real dispatch, each with its own log: the stand-in writer runs in the registered spelling of the checkout and sees
+  // no answer yet.
+  const script = join(fx.link, 'scripts', 'owner-queue.mjs');
+  await t.test('the command records, then answers', () => {
+    const log = join(fx.base, 'success-log.jsonl');
+    const first = ask();
+    const firstBody = approvalRecord(first, DEFER_LABEL);
+    const done = approvalCommand(fx, first, { record: firstBody, log });
+    assert.deepEqual({ status: done.status, answered: readAnswer(first), log: writerCalls(log) }, {
+      status: 0, answered: firstBody, log: [{ argv: deferralCall(fx.link).args, script, answered: false }],
+    }, done.stderr);
+  });
+
+  // A failing write answers nothing, so the same command succeeds on the next press.
+  await t.test('the command answers nothing when the write fails, then succeeds on the next press', () => {
+    const log = join(fx.base, 'retry-log.jsonl');
+    const second = ask();
+    const secondBody = approvalRecord(second, DEFER_LABEL);
+    const failed = approvalCommand(fx, second, { record: secondBody, env: { STANDIN_FAIL: '1' }, log });
+    assert.deepEqual({ status: failed.status, answered: readAnswer(second), log: writerCalls(log).length }, { status: 1, answered: null, log: 1 }, failed.stderr);
+    assert.match(failed.stderr, /the approval was not recorded, so nothing was answered/);
+    assert.match(failed.stderr, /GitHub refused the status write/);
+    const again = approvalCommand(fx, second, { record: secondBody, log });
+    assert.deepEqual({ status: again.status, answered: readAnswer(second), log: writerCalls(log).length }, { status: 0, answered: secondBody, log: 2 }, again.stderr);
+    assert.deepEqual(writerCalls(log).at(-1), { argv: deferralCall(fx.link).args, script, answered: false });
+  });
+});
+
+// new behaviour (card #393, claim F): a Codex job at a Home root records through the Home that enrolls the product's checkout.
+test("ANTI-REGRESSION: the owner's one pick to defer records a Codex job's approval through the Home that enrolls its checkout", {
+  skip: process.platform === 'win32' && 'the stand-in hc that a held question reads its terminal through is a shebang script',
+}, async (t) => {
+  clearHerdrMarks(t);
+  const fx = enrolledApprovalFixture(t);
+  const { showTerminal, env } = codexAnswerCommand(t, fx.home);
+  showTerminal({ address: 't1', state: 'live', pid: 2401, created_ms: 1_794_999_999_000, foreground: { name: 'codex', pid: 2401 }, status: { state: 'working', app: 'codex' } });
+  const path = process.env.PATH;
+  process.env.PATH = env.PATH;
+  t.after(() => { process.env.PATH = path; });
+  const question = approvalQuestion('deferral', deferralLine());
+  const ask = askApproval(fx, question, { terminal: 't1', role: 'job', toolName: 'request_user_input', repository: fx.route.homeRepository,
+    terminalPid: 2401, terminalCreatedMs: 1_794_999_999_000, deadline: Date.now() + 60_000, questions: [{ id: 'approval', ...question }] });
+  const result = await pickApproval(ask, { key: 'approval' });
+  assert.deepEqual(result.actual, recorded([deferralCall(fx.route.homeRepository, [`--project=${ENROLLED}`, `--clone=${fx.route.clone}`])], result.body), result.message);
+
+  // The terminal's process is replaced during the write, so the ask's own files stay unchanged and only the recheck of the held question refuses.
+  const held = askApproval(fx, question, { terminal: 't1', role: 'job', toolName: 'request_user_input', repository: fx.route.homeRepository,
+    terminalPid: 2401, terminalCreatedMs: 1_794_999_999_000, deadline: Date.now() + 60_000, questions: [{ id: 'approval', ...question }] });
+  const replaced = await pickApproval(held, { key: 'approval', writerOptions: { during: () => showTerminal({ address: 't1', state: 'live', pid: 2402, created_ms: 1_794_999_999_500,
+    foreground: { name: 'codex', pid: 2402 }, status: { state: 'working', app: 'codex' } }) } });
+  assert.deepEqual(replaced.actual, { cause: 'the approval was recorded, but the question no longer waits', calls: [deferralCall(fx.route.homeRepository, [`--project=${ENROLLED}`, `--clone=${fx.route.clone}`])], answered: null }, replaced.message);
+});
+
+// new behaviour (card #393, claim G)
+test('ANTI-REGRESSION: a Herdr job never approves its own deferral through answer-menu', async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const question = approvalQuestion('deferral', deferralLine());
+  const job = refused('a Herdr job never approves its own deferred findings: the owner does');
+  const terminal = refused("a Herdr terminal cannot record the owner's panel answer");
+  const own = askApproval(fx, question, { terminal: 't1' });
+  const rows = [
+    ['the launch mark, a panel pick', askApproval(fx, question), { coordinated: true }, () => job],
+    ['the launch mark, a Coordinator relay', askApproval(fx, question), { coordinated: true, by: 'coordinator', caller: 't9' }, () => job],
+    ["the job's own terminal as the panel", own, { caller: 't1' }, () => job],
+    ["the job's own terminal as the Coordinator", askApproval(fx, question, { terminal: 't2' }), { caller: 't2', by: 'coordinator' }, () => job],
+    ['an unrelated Herdr terminal as the panel', askApproval(fx, question), { caller: 't9' }, () => terminal],
+  ];
+  await t.test('the in-process rows', async () => {
+    await checkApprovalRows(rows);
+  });
+
+  // The launch mark the real command reads from its own environment, from a terminal that is not the asking one.
+  await t.test('the command refuses a deferral pick carrying the real launch mark', () => {
+    const marked = askApproval(fx, question);
+    const result = approvalCommand(fx, marked, { record: approvalRecord(marked, DEFER_LABEL, 'coordinator'), env: { HC_TERMINAL_ID: 't9', FABRAIK_COORDINATED_JOB: '1' } });
+    assert.deepEqual({ status: result.status, answered: readAnswer(marked), log: writerCalls(fx.log) }, { status: 1, answered: null, log: [] }, result.stderr);
+    assert.match(result.stderr, /a Herdr job never approves its own deferred findings: the owner does/);
+  });
+});
+
+// new behaviour (card #393, claim H; first review, findings R1 and R2): the writer is told the pull request URL the owner was shown, so a
+// stale or altered question cannot record another repository's pull request of the same number; the real command records through the
+// registered checkout's settings script before it answers; a settings script that exits 2 does not know the operand and is an older release.
+test("ANTI-REGRESSION: a settings pick records the approval only from the owner's panel", async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const home = enrolledApprovalFixture(t);
+  const question = approvalQuestion('settings', settingsLine());
+  const ask = (fields) => askApproval(fx, question, fields);
+  const job = refused('a Herdr job never approves its own settings change: the owner does');
+  await t.test('the in-process rows', async () => {
+  const rows = [
+    ["a Coordinator's answer publishes and runs no writer", ask(), { label: SETTINGS_LABEL, by: 'coordinator', caller: 't9' }, (body) => recorded([], body)],
+    ['another option runs no writer and answers', ask(), { label: 'Park the card' }, (body) => recorded([], body)],
+    ['any Herdr terminal as the panel', ask(), { label: SETTINGS_LABEL, caller: 't9' }, () => refused("a Herdr terminal cannot record the owner's panel answer")],
+    ['the launch mark', ask(), { label: SETTINGS_LABEL, coordinated: true }, () => job],
+    ["the job's own terminal", askApproval(fx, question, { terminal: 't1' }), { label: SETTINGS_LABEL, caller: 't1', by: 'coordinator' }, () => job],
+    ['a changed line', ask(), { label: SETTINGS_LABEL, covers: settingsLine(APPROVAL_PULL, 'd3'.repeat(32)) }, () => refused('the question changed since you answered it: read it again')],
+    ["another pull request's line", ask(), { label: SETTINGS_LABEL, covers: settingsLine(APPROVAL_OTHER_PULL) }, () => refused('the question changed since you answered it: read it again')],
+  ];
+  const homeAsk = askApproval(home, question, { repository: home.route.clone });
+  rows.push(['a Home project', homeAsk, { label: SETTINGS_LABEL }, () => refused('the approval was not recorded, so nothing was answered')]);
+  const failing = ask();
+  rows.push(['a failing writer answers nothing', failing, { label: SETTINGS_LABEL, writerOptions: { settingsResult: { missing: false, status: 1, stdout: '', stderr: 'settings: the head moved' } } },
+    () => ({ ...refused('the approval was not recorded, so nothing was answered'), calls: [approvedSettingsCall(fx.link)] })]);
+  const missing = ask();
+  rows.push(['a missing settings script answers nothing', missing, { label: SETTINGS_LABEL, writerOptions: { settingsResult: { missing: true, status: null, stdout: '', stderr: '' } } },
+    () => ({ ...refused('the approval was not recorded, so nothing was answered'), calls: [approvedSettingsCall(fx.link)] })]);
+  const olderRelease = ask();
+  rows.push(['a settings script that exits 2 answers nothing', olderRelease, { label: SETTINGS_LABEL, writerOptions: { settingsResult: { missing: false, status: 2, stdout: '', stderr: 'settings: unknown argument --url' } } },
+    () => ({ ...refused('the approval was not recorded, so nothing was answered'), calls: [approvedSettingsCall(fx.link)] })]);
+  const deferralLined = approvalQuestion('settings', deferralLine());
+  rows.push(["a deferral's line on a settings question", ask({ questions: [deferralLined] }), { label: SETTINGS_LABEL, covers: lastLineOf(deferralLined), key: deferralLined.question }, () => refused('another refusal')]);
+  const messages = await checkApprovalRows(rows);
+  assert.match(messages["a deferral's line on a settings question"], /the question is not one approval question of its card/);
+  assert.match(messages['a Home project'], /a Home project's settings change is approved through the Coordinator/);
+  assert.match(messages['a failing writer answers nothing'], /the head moved/);
+  assert.match(messages['a settings script that exits 2 answers nothing'], /its Fabraik release has no settings reader; update it to read its settings here/);
+  });
+
+  // Through the real dispatch, with its own log: the stand-in settings script runs in the registered spelling of the checkout and sees no
+  // answer yet.
+  await t.test('the command records, then answers', () => {
+    const log = join(fx.base, 'settings-log.jsonl');
+    const picked = ask();
+    const body = approvalRecord(picked, SETTINGS_LABEL);
+    const done = approvalCommand(fx, picked, { record: body, log });
+    assert.deepEqual({ status: done.status, answered: readAnswer(picked), log: writerCalls(log) }, {
+      status: 0, answered: body, log: [{ argv: approvedSettingsCall(fx.link).args, script: join(fx.link, 'scripts', 'settings.mjs'), answered: false }],
+    }, done.stderr);
+  });
+
+  // Through the real dispatch: a terminal carrying Herdr's mark cannot pose as the panel, and its stand-in writer never runs.
+  await t.test('the command refuses a Herdr terminal posing as the panel', () => {
+    const posed = ask();
+    const body = approvalRecord(posed, SETTINGS_LABEL);
+    const command = approvalCommand(fx, posed, { record: body, env: { HC_TERMINAL_ID: 't9' } });
+    assert.deepEqual({ status: command.status, answered: readAnswer(posed), log: writerCalls(fx.log) }, { status: 1, answered: null, log: [] }, command.stderr);
+    assert.match(command.stderr, /a Herdr terminal cannot record the owner's panel answer/);
+  });
+});
+
+// new behaviour (card #393, claim J): the panel sends the line it drew, so the pick is bound to that exact question.
+test('ANTI-REGRESSION: the panel sends an approval pick with the line it drew', async () => {
+  const deferral = approvalQuestion('deferral', deferralLine());
+  const settings = approvalQuestion('settings', settingsLine());
+  const colour = { question: 'Which colour do you pick?', header: 'Colour', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] };
+  const unlined = approvalQuestion('deferral', 'Merge and defer these findings?');
+  const cases = [
+    ['a Codex deferral', waitingMenu(1, { toolName: 'request_user_input', role: 'job', questions: [{ id: 'approval', ...deferral }] }), DEFER_LABEL, 'approval', deferral],
+    ['a Claude Code deferral', waitingMenu(2, { questions: [deferral] }), DEFER_LABEL, deferral.question, deferral],
+    ['a Claude Code deferral, another option', waitingMenu(3, { questions: [deferral] }), 'Park the card', deferral.question, deferral],
+    ['a settings item', waitingMenu(4, { questions: [settings] }), SETTINGS_LABEL, settings.question, settings],
+    ['a deferral question whose last line is no approval line', waitingMenu(5, { questions: [unlined] }), DEFER_LABEL, unlined.question, undefined],
+    ['an ordinary question', waitingMenu(6, { questions: [colour] }), 'Blue', colour.question, undefined],
+  ];
+  const actual = {};
+  const expected = {};
+  for (const [name, item, label, key, line] of cases) {
+    const host = await itemScene([item]);
+    await selectCard(host, item.key);
+    await host.click(named(host.render(), `${label} for card 5`));
+    actual[name] = ran(host).filter(({ args }) => args[1] === 'answer-menu');
+    const record = { format: 1, askId: item.askId, by: 'panel', answers: { [key]: { choices: [label] } } };
+    expected[name] = [queueCall('answer-menu', item.terminal, item.askId, '--answer', JSON.stringify(record), ...(line === undefined ? [] : [`--covers=${lastLineOf(line)}`]))];
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour (card #393, claim K): the comparison is by folder, so a registered checkout is found through its 8.3 alias and a
+// foreign one is refused.
+test('short name: an approval finds its registered checkout through its 8.3 alias and refuses a foreign checkout', {
+  skip: process.platform !== 'win32' && 'only Windows gives a folder an 8.3 short name',
+}, async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t, { registered: (clone) => shortAlias(t, clone) });
+  const worktree = shortAlias(t, fx.worktree);
+  const question = approvalQuestion('deferral', deferralLine());
+  await checkApprovalRows([
+    ['a worktree and a registered checkout named by their 8.3 aliases', askApproval(fx, question, { worktree }), {}, (body) => recorded([deferralCall(fx.link)], body)],
+    ['a foreign checkout', askApproval(fx, question, { worktree: fx.strayWorktree, repository: join(fx.base, 'stray') }), {},
+      () => refused('the approval was not recorded, so nothing was answered')],
+  ]);
+});
+

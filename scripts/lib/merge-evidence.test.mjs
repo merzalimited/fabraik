@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
@@ -352,6 +352,11 @@ function deferralFixture(t) {
           calls.push('origin');
           return JSON.stringify(DEFERRAL_REPOSITORY);
         }
+        if (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.includes('HeadRefForcePushedEvent'))) {
+          // The carry read: one own open pull request at HEAD that was never force pushed.
+          return JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequests: { nodes: [{ number: 12, url: 'https://github.com/example/project/pull/12',
+            baseRefName: 'main', headRefOid: head, isCrossRepository: false, timelineItems: { nodes: [] } }] } } } });
+        }
         if (args[0] === 'api' && args[1] === 'graphql') {
           calls.push('pull request');
           return published();
@@ -561,6 +566,291 @@ test('ANTI-REGRESSION: an unreadable deferral approval reply throws and never re
   for (const [label, reply] of unreadable) {
     assert.throws(() => held(DEFERRED, { [head]: reply }), (error) => error instanceof Error && !error.message.includes('\n'), label);
   }
+});
+
+// ── a deferral approval that follows a rebase ────────────────────────────────
+// The owner's approval of deferred findings is a `fabraik/owner-deferral` status whose `target_url` is the pull request he was
+// shown. With no approval at HEAD, the verdict takes the newest force push of that pull request whose earlier head carries
+// an approval for this pull request, and carries it only where git shows the identical change. The fixture is one real
+// repository built once with `git fast-import`; each case points HEAD and the fetched main at named commits and the gh fake
+// answers the one GraphQL read of the pull request's open list and force-push events (its query names
+// HeadRefForcePushedEvent): `{ data: { repository: { id, pullRequests: { nodes: [{ number, url, baseRefName, headRefOid,
+// isCrossRepository, timelineItems: { nodes: [{ beforeCommit: { oid, status: { context: { state,
+// targetUrl } } } }] } }] } } } }`, its events oldest first and a status with no deferral context as `context: null`.
+const CARRY_URL = 'https://github.com/example/project/pull/12';
+const PASS_LINE = (head) => `Run-before-merge: Windows comparison | passed | ${head} | https://github.com/example/project/actions/runs/123`;
+const PENDING_LINE = 'Run-before-merge: Windows comparison | pending';
+const PASSED_SUMMARY = 'Passed: focused tests, lint and Windows comparison.';
+const PENDING_SUMMARY = 'Passed: focused tests and lint.';
+const FINDINGS_OF = (section) => edit(DEFERRED, DEFERRED_SECTION, section);
+// The write-up with its Decision card in Evidence, as the pull request template places it, for head `head` and the review
+// carried from `carried`.
+const carriedEvidence = (body, head, record, passed, untested, carried) => edit(body, `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
+  [passed, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, `Review carried from: ${carried}`, untested, record, '', '<details>',
+    '<summary>Decision card</summary>', '', '**Checks:**', passed, 'Failed: none', untested, '', '</details>'].join('\n'));
+/** @param {string | null} [url] @param {string} [description] @param {string} [state] */
+const approvalAt = (url = CARRY_URL, description = approvalOf(1, REVIEW_OF(DEFERRED_SECTION)), state = 'success') => ({ ...deferralStatus(description, state), target_url: url });
+/** @param {string} oid @param {string} [state] @param {string | number | null} [targetUrl] */
+const forced = (oid, state = 'SUCCESS', targetUrl = CARRY_URL) => ({ beforeCommit: { oid, status: { context: { state, targetUrl } } } });
+const forcedWithoutApproval = (oid) => ({ beforeCommit: { oid, status: { context: null } } });
+/** @param {{ number?: number, url?: string, base?: string, head: string, cross?: boolean, events?: object[] }} node */
+const carryNode = ({ number = 12, url = CARRY_URL, base = 'main', head, cross = false, events = [] }) => ({
+  number, url, baseRefName: base, headRefOid: head, isCrossRepository: cross, timelineItems: { nodes: events } });
+const carryReply = (nodes, id = DEFERRAL_REPOSITORY.id) => JSON.stringify({ data: { repository: { id, pullRequests: { nodes } } } });
+
+// The commits of one repository, each named by `c-<name>` in its refs: M0 and its descendants M1 and M2 (each adding a file),
+// M3 and M4 (each changing a line of shared.txt), the job's change C applied to M0 as A, to M1 as R1 and to M2 as R2, and the
+// variants the rows need.
+function carryWorld(t) {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'carry-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const git = (args, input) => {
+    const result = spawnSync('git', args, { cwd: base, env: environment, input, encoding: 'utf8' });
+    if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr.trim()}`);
+    return result.stdout;
+  };
+  git(['init', '-q', '-b', 'main']);
+  const stream = [];
+  const marks = {};
+  const text = (data, mode = '100644') => ({ mode, data: Buffer.from(data, 'latin1') });
+  const lines = (changes = {}) => `${Array.from({ length: 30 }, (_, at) => changes[at + 1] ?? `line ${at + 1}`).join('\n')}\n`;
+  // The commit `name` over `parents`, its tree exactly `files`.
+  const commit = (name, parents, files) => {
+    marks[name] = Object.keys(marks).length + 1;
+    const data = (value) => [Buffer.from(`data ${value.length}\n`), value, Buffer.from('\n')];
+    stream.push(Buffer.from(`commit refs/heads/c-${name}\nmark :${marks[name]}\nauthor T <t@example.com> 1700000000 +0000\ncommitter T <t@example.com> 1700000000 +0000\n`), ...data(Buffer.from(name)));
+    parents.forEach((parent, at) => stream.push(Buffer.from(`${at === 0 ? 'from' : 'merge'} :${marks[parent]}\n`)));
+    stream.push(Buffer.from('deleteall\n'));
+    for (const [path, { mode, data: bytes }] of Object.entries(files)) stream.push(Buffer.from(`M ${mode} inline `), Buffer.from(path, 'latin1'), Buffer.from('\n'), ...data(bytes));
+  };
+  const M0 = { 'README.md': text('readme\n'), 'shared.txt': text(lines()), 'tool.sh': text('#!/bin/sh\n'), 'old.txt': text('old\n'), 'dir/keep.txt': text('keep\n') };
+  // The job's change: a new file, a changed line, a binary file, a mode change and a deletion.
+  const job = (files, { feature = 'feature\n', featureMode = '100644', binary = true } = {}) => {
+    const next = { ...files, 'feature.txt': text(feature, featureMode),
+      'shared.txt': text(files['shared.txt'].data.toString('latin1').replace(/^(?:main )?line 2$/m, 'job line 2')),
+      'tool.sh': text('#!/bin/sh\n', '100755') };
+    delete next['old.txt'];
+    if (binary) next['bin.dat'] = { mode: '100644', data: Buffer.from([0, 255, 254, 1, 0, 10]) };
+    return next;
+  };
+  const withFile = (files, path, data) => ({ ...files, [path]: text(data) });
+  commit('M0', [], M0);
+  const M1 = withFile(M0, 'other1.txt', 'one\n');
+  commit('M1', ['M0'], M1);
+  const M2 = withFile(M1, 'other2.txt', 'two\n');
+  commit('M2', ['M1'], M2);
+  commit('M3', ['M0'], withFile(M0, 'shared.txt', lines({ 25: 'main line 25' })));
+  const M4 = withFile(M0, 'shared.txt', lines({ 2: 'main line 2' }));
+  commit('M4', ['M0'], M4);
+  commit('A', ['M0'], job(M0));
+  commit('R1', ['M1'], job(M1));
+  commit('R2', ['M2'], job(M2));
+  // The same final tree as R1 as three commits on M1.
+  const whole = job(M1);
+  const first = { ...M1, 'feature.txt': whole['feature.txt'], 'bin.dat': whole['bin.dat'] };
+  const second = { ...first, 'shared.txt': whole['shared.txt'] };
+  commit('S1', ['M1'], first);
+  commit('S2', ['S1'], second);
+  commit('S3', ['S2'], whole);
+  commit('CODE', ['M1'], job(M1, { feature: 'feature changed\n' }));
+  commit('MODE', ['M1'], job(M1, { featureMode: '100755' }));
+  commit('NOBIN', ['M1'], job(M1, { binary: false }));
+  commit('RESOLVED', ['M4'], job(M4));
+  commit('OVERLAP', ['M3'], job(withFile(M0, 'shared.txt', lines({ 25: 'main line 25' }))));
+  // The same blob at a path whose last byte is 0xFF and then 0xFE.
+  commit('FF', ['M0'], withFile(M0, 'cafÿ', 'same\n'));
+  commit('FE', ['M0'], withFile(M0, 'cafþ', 'same\n'));
+  // Two merge bases: X2 and Y2 each merge X1 and Y1.
+  const X1 = withFile(M0, 'x1.txt', 'x\n');
+  const Y1 = withFile(M0, 'y1.txt', 'y\n');
+  const both = { ...X1, ...Y1 };
+  commit('X1', ['M0'], X1);
+  commit('Y1', ['M0'], Y1);
+  commit('X2', ['X1', 'Y1'], both);
+  commit('Y2', ['Y1', 'X1'], both);
+  commit('XA', ['X2'], job(both));
+  commit('YA', ['Y2'], job(both));
+  // The same final tree as XA with the single parents X1 and Y1: against Y2 each has one merge base, XA two.
+  commit('ZX', ['X1'], job(both));
+  commit('ZY', ['Y1'], job(both));
+  git(['fast-import', '--quiet'], Buffer.concat(stream));
+  const sha = Object.fromEntries(Object.keys(marks).map((name) => [name, git(['rev-parse', `refs/heads/c-${name}`]).trim()]));
+  const names = Object.fromEntries(Object.entries(sha).map(([name, id]) => [id, name]));
+  return { cwd: base, sha, names, git };
+}
+
+// Judges card 7 at the commit `head` with the fetched main at `main`. `statuses` maps a commit name to its deferral approval
+// statuses, `graphql` is the reply of the force-push read, `verdict` the saved write-up with its verdict options and `requests`
+// collects each gh read but the origin lookup as `status <name>` or `timeline`.
+function carryJudge(world, { head, main, statuses = {}, graphql, verdict, requests }) {
+  world.git(['update-ref', '--no-deref', 'HEAD', world.sha[head]]);
+  world.git(['update-ref', 'refs/remotes/origin/main', world.sha[main]]);
+  const folder = join(world.cwd, `.claude/worklog/job_7-review-${world.sha[head]}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'body.md'), verdict.saved);
+  requests.length = 0;
+  return heldReasons(7, world.cwd, {
+    git: (args) => (args[0] === 'remote' ? DEFERRAL_ORIGIN : world.git(args)),
+    exec: (args) => {
+      if (args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- ${DEFERRAL_ORIGIN}`) return JSON.stringify(DEFERRAL_REPOSITORY);
+      if (args[0] === 'api' && args[1] === 'graphql') {
+        if (args.some((arg) => arg.includes('HeadRefForcePushedEvent'))) {
+          requests.push('timeline');
+          return graphql;
+        }
+        return verdict.published();
+      }
+      const id = args[0] === 'api' ? args.map((arg) => STATUS_ENDPOINT.exec(arg)?.[1]).find(Boolean) : undefined;
+      assert.ok(id, `unexpected gh call: ${args.join(' ')}`);
+      const name = world.names[id] ?? id;
+      requests.push(`status ${name}`);
+      return statusReply(id, statuses[name] ?? []);
+    },
+  }, undefined, { level: 'when-needed', marked: false, herdr: true, ...verdict.options });
+}
+
+// The three verdicts over `body` at commit `head` whose review was carried from `from`: the ordinary one, Ready and before merge.
+function carryVerdicts(world, head, from, body = DEFERRED) {
+  const at = world.sha[head];
+  const carried = world.sha[from];
+  const merged = carriedEvidence(body, at, PASS_LINE(at), PASSED_SUMMARY, 'Untested: none', carried);
+  const snapshot = (published) => () => JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequest: {
+    number: 12, body: published, headRefOid: at, headRefName: 'job/7', baseRefName: 'main', state: 'OPEN', isDraft: false,
+    isCrossRepository: false, headRepository: { id: DEFERRAL_REPOSITORY.id }, isInMergeQueue: false, autoMergeRequest: null,
+  } } } });
+  return {
+    ordinary: { saved: edit(edit(body, 'Passed: focused tests and lint.', 'Passed: focused tests and lint, rerun after the rebase.'), 'Untested: none',
+      `Untested: none\nReviewed commit: ${at}\nReview carried from: ${carried}`), options: {} },
+    'Ready': { saved: carriedEvidence(body, at, PENDING_LINE, PENDING_SUMMARY, 'Untested: run-before-merge', carried), options: { beforeReady: true } },
+    'before merge': { saved: merged, options: { beforeMerge: 12 }, published: snapshot(merged) },
+  };
+}
+
+// new behaviour: card #393 claim A. Oracle: the owner's answer that the approval follows a rebase when git proves the
+// change is identical and it is the same pull request; the identical change is the raw `diff-tree` of the commit against its
+// own merge base with the fetched main, unchanged, and the approval's count and review fingerprint are compared as before.
+// Card #393's first review, finding R3, and the coding standards' rule that a failure names its cause: a git failure on the approved
+// commit that is no missing commit is reported with git's own message, not as an instruction to fetch.
+test("ANTI-REGRESSION: an owner's deferral approval follows a rebase only where git shows the identical change", async (t) => {
+  const world = carryWorld(t);
+  const requests = [];
+  const approved = (name) => ({ [name]: [approvalAt()] });
+  /** @param {string} label @param {{ head: string, main: string, from?: string, events?: object[], body?: string, kinds?: string[], requestsAre?: string[] }} row @param {string[]} expected */
+  const row = async (label, { head, main, from = 'A', events, body, kinds = ['ordinary'], requestsAre }, expected) => {
+    const verdicts = carryVerdicts(world, head, from, body);
+    for (const kind of kinds) {
+      await t.test(`${label}: ${kind}`, () => {
+        const graphql = carryReply([carryNode({ head: world.sha[head], events: events ?? [forced(world.sha[from])] })]);
+        const held = carryJudge(world, { head, main, statuses: approved(from), graphql, verdict: verdicts[kind], requests });
+        assert.deepEqual(held, expected, `A: ${label}, ${kind} verdict`);
+        if (requestsAre) assert.deepEqual(requests, requestsAre, `A: ${label} reads only the status at HEAD, one force-push page and the earlier status`);
+      });
+    }
+  };
+  const every = ['ordinary', 'Ready', 'before merge'];
+  await row('a rebase while main moved on in files the change does not touch', { head: 'R1', main: 'M2', kinds: every }, []);
+  await row('a rebase onto the main it sits on', { head: 'R1', main: 'M1', kinds: every }, []);
+  await row('two successive rebases', { head: 'R2', main: 'M2', events: [forced(world.sha.A), forcedWithoutApproval(world.sha.R1)],
+    requestsAre: ['status R2', 'timeline', 'status A'] }, []);
+  await row('a split change squashed into one commit', { head: 'R1', main: 'M1', from: 'S3', events: [forced(world.sha.S3)] }, []);
+  await row('a squashed change split into three commits', { head: 'S3', main: 'M1' }, []);
+
+  const replaced = FINDINGS_OF(deferredSection(1, [OTHER_FINDING]));
+  const added = FINDINGS_OF(deferredSection(2, [DEFERRED_FINDING, OTHER_FINDING]));
+  await row('a code change with the Review section untouched', { head: 'CODE', main: 'M1' }, ['check']);
+  await row('a conflict-resolved rebase whose final file equals the approved one', { head: 'RESOLVED', main: 'M4' }, ['check']);
+  await row('a clean rebase where main changed another line of a touched file', { head: 'OVERLAP', main: 'M3' }, ['check']);
+  await row('a changed file mode', { head: 'MODE', main: 'M1' }, ['check']);
+  await row('a dropped file', { head: 'NOBIN', main: 'M1' }, ['check']);
+  await row('the same blob at a path whose byte changed from 0xFF to 0xFE', { head: 'FE', main: 'M0', from: 'FF', events: [forced(world.sha.FF)] }, ['check']);
+  await row('an approved commit with two merge bases', { head: 'YA', main: 'Y2', from: 'XA', events: [forced(world.sha.XA)] }, ['check']);
+  for (const [head, from] of [['ZX', 'XA'], ['ZY', 'XA'], ['XA', 'ZX'], ['XA', 'ZY']]) {
+    await row(`one merge base: ${from} approved, head ${head}, whose change from its own base equals the approved one from one of its two`,
+      { head, main: 'Y2', from, events: [forced(world.sha[from])] }, ['check']);
+  }
+  await row('a finding replaced beside an identical change', { head: 'R1', main: 'M1', body: replaced, kinds: ['ordinary', 'before merge'] }, ['check']);
+  await row('a finding added beside an identical change', { head: 'R1', main: 'M1', body: added }, ['check']);
+
+  await t.test('the newest approval wins over an older one for another review', () => {
+    const older = approvalAt(CARRY_URL, approvalOf(1, REVIEW_OF(deferredSection(1, [OTHER_FINDING]))));
+    const graphql = carryReply([carryNode({ head: world.sha.R2, events: [forced(world.sha.A), forced(world.sha.R1)] })]);
+    const verdict = carryVerdicts(world, 'R2', 'R1').ordinary;
+    const held = carryJudge(world, { head: 'R2', main: 'M2', statuses: { A: [older], R1: [approvalAt()] }, graphql, verdict, requests });
+    assert.deepEqual(held, [], 'A: the newest approval, for the review carried now');
+    assert.deepEqual(requests, ['status R2', 'timeline', 'status R1'], 'A: only the newest earlier head is read');
+  });
+
+  await t.test('an approved commit that is not local throws naming its fetch', () => {
+    const missing = '9'.repeat(40);
+    const graphql = carryReply([carryNode({ head: world.sha.R1, events: [forced(missing)] })]);
+    const verdict = carryVerdicts(world, 'R1', 'A').ordinary;
+    assert.throws(() => carryJudge(world, { head: 'R1', main: 'M1', statuses: { [missing]: [approvalAt()] }, graphql, verdict, requests }),
+      (error) => error instanceof Error && !error.message.includes('\n') && error.message.includes(`git fetch origin ${missing}`), 'A: an approved commit that is not local');
+  });
+
+  await t.test('a git failure on the approved commit names its own cause', () => {
+    const timeout = 'spawnSync git ETIMEDOUT';
+    const failing = { ...world, git: (args) => {
+      if (args.includes('merge-base') && args.at(-1) === world.sha.A) throw Object.assign(new Error(timeout), { status: null });
+      return world.git(args);
+    } };
+    const graphql = carryReply([carryNode({ head: world.sha.R1, events: [forced(world.sha.A)] })]);
+    const verdict = carryVerdicts(world, 'R1', 'A').ordinary;
+    assert.throws(() => carryJudge(failing, { head: 'R1', main: 'M1', statuses: approved('A'), graphql, verdict, requests }),
+      (error) => error instanceof Error && !error.message.includes('\n') && error.message.includes(timeout), 'A: a git failure on the approved commit');
+  });
+});
+
+// new behaviour: card #393 claim B. Oracle: the plan's "The carry: exact meaning": an approval carries only where it names this
+// pull request, the one own open pull request of `job/<card>` on main at HEAD; a replacement pull request, an approval
+// without a URL beside a force push, a failed status, a null earlier head and a no-force-push history each hold, and an
+// unreadable or ambiguous reply throws one line.
+test("ANTI-REGRESSION: an owner's deferral approval counts only for the pull request it names", async (t) => {
+  const world = carryWorld(t);
+  const requests = [];
+  const other = 'https://github.com/example/project/pull/13';
+  /** @param {string} label @param {{ head?: string, atHead?: object[], earlier?: object[], nodes: (head: string) => object[], graphql?: string, merge?: boolean, requestsAre?: string[] }} row @param {string[] | RegExp} expected */
+  const row = async (label, { head = 'R1', atHead = [], earlier = [approvalAt()], nodes, graphql, merge = false, requestsAre }, expected) => {
+    await t.test(label, () => {
+      const verdict = carryVerdicts(world, head, 'A')[merge ? 'before merge' : 'ordinary'];
+      const reply = graphql ?? carryReply(nodes(world.sha[head]));
+      const judge = () => carryJudge(world, { head, main: 'M1', statuses: { A: earlier, [head]: atHead }, graphql: reply, verdict, requests });
+      if (Array.isArray(expected)) {
+        assert.deepEqual(judge(), expected, `B: ${label}`);
+        if (requestsAre) assert.deepEqual(requests, requestsAre, `B: ${label} reads the status at HEAD and one force-push page only`);
+      }
+      else assert.throws(judge, (error) => error instanceof Error && !error.message.includes('\n') && expected.test(error.message), `B: ${label}`);
+    });
+  };
+  const oneEvent = (head) => [carryNode({ head, events: [forced(world.sha.A)] })];
+  const withApproval = [approvalAt()];
+
+  await row('an approval at HEAD naming this pull request', { atHead: withApproval, nodes: (head) => [carryNode({ head })], requestsAre: ['status R1', 'timeline'] }, []);
+  await row('an approval at HEAD naming this pull request, before merge', { merge: true, atHead: withApproval, nodes: (head) => [carryNode({ head })], requestsAre: ['status R1', 'timeline'] }, []);
+  await row('a pull request from a fork of the same branch is ignored', { atHead: withApproval,
+    nodes: (head) => [carryNode({ number: 99, url: other, head, cross: true }), carryNode({ head })] }, []);
+  await row('an approval at HEAD naming another pull request', { atHead: [approvalAt(other)], nodes: (head) => [carryNode({ head })] }, ['check']);
+  await row('a replacement draft at the approved head', { head: 'A', atHead: [approvalAt()], nodes: (head) => [carryNode({ number: 13, url: other, head })] }, ['check']);
+  await row('a replacement draft after its own force push whose earlier head was approved for the first pull request',
+    { nodes: (head) => [carryNode({ number: 13, url: other, head, events: [forced(world.sha.A, 'SUCCESS', CARRY_URL)] })] }, ['check']);
+  await row('an earlier approval with no pull request URL', { earlier: [approvalAt(null)], nodes: (head) => [carryNode({ head, events: [forced(world.sha.A, 'SUCCESS', null)] })] }, ['check']);
+  await row('no force push', { nodes: (head) => [carryNode({ head })] }, ['check']);
+  await row('a force push whose earlier head is null', { nodes: (head) => [carryNode({ head, events: [{ beforeCommit: null }] })] }, ['check']);
+  await row('an earlier head whose status failed', { nodes: (head) => [carryNode({ head, events: [forced(world.sha.A, 'FAILURE')] })] }, ['check']);
+  await row('an earlier head whose approval names another pull request', { nodes: (head) => [carryNode({ head, events: [forced(world.sha.A, 'SUCCESS', other)] })] }, ['check']);
+
+  await row('a malformed earlier head', { nodes: (head) => [carryNode({ head, events: [forced('zz')] })] }, /./);
+  await row('a non-text URL', { nodes: (head) => [carryNode({ head, events: [forced(world.sha.A, 'SUCCESS', 12)] })] }, /./);
+  await row('a URL with a space', { nodes: (head) => [carryNode({ head, events: [forced(world.sha.A, 'SUCCESS', `${CARRY_URL} x`)] })] }, /./);
+  await row('a malformed earlier description', { earlier: [approvalAt(CARRY_URL, 'Owner approved 1 deferred findings at review x')], nodes: oneEvent }, /./);
+  await row('an unreadable reply', { nodes: oneEvent, graphql: 'not JSON' }, /./);
+  await row("another repository's ID", { nodes: oneEvent, graphql: carryReply(oneEvent(world.sha.R1), 'R_other') }, /./);
+  await row('no open pull request', { nodes: () => [] }, /./);
+  await row('two own open pull requests', { nodes: (head) => [carryNode({ head }), carryNode({ number: 13, url: other, head })] }, /./);
+  await row('a pull request on another base', { nodes: (head) => [carryNode({ head, base: 'develop', events: [forced(world.sha.A)] })] }, /./);
+  await row('a pull request at another head', { nodes: () => [carryNode({ head: world.sha.M2, events: [forced(world.sha.A)] })] }, /./);
+  await row('a pull request other than the pinned one', { merge: true, nodes: (head) => [carryNode({ number: 13, url: other, head, events: [forced(world.sha.A)] })] }, /./);
 });
 
 test('ANTI-REGRESSION: evidenced Codex fallback clears only the routine review hold', (t) => {

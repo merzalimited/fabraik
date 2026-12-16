@@ -48,7 +48,9 @@ other two from the level and from the card.
 | `settings` | the pull request's settings file differs from fetched main's by a Tier 3, Tier 4, untiered or unknown change that the owner's approval at its head does not cover |
 | `show-me-first` | the card carries the marker, at every level and however clear the write-up |
 
-**The marker.** The owner holds a card for a look before it merges by giving it the `show-me-first` label. A card that
+**The marker.** The owner holds a card for a look before it merges by giving it the `show-me-first` label. Only the
+owner decides to mark a card. It is his way to be shown screen or usability work. A session adds the marker only when he
+tells it to, never for a reason of its own; anything else it needs from him is a question in its menu. A card that
 carries it never merges on its evidence, and a card whose marker cannot be read is not judged clear.
 For a reviewer fallback the owner approved, follow the [owner-approved primary
 fallback](review-routes.md#owner-approved-primary-fallback).
@@ -58,8 +60,9 @@ including after a repair. Only `check`, `screenshot`, `settings` and `show-me-fi
 `waitForOwner`, the review tier (`sign-off` included), `hard-to-undo`, `beyond-card` and `on-screen` hold nothing. The `settings` hold clears only on the owner's approval of that change, as [A Herdr job](owner-answer.md#a-herdr-job) says.
 `node scripts/board.mjs --waits <card> --herdr` prints that verdict, and the guard reads the marker at the job's
 ready and at its pinned merge. The marker waits for one yes, which is the owner removing the label, himself or
-through the Herdr coordinator on his own message, and that yes carries through every later repair; no note, comment or
-menu answer is an approval, as [A Herdr job](owner-answer.md#a-herdr-job) says. The route is
+through the Herdr coordinator on his own message, and that yes carries through every later repair. A deferral and a
+settings change each wait for their own question, whose approving picks are the only menu answers that approve; no note
+or comment does, as [A Herdr job](owner-answer.md#a-herdr-job) says. The route is
 [the merge route](herdr-job.md#the-merge-route). The
 merge report and the queue say where only a merge's route decides: a Herdr job merges past `sign-off`, `hard-to-undo`,
 `beyond-card`, `on-screen` and the every-card level, and every other route waits for them.
@@ -69,9 +72,9 @@ merge report and the queue say where only a merge's route decides: a Herdr job m
 with no leading zeros. It is settled when `raised` equals `fixed` plus `dismissed` plus `deferred` and `deferred` is 0,
 so a true finding left unfixed waits, except an upstream finding as **Repair** under "6. Verify and review" defines
 it, which no count includes; the add-on's counts must also nest as the template says, or the work waits.
-A Herdr job's verdict lifts the `deferred` hold alone, and only where the owner's approval at HEAD covers that review:
-the `fabraik/owner-deferral` status on HEAD names the same deferred count and the fingerprint of the body from its one `## Review` line through its end. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
-`--before-merge` and the guard require it of both the saved write-up and the published body, so a new commit or a
+A Herdr job's verdict lifts the `deferred` hold alone, and only where the owner's approval covers that review:
+the `fabraik/owner-deferral` status on HEAD, or one carried to it, names the same deferred count and the fingerprint of the body from its one `## Review` line through its end. An approval carries from an earlier head only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
+`--before-merge` and the guard require it of both the saved write-up and the published body, so a
 changed, added or dropped finding holds `check` again. Every other `check` cause holds as before.
 [The merge route](herdr-job.md#the-merge-route) gives the delivery sequence.
 
@@ -111,7 +114,7 @@ other check not run is named there and holds the work. A write-up missing its `F
 is unreadable, never clear.
 
 **The judgement.** `node scripts/board.mjs --waits <card>` (with `--herdr`, the verdict for a Herdr job), run in the job's worktree, takes a card number. It reads the level and the saved write-up of the card at `HEAD`, then the board for the
-card's marker, and no pull request. It prints `merges <card>` where nothing holds, or `waits <card>: ` followed by the
+card's marker, and no pull request, except that a Herdr job's deferred finding can need its card's one open pull request, pushed as [the merge route](herdr-job.md#the-merge-route) says. It prints `merges <card>` where nothing holds, or `waits <card>: ` followed by the
 held reasons in that order and, at `always`, the line `every card waits for you: waitForOwner is always`, joined by a
 semicolon and a space. It exits 0 for a judgement, 1 with its usage for a rejected argument, and 2 for a level,
 write-up or board it cannot read, or a card the board does not hold, naming it on stderr as `unreadable <card>:
@@ -130,6 +133,7 @@ check, use [Run before merge](#run-before-merge) for this and every later delive
   owner blocks 1 and 2 of the decision card, each screenshot inline, with the pull request's address, then runs
   `closeout`.
 - `waits <card>: <reasons>`: for a Herdr job, a `check` or `screenshot` hold is repaired in the job and judged again,
+  except that a finding the owner may defer and a `settings` hold ask their own question,
   as [the merge route](herdr-job.md#the-merge-route) says. Any other hold takes these steps: move the card to
   `Awaiting push`, post the comment `Waiting for you: <reasons>` on the card with the reasons printed, and show that
   line in chat directly before the decision card, then ask the question.
@@ -157,7 +161,7 @@ merge, `--auto` or not, must carry `--match-head-commit <that head>`, so GitHub 
 guard also refuses a raw write of the `fabraik/owner-settings` status in every session and a Herdr job's own
 `approve-settings`. For a Herdr job it also
 refuses unless the pull request's head is `HEAD` and the saved write-up and the published body each name `HEAD` on
-their one `Reviewed commit:` line. At a Herdr merge it also refuses an owner-deferred finding the owner's approval at `HEAD` does not cover, as **The `check` contract** above says. It reads no other wait reason than the marker and the settings hold: the session judges those, and only the fresh review and the published body show that the write-up is true.
+their one `Reviewed commit:` line. At a Herdr merge it also refuses an owner-deferred finding the owner's approval, at `HEAD` or carried to it, does not cover, as **The `check` contract** above says. It reads no other wait reason than the marker and the settings hold: the session judges those, and only the fresh review and the published body show that the write-up is true.
 
 **What the settings hold does not stop.** Under one shared GitHub login the hold is an accident-catcher: a deliberate bypass, a
 spelling the guard does not read, a write through the web page or the API, or a permission mode that skips prompts is

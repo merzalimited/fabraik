@@ -84,16 +84,19 @@ key or an unknown key included, is past Tier 2 and reaches `main` only through a
 approval of that exact change. A direct push of it is refused. For a key the settings file knows, `node scripts/settings.mjs pull` opens that pull request.
 
 A pull request whose settings file differs from fetched `main`'s by such a change holds under the `settings` wait
-reason. `gh pr ready` and `gh pr merge` refuse it in every session, and a Herdr job's merge route holds it with the
-`show-me-first` marker. The owner approves it with `node scripts/settings.mjs approve-settings --pull=<n>
---head=<40 hex> --base=<64 hex>`, which asks him through the runtime's permission prompt and writes the approval only for
-the pull request, head and base policy he was shown. A new head, or a change to `main`'s settings file or classifier,
+reason. `gh pr ready` and `gh pr merge` refuse it in every session, and a Herdr job's merge route holds it under the
+`settings` reason until he approves it in the Queue panel or through the Coordinator. A panel pick records his approval
+with no further prompt, except for an enrolled project, which needs the Coordinator. Elsewhere the owner approves it with
+`node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>`, which asks him through the
+runtime's permission prompt. Either way the approval is written only for the pull request, head and base policy he was shown. A new head, or a change to `main`'s settings file or classifier,
 asks again. Every merge, `--auto` or not, names the judged head with `--match-head-commit`.
 
 > This hold is an accident-catcher under one shared GitHub login. The owner and every agent act as the same GitHub
 > account, so GitHub cannot tell the owner's approval from an agent's. It stops a settings change past Tier 2 that a
 > pull request carries by accident, an agent's plainly written raw approval, and a Herdr job's approval of its own
-> change. The approval command asks the owner through the runtime's permission prompt. It does not stop an agent that
+> change. Run directly, the approval command asks the owner through the runtime's permission prompt. A Queue panel pick
+> runs it without that prompt, so an agent in a terminal outside Herdr could imitate the pick while a settings question
+> waits. The hold does not stop an agent that
 > deliberately bypasses the local hooks or prompts or writes the approval under the owner's account, and a change to
 > `main` after a pull request joins the merge queue is not judged again. A commit pushed to a pull request after its
 > auto-merge is armed is not judged again either. No hardware or keychain signing path exists

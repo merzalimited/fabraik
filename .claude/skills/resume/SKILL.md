@@ -239,8 +239,11 @@ the other startable cards build meanwhile.
   Require the observed HEAD to equal the recorded commit. Preserve and report a mismatch before edits.
 - **Starter safety rows.** Once you hold a product card, never the setup card or a starter document's card, while
   the `sign-off`, `security review` or `hard to undo` row of `AGENTS.md` on fetched `main`, read in the job worktree,
-  holds `Starter:` text, add `show-me-first` to it, a Herdr job's too, lest work merge on unset safety rules; if that
-  fails, hold and tell the owner. Stock `sign-off` has no `Starter:` clause, which confirms nothing.
+  holds `Starter:` text, ask the owner once, before any edit: the project's safety rows are unfinished, so this card
+  must not merge unseen. A Herdr job asks through its question menu, any other session in chat, with the options `Show
+  me before it merges` (recommended) and `Park the card`. On the first, add `show-me-first`, since he told you to, and
+  confirm the card shows it before you continue; if that fails, hold and tell him. Until then edit nothing, push nothing
+  and open no pull request. A card that already carries the marker needs no question. Stock `sign-off` has no `Starter:` clause, which confirms nothing.
 - After entering the verified job worktree or the worktree created for a parallel slice, read its project files and
   run its commands there, including read-only checks and packaging. Give file tools that worktree path when their
   default folder differs.

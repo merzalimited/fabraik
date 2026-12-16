@@ -2952,14 +2952,18 @@ export default class Queue extends View {
   }
 
   // Sends one answer covering every question of the waiting menu `item` through `queue.mjs answer-menu`, which checks it and
-  // writes it for the job's hook; nothing is typed into the job's terminal.
+  // writes it for the job's hook; nothing is typed into the job's terminal. A question whose last line begins `Approval covers `
+  // sends that line as `--covers=<line>`, so the pick is bound to what was drawn.
   sendMenu(item, entries, label, cx) {
     if (entries.some((entry) => Object.keys(entry).length === 0)) {
       this.failures.set(item.key, `${label} failed: choose or type an answer for every question`);
       cx.notify();
       return;
     }
-    this.press(item, label, ["answer-menu", item.terminal, item.askId, "--answer", JSON.stringify(menuAnswer(item, entries))], null, cx);
+    const form = menuForm(item);
+    const last = form.length === 1 ? form[0].question.split("\n").at(-1) : "";
+    this.press(item, label, ["answer-menu", item.terminal, item.askId, "--answer", JSON.stringify(menuAnswer(item, entries)),
+      ...(last.startsWith("Approval covers ") ? [`--covers=${last}`] : [])], null, cx);
   }
 
   // Picks or drops `label` for question `q`: a single-select question keeps one pick and clears its typed text.

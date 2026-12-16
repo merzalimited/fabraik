@@ -324,7 +324,7 @@ test('a refused coordinator read prints its reset time and exits 6 without waiti
 // link, undefined none; by default there is none.
 const JOB_PROMPT = (card) => `Run the resume skill for card #${card} as a Herdr job.`;
 const CODEX_BIND_FIRST = 'First run exactly node scripts/coordinator.mjs bind-job from the integration root. Stop if it fails.';
-const CODEX_DELIVERY_GUIDANCE = 'For delivery follow the Codex Herdr job route in .agents/skills/resume/references/herdr-job.md. Merge only with the pinned merge once the required checks pass; only the show-me-first label waits for the owner.';
+const CODEX_DELIVERY_GUIDANCE = 'For delivery follow the Codex Herdr job route in .agents/skills/resume/references/herdr-job.md. Merge only with the pinned merge once the required checks pass; only the show-me-first label, a deferral question and a settings question wait for the owner.';
 const CODEX_JOB_PROMPT = (card) => `${CODEX_BIND_FIRST} ${JOB_PROMPT(card)} ${CODEX_DELIVERY_GUIDANCE}`;
 // `text` as a regular expression that matches it literally.
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -3668,7 +3668,8 @@ test('ANTI-REGRESSION: coordinator home: a resumed Home job\'s prompt reads its 
   assert.deepEqual(plainMore, [], plain.lines.join('\n'));
   assert.ok(plainRun.includes('--resume') && plainRun.includes(KEPT_SESSION), plainRun.join(' '));
   assert.equal(plainRun.at(-1), 'Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
-    + '--waits 5 --herdr; if it still names show-me-first or settings, ask again through your question menu with the answer I removed the marker. '
+    + '--waits 5 --herdr; if it still names show-me-first, ask again through your question menu with the answer I removed the marker. '
+    + 'If it names settings or check, follow the merge route in .agents/skills/resume/references/herdr-job.md, whose verdict for your delivery phase decides whether to ask that question again. '
     + 'Otherwise carry on with card #5.');
 
   // A Home job: card 5's finished session of the enrolled project, bound to its repository, resumes from the Home.
@@ -3689,8 +3690,10 @@ test('ANTI-REGRESSION: coordinator home: a resumed Home job\'s prompt reads its 
   // after the prompt; the prompt is the text before it.
   const [prompt] = run.at(-1).split(' Workflow drift: ');
   assert.equal(prompt, 'Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
-    + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first or settings, `
-    + 'ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #5.');
+    + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first, `
+    + 'ask again through your question menu with the answer I removed the marker. '
+    + 'If it names settings or check, follow the merge route in .agents/skills/resume/references/herdr-job.md, whose verdict for your delivery phase decides whether to ask that question again. '
+    + 'Otherwise carry on with card #5.');
 });
 
 // new behaviour: a Home under a folder whose name holds a space reaches board.mjs as one --worktree argument.
@@ -3848,7 +3851,10 @@ test('929 routes fresh jobs from their verified current coordinator', async (t) 
 const codexExecutable = '/fixture/codex/0.173.0-alpha.4/codex';
 // The preflight result every Codex job stub carries beside its executable: the release the preflight's source reported.
 const CODEX_PREFLIGHT_FIXTURE = { release: '0.171.0', codexHome: '/home/fixture/.codex' };
-const resumedPrompt = `${CODEX_BIND_FIRST} Your session was resumed after a restart. Carry on with card #5. ${CODEX_DELIVERY_GUIDANCE}`;
+const resumedPrompt = `${CODEX_BIND_FIRST} Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs --waits 5 --herdr; `
+  + 'if it still names show-me-first, ask again through your question menu with the answer I removed the marker. '
+  + 'If it names settings or check, follow the merge route in .agents/skills/resume/references/herdr-job.md, whose verdict for your delivery phase decides whether to ask that question again. '
+  + `Otherwise carry on with card #5. ${CODEX_DELIVERY_GUIDANCE}`;
 const codexJobRunArgs = (parent, runStart, thread, program = codexExecutable, choice) => ['run', '--bg', '--keep', '--parent', parent, '--outlive-parent',
   '--name', 'fabraik-job-5', '--cwd', ROOT, '--label', 'herdr.space=spproject1', '--label', 'herdr.tab=tbjob5',
   '--label', 'fabraik.role=job', '--label', 'fabraik.space=spproject1', '--label', 'fabraik.card=5',
@@ -6280,6 +6286,11 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
           /\btimelineItems\s*[({]/u.test(query) ? { ...details, timelineItems } : details;
         const values = (field) => [...query.matchAll(new RegExp(`\\b${field}\\s*:\\s*(\\$\\w+|"[^"]*")`, 'gu'))]
           .flatMap(([, value]) => value.startsWith('$') ? fields(value.slice(1)) : [JSON.parse(value)]);
+        // The deferral approval's force-push read: the job's one own open pull request, never force pushed.
+        if (/HeadRefForcePushedEvent/u.test(query)) {
+          return JSON.stringify({ data: { repository: { id: repositoryId, pullRequests: { nodes: [{ number: pull.number, url: pull.url, baseRefName: 'main',
+            headRefOid: pull.headRefOid, isCrossRepository: false, timelineItems: { nodes: [] } }] } } } });
+        }
         if (/\benqueuePullRequest\s*\(/u.test(query)) {
           const input = { id: values('pullRequestId'), head: values('expectedHeadOid') };
           mutationAttempts.push({ number, ...input, seen: [...seen] });
@@ -12624,8 +12635,10 @@ test('coordinator home: an enrolled Codex job resumes its exact thread on its Ho
       assert.ok(labels.includes(expected), `${label}: ${expected} in ${labels.join(' ')}`);
     }
     assert.ok(run.at(-1).includes('Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
-      + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first or settings, `
-      + 'ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #5.'), `${label}: ${run.at(-1)}`);
+      + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first, `
+      + 'ask again through your question menu with the answer I removed the marker. '
+      + 'If it names settings or check, follow the merge route in .agents/skills/resume/references/herdr-job.md, whose verdict for your delivery phase decides whether to ask that question again. '
+      + 'Otherwise carry on with card #5.'), `${label}: ${run.at(-1)}`);
     assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
     assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `${label}: the predecessor is removed`);
   }
