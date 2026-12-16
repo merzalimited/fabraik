@@ -1848,7 +1848,8 @@ test('ANTI-REGRESSION: review pair lets the Antigravity supplemental in a linked
 const FAKE_COMMON_GIT = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-if (args.join(' ') === 'rev-parse --path-format=absolute --git-common-dir') {
+// The runner may name the checkout with a leading \`-C <dir>\`.
+if ((args[0] === '-C' ? args.slice(2) : args).join(' ') === 'rev-parse --path-format=absolute --git-common-dir') {
   if (process.env.FAKE_COMMON_HEX === undefined) process.exit(128);
   process.stdout.write(Buffer.from(process.env.FAKE_COMMON_HEX, 'hex'));
   process.exit(0);
@@ -2759,7 +2760,7 @@ const { randomBytes } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { parse } = require(${JSON.stringify(DIRECT_TOML)});
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, direct: process.env.FABRAIK_CODEX_DIRECT_REVIEWER ?? null,
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), direct: process.env.FABRAIK_CODEX_DIRECT_REVIEWER ?? null,
   sqliteHome: process.env.CODEX_SQLITE_HOME ?? null }) + '\\n');
 if (!args.includes('exec')) process.exit(1);
 if (process.env.FAKE_EXEC_EXITS) process.exit(Number(process.env.FAKE_EXEC_EXITS));
@@ -2768,7 +2769,8 @@ const config = {};
 args.forEach((arg, index) => {
   if (args[index - 1] === '-c') Object.assign(config, parse(arg));
 });
-const cwd = option('-C');
+// Codex resolves \`-C\` against its own working folder.
+const cwd = path.resolve(option('-C') ?? '.');
 const readOnly = option('-s') === 'read-only';
 const approval = option('--ask-for-approval') ?? 'on-request';
 const permissionProfile = { type: 'managed', file_system: { type: 'restricted', entries: [
@@ -2841,6 +2843,23 @@ event({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', tex
 event({ type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1, reasoning_output_tokens: 0 } });
 `;
 
+/**
+ * Puts the direct-exec `codex` double on a direct preflight fixture's PATH and gives its native index the columns
+ * Codex 0.174.0 gives `threads`, to which the double adds its rows; returns the double's invocation log.
+ * @param {ReturnType<typeof directPreflightFixture>} prepared
+ */
+function useDirectExecCodex({ fixture, sqliteHome }) {
+  const codexLog = join(fixture.marks, 'direct-exec-codex.jsonl');
+  writeFileSync(join(fixture.bin, 'codex'), fakeDirectExecCodex(codexLog), { mode: 0o755 });
+  const nativeDb = new DatabaseSync(join(sqliteHome, 'state_5.sqlite'));
+  try {
+    nativeDb.exec('DROP TABLE threads; CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT, agent_role TEXT)');
+  } finally {
+    nativeDb.close();
+  }
+  return codexLog;
+}
+
 // new behaviour: off Herdr both Codex seats run `codex exec` directly under the read-only sandbox with their committed
 // charter, both on the physical native SQLite home, and each is proved as a `direct-exec` review bound to the checkout; a
 // post-launch refusal fails the pair and launches no named reviewer. No staging root is made off the Herdr route, and a
@@ -2851,16 +2870,7 @@ test('review pair command: both Codex seats run direct-exec off Herdr', {
   /** @param {string} name @param {boolean} herdr */
   const execFixture = (name, herdr) => {
     const prepared = directPreflightFixture(name, { herdr });
-    const codexLog = join(prepared.fixture.marks, 'direct-exec-codex.jsonl');
-    writeFileSync(join(prepared.fixture.bin, 'codex'), fakeDirectExecCodex(codexLog), { mode: 0o755 });
-    // The native index both fake seats add their rows to, with the columns Codex 0.174.0 gives `threads`.
-    const nativeDb = new DatabaseSync(join(prepared.sqliteHome, 'state_5.sqlite'));
-    try {
-      nativeDb.exec('DROP TABLE threads; CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT, agent_role TEXT)');
-    } finally {
-      nativeDb.close();
-    }
-    return { ...prepared, codexLog };
+    return { ...prepared, codexLog: useDirectExecCodex(prepared) };
   };
   const offHerdr = execFixture('direct-exec-pair', false);
   const { reviewerCharter, supplementalCharter, sqliteHome, cwd } = offHerdr;
@@ -3013,6 +3023,236 @@ console.log('TMP-ENTRIES ' + JSON.stringify([...new Set(tmpEntries)].sort()));
 
   assert.deepEqual(pair.tmpEntries?.filter((entry) => entry.startsWith('fabraik-direct-review-')), [],
     `direct-exec creates no private staging root off the Herdr route\n${pair.output}`);
+});
+
+/**
+ * A Home under a path with a space: the direct preflight fixture's integration checkout is the Home root, keeping its
+ * committed hook and reviewer seats, with settings that run the Antigravity supplemental and record job history, a
+ * GitHub origin, and a committed project list naming the coordinated `proj` and the uncoordinated `side`; fetched main
+ * holds those settings. `proj`'s repository carries its own reviewer seats, its clone sits at projects/proj and its job
+ * worktree at worktrees/proj/job-1190 on `job/1190`, whose merge base and head are `base` and `head`.
+ * @param {string} name
+ */
+function homeReviewFixture(name) {
+  const prepared = directPreflightFixture(name, { herdr: false });
+  const home = prepared.root;
+  const gitIn = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: cleanEnv() }).trim();
+  const project = join(dirname(home), 'project');
+  mkdirSync(join(project, '.codex', 'agents'), { recursive: true });
+  gitIn(project, 'init', '-q', '-b', 'main');
+  for (const seat of ['reviewer.toml', 'reviewer-supplemental.toml']) {
+    copyFileSync(join(home, '.codex', 'agents', seat), join(project, '.codex', 'agents', seat));
+  }
+  writeFileSync(join(project, 'b.txt'), 'project base\n');
+  gitIn(project, 'add', '-A');
+  gitIn(project, 'commit', '-q', '-m', 'project base');
+  const base = gitIn(project, 'rev-parse', 'HEAD');
+  gitIn(project, 'checkout', '-q', '-b', 'job-1190');
+  writeFileSync(join(project, 'b.txt'), 'project change\n');
+  gitIn(project, 'commit', '-q', '-am', 'project change');
+  const head = gitIn(project, 'rev-parse', 'HEAD');
+
+  const clone = join(home, 'projects', 'proj');
+  const listPath = join(home, '.agents', 'home-projects.json');
+  const board = { tracker: 'github', owner: 'example-owner', project: 1 };
+  writeFileSync(listPath, JSON.stringify({ projects: [
+    { name: 'proj', path: clone, repository: 'example-owner/example-repo', repositoryId: 'R_proj', board, coordinated: true },
+    { name: 'side', path: join(home, 'projects', 'side'), repository: 'example-owner/side-repo', repositoryId: 'R_side', board,
+      coordinated: false },
+  ] }));
+  writeFileSync(join(home, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, herdr: false,
+    jobHistory: true, supplementalReviewer: { runtime: 'antigravity' } }) + '\n');
+  writeFileSync(join(home, '.gitignore'), '.claude/worklog/\nprojects/\nworktrees/\n');
+  gitIn(home, 'add', '.gitignore', '.agents');
+  gitIn(home, 'commit', '-q', '-m', 'home settings and project list');
+  gitIn(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  gitIn(home, 'remote', 'add', 'origin', 'https://github.com/example-owner/example-home.git');
+  gitIn(home, 'clone', '-q', project, clone);
+  const worktree = join(home, 'worktrees', 'proj', 'job-1190');
+  gitIn(clone, 'worktree', 'add', '-q', '-b', 'job/1190', worktree, 'origin/job-1190');
+  return { ...prepared, home, gitIn, project, clone, worktree, listPath, base, head };
+}
+
+// new behaviour: card #431's Home route (home-job.md's Cross-family reviewers): from a Home root, `--project <name>`
+// freezes the admitted job worktree through `git -C <worktree>` under a Git environment cleared of the foreign
+// GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE it inherits, starts the direct-exec Codex primary and the Antigravity
+// supplemental at the Home root with reads granted only through `git -C <worktree>`, writes the attempt under the Home's
+// worklog and no job history; a Codex seat whose preflight refuses stays owed and never falls back to the named launcher.
+test('ANTI-REGRESSION: review pair command: --project from a Home root reviews the job worktree through git -C and launches direct-exec Codex and Antigravity at the Home root', {
+  skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
+}, () => {
+  const prepared = homeReviewFixture('home pair');
+  const { fixture, home, gitIn, clone, worktree, command, env, base, head } = prepared;
+  const codexLog = useDirectExecCodex(prepared);
+  installFakeAgy(fixture);
+  // A `git` ahead on PATH records each call's arguments, folder and inherited selection variables, then runs real git.
+  const gitLog = join(fixture.marks, 'git-calls.jsonl');
+  rmSync(join(fixture.bin, 'git'));
+  writeFileSync(join(fixture.bin, 'git'), `#!/usr/bin/env node
+const { appendFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(gitLog)}, JSON.stringify({ args, cwd: process.cwd(),
+  foreign: ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'].filter((name) => process.env[name] !== undefined) }) + '\\n');
+process.exit(spawnSync(${JSON.stringify(prepared.gitExecutable)}, args, { stdio: 'inherit' }).status ?? 1);
+`, { mode: 0o755 });
+  // The repository the inherited variables select, with a GitHub origin, so a read under them gives other commits.
+  const decoy = join(dirname(home), 'decoy');
+  mkdirSync(decoy);
+  gitIn(decoy, 'init', '-q', '-b', 'main');
+  gitIn(decoy, 'commit', '-q', '--allow-empty', '-m', 'decoy');
+  gitIn(decoy, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  gitIn(decoy, 'remote', 'add', 'origin', 'https://github.com/example-owner/decoy-repo.git');
+  const state = join(dirname(home), 'state');
+  mkdirSync(state);
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  // FAKE_HOOK_REFUSED makes the installed hook's probe let the call through, so the seat's preflight refuses.
+  const evaluate = `
+import { createRequire } from 'node:module';
+const require = createRequire(${JSON.stringify(moduleUrl)});
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
+const { main, prepareDirectExec } = await import(${JSON.stringify(moduleUrl)});
+${DIRECT_PREFLIGHT_DOUBLES}
+const [cwd, sourcePath, command, ...args] = process.argv.slice(1);
+process.exitCode = await main(args, { cwd, output: console, prepareDirectExec: (input) => prepareDirectExec(input, {
+  listHooks: execHookList({ cwd, hook: trustedHook(sourcePath, command) }),
+  listMcp: () => new Map(),
+  runSync: (_file, args) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
+    : process.env.FAKE_HOOK_REFUSED ? { status: 0, stdout: '', stderr: '' }
+      : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' },
+}) });
+`;
+  const logLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
+  const run = (attempt, extra = {}) => {
+    for (const log of [codexLog, gitLog]) rmSync(log, { force: true });
+    const marks = join(fixture.marks, attempt);
+    mkdirSync(marks);
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', home, join(home, '.codex', 'hooks.json'),
+      command, '--project', 'proj', '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan, '--pending', 'the full suite',
+      '--settled', 'none', '--evidence', 'none'], {
+      cwd: home, encoding: 'utf8', env: { ...env, FAKE_MARKS: marks, FAKE_SOLO: '1', XDG_STATE_HOME: state,
+        GIT_DIR: join(decoy, '.git'), GIT_WORK_TREE: decoy, GIT_INDEX_FILE: join(decoy, '.git', 'index'), ...extra },
+    });
+    assert.ifError(result.error);
+    return { result, marks, output: result.stdout + result.stderr, codex: logLines(codexLog), gitCalls: logLines(gitLog),
+      out: join(home, '.claude', 'worklog', 'proj', 'job', '1190-cross-review', attempt) };
+  };
+  const outcomeOf = (out, dir) => JSON.parse(readFileSync(join(out, dir, 'outcome.json'), 'utf8'));
+
+  const pair = run('a1');
+  assert.equal(pair.result.status, 0, pair.output);
+  const freezeReads = [['--no-optional-locks', 'status', '--porcelain'], ['branch', '--show-current'],
+    ['merge-base', 'origin/main', 'HEAD'], ['rev-parse', 'HEAD'], ['rev-parse', '--path-format=absolute', '--git-common-dir']];
+  assert.deepEqual(freezeReads.map((tail) => {
+    const runs = pair.gitCalls.filter(({ args }) => JSON.stringify(args) === JSON.stringify(['-C', worktree, ...tail]));
+    return { read: tail.join(' '), ran: runs.length > 0, cwds: [...new Set(runs.map(({ cwd }) => cwd))],
+      foreign: [...new Set(runs.flatMap(({ foreign }) => foreign))] };
+  }), freezeReads.map((tail) => ({ read: tail.join(' '), ran: true, cwds: [home], foreign: [] })), pair.output);
+
+  assert.deepEqual(pair.codex.map(({ args, cwd }) => ({ cwd, chdir: args[args.indexOf('-C') + 1], addDir: args.includes('--add-dir'),
+    exec: args.includes('exec') })), [{ cwd: home, chdir: '.', addDir: false, exec: true }], pair.output);
+  assert.doesNotMatch(pair.result.stdout, /fallback to named/);
+  const [primary, supplemental] = [outcomeOf(pair.out, 'primary'), outcomeOf(pair.out, 'supplemental')];
+  assert.deepEqual({ primary: [primary.transport, primary.valid, primary.nativeVerification],
+    supplemental: [supplemental.runtime, supplemental.valid] },
+  { primary: ['direct-exec', true, 'verified'], supplemental: ['antigravity', true] }, pair.output);
+
+  const agy = JSON.parse(readFileSync(join(pair.marks, 'supplemental.call.json'), 'utf8'));
+  const allowed = (read) => `command(git -C '${worktree}' ${read})`;
+  assert.deepEqual({ cwd: agy.cwd, settings: JSON.parse(agy.args[agy.args.indexOf('--settings') + 1]) }, { cwd: home, settings: {
+    permissions: {
+      allow: [allowed('diff --no-ext-diff --no-textconv'), allowed('show --no-ext-diff --no-textconv'),
+        allowed('log --no-ext-diff --no-textconv'), allowed('status'), allowed('rev-parse'), allowed('merge-base'),
+        allowed('ls-files'), allowed('ls-tree'), `read_file(${longRealpath(join(clone, '.git'))})`],
+      deny: ['write_file(*)', `read_file(${join(pair.out, 'primary')})`, 'mcp(*)', 'execute_url(*)', 'download_url(*)'],
+    },
+  } });
+
+  // The frozen-review line job-evidence reads (its FROZEN_PROMPT_RE), followed by the Home sentence with the worktree
+  // in POSIX single quotes.
+  const frozenReview = /^Review frozen base ([0-9a-f]{40}|[0-9a-f]{64}) and head ([0-9a-f]{40}|[0-9a-f]{64}) for issue #(\d+)\./;
+  const quoted = `'${worktree}'`;
+  const frozenLine = `Review frozen base ${base} and head ${head} for issue #1190. Read the project worktree only with `
+    + `\`git -C ${quoted} diff --no-ext-diff --no-textconv ${base}...${head}\`, \`git -C ${quoted} show --no-ext-diff --no-textconv `
+    + `${head}:<path>\` and \`git -C ${quoted} log --no-ext-diff --no-textconv\`; never run, load or open its files directly. `
+    + `The project's \`AGENTS.md\`, \`docs/CODING-STANDARDS.md\` and \`docs/TESTING-STRATEGY.md\` at ${head}, read the same way, `
+    + 'decide what the change must satisfy.';
+  const [firstLine] = readFileSync(join(pair.out, 'primary', 'prompt.md'), 'utf8').split('\n');
+  assert.deepEqual(frozenReview.exec(firstLine)?.slice(1), [base, head, '1190'], firstLine);
+  assert.equal(firstLine, frozenLine);
+  assert.ok(agy.prompt.split('\n').includes(frozenLine), agy.prompt);
+
+  assert.deepEqual({ status: gitIn(worktree, 'status', '--porcelain'), claude: existsSync(join(worktree, '.claude')) },
+    { status: '', claude: false }, 'the reviewed worktree stays clean, with no .claude folder');
+  assert.deepEqual(readdirSync(state), [], 'a Home review records no job history');
+  assert.doesNotMatch(pair.output, /job history:/);
+
+  const refused = run('a2', { FAKE_HOOK_REFUSED: '1' });
+  const owed = outcomeOf(refused.out, 'primary');
+  const hookCause = 'the installed direct-exec reviewer hook could not be executed with its expected behavior on a supporting Codex runtime';
+  assert.deepEqual({ status: refused.result.status, codexLaunches: refused.codex.length, fallback: /fallback to named/.test(refused.output),
+    primary: [owed.transport, owed.valid, owed.nativeVerification, owed.cause],
+    causeLogged: refused.result.stdout.split('\n').some((line) =>
+      line.startsWith(`reviewer: invalid: ${hookCause} runtime=codex transport=direct-exec `)) },
+  { status: 1, codexLaunches: 0, fallback: false, primary: ['direct-exec', false, 'not-run', hookCause], causeLogged: true },
+  refused.output);
+});
+
+// new behaviour, corrupt input: card #431: a run inside an enrolled project's clone, or a worktree nested in it, would start
+// reviewers on the project's configuration, and `--project` admits only a Home's own root checkout, a project the Home
+// admits and a worktree on exactly `job/<N>`. Each is refused with its own cause before any seat lookup, card read or
+// launch; the nearest allowed run is the Home route test above. The project's seats let a run inside it launch.
+test('ANTI-REGRESSION: review pair command: a run inside an enrolled clone or nested worktree, --project from a linked Home checkout or a non-Home, an unadmitted project, a worktree off job/<N> and unreadable Home settings are refused with exit 2 before any launch', {
+  skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
+}, async (t) => {
+  const { fixture, home, gitIn, project, clone, listPath, cwd: linked } = homeReviewFixture('home refusals');
+  // Seats that mark log.txt, and a card read marked in gh.txt, in each case's own FAKE_MARKS folder.
+  writeFileSync(join(fixture.bin, 'codex'), FAKE_CODEX, { mode: 0o755 });
+  writeFileSync(join(fixture.bin, 'gh'), `#!/usr/bin/env node
+require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_MARKS, 'gh.txt'), JSON.stringify(process.argv.slice(2)) + '\\n');
+process.stdout.write('# Card title\\n\\nCARD-BODY\\n');
+`, { mode: 0o755 });
+  installFakeAgy(fixture);
+  writeFileSync(join(clone, '.git', 'info', 'exclude'), '.claude/\n');
+  const nested = join(clone, '.claude', 'worktrees', 'job-1192');
+  gitIn(clone, 'worktree', 'add', '-q', '-b', 'job/1192', nested, 'origin/job-1190');
+  // job/11910 begins with job/1191, so only the exact branch name tells them apart.
+  gitIn(clone, 'worktree', 'add', '-q', '-b', 'job/11910', join(home, 'worktrees', 'proj', 'job-1191'), 'origin/job-1190');
+  copyFileSync(listPath, join(linked, '.agents', 'home-projects.json'));
+
+  const exactLine = (text) => new RegExp('^' + text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'm');
+  const homeRoute = exactLine("review-pair: a Home job's reviewers run from the Home root as home-job.md's Cross-family reviewers says; nothing was launched from the project checkout");
+  const rootOnly = exactLine("review-pair: --project runs only from a Home's root checkout");
+  const args = (issue, ...more) => ['--issue', issue, '--attempt', 'a1', '--plan', fixture.plan, '--pending', 'the full suite',
+    '--settled', 'none', '--evidence', 'none', ...more];
+  const refused = (name, cwd, caseArgs, pattern) => {
+    const marks = join(fixture.marks, name);
+    mkdirSync(marks);
+    refusedBeforeLaunch({ marks }, runCommand({ ...fixture, repo: cwd, marks }, caseArgs), pattern);
+  };
+
+  await t.test('a run inside the enrolled clone', () => refused('clone', clone, args('1190'), homeRoute));
+  await t.test('a run inside a worktree nested in the clone', () => refused('nested', nested, args('1192'), homeRoute));
+  await t.test('--project from a linked Home checkout', () =>
+    refused('linked', linked, args('1190', '--project', 'proj', '--seats', 'supplemental'), rootOnly));
+  await t.test('--project from a non-Home', () => refused('non-home', project, args('1190', '--project', 'proj'), rootOnly));
+  await t.test('--project naming a project the Home does not admit', () => refused('unadmitted', home, args('1190', '--project', 'side'),
+    exactLine(`review-pair: ${listPath}: project "side" is not marked "coordinated": true`)));
+  await t.test('--project whose worktree is off job/<N>', () =>
+    refused('off-branch', home, args('1191', '--project', 'proj'), /^review-pair: .*\bjob\/1191\b/m));
+  await t.test('--project with unreadable Home settings on fetched main', () => {
+    const settings = join(home, '.agents', 'factory-settings.json');
+    const valid = readFileSync(settings);
+    writeFileSync(settings, '{\n');
+    gitIn(home, 'commit', '-q', '-am', 'unreadable settings');
+    gitIn(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    writeFileSync(settings, valid);
+    gitIn(home, 'commit', '-q', '-am', 'readable settings');
+    refused('settings', home, args('1190', '--project', 'proj'),
+      exactLine('review-pair: pre-approved run setting unavailable on fetched main; fetch origin and verify .agents/factory-settings.json on main'));
+  });
 });
 
 // new behaviour: the direct-exec preflight carries the one resolved command through every native call, and checks and
