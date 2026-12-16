@@ -147,7 +147,9 @@ Rules:
 - `WebSearch`/`WebFetch` only to verify an external API or library contract the diff relies on; prefer official
   primary sources, check page dates, and treat unresolved community threads as leads.
 - Report each candidate that meets the **Finding bar** in `resume`'s review reference,
-  `.agents/skills/resume/references/review-and-push.md`, and put every other in `dismissed` with its reason. Chasing
+  `.agents/skills/resume/references/review-and-push.md`, and put every other in `dismissed` with its reason. On
+  documentation and release notes the **Finding bar** counts only material harm, so put a harmless edge case that
+  corrects itself in `dismissed` with that reason. Chasing
   every finding leads to over-engineering: a finding whose remedy needs new machinery (a new subsystem,
   lifecycle, protocol, or guard layer) is a scope question for the owner, never a fix instruction. A remedy that
   would need new destructive automation is neither: the finding names the smallest safe design that meets the

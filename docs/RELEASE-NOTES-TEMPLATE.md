@@ -50,12 +50,12 @@ installs, real adoption and publication read-back. Name each missing observation
 - Runtimes: Claude Code, Codex or both, and, for both, whether to authorize cross-family sharing.
 - Board: existing GitHub Project owner, kind and number, or confirmed personal-board creation.
 - Optional review: whether to connect and enable Greptile; identify any other changed review decision.
-- Settings: name each settings key this release adds, with its default when the settings file leaves it out and what it does. Each bullet under `You must decide` becomes one entry of the release asset's `decisions` verbatim, which `update` prints before it writes anything; write it as one line, or continuation lines indented two spaces, in plain text with no links.
+- Settings: name each settings key this release adds, with its default when the settings file leaves it out and what it does. Each bullet under `You must decide` becomes one entry of the release asset's `decisions` verbatim, which `update` prints before it writes anything; write it as one line, or continuation lines indented two spaces, in plain text with no Markdown link syntax; a bare URL is plain text.
 - Permissions: personally select the required runtime mode and trust the project and current hooks as the
   install guide's section 4, select runtime permissions and trust the project, describes.
 - Update: remain on the current release or choose this explicit tag after reviewing its compatibility and decisions;
   retain the original baseline where `--from` is needed.
-- Migration: name each step an update to this release needs, in order, with the check that confirms it, or write none.
+- Migration: name only the steps this release adds to or changes in an update from the previous release, in order, each with the check that confirms it, or write none; for every other step give the bare URL of docs/INSTALL-UPDATE.md or of the earlier release's notes at this release's tag instead of restating their recipe.
 
 ## You can adopt
 

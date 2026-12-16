@@ -2564,7 +2564,7 @@ const convergenceStrategy = (entries) => [
 
 /** @typedef {{ argv: string[], owed: boolean, owedBy: string[], uncovered: string[] }} OwedCheck */
 // Imported at run time, through unknown, so the type check passes before the export exists.
-const importOwedConvergenceChecks = async () => /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[]) => { unavailable?: string, checks: OwedCheck[] } }} */ (
+const importOwedConvergenceChecks = async () => /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[], route?: string) => { unavailable?: string, checks: OwedCheck[] } }} */ (
   /** @type {unknown} */ (await import('./job-evidence.mjs'))).owedConvergenceChecks;
 
 /**
@@ -2712,7 +2712,8 @@ test('pre-review: a failed release check is reported for publication, not counte
 });
 
 // The convergence block of the inert tests. Under route `inert` only the entries whose `inert` key matches the change are
-// owed: `true` matches any change, a matcher as `owedWhen` does, and an entry with no key is not owed.
+// owed: `true` matches any change, a matcher as `owedWhen` does, and an entry with no key is not owed. Under route
+// `release-notes` an entry is excused only when its `releaseNotesExempt` matcher matches every changed path.
 const INERT_BLOCK = [
   { argv: ['npm', 'run', 'lint'], owedWhen: { prefixes: ['scripts/'] } },
   { argv: ['npm', 'run', 'test:scripts'], owedWhen: 'always' },
@@ -2769,6 +2770,73 @@ test('pre-review: an inert route owes only the checks whose inert key matches on
     assert.ok(reported(everything, command, 'owed'), `${command}\n${everythingReport}`);
   }
   assert.ok(reported(everything, 'npm run lint:site', 'not owed'), everythingReport);
+});
+
+// The inert block with `releaseNotesExempt` on `test:scripts`, and a lane policy that names `docs/releases/` release notes.
+const RELEASE_NOTES_BLOCK = INERT_BLOCK.map((entry) => (entry.argv[2] === 'test:scripts' ? { ...entry, releaseNotesExempt: { suffixes: ['.md'] } } : entry));
+const RELEASE_NOTES_POLICY = `${JSON.stringify({ ...JSON.parse(FIXTURE_LANE_POLICY), releaseNotes: ['docs/releases/'] }, null, 2)}\n`;
+
+// new behaviour
+test('pre-review: a release-notes route excuses only the checks whose releaseNotesExempt key matches every changed path, on fetched main', () => {
+  const notesFixture = (name, branchFiles) => ({
+    ...makeGitFixture(name, {
+      engine: true,
+      mainFiles: { '.agents/lane-policy.json': RELEASE_NOTES_POLICY, [STRATEGY_PATH]: convergenceStrategy(RELEASE_NOTES_BLOCK) },
+      branchFiles,
+    }),
+    evidence: join(scratch, `${name}-evidence.json`),
+  });
+  const fixture = notesFixture('pre-review-release-notes', { 'docs/releases/v1.0.0.md': 'notes\n' });
+  const owing = runPreReview(fixture, NO_CHECKS_DECLARED);
+  const report = `${owing.lines.join('\n')}\n${owing.stderr}`;
+  const laneSummary = laneLine({ lane: 'document', route: 'release-notes', main: fixture.git('rev-parse', 'origin/main'), head: fixture.head, policy: sha256(RELEASE_NOTES_POLICY) });
+  assert.ok(report.split('\n').includes(laneSummary), `${laneSummary}\n${report}`);
+  assert.equal(owing.status, EXIT_OWED, report);
+  assert.ok(reported(owing, 'npm run test:scripts', 'not owed'), report);
+  assert.ok(reported(owing, 'npm run lint:docs', 'owed'), report);
+
+  // An uncommitted edit of the block cannot change what is owed: the block of fetched main governs under route release-notes.
+  const exemptEverywhere = RELEASE_NOTES_BLOCK.filter((entry) => entry.argv[2] !== 'lint:docs').map((entry) => ({ ...entry, releaseNotesExempt: { suffixes: ['.md'] } }));
+  writeFileSync(join(fixture.dir, STRATEGY_PATH), convergenceStrategy(exemptEverywhere));
+  const edited = runPreReview(fixture, NO_CHECKS_DECLARED);
+  const editedReport = `${edited.lines.join('\n')}\n${edited.stderr}`;
+  assert.ok(reported(edited, 'npm run lint:docs', 'owed'), editedReport);
+  assert.ok(reported(edited, 'npm run test:scripts', 'not owed'), editedReport);
+
+  // A note that is not Markdown keeps the suite: the key must match every changed path.
+  const mixed = notesFixture('pre-review-release-notes-txt', { 'docs/releases/v1.0.0.md': 'notes\n', 'docs/releases/draft.txt': 'draft\n' });
+  const kept = runPreReview(mixed, NO_CHECKS_DECLARED);
+  const keptReport = `${kept.lines.join('\n')}\n${kept.stderr}`;
+  const keptLane = laneLine({ lane: 'document', route: 'release-notes', main: mixed.git('rev-parse', 'origin/main'), head: mixed.head, policy: sha256(RELEASE_NOTES_POLICY) });
+  assert.ok(keptReport.split('\n').includes(keptLane), `${keptLane}\n${keptReport}`);
+  assert.ok(reported(kept, 'npm run test:scripts', 'owed'), keptReport);
+});
+
+// new behaviour
+test('pre-review: a releaseNotesExempt value must be a path matcher', async () => {
+  const owedConvergenceChecks = await importOwedConvergenceChecks();
+  const withKey = (releaseNotesExempt) => convergenceStrategy([{ ...ALWAYS_SCRIPTS, releaseNotesExempt }]);
+  for (const value of [true, 'yes', 1, null, { bogus: [] }]) {
+    assert.throws(() => owedConvergenceChecks(withKey(value), ['docs/releases/v1.0.0.md']),
+      (error) => error instanceof Error && error.message.startsWith('convergence block: ') && /\.releaseNotesExempt (must be|has unknown key)/.test(error.message), JSON.stringify(value));
+  }
+  assert.doesNotThrow(() => owedConvergenceChecks(withKey({ suffixes: ['.md'] }), ['docs/releases/v1.0.0.md']));
+});
+
+// new behaviour
+test('pre-review: a releaseNotesExempt key excuses nothing on any route but release-notes', async () => {
+  const owedConvergenceChecks = await importOwedConvergenceChecks();
+  const strategy = convergenceStrategy([{ ...ALWAYS_SCRIPTS, releaseNotesExempt: { suffixes: ['.md'] } }]);
+  for (const route of ['', 'code', 'sign-off', 'seat-only', 'no-op']) {
+    for (const paths of [['docs/releases/v1.0.0.md'], ['.agents/skills/resume/SKILL.md']]) {
+      const result = owedConvergenceChecks(strategy, paths, route);
+      assert.equal(result.unavailable, undefined, `route ${route || '(none)'}: ${result.unavailable}`);
+      assert.equal(result.checks.length, 1, `route ${route || '(none)'}: ${paths.join(', ')}`);
+      assert.equal(result.checks[0].owed, true, `route ${route || '(none)'}: ${paths.join(', ')} must still owe npm run test:scripts`);
+    }
+  }
+  const released = owedConvergenceChecks(strategy, ['docs/releases/v1.0.0.md'], 'release-notes');
+  assert.equal(released.checks[0].owed, false, 'route release-notes excuses a Markdown release note');
 });
 
 // new behaviour

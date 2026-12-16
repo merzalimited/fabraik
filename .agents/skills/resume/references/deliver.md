@@ -64,7 +64,7 @@ At convergence and after a delivery head change, run the reader from the clean j
 applicable exact argument vector from the testing strategy as `--check` JSON. On the direct route omit checks the
 strategy leaves to the pre-push hook. Use `--no-checks` when the strategy and route leave none. Where `job-evidence`
 computes the lane route `inert`, it owes only the strategy's checks whose `"inert"` key matches the change, read from
-the fetched `main`.
+the fetched `main`. Where it computes the route `release-notes`, an entry whose `"releaseNotesExempt"` key matches every changed path is not owed, also read from the fetched `main`.
 
 ```sh
 node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint"]}' --check '{"argv":["npm","run","test:scripts"]}'

@@ -174,6 +174,9 @@ changes, other than the two contract tests below where it changes a manifest-lis
 integrated evidence runs once at convergence, on the clean committed review head before review: `npm run lint` and
 `npm run test:scripts`. Spell the suite exactly so, never `npm test`: the package alias runs the same tests, but its
 receipt does not match the `npm run test:scripts` vector, so the suite stays owed and runs a second time.
+On lane route `release-notes`, where the convergence block exempts the suite, the integrated evidence is instead
+`npm run lint:docs` and the trial build the paragraph after that block defines; each reruns on every new review head, the
+trial build because its command names the head.
 Documentation changes also run the stable `npm run lint:docs` command. Supply the applicable commands to
 `node scripts/job-evidence.mjs --checks-only` as exact vectors under the [receipt reuse rule](../.agents/skills/resume/references/deliver.md#receipt-reuse).
 The shared `node scripts/job-evidence.mjs` command defines pull request Evidence formatting. Use the [publication instructions](../.agents/skills/resume/references/deliver.md#evidence-for-publication).
@@ -181,6 +184,12 @@ For a documentation job on the pull request route, the vectors are:
 
 ```sh title="Terminal"
 node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint"]}' --check '{"argv":["npm","run","test:scripts"]}' --check '{"argv":["npm","run","lint:docs"]}'
+```
+
+For a release-notes change the block exempts, the vectors are:
+
+```sh title="Terminal"
+node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint:docs"]}' --check '{"argv":["node","scripts/release-asset.mjs","<tag>","--revision","<head>","--out","<folder>/fabraik-release.json"]}'
 ```
 
 Run each owed command through `node scripts/run-log.mjs <label> -- <command> <args>` and reassess. A passing
@@ -192,7 +201,7 @@ The [local-suite allocation](LOCAL-CI.md#bound-ordinary-local-suites) owns worke
 slots and representative resource verification. Changes to the installer, manifest-listed shared files, Git-hook wiring
 or installed-proof fixtures run applicable focused installed evidence locally before review. The required matrix
 supplies the configured per-platform installed proof; a pull request based on `main` and wholly on the Windows skip list
-gets none for Windows, and a change `reach` reports `suites=inert` gets none at all. Continuous integration (CI) runs on
+gets none for Windows, and a change `reach` reports `suites=inert` gets none at all, and a change `reach` reports `suites=notes`, made only of stable release notes `docs/releases/v<major>.<minor>.<patch>.md`, gets none either; on it `docs_check` also runs the release builder on each note added or edited since the engine's comparison base, excusing only a note the builder refuses for the older notes format, as malformed notes or for a missing `Required settings:` line, at that base and at the tested commit alike. Continuous integration (CI) runs on
 a pull request only once it is no longer a draft. Its `reach` job classifies the base-to-head change set by path: a
 change to the hook directories and settings, the handoff templates, `scripts/lib/`, `scripts/gates/`,
 `scripts/run-log.mjs`, `scripts/child-dispatch-archive.mjs`, `.gitattributes`, or the workflow itself, each also under
@@ -201,7 +210,7 @@ when the base is `main` and every changed path is on the skip list in its `Class
 (documents and runner files that cannot affect hooks, installing or Windows); any other base, because changing a pull
 request's base starts no new run, any other path, an empty list or a classifier error keeps Windows on, and neither a
 hook-surface path nor a PowerShell file is ever on the list. Lint and the script suite are unconditional unless `reach`
-reports `suites=inert`. Both quality shards wait for `reach`, so on a single Linux runner `reach` never queues behind
+reports `suites=inert` or `suites=notes`. Both quality shards wait for `reach`, so on a single Linux runner `reach` never queues behind
 them. Every shard job and `docs_check` composes the installed layout from `src/` with
 `node scripts/gates/candidate.mjs here`, then checks that tree: lint, the site check and the document check through their
 `tree:` commands, the suites through `node --test` on the selections `package.json` names. The composer's own tests run on the first quality shard only, before it composes. Lint and the site steps run on the first quality shard
@@ -220,10 +229,10 @@ merge-base with the tested commit. The classifier, its lane policy and the judge
 the exact tree under test, and an earlier queued group not yet on
 `main` is judged as part of the change. It reports `suites=inert`, with a notice, only for a verdict holding exactly its
 six keys and route `inert`, lane `document`, inert kinds and a policy digest, bound to that `main` commit and the tested
-commit. Any other base, a missing `main` or engine, a checkout that is not the tested commit, a failed run or any other
+commit. It reports `suites=notes`, with a notice, only for such a verdict with route `release-notes` and every kind prose where every path over the engine's own commit range is exactly a stable release note, `docs/releases/v<major>.<minor>.<patch>.md`, and it then also writes that range's base as `notes_base`. Any other base, a missing `main` or engine, a checkout that is not the tested commit, a failed run or any other
 verdict reports `suites=full`, also with a notice; a branch whose merge brings in a non-inert change from `main` is
-judged with it. On `suites=inert` every shard job is skipped and the `docs_check` job installs the production packages
-with lifecycle scripts off and runs `tree:lint:docs` in the composed tree; the required `test` check then passes only when `reach` and
+judged with it. On `suites=inert` and `suites=notes` every shard job is skipped and the `docs_check` job installs the production packages
+with lifecycle scripts off and runs `tree:lint:docs` in the composed tree, and on `suites=notes` the release-note trial builds this document's suites paragraph above names; the required `test` check then passes only when `reach` and
 `docs_check` succeeded and all eight shard jobs were skipped, and fails otherwise. Limit: GitHub runs a `pull_request`
 or `merge_group` workflow from the candidate's own commit, so a candidate that edits a workflow file runs its own copy.
 On the reviewed route such an edit, which the lane engine holds at the sign-off lane, still requires the full suites,
@@ -256,7 +265,7 @@ Linux and macOS installed lanes, and `init-samples.test.mjs` for the Windows ins
 and how the laptop, guest and Mac runners are operated, belong to [Local CI operations](LOCAL-CI.md#select-a-route). For
 the `resume` skill's deliver step, the required `test` check on `suites=full` therefore covers `npm run lint`, `npm run
 test:scripts` and `npm run test:installed` across their shards, and `npm run lint:site` unless `reach` reports
-`site=false`, each in the composed tree; on `suites=inert` it covers `npm run lint:docs` alone, and on `suites=full` no workflow job runs `npm run
+`site=false`, each in the composed tree; on `suites=inert` it covers `npm run lint:docs` alone, on `suites=notes` it covers `npm run lint:docs` and the trial builds, and on `suites=full` no workflow job runs `npm run
 lint:docs`, which reruns locally on a new head. The `sweep-scope` workflow also starts from `main` on every pull request
 and is the second required check: off a sweep or triage branch its job is skipped, which starts no runner and which
 GitHub reports as passing, and on one it holds the branch to the scope [DOC-SWEEP.md](DOC-SWEEP.md) and
@@ -275,7 +284,7 @@ rule under "8. Deliver" owns how a receipt is carried.
 | Convergence check | What reruns it |
 |---|---|
 | `npm run lint` | A path under `scripts/`, `.claude/hooks/`, `.codex/hooks/`, `docs-site/` or `.agents/herdr/`, or under `src/` followed by one of them; a shell script, PowerShell script or GitHub workflow file anywhere in the tree, or actionlint's configuration file `actionlint.yaml` or `actionlint.yml` in `.github/`; an ESLint configuration file at the repository root (`eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` or `eslint.config.cts`); `tsconfig.json` at the repository root; or `package.json`, `package-lock.json` or `.npmrc` |
-| `npm run test:scripts` | Any path, and any new head even when no path changed: the suite reads the tracked tree as a whole and queries git about the repository itself |
+| `npm run test:scripts` | Any path, and any new head even when no path changed: the suite reads the tracked tree as a whole and queries git about the repository itself; on lane route `release-notes` a change made only of Markdown notes owes it not, as the paragraph after the block says |
 | `npm run lint:docs`, in a job that changes documentation | Any path: it resolves every cited path and link against the whole tracked tree |
 
 For `node scripts/job-evidence.mjs --pre-review`, the block below lists the paths that owe each check: a path matching `owedWhen` owes it, one matching only `notOwedWhen` does not, a path matching neither owes it until investigated wherever the entry lists `notOwedWhen`, and `"always"` owes it on every head.
@@ -297,7 +306,8 @@ For `node scripts/job-evidence.mjs --pre-review`, the block below lists the path
   {
     "argv": ["npm", "run", "test:scripts"],
     "owedWhen": "always",
-    "inert": {"prefixes": ["docs/releases/"]}
+    "inert": {"prefixes": ["docs/releases/"]},
+    "releaseNotesExempt": {"suffixes": [".md"]}
   },
   {
     "argv": ["npm", "run", "lint:docs"],
@@ -313,6 +323,8 @@ For `node scripts/job-evidence.mjs --pre-review`, the block below lists the path
 Where `job-evidence` computes the lane route `inert`, only the entries whose `"inert"` key matches the change are
 owed, read from this file on the fetched `main`: `true` matches any change, and an object matches as `owedWhen`
 does.
+
+On route `release-notes` an entry whose `"releaseNotesExempt"` matcher matches every changed path is not owed, read from the fetched `main` as well. The exemption holds only where every changed path is exactly a stable release note, `docs/releases/v<major>.<minor>.<patch>.md`, in that case, with no subfolder and no prerelease suffix; any other path leaves `npm run test:scripts` owed, and the session passes it to `--checks-only` with the vectors above. Such a change also owes, for each note it adds or edits that is present at the review head, one trial build: `node scripts/run-log.mjs release-trial -- node scripts/release-asset.mjs <tag> --revision <head> --out <folder>/fabraik-release.json`, where `<tag>` is the note's file name without `.md`, `<head>` the full commit id of the clean review head and `<folder>` a new temporary folder outside the checkout. It passes as step 2 of [Prepare and draft](INSTALL-RELEASE-REFERENCE.md#prepare-and-draft) says. A deleted note owes none. An edited note owes none only where its copy at the job's merge base predates the format the builder reads: it lacks a `Required settings:` line or a `## You can adopt` section, or holds a code fence. The session confirms that by reading the base copy before it issues any trial vector, records which in the worklog, and leaves that note's vector out. The block cannot name the trial build, because its tag and commit change, so `--pre-review` does not report it; the pull request body quotes its receipt, and the hosted `docs_check` runs the same build for the shortcut.
 
 No path is ruled out for the script or documentation checks. `test:installed` constructs six fresh installations
 per platform: five sample installs, plus a separate Git-hook install with dependencies. It also upgrades four
@@ -344,7 +356,7 @@ pattern matches the intended file and no other, and run-log checks the tests it 
 test-output hook runs that command as one plain command, so a focused run adds no pipe or redirect of its own.
 
 On the selected native Windows runner, continuous integration runs the five installed samples and real Git-hook observer
-through the two `installed_windows_shard_*` jobs, unless `reach` reports `suites=inert` or a pull request's base is
+through the two `installed_windows_shard_*` jobs, unless `reach` reports `suites=inert` or `suites=notes` or a pull request's base is
 `main` and every changed path is on the skip list (a merge group on `suites=full` always runs them), plus, on the second
 shard, the test files its `Run the hook tests` step lists when the change reaches the hooks. That second shard also runs
 the static checks, the static-check tests, the cap lock tests, the short-name tests and the activation rollback test

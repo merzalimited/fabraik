@@ -1634,12 +1634,13 @@ const matchesPath = ({ prefixes = [], suffixes = [], paths = [] }, path) =>
  * array of `{ argv, owedWhen, notOwedWhen? }` entries. A path matching `owedWhen` owes the check; otherwise one matching
  * `notOwedWhen` does not; otherwise, where `notOwedWhen` exists, it is `uncovered` and owes the check until investigated.
  * `owedWhen: "always"` owes the check on every head. Checks keep block order and paths keep input order.
- * Under `inertRoute` only an entry with an `inert` key owes its check: `true` for any change, a matcher for the paths it matches.
- * @param {string} strategyText @param {string[]} changedPaths @param {boolean} [inertRoute]
+ * Under route `inert` only an entry with an `inert` key owes its check: `true` for any change, a matcher for the paths it matches.
+ * Under route `release-notes` an entry whose `releaseNotesExempt` matcher matches every changed path is not owed; any other entry follows `owedWhen`.
+ * @param {string} strategyText @param {string[]} changedPaths @param {string} [route] the lane route
  * @returns {{ unavailable: string } | { checks: { argv: string[], owed: boolean, owedBy: string[], uncovered: string[] }[] }}
  * @throws {Error} `convergence block: <problem>` for a malformed block or more than one block
  */
-export function owedConvergenceChecks(strategyText, changedPaths, inertRoute = false) {
+export function owedConvergenceChecks(strategyText, changedPaths, route = '') {
   const lines = strategyText.split(/\r?\n/);
   const starts = lines.flatMap((line, index) => (line === CONVERGENCE_FENCE ? [index] : []));
   if (starts.length === 0) return { unavailable: `the testing strategy has no ${CONVERGENCE_FENCE.slice(3)} block` };
@@ -1660,9 +1661,9 @@ export function owedConvergenceChecks(strategyText, changedPaths, inertRoute = f
       const field = `entry ${index + 1}`;
       if (!isRecord(entry)) throw new Error(`convergence block: ${field} must be an object`);
       for (const key of Object.keys(entry)) {
-        if (!['argv', 'owedWhen', 'notOwedWhen', 'inert'].includes(key)) throw new Error(`convergence block: ${field} has unknown key "${key}"`);
+        if (!['argv', 'owedWhen', 'notOwedWhen', 'inert', 'releaseNotesExempt'].includes(key)) throw new Error(`convergence block: ${field} has unknown key "${key}"`);
       }
-      const { argv, owedWhen, notOwedWhen, inert } = entry;
+      const { argv, owedWhen, notOwedWhen, inert, releaseNotesExempt } = entry;
       if (!Array.isArray(argv) || argv.length === 0 || !argv.every((arg) => typeof arg === 'string' && arg !== '')) {
         throw new Error(`convergence block: ${field}.argv must be a non-empty array of non-empty strings`);
       }
@@ -1676,9 +1677,13 @@ export function owedConvergenceChecks(strategyText, changedPaths, inertRoute = f
       const excludes = notOwedWhen === undefined ? null : readMatcher(notOwedWhen, `${field}.notOwedWhen`);
       if (inert !== undefined && inert !== true && !isRecord(inert)) throw new Error(`convergence block: ${field}.inert must be true or a matcher`);
       const inertMatcher = isRecord(inert) ? readMatcher(inert, `${field}.inert`) : null;
-      if (inertRoute) {
+      const exempt = releaseNotesExempt === undefined ? null : readMatcher(releaseNotesExempt, `${field}.releaseNotesExempt`);
+      if (route === 'inert') {
         const owedBy = inert === true ? changedPaths : changedPaths.filter((path) => inertMatcher !== null && matchesPath(inertMatcher, path));
         return { argv, owed: owedBy.length > 0, owedBy, uncovered: [] };
+      }
+      if (route === 'release-notes' && exempt !== null && changedPaths.every((path) => matchesPath(exempt, path))) {
+        return { argv, owed: false, owedBy: [], uncovered: [] };
       }
       if (owes === null) return { argv, owed: true, owedBy: [], uncovered: [] };
       const owedBy = changedPaths.filter((path) => matchesPath(owes, path));
@@ -1690,15 +1695,14 @@ export function owedConvergenceChecks(strategyText, changedPaths, inertRoute = f
 
 /**
  * Reads the testing strategy and the paths the branch changed between the merge base and the lane's pinned head, and
- * derives the owed convergence checks; an absent strategy is `unavailable`, never "nothing owed". Under route `inert` the
- * strategy is the one on fetched main, never the worktree's; any other route reads `<root>/docs/TESTING-STRATEGY.md`.
+ * derives the owed convergence checks; an absent strategy is `unavailable`, never "nothing owed". Under route `inert` or
+ * `release-notes` the strategy is the one on fetched main, never the worktree's; any other route reads `<root>/docs/TESTING-STRATEGY.md`.
  * Every Git read runs under the scrubbed `gitEnv`, so a replacement object cannot shrink the changed paths.
  * @param {string} root @param {string} base @param {NodeJS.ProcessEnv} gitEnv @param {Lane} lane
  */
 function readOwedConvergenceChecks(root, base, gitEnv, lane) {
-  const inertRoute = lane.route === 'inert';
   let strategy;
-  if (inertRoute) {
+  if (lane.route === 'inert' || lane.route === 'release-notes') {
     const spec = `${lane.productMain}:${STRATEGY_PATH}`;
     if (gitRun(root, gitEnv, ['cat-file', '-e', spec]) === null) return { unavailable: `${STRATEGY_PATH} is absent on fetched main` };
     strategy = gitRun(root, gitEnv, ['show', spec]);
@@ -1714,7 +1718,7 @@ function readOwedConvergenceChecks(root, base, gitEnv, lane) {
   }
   const changed = gitRun(root, gitEnv, ['diff', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', base, lane.head]);
   if (changed === null) throw new InputError(`unreadable changed paths between ${shortHead(base)} and ${shortHead(lane.head)}`);
-  return owedConvergenceChecks(strategy, changed.split('\0').filter((path) => path !== ''), inertRoute);
+  return owedConvergenceChecks(strategy, changed.split('\0').filter((path) => path !== ''), lane.route);
 }
 
 /**

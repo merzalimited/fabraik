@@ -32,7 +32,7 @@ On the private same-repository route, `LINUX_TEST_RUNNER` selects `reach`, both 
 `quality_shard_2`), both Linux installed shards (`installed_linux_shard_1` and `installed_linux_shard_2`), the
 `docs_check` job and the final `test` job. On a ready pull request, `reach` validates it before checkout or
 classification. Both quality shards wait for `reach`, and the first skips the site package install and type check only
-when `reach` reports `site=false`. When `reach` reports `suites=inert`, only `reach`, `docs_check` and `test` run, as
+when `reach` reports `site=false`. When `reach` reports `suites=inert` or `suites=notes`, only `reach`, `docs_check` and `test` run, as
 [Which suites run where](TESTING-STRATEGY.md#6-which-suites-run-where) says. [Testing
 strategy](TESTING-STRATEGY.md#6-which-suites-run-where)
 
@@ -73,7 +73,7 @@ procedure. Selecting Windows laptop routing changes Windows Server coverage to W
 Mac route replaces hosted macOS coverage with the guest's macOS release. Record the actual operating-system release in
 each run; the hosted `windows-latest` and `macos-latest` images can change. The default merge-result checkout, action
 pins, job commands, draft behavior, cancellation, read-only workflow token and non-persisted checkout credentials remain
-the workflow contracts. The final `test` requires successful reach and, unless `reach` reports `suites=inert` as [Which
+the workflow contracts. The final `test` requires successful reach and, unless `reach` reports `suites=inert` or `suites=notes` as [Which
 suites run where](TESTING-STRATEGY.md#6-which-suites-run-where) says, all eight shard jobs: both quality shards, both
 Linux installed shards, both macOS installed shards, and a Windows shard pair that either succeeded or, on a pull
 request only, was skipped because `reach` said Windows was not reached; a reached hook-test step that fails fails the
@@ -166,7 +166,7 @@ probe passes. [Queue delivery card #1332](https://github.com/zaingulel/fabraik/i
    both distinct synthetic group revisions and their `merge_group` runs. For each group, require
    an accepted `test` and an accepted, runner-free `sweep-scope` skip
    on that group's revision. Record run and job links and conclusions for every job; record actual runner labels and images for each
-   job that ran, which on `suites=inert` are `reach`, `docs_check` and `test`, with every shard job's conclusion `skipped`,
+   job that ran, which on `suites=inert` or `suites=notes` are `reach`, `docs_check` and `test`, with every shard job's conclusion `skipped`,
    and on `suites=full` are `reach`, all eight shard jobs and `test`, a merge group on `suites=full` always running both
    Windows shards; require GitHub-hosted runners for all executed jobs and retain the successful Windows hook step on the group that reaches it.
    [Merge group workflow event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group) ·
