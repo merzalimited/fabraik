@@ -976,6 +976,22 @@ test("the testing strategy's convergence block names exactly the convergence tab
 });
 
 // new behaviour
+test('the convergence block owes only the documentation lint for a change made only of Markdown release notes', async () => {
+  const strategy = readFileSync('docs/TESTING-STRATEGY.md', 'utf8');
+  // Imported at run time, through unknown, so the type check passes before the export exists.
+  const { owedConvergenceChecks } = /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[], route: string) => { checks: { argv: string[], owed: boolean }[] } }} */ (
+    /** @type {unknown} */ (await import('./job-evidence.mjs')));
+  const owes = (paths, route) => Object.fromEntries(owedConvergenceChecks(strategy, paths, route).checks
+    .filter(({ argv }) => ['lint', 'test:scripts', 'lint:docs'].includes(argv[2])).map(({ argv, owed }) => [argv.join(' '), owed]));
+  assert.deepEqual(owes(['docs/releases/v9.9.9.md'], 'release-notes'),
+    { 'npm run lint': false, 'npm run test:scripts': false, 'npm run lint:docs': true }, 'a Markdown note owes only the documentation lint');
+  assert.deepEqual(owes(['docs/releases/v9.9.9.md', 'docs/releases/draft.txt'], 'release-notes'),
+    { 'npm run lint': true, 'npm run test:scripts': true, 'npm run lint:docs': true }, 'a text note keeps every check');
+  assert.deepEqual(owes(['docs/releases/v9.9.9.md', 'docs/note.md'], 'inert'),
+    { 'npm run lint': false, 'npm run test:scripts': true, 'npm run lint:docs': true }, 'an inert change keeps its inert keys');
+});
+
+// new behaviour
 test('the convergence block owes lint for every path lint can read', async () => {
   const strategy = readFileSync('docs/TESTING-STRATEGY.md', 'utf8');
   // Imported at run time, through unknown, so the type check passes before the export exists.
