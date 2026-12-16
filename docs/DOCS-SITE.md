@@ -17,14 +17,14 @@ The shared site also builds standalone product documentation without the Fabraik
 
 | Home | Responsibility |
 |---|---|
-| [docs-site/docusaurus.config.mjs](../docs-site/docusaurus.config.mjs) | The rendered set (the profile's documents and the exclude list), routes, the site's title and address and the brand folder served at the root, the logo and icons, all from the profile, the Mermaid theme, the workflow-only Markdown preprocessor that adds the vendored `pr` skill diagram's title, description and text equivalent and shows the pull request template's comment guidance on its page as marked blocks, the search item, the plugin that generates the build facts, the sidebar generator that names each skill by its folder, the front matter label that names each vendored skill's `SKILL.md` by its folder in Previous and Next, the agents-note places read from the profile's sidebar and groups, the light and dark code colour themes, adjusted for contrast, the remark plugin that puts a swatch before each inline-code hex colour, and the strict link, anchor and Markdown-link settings that fail the build. |
-| [docs-site/sidebars.mjs](../docs-site/sidebars.mjs) and [sidebar-places.mjs](../docs-site/sidebar-places.mjs) | The one sidebar, read from the profile's `sidebar` key: its groups and their order, which pagination follows. Its helpers list a `releaseNotes` item's folder newest first, which is `docs/releases` here, and find each top-level page of an `unplaced` item's folder that no item places, which shows in that item's group, Other documents here. |
-| [docs-site/rule-source.mjs](../docs-site/rule-source.mjs) and [the source notes component](../docs-site/src/theme/DocItem/Content/index.js) | The one mapping from a rendered page to its source notes, and the notes themselves: on the pages of the groups the profile's `agentsNoteGroups` names, which are Rules for agents, Skills, Seats and Templates here, the banner that opens the page names the paths agents read it from and the original to edit; every other page, and every vendored skill page, ends with a link to its source file, which is its `src/` original where the canonical repository's commit holds the shared file only there. The component only passes in the page, the build's source address and the fields the file's source notes plugin gives it from the rendered pages. |
+| [docs-site/docusaurus.config.mjs](../docs-site/docusaurus.config.mjs) | The rendered set (the profile's documents and the exclude list), routes, the site's title and address and the brand folder served at the root, the logo and icons, all from the profile, the Mermaid theme, the search item, the plugin that generates the build facts, the sidebar generator that names each skill by its folder, the front matter label that names each vendored skill's `SKILL.md` by its folder in Previous and Next, the agents-note places read from the profile's sidebar and groups, the light and dark code colour themes, adjusted for contrast, the remark plugin that puts a swatch before each inline-code hex colour, the workflow-only remark plugin that sends a link to a repository file the site does not render to its GitHub copy, and the strict link, anchor and Markdown-link settings that fail the build. |
+| [docs-site/sidebars.mjs](../docs-site/sidebars.mjs) and [sidebar-places.mjs](../docs-site/sidebar-places.mjs) | The one sidebar, read from the profile's `sidebar` key: its groups and their order, which pagination follows. Its helpers list a `releaseNotes` item's folder newest first, which is `docs/releases` here, and find each top-level page of an `unplaced` item's folder that no item places. Both leave out a file the profile's `documents` does not select. |
+| [docs-site/rule-source.mjs](../docs-site/rule-source.mjs) and [the source notes component](../docs-site/src/theme/DocItem/Content/index.js) | The one mapping from a rendered page to its source notes, and the notes themselves: on the pages of the groups the profile's `agentsNoteGroups` names, which are none here, the banner that opens the page names the paths agents read it from and the original to edit; every other page, and every vendored skill page, ends with a link to its source file, which is its `src/` original where the canonical repository's commit holds the shared file only there. The component only passes in the page, the build's source address and the fields the file's source notes plugin gives it from the rendered pages. |
 | [docs-site/docusaurus.config.js](../docs-site/docusaurus.config.js) | Loads the shared configuration for Fabraik's site. It preserves the guide and reference addresses, adds the Reference menu and loads the reference-table data and stylesheet. |
-| [docs-site/src/css/custom.css](../docs-site/src/css/custom.css) | Maps the design-system tokens onto the generator theme and Pagefind, loads the self-hosted text font, and styles the type scale, the navbar rule, the sidebar active item, the site-wide focus outline, the prose width, the landing page, the banner, the release notice, the source line, the pull request template's guidance blocks, the search control, the search marker's landing offset, the build footer and the colour swatch. |
+| [docs-site/src/css/custom.css](../docs-site/src/css/custom.css) | Maps the design-system tokens onto the generator theme and Pagefind, loads the self-hosted text font, and styles the type scale, the navbar rule, the sidebar active item, the site-wide focus outline, the prose width, the landing page, the banner, the release notice, the source line, the search control, the search marker's landing offset, the build footer and the colour swatch. |
 | `.agents/docs-site.json` and [docs-site/site-profile.mjs](../docs-site/site-profile.mjs) | The values that belong to the repository, and the one reader that checks them and refuses a bad value by field. [The site profile](#the-site-profile) lists each key. |
 | [docs-site/build.mjs](../docs-site/build.mjs), [releases.mjs](../docs-site/releases.mjs) and [build-facts.mjs](../docs-site/build-facts.mjs) | `docs:build`: reads the profile, then the release facts, or a local build's commit alone, their checks and display text, the published-release read the catalog step uses, and the release addresses, which extend the profile's site address. It runs the generator, the page checks and the search index in that order. |
-| [docs-site/page-checks.mjs](../docs-site/page-checks.mjs) | The check of each built page other than the 404 page: one sidebar link marked current, at the page's own address; the desktop "On this page" links match its h2 and h3 headings in order; every code block sits inside the theme code-block container; and, in workflow builds, the pull request template's page shows at least one guidance block, each holding text besides its label. `docs-site/build.mjs` runs it after the generator and before the search index, and `docs-site/search.mjs` counts pages through its `builtPages`. |
+| [docs-site/page-checks.mjs](../docs-site/page-checks.mjs) | The check of each built page other than the 404 page: one sidebar link marked current, at the page's own address; the desktop "On this page" links match its h2 and h3 headings in order; and every code block sits inside the theme code-block container. `docs-site/build.mjs` runs it after the generator and before the search index, and `docs-site/search.mjs` counts pages through its `builtPages`. |
 | [docs-site/preview.mjs](../docs-site/preview.mjs) | The last step of `docs:preview`, after the build: serves the built `docs-site/build/` through serve-handler, with the options `docusaurus serve` uses for this site, on a free local port assigned at start, and prints the address. |
 | [docs-site/build-releases.mjs](../docs-site/build-releases.mjs) and [release-catalog.mjs](../docs-site/release-catalog.mjs) | The workflow's two release steps: build each release site the host lacks, and print the published tags as a job output. |
 | [docs-site/search.mjs](../docs-site/search.mjs) and [the search bar component](../docs-site/src/theme/SearchBar/index.js) | The Pagefind index built after the generator over the content [the source notes component](../docs-site/src/theme/DocItem/Content/index.js) marks, which leaves out the release notice and the source line, and which the build refuses unless it holds every page `builtPages` in `docs-site/page-checks.mjs` lists, which is every page but the 404 page, each opening with its titled section, and the search item in the navigation. |
@@ -34,7 +34,7 @@ The shared site also builds standalone product documentation without the Fabraik
 | [The Mermaid wrapper](../docs-site/src/theme/Mermaid/index.js) | Mounts each diagram afresh when the colour mode changes, so every diagram renders on a first load in either mode. |
 | [The MDX components wrapper](../docs-site/src/theme/MDXComponents.js) | Makes every markdown table keyboard-focusable, so one that scrolls inside its column can be scrolled from the keyboard. |
 | [docs-site/package.json](../docs-site/package.json) and its lockfile | Pinned generator dependencies, the self-hosted text font package, overrides, the `build` and `serve` scripts and the browser targets the client build needs. |
-| [docs/brand/](brand/README.md) | The folder this repository's profile names as `brand.folder`: the logo and icon files the site serves at its root, and the rules for using them. |
+| [docs/brand/](BRAND.md) | The folder this repository's profile names as `brand.folder`: the logo and icon files the site serves at its root, and the rules for using them. |
 | [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) and [DESIGN-SYSTEM-SITE.md](DESIGN-SYSTEM-SITE.md) | The tokens, their mapping onto the generator theme and Pagefind, and the navbar, logo, icon, banner, release notice, source line, search, footer, reference table, sidebar, prose-width, type scale, focus outline, code-theme, diagram and landing page patterns. |
 
 [The design system](DESIGN-SYSTEM-SITE.md#component-patterns) owns the appearance and component patterns.
@@ -59,9 +59,9 @@ Git ignores `docs-site/build/` and `docs-site/.docusaurus/`, which hold disposab
 homes are the repository documents themselves, not generated HTML. Existing output does not prove that a failed build
 produced a current page. [Testing strategy](TESTING-STRATEGY.md#1-the-decision-path) treats the command's status as
 authoritative. The generator fails the build on any link, anchor or Markdown link between rendered documents that does
-not resolve. The site leaves out one vendored skill whose upstream link has no target here.
+not resolve.
 
-The site serves every file in the brand folder the profile names, `docs/brand/` here, at its root, the folder's `README.md` included. It does so because the config sets `staticDirectories` to that folder. The logo and icons therefore load
+The site serves every file in the brand folder the profile names, `docs/brand/` here, at its root. It does so because the config sets `staticDirectories` to that folder, and the profile reader refuses a Markdown file in that folder. The logo and icons therefore load
 from addresses such as `/favicon.svg`.
 [The design system](DESIGN-SYSTEM-SITE.md#component-patterns) names the five files the pages use.
 
@@ -94,6 +94,14 @@ has a site, the menu says so. The menu marks the current site's entry. Search le
 design system](DESIGN-SYSTEM-SITE.md#component-patterns) holds each exact sentence. File links on rendered documents and
 reference pages point at the release tag in a release site. In any other build they point at the build's commit.
 
+## What the site publishes
+
+The profile's `documents` list names each page the site renders, file by file, and the release notes from `v0.20.0`
+onward that name a stable release. A new file under `docs/` stays unpublished until someone adds it to the list, and a
+prerelease note is never published. The sidebar places each page by hand and holds no group for unplaced pages. A link
+from a rendered page to another repository file, such as a script, a skill or a record, opens that file on GitHub at the
+build's release tag or commit. A link to a file that does not exist there fails the build.
+
 ## The site profile
 
 `.agents/docs-site.json` holds the values that belong to one repository, so no file under `docs-site/` names any of them.
@@ -106,11 +114,11 @@ not JSON, a key not listed and a missing key. A refusal names the profile and th
 | `title` | The site's name: the page title and the navbar logo link's accessible name. | An empty or non-text value. |
 | `url` | The site's address, which each release site's address extends. | Anything but an `https:` origin: a path, query or credentials, or another scheme. |
 | `repository` | The GitHub `owner/name` that source links, commit links and the release list name. | A value that is not `owner/name`, or whose name is `.` or `..`. |
-| `brand.folder` | The folder of brand files, served at the site's root. | A path that is not a relative folder of plain segments (no empty, `.` or `..` segment, no backslash, no leading slash), or a folder that is absent or whose real path leaves the repository. A standalone build refuses special files under the brand folder. It accepts a symbolic link only if it resolves to a regular file inside the resolved brand folder. |
+| `brand.folder` | The folder of brand files, served at the site's root. | A path that is not a relative folder of plain segments (no empty, `.` or `..` segment, no backslash, no leading slash), or a folder that is absent or whose real path leaves the repository. It also refuses a folder holding a Markdown file, which the site would publish as a plain file. A standalone build refuses special files under the brand folder. It accepts a symbolic link only if it resolves to a regular file inside the resolved brand folder. |
 | `brand.logo` | The logo's `light` and `dark` file names in that folder. | A name that has a slash, `#` or `?` or is `.` or `..`, or a file that is not a regular file inside the folder. |
 | `brand.icons` | The icon links of every page head, in the listed order: each has `rel` (`icon` or `apple-touch-icon`) and `file`, and may have `type` and `sizes`. | Another `rel`, a `type` that is not an `image/` media type, `sizes` that are not like `32x32`, a file name that has a slash, `#` or `?` or is `.` or `..`, or a file that is not a regular file inside the folder. |
 | `documents` | The globs of the documents the site renders. | An empty list, a repeated glob, or a glob with a leading slash, a backslash or a `..` segment. A standalone build also refuses a match that fails to resolve to a regular file inside the worktree. |
-| `sidebar` | The one sidebar, in the generator's item form, with two more item types: `releaseNotes` lists a folder's top-level pages newest release first, and `unplaced` is a collapsed group, with its `label`, of that folder's top-level pages no other item places, left out when none remain. Both take a `dirName`. | An entry that is neither a document id nor an item with a type, an `unplaced` item without a label, or a `dirName` that is not an existing folder of plain segments inside the repository. A `releaseNotes` file not named after a release tag fails the build when it reads the folder. |
+| `sidebar` | The one sidebar, in the generator's item form, with two more item types: `releaseNotes` lists a folder's top-level pages newest release first, and `unplaced` is a collapsed group, with its `label`, of that folder's top-level pages that `documents` selects and no other item places, left out when none remain. Both take a `dirName`. | An entry that is neither a document id nor an item with a type, an `unplaced` item without a label, or a `dirName` that is not an existing folder of plain segments inside the repository. A `releaseNotes` file not named after a release tag fails the build when it reads the folder. |
 | `agentsNoteGroups` | The labels of the top-level sidebar groups whose pages open with the agents note. | A repeated label, or one that is not the label of a top-level group of the sidebar. |
 | `releasesWithoutSite` | Optional. The published releases that get no release site, each with its `tag` and the `reason` its own tree cannot build one. The build leaves each out of the Releases menu and out of the release sites the deploy job checks; its release notes stay listed. | A value that is not a list, an entry with a key other than `tag` and `reason` or without one of them, a `tag` that is not a release tag, an empty or blank `reason`, or a tag named twice. |
 
@@ -181,8 +189,9 @@ code. It also refuses any local image or link target holding `!`, written plainl
 would decode such a target and hand it to webpack as loader syntax. The build refuses any local target with malformed
 percent-encoding too. A target counts as local when the generator judges it local. The refusal therefore also covers
 targets written with a scheme or starting with `//` that the generator still treats as local. Raw HTML in them reaches
-readers' browsers. The build copies the scripts and workflow files that rendered documents link onto the
-site. A reader can therefore open them there without repository permission.
+readers' browsers. In a workflow build, a relative Markdown link to a committed file the site does not render opens that file on
+GitHub at the build's commit or release tag. A local image target, and every local link in a standalone product build, is
+still copied onto the site.
 
 The publisher builds each release site once, from the release's own tree, on the first eligible push after you
 publish the release. The inventory job lists the successful preview deployments the host already serves. The build job
@@ -289,11 +298,9 @@ the approved hosting workflow runs only after publication to `main`. [Coding sta
 economics.
 
 [docs-site.test.mjs](../scripts/lib/docs-site.test.mjs) holds the site project's cases, all in process except the two preview cases and the two docs open cases. The config case imports the site config and asserts the strict link, anchor and Markdown-link settings
-and the include and exclude lists. The include list is the profile's documents. It
-requires the rendered set to include the pull request template from `.github/`,
-because rendered documents link it. The build fails on a broken Markdown link. The template carries no front matter,
-since GitHub pastes it into every pull request body. So the front matter function gives that page its title, and the
-case asserts it. It also asserts the Mermaid theme, the brand static directory and the front matter function. It
+and the include and exclude lists. The include list is the profile's documents, and the case requires it to be exactly the public document patterns,
+with no `.claude/skills` pattern. The exclude list holds only the generator's underscore files. The case also asserts
+the Mermaid theme, the brand static directory and the front matter function, which leaves a file without front matter untitled. It
 requires each icon and logo path to name a file in the brand folder the profile names, `docs/brand/`. It also requires the Reference menu, the search item,
 and the Pagefind script and stylesheet. The swatch case runs the configured remark plugin over a parsed fixture and
 asserts each hex colour in inline code is wrapped with a swatch before it, and that the stylesheet keeps the pair on one
@@ -307,14 +314,17 @@ image, link and definition targets holding `!`, plain or percent-encoded, and a 
 the plugin to refuse each one and name the file. A lockfile case requires the overrides and every resolved copy of
 tinypool and serialize-javascript to stay at their patched versions. The rule-source cases call the path mapping and
 require a damaged manifest to fail. They also walk the real tree and require that every edit path the banner names
-exists. Another walks every rendered page. It requires the banner on exactly the pages of the Rules for agents, Skills,
-Seats and Templates groups. It requires the source line on every other page and every vendored skill page, and a sidebar
-without one of those groups to fail. A third builds a rule page, an ordinary page and a vendored skill page with a
-stand-in for React. It requires the banner and the source line exactly where those notes say, the source line linking
-the page's file. Only the build covers the theme component itself. The profile case writes temporary repository roots. It requires the reader to refuse, naming the field, an absent file, text that is not JSON and an unknown or missing key. It also requires a refusal for each hostile value of the keys [The site profile](#the-site-profile) lists. A brand folder that climbs out with `..` or links outside the root counts as one. Four page-check cases write built pages in the generator's own markup
+exists. Another walks every rendered page. It requires no banner on any page and the source line on each. A third places
+an agents note by hand, then builds a rule page, an ordinary page and a vendored skill page with a stand-in for React.
+It requires the banner and the source line exactly where those notes say, the source line linking the page's file. Only the build covers the theme component itself. The profile case writes temporary repository roots. It requires the reader to refuse, naming the field, an absent file, text that is not JSON and an unknown or missing key. It also requires a refusal for each hostile value of the keys [The site profile](#the-site-profile) lists. A brand folder that climbs out with `..` or links outside the root counts as one. Three page-check cases write built pages in the generator's own markup
 into a temporary folder. The first requires such pages to pass and the 404 page to be left out. The second requires each broken marker to fail its page by address. The broken markers are no current link, a current link at another address and two current links. They also include a missing or misordered "On this page" entry, a list on a page without headings and a bare `pre` in the content. The
-third requires one error to name every failing page and no passing one. The fourth requires the pull request template's page to fail when it shows no guidance block or a block holding only its label. Further cases cover the release facts, the release builds and the search index's page count against every page but the 404 page. They also cover the reference tables and their sections, and each reference page's place as a document in the sidebar at its menu address. Others cover links from included pages to
-GitHub copies of documents the site shows. Two preview cases run the real `docs-site/preview.mjs` as its own process, each in
+third requires one error to name every failing page and no passing one. Further cases cover the release facts, the release builds and the search index's page count against every page but the 404 page. They also cover the reference tables and their sections, and each reference page's place as a document in the sidebar at its menu address. Others cover links from included pages to
+GitHub copies of documents the site shows. Two link plugin cases require a link to a repository file or folder the site
+does not render to open its GitHub copy at the build's commit or release tag, and a link outside the repository, an
+encoded escape, an absolute or schemed link, a missing file and a rendered page to stay as written. Three cases keep
+the publication boundary: the rendered set is exactly the public documents and the stable release notes, the profile
+has no `unplaced` item and no pattern that matches a new `docs/` file or a prerelease note, and the profile reader refuses a Markdown file in the brand folder. One case requires a workflow site to render the pull request template and every skill as written,
+with the generator's own exclude list, no Markdown preprocessor and no template title. Two preview cases run the real `docs-site/preview.mjs` as its own process, each in
 a fresh tree. The first starts two previews together and checks that each prints its own address on its own port. A
 stand-in serve-handler echoes each request back with the serving options, including its own tree's `docs-site/build/`. The second
 case passes an argument and checks for exit status 2, empty stdout and a usage message on stderr.
@@ -328,8 +338,8 @@ Six cases cover the sidebar and the code colours:
 - `the sidebar expands release notes and unplaced pages from any folder` calls `expandSidebar` on fake folders. It
   requires each `releaseNotes` and `unplaced` item to expand from the folder it names, and a misnamed release file to
   fail.
-- `the sidebar lists the release notes on disk newest first` compares the Records group with the files in
-  `docs/releases`.
+- `the sidebar lists the published release notes newest first` compares the Release notes group with the stable notes
+  from `v0.20.0` in `docs/releases`.
 - `the sidebar names each skill by its folder and leaves other folders as generated` runs the sidebar generator on
   fake folders. It also requires a skill folder without `SKILL.md`, or one already linked to a page, to fail.
 - `code colours reach 4.5:1 on their own background in both modes` checks the plain colour and every token colour

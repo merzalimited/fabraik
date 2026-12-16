@@ -99,12 +99,6 @@ async function main() {
     allowEmpty: STAGED,
   });
 
-  // The installer carries this command without Fabraik's site scanner.
-  if (indexedFiles.includes('scripts/lib/doc-lint-site.mjs')) {
-    const { publishedLinkErrors } = await import('./lib/doc-lint-site.mjs');
-    errors.push(...await publishedLinkErrors({ root: ROOT, files, resolutionFiles, read: readContent }));
-  }
-
   for (const a of advisories) console.log(`⚠ ${a}`);
   for (const e of errors) console.error(e);
 

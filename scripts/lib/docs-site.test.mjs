@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
 import { registerHooks } from 'node:module';
@@ -690,7 +690,56 @@ test('navbar title stays visually hidden and available to assistive technology',
   assert.doesNotMatch(body, /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|content-visibility\s*:\s*hidden)\s*(?:!\s*important\s*)?(?:;|$)/i, 'the title remains available to assistive technology');
 });
 
-test('site config keeps strict link checks and renders each skill once', async () => {
+// The public user documents, written out by hand: the site renders these and nothing else but the stable release notes.
+const PUBLIC_DOCUMENTS = [
+  'README.md',
+  'GLOSSARY.md',
+  'docs/GETTING-STARTED.md',
+  'docs/INSTALL.md',
+  'docs/INSTALL-CHECK.md',
+  'docs/INSTALL-DOC-ROUTE.md',
+  'docs/INSTALL-DOCS-SITE.md',
+  'docs/INSTALL-EVIDENCE.md',
+  'docs/INSTALL-HOME-CHIEF.md',
+  'docs/INSTALL-INIT-REFERENCE.md',
+  'docs/INSTALL-ISSUE-TYPES.md',
+  'docs/INSTALL-QUEUE-PANEL.md',
+  'docs/INSTALL-RELEASE-REFERENCE.md',
+  'docs/INSTALL-RUNTIME-TRUST.md',
+  'docs/INSTALL-SETTINGS-REFERENCE.md',
+  'docs/INSTALL-SETUP.md',
+  'docs/INSTALL-UPDATE.md',
+  'docs/INSTALL-WORKFLOW.md',
+  'docs/QUEUE-PANEL.md',
+  'workflow/AI-WORKFLOW.md',
+  'workflow/AI-WORKFLOW-board.md',
+  'workflow/AI-WORKFLOW-enforcement.md',
+  'workflow/AI-WORKFLOW-evidence.md',
+  'workflow/AI-WORKFLOW-job.md',
+  'workflow/AI-WORKFLOW-runtimes.md',
+  'workflow/AI-WORKFLOW-seats.md',
+  'docs-site/fabraik-reference/what-ships.mdx',
+  'docs-site/fabraik-reference/seat-models.mdx',
+  'docs-site/fabraik-reference/settings-keys.mdx',
+];
+// The stable release notes from v0.20.0 are published; the patterns match digits only, so no prerelease note matches.
+const PUBLISHED_RELEASE_PATTERNS = ['docs/releases/v0.[2-9][0-9].+([0-9]).md', 'docs/releases/v0.[1-9][0-9]+([0-9]).+([0-9]).md', 'docs/releases/v[1-9]*([0-9]).+([0-9]).+([0-9]).md'];
+const PUBLIC_DOCUMENT_PATTERNS = [...PUBLIC_DOCUMENTS, ...PUBLISHED_RELEASE_PATTERNS];
+
+// The release notes on disk named after a stable release from v0.20.0, newest first, by numeric comparison.
+function publishedReleaseNotes() {
+  const stable = readdirSync(path.join(root, 'docs/releases'))
+    .flatMap((file) => {
+      const match = /^v(\d+)\.(\d+)\.(\d+)\.md$/.exec(file);
+      return match ? [{ file: `docs/releases/${file}`, version: match.slice(1).map(Number) }] : [];
+    })
+    .filter(({ version: [major, minor] }) => major > 0 || minor >= 20);
+  return stable
+    .sort((a, b) => b.version[0] - a.version[0] || b.version[1] - a.version[1] || b.version[2] - a.version[2])
+    .map(({ file }) => file);
+}
+
+test('site config keeps strict link checks and selects exactly the public documents', async () => {
   const config = await canonicalConfig();
   const sitePackage = JSON.parse(readFileSync(path.join(root, 'docs-site/package.json'), 'utf8'));
   const presetOptions = config.presets[0][1];
@@ -706,32 +755,14 @@ test('site config keeps strict link checks and renders each skill once', async (
   assert.equal(presetOptions.pages, false);
   assert.equal(Reflect.get(config, 'trailingSlash'), undefined);
 
-  assert.deepEqual(include, [
-    'README.md',
-    'AGENTS.md',
-    'GLOSSARY.md',
-    '.agents/REPOSITORY.md',
-    'docs/**/*.md',
-    'workflow/*.md',
-    'docs-site/fabraik-reference/*.mdx',
-    '.agents/skills/**/*.md',
-    '.claude/agents/*.md',
-    '.githooks/README.md',
-    '.agents/DOCUMENTATION.md',
-    '.agents/GUARD-LOOSENINGS.md',
-    '.agents/templates/**/*.md',
-    '.github/pull_request_template.md',
-  ]);
-  assert.ok(include.every((pattern) => !pattern.includes('.claude/skills')), 'each skill renders from .agents/skills only');
-  assert.ok((await siteRenderedSet()).rendered.includes('.github/pull_request_template.md'), 'the pull request template is rendered because four documents link it and a broken Markdown link fails the build');
-  for (const pattern of ['.agents/skills/accessibility-review/**', '**/_*.{js,jsx,ts,tsx,md,mdx}', '**/_*/**']) {
+  assert.deepEqual([...include].sort(), [...PUBLIC_DOCUMENT_PATTERNS].sort(), 'include selects exactly the public documents and the stable release note patterns');
+  for (const pattern of ['**/_*.{js,jsx,ts,tsx,md,mdx}', '**/_*/**']) {
     assert.ok(exclude.includes(pattern), `exclude holds ${pattern}`);
   }
 
   const parse = (frontMatter, filePath = 'docs/x.md') => config.markdown.parseFrontMatter({ filePath, fileContent: '', defaultParseFrontMatter: async () => ({ frontMatter }) });
   assert.deepEqual((await parse({ tags: 'a, b', title: 't' })).frontMatter, { title: 't' });
   assert.deepEqual((await parse({ tags: ['a'], title: 't' })).frontMatter, { title: 't' });
-  assert.deepEqual((await parse({}, path.join(root, '.github/pull_request_template.md'))).frontMatter, { title: 'Pull request template' }, 'the template, which carries no front matter, is titled by the site');
   assert.deepEqual((await parse({})).frontMatter, {}, 'another file without front matter stays untitled');
 
   assert.equal(sitePackage.scripts.build, 'docusaurus build');
@@ -760,113 +791,6 @@ test('site config keeps strict link checks and renders each skill once', async (
   const loaded = (entries, key) => entries.map((entry) => (typeof entry === 'string' ? entry : entry[key]));
   assert.ok(loaded(config.scripts ?? [], 'src').includes('/pagefind/pagefind-component-ui.js'), 'the site loads the Pagefind component script');
   assert.ok(loaded(config.stylesheets ?? [], 'href').includes('/pagefind/pagefind-component-ui.css'), 'the site loads the Pagefind component stylesheet');
-});
-
-test('markdown preprocessor gives the vendored pr skill diagram its text equivalent on that page only', async () => {
-  const config = await canonicalConfig();
-  const prPath = path.join(root, '.agents/skills/pr/SKILL.md');
-  const prContent = readFileSync(prPath, 'utf8');
-  const preprocess = (filePath, fileContent) => config.markdown.preprocessor({ filePath, fileContent });
-
-  const withText = prContent
-    .replace(
-      'sequenceDiagram\n',
-      'sequenceDiagram\n'
-        + '    accTitle: Example sequence diagram: a command from the user to the daemon\n'
-        + '    accDescr: The user chooses a command in the UI, the UI sends the expanded prompt to the daemon, and the daemon streams the result back to the UI.\n',
-    )
-    .replace(
-      '    Daemon-->>UI: stream result\n```\n',
-      '    Daemon-->>UI: stream result\n```\n\n'
-        + 'In words: the user chooses a command in the UI, the UI sends the expanded prompt to the daemon, and the daemon streams the result back to the UI.\n',
-    );
-  assert.notEqual(withText, prContent);
-  assert.equal(preprocess(prPath, prContent), withText);
-
-  const upstreamPath = path.join(root, '.agents/upstream/mattpocock-skills/pr/SKILL.md');
-  const upstreamContent = readFileSync(upstreamPath, 'utf8');
-  assert.equal(upstreamContent, prContent);
-  assert.equal(preprocess(upstreamPath, upstreamContent), upstreamContent);
-
-  assert.throws(
-    () => preprocess(prPath, prContent.replace('stream result', 'return result')),
-    (error) => error instanceof Error && error.message.includes('.agents/skills/pr/SKILL.md'),
-  );
-});
-
-// The markup the preprocessor wraps each template comment's guidance in, written out here rather than imported.
-const templateGuidanceOpen = '<div class="template-guidance" role="note">\n<p class="template-guidance-label">Guidance, hidden on GitHub</p>\n\n';
-const templateGuidanceClose = '\n\n</div>\n';
-
-test('markdown preprocessor shows the pull request template comment guidance on that page only', async () => {
-  const { config, rendered } = await siteRenderedSet();
-  const preprocess = (filePath, fileContent) => config.markdown.preprocessor({ filePath, fileContent });
-  const templatePath = path.join(root, '.github/pull_request_template.md');
-
-  const fixture = '<!-- One line. -->\n\n## Merge Danger\n\n<!-- Two\n\n~~~text\nReview: x\n~~~\n\n| Field | Value |\n|---|---|\n| a | b |\n-->\nUndo:\n';
-  assert.equal(
-    preprocess(templatePath, fixture),
-    templateGuidanceOpen + 'One line.' + templateGuidanceClose + '\n\n## Merge Danger\n\n' + templateGuidanceOpen + 'Two\n\n~~~text\nReview: x\n~~~\n\n| Field | Value |\n|---|---|\n| a | b |' + templateGuidanceClose + '\nUndo:\n',
-  );
-  assert.equal(preprocess(path.join(root, 'docs/x.md'), fixture), fixture);
-
-  const output = preprocess(templatePath, readFileSync(templatePath, 'utf8'));
-  assert.equal(output.split(templateGuidanceOpen).length - 1, 10, 'each of the template\'s ten comments is shown');
-  assert.ok(!output.includes('<!--') && !output.includes('-->'), 'no comment opener or closer remains');
-  const danger = output.indexOf('## Merge Danger');
-  const answers = output.indexOf('The two answers the review tier was chosen from');
-  const undo = output.indexOf('\nUndo:');
-  assert.ok(danger !== -1 && danger < answers && answers < undo, 'the Merge Danger guidance stays in its place');
-  const reviewStart = output.indexOf('## Review\n');
-  const slot = output.indexOf('\nReview: tier= rounds=');
-  assert.ok(reviewStart !== -1 && slot !== -1, 'the Review section and its slot line are found');
-  const positions = [
-    'title="Review line, base form"',
-    'title="Review line, add-on form"',
-    '| `deferred` |',
-    '| `greptile_true` |',
-    'did not look, never that it found the change clean.',
-  ].map((needle) => output.indexOf(needle, reviewStart));
-  assert.ok(positions.every((position) => position !== -1 && position < slot), 'the Review guidance lies before the slot line');
-  assert.ok(output.lastIndexOf(templateGuidanceClose, slot) > Math.max(...positions), 'a guidance block closes before the slot line');
-
-  for (const file of rendered.filter((name) => name !== '.github/pull_request_template.md' && name !== '.agents/skills/pr/SKILL.md')) {
-    const content = readFileSync(path.join(root, file), 'utf8');
-    assert.equal(preprocess(path.join(root, file), content), content, `${file} is returned unchanged`);
-  }
-});
-
-test('markdown preprocessor refuses a pull request template comment it cannot show', async () => {
-  const { config } = await siteRenderedSet();
-  const templatePath = path.join(root, '.github/pull_request_template.md');
-  for (const fileContent of ['## Summary\n\n<!-- never closed\n', '## Summary\n\nText <!-- inline --> more\n', '<!-- first\n\n## Summary\n\n<!-- second -->\n']) {
-    assert.throws(
-      () => config.markdown.preprocessor({ filePath: templatePath, fileContent }),
-      (error) => error instanceof Error && error.message.includes('.github/pull_request_template.md'),
-    );
-  }
-});
-
-test('markdown preprocessor leaves comments inside fenced code blocks as code', async () => {
-  const { config } = await siteRenderedSet();
-  const templatePath = path.join(root, '.github/pull_request_template.md');
-  const fences = '```md\n<!-- example comment -->\n```\n\n~~~\n<!-- unclosed example\n~~~\n';
-  const fileContent = `<!-- Outer guidance. -->\n\n${fences}`;
-  assert.equal(
-    config.markdown.preprocessor({ filePath: templatePath, fileContent }),
-    `${templateGuidanceOpen}Outer guidance.${templateGuidanceClose}\n\n${fences}`,
-  );
-});
-
-test('markdown preprocessor closes a fenced code block on a longer closing fence', async () => {
-  const { config } = await siteRenderedSet();
-  const templatePath = path.join(root, '.github/pull_request_template.md');
-  const fence = '````md\n<!-- example -->\n`````\n';
-  const fileContent = `<!-- First guidance. -->\n\n${fence}\n\n<!-- Second guidance. -->\n`;
-  assert.equal(
-    config.markdown.preprocessor({ filePath: templatePath, fileContent }),
-    `${templateGuidanceOpen}First guidance.${templateGuidanceClose}\n\n${fence}\n\n${templateGuidanceOpen}Second guidance.${templateGuidanceClose}\n`,
-  );
 });
 
 // Three pages and the 404 page: the sitemap and the index list the three.
@@ -1086,33 +1010,10 @@ test('page checks name every failing page in one error', async (t) => {
   });
 });
 
-test('page checks refuse the pull request template page when its guidance does not show', async (t) => {
-  const { checkBuiltPages } = await import('../../docs-site/page-checks.mjs');
-  const address = '/.github/pull_request_template';
-  const label = '<p class="template-guidance-label">Guidance, hidden on GitHub</p>';
-  const shown = `${CODE_BLOCK}<div class="template-guidance" role="note">${label}<p>Say what changed.</p></div>`;
-  const file = '.github/pull_request_template/index.html';
-
-  const passing = builtSite(t, {
-    [file]: builtPage({ address, body: shown }),
-    'docs/GUIDE/index.html': builtPage({ body: shown }),
-  });
-  assert.doesNotThrow(() => checkBuiltPages({ outDir: passing }));
-
-  const broken = {
-    'no guidance block': CODE_BLOCK,
-    'a block holding only its label': `${CODE_BLOCK}<div class="template-guidance" role="note">${label}</div>`,
-  };
-  for (const [name, body] of Object.entries(broken)) {
-    const outDir = builtSite(t, { [file]: builtPage({ address, body }) });
-    assert.throws(() => checkBuiltPages({ outDir }), (error) => error instanceof Error && error.message.includes(`${address}: `), name);
-  }
-});
-
 test('site build refuses loader marks in local link targets', async () => {
   const config = await canonicalConfig();
   const plugins = config.presets[0][1].docs.beforeDefaultRemarkPlugins;
-  assert.ok(Array.isArray(plugins) && plugins.length === 1 && typeof plugins[0] === 'function', 'one remark plugin runs first');
+  assert.ok(Array.isArray(plugins) && typeof plugins[0] === 'function', 'the loader check runs first');
   const transformer = plugins[0]();
   const file = { path: 'docs/probe.md' };
   const refusedFor = (url) => (error) => error instanceof Error && error.message.includes('docs/probe.md') && error.message.includes(url);
@@ -1152,6 +1053,44 @@ test('site build refuses loader marks in local link targets', async () => {
       ],
     }],
   }, file));
+});
+
+// Runs every remark plugin the generator runs before its own, in order, on links and definitions in docs/INSTALL.md
+// under the given build facts, and returns the targets they leave. Each call loads the config afresh, so each reads its
+// own facts.
+async function remarkedTargets(facts, urls) {
+  const inherited = process.env.FABRAIK_DOCS_FACTS;
+  process.env.FABRAIK_DOCS_FACTS = JSON.stringify(facts);
+  try {
+    const config = await canonicalConfig();
+    const links = urls.map((url) => ({ type: 'link', url, children: [] }));
+    const definitions = urls.map((url, index) => ({ type: 'definition', identifier: `d${index}`, url }));
+    const tree = { type: 'root', children: [{ type: 'paragraph', children: links }, ...definitions] };
+    const file = { path: path.join(root, 'docs/INSTALL.md') };
+    for (const plugin of config.presets[0][1].docs.beforeDefaultRemarkPlugins) await plugin()(tree, file);
+    return { links: links.map(({ url }) => url), definitions: definitions.map(({ url }) => url) };
+  } finally {
+    if (inherited === undefined) delete process.env.FABRAIK_DOCS_FACTS;
+    else process.env.FABRAIK_DOCS_FACTS = inherited;
+  }
+}
+
+test("site links a repository file or folder it does not render to its GitHub copy at the build's commit or release tag", async () => {
+  const urls = ['../scripts/board.mjs#L1', '../scripts/', 'INSTALL-CHECK.md'];
+  const github = 'https://github.com/merzalimited/fabraik';
+  const commit = '0123456789abcdeffedcba98765432100f1e2d3c';
+  const atMain = [`${github}/blob/${commit}/scripts/board.mjs#L1`, `${github}/tree/${commit}/scripts`, 'INSTALL-CHECK.md'];
+  assert.deepEqual(await remarkedTargets(BUILD_FACTS, urls), { links: atMain, definitions: atMain }, 'a main build links its commit');
+
+  const releaseBuild = { commit: hex('1'), release: 'v0.13.0', latest: null, releases: RELEASES };
+  const atRelease = [`${github}/blob/v0.13.0/scripts/board.mjs#L1`, `${github}/tree/v0.13.0/scripts`, 'INSTALL-CHECK.md'];
+  assert.deepEqual(await remarkedTargets(releaseBuild, urls), { links: atRelease, definitions: atRelease }, 'a release build links its tag');
+});
+
+test('ANTI-REGRESSION: site leaves as written a link it must not send to GitHub: outside the repository, encoded escapes, absolute, with a scheme, missing, absent from the revision, or a rendered page', async () => {
+  // In order: outside the root, the same escape percent-encoded, absolute, a scheme, missing, on disk but untracked, rendered.
+  const urls = ['../../', '%2e%2e/%2e%2e/', '/AGENTS.md', 'javascript:alert(1)', 'missing.md', '../node_modules/', 'INSTALL-CHECK.md'];
+  assert.deepEqual(await remarkedTargets(BUILD_FACTS, urls), { links: urls, definitions: urls });
 });
 
 test('site swatches every inline-code hex colour and leaves other code alone', async () => {
@@ -1461,8 +1400,7 @@ test('rule source edit paths exist on disk for the real tree', async () => {
   const { rendered } = await siteRenderedSet();
   const sourceFields = await builtSourceFields();
 
-  assert.ok(rendered.includes('AGENTS.md') && rendered.includes('.agents/skills/resume/SKILL.md'), 'the rendered set is found');
-  assert.ok(sourceFields.vendoredSkills.includes('frontend-design'), 'the upstream folder names are read');
+  assert.ok(rendered.includes('docs/INSTALL.md'), 'the rendered set is found');
   for (const file of rendered) {
     for (const edit of ruleSource(file, sourceFields).edit) {
       assert.ok(existsSync(path.join(root, edit)), `${file}: edit path ${edit} exists`);
@@ -1493,58 +1431,64 @@ test('the sidebar places every rendered document exactly once', async () => {
     + folders.filter((folder) => file.startsWith(`${folder}/`)).length;
   const misplaced = rendered.filter((file) => places(file) !== 1).map((file) => `${file}: ${places(file)} places`);
 
-  assert.ok(rendered.includes('README.md') && rendered.includes('.agents/skills/resume/SKILL.md'), 'the rendered set is found');
+  assert.ok(rendered.includes('docs/INSTALL.md'), 'the rendered set is found');
   assert.deepEqual(misplaced, [], `each rendered document needs exactly one sidebar place:\n${misplaced.join('\n')}`);
 });
 
-test('the agents note shows on exactly the Rules for agents, Skills, Seats and Templates pages, and the source link on every other page and vendored skill page', async () => {
-  const { default: sidebars } = await import('../../docs-site/sidebars.mjs');
-  const { agentsNotePlaces, sourceNotes } = await import('../../docs-site/rule-source.mjs');
+test('ANTI-REGRESSION: the public site renders exactly the public user documents and the stable release notes from v0.20.0', async () => {
+  const { rendered } = await siteRenderedSet();
+
+  assert.deepEqual([...rendered].sort(), [...PUBLIC_DOCUMENTS, ...publishedReleaseNotes()].sort());
+});
+
+test('ANTI-REGRESSION: the site profile publishes no unlisted Markdown file: no unplaced item, and no documents pattern matches a new docs/ file or a prerelease note', async () => {
   const { readSiteProfile } = await import('../../docs-site/site-profile.mjs');
+  const { documents, sidebar } = readSiteProfile(root);
+  const unplaced = (items) => items.flatMap((item) => (typeof item === 'string' ? [] : [...(item.type === 'unplaced' ? [item] : []), ...unplaced(item.items ?? [])]));
+
+  assert.deepEqual(unplaced(sidebar), [], 'an unplaced item would publish every Markdown file of its folder');
+  assert.ok(documents.some((pattern) => path.matchesGlob('docs/releases/v0.23.1.md', pattern)), 'a stable release note is selected');
+  for (const note of ['v0.20.0', 'v0.24.100', 'v0.100.0', 'v1.0.0', 'v10.2.3']) {
+    assert.ok(documents.some((pattern) => path.matchesGlob(`docs/releases/${note}.md`, pattern)), `docs/releases/${note}.md is a stable note from v0.20.0 and a pattern selects it`);
+  }
+  const unpublished = ['v0.19.0', 'v0.9.9', 'v0.1.0', 'v1.0.0-rc.1', 'v0.100.0-rc.1'].map((note) => `docs/releases/${note}.md`);
+  for (const probe of ['docs/NEW-UNLISTED.md', 'docs/releases/v0.24.0-rc.1.md', ...unpublished]) {
+    assert.deepEqual(documents.filter((pattern) => path.matchesGlob(probe, pattern)), [], `${probe} matches no documents pattern`);
+  }
+});
+
+test('ANTI-REGRESSION: the site build refuses a Markdown file in a served static folder', async (t) => {
+  await canonicalConfig(siteClone(t));
+  const clone = siteClone(t);
+
+  writeFileSync(path.join(clone, 'docs/brand/OPS-DRAFT.md'), '# Operations draft\n');
+  await assert.rejects(canonicalConfig(clone), (error) => error instanceof Error && error.message.includes('docs/brand/OPS-DRAFT.md'));
+});
+
+test('no page the site renders carries the agents note, and each shows its source link', async () => {
+  const { sourceNotes } = await import('../../docs-site/rule-source.mjs');
   const { rendered } = await siteRenderedSet();
   const sourceFields = await builtSourceFields();
-  const groups = sidebars.documents.filter(({ label }) => ['Rules for agents', 'Skills', 'Seats', 'Templates'].includes(label));
-  const { ids, folders } = sidebarPlaces(groups);
-  const placed = (file) => ids.some((id) => `${id}.md` === file) || folders.some((folder) => file.startsWith(`${folder}/`));
-  const vendored = (file) => sourceFields.vendoredSkills.some((name) => file.startsWith(`.agents/skills/${name}/`));
 
-  assert.deepEqual(groups.map(({ label }) => label), ['Rules for agents', 'Skills', 'Seats', 'Templates']);
+  assert.ok(rendered.includes('docs/INSTALL.md'), 'the rendered set is found');
   const wrong = rendered
-    .filter((file) => {
-      const expected = placed(file);
-      return !isDeepStrictEqual(sourceNotes(file, sourceFields), { agentsNote: expected, sourceLink: !expected || vendored(file) });
-    })
+    .filter((file) => !isDeepStrictEqual(sourceNotes(file, sourceFields), { agentsNote: false, sourceLink: true }))
     .map((file) => `${file}: ${JSON.stringify(sourceNotes(file, sourceFields))}`);
-  assert.deepEqual(wrong, [], `each page needs the notes its sidebar group gives:\n${wrong.join('\n')}`);
-
-  const table = /** @type {[{ agentsNote: boolean, sourceLink: boolean }, string[]][]} */ ([
-    [{ agentsNote: false, sourceLink: true }, ['README.md', 'GLOSSARY.md', 'workflow/AI-WORKFLOW.md', 'docs/HTML-RENDERING.md', 'docs/EXTRACTION-RECORD.md']],
-    [{ agentsNote: true, sourceLink: false }, [
-      'AGENTS.md',
-      '.agents/REPOSITORY.md',
-      '.agents/skills/resume/SKILL.md',
-      '.agents/skills/resume/references/runs.md',
-      '.claude/agents/explorer.md',
-      '.agents/templates/planner-handoff.md',
-    ]],
-    [{ agentsNote: true, sourceLink: true }, ['.agents/skills/wayfinder/SKILL.md', '.agents/skills/pr/CREDITS.md']],
-  ]);
-  for (const [notes, files] of table) {
-    for (const file of files) {
-      assert.ok(rendered.includes(file), `${file} is rendered`);
-      assert.deepEqual(sourceNotes(file, sourceFields), notes, file);
-    }
-  }
-
-  const { agentsNoteGroups } = readSiteProfile(root);
-  assert.throws(() => agentsNotePlaces(sidebars.documents.filter(({ label }) => label !== 'Templates'), agentsNoteGroups), /"Templates" in agentsNoteGroups/);
+  assert.deepEqual(wrong, [], `each page shows its source link and no agents note:\n${wrong.join('\n')}`);
 });
 
 const react = { createElement: (type, props, ...children) => ({ type, props, children }), Fragment: 'Fragment' };
 
 test('a document page shows the banner before its text and the source line after it exactly where its source notes say', async () => {
-  const { sourceNoteElements } = await import('../../docs-site/rule-source.mjs');
-  const sourceFields = await builtSourceFields();
+  const { agentsNotePlaces, sourceNoteElements } = await import('../../docs-site/rule-source.mjs');
+  // The site's own pages carry no agents note, so these fields place one by hand: the agents note pages of a profile that names the groups.
+  const sourceFields = {
+    ...await builtSourceFields(),
+    sharedPaths: ['AGENTS.md', '.agents/skills/resume/SKILL.md'],
+    vendoredSkills: ['wayfinder'],
+    runtimes: ['claude', 'codex'],
+    agentsNotePlaces: { ids: ['AGENTS', 'docs/CODING-STANDARDS'], folders: ['.agents/skills'] },
+  };
   const content = { page: 'text' };
   const originals = 'https://example.test/blob/ref/';
   const elements = (docPath) => sourceNoteElements(react, { docPath, fields: sourceFields, originals, content });
@@ -1581,12 +1525,17 @@ test('a document page shows the banner before its text and the source line after
     props: { href: 'https://example.test/blob/ref/docs/INSTALL-DOC-ROUTE.md' },
     children: [{ type: 'code', props: null, children: ['docs/INSTALL-DOC-ROUTE.md'] }],
   });
+
+  const sidebar = [{ type: 'category', label: 'Rules', items: ['AGENTS', { type: 'doc', id: 'docs/CODING-STANDARDS' }, { type: 'autogenerated', dirName: '.agents/skills' }] }];
+  assert.deepEqual(agentsNotePlaces(sidebar, ['Rules']), { ids: ['AGENTS', 'docs/CODING-STANDARDS'], folders: ['.agents/skills'] });
+  assert.throws(() => agentsNotePlaces(sidebar, ['Templates']), /"Templates" in agentsNoteGroups/);
 });
 
 // A clone of this repository whose commit holds this worktree's site files and every root copy except `sourceOnly`,
-// which stay on disk and staged, as candidate.mjs here leaves them. `repository` replaces the one its profile names.
+// which stay on disk and staged, as candidate.mjs here leaves them. `repository` replaces the one its profile names, and
+// `profile` replaces any other of its keys.
 // Each state needs its own clone, because a site module reads the repository once, when it loads.
-function siteClone(t, { sourceOnly = /** @type {string[]} */ ([]), repository = /** @type {string | null} */ (null) } = {}) {
+function siteClone(t, { sourceOnly = /** @type {string[]} */ ([]), repository = /** @type {string | null} */ (null), profile = /** @type {Record<string, unknown>} */ ({}) } = {}) {
   const folder = mkdtempSync(path.join(tmpdir(), 'fabraik-source-links-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const target = path.join(folder, 'repository');
@@ -1610,9 +1559,10 @@ function siteClone(t, { sourceOnly = /** @type {string[]} */ ([]), repository = 
   if (sourceOnly.length > 0) git('add', '--force', '--', ...sourceOnly);
   assert.deepEqual(git('status', '--porcelain').split('\n').filter(Boolean), sourceOnly.map((file) => `A  ${file}`).sort(),
     'the commit lacks exactly the source-only root copies, which stay on disk and staged');
-  if (repository !== null) {
-    const profile = path.join(target, '.agents/docs-site.json');
-    writeFileSync(profile, JSON.stringify({ ...JSON.parse(readFileSync(profile, 'utf8')), repository }));
+  const overrides = { ...profile, ...(repository === null ? {} : { repository }) };
+  if (Object.keys(overrides).length > 0) {
+    const profileFile = path.join(target, '.agents/docs-site.json');
+    writeFileSync(profileFile, JSON.stringify({ ...JSON.parse(readFileSync(profileFile, 'utf8')), ...overrides }));
   }
   return target;
 }
@@ -1651,7 +1601,13 @@ test('page source links name src/ only for a source-only canonical build', async
   const link = (file) => ({ type: 'a', props: { href: `https://example.test/blob/ref/${file}` }, children: [{ type: 'code', props: null, children: [file] }] });
   const ownLinks = (pages) => Object.fromEntries(Object.keys(pages).map((page) => [page, link(page)]));
 
-  const canonical = await siteLinks(siteClone(t, { sourceOnly }));
+  // The site's own profile renders none of the vendored or installed-copy pages the states below link, so a profile selects them.
+  const profile = {
+    documents: ['.agents/skills/wayfinder/SKILL.md', '.githooks/README.md', 'docs/WEEKLY-RETRO.md', 'docs/INSTALL-DOC-ROUTE.md'],
+    sidebar: [],
+    agentsNoteGroups: [],
+  };
+  const canonical = await siteLinks(siteClone(t, { sourceOnly, profile }));
   for (const [page, file] of [
     ['.agents/skills/wayfinder/SKILL.md', 'src/.agents/skills/wayfinder/SKILL.md'],
     ['.githooks/README.md', 'src/.githooks/README.md'],
@@ -1683,8 +1639,8 @@ test('page source links name src/ only for a source-only canonical build', async
   assert.equal(canonical.switchesIn, '.agents/skills/shared-files/SKILL.md');
 
   for (const [label, state] of /** @type {[string, Parameters<typeof siteClone>[1]][]} */ ([
-    ['every root copy committed', {}],
-    ['an installed site', { sourceOnly, repository: 'octocat/widgets' }],
+    ['every root copy committed', { profile }],
+    ['an installed site', { sourceOnly, repository: 'octocat/widgets', profile }],
   ])) {
     const { pages, sources } = await siteLinks(siteClone(t, state));
     assert.ok('.agents/skills/wayfinder/SKILL.md' in pages, `${label}: the vendored page shows its source line`);
@@ -1899,19 +1855,12 @@ test('retired sidebar targets leave only adopter content and valid groups', asyn
   ]);
 });
 
-test('the sidebar lists the release notes on disk newest first', async () => {
+test('the sidebar lists the published release notes newest first', async () => {
   const { default: sidebars } = await import('../../docs-site/sidebars.mjs');
-  const records = sidebars.documents.find(({ label }) => label === 'Records').items
-    .filter((id) => id.startsWith('docs/releases/'));
-  const onDisk = readdirSync(path.join(root, 'docs/releases')).map((file) => `docs/releases/${file.slice(0, -'.md'.length)}`);
+  const { ids } = sidebarPlaces(Object.values(sidebars).flat());
 
-  assert.deepEqual([...records].sort(), onDisk.sort(), 'each release note is listed once');
-  const rank = records.map((id) => {
-    const [major, minor, patch] = id.match(/v(\d+)\.(\d+)\.(\d+)$/).slice(1).map(Number);
-    return major * 1e6 + minor * 1e3 + patch;
-  });
-  const order = rank.slice(1).filter((value, index) => value >= rank[index]);
-  assert.deepEqual(order, [], 'each release is older than the one before it');
+  assert.deepEqual(ids.filter((id) => id.startsWith('docs/releases/')), publishedReleaseNotes().map((file) => file.slice(0, -'.md'.length)),
+    'each published release note is listed once, newest first, and no other');
 });
 
 test('the sidebar names each skill by its folder and leaves other folders as generated', async () => {
@@ -2090,45 +2039,6 @@ test("included pages link the site's own documents, not their GitHub copies", as
   assert.deepEqual(offenders, [], `pages link a document the site shows on GitHub instead:\n${offenders.join('\n')}`);
 });
 
-// The relative URLs in the page at `file` that the site cannot answer. Docusaurus treats an extensionless local link as
-// a route, so a link to an extensionless file the site does not render breaks the strict build (mdx-loader
-// transformLinks `processLinkNode`). The links are read from the markdown as the site shows it, after the preprocessor.
-function unservedRelativeLinks(file, markdown, preprocess) {
-  const tree = fromMarkdown(preprocess(path.join(root, file), markdown), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  return markdownUrls(tree).filter((url) => {
-    if (URL.canParse(url) || url.startsWith('#') || url.startsWith('/')) return false;
-    const target = path.posix.join(path.posix.dirname(file), decodeURIComponent(url.replace(/[#?].*$/s, '')));
-    return path.posix.extname(target) === '' && existsSync(path.join(root, target)) && statSync(path.join(root, target)).isFile();
-  });
-}
-
-test('included pages link no file the site does not render', async () => {
-  const { config, rendered } = await siteRenderedSet();
-  const preprocess = (filePath, fileContent) => config.markdown.preprocessor({ filePath, fileContent });
-  const offenders = rendered.flatMap((file) => unservedRelativeLinks(file, readFileSync(path.join(root, file), 'utf8'), preprocess).map((url) => `${file} -> ${url}`));
-
-  assert.ok(rendered.length > 0, 'the rendered set is found');
-  assert.deepEqual(offenders, [], `pages link a file the site does not render:\n${offenders.join('\n')}`);
-});
-
-test('the unserved-link check flags an extensionless file the site does not render in links, definitions, anchors and template guidance', async () => {
-  const { config } = await siteRenderedSet();
-  const preprocess = (filePath, fileContent) => config.markdown.preprocessor({ filePath, fileContent });
-  const page = '.agents/skills/create-verification-skill/SKILL.md';
-  assert.deepEqual(unservedRelativeLinks(page, '[licence](LICENSE)', preprocess), ['LICENSE'], 'inline link to an extensionless file');
-  assert.deepEqual(unservedRelativeLinks(page, '[licence][l]\n\n[l]: LICENSE', preprocess), ['LICENSE'], 'definition of an extensionless file');
-  assert.deepEqual(unservedRelativeLinks(page, '<a href="LICENSE">licence</a>', preprocess), ['LICENSE'], 'raw anchor to an extensionless file');
-  assert.deepEqual(unservedRelativeLinks(page, '[licence](LICENSE#top)', preprocess), ['LICENSE#top'], 'extensionless file with a fragment');
-  assert.deepEqual(unservedRelativeLinks(page, '[resume](../resume/SKILL)', preprocess), [], 'extensionless route of a rendered page');
-  assert.deepEqual(unservedRelativeLinks(page, '[resume](../resume/SKILL.md)', preprocess), [], 'rendered page with its extension');
-  assert.deepEqual(unservedRelativeLinks(page, '[build](../../../docs-site/build.mjs)', preprocess), [], 'served file with an extension');
-  assert.deepEqual(
-    unservedRelativeLinks('.github/pull_request_template.md', '<!-- See [the licence](../.agents/skills/create-verification-skill/LICENSE). -->\n', preprocess),
-    ['../.agents/skills/create-verification-skill/LICENSE'],
-    'extensionless file linked in template guidance',
-  );
-});
-
 test('the GitHub-copy link check reads raw HTML anchors, dot-segment paths and canonical src/ sources', () => {
   const blob = 'https://github.com/zaingulel/fabraik/blob/main/';
   const renderedSet = new Set(['docs/DOCUMENTATION-STANDARD.md']);
@@ -2161,15 +2071,13 @@ test('the release notes template has one title and keeps the note it copies in a
 });
 
 test('every Operations manual and the edited records end with a list of links', async () => {
-  const { default: sidebars } = await import('../../docs-site/sidebars.mjs');
-  const { ids } = sidebarPlaces([sidebars.documents.find(({ label }) => label === 'Operations')]);
-  const pages = [...ids, 'docs/EXTRACTION-RECORD', 'docs/RELEASE-NOTES-TEMPLATE'].map((id) => `${id}.md`);
+  const operations = ['docs/HTML-RENDERING', 'docs/DOCS-CREDENTIAL', 'docs/DOCS-SITE', 'docs/LOCAL-CI', '.githooks/README', 'docs/DOC-SWEEP', 'docs/SWEEP-TRIAGE', 'docs/WEEKLY-RETRO'];
+  const pages = [...operations, 'docs/EXTRACTION-RECORD', 'docs/RELEASE-NOTES-TEMPLATE'].map((id) => `${id}.md`);
   const unended = pages.filter((file) => {
     const last = markdownTree(file).children.at(-1);
     return last?.type !== 'list' || !last.children.every((item) => markdownUrls(item).length > 0);
   });
 
-  assert.ok(ids.includes('docs/HTML-RENDERING') && ids.includes('.githooks/README'), 'the Operations group is found');
   assert.deepEqual(unended, [], `each page needs to end with a list of links to its next pages:\n${unended.join('\n')}`);
 });
 
@@ -2702,4 +2610,22 @@ test('docs open stops before serving when the build fails, refuses an argument o
   const { scripts } = JSON.parse(readFileSync(path.join(root, 'docs-site/package.json'), 'utf8'));
   assert.equal(scripts['docs:build'], 'node build.mjs');
   assert.equal(scripts['docs:open'], 'node open.mjs');
+});
+
+// new behaviour: the site renders the pull request template and every skill as written, with Docusaurus's own default
+// underscore excludes, no markdown preprocessor and no title the site gives the template.
+test('a workflow site renders the pull request template, the pr skill and every vendored skill as written', async (t) => {
+  const clone = siteClone(t, {
+    profile: { documents: ['.agents/skills/**/*.md', '.github/pull_request_template.md'], sidebar: [], agentsNoteGroups: [] },
+  });
+  const config = await canonicalConfig(clone);
+
+  assert.deepEqual(config.presets[0][1].docs.exclude, ['**/_*.{js,jsx,ts,tsx,md,mdx}', '**/_*/**']);
+  assert.equal(Reflect.get(config.markdown, 'preprocessor'), undefined);
+  const { frontMatter } = await config.markdown.parseFrontMatter({
+    filePath: path.join(clone, '.github/pull_request_template.md'),
+    fileContent: '',
+    defaultParseFrontMatter: async () => ({ frontMatter: {} }),
+  });
+  assert.deepEqual(frontMatter, {});
 });

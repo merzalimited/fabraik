@@ -1,13 +1,13 @@
 // Renders the repository's own documents in place: one docs instance rooted at the repository, or at the product root
 // siteSource names, so relative links between folders resolve natively, and every broken link, Markdown link or anchor
 // fails the build.
-import { globSync, readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseFactsPlugin } from './build-facts.mjs';
+import { displayFacts, parseFacts, releaseFactsPlugin } from './build-facts.mjs';
 import { agentsNotePlaces, sharedFilesFrom, sourceNotesPlugin } from './rule-source.mjs';
-import { brandHref, checkProductDocuments, readSiteProfile, readSourceOnlyOriginals, siteSource, withProductDriveAlias } from './site-profile.mjs';
+import { brandHref, checkProductDocuments, committedFiles, readSiteProfile, readSourceOnlyOriginals, siteSource, withProductDriveAlias } from './site-profile.mjs';
 import sidebars from './sidebars.mjs';
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
@@ -75,6 +75,56 @@ function refuseLoaderMarks() {
   return (tree, file) => visit(tree, file);
 }
 
+// A file the docs plugin renders, by repository path: its include and exclude patterns, as it selects them.
+function renders(file) {
+  const { include, exclude } = docsPreset[1].docs;
+  return include.some((pattern) => path.matchesGlob(file, pattern)) && !exclude.some((pattern) => path.matchesGlob(file, pattern));
+}
+
+// Points a relative link or definition at a repository file or folder the site does not render to its GitHub copy at
+// the build's release tag or commit, when that commit holds it, so the strict link checks pass it. Every other target
+// stays as written for those checks to judge. The commit's files and the facts are read on the first page, so loading
+// this config runs no git and needs no facts.
+function linkUnrenderedToGitHub() {
+  let github;
+  const readGitHub = () => {
+    const facts = parseFacts(process.env.FABRAIK_DOCS_FACTS, profile.url);
+    const blob = displayFacts({ ...facts, origin: profile.url, repository: profile.repository }).sources;
+    const files = committedFiles(repositoryRoot);
+    const folders = new Set();
+    for (const file of files) {
+      for (let end = file.lastIndexOf('/'); end > 0; end = file.lastIndexOf('/', end - 1)) folders.add(file.slice(0, end));
+    }
+    const tree = blob.replace(`https://github.com/${profile.repository}/blob/`, `https://github.com/${profile.repository}/tree/`);
+    return { files, folders, blob, tree };
+  };
+  const gitHubCopy = (url, file) => {
+    if (!isLocalTarget(url) || /^(?:[/#]|@site\/)/.test(url)) return null;
+    const hash = url.indexOf('#');
+    const fragment = hash === -1 ? '' : url.slice(hash);
+    let decoded;
+    try {
+      decoded = decodeURIComponent(hash === -1 ? url : url.slice(0, hash));
+    } catch {
+      return null;
+    }
+    if (decoded === '') return null;
+    const relative = path.relative(repositoryRoot, path.resolve(path.dirname(file.path), decoded));
+    if (relative === '' || relative.split(path.sep)[0] === '..' || path.isAbsolute(relative)) return null;
+    const target = relative.split(path.sep).join('/');
+    if (renders(target)) return null;
+    github ??= readGitHub();
+    const source = sourceFields.sources[target] ?? target;
+    const base = github.files.has(source) ? github.blob : github.folders.has(source) ? github.tree : null;
+    return base && `${base}${source.split('/').map(encodeURIComponent).join('/')}${fragment}`;
+  };
+  const visit = (node, file) => {
+    if (node.type === 'link' || node.type === 'definition') node.url = gitHubCopy(node.url, file) ?? node.url;
+    node.children?.forEach((child) => visit(child, file));
+  };
+  return (tree, file) => visit(tree, file);
+}
+
 // Puts a decorative swatch before each inline-code hex colour, filled with the value as written, and wraps the pair in
 // one span so a line never breaks between them. The empty text node carries its element through `data`, which survives
 // both Markdown and MDX pages; GitHub shows the value as code.
@@ -127,72 +177,6 @@ async function sidebarItemsGenerator({ defaultSidebarItemsGenerator, ...args }) 
   });
 }
 
-// The pr skill is vendored and replaced whole, so its diagram's text equivalent is added here, on the site only.
-const prSkillPath = fileURLToPath(new URL('../.agents/skills/pr/SKILL.md', import.meta.url));
-const prDiagram = [
-  '```mermaid',
-  'sequenceDiagram',
-  '    participant User',
-  '    participant UI',
-  '    participant Daemon',
-  '    User->>UI: choose command',
-  '    UI->>Daemon: send expanded prompt',
-  '    Daemon-->>UI: stream result',
-  '```',
-].join('\n');
-// Held once: accDescr opens "The user", and the words after "In words:" open "the user".
-const prDiagramDescription = 'user chooses a command in the UI, the UI sends the expanded prompt to the daemon, and the daemon streams the result back to the UI.';
-const prDiagramWithText = prDiagram
-  .replace(
-    'sequenceDiagram\n',
-    `sequenceDiagram\n    accTitle: Example sequence diagram: a command from the user to the daemon\n    accDescr: The ${prDiagramDescription}\n`,
-  )
-  .concat(`\n\nIn words: the ${prDiagramDescription}`);
-
-const pullRequestTemplatePath = fileURLToPath(new URL('../.github/pull_request_template.md', import.meta.url));
-
-function addPrDiagramText(fileContent) {
-  const parts = fileContent.split(prDiagram);
-  if (parts.length !== 2) {
-    throw new Error('.agents/skills/pr/SKILL.md: the vendored diagram changed, so the text equivalent the site adds to it needs revisiting.');
-  }
-  return parts.join(prDiagramWithText);
-}
-
-// GitHub hides the template's HTML comments, so its page shows each one's guidance in its place, marked as guidance. A
-// comment that does not open a line or never closes fails the build rather than vanishing from the page. The scan runs
-// top to bottom and whichever construct opens first owns its text: a comment holds any fence lines inside it, and a
-// comment inside a fenced code block stays code. A fence closes as CommonMark says; an unclosed one runs to the end.
-const templateScan = /^<!--([\s\S]*?)-->|^ {0,3}(`{3,})[^`\n]*\n(?:[\s\S]*?^ {0,3}\2`*[ \t]*\r?$|[\s\S]*)|^ {0,3}(~{3,})[^\n]*\n(?:[\s\S]*?^ {0,3}\3~*[ \t]*\r?$|[\s\S]*)/gm;
-
-function showTemplateGuidance(fileContent) {
-  const plain = (text) => {
-    if (text.includes('<!--')) {
-      throw new Error('.github/pull_request_template.md: a comment does not open its line or never closes, so the site cannot show its guidance.');
-    }
-    return text;
-  };
-  let shown = '';
-  let end = 0;
-  for (const match of fileContent.matchAll(templateScan)) {
-    const [text, guidance] = match;
-    shown += plain(fileContent.slice(end, match.index));
-    shown += guidance === undefined
-      ? text
-      : `<div class="template-guidance" role="note">\n<p class="template-guidance-label">Guidance, hidden on GitHub</p>\n\n${plain(guidance).trim()}\n\n</div>\n`;
-    end = match.index + text.length;
-  }
-  return shown + plain(fileContent.slice(end));
-}
-
-function preprocessMarkdown({ filePath, fileContent }) {
-  if (product) return fileContent;
-  const file = path.resolve(filePath);
-  if (file === prSkillPath) return addPrDiagramText(fileContent);
-  if (file === pullRequestTemplatePath) return showTemplateGuidance(fileContent);
-  return fileContent;
-}
-
 // The code colours are prism-react-renderer 2.4.1's vsLight and oceanicNext, written here so the workflow config loads
 // without site packages. Two values differ, to keep 4.5:1: vsLight's attr-name red is #ee0000, not rgb(255, 0, 0), and oceanicNext's
 // namespace opacity of 0.7 is removed.
@@ -240,7 +224,7 @@ const codeDark = {
  *   docs: {
  *     include: string[],
  *     exclude: string[],
- *     beforeDefaultRemarkPlugins: unknown,
+ *     beforeDefaultRemarkPlugins: Array<() => (tree: object, file: { path: string }) => void>,
  *     remarkPlugins: unknown,
  *     sidebarItemsGenerator: (args: { item: { type: string, dirName: string }, defaultSidebarItemsGenerator: (args: { item: { dirName: string } }) => Promise<unknown[]> }) => Promise<unknown[]>,
  *   } & Record<string, unknown>,
@@ -248,12 +232,6 @@ const codeDark = {
  *   theme: { customCss: string },
  * } & Record<string, unknown>]} DocsPreset
  */
-
-// Docusaurus serialises the exclude list into the browser bundle, so the vendored skill kept off workflow sites is named
-// only where the include patterns select a file of it. Node's own glob keeps this check loadable without the generator.
-const keepsAccessibilitySkillOut = !product
-  && globSync(profile.documents, { cwd: repositoryRoot })
-    .some((file) => file.split(path.sep).join('/').startsWith('.agents/skills/accessibility-review/'));
 
 /** @type {DocsPreset} */
 const docsPreset = [
@@ -264,15 +242,10 @@ const docsPreset = [
       routeBasePath: '/',
       sidebarPath: './sidebars.mjs',
       sidebarItemsGenerator,
-      beforeDefaultRemarkPlugins: [refuseLoaderMarks],
+      beforeDefaultRemarkPlugins: product ? [refuseLoaderMarks] : [refuseLoaderMarks, linkUnrenderedToGitHub],
       remarkPlugins: [colorSwatches],
       include: profile.documents,
-      // The default patterns, plus the vendored skill kept off workflow sites that render it.
-      exclude: [
-        '**/_*.{js,jsx,ts,tsx,md,mdx}',
-        '**/_*/**',
-        ...(keepsAccessibilitySkillOut ? ['.agents/skills/accessibility-review/**'] : []),
-      ],
+      exclude: ['**/_*.{js,jsx,ts,tsx,md,mdx}', '**/_*/**'],
     },
     blog: false,
     pages: false,
@@ -314,7 +287,6 @@ export default {
     format: 'detect',
     mermaid: true,
     hooks: { onBrokenMarkdownLinks: 'throw' },
-    preprocessor: preprocessMarkdown,
     // A document's own front matter can switch its page to MDX (`mdx.format`) or name a file the build loads (`image`),
     // and documents reach main without review, so the site keeps only the two keys it uses and sets a vendored skill's
     // pagination label itself.
@@ -327,8 +299,6 @@ export default {
       if (typeof description === 'string') frontMatter.description = description;
       const skill = vendoredSkillPages.get(path.resolve(params.filePath));
       if (skill !== undefined) frontMatter.pagination_label = skill;
-      // GitHub pastes the template's front matter into every pull request body, so the site gives the page its title.
-      if (!product && path.resolve(params.filePath) === pullRequestTemplatePath && !frontMatter.title) frontMatter.title = 'Pull request template';
       return { ...result, frontMatter };
     },
   },

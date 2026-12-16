@@ -239,6 +239,15 @@ function checkProductBrandEntries(refuse, brandFolder, configuredFolder, relativ
   }
 }
 
+// The site serves the brand folder as plain files, so a Markdown file in it would be published unrendered and unlisted.
+function checkBrandMarkdown(refuse, brandFolder, configuredFolder) {
+  const markdown = readdirSync(brandFolder, { recursive: true, encoding: 'utf8' }).filter((entry) => /\.mdx?$/i.test(entry));
+  if (markdown.length > 0) {
+    const named = markdown.map((entry) => `${configuredFolder}/${entry.split(path.sep).join('/')}`).join(', ');
+    refuse('brand.folder', `holds a Markdown file the site would publish as a plain file: ${named}`);
+  }
+}
+
 export function readSiteProfile(root, { product = false } = {}) {
   const profilePath = product ? PRODUCT_PROFILE_PATH : PROFILE_PATH;
   const refuse = profileRefusal(profilePath);
@@ -254,6 +263,7 @@ export function readSiteProfile(root, { product = false } = {}) {
 
   const brandFolder = resolveInside(realRoot, profile.brand.folder, isDirectory);
   if (brandFolder === null) refuse('brand.folder', `is not a folder inside the repository: ${profile.brand.folder}`);
+  checkBrandMarkdown(refuse, brandFolder, profile.brand.folder);
   if (product) checkProductBrandEntries(refuse, brandFolder, profile.brand.folder);
   const brandFiles = [
     ['brand.logo.light', profile.brand.logo.light],
@@ -281,8 +291,13 @@ export function readSiteProfile(root, { product = false } = {}) {
  */
 export function readSourceOnlyOriginals(root, { canonical, paths, repository }) {
   if (canonical !== repository) return {};
+  return sourceOnlyOriginals(paths, committedFiles(root));
+}
+
+/** The repository path of every file in the commit checked out at `root`. */
+export function committedFiles(root) {
   const committed = execFileSync('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  return sourceOnlyOriginals(paths, new Set(committed.split('\0')));
+  return new Set(committed.split('\0').filter((file) => file !== ''));
 }
 
 // The root address of a brand file: its name encoded as one path segment, so a name such as mark 1.svg keeps its space as %20.

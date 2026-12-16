@@ -1271,11 +1271,11 @@
     },
     {
       "path": "docs-site/build.mjs",
-      "sha256": "2f0f6e0ca7407764f1fd38e16525f7eafe19d40b3078b5b29c57f858a211a929"
+      "sha256": "89040cc56dcc6930b2ff57ed492a772e7967d84e59e18bf2c11b7b4c791023f5"
     },
     {
       "path": "docs-site/docusaurus.config.mjs",
-      "sha256": "0f33d9bf5c94f4282babe754aa50dcc1e0de7bf0075134cbfa08403f6f84a931"
+      "sha256": "370865bdc7cee0398c1021732923fa897110b1e247542ac2a1e957010632fdfe"
     },
     {
       "path": "docs-site/open.mjs",
@@ -1291,7 +1291,7 @@
     },
     {
       "path": "docs-site/page-checks.mjs",
-      "sha256": "10eca88c8dd543765cd2b668f16b8e52bee9a8e74b298e22285efb6ef9d54954"
+      "sha256": "1b959cb6c23e5cd47a83915b60d563f2383c335e2b4b6a16648366a75602969c"
     },
     {
       "path": "docs-site/preview.mjs",
@@ -1323,11 +1323,11 @@
     },
     {
       "path": "docs-site/sidebars.mjs",
-      "sha256": "cceefdadd45c4135bb84f03ebbbb6d6a2ce241e39c190d07f1362a2428cb636d"
+      "sha256": "156c566b58bafbef0afddb79b76e93c693984b4c70c259c9070722b85f1e20e5"
     },
     {
       "path": "docs-site/site-profile.mjs",
-      "sha256": "0e03d597d9b7725ca8586c5bd9de5cd771907c2a6529f0b3b14e8d61e32d4c40"
+      "sha256": "a7016d4985e4218884a6d46dd6a84b0fb4770e10554c0c9b8865d76b424095bc"
     },
     {
       "path": "docs-site/src/components/ReleaseNotice.js",
@@ -1335,7 +1335,7 @@
     },
     {
       "path": "docs-site/src/css/custom.css",
-      "sha256": "dd13886a35711312519e8c7604946fd60af571fe05082ced2a5c005081ad4817"
+      "sha256": "318531d9e9de78a9f37fa1e0a9256343bd5dab9d60f4bba6afadf2c5e2c730c6"
     },
     {
       "path": "docs-site/src/theme/DocItem/Content/index.js",

@@ -160,9 +160,7 @@ builder from the Fabraik commit you pin, and keeps the result as the build outpu
    reference pages belong to Fabraik’s own site. A legacy profile remains unchanged; missing retired navigation targets
    are omitted, while a customer-authored page at an old address can still render.
 
-   The build stops at any link to a Markdown page that `documents` leaves out. To add pages, add them to `documents`
-   with every page they link to. Your installed skills under `.agents/skills/`, for example, link to pages such as
-   `docs/ISSUE-TRACKER.md`. [The site profile](DOCS-SITE.md#the-site-profile) says what each key holds and what the
+   The build links a repository file that `documents` leaves out to its copy on GitHub at the build's commit or release tag, and stops at a link to a file that does not exist there. [The site profile](DOCS-SITE.md#the-site-profile) says what each key holds and what the
    build refuses.
 2. **Build and open the site.** From the repository root, run:
 

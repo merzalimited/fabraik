@@ -78,7 +78,7 @@ Start at the page for the surface you change, and follow its links to any other 
 
 ## Where to go next
 
-- [The brand rules](brand/README.md) own the logo and icon artwork and how to use it.
+- [The brand rules](BRAND.md) own the logo and icon artwork and how to use it.
 - [Build and publish the docs site](HTML-RENDERING.md) says how to build, publish and recover the site.
 - [The documentation site](DOCS-SITE.md) explains which file owns each part of the site and what its tests prove.
 - [The documentation standard](DOCUMENTATION-STANDARD.md) says how the documents the site shows are written.

@@ -72,7 +72,7 @@ async function build() {
   // Docusaurus would otherwise prefer a docusaurus.config.js placed beside the site's own configuration.
   run([npm, 'run', 'build', ...(product ? ['--', '--config', path.join(siteDir, 'docusaurus.config.mjs')] : [])], env);
   const outDir = path.join(siteDir, 'build');
-  checkBuiltPages({ outDir, requireTemplateGuidance: !product });
+  checkBuiltPages({ outDir });
   await buildSearchIndex({ outDir });
 }
 
