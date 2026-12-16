@@ -487,6 +487,43 @@ test("ANTI-REGRESSION: a Home-root job's deliver menu records its product worktr
   assert.equal(realpathSync.native(record.repository), realpathSync.native(clone), 'the repository is the product clone, not the Home');
 });
 
+// new behaviour (card #393, claim I): the deferral and settings questions are checkpoints like the deliver question, so a Claude
+// Code job at a Home root records the product worktree and clone its project list names, never the Home's own checkout; where
+// the list does not name the project, its repository is unread. The two questions are the approved plan's, labels as written.
+const APPROVAL_LINE = 'Approval covers card 857, https://github.com/example-owner/palette/pull/12, commit 3f2a9c1e5b7d4068a1c2e3f4a5b6c7d8e9f0a1b2 and';
+const APPROVAL_QUESTIONS = {
+  'the deferral question': { question: `Card 857 merges with one deferred finding.\n${APPROVAL_LINE} review ${'c1'.repeat(32)}.`, header: 'Deferral', multiSelect: false,
+    options: ['Merge and defer these findings', 'Run one more pass', 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) },
+  'the settings question': { question: `Card 857 changes a setting.\n${APPROVAL_LINE} settings policy ${'d2'.repeat(32)}.`, header: 'Settings', multiSelect: false,
+    options: ['Approve this settings change', 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) },
+};
+
+test("ANTI-REGRESSION: a Home-root job's approval question records its product worktree, never the Home's", async (t) => {
+  const actual = {};
+  const expected = {};
+  const real = (path) => (path === undefined ? undefined : realpathSync.native(path));
+  for (const [name, question] of Object.entries(APPROVAL_QUESTIONS)) {
+    for (const [listing, repo] of [['a listed project', 'R_enrolled'], ['an unlisted project', 'R_unlisted']]) {
+      const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: repo });
+      const { home, clone, worktree, realGit } = homeJobFixture(t);
+      writeFileSync(join(home, 'home.md'), 'the Home\n');
+      realGit(home, 'add', 'home.md');
+      realGit(home, 'commit', '-q', '-m', 'home');
+      const git = (args) => realGit(home, ...args);
+      const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [question] }), (ask) => [
+        () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [question.question]: { choices: ['Park the card'] } } }),
+      ], (input, seams) => ownerMenu(input, { ...seams, git }));
+      const record = fx.json(asked.id, 'ask.json');
+      const row = `${name}, ${listing}`;
+      actual[row] = { worktree: real(record.worktree), repository: real(record.repository), unread: typeof record.repositoryUnread };
+      expected[row] = repo === 'R_enrolled'
+        ? { worktree: real(worktree), repository: real(clone), unread: 'undefined' }
+        : { worktree: real(home), repository: undefined, unread: 'string' };
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
 // new behaviour: card #250's review repair R12. A session at the Home root's main checkout is no job of the Home's own, so
 // a deliver menu there whose run names a repository no coordinated entry records reads no version rather than the Home's
 // own HEAD, saved card and repository. Oracle: the Home job reference, and the unread form the deliver menu records.
