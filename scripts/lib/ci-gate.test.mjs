@@ -33,10 +33,10 @@ const MACOS_INSTALLED_SHARDS = ['installed_macos_shard_1', 'installed_macos_shar
 const WINDOWS_INSTALLED_SHARDS = ['installed_windows_shard_1', 'installed_windows_shard_2'];
 const INSTALLED_SHARDS = [...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS, ...WINDOWS_INSTALLED_SHARDS];
 const READY_SUITE = "github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)";
-// On `suites=inert` every shard is skipped and only docs_check runs.
-const FULL_SUITE = `(${READY_SUITE}) && needs.reach.outputs.suites != 'inert'`;
-const WINDOWS_SUITE = `(${READY_SUITE}) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert'`;
-const INERT_SUITE = `(${READY_SUITE}) && needs.reach.outputs.suites == 'inert'`;
+// On `suites=inert` and `suites=notes` every shard is skipped and only docs_check runs.
+const FULL_SUITE = `(${READY_SUITE}) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'`;
+const WINDOWS_SUITE = `(${READY_SUITE}) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'`;
+const INERT_SUITE = `(${READY_SUITE}) && (needs.reach.outputs.suites == 'inert' || needs.reach.outputs.suites == 'notes')`;
 const PRIVATE_RUNNER_QUALIFICATION = [
   "github.event_name == 'pull_request'",
   "github.repository == 'zaingulel/fabraik'",
@@ -1202,6 +1202,7 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
 });
 
 const INERT_NOTICE = '::notice::Inert document change: the lane engine on main judged it inert, so only the documentation check ran.';
+const TRIAL_STEP = 'Trial-build each release note the change adds or edits';
 
 /** @param {Record<string, string | undefined>} overrides */
 function inertRow(overrides = {}) {
@@ -1234,13 +1235,51 @@ test('ANTI-REGRESSION: the required test check passes the inert fast path only w
   }
   const docsCheck = job('docs_check');
   assert.equal(docsCheck.needs, 'reach');
-  assert.deepEqual(docsCheck.steps, [
-    { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'persist-credentials': false } },
+  // The trial step's script is executed by the docs_check trial test, so only its type is pinned here.
+  assert.deepEqual(docsCheck.steps.map((step) => (step.name === TRIAL_STEP ? { ...step, run: typeof step.run } : step)), [
+    { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'fetch-depth': 0, 'persist-credentials': false } },
     { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
     { run: 'node scripts/gates/candidate.mjs here' },
     { run: 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund' },
     { run: 'npm run tree:lint:docs' },
+    { name: TRIAL_STEP, if: "needs.reach.outputs.suites == 'notes'", env: { NOTES_BASE: '${{ needs.reach.outputs.notes_base }}' }, run: 'string' },
   ]);
+});
+
+const NOTES_NOTICE = '::notice::Markdown release notes: the lane engine on main judged them so, so only the documentation check and the trial build ran.';
+
+/** @param {Record<string, string | undefined>} overrides */
+function notesRow(overrides = {}) {
+  return inertRow({ SUITES: 'notes', ...overrides });
+}
+
+// new behaviour: on suites=notes the gate's terminal branch alone decides, as on suites=inert, so a skipped shard passes only
+// beside a successful docs_check, which trial-builds the notes, and a refusal there never falls through to the full rule.
+test('ANTI-REGRESSION: the required test check passes the notes route only when docs_check succeeded and every shard was skipped', () => {
+  for (const event of ['pull_request', 'merge_group']) {
+    const admitted = confirmLanes({ ...notesRow(), EVENT: event });
+    assert.equal(admitted.status, 0, `the gate must admit the notes route on ${event}: ${admitted.stdout}`);
+    const lines = admitted.stdout.split('\n');
+    assert.ok(lines.includes(NOTES_NOTICE), `the notes pass must say so on ${event}: ${admitted.stdout}`);
+    assert.ok(!lines.includes(INERT_NOTICE), `the notes pass must not report an inert pass on ${event}: ${admitted.stdout}`);
+  }
+  /** @type {[string, Record<string, string | undefined>][]} */
+  const refusals = [
+    ['DOCS_CHECK=failure', notesRow({ DOCS_CHECK: 'failure' })],
+    ['DOCS_CHECK=skipped', notesRow({ DOCS_CHECK: 'skipped' })],
+    ...SHARD_LANES.map((lane) => /** @type {[string, Record<string, string | undefined>]} */ ([`${lane}=success`, notesRow({ [lane]: 'success' })])),
+    ['REACH=failure', notesRow({ REACH: 'failure' })],
+    // Every shard succeeded with Windows reached, which the full rule alone would admit.
+    ['DOCS_CHECK=failure with every shard succeeded', notesRow({
+      DOCS_CHECK: 'failure', ...Object.fromEntries(SHARD_LANES.map((lane) => [lane, 'success'])), WINDOWS_REACHED: 'true',
+    })],
+  ];
+  for (const [label, row] of refusals) {
+    const refused = confirmLanes({ ...row, EVENT: 'pull_request' });
+    assert.notEqual(refused.status, 0, `the gate must refuse ${label} on the notes route`);
+    const lines = refused.stdout.split('\n');
+    assert.ok(!lines.includes(NOTES_NOTICE) && !lines.includes(INERT_NOTICE), `${label} must report no fast-path pass: ${refused.stdout}`);
+  }
 });
 
 // The classify step decides whether the metered lane runs at all, so it is executed here rather
@@ -1634,6 +1673,8 @@ test('ANTI-REGRESSION: a failed site comparison after a successful classificatio
 const LANE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const INERT_DECISION = '::notice::Only the documentation check runs: the lane engine on main judged every change inert.';
 const NOT_INERT_VERDICT = 'the verdict is not an inert document verdict bound to main and the tested commit';
+const NOTES_DECISION = '::notice::Only the documentation check and the release-notes trial build run: the lane engine on main judged every change a Markdown release note.';
+const NOT_A_NOTE = 'a release-notes change holds a path that is not a Markdown note';
 
 // A stub engine for the lane step: it prints a verdict that is acceptable except for the one change STUB_SHAPE names,
 // bound to the commits it was given, with STUB_OTHER as the other commit.
@@ -1777,7 +1818,7 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
     ['a stub binding another head', stub('other-head'), NOT_INERT_VERDICT],
     ['a stub binding another main', stub('other-main'), NOT_INERT_VERDICT],
     ['a stub adding a top-level key', stub('extra-key'), NOT_INERT_VERDICT],
-    ['a stub reporting route release-notes', stub('release-notes'), NOT_INERT_VERDICT],
+    ['a stub reporting route release-notes', stub('release-notes'), NOT_A_NOTE],
     ['a stub reporting lane sign-off', stub('sign-off'), NOT_INERT_VERDICT],
     ['a stub binding a null policy', stub('null-policy'), NOT_INERT_VERDICT],
     ['a stub binding a policy that is not a hash', stub('policy-not-hash'), NOT_INERT_VERDICT],
@@ -1818,6 +1859,155 @@ test("ANTI-REGRESSION: the lane step takes its engine from main's src/ and never
     'a candidate spoofing both engines': standard,
     'a root engine on main calling everything inert': standard,
   });
+});
+
+// new behaviour: the engine's release-notes route folds case and admits subfolders and any prose file, so the lane step
+// itself holds every changed path to exactly docs/releases/<name>.md before it skips the shards for release notes.
+test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verdict on main whose every changed path is a Markdown note', (t) => {
+  const { base, commitOn, mergeOnto, lane } = laneFixture(t);
+  const note = '# Fabraik v9.9.9\n\nA release note.\n';
+  /** @param {Record<string, string>} files */
+  const merged = (files) => mergeOnto(base, commitOn(base, { 'docs/releases/v9.9.9.md': note, ...files }));
+  const notesOnly = merged({});
+  const pullRequest = { main: base, event: 'pull_request', baseRef: 'main' };
+  // The case and nested rows hold an engine verdict of route release-notes, so only the lane step's own path check refuses them.
+  /** @type {[string, Parameters<ReturnType<typeof laneFixture>['lane']>[0], Record<string, string>, string][]} the case, its round, what it writes and its notice */
+  const cases = [
+    ['a note on a pull request', { ...pullRequest, tested: notesOnly }, { suites: 'notes', notes_base: base }, NOTES_DECISION],
+    ['a note in a merge group', { main: base, tested: notesOnly, event: 'merge_group', baseRef: 'refs/heads/main' }, { suites: 'notes', notes_base: base }, NOTES_DECISION],
+    ['a note beside a text file in the notes folder', { ...pullRequest, tested: merged({ 'docs/releases/draft.txt': 'draft\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_A_NOTE}).`],
+    ['a note under a differently cased folder', { ...pullRequest, tested: mergeOnto(base, commitOn(base, { 'Docs/Releases/v9.9.9.md': note })) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_A_NOTE}).`],
+    ['a note in a subfolder', { ...pullRequest, tested: mergeOnto(base, commitOn(base, { 'docs/releases/sub/v9.9.9.md': note })) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_A_NOTE}).`],
+    ['a note beside another document', { ...pullRequest, tested: merged({ 'docs/note.md': '# Note\n' }) }, { suites: 'inert' }, INERT_DECISION],
+    ['a note beside code', { ...pullRequest, tested: merged({ 'scripts/x.mjs': 'export {};\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`],
+    ['a note beside a path holding a newline', { ...pullRequest, tested: merged({ 'docs/releases/a.md\nb': 'b\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`],
+    ['a note on a base other than main', { ...pullRequest, tested: notesOnly, baseRef: 'job/other' }, { suites: 'full' }, '::notice::The standard suite rules apply (the base is not main).'],
+  ];
+  for (const [label, round, expected, notice] of cases) {
+    const result = lane(round);
+    assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+    const written = Object.fromEntries(result.written.split('\n').filter(Boolean).map((line) => line.split(/=(.*)/s).slice(0, 2)));
+    assert.deepEqual(written, expected, `${label}: ${result.stdout}${result.stderr}`);
+    const notices = result.stdout.split('\n');
+    assert.ok(notices.includes(notice), `${label} must say ${notice}: ${result.stdout}`);
+    if (notice !== NOTES_DECISION) assert.ok(!notices.includes(NOTES_DECISION), `${label} must not report the notes route: ${result.stdout}`);
+  }
+  assert.equal(job('reach').outputs.notes_base, '${{ steps.lane.outputs.notes_base }}');
+});
+
+// A release repository as scripts/lib/release-asset.test.mjs builds it, kept here because that test exports none of it:
+// the manifest, AGENTS.md with its shared region and one hook, each beside its src/ copy, and the notes under docs/releases/.
+const RELEASE_REGION = 'Shared rules.\n';
+const RELEASE_HOOK = 'console.log("fixture");\n';
+const RELEASE_MANIFEST = `${JSON.stringify({ canonical: 'zaingulel/fabraik', entries: [
+  { path: 'AGENTS.md', region: 'factory-shared', sha256: createHash('sha256').update(RELEASE_REGION).digest('hex') },
+  { path: '.githooks/fixture', executable: true, sha256: createHash('sha256').update(RELEASE_HOOK).digest('hex') },
+] }, null, 2)}\n`;
+const RELEASE_SHARED = `<!-- factory-shared:start -->\n${RELEASE_REGION}<!-- factory-shared:end -->\n`;
+/** @param {string} tag */
+const goodNotes = (tag) => `# Fabraik ${tag}\n\nRequired settings: \`none\`\n\n## You must decide\n\n- Keep customer files.\n\n## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n## Changes\n\n- Fixture change.\n`;
+// The two older formats the builder refuses: no Required settings line, and no You can adopt section.
+/** @param {string} tag */
+const notesWithoutSettings = (tag) => goodNotes(tag).replace('Required settings: `none`\n\n', '');
+/** @param {string} tag */
+const notesWithoutAdopt = (tag) => goodNotes(tag).replace('## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n', '');
+
+function releaseFixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-gate-notes-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, 'repository');
+  mkdirSync(target);
+  const env = {
+    ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Notes fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Notes fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+  };
+  writeFileSync(env.GIT_CONFIG_GLOBAL, '');
+  /** @param {string[]} args @param {string} [input] */
+  const git = (args, input) => {
+    const run = spawnSync('git', ['-C', target, ...args], { encoding: 'utf8', env, input });
+    assert.equal(run.status, 0, `git ${args.join(' ')}: ${run.stderr}`);
+    return run.stdout.trim();
+  };
+  git(['init', '--quiet']);
+  /**
+   * A commit on parent holding exactly these notes, keyed by tag, beside the release files.
+   * @param {string | null} parent @param {Record<string, string>} notes
+   */
+  const commit = (parent, notes, manifest = RELEASE_MANIFEST) => {
+    const entries = [
+      ['.agents/factory-manifest.json', '100644', manifest],
+      ['AGENTS.md', '100644', `# Project\n\nLocal text.\n${RELEASE_SHARED}Local tail.\n`],
+      ['src/AGENTS.md', '100644', RELEASE_SHARED],
+      ['.githooks/fixture', '100755', RELEASE_HOOK],
+      ['src/.githooks/fixture', '100755', RELEASE_HOOK],
+      ...Object.entries(notes).map(([tag, text]) => [`docs/releases/${tag}.md`, '100644', text]),
+    ];
+    git(['read-tree', '--empty']);
+    for (const [path, mode, bytes] of entries) {
+      git(['update-index', '--add', '--cacheinfo', `${mode},${git(['hash-object', '-w', '--stdin'], bytes)},${path}`]);
+    }
+    return git(['commit-tree', git(['write-tree']), ...(parent ? ['-p', parent] : []), '-m', 'fixture']);
+  };
+  const pinNotes = { 'v0.1.0': notesWithoutSettings('v0.1.0'), 'v0.1.1': notesWithoutAdopt('v0.1.1'), 'v0.2.0': goodNotes('v0.2.0') };
+  const pin = commit(null, pinNotes);
+  const steps = job('docs_check').steps;
+  const step = steps.find((candidate) => candidate.name === TRIAL_STEP);
+  assert.ok(step, `docs_check must have the step "${TRIAL_STEP}"; it has ${JSON.stringify(steps.map((candidate) => candidate.name ?? candidate.run ?? candidate.uses))}`);
+  /** Runs the trial step with HEAD at tested, as GitHub's default bash shell runs it. @param {string} tested @param {string} notesBase */
+  const trial = (tested, notesBase) => {
+    git(['update-ref', '--no-deref', 'HEAD', tested]);
+    const runnerTemp = mkdtempSync(join(dir, 'runner-temp-'));
+    return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], {
+      cwd: target,
+      env: { ...env, NOTES_BASE: notesBase, RUNNER_TEMP: runnerTemp, GITHUB_WORKSPACE: LANE_ROOT },
+      encoding: 'utf8',
+    });
+  };
+  return { pin, pinNotes, commit, trial };
+}
+
+// new behaviour: on suites=notes docs_check runs the real release builder on every note added or edited since the
+// engine's comparison base, and excuses a refusal only where both copies are in an older notes format.
+test('ANTI-REGRESSION: docs_check trial-builds each release note the change adds or edits and excuses only a note its base also refuses for the older format', (t) => {
+  const { pin, pinNotes, commit, trial } = releaseFixture(t);
+  const legacyNotice = (/** @type {string} */ tag) => `::notice::docs/releases/${tag}.md predates the current release-notes format, so it is not trial-built.`;
+  const built = (/** @type {string} */ tag, /** @type {string} */ head) => new RegExp(`^release asset: .* tag ${tag.replaceAll('.', '\\.')} commit ${head} `, 'm');
+  const onPin = (/** @type {Record<string, string>} */ notes, manifest = RELEASE_MANIFEST) => commit(pin, { ...pinNotes, ...notes }, manifest);
+
+  const goodFirst = onPin({ 'v1.0.1': goodNotes('v1.0.1') });
+  const goodSecond = commit(goodFirst, { ...pinNotes, 'v1.0.1': goodNotes('v1.0.1'), 'v1.0.2': goodNotes('v1.0.2') });
+  const twoGroups = trial(goodSecond, pin);
+  assert.equal(twoGroups.status, 0, `two groups of good notes must pass: ${twoGroups.stdout}${twoGroups.stderr}`);
+  for (const tag of ['v1.0.1', 'v1.0.2']) assert.match(twoGroups.stdout, built(tag, goodSecond), `${tag} must be trial-built at the tested commit`);
+
+  for (const [tag, label] of [['v0.1.0', 'a missing Required settings line'], ['v0.1.1', 'a missing You can adopt section']]) {
+    const tested = onPin({ [tag]: `${pinNotes[tag]}- Edited.\n` });
+    const legacy = trial(tested, pin);
+    assert.equal(legacy.status, 0, `an edited note still in the older format (${label}) must be excused: ${legacy.stdout}${legacy.stderr}`);
+    assert.ok(legacy.stdout.split('\n').includes(legacyNotice(tag)), `the excuse must say so: ${legacy.stdout}`);
+  }
+
+  const deleted = trial(commit(pin, { 'v0.1.0': pinNotes['v0.1.0'], 'v0.1.1': pinNotes['v0.1.1'] }), pin);
+  assert.equal(deleted.status, 0, `a deleted note owes no build: ${deleted.stdout}${deleted.stderr}`);
+  assert.doesNotMatch(`${deleted.stdout}${deleted.stderr}`, /^release asset: /m, 'a deleted note must not be built');
+
+  const malformedFirst = onPin({ 'v1.0.1': notesWithoutAdopt('v1.0.1') });
+  const good = onPin({ 'v1.0.1': goodNotes('v1.0.1') });
+  /** @type {[string, string, string][]} the case, the tested commit and NOTES_BASE */
+  const refusals = [
+    ['a malformed note in the first of two groups', commit(malformedFirst, { ...pinNotes, 'v1.0.1': notesWithoutAdopt('v1.0.1'), 'v1.0.2': goodNotes('v1.0.2') }), pin],
+    ['an added malformed note', malformedFirst, pin],
+    ['a good note edited into a malformed one', onPin({ 'v0.2.0': notesWithoutAdopt('v0.2.0') }), pin],
+    ['an older note edited under a manifest that is not JSON', onPin({ 'v0.1.0': `${pinNotes['v0.1.0']}- Edited.\n` }, 'not json\n'), pin],
+    ['a note whose name is not a release tag', onPin({ draft: goodNotes('v9.9.9') }), pin],
+    ['an empty NOTES_BASE', good, ''],
+    ['a NOTES_BASE naming no commit', good, '1'.repeat(40)],
+  ];
+  for (const [label, tested, notesBase] of refusals) {
+    const refused = trial(tested, notesBase);
+    assert.notEqual(refused.status, 0, `${label} must fail docs_check: ${refused.stdout}${refused.stderr}`);
+  }
 });
 
 function windowsTestFiles() {
