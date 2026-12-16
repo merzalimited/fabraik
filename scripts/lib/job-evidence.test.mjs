@@ -2167,6 +2167,33 @@ test("ANTI-REGRESSION job-evidence: a Home job whose Home holds neither a lock n
 });
 
 // new behaviour
+test("ANTI-REGRESSION job-evidence: a Home job whose Home's main records an unreadable lock is refused with exit 2, never judged by the engine on the Home's main", (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-lost-lock-', { home: {}, clone: {} });
+  copyEngine(home);
+  writeFiles(home, {
+    '.agents/factory-manifest.json': `${JSON.stringify({ canonical: 'merzalimited/fabraik', entries: [] }, null, 2)}\n`,
+    '.agents/fabraik-lock.json': renderLock(HOME_LOCK),
+  });
+  git(home, 'add', 'scripts', '.agents/factory-manifest.json', '.agents/fabraik-lock.json');
+  git(home, 'commit', '-q', '-m', 'installed workflow and lock');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const { productMarker, hostileMarker, env } = hostileEngines({ base, clone, worktree, git });
+  // The blob is lost from the Home's store, as a partial clone or a damaged store would lose it.
+  const id = git(home, 'rev-parse', 'origin/main:.agents/fabraik-lock.json');
+  const blob = join(home, '.git', 'objects', id.slice(0, 2), id.slice(2));
+  assert.ok(existsSync(blob), 'the lock is a loose object');
+  rmSync(blob);
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'sign-off'], '', env);
+
+  assert.equal(run.status, EXIT_INVALID, said(run));
+  assert.match(run.stderr, /\.agents\/fabraik-lock\.json.*unreadable/s);
+  assert.equal(existsSync(productMarker), false, "the product's own engine never runs");
+  assert.equal(existsSync(hostileMarker), false, 'the engine under FABRAIK_WORKFLOW_ROOT never runs');
+  assert.ok(!said(run).split('\n').some((line) => line.startsWith('Lane: sign-off')), said(run));
+});
+
+// new behaviour
 test('ANTI-REGRESSION job-evidence: a Home lock whose digest is not sha256: and 64 lowercase hex digits is refused with exit 2 before any release cache path is built', (t) => {
   const { base, home, worktree, git } = homeJob(t, 'home-bad-digest-', { home: {}, clone: {} });
   commitNote(git, worktree);

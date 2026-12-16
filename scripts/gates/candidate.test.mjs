@@ -17,7 +17,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const CHECKOUT = fileURLToPath(new URL('../..', import.meta.url));
 const COMPOSER = 'scripts/gates/candidate.mjs';
@@ -351,8 +351,23 @@ writeFileSync(process.argv[2], JSON.stringify(Object.fromEntries(found)));
     return;
   }
   world.commit();
+  // The link type shows only on Windows, so a preload records the third argument of each symlinkSync call the composer makes.
+  const calls = join(world.base, 'symlink-calls.jsonl');
+  const preload = join(world.base, 'record-symlinks.mjs');
+  writeFileSync(preload, `import fs, { appendFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename } from 'node:path';
+const symlinkSync = fs.symlinkSync;
+fs.symlinkSync = (target, path, type) => {
+  appendFileSync(${JSON.stringify(calls)}, JSON.stringify([basename(String(path)), type]) + '\\n');
+  return symlinkSync(target, path, type);
+};
+syncBuiltinESMExports();
+`);
 
-  assert.deepEqual(world.reported(), links);
+  assert.deepEqual(world.reported({ NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` }), links);
+  const types = Object.fromEntries(readFileSync(calls, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter(([name]) => name in links));
+  assert.deepEqual(types, { 'to-file': 'file', 'to-folder': 'dir', 'to-nothing': 'file' });
 });
 
 // Whether the process is listed, as one that has ended still is until the system reaps it.
