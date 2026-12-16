@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
+import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { gzipSync } from 'node:zlib';
@@ -1690,6 +1691,41 @@ test('page source links name src/ only for a source-only canonical build', async
     assert.deepEqual(pages, ownLinks(pages), `${label}: every page links its own path`);
     assert.deepEqual(sources, { 'what-ships': {}, 'seat-models': {}, 'settings-keys': {} }, label);
   }
+});
+
+// new behaviour: a reference table's source link reaches the original its page's `sources` map names, and the installed
+// path itself where the map names none. The component runs for real; only the two packages the site alone installs are
+// stood in for.
+test('reference table links reach the original its page names', async (t) => {
+  const facts = { commit: 'a'.repeat(40), release: null, latest: null, releases: [], origin: 'https://example.test', repository: 'octocat/widgets' };
+  const standIns = {
+    'fabraik-stand-in:react': 'export default { createElement: (type, props, ...children) => ({ type, props, children }) };',
+    'fabraik-stand-in:data': `export const usePluginData = () => (${JSON.stringify(facts)});`,
+  };
+  const hooks = registerHooks({
+    resolve: (specifier, context, next) => {
+      if (specifier === 'react') return { url: 'fabraik-stand-in:react', shortCircuit: true };
+      if (specifier === '@docusaurus/useGlobalData') return { url: 'fabraik-stand-in:data', shortCircuit: true };
+      return next(specifier, context);
+    },
+    load: (url, context, next) => (url in standIns ? { format: 'module', source: standIns[url], shortCircuit: true } : next(url, context)),
+  });
+  t.after(() => hooks.deregister());
+  // The component is loaded by path, since type-checking it needs the packages stood in for here.
+  const { default: FabraikReferenceTable, SourceLink } = /** @type {{ default: (props: unknown) => { children: [unknown, { children: [{ children: [{ children: [{ props: unknown }] }[]] }[]] }] }, SourceLink: (props: unknown) => unknown }} */ (
+    await siteModule('src/components/FabraikReferenceTable.js', root));
+
+  const mapped = '.claude/skills/wayfinder/SKILL.md';
+  const unmapped = 'docs/WEEKLY-RETRO.md';
+  const table = { firstColumn: 'path', head: ['File'], rows: [[mapped], [unmapped]] };
+  const sources = { [mapped]: 'src/.agents/skills/wayfinder/SKILL.md' };
+  const [, tbody] = FabraikReferenceTable({ table, sources }).children;
+  const links = tbody.children[0].map((row) => SourceLink(row.children[0][0].children[0].props));
+
+  assert.deepEqual(links, [
+    { type: 'a', props: { href: 'https://github.com/octocat/widgets/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src/.agents/skills/wayfinder/SKILL.md' }, children: [{ type: 'code', props: null, children: [mapped] }] },
+    { type: 'a', props: { href: 'https://github.com/octocat/widgets/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/docs/WEEKLY-RETRO.md' }, children: [{ type: 'code', props: null, children: [unmapped] }] },
+  ]);
 });
 
 test('each reference page is a document with a sidebar place at its menu address', async () => {
