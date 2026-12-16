@@ -21,6 +21,7 @@ import {
 } from './job-evidence.mjs';
 import { assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { buildReviewDispatch } from './review-pair.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../job-evidence.mjs', import.meta.url));
 const RUN_LOG = fileURLToPath(new URL('../run-log.mjs', import.meta.url));
@@ -2286,6 +2287,60 @@ test('ANTI-REGRESSION job-evidence: a Home checkout the Home admits is still adm
   assert.equal(report.head, head, said(run));
 });
 
+// new behaviour: a Home job's reviewer runs at the Home root and reads the job worktree through `git -C`, so its proof
+// names the Home as the process folder and the worktree as the checkout it reviewed.
+test('ANTI-REGRESSION job-evidence: a Home job credits a direct-exec review run at its Home root for its own worktree and refuses one bound to another checkout or process folder', (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-review-', { home: {}, clone: {} });
+  const env = { ...process.env, ...lockHomeLane(git, home, base) };
+  commitNote(git, worktree);
+  const head = git(worktree, 'rev-parse', 'HEAD');
+  const attempt = 'r1';
+  // The attempt sits only in the Home's per-project worklog, where review-pair --project writes it.
+  const attemptDir = join(home, '.claude', 'worklog', 'enrolled', 'job/7-cross-review', attempt);
+  const primaryDir = join(attemptDir, 'primary');
+  mkdirSync(primaryDir, { recursive: true });
+  const prompt = buildReviewDispatch({
+    seat: 'reviewer', issue: 7, base: git(worktree, 'merge-base', 'origin/main', 'HEAD'), head, outDir: attemptDir,
+    peerDir: join(attemptDir, 'supplemental'), plan: join(home, '.claude', 'worklog', 'enrolled', 'job-7-plan.md'),
+    pending: 'nothing', checkout: longRealpath(worktree),
+  });
+  const review = `${JSON.stringify({ findings: [], dismissed: [], failure_trace: 'Traced the Home review path.' })}\n\n${DONE}\n`;
+  const threadId = '01a2310c-0100-7000-8000-000000000009'; // 2026-12-01T10:00:00.000Z, makeOutcome's launch instant
+  const events = [
+    { type: 'thread.started', thread_id: threadId },
+    { type: 'turn.started' },
+    { type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: review } },
+    { type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 3 } },
+  ].map((event) => JSON.stringify(event)).join('\n') + '\n';
+  writeFiles(primaryDir, { 'prompt.md': prompt, 'review.md': review, 'events.jsonl': events });
+  const model = 'gpt-6.2-sol';
+  const effort = 'high';
+  const runBoundTo = ({ physicalCwd, checkout }) => {
+    writeFileSync(join(primaryDir, 'outcome.json'), JSON.stringify({
+      ...JSON.parse(makeOutcome({ threadId })), model, effort, transport: 'direct-exec', nativeVerification: 'verified',
+      nativeProof: {
+        version: 2, transport: 'direct-exec', attempt, threadId, role: 'reviewer', model, effort, physicalCwd, checkout,
+        reviewSha256: sha256(review), promptSha256: sha256(prompt), eventsSha256: sha256(events),
+      },
+    }));
+    return runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'code', '--review-attempt', attempt], '', env);
+  };
+
+  const credited = runBoundTo({ physicalCwd: longRealpath(home), checkout: longRealpath(worktree) });
+  assert.equal(credited.status, EXIT_OK, said(credited));
+  assert.deepEqual(JSON.parse(credited.stdout).review.seats.map(({ seat, runtime, verificationState }) => ({ seat, runtime, verificationState })),
+    [{ seat: 'reviewer', runtime: 'codex', verificationState: 'valid' }], said(credited));
+
+  for (const [label, binding] of /** @type {const} */ ([
+    ['another checkout', { physicalCwd: longRealpath(home), checkout: longRealpath(clone) }],
+    ['a process folder other than the Home', { physicalCwd: longRealpath(worktree), checkout: longRealpath(worktree) }],
+  ])) {
+    const refused = runBoundTo(binding);
+    assert.equal(refused.status, EXIT_INVALID, `a Home review bound to ${label} was credited: ${said(refused)}`);
+    assert.match(refused.stderr, /r1\/reviewer\b.*invalid standalone Codex proof.*checkout/i, label);
+  }
+});
+
 // Fixtures for `--pre-review`: a worklog of one mutation triplet (pass, red, restored on lines 1 to 3) and a declaration file.
 const PRE_TITLE = 'foo works when set';
 const PRE_COMMAND = ['node', '--test', '--test-name-pattern=foo works', 'scripts/lib/x.test.mjs'];
@@ -2924,4 +2979,49 @@ test('ANTI-REGRESSION pre-review: a HEAD that moves after the lane pins it exits
   assert.equal(result.status, EXIT_INVALID, report);
   assert.match(result.stderr, /HEAD moved/, report);
   assert.ok(!result.lines.includes('pre-review: ready'), report);
+});
+
+// new behaviour, corrupt input: a Home job's project is untrusted, so a strategy it commits as a symbolic link could
+// point the read at any file on the machine.
+test("ANTI-REGRESSION job-evidence: a Home job's pre-review reads its testing strategy from the pinned head and refuses a committed symlink", {
+  skip: process.platform === 'win32' && 'a committed symbolic link needs a capability Windows may not grant',
+}, (t) => {
+  const { base, home, worktree, git } = homeJob(t, 'home-strategy-link-', { home: {}, clone: {} });
+  const env = { ...process.env, ...lockHomeLane(git, home, base) };
+  // The linked file sits outside the worktree and owes the script suite on every change.
+  const outside = join(base, 'outside-strategy.md');
+  writeFileSync(outside, convergenceStrategy([ALWAYS_SCRIPTS]));
+  writeFiles(worktree, { 'scripts/lib/feature.mjs': 'export const value = 1;\n' });
+  mkdirSync(join(worktree, 'docs'));
+  symlinkSync(outside, join(worktree, STRATEGY_PATH));
+  git(worktree, 'add', 'scripts/lib/feature.mjs', STRATEGY_PATH);
+  git(worktree, 'commit', '-q', '-m', 'linked strategy');
+  assert.match(git(worktree, 'ls-tree', 'HEAD', '--', STRATEGY_PATH), /^120000 /, 'the strategy is committed as a symbolic link');
+
+  const marker = join(base, 'opened');
+  const preload = join(base, 'observe.cjs');
+  writeFileSync(preload, `
+const fs = require('node:fs');
+for (const method of ['openSync', 'readFileSync']) {
+  const original = fs[method];
+  fs[method] = (file, ...args) => {
+    const result = original(file, ...args);
+    if (typeof file === 'string' && fs.realpathSync(file) === ${JSON.stringify(outside)}) fs.appendFileSync(${JSON.stringify(marker)}, method + '\\n');
+    return result;
+  };
+}
+require('node:module').syncBuiltinESMExports();
+`);
+  // The observer sees a read through the link, so its silence below is evidence.
+  const control = spawnSync(process.execPath, ['--require', preload, '-e', 'require("node:fs").readFileSync(process.argv[1])', join(worktree, STRATEGY_PATH)]);
+  assert.equal(control.status, 0, String(control.stderr));
+  assert.match(readFileSync(marker, 'utf8'), /readFileSync/);
+  writeFileSync(marker, '');
+
+  const run = runCli(worktree, ['--pre-review', '--evidence', 'none'], preload, env);
+
+  assert.equal(run.status, EXIT_INVALID, said(run));
+  assert.match(run.stderr, /\b120000\b/, said(run));
+  assert.equal(readFileSync(marker, 'utf8'), '', 'the linked file outside the worktree is never opened');
+  assert.doesNotMatch(run.stdout, /`npm run test:scripts`: owed/, said(run));
 });
