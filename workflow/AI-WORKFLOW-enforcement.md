@@ -62,8 +62,9 @@ turn end. It runs the owner menu hook when a permission request, question or pla
 or plan menu is answered. In a job a Herdr coordinator started, the first run hands the menu to the owner's queue panel
 and waits. The panel's answer, or one the coordinator relays, becomes Claude Code's allow or deny. It allows a
 permission only for a call the panel showed whole. The second run closes the panel's matching ask once Claude Code has
-the answer, wherever the owner gave it. The owner's yes to merge such a job is removing its card's `show-me-first`
-marker, never a menu answer. On Codex, `.codex/hooks.json` runs the git guard before every shell command and the handoff
+the answer, wherever the owner gave it. The owner's yes to merge such a job whose card he marked is removing the `show-me-first`
+marker, never a menu answer. Only his picks to defer findings or to approve a settings change, made in the panel or
+through the coordinator, are recorded as approvals. On Codex, `.codex/hooks.json` runs the git guard before every shell command and the handoff
 hook before every tool call and when a helper starts. It runs the green check at turn end, with its own command form for
 native Windows. Codex finds its hooks through the repository's shared git directory, so every worktree of the repository
 runs the same hooks. A Claude Code session started at the root checkout keeps that root's git guard after it enters a

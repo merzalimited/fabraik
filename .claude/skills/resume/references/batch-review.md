@@ -22,8 +22,9 @@ approves anything.
    `<home>/.claude/worklog/<name>/`), a body whose Evidence does not
    say "no visual change" has a screenshot beside it, and, where the card body's last line is a `Waiting version:` line,
    that line names this head and the content identity Saved write-up gives for the folder. For a card that fails a check,
-   name the failed check and what the owner does next. Refer a coordinated Herdr job to its own tab: the owner removes its marker there or on
-   the tracker, as [A Herdr job](owner-answer.md#a-herdr-job) says, and the job merges on its own.
+   name the failed check and what the owner does next. For a coordinated Herdr job, the owner removes its marker on the Queue panel or
+   the tracker, or answers its deferral or settings question, as [A Herdr job](owner-answer.md#a-herdr-job) says, and the job
+   merges on its own.
    Each parked job gets one line with its question, which the owner answers in chat. For a waiting merge, the
    panel's answer box, sent by Enter or its send arrow, sends the owner's words to the coordinator's chat and writes
    nothing to the card, as [A queue panel answer](owner-answer.md#a-queue-panel-answer) says. The panel also records the

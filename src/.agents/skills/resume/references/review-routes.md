@@ -384,6 +384,7 @@ rests on.
 
 The owner may defer a true finding **Repair** lets him set aside, except one on behaviour the card requires or one that
 a test does not discriminate a protected invariant: at any round, that finding is never deferred and never ships
-unsettled, and the owner's answer buys one named pass or parks the card. Findings are never ignored: **Repair** settles
+unsettled, and the owner's answer buys one named pass or parks the card. A Herdr job puts a deferral to him only as the
+one deferral question [A Herdr job](owner-answer.md#a-herdr-job) gives, after every other finding is settled. Findings are never ignored: **Repair** settles
 an upstream finding at any round, and a known limit of an accident-catcher, as the first standing security guarantee in
 `AGENTS.md` defines it, by its dismissal at any round, never by a repair.

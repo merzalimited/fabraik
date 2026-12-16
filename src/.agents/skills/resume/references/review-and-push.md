@@ -191,8 +191,8 @@ from directly before its link. The owner's yes, or any instruction to push, appr
 push, the draft pull request, the comments that request the external review where the add-on is on, repairs on the same
 branch within the **Repair stop**, rebasing onto `main`, marking ready, and submitting the merge. Nothing in section 8 stops to ask again, except for a
 material limit the card did not carry, as the Chat presentation rule says, or for the question the **Repair stop** asks; a public comment there is delivery, not a
-new action. A coordinated Herdr job asks no such yes: it merges unless its card carries `show-me-first`, as
-[the merge route](herdr-job.md#the-merge-route) says. Push only after it, or where the work merges on its evidence.
+new action. A coordinated Herdr job asks no such yes: it merges unless its card carries `show-me-first` or
+a deferral or settings change waits for the owner's approval, as [the merge route](herdr-job.md#the-merge-route) says. Push only after it, or where the work merges on its evidence.
 
 **Chat presentation.** The owner answers a decision card, never the whole body. Apply the outcome-reporting rule in
 `AGENTS.md`. The card's sentences are copied from the filled body, never reworded: where one does not stand alone, the

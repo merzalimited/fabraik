@@ -71,7 +71,9 @@ stores, in the project that draft names.
 Use **Move to Ready** or drag a card onto Ready to build to approve the card for work. For a waiting merge, the panel
 shows the wait reasons and an answer box. Send sends your words to your coordinator chat, which carries them to the
 job, and writes nothing to the card. Where the panel cannot read the card's waiting version, it directs you to
-coordinator chat. Coordinated Herdr jobs take delivery approval in their own tabs through the job's approval menu.
+coordinator chat. For a coordinated Herdr job, you approve a deferral or settings question by picking its answer in
+Decisions, and a marked card by removing its marker. An enrolled project's settings question is approved through the
+Coordinator.
 
 Answer an ordinary held question in chat. If the holding computer is readable, Decisions and the Floor card sheet
 name it. The panel keeps the answer control when an older repository's collector explicitly supplies an answerable

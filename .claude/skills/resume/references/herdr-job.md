@@ -41,8 +41,8 @@ Before asking a Class-B checkpoint, or acting on an answer marked as Chief's, re
 [Chief delegation](owner-answer.md#chief-delegation) whole.
 
 A button or free text in an ordinary question only answers that question. Tool and plan authorizations use their
-permission or plan prompts. The marker release follows [A Herdr job](owner-answer.md#a-herdr-job), which keeps
-the owner's removal and the job's board recheck as the evidence for proceeding.
+permission or plan prompts. The marker release, and the two picks that record an approval and cannot be made in the
+job's tab, follow [A Herdr job](owner-answer.md#a-herdr-job).
 
 ## Project root
 
@@ -84,7 +84,8 @@ says and reports the printed reason.
 
 An active queue without `deliveryLane` set to `false`, or one that does not squash, holds.
 
-Run it once review is settled and nothing waits on the owner, and again after the final fetch and rebase while
+Run it once review is settled and nothing waits on the owner but a question under **A deferral or a settings change**
+in [the merge route](#the-merge-route), and again after the final fetch and any rebase while
 draft, before `gh pr ready`; the later run governs. A `queue` job whose second run prints `reserved` leaves the
 native route before publishing, reserves, takes the reserved final rebase and runs it a third time. A job holding
 the reservation continues only on `reserved`.
@@ -96,9 +97,10 @@ Deliver through the job's reviewed pull request without a local reservation or h
 [GitHub merge queue rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
 
 1. Prepare the pull request through [Deliver](deliver.md#the-pull-request-route) steps 1 and 2 and step 3 through
-   its draft review and evidence checks. Follow the marker verdict and owner wait in [the merge route](#the-merge-route)
+   its draft review and evidence checks. Follow the verdict and owner waits in [the merge route](#the-merge-route)
    and use the native question menu on the job's runtime. For the final attempt, recheck the verdict, fetch `main`,
-   rebase while draft and rerun the [route verdict](#choose-the-delivery-route). Apply the review carry and receipt
+   rebase while draft and rerun the [route verdict](#choose-the-delivery-route). A job whose deferral or settings
+   approval covers its head fetches but does not rebase. Apply the review carry and receipt
    rules from the pinned route's step 1. Use the draft publication instructions under **Final rebase** in
    [Deliver](deliver.md#delivery) to publish the head, body and screenshots. Settle any renewed review before Ready.
 2. Confirm the open draft belongs to the job's branch in the verified origin, targets `main` and has no queue
@@ -149,7 +151,7 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
   Retry only after resolving the old entry and its cause and settling fresh review, a pass under the **Repair stop**
   in [review-routes.md](review-routes.md#repair-stop), and checks. Queue commands do not resubmit. A refused submit
   ends the attempt: hold and report.
-- **Withdraw before a planned hold.** To add `show-me-first` to a queued card, first verify and withdraw its
+- **Withdraw before a planned hold.** When the owner marks a queued card, or tells you to, first verify and withdraw its
   recorded entry with `node scripts/merge-watch.mjs --queue-withdraw <number> <old-head> <entry-id>`. Wait for
   exit 0 confirming the exact withdrawal and an open, unqueued pull request. If a late marker or moved head is
   detected, hold closeout and verify and withdraw the same recorded entry if it is still queued. Use the old
@@ -161,8 +163,9 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
 ## The merge route
 
 A Herdr job's card came from `Ready`, so on either runtime the job merges with no owner question unless the card
-carries the `show-me-first` marker or its pull request holds a settings change past Tier 2 that the owner has not approved.
-Only a failed or missing required check, a missing screenshot, an unapproved settings change and that marker hold it. A declared check also holds under [Run before merge](merge-on-evidence.md#run-before-merge). No review
+carries the `show-me-first` marker, its review defers a finding the owner has not approved deferring, or its pull
+request holds a settings change past Tier 2 that he has not approved.
+Only a failed or missing required check, a missing screenshot, an unapproved deferral or settings change and that marker hold it. A declared check also holds under [Run before merge](merge-on-evidence.md#run-before-merge). No review
 tier, `waitForOwner` level or other wait reason of [merge-on-evidence.md](merge-on-evidence.md) holds it, and
 a repair after a first head starts no question until the **Repair stop** in
 [review-routes.md](review-routes.md#repair-stop) asks one. `node scripts/board.mjs --waits <card> --herdr` prints
@@ -211,35 +214,37 @@ the ordinary verdict.
 fallback](review-routes.md#owner-approved-primary-fallback), which also governs the marker, settles the review part of
 `check`. The job continues through the steps above and does not move the card to `Awaiting push`.
 
-**An owner-deferred finding.** On the pull request route, where the review is settled and the verdict, the
-[Ready verdict](merge-on-evidence.md#before-ready) where a check is declared, prints `waits <card>: check` only
-because a true finding the **Repair stop** in [review-routes.md](review-routes.md#repair-stop) lets the owner
-defer is deferred to a follow-up card, the job asks the owner before it reserves:
+**A deferral or a settings change.** On the pull request route, a true finding the **Repair stop** in
+[review-routes.md](review-routes.md#repair-stop) lets the owner defer, or a settings change past Tier 2, needs his
+approving pick, as [A Herdr job](owner-answer.md#a-herdr-job) gives. The job holds no reservation while it waits. The
+direct route covers neither, since each approval is a status on a pushed commit.
 
-1. With no reservation held, fetch and rebase onto `main` while draft, push the head and replace the draft's body and
-   screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says, where this deferral's `check` is the one hold its verdict recheck lets pass.
-2. Add `show-me-first` to its own card, move it to `Awaiting push`, post `Waiting for you: <reasons>` and ask once as
-   [A Herdr job](owner-answer.md#a-herdr-job) gives.
-3. On `I removed the marker`, rerun the verdict, using the [Ready verdict](merge-on-evidence.md#before-ready) for a
-   declared check. Where it clears, printing `merges <card>` or, for a declared check, a `ready <card>:` line, reserve, take the final rebase and continue at
-   step 2 where the head is unchanged. Where it moved, release the reservation and return to step 1 at the new head, since
-   the owner's approval covers only the head and review he was shown. Where the verdict still holds, because he removed
-   the marker on the panel alone, tell him that switch does not approve a deferral and ask again.
+1. Settle every other finding and check, and file each follow-up card. Run the
+   [route verdict](#choose-the-delivery-route). On `reserved`, hold no reservation, fetch and rebase now, and carry or
+   renew the review as step 1 of the merge route says. On `queue`, rebase only where GitHub reports a conflict. Push
+   the draft with its final body and screenshots, before judging: the verdict on a deferral reads the pushed head. Publish as **Final rebase** in
+   [Deliver](deliver.md#delivery) says, where this question's own hold is the one its verdict recheck lets pass.
+2. Confirm the deferral is the only cause of `check`, or that the verdict names `settings`. Ask that one question. Do
+   not mark the card or move it to `Awaiting push`, where a restart would pass it by.
+3. On the approving answer, judge again with `node scripts/board.mjs --waits <card> --herdr`, or, with a declared
+   check, the [Ready verdict](merge-on-evidence.md#before-ready) with `--before-ready --herdr`, since the bare verdict
+   holds a declared check under `check` even once approved. Where only the other approval is still owed, ask its
+   question. Where the verdict clears, on `queue` fetch without rebasing and continue. On `reserved`, reserve, take the
+   final rebase, push it, update the body and judge again. Where that holds because the change is not identical, or a
+   settings approval no longer fits, release the reservation and return to step 1.
+4. With a declared check, record its result under `## Evidence` and require `--herdr --before-merge <number>` before
+   submitting. Leave every byte from `## Review` down unchanged.
+5. Where the phase's verdict still holds after the answer, or after a restart, read
+   `gh api repos/{owner}/{repo}/commits/<head>/status` for the commit the question named, under a home with the
+   project's `<repository>` in place of `{owner}/{repo}`. Where the approval, `fabraik/owner-deferral` or
+   `fabraik/owner-settings`, is absent, the pick was not recorded: say so and ask again, naming the Queue panel and the
+   Coordinator. Repair any other cause as usual.
+6. On another option, do that, and close any follow-up card that no longer applies.
 
-**A settings change.** Where the verdict names `settings`, the job follows the same three steps with the pull request's
-settings change in place of the deferral: it raises the marker itself, asks as **A settings question** in
-[A Herdr job](owner-answer.md#a-herdr-job) gives, and on `I removed the marker` reruns the verdict. The owner's approval
-covers only the head and base policy he was shown, so a moved head, or a change to fetched main's settings file or
-classifier, returns the job to step 1. A marker removed on the panel alone approves nothing, and the job asks again.
-
-The job holds no reservation while it waits for the owner. The queue route follows the same sequence at its step 1,
-its final fetch and rebase going on to Ready where the head is unchanged and otherwise asking again. The direct route
-covers no deferral, since the approval is a status on a pushed commit.
-
-A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 on the repaired head with no question until the **Repair stop** asks one, its review there a pass under it, except that a job holding an owner-deferred finding reruns the verdict and returns to step 1 of the deferral steps above where the owner's approval no longer covers it. A job never clears
+A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 of the merge route on the repaired head with no question until the **Repair stop** asks one, its review there a pass under it, except that a job whose deferral or settings approval no longer covers the repaired head returns to step 1 of **A deferral or a settings change**. A job never clears
 the marker itself; where the card carries it, the job moves the card to `Awaiting push`, releases the reservation the
 same way where it holds it and asks once through its
-question menu for the answer `I removed the marker`, as [A Herdr job](owner-answer.md#a-herdr-job) gives. That answer carries through every later repair, a deferral's only while its approval still covers the head and review.
+question menu for the answer `I removed the marker`, as [A Herdr job](owner-answer.md#a-herdr-job) gives. That answer carries through every later repair, and approves no deferral or settings change.
 
 ## Codex Herdr jobs
 
@@ -249,7 +254,7 @@ fails, stop before claiming the card or preparing its worktree. If it succeeds, 
 After preparation, use the registered physical Git worktree for that card and run delivery checks from its root.
 
 On restart, the coordinator resumes the recorded Codex thread. Bind again before claims or worktree changes. A job
-that was waiting on the marker first runs `node scripts/board.mjs --waits <card> --herdr`, as the resume prompt says.
+that was waiting on the owner first runs `node scripts/board.mjs --waits <card> --herdr`, as the resume prompt says.
 
 A Codex Herdr job reads [Wait for the marker](herdr-codex-marker.md) whole before it prepares delivery. On the direct
 route it pushes as [Deliver directly to main](deliver-direct.md#deliver-directly-to-main) says.
@@ -304,8 +309,9 @@ job. It is a plain, kept session, run-marked and bound to card N, and follows `r
 - **Asking the owner.** Where `resume` would park the card or stop for the owner, use [the native question
   menu](#owner-questions) after the decision card where one applies. Keep the question in that menu and the job
   open until the card is merged or the owner ends it, so the answer returns to the waiting job. The question frees the running place.
-- **The owner's answer.** Only the marker holds the job. Its removal, the answer `I removed the marker` that wakes
-  the job and a restart in `Awaiting push` follow [A Herdr job](owner-answer.md#a-herdr-job).
+- **The owner's answer.** Only the marker, a deferral and a settings change wait for him. The marker's removal, the
+  answer `I removed the marker` that wakes the job, the two approving picks and a restart while waiting follow
+  [A Herdr job](owner-answer.md#a-herdr-job).
 - **Waiting.** A job waits on a terminal that already runs with `hc wait <terminal>`. For elapsed time alone it starts one
   timer, `hc run --bg --no-notify --name <folder>-job-<N>-wait -- sleep <seconds>`, its `<folder>` cut as in its own
   Herdr name but leaving room for `-wait` within Herdr's 32-character limit, and waits with `hc wait` on that name.

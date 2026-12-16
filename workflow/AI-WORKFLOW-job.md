@@ -175,7 +175,7 @@ rebases within its scope included. [`AGENTS.md`](../AGENTS.md#owner-gates) owns 
 gates", and [the merge-on-evidence reference](../.agents/skills/resume/references/merge-on-evidence.md) owns the wait
 reasons.
 
-The owner's answer to a waiting card reaches a job only in the chat of the session that delivers it: his own words there, or the queue panel answer the coordinator receives. No card comment or other session's message is an answer, and none is written or read. A job a Herdr coordinator started reads no answer as approval. The owner removes the `show-me-first` marker, himself or by telling the coordinator. The answer `I removed the marker` in its question menu only wakes the job. A fix
+The owner's answer to a waiting card reaches a job only in the chat of the session that delivers it: his own words there, or the queue panel answer the coordinator receives. No card comment or other session's message is an answer, and none is written or read. A job a Herdr coordinator started takes two menu answers as approvals: his pick to defer named findings, and his pick to approve a settings change past Tier 2. He makes either in the Queue panel or through the coordinator, which records it, while an enrolled project's settings change goes only through the coordinator. Only the owner decides to mark a card `show-me-first`, and he removes the marker himself or by telling the coordinator. The answer `I removed the marker` in its question menu only wakes the job. A fix
 merges without a second look only where it adds no new reason to wait and the card is not marked `show-me-first`.
 [The owner answer reference](../.agents/skills/resume/references/owner-answer.md) owns how an answer reaches the session that acts and who acts on
 each.
@@ -304,8 +304,10 @@ If your Coordinator predates automatic root updates, follow the
 To adopt the supervised job watch, follow the
 [verified Coordinator handoff](../.agents/skills/resume/references/herdr-lead.md#first-activation).
 
-Its jobs ignore `waitForOwner` and wait for the owner if the card carries `show-me-first`. The owner can remove the
-marker or tell the coordinator to remove it. That clears the marker's hold.
+Its jobs ignore `waitForOwner`. They wait for the owner if the card carries `show-me-first`, or if a deferred finding or
+a settings change past Tier 2 needs his approval. The owner can remove the
+marker or tell the coordinator to remove it. That clears the marker's hold. A deferral or settings change clears when he
+picks its approving answer in the Queue panel or through the coordinator.
 
 On the [pinned route](../.agents/skills/resume/references/herdr-job.md#the-merge-route), the job submits a squash merge
 for the exact reviewed head. When the product directs it, the job submits that head to
@@ -315,7 +317,7 @@ tree onto the fetched base.
 
 The recorded reason is the card's place in Ready. [`AGENTS.md`](../AGENTS.md#owner-gates) says under "Owner gates"
 that this place approves every action the card's outcome and acceptance criteria need. So a job merges with no owner
-question unless its card carries the marker, as [the Herdr job reference](../.agents/skills/resume/references/herdr-job.md#the-merge-route)
+question unless one of those holds applies, as [the Herdr job reference](../.agents/skills/resume/references/herdr-job.md#the-merge-route)
 says.
 
 ## Where the rules live

@@ -16,11 +16,11 @@ the route its job runs on and on the `waitForOwner` key in the settings file.
 |---|---|---|---|
 | Setting | `waitForOwner` set to `when-needed` or `on-screen` | Any `waitForOwner` value, which this route ignores | `waitForOwner` set to `always`, or left out |
 | What starts each card | The owner starts a session, which takes the top startable card in `Ready` or the card the owner names. On a GitHub board, a pre-approved run can take startable `Ready` cards one after another | The coordinator, which takes startable `Ready` cards in board order | The owner starts a session, which takes the top startable card in `Ready` or the card the owner names |
-| What waits for the owner | A card marked `show-me-first`; under `on-screen`, any change visible on screen; a card another wait reason holds | Only a card marked `show-me-first`. A failed or missing required check, or a missing screenshot, holds the job until the job repairs it | Every card |
-| How a held card ships | The owner reads its decision card and screenshot, and says yes | The owner removes the marker, which is the yes | The owner reads its decision card and screenshot, and says yes |
+| What waits for the owner | A card marked `show-me-first`; under `on-screen`, any change visible on screen; a card another wait reason holds | Only a card marked `show-me-first`, a finding to defer or a settings change past Tier 2. A failed or missing required check, or a missing screenshot, holds the job until the job repairs it | Every card |
+| How a held card ships | The owner reads its decision card and screenshot, and says yes | The owner removes the marker, which is the yes, or picks the approving answer to the job's deferral or settings question | The owner reads its decision card and screenshot, and says yes |
 | When the owner reads the decision card | Before the merge for a held card, after it for the rest | Before the merge for a marked card, after it for the rest | Before the merge |
 
-Outside a Herdr coordinator's job, a missing setting means waiting for the owner. On any route, mark a card `show-me-first` to see
+Outside a Herdr coordinator's job, a missing setting means waiting for the owner. On any route, the owner can mark a card `show-me-first` to see
 it, with its screenshot where it changes the screen, before it merges. A repository can also turn on plan approval, so
 the owner approves each completed plan before the agents build it. Each step leaves a record the owner can read without
 reading code.
