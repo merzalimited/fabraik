@@ -3,7 +3,7 @@
 // Recurring cost: every `run` pays for one local clone, one copy of the worktree and one npm install, two for a site command.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,8 +108,10 @@ function cloneWorktree(tree) {
   for (const path of git(tree, ['ls-files', '-z']).split('\0').filter(Boolean)) {
     const [from, to] = [join(CHECKOUT, path), join(tree, path)];
     mkdirSync(dirname(to), { recursive: true });
-    if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), to);
-    else copyFileSync(from, to);
+    if (lstatSync(from).isSymbolicLink()) {
+      // Node would look for the target in the copy, where it may not exist yet.
+      symlinkSync(readlinkSync(from), to, existsSync(from) && statSync(from).isDirectory() ? 'dir' : 'file');
+    } else copyFileSync(from, to);
   }
   git(tree, ['add', '--all']);
 }

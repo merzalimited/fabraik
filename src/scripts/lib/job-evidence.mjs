@@ -1554,7 +1554,9 @@ function laneOf(root, env) {
       if (folder === null) return unavailableLane('fetched main holds no scripts/lane.mjs', pins);
     } else {
       const spec = `${homeMain}:${LOCK_PATH}`;
-      if (gitRun(job.home, env, ['cat-file', '-e', spec]) === null) {
+      const listed = gitRun(job.home, env, ['ls-tree', '--full-tree', '--name-only', homeMain, '--', LOCK_PATH]);
+      if (listed === null) throw new InputError("the Home's main tree is unreadable");
+      if (listed.trim() === '') {
         folder = unpackEngine(job.home, env, homeMain, scratch);
         if (folder === null) return unavailableLane(`the Home's main holds neither ${LOCK_PATH} nor scripts/lane.mjs`, pins);
       } else {
