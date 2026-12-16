@@ -6280,6 +6280,11 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
           /\btimelineItems\s*[({]/u.test(query) ? { ...details, timelineItems } : details;
         const values = (field) => [...query.matchAll(new RegExp(`\\b${field}\\s*:\\s*(\\$\\w+|"[^"]*")`, 'gu'))]
           .flatMap(([, value]) => value.startsWith('$') ? fields(value.slice(1)) : [JSON.parse(value)]);
+        // The deferral approval's force-push read: the job's one own open pull request, never force pushed.
+        if (/HeadRefForcePushedEvent/u.test(query)) {
+          return JSON.stringify({ data: { repository: { id: repositoryId, pullRequests: { nodes: [{ number: pull.number, url: pull.url, baseRefName: 'main',
+            headRefOid: pull.headRefOid, isCrossRepository: false, headRepository: pull.headRepository, timelineItems: { nodes: [] } }] } } } });
+        }
         if (/\benqueuePullRequest\s*\(/u.test(query)) {
           const input = { id: values('pullRequestId'), head: values('expectedHeadOid') };
           mutationAttempts.push({ number, ...input, seen: [...seen] });

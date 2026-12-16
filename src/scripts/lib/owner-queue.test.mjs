@@ -2202,7 +2202,7 @@ test('ANTI-REGRESSION: Undo takes back park, keep and drop while the card is as 
 });
 
 // What the entry prints for any argument shape it refuses.
-const READER_USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>]';
+const READER_USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--project=<name> --clone=<path>]]';
 
 test('ANTI-REGRESSION: Undo refuses a record the panel did not write and any other request shape, before any read', async () => {
   const hex = (digit) => digit.repeat(64);
@@ -2743,18 +2743,21 @@ test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the
   const fencedSecondSection = `${deferredSection}\n\`\`\`text\n## Review\n\`\`\`\n`;
   const description = `Owner approved 1 deferred finding at review ${fingerprintOf(deferredSection)}`;
   const otherStatus = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
-  const approvalStatus = { context: 'fabraik/owner-deferral', state: 'success', description, target_url: null };
+  const PULL_URL = `https://github.com/${BOARD_SLUG}/pull/913`;
+  const approvalStatus = { context: 'fabraik/owner-deferral', state: 'success', description, target_url: PULL_URL };
+  const olderApprovalStatus = { ...approvalStatus, target_url: null };
   const FIELD_FLAGS = ['-f', '-F', '--field', '--raw-field'];
   // A status write as its endpoint and the fields it sends, whatever flags order it.
   const statusWrite = (args) => ({
     endpoint: args.find((arg) => arg.startsWith('repos/')),
     fields: Object.fromEntries(args.flatMap((arg, at) => (FIELD_FLAGS.includes(args[at - 1]) ? [arg.split(/=(.*)/s, 2)] : []))),
   });
-  const run = async (args, { body = bodyWith(deferredSection), statuses = [otherStatus] } = {}) => {
+  /** @param {string[]} args @param {{ body?: string, statuses?: object[], base?: string }} [fixture] */
+  const run = async (args, { body = bodyWith(deferredSection), statuses = [otherStatus], base = 'main' } = {}) => {
     const calls = fake.newCallsFile();
     const pull = {
-      number: 913, url: `https://github.com/${BOARD_SLUG}/pull/913`, state: 'OPEN', isDraft: true, isCrossRepository: false,
-      headRefName: 'job/7', headRefOid: HEAD, baseRefName: 'main', body,
+      number: 913, url: PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false,
+      headRefName: 'job/7', headRefOid: HEAD, baseRefName: base, body,
     };
     const replies = { slug: BOARD_SLUG, card: 7, head: HEAD, pulls: [pull], status: { sha: HEAD, total_count: statuses.length, statuses } };
     const set = { BOARD_TOOLKIT_GH: fake.env().BOARD_TOOLKIT_GH, DEFERRAL_REPLIES: JSON.stringify(replies), DEFERRAL_CALLS: calls };
@@ -2773,13 +2776,19 @@ test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the
       }
     }
   };
-  const approve = (head, review) => ['approve-deferral', '--card=7', `--head=${head}`, `--review=${review}`];
+  const approve = (head, review, pull = PULL_URL) => ['approve-deferral', '--card=7', `--head=${head}`, `--review=${review}`, `--pull=${pull}`];
 
   // Each row: its label, the command, the pull request body and head statuses, and the exit code, the writes and, on
   // exit 0, what it says. A refusal is one `owner-queue: ` line on stderr, matching the row's `stderr` where it has one.
   const rows = [
     { row: 'the exact head and review', args: approve(HEAD, fingerprintOf(deferredSection)), code: 0,
-      writes: [{ endpoint: `repos/${BOARD_SLUG}/statuses/${HEAD}`, fields: { state: 'success', context: 'fabraik/owner-deferral', description } }],
+      writes: [{ endpoint: `repos/${BOARD_SLUG}/statuses/${HEAD}`, fields: { state: 'success', context: 'fabraik/owner-deferral', description, target_url: PULL_URL } }],
+      said: `owner-queue: card 7: deferral approved at ${HEAD}` },
+    { row: 'a pull request URL that is not the one open for the job', args: approve(HEAD, fingerprintOf(deferredSection), `https://github.com/${BOARD_SLUG}/pull/914`), code: 1 },
+    { row: 'a pull request on a base other than main', args: approve(HEAD, fingerprintOf(deferredSection)), fixture: { base: 'develop' }, code: 1 },
+    { row: 'an older approval at the head that names no pull request is written again', args: approve(HEAD, fingerprintOf(deferredSection)),
+      fixture: { statuses: [otherStatus, olderApprovalStatus] }, code: 0,
+      writes: [{ endpoint: `repos/${BOARD_SLUG}/statuses/${HEAD}`, fields: { state: 'success', context: 'fabraik/owner-deferral', description, target_url: PULL_URL } }],
       said: `owner-queue: card 7: deferral approved at ${HEAD}` },
     { row: 'a stale head', args: approve(STALE, fingerprintOf(deferredSection)), code: 1 },
     { row: 'a review fingerprint that differs', args: approve(HEAD, 'f'.repeat(64)), code: 1 },
@@ -2808,7 +2817,11 @@ test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the
     approve(HEAD, fingerprintOf(deferredSection).slice(1)),
     approve(HEAD, fingerprintOf(deferredSection).toUpperCase()),
     ['approve-deferral', '--card=7', `--head=${HEAD}`],
-    ['approve-deferral', '--card=0', `--head=${HEAD}`, `--review=${fingerprintOf(deferredSection)}`],
+    ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(deferredSection)}`],
+    approve(HEAD, fingerprintOf(deferredSection), 'not a url'),
+    approve(HEAD, fingerprintOf(deferredSection), `https://github.com/${BOARD_SLUG}/pull/913 x`),
+    approve(HEAD, fingerprintOf(deferredSection), `https://github.com/${BOARD_SLUG}/issues/913`),
+    ['approve-deferral', '--card=0', `--head=${HEAD}`, `--review=${fingerprintOf(deferredSection)}`, `--pull=${PULL_URL}`],
     [...approve(HEAD, fingerprintOf(deferredSection)), 'extra'],
   ];
   const entered = [];
@@ -4501,8 +4514,13 @@ const board = /\b(user|organization)\(login:"([^"]+)"\) \{ login projectV2\(numb
 const statusField = /\b(user|organization)\(login:"([^"]+)"\) \{ projectV2\(number:(\d+)\) \{ id field\(name:"Status"\)/.exec(query);
 const repository = /repository\(owner:"([^"]+)",? name:"([^"]+)"\)/.exec(query);
 const issue = /issue\(number:(\d+)\)/.exec(query);
+const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+const deferral = replies.deferral;
 let reply;
-if (/^(?:issue (?:comment|close|edit|reopen)|project item-edit|api -X) /.test(call)) reply = '';
+if (deferral && args[0] === 'pr' && args[1] === 'list' && after('--repo') === deferral.repository && after('--head') === 'job/27' && after('--state') === 'open') reply = deferral.pulls;
+else if (deferral && args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + deferral.repository + '/commits/' + deferral.head + '/status?per_page=100') reply = deferral.status;
+else if (deferral && args[0] === 'api' && args[1] === 'repos/' + deferral.repository + '/statuses/' + deferral.head) reply = {};
+else if (/^(?:issue (?:comment|close|edit|reopen)|project item-edit|api -X) /.test(call)) reply = '';
 else if (query.includes('updateProjectV2ItemPosition')) reply = { data: { updateProjectV2ItemPosition: { clientMutationId: null } } };
 else if (statusField) reply = replies.fields[statusField[1] + ':' + statusField[2] + '#' + statusField[3]];
 else if (repository && issue && query.includes('projectItems(first:20)')) reply = replies.items[repository[1] + '/' + repository[2] + '#' + issue[1]];
@@ -4556,6 +4574,12 @@ const enrolledOption = (name) => `enrolled-${name.toLowerCase().replaceAll(' ', 
 const enrolledItem = (number) => `PVTI_enrolled_${number}`;
 // Card 27's write-up when its merge waits, saved in the Home's worklog.
 const ENROLLED_WRITE_UP = writeUp('Card 27 ships from the Home.', 'No visual change.');
+// Card 27's open pull request in the enrolled repository, whose body defers one finding, and the fingerprint of that review.
+const ENROLLED_PULL_URL = `https://github.com/${ENROLLED_REPOSITORY}/pull/9`;
+const ENROLLED_DEFERRED_SECTION = ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', '<details>', '<summary>Review findings</summary>', '',
+  '- The retry message names no cause; deferred to #214.', '', '</details>', ''].join('\n');
+const ENROLLED_DEFERRED_BODY = `## Summary\n\nCard 27 ships the retry.\n\n## Review\n${ENROLLED_DEFERRED_SECTION}`;
+const ENROLLED_REVIEW = createHash('sha256').update(`## Review\n${ENROLLED_DEFERRED_SECTION}`).digest('hex');
 
 // A Home at `root` (a fresh folder unless given) whose list enrolls `enrolled`, a clone at projects/enrolled with no
 // scripts folder whose origin is ENROLLED_REPOSITORY and whose job/27 worktree is at worktrees/enrolled/job-27, and lists
@@ -4621,6 +4645,8 @@ function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
   const enrolledPulls = pullsRead('R_enrolled', [merged]);
   enrolledPulls.data.repository.nameWithOwner = ENROLLED_REPOSITORY;
   writeFileSync(replies, JSON.stringify({
+    deferral: { repository: ENROLLED_REPOSITORY, head, status: { sha: head, total_count: 0, statuses: [], },
+      pulls: [{ number: 9, url: ENROLLED_PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false, headRefName: 'job/27', headRefOid: head, baseRefName: 'main', body: ENROLLED_DEFERRED_BODY }] },
     types: { [ENROLLED_OWNER]: 'Organization\n', [BOARD_OWNER]: 'User\n' },
     repositories: {
       [ENROLLED_REPOSITORY]: { id: 'R_enrolled', nameWithOwner: ENROLLED_REPOSITORY },
@@ -4808,6 +4834,7 @@ test('home owner queue: an unknown, uncoordinated, mismatched or swapped-origin 
     ['undo', '--card=27', '--action=park', '--record={}'],
     ['move', '--card=27', '--move=ready', `--version=${hex}`],
     ['show-first', '--card=27', '--state=on'],
+    ['approve-deferral', '--card=27', `--head=${'d'.repeat(40)}`, `--review=${hex}`, `--pull=https://github.com/${ENROLLED_REPOSITORY}/pull/9`],
   ];
   const rows = /** @type {[string, string, string, RegExp[], (() => void)?][]} */ ([
     ['an unknown project', 'missing', clone, [/missing/]],
@@ -4826,16 +4853,16 @@ test('home owner queue: an unknown, uncoordinated, mismatched or swapped-origin 
         refusal: line.startsWith('owner-queue: '), cause: causes.every((cause) => cause.test(line)), reads: refused.reads });
     }
   }
-  assert.deepEqual(outcomes, rows.flatMap(([row]) => ['queue', 'report', 'act', 'relay', 'undo', 'move', 'show-first'].map((shape) => ({
+  assert.deepEqual(outcomes, rows.flatMap(([row]) => ['queue', 'report', 'act', 'relay', 'undo', 'move', 'show-first', 'approve-deferral'].map((shape) => ({
     row, shape, code: 1, stdout: '', lines: 1, refusal: true, cause: true, reads: [],
   }))));
 });
 
 // existing behaviour: card #296 acceptance criterion 1 lets the write verbs take --project with --clone, so this guard
-// keeps only the shapes still refused: approve-deferral never routes through a Home, and --project alone names no clone.
+// keeps only the shape still refused: --project alone names no clone, for every write verb, approve-deferral included.
 // Oracle: the plan's refusal of those shapes, exit 2 with the usage line before any read.
-test('home owner queue: approve-deferral given --project, and a write verb given --project without --clone, is refused with exit 2 before any read', async (t) => {
-  const { clone, read } = enrolledHome(t);
+test('home owner queue: every write verb given --project without --clone is refused with exit 2 before any read', async (t) => {
+  const { read } = enrolledHome(t);
   const hex = 'c'.repeat(64);
   const project = ['--project=enrolled'];
   const shapes = [
@@ -4844,7 +4871,7 @@ test('home owner queue: approve-deferral given --project, and a write verb given
     ['undo', '--card=27', '--action=park', '--record={}', ...project],
     ['move', '--card=27', '--move=ready', `--version=${hex}`, ...project],
     ['show-first', '--card=27', '--state=on', ...project],
-    ['approve-deferral', '--card=27', `--head=${'d'.repeat(40)}`, `--review=${hex}`, ...project, `--clone=${clone}`],
+    ['approve-deferral', '--card=27', `--head=${'d'.repeat(40)}`, `--review=${hex}`, `--pull=https://github.com/${ENROLLED_REPOSITORY}/pull/9`, ...project],
   ];
   const entered = [];
   for (const args of shapes) {
@@ -5033,6 +5060,28 @@ test("home owner queue: relay given --project with --clone reads the enrolled bo
   });
   assert.deepEqual(readSources(relayed.reads), { boards: [`organization:${ENROLLED_OWNER}#${ENROLLED_PROJECT}`], repositories: [ENROLLED_REPOSITORY] });
   assert.deepEqual(relayed.reads.filter((call) => call.join(' ').includes(BOARD_OWNER)), [], 'no read names the Home\'s own board or repository');
+});
+
+// new behaviour: card #393 claim E. Oracle: the plan's writer given --project with --clone, whose pull-request list, status
+// read and status write all name the enrolled repository and never the Home's own; a --pull naming another repository's pull
+// request is refused with nothing written.
+test("ANTI-REGRESSION: approve-deferral given --project with --clone approves only in the enrolled project's repository", (t) => {
+  const copied = copyOwnerQueueToolkit();
+  t.after(() => copied.cleanup());
+  const { clone, head, wire } = enrolledHome(t, copied.root);
+  const statusWrites = (reads) => reads.filter((args) => args[0] === 'api' && String(args[1]).includes('/statuses/'));
+  const approve = (pull) => ['approve-deferral', '--card=27', `--head=${head}`, `--review=${ENROLLED_REVIEW}`, `--pull=${pull}`, '--project=enrolled', `--clone=${clone}`];
+
+  const approved = wire(approve(ENROLLED_PULL_URL));
+  assert.deepEqual({ code: approved.code, stderr: approved.stderr, lines: ownerLines(approved.stdout) },
+    { code: 0, stderr: '', lines: [`owner-queue: card 27: deferral approved at ${head}`] }, 'E: the enrolled approval exits 0 and says it approved');
+  assert.deepEqual(statusWrites(approved.reads), [['api', `repos/${ENROLLED_REPOSITORY}/statuses/${head}`, '-f', 'state=success', '-f', 'context=fabraik/owner-deferral',
+    '-f', `description=Owner approved 1 deferred finding at review ${ENROLLED_REVIEW}`, '-f', `target_url=${ENROLLED_PULL_URL}`]], 'E: the one write names the enrolled repository, the review and the pull request shown');
+  assert.deepEqual(approved.reads.filter((args) => args.join(' ').includes(BOARD_OWNER)), [], 'E: no call names the Home\'s own repository');
+  assert.equal(approved.reads.some((args) => args[0] === 'pr' && args[1] === 'list' && args[3] === ENROLLED_REPOSITORY), true, 'E: the pull-request list names the enrolled repository');
+
+  const other = wire(approve(`https://github.com/${BOARD_SLUG}/pull/9`));
+  assert.deepEqual({ code: other.code, writes: statusWrites(other.reads) }, { code: 1, writes: [] }, 'E: another repository\'s pull request is refused with nothing written');
 });
 
 // new behaviour: card #296, owner decision 2. Oracle: the plan's refusal of a pick for an enrolled project, exit 1 with

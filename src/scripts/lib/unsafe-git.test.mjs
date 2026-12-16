@@ -1221,7 +1221,8 @@ const OWN_CLAIM = claimBy('owner', '2026-11-04T12:05:00Z');
  *   graphqlError?: string, settingOid?: string, answeredAncestor?: boolean, squash?: Partial<SquashFixture>, cwd?: string,
  *   pullBody?: string | Error, platform?: NodeJS.Platform, pushTarget?: string | null, statuses?: Record<string, string>,
  *   bound?: { repositoryId: string, worktree: () => string },
- *   settingsReads?: { git: (args: string[]) => string, exec: (args: string[]) => string }
+ *   settingsReads?: { git: (args: string[]) => string, exec: (args: string[]) => string },
+ *   carryEvents?: object[]
  * }} PreApprovedFixture
  */
 
@@ -1288,6 +1289,7 @@ function preApprovedRun({
   statuses,
   bound,
   settingsReads = CLEAR_SETTINGS_READS,
+  carryEvents = [],
 } = {}) {
   const calls = [];
   // Given `squash`, its commit defaults to SQUASH_COMMIT, and it sets parents, tree and ORIG_HEAD: ORIG_HEAD is HEAD_COMMIT (null for
@@ -1429,6 +1431,11 @@ function preApprovedRun({
     // Given `statuses`, the commit status of a sha answers its reply there, or no status for a sha it holds none for.
     const status = /^gh api repos\/acme\/widgets\/commits\/([0-9a-f]{40})\/status\?per_page=100$/.exec(call);
     if (statuses !== undefined && status) return statuses[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
+    // The force-push read of the job's pull request: one own open pull request at the local head, whose history is `carryEvents`.
+    if (isGraphql(call) && args.some((arg) => arg.includes('HeadRefForcePushedEvent'))) {
+      return JSON.stringify({ data: { repository: { id: repository.id ?? ORIGIN_ID, pullRequests: { nodes: [{ number: pinnedNumber, url: `https://github.com/acme/widgets/pull/${pinnedNumber}`,
+        baseRefName: 'main', headRefOid: localHead, isCrossRepository: false, headRepository: { id: ORIGIN_ID }, timelineItems: { nodes: carryEvents } }] } } } });
+    }
     if (isGraphql(call)) {
       if (pinnedReads) {
         const query = args[3]?.replace(/\s/g, '') ?? '';
@@ -2601,6 +2608,95 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
       const { reason, calls } = pinnedDelivery(command, { ...fixture, cwd, pullBody: published, statuses }, options);
       actual[`${mark}: ${label}`] = { verdict: verdict(reason), statusRead: calls.some((call) => statusRead.test(call)) };
       expected[`${mark}: ${label}`] = { verdict: outcome, statusRead: reads };
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: card #393 claim C. Oracle: the owner's answer that the approval follows a rebase when git proves the change
+// is identical and it is the same pull request, and card #213's rule that the guard and the verdict read one approval.
+// The git stand-in of this case is a real repository whose commits stand in for the fixture's: HEAD_COMMIT is the head, the
+// fixture's ANSWERED_COMMIT the earlier head the owner approved and 'a' x 40 fetched main, each mapped to the real commit
+// in what git is asked and what it answers. The settings reads stay the fixture's. The gh stand-in answers the one force-push
+// read of the pull request, whose earlier head carries an approval naming pull request 12.
+test('ANTI-REGRESSION: a Herdr merge accepts a carried deferral approval only for the identical change in the same pull request', (t) => {
+  const HOLD = `${PRE_APPROVED}merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD`;
+  const finding = '- The retry message names no cause; deferred to #214.';
+  const deferredSection = (text) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '',
+    '<details>', '<summary>Review findings</summary>', '', text, '', '</details>', ''].join('\n');
+  const section = deferredSection(finding);
+  const deferred = edit(edit(CLEAR, 'Nothing', finding), `## Review\n\n${REVIEW_LINE}\n`, `## Review\n${section}`);
+  const replaced = edit(deferred, section, deferredSection('- The cache key ignores the locale; deferred to #215.'));
+  const pullUrl = (number) => `https://github.com/acme/widgets/pull/${number}`;
+  const approval = (sha, url) => JSON.stringify({ sha, total_count: 1, statuses: [{ context: 'fabraik/owner-deferral', state: 'success', target_url: url,
+    description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(`## Review\n${section}`).digest('hex')}` }] });
+
+  // This file keeps its own small builder, since importing merge-evidence.test.mjs would run its tests here too.
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'guard-carry-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const realGit = (args, input) => {
+    const result = childProcess.spawnSync('git', args, { cwd: base, env: environment, input, encoding: 'utf8' });
+    if (result.status !== 0) throw Object.assign(new Error(`Command failed: git ${args.join(' ')}: ${result.stderr.trim()}`), { status: result.status });
+    return result.stdout;
+  };
+  realGit(['init', '-q', '-b', 'main']);
+  const stream = [];
+  const marks = {};
+  const file = (data, mode = '100644') => ({ mode, data: Buffer.from(data) });
+  const commit = (name, parent, files) => {
+    marks[name] = Object.keys(marks).length + 1;
+    const message = Buffer.from(name);
+    stream.push(Buffer.from(`commit refs/heads/c-${name}\nmark :${marks[name]}\nauthor T <t@example.com> 1700000000 +0000\ncommitter T <t@example.com> 1700000000 +0000\ndata ${message.length}\n`), message,
+      Buffer.from(`\n${parent ? `from :${marks[parent]}\n` : ''}deleteall\n`));
+    for (const [path, { mode, data }] of Object.entries(files)) stream.push(Buffer.from(`M ${mode} inline ${path}\ndata ${data.length}\n`), data, Buffer.from('\n'));
+  };
+  const M0 = { 'README.md': file('readme\n'), 'shared.txt': file('line 1\nline 2\nline 3\n'), 'tool.sh': file('#!/bin/sh\n') };
+  const M1 = { ...M0, 'other.txt': file('other\n') };
+  // The job's change: a new file, a changed line, a binary file and a mode change.
+  const job = (files, feature = 'feature\n') => ({ ...files, 'feature.txt': file(feature), 'shared.txt': file('line 1\njob line 2\nline 3\n'),
+    'bin.dat': { mode: '100644', data: Buffer.from([0, 255, 254, 0]) }, 'tool.sh': file('#!/bin/sh\n', '100755') });
+  commit('M0', null, M0);
+  commit('M1', 'M0', M1);
+  commit('A', 'M0', job(M0));
+  commit('R1', 'M1', job(M1));
+  commit('CODE', 'M1', job(M1, 'feature changed\n'));
+  realGit(['fast-import', '--quiet'], Buffer.concat(stream));
+  const sha = Object.fromEntries(Object.keys(marks).map((name) => [name, realGit(['rev-parse', `refs/heads/c-${name}`]).trim()]));
+  realGit(['update-ref', 'refs/remotes/origin/main', sha.M1]);
+  // The real commit each virtual one stands for, per case.
+  const stand = (head, approved) => ({ [HEAD_COMMIT]: sha[head], [ANSWERED_COMMIT]: sha[approved], ['a'.repeat(40)]: sha.M1 });
+  const gitFor = (head, approved) => {
+    const real = stand(head, approved);
+    const virtual = Object.fromEntries(Object.entries(real).map(([id, name]) => [name, id]));
+    realGit(['update-ref', '--no-deref', 'HEAD', sha[head]]);
+    return (args) => {
+      if (args[0] === 'remote' || (args[0] === '--no-replace-objects' && args[1] === 'ls-tree')) return CLEAR_SETTINGS_READS.git(args);
+      return realGit(args.map((arg) => arg.replace(/\b[0-9a-f]{40}\b/g, (id) => real[id] ?? id))).replace(/\b[0-9a-f]{40}\b/g, (id) => virtual[id] ?? id);
+    };
+  };
+  const forced = (url) => ({ beforeCommit: { oid: ANSWERED_COMMIT, status: { context: { state: 'SUCCESS', targetUrl: url } } } });
+
+  // Each row: its label, the real head and approved commits, the pinned pull request, the saved and published write-ups
+  // and the outcome.
+  const rows = /** @type {[string, string, string, number, string, string, string][]} */ ([
+    ['an identical change in the same pull request', 'R1', 'A', 12, deferred, deferred, 'admitted'],
+    ['a different change', 'CODE', 'A', 12, deferred, deferred, 'held'],
+    ['a published body whose review differs from the approved one', 'R1', 'A', 12, deferred, replaced, 'held'],
+    ['a different pinned pull request at the same head', 'R1', 'A', 13, deferred, deferred, 'held'],
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [mark, options] of HERDR_MARKS) {
+    for (const [label, head, approved, number, saved, published, outcome] of rows) {
+      const cwd = sessionDirectory({ 'body.md': saved }, (remove) => t.after(remove));
+      const command = `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} ${number}`;
+      const fixture = { pinnedPull: { ...PINNED_PULL, number }, pinnedNumber: number, cwd, pullBody: published,
+        statuses: { [ANSWERED_COMMIT]: approval(ANSWERED_COMMIT, pullUrl(12)) }, carryEvents: [forced(pullUrl(12))],
+        settingsReads: { git: gitFor(head, approved), exec: CLEAR_SETTINGS_READS.exec } };
+      const { reason } = pinnedDelivery(command, fixture, options);
+      actual[`${mark}: ${label}`] = reason === '' ? 'admitted' : reason === HOLD ? 'held' : reason;
+      expected[`${mark}: ${label}`] = outcome;
     }
   }
   assert.deepEqual(actual, expected);

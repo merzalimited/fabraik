@@ -49,7 +49,8 @@ const UNQUALIFIED_CLEAN = 'board: no drift found.';
 // test makes the detail read fail.
 // The waits fixture uses FAKE_WAITS_ORIGIN for the exact origin lookup and FAKE_WAITS_PULL
 // for the scoped GraphQL read of example/project pull request 12. FAKE_WAITS_STATUS maps a commit sha to the reply of
-// the example/project commit status read for that sha. Unexpected calls fail with exit 2.
+// the example/project commit status read for that sha; where both are set the fake also answers the deferral approval's
+// force-push read with example/project's one open pull request 12 at the first sha, never force pushed. Unexpected calls fail with exit 2.
 // Every invocation is logged as a JSON line so a caller can assert that GitHub was never reached.
 // Where a test sets FAKE_GH_FLIGHT to a folder, an answered read first marks itself in flight there and holds
 // its answer until the folder holds as many marks of its group as the test expects (the two opening reads, or
@@ -83,6 +84,12 @@ import(${JSON.stringify(pathToFileURL(toolkit.script('lib/board-fixtures.mjs')).
   } else if (process.env.FAKE_WAITS_ORIGIN && args.join(' ') ===
     'repo view --json id,nameWithOwner,defaultBranchRef -- https://github.com/example/project.git') {
     process.stdout.write(process.env.FAKE_WAITS_ORIGIN);
+  } else if (process.env.FAKE_WAITS_ORIGIN && process.env.FAKE_WAITS_STATUS && args[0] === 'api' && args[1] === 'graphql' &&
+    args.some((arg) => /HeadRefForcePushedEvent/.test(arg))) {
+    // The deferral approval's force-push read: the job's one own open pull request at the head the statuses name, never force pushed.
+    process.stdout.write(JSON.stringify({ data: { repository: { id: JSON.parse(process.env.FAKE_WAITS_ORIGIN).id, pullRequests: { nodes: [{ number: 12,
+      url: 'https://github.com/example/project/pull/12', baseRefName: 'main', headRefOid: Object.keys(JSON.parse(process.env.FAKE_WAITS_STATUS))[0],
+      isCrossRepository: false, headRepository: { id: JSON.parse(process.env.FAKE_WAITS_ORIGIN).id }, timelineItems: { nodes: [] } }] } } } }));
   } else if (process.env.FAKE_WAITS_PULL && args[0] === 'api' && args[1] === 'graphql' &&
     args.some((arg) => /^query=.*pullRequest\\s*\\(/s.test(arg)) &&
     args.includes('owner=example') && args.includes('name=project') && args.includes('number=12')) {
