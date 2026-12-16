@@ -1441,7 +1441,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "e8dbe74dcb5ec5caf7a9235ab192e87d3a5ea1c626f7afab19ed4f3e4d0e8203"
+      "sha256": "c1921ba8a8aced23649222d6aaca80a6acfced8df25981f6ae493a66cd0fd6bb"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1913,7 +1913,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "9aa06a74a2666b3418d808b8e42eadd9db8ea4d581ddbc930a255aaf7c2d1ae6"
+      "sha256": "e059046b01926698719a5d33163f7ad0e450b8c2ac69171c5de1ffa68912b195"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

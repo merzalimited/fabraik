@@ -671,6 +671,9 @@ function carryWorld(t) {
   commit('Y2', ['Y1', 'X1'], both);
   commit('XA', ['X2'], job(both));
   commit('YA', ['Y2'], job(both));
+  // The same final tree as XA with the single parents X1 and Y1: against Y2 each has one merge base, XA two.
+  commit('ZX', ['X1'], job(both));
+  commit('ZY', ['Y1'], job(both));
   git(['fast-import', '--quiet'], Buffer.concat(stream));
   const sha = Object.fromEntries(Object.keys(marks).map((name) => [name, git(['rev-parse', `refs/heads/c-${name}`]).trim()]));
   const names = Object.fromEntries(Object.entries(sha).map(([name, id]) => [id, name]));
@@ -760,8 +763,21 @@ test("ANTI-REGRESSION: an owner's deferral approval follows a rebase only where 
   await row('a dropped file', { head: 'NOBIN', main: 'M1' }, ['check']);
   await row('the same blob at a path whose byte changed from 0xFF to 0xFE', { head: 'FE', main: 'M0', from: 'FF', events: [forced(world.sha.FF)] }, ['check']);
   await row('an approved commit with two merge bases', { head: 'YA', main: 'Y2', from: 'XA', events: [forced(world.sha.XA)] }, ['check']);
+  for (const [head, from] of [['ZX', 'XA'], ['ZY', 'XA'], ['XA', 'ZX'], ['XA', 'ZY']]) {
+    await row(`one merge base: ${from} approved, head ${head}, whose change from its own base equals the approved one from one of its two`,
+      { head, main: 'Y2', from, events: [forced(world.sha[from])] }, ['check']);
+  }
   await row('a finding replaced beside an identical change', { head: 'R1', main: 'M1', body: replaced, kinds: ['ordinary', 'before merge'] }, ['check']);
   await row('a finding added beside an identical change', { head: 'R1', main: 'M1', body: added }, ['check']);
+
+  await t.test('the newest approval wins over an older one for another review', () => {
+    const older = approvalAt(CARRY_URL, approvalOf(1, REVIEW_OF(deferredSection(1, [OTHER_FINDING]))));
+    const graphql = carryReply([carryNode({ head: world.sha.R2, events: [forced(world.sha.A), forced(world.sha.R1)] })]);
+    const verdict = carryVerdicts(world, 'R2', 'R1').ordinary;
+    const held = carryJudge(world, { head: 'R2', main: 'M2', statuses: { A: [older], R1: [approvalAt()] }, graphql, verdict, requests });
+    assert.deepEqual(held, [], 'A: the newest approval, for the review carried now');
+    assert.deepEqual(requests, ['status R2', 'timeline', 'status R1'], 'A: only the newest earlier head is read');
+  });
 
   await t.test('an approved commit that is not local throws naming its fetch', () => {
     const missing = '9'.repeat(40);

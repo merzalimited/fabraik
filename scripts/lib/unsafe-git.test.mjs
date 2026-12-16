@@ -1222,7 +1222,7 @@ const OWN_CLAIM = claimBy('owner', '2026-11-04T12:05:00Z');
  *   pullBody?: string | Error, platform?: NodeJS.Platform, pushTarget?: string | null, statuses?: Record<string, string>,
  *   bound?: { repositoryId: string, worktree: () => string },
  *   settingsReads?: { git: (args: string[]) => string, exec: (args: string[]) => string },
- *   carryEvents?: object[]
+ *   carryEvents?: object[], carryNumber?: number
  * }} PreApprovedFixture
  */
 
@@ -1290,6 +1290,7 @@ function preApprovedRun({
   bound,
   settingsReads = CLEAR_SETTINGS_READS,
   carryEvents = [],
+  carryNumber = pinnedNumber,
 } = {}) {
   const calls = [];
   // Given `squash`, its commit defaults to SQUASH_COMMIT, and it sets parents, tree and ORIG_HEAD: ORIG_HEAD is HEAD_COMMIT (null for
@@ -1433,7 +1434,7 @@ function preApprovedRun({
     if (statuses !== undefined && status) return statuses[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
     // The force-push read of the job's pull request: one own open pull request at the local head, whose history is `carryEvents`.
     if (isGraphql(call) && args.some((arg) => arg.includes('HeadRefForcePushedEvent'))) {
-      return JSON.stringify({ data: { repository: { id: repository.id ?? ORIGIN_ID, pullRequests: { nodes: [{ number: pinnedNumber, url: `https://github.com/acme/widgets/pull/${pinnedNumber}`,
+      return JSON.stringify({ data: { repository: { id: repository.id ?? ORIGIN_ID, pullRequests: { nodes: [{ number: carryNumber, url: `https://github.com/acme/widgets/pull/${carryNumber}`,
         baseRefName: 'main', headRefOid: localHead, isCrossRepository: false, headRepository: { id: ORIGIN_ID }, timelineItems: { nodes: carryEvents } }] } } } });
     }
     if (isGraphql(call)) {
@@ -2679,23 +2680,25 @@ test('ANTI-REGRESSION: a Herdr merge accepts a carried deferral approval only fo
 
   // Each row: its label, the real head and approved commits, the pinned pull request, the saved and published write-ups
   // and the outcome.
-  const rows = /** @type {[string, string, string, number, string, string, string][]} */ ([
+  const rows = /** @type {[string, string, string, number, string, string, string, number?][]} */ ([
     ['an identical change in the same pull request', 'R1', 'A', 12, deferred, deferred, 'admitted'],
     ['a different change', 'CODE', 'A', 12, deferred, deferred, 'held'],
     ['a published body whose review differs from the approved one', 'R1', 'A', 12, deferred, replaced, 'held'],
     ['a different pinned pull request at the same head', 'R1', 'A', 13, deferred, deferred, 'held'],
+    ['the one open pull request is not the pinned one', 'R1', 'A', 13, deferred, deferred,
+      'pull request #12 is not the pinned pull request #13', 12],
   ]);
   const actual = {};
   const expected = {};
   for (const [mark, options] of HERDR_MARKS) {
-    for (const [label, head, approved, number, saved, published, outcome] of rows) {
+    for (const [label, head, approved, number, saved, published, outcome, listed = number] of rows) {
       const cwd = sessionDirectory({ 'body.md': saved }, (remove) => t.after(remove));
       const command = `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} ${number}`;
-      const fixture = { pinnedPull: { ...PINNED_PULL, number }, pinnedNumber: number, cwd, pullBody: published,
+      const fixture = { pinnedPull: { ...PINNED_PULL, number }, pinnedNumber: number, carryNumber: listed, cwd, pullBody: published,
         statuses: { [ANSWERED_COMMIT]: approval(ANSWERED_COMMIT, pullUrl(12)) }, carryEvents: [forced(pullUrl(12))],
         settingsReads: { git: gitFor(head, approved), exec: CLEAR_SETTINGS_READS.exec } };
       const { reason } = pinnedDelivery(command, fixture, options);
-      actual[`${mark}: ${label}`] = reason === '' ? 'admitted' : reason === HOLD ? 'held' : reason;
+      actual[`${mark}: ${label}`] = reason === '' ? 'admitted' : reason === HOLD ? 'held' : outcome.startsWith('pull request') && reason.includes(outcome) ? outcome : reason;
       expected[`${mark}: ${label}`] = outcome;
     }
   }
