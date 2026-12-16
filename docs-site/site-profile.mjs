@@ -281,8 +281,13 @@ export function readSiteProfile(root, { product = false } = {}) {
  */
 export function readSourceOnlyOriginals(root, { canonical, paths, repository }) {
   if (canonical !== repository) return {};
+  return sourceOnlyOriginals(paths, committedFiles(root));
+}
+
+/** The repository path of every file in the commit checked out at `root`. */
+export function committedFiles(root) {
   const committed = execFileSync('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  return sourceOnlyOriginals(paths, new Set(committed.split('\0')));
+  return new Set(committed.split('\0').filter((file) => file !== ''));
 }
 
 // The root address of a brand file: its name encoded as one path segment, so a name such as mark 1.svg keeps its space as %20.

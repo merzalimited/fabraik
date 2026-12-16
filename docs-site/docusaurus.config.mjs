@@ -5,9 +5,9 @@ import { globSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseFactsPlugin } from './build-facts.mjs';
+import { displayFacts, parseFacts, releaseFactsPlugin } from './build-facts.mjs';
 import { agentsNotePlaces, sharedFilesFrom, sourceNotesPlugin } from './rule-source.mjs';
-import { brandHref, checkProductDocuments, readSiteProfile, readSourceOnlyOriginals, siteSource, withProductDriveAlias } from './site-profile.mjs';
+import { brandHref, checkProductDocuments, committedFiles, readSiteProfile, readSourceOnlyOriginals, siteSource, withProductDriveAlias } from './site-profile.mjs';
 import sidebars from './sidebars.mjs';
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
@@ -70,6 +70,56 @@ function refuseLoaderMarks() {
         throw new Error(`${file.path}: "${node.url}" has a "!" (possibly percent-encoded) in a local target, which is webpack loader syntax the build would execute.`);
       }
     }
+    node.children?.forEach((child) => visit(child, file));
+  };
+  return (tree, file) => visit(tree, file);
+}
+
+// A file the docs plugin renders, by repository path: its include and exclude patterns, as it selects them.
+function renders(file) {
+  const { include, exclude } = docsPreset[1].docs;
+  return include.some((pattern) => path.matchesGlob(file, pattern)) && !exclude.some((pattern) => path.matchesGlob(file, pattern));
+}
+
+// Points a relative link or definition at a repository file or folder the site does not render to its GitHub copy at
+// the build's release tag or commit, when that commit holds it, so the strict link checks pass it. Every other target
+// stays as written for those checks to judge. The commit's files and the facts are read on the first page, so loading
+// this config runs no git and needs no facts.
+function linkUnrenderedToGitHub() {
+  let github;
+  const readGitHub = () => {
+    const facts = parseFacts(process.env.FABRAIK_DOCS_FACTS, profile.url);
+    const blob = displayFacts({ ...facts, origin: profile.url, repository: profile.repository }).sources;
+    const files = committedFiles(repositoryRoot);
+    const folders = new Set();
+    for (const file of files) {
+      for (let end = file.lastIndexOf('/'); end > 0; end = file.lastIndexOf('/', end - 1)) folders.add(file.slice(0, end));
+    }
+    const tree = blob.replace(`https://github.com/${profile.repository}/blob/`, `https://github.com/${profile.repository}/tree/`);
+    return { files, folders, blob, tree };
+  };
+  const gitHubCopy = (url, file) => {
+    if (!isLocalTarget(url) || /^(?:[/#]|@site\/)/.test(url)) return null;
+    const hash = url.indexOf('#');
+    const fragment = hash === -1 ? '' : url.slice(hash);
+    let decoded;
+    try {
+      decoded = decodeURIComponent(hash === -1 ? url : url.slice(0, hash));
+    } catch {
+      return null;
+    }
+    if (decoded === '') return null;
+    const relative = path.relative(repositoryRoot, path.resolve(path.dirname(file.path), decoded));
+    if (relative === '' || relative.split(path.sep)[0] === '..' || path.isAbsolute(relative)) return null;
+    const target = relative.split(path.sep).join('/');
+    if (renders(target)) return null;
+    github ??= readGitHub();
+    const source = sourceFields.sources[target] ?? target;
+    const base = github.files.has(source) ? github.blob : github.folders.has(source) ? github.tree : null;
+    return base && `${base}${source.split('/').map(encodeURIComponent).join('/')}${fragment}`;
+  };
+  const visit = (node, file) => {
+    if (node.type === 'link' || node.type === 'definition') node.url = gitHubCopy(node.url, file) ?? node.url;
     node.children?.forEach((child) => visit(child, file));
   };
   return (tree, file) => visit(tree, file);
@@ -240,7 +290,7 @@ const codeDark = {
  *   docs: {
  *     include: string[],
  *     exclude: string[],
- *     beforeDefaultRemarkPlugins: unknown,
+ *     beforeDefaultRemarkPlugins: Array<() => (tree: object, file: { path: string }) => void>,
  *     remarkPlugins: unknown,
  *     sidebarItemsGenerator: (args: { item: { type: string, dirName: string }, defaultSidebarItemsGenerator: (args: { item: { dirName: string } }) => Promise<unknown[]> }) => Promise<unknown[]>,
  *   } & Record<string, unknown>,
@@ -264,7 +314,7 @@ const docsPreset = [
       routeBasePath: '/',
       sidebarPath: './sidebars.mjs',
       sidebarItemsGenerator,
-      beforeDefaultRemarkPlugins: [refuseLoaderMarks],
+      beforeDefaultRemarkPlugins: product ? [refuseLoaderMarks] : [refuseLoaderMarks, linkUnrenderedToGitHub],
       remarkPlugins: [colorSwatches],
       include: profile.documents,
       // The default patterns, plus the vendored skill kept off workflow sites that render it.
