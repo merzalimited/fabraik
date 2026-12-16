@@ -105,6 +105,11 @@ have checked them.
    hook through `git rev-parse --git-common-dir`.
 
    **Cross-family reviewers.** Codex launches keep `-C .` at the home root and Antigravity runs from the home root.
+   Run the pair from the home root as `node scripts/review-pair.mjs --project <name> --issue <N> --attempt <name>
+   --writer <claude|codex> --plan <file> --pending <text> --settled <file|none> --evidence <file|none>`, which
+   reviews `<home>/worktrees/<name>/job-<N>`, saves the attempt under `<home>/.claude/worklog/<name>/`, runs each Codex
+   seat direct-exec with `-C .` at the home root, leaving a seat owed with its cause where that preflight refuses, and
+   puts these reads in each prompt. Run inside a project's clone or worktree, it exits 2 and launches nothing.
    The coordinator's freeze reads and the reviewers' own reads take `git -C <worktree>` with external diff and text
    conversion off: the prompt says `git -C <worktree> diff --no-ext-diff --no-textconv <base>...<head>` and
    `git -C <worktree> show --no-ext-diff --no-textconv <head>:<path>`, and `log` likewise. The Antigravity
@@ -164,8 +169,9 @@ home's rule wins.
      skipped: no package.json`. Its check is the one the handoff declares in place of `npm run lint`.
    - **Review.** A Home whose settings name Claude Code alone has no other family: the single-family review in
      [review-routes.md](review-routes.md) runs as native seats at the Home root, declared in the pull request body.
-     `review-pair.mjs` stops for a Home job's worktree before any preflight or launch, so no reviewer starts in the
-     project.
+     With two families, the pair runs from the home root with `--project <name>`, as Cross-family reviewers says;
+     `review-pair.mjs` run inside the project's clone or worktree stops before any preflight or launch, so no reviewer
+     starts in the project.
    - **Cleanup.** Only the Coordinator's `sweep --project <name>` removes the job. In the clone, `closeout-cleanup.mjs`
      holds and names that sweep.
    - **Home update.** A live enrolled job holds the Home's root update, so finish enrolled jobs before updating the Home.

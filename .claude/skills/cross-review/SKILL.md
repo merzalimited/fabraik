@@ -34,9 +34,12 @@ follow [Security review](../resume/references/review-routes.md#security-review).
 Use the runtime-specific job-directory invocation in `resume` section 3 from a clean committed tree:
 
 ```sh
-node scripts/review-pair.mjs --issue <n> --attempt <name> --writer <claude|codex> \
+node scripts/review-pair.mjs [--project <name>] --issue <n> --attempt <name> --writer <claude|codex> \
   --plan <file> --pending <text> --settled <file|none> --evidence <file|none> [--card <file>] [--context <file>] [--seats both|primary|supplemental]
 ```
+
+A Home job adds `--project <name>` and runs it from the Home root, as
+[Job under a home](../resume/references/home-job.md) says.
 
 Before invoking the runner for a Codex seat, verify the installed matching hooks are active and trusted, because the runner can start the named Codex launcher in the same invocation that logs its fallback. The runner starts both Codex seats directly where it can. Where it logs `<seat>: fallback to named Codex reviewer (<cause>)` or leaves a Codex seat owed, read [Codex review routes](../resume/references/codex.md#codex-review-routes) for its result and recovery: they own the route rule, the exact proof and the fallback.
 Where a pre-launch check refuses the primary because of the change under review, and diagnosis finds nothing the job can
@@ -55,7 +58,8 @@ or reads `none` when the job declares neither; before freezing anything the runn
 check is owed that `--pending` does not name in backticks. It freezes the base, head, plan,
 pending list, settled list and card once, starts selected seats independently and waits for all selected attempts
 before reading any result. It writes the snapshot and private seat outcomes under
-`.claude/worklog/<branch>-cross-review/<attempt>/`. Exit 0 means every selected seat validated. Exit 1 reports a
+`.claude/worklog/<branch>-cross-review/<attempt>/`, or under the Home's `.claude/worklog/<name>/` with
+`--project <name>`. Exit 0 means every selected seat validated. Exit 1 reports a
 failure; exit 2 refuses the inputs or starting state.
 
 A throwaway check deleted under the `tdd` skill's "Throwaway proof" is still declared under `tests` with its label. Give
