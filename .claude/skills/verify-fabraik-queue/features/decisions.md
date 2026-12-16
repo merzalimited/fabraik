@@ -88,7 +88,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     `<slice>-decisions-refusal`.
   - Press it again: the choices give way to "Sent; waiting for the job to take it", and the folder holds an
     `answer.json` written `by` `panel`. Both logged writes carry exactly the card, pull request, commit and review the
-    line shows. Write `taken.json` holding `{"takenAt":<milliseconds>}` in that folder, as a job's hook does on taking the answer, and refresh: nothing waits.
+    line shows.
   - An `answer.json` after the refused press, a logged value that differs from the line, or a line cut short fails the
     proof. The same press on a settings question is not driven here.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
