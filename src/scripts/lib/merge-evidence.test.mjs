@@ -730,6 +730,8 @@ function carryVerdicts(world, head, from, body = DEFERRED) {
 // new behaviour: card #393 claim A. Oracle: the owner's answer that the approval follows a rebase when git proves the
 // change is identical and it is the same pull request; the identical change is the raw `diff-tree` of the commit against its
 // own merge base with the fetched main, unchanged, and the approval's count and review fingerprint are compared as before.
+// Card #393's first review, finding R3, and the coding standards' rule that a failure names its cause: a git failure on the approved
+// commit that is no missing commit is reported with git's own message, not as an instruction to fetch.
 test("ANTI-REGRESSION: an owner's deferral approval follows a rebase only where git shows the identical change", async (t) => {
   const world = carryWorld(t);
   const requests = [];
@@ -785,6 +787,18 @@ test("ANTI-REGRESSION: an owner's deferral approval follows a rebase only where 
     const verdict = carryVerdicts(world, 'R1', 'A').ordinary;
     assert.throws(() => carryJudge(world, { head: 'R1', main: 'M1', statuses: { [missing]: [approvalAt()] }, graphql, verdict, requests }),
       (error) => error instanceof Error && !error.message.includes('\n') && error.message.includes(`git fetch origin ${missing}`), 'A: an approved commit that is not local');
+  });
+
+  await t.test('a git failure on the approved commit names its own cause', () => {
+    const timeout = 'spawnSync git ETIMEDOUT';
+    const failing = { ...world, git: (args) => {
+      if (args.includes('merge-base') && args.at(-1) === world.sha.A) throw Object.assign(new Error(timeout), { status: null });
+      return world.git(args);
+    } };
+    const graphql = carryReply([carryNode({ head: world.sha.R1, events: [forced(world.sha.A)] })]);
+    const verdict = carryVerdicts(world, 'R1', 'A').ordinary;
+    assert.throws(() => carryJudge(failing, { head: 'R1', main: 'M1', statuses: approved('A'), graphql, verdict, requests }),
+      (error) => error instanceof Error && !error.message.includes('\n') && error.message.includes(timeout), 'A: a git failure on the approved commit');
   });
 });
 

@@ -755,6 +755,10 @@ const oneLineRefusal = ({ code, stdout, stderr }) => code === 1 && stdout === ''
 // in `gh help pr view` and `--hostname string` in `gh help api`.
 // new behaviour: a --pull beyond Number.MAX_SAFE_INTEGER, which a JavaScript number cannot hold exactly, is a malformed
 // argument. The expected outcome comes from review finding 11 of card #275 (repair pass 1).
+// new behaviour: an optional --url is the pull request URL the owner was shown; GitHub's own URL for the pull request must equal it,
+// so another repository's pull request of the same number, head and policy is refused with one line and no write, and a --url that
+// is no pull request URL is a malformed argument. The expected outcome comes from card #393's first review, finding R1, and the
+// card's fourth criterion (an approval covers exactly what the owner was shown); a call without --url still works as before.
 test("ANTI-REGRESSION: approve-settings writes the owner's settings approval only for the exact pull request, head and base policy he was shown", (t) => {
   // The exact-repository check rejects the reads and the write of a repository whose name merely contains origin's.
   const archive = 'acme/widgets-archive';
@@ -785,11 +789,15 @@ test("ANTI-REGRESSION: approve-settings writes the owner's settings approval onl
     const answered = pull === null ? null : { number: 913, state: 'OPEN', cross: false, base: 'main', head, ...pull };
     return runApproval(fake, cwd, args, { slug: APPROVAL_SLUG, pull: answered, status: { sha: answered?.head ?? head, total_count: statuses.length, statuses } });
   };
-  const approve = (head, base = policy, pull = /** @type {number | string} */ (913)) => ['approve-settings', `--pull=${pull}`, `--head=${head}`, `--base=${base}`];
+  const SHOWN_URL = `https://${APPROVAL_HOST}/${APPROVAL_SLUG}/pull/913`;
+  const approve = (head, base = policy, pull = /** @type {number | string} */ (913), url = /** @type {string | undefined} */ (undefined)) => ['approve-settings', `--pull=${pull}`, `--head=${head}`, `--base=${base}`, ...(url === undefined ? [] : [`--url=${url}`])];
 
   const rows = [
     { row: 'the exact pull request, head and policy', args: approve(held), code: 0,
       writes: [{ endpoint: `repos/${APPROVAL_SLUG}/statuses/${held}`, fields: { state: 'success', context: 'fabraik/owner-settings', description } }] },
+    { row: 'the exact pull request URL', args: approve(held, policy, 913, SHOWN_URL), code: 0,
+      writes: [{ endpoint: `repos/${APPROVAL_SLUG}/statuses/${held}`, fields: { state: 'success', context: 'fabraik/owner-settings', description } }] },
+    { row: "another repository's pull request of the same number", args: approve(held, policy, 913, `https://${APPROVAL_HOST}/acme/other/pull/913`), code: 1 },
     { row: 'a pull request now at another head', args: approve(held), fixture: { pull: { head: clear } }, code: 1 },
     { row: 'a policy that has moved', args: approve(held, MOVED), code: 1 },
     { row: 'a settings change that is clear', args: approve(clear), fixture: { head: clear }, code: 1 },
@@ -819,6 +827,11 @@ test("ANTI-REGRESSION: approve-settings writes the owner's settings approval onl
     ['approve-settings', `--head=${held}`, `--base=${policy}`],
     [...approve(held), 'extra'],
     [...approve(held), `--card=7`],
+    approve(held, policy, 913, `http://${APPROVAL_HOST}/${APPROVAL_SLUG}/pull/913`),
+    approve(held, policy, 913, `https://${APPROVAL_HOST}/${APPROVAL_SLUG}/issues/913`),
+    approve(held, policy, 913, `${APPROVAL_HOST}/${APPROVAL_SLUG}/pull/913`),
+    approve(held, policy, 913, `https://${APPROVAL_HOST}/${APPROVAL_SLUG}/pull/0`),
+    approve(held, policy, 913, ''),
   ];
   const entered = shapes.map((args) => {
     const { code, stdout, stderr, calls } = run(args);

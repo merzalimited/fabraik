@@ -1441,7 +1441,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "a5c618df16a7605aea1c5eacf8e23cdbf2957375cc23d33afbce0f08973f7d10"
+      "sha256": "0d5cb609effb75e72ef86cc3ba02e6548a202c48a286e8b527aeca6575df5b9c"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1641,7 +1641,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "ead20e94407a040aef49e2c72b4fbd1de06020d232eefcff012dcfa2f42431b5"
+      "sha256": "1d60784b4d240b6ea47310ef392c7c7c6a2f419286716abc252af72decebc5b6"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1873,7 +1873,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "707025405e703e17ea3aca7ff131eecac51f80c369c3297d80180205fe01cad5"
+      "sha256": "e62c8b53937c38f2bcdfc169918a3c67f280ff56cf0f19b243a077104373c56a"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",

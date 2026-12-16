@@ -18638,7 +18638,7 @@ const argShape = (args) => [args[0], ...args.slice(1).sort()];
 const deferralCall = (folder, pair = []) => ({ kind: 'deferral', folder, answered: false,
   args: argShape(['approve-deferral', '--card=857', `--pull=${APPROVAL_PULL}`, `--head=${APPROVED_COMMIT}`, `--review=${APPROVED_REVIEW}`, ...pair]) });
 const approvedSettingsCall = (folder) => ({ kind: 'settings', folder, answered: false, timeout: true,
-  args: argShape(['approve-settings', '--pull=12', `--head=${APPROVED_COMMIT}`, `--base=${APPROVED_POLICY}`]) });
+  args: argShape(['approve-settings', '--pull=12', `--url=${APPROVAL_PULL}`, `--head=${APPROVED_COMMIT}`, `--base=${APPROVED_POLICY}`]) });
 
 // Clears the launch mark and the terminal mark this test's own process may carry, so an in-process pick passes both as it means.
 function clearHerdrMarks(t) {
@@ -18956,7 +18956,9 @@ test('ANTI-REGRESSION: a Herdr job never approves its own deferral through answe
   });
 });
 
-// new behaviour (card #393, claim H)
+// new behaviour (card #393, claim H; first review, findings R1 and R2): the writer is told the pull request URL the owner was shown, so a
+// stale or altered question cannot record another repository's pull request of the same number; the real command records through the
+// registered checkout's settings script before it answers; a settings script that exits 2 does not know the operand and is an older release.
 test("ANTI-REGRESSION: a settings pick records the approval only from the owner's panel", async (t) => {
   clearHerdrMarks(t);
   const fx = approvalFixture(t);
@@ -18966,7 +18968,6 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
   const job = refused('a Herdr job never approves its own settings change: the owner does');
   await t.test('the in-process rows', async () => {
   const rows = [
-    ['a panel pick records the policy, then answers', ask(), { label: SETTINGS_LABEL }, (body) => recorded([approvedSettingsCall(fx.link)], body)],
     ["a Coordinator's answer publishes and runs no writer", ask(), { label: SETTINGS_LABEL, by: 'coordinator', caller: 't9' }, (body) => recorded([], body)],
     ['another option runs no writer and answers', ask(), { label: 'Park the card' }, (body) => recorded([], body)],
     ['any Herdr terminal as the panel', ask(), { label: SETTINGS_LABEL, caller: 't9' }, () => refused("a Herdr terminal cannot record the owner's panel answer")],
@@ -18983,12 +18984,28 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
   const missing = ask();
   rows.push(['a missing settings script answers nothing', missing, { label: SETTINGS_LABEL, writerOptions: { settingsResult: { missing: true, status: null, stdout: '', stderr: '' } } },
     () => ({ ...refused('the approval was not recorded, so nothing was answered'), calls: [approvedSettingsCall(fx.link)] })]);
+  const olderRelease = ask();
+  rows.push(['a settings script that exits 2 answers nothing', olderRelease, { label: SETTINGS_LABEL, writerOptions: { settingsResult: { missing: false, status: 2, stdout: '', stderr: 'settings: unknown argument --url' } } },
+    () => ({ ...refused('the approval was not recorded, so nothing was answered'), calls: [approvedSettingsCall(fx.link)] })]);
   const deferralLined = approvalQuestion('settings', deferralLine());
   rows.push(["a deferral's line on a settings question", ask({ questions: [deferralLined] }), { label: SETTINGS_LABEL, covers: lastLineOf(deferralLined), key: deferralLined.question }, () => refused('another refusal')]);
   const messages = await checkApprovalRows(rows);
   assert.match(messages["a deferral's line on a settings question"], /the question is not one approval question of its card/);
   assert.match(messages['a Home project'], /a Home project's settings change is approved through the Coordinator/);
   assert.match(messages['a failing writer answers nothing'], /the head moved/);
+  assert.match(messages['a settings script that exits 2 answers nothing'], /its Fabraik release has no settings reader; update it to read its settings here/);
+  });
+
+  // Through the real dispatch, with its own log: the stand-in settings script runs in the registered spelling of the checkout and sees no
+  // answer yet.
+  await t.test('the command records, then answers', () => {
+    const log = join(fx.base, 'settings-log.jsonl');
+    const picked = ask();
+    const body = approvalRecord(picked, SETTINGS_LABEL);
+    const done = approvalCommand(fx, picked, { record: body, log });
+    assert.deepEqual({ status: done.status, answered: readAnswer(picked), log: writerCalls(log) }, {
+      status: 0, answered: body, log: [{ argv: approvedSettingsCall(fx.link).args, script: join(fx.link, 'scripts', 'settings.mjs'), answered: false }],
+    }, done.stderr);
   });
 
   // Through the real dispatch: a terminal carrying Herdr's mark cannot pose as the panel, and its stand-in writer never runs.
