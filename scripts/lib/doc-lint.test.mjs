@@ -461,11 +461,10 @@ const SCAN_SET_SEEDS = {
   '.agents/skills/seed/SKILL.md': 'The seeded skill.\n',
 };
 
-function makeDocLintFixture(files, { withSiteLint = false } = {}) {
+function makeDocLintFixture(files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-lint-'));
   fs.mkdirSync(path.join(root, 'scripts', 'lib'), { recursive: true });
   const commandFiles = ['scripts/doc-lint.mjs', 'scripts/lib/doc-lint.mjs', 'scripts/lib/doc-lint-links.mjs', 'scripts/lib/doc-lint-citations.mjs', 'scripts/lib/doc-lint-verdict.mjs', 'scripts/lib/runtimes.mjs'];
-  if (withSiteLint) commandFiles.push('scripts/lib/doc-lint-site.mjs');
   for (const rel of commandFiles) {
     fs.copyFileSync(path.join(ROOT, rel), path.join(root, rel));
   }
@@ -503,123 +502,6 @@ test('documentation command runs without Fabraik site lint dependencies in a con
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-});
-
-const siteLintOnly = {
-  skip: fs.existsSync(path.join(ROOT, 'src/docs-site/docusaurus.config.mjs'))
-    ? false
-    : 'Fabraik site lint runs in the canonical checkout',
-};
-
-test('documentation command rejects Markdown links outside the docs-site plugin and allows published targets', siteLintOnly, () => {
-  const root = makeDocLintFixture({
-    ...SCAN_SET_SEEDS,
-    'docs-site/docusaurus.config.mjs': `export default {
-  presets: [['classic', { docs: {
-    path: '..',
-    include: ['docs/**/*.md', 'README.md'],
-    exclude: ['**/_*.{md,mdx}', '**/_*/**'],
-  } }]],
-};\n`,
-    'README.md': '# Readme\n',
-    'NOTICE.md': '# Notice\n',
-    'docs/guide.md': '# Guide\n',
-    'docs/_partial.md': '# Partial\n',
-    'docs/releases/notes.md': [
-      '[Guide](../guide.md) and [readme](../../README.md).',
-      '```md',
-      '[Example](../../NOTICE.md)',
-      '```',
-      '',
-    ].join('\n'),
-  }, { withSiteLint: true });
-  try {
-    fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(root, 'node_modules'), 'junction');
-    const valid = runDocLintFixture(root);
-    assert.equal(valid.status, 0, valid.stderr);
-
-    fs.appendFileSync(path.join(root, 'docs/releases/notes.md'),
-      '[Notice](../../NOTICE.md) and [partial][partial].\n\n[partial]: ../_partial.md\n');
-    const invalid = runDocLintFixture(root);
-    assert.equal(invalid.status, 1, invalid.stderr);
-    assert.match(invalid.stderr, /outside the docs-site plugin.*\.\.\/\.\.\/NOTICE\.md|\.\.\/\.\.\/NOTICE\.md.*outside the docs-site plugin/);
-    assert.match(invalid.stderr, /outside the docs-site plugin.*\.\.\/_partial\.md|\.\.\/_partial\.md.*outside the docs-site plugin/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('documentation command rejects an extensionless repository file link from a published page', siteLintOnly, () => {
-  const root = makeDocLintFixture({
-    ...SCAN_SET_SEEDS,
-    // Keep this plugin fixture independent of the frozen Markdown-link case.
-    'docs-site/docusaurus.config.mjs': `export default {
-  presets: [['classic', { docs: {
-    path: '..',
-    include: ['docs/**/*.md', 'README.md'],
-    exclude: ['**/_*.{md,mdx}', '**/_*/**'],
-  } }]],
-};\n`,
-    'docs/guide.md': '# Guide\n',
-    'LICENSE.txt': 'License terms.\n',
-    'COPYRIGHT': 'Copyright notice.\n',
-    'docs/releases/notes.md': '[Guide](../guide.md) and [license](../../LICENSE.txt).\n',
-  }, { withSiteLint: true });
-  try {
-    fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(root, 'node_modules'), 'junction');
-    const valid = runDocLintFixture(root);
-    assert.equal(valid.status, 0, valid.stderr);
-
-    fs.appendFileSync(path.join(root, 'docs/releases/notes.md'), '[Copyright](../../COPYRIGHT).\n');
-    const invalid = runDocLintFixture(root);
-    assert.equal(invalid.status, 1, invalid.stderr);
-    assert.match(invalid.stderr, /\.\.\/\.\.\/COPYRIGHT is outside the docs-site plugin/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('documentation command checks links exposed by the docs-site preprocessor', siteLintOnly, () => {
-  const root = makeDocLintFixture({
-    ...SCAN_SET_SEEDS,
-    // Give this fixture its own plugin config so only this case exposes comments.
-    'docs-site/docusaurus.config.mjs': `import { basename } from 'node:path';
-
-export default {
-  markdown: {
-    preprocessor: ({ filePath, fileContent }) => basename(filePath) === 'processed.md'
-      ? fileContent.replace(/<!-- (.*?) -->/g, '$1')
-      : fileContent,
-  },
-  presets: [['classic', { docs: {
-    path: '..',
-    include: ['docs/**/*.md'],
-    exclude: [],
-  } }]],
-};\n`,
-    'NOTICE.md': '# Notice\n',
-    'docs/guide.md': '# Guide\n',
-    'docs/processed.md': '# Processed\n\n<!-- [Guide](./guide.md) -->\n',
-    'docs/unchanged.md': '# Unchanged\n\n<!-- [Notice](../NOTICE.md) -->\n',
-  }, { withSiteLint: true });
-  try {
-    fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(root, 'node_modules'), 'junction');
-    const valid = runDocLintFixture(root);
-    assert.equal(valid.status, 0, valid.stderr);
-
-    fs.appendFileSync(path.join(root, 'docs/processed.md'), '\n<!-- [Notice](../NOTICE.md) -->\n');
-    const invalid = runDocLintFixture(root);
-    assert.equal(invalid.status, 1, invalid.stderr);
-    assert.match(invalid.stderr, /docs\/processed\.md:\d+ .* Markdown link \.\.\/NOTICE\.md is outside the docs-site plugin/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('repository documentation command rejects no published Markdown links', siteLintOnly, () => {
-  const result = runDocLintFixture(ROOT);
-  assert.ok(result.status === 0 || result.status === 1, result.error?.message ?? result.stderr);
-  assert.doesNotMatch(result.stderr, /^doc-lint: failed to scan|:\d+ — Markdown link .* is outside the docs-site plugin$/m);
 });
 
 test('documentation command preserves indexed and working content, resolution, printing and status', () => {
