@@ -3163,6 +3163,11 @@ process.exitCode = await main(args, { cwd, output: console, prepareDirectExec: (
   assert.deepEqual({ primary: [primary.transport, primary.valid, primary.nativeVerification],
     supplemental: [supplemental.runtime, supplemental.valid] },
   { primary: ['direct-exec', true, 'verified'], supplemental: ['antigravity', true] }, pair.output);
+  assert.deepEqual({ physicalCwd: primary.nativeProof.physicalCwd, checkout: primary.nativeProof.checkout },
+    { physicalCwd: longRealpath(home), checkout: longRealpath(worktree) }, 'the proof names the Home root and the reviewed worktree');
+  const cardRead = JSON.parse(readFileSync(join(fixture.marks, 'gh.txt'), 'utf8').trim().split('\n')[0]);
+  assert.equal(cardRead[cardRead.indexOf('--repo') + 1], 'github.com/example-owner/example-repo',
+    `the card is read from the project's repository: ${JSON.stringify(cardRead)}`);
 
   const agy = JSON.parse(readFileSync(join(pair.marks, 'supplemental.call.json'), 'utf8'));
   const allowed = (read) => `command(git -C '${worktree}' ${read})`;
@@ -3266,14 +3271,12 @@ process.exitCode = await main(args, { cwd, output: console, prepareDirectExec: (
 test('ANTI-REGRESSION: review pair command: a run inside an enrolled clone or nested worktree, --project from a linked Home checkout or a non-Home, an unadmitted project, a worktree off job/<N> and unreadable Home settings are refused with exit 2 before any launch', {
   skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
 }, async (t) => {
-  const { fixture, home, gitIn, project, clone, listPath, cwd: linked } = homeReviewFixture('home refusals');
-  // Seats that mark log.txt, and a card read marked in gh.txt, in each case's own FAKE_MARKS folder.
-  writeFileSync(join(fixture.bin, 'codex'), FAKE_CODEX, { mode: 0o755 });
+  const { fixture, home, gitIn, project, clone, listPath, cwd: linked } = homeRefusalFixture('home refusals');
+  // A card read marked in gh.txt, in each case's own FAKE_MARKS folder.
   writeFileSync(join(fixture.bin, 'gh'), `#!/usr/bin/env node
 require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_MARKS, 'gh.txt'), JSON.stringify(process.argv.slice(2)) + '\\n');
 process.stdout.write('# Card title\\n\\nCARD-BODY\\n');
 `, { mode: 0o755 });
-  installFakeAgy(fixture);
   writeFileSync(join(clone, '.git', 'info', 'exclude'), '.claude/\n');
   const nested = join(clone, '.claude', 'worktrees', 'job-1192');
   gitIn(clone, 'worktree', 'add', '-q', '-b', 'job/1192', nested, 'origin/job-1190');

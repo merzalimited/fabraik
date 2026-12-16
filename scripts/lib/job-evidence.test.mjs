@@ -1706,6 +1706,26 @@ test('subprocess wire proof: an owed herdr-direct seat with no prompt.md reports
   assert.doesNotMatch(output, /no launched seat prompts/i);
 });
 
+// new behaviour: card #431's review finding: a Home review's refused preflight records its owed seats as direct-exec, and job evidence repeats that cause too.
+test('subprocess wire proof: an owed direct-exec seat with no prompt.md reports its recorded cause', () => {
+  const { dir, head, base } = makeGitFixture('owed-direct-exec-cause');
+  const attemptDir = writeValidReviewAttempt(dir, { base, head });
+  const cause = 'the installed direct-exec reviewer hook could not be executed with its expected behavior on a supporting Codex runtime';
+  for (const seat of ['reviewer', 'reviewer-supplemental']) {
+    const seatDir = join(attemptDir, seat === 'reviewer' ? 'primary' : 'supplemental');
+    for (const file of ['prompt.md', 'review.md', 'events.jsonl']) rmSync(join(seatDir, file), { force: true });
+    writeFileSync(join(seatDir, 'outcome.json'), JSON.stringify({
+      ...JSON.parse(makeOutcome({ seat, threadId: null, exitCode: null, valid: false, cause })),
+      transport: 'direct-exec', nativeVerification: 'not-run',
+    }));
+  }
+
+  const result = runFixtureCli(dir, ['--format', 'json', '--review-attempt', 'r1']);
+  const output = result.stdout + result.stderr;
+  assert.ok(output.includes(cause), `the recorded cause of an owed direct-exec seat must be reported: ${output}`);
+  assert.doesNotMatch(output, /no launched seat prompts/i);
+});
+
 test('subprocess wire proof: a direct-exec seat that exited non-zero with no review.md reports its recorded cause', () => {
   const { dir, head, base } = makeGitFixture('direct-exec-exit-cause');
   const supplemental = join(writeValidReviewAttempt(dir, { base, head }), 'supplemental');
@@ -1723,8 +1743,8 @@ test('subprocess wire proof: a direct-exec seat that exited non-zero with no rev
   assert.ok(output.includes(cause), `the recorded exit cause of a direct-exec seat must be reported: ${output}`);
 });
 
-// new behaviour: a direct-exec proof binds to a checkout only when the proof or the caller names it.
-test('inspectSeatArtifacts refuses a direct-exec proof when neither the proof nor the caller names the checkout', () => {
+/** The in-memory direct-exec seat a unit test inspects: its artifacts, its outcome with a chosen proof, and an inspector. */
+function directExecUnitFixture() {
   const attempt = 'r1';
   const physicalCwd = join(scratch, 'direct-unit-checkout');
   const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
@@ -1750,12 +1770,30 @@ test('inspectSeatArtifacts refuses a direct-exec proof when neither the proof no
   const inspect = (input) => inspectSeatArtifacts({
     attempt, seat: 'reviewer-supplemental', dir: 'supplemental', promptText, reviewText, eventsText, resultText: null, ...input,
   });
+  return { physicalCwd, expectedVerdict, outcomeText, inspect };
+}
+
+// new behaviour: a direct-exec proof binds to a checkout only when the proof or the caller names it.
+test('inspectSeatArtifacts refuses a direct-exec proof when neither the proof nor the caller names the checkout', () => {
+  const { physicalCwd, expectedVerdict, outcomeText, inspect } = directExecUnitFixture();
 
   const bound = inspect({ outcomeText: outcomeText(), expectedCwd: physicalCwd });
   assert.equal(bound.valid, true, `baseline direct-exec proof was refused: ${bound.cause}`);
   assert.deepEqual(bound.verdict, expectedVerdict);
   const unbound = inspect({ outcomeText: outcomeText({ physicalCwd: undefined }) });
   assert.equal(unbound.valid, false, 'a direct-exec proof with no checkout named by proof or caller was accepted');
+});
+
+// new behaviour: card #431's review finding: a Home direct-exec proof binds to the reviewed checkout only when the proof or the caller names it.
+test('inspectSeatArtifacts refuses a Home direct-exec proof when neither the proof nor the caller names the reviewed checkout', () => {
+  const { physicalCwd: home, outcomeText, inspect } = directExecUnitFixture();
+
+  const unbound = inspect({ outcomeText: outcomeText({ physicalCwd: home }), expectedProcessCwd: home });
+  assert.equal(unbound.valid, false, 'a Home direct-exec proof with no reviewed checkout named by proof or caller was accepted');
+  assert.ok(
+    unbound.cause?.includes('the named proof is missing its reviewed checkout or it differs from the current physical checkout'),
+    `unexpected cause: ${unbound.cause}`,
+  );
 });
 
 // new behaviour: an incomplete fresh receipt cannot take the manual legacy route.
