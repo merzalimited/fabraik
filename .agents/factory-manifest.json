@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/precommit.test.mjs",
-      "sha256": "7788de7ceb5b5307c3f0fa12454e6c2263ae4bca229f12bac68d3cfdeb719d59"
+      "sha256": "5bc8bd25fb7ea94dcb382860605b57a75782318f7033979be091afbdabb2912e"
     },
     {
       "path": "scripts/lib/prepush.test.mjs",
