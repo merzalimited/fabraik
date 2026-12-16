@@ -174,6 +174,9 @@ changes, other than the two contract tests below where it changes a manifest-lis
 integrated evidence runs once at convergence, on the clean committed review head before review: `npm run lint` and
 `npm run test:scripts`. Spell the suite exactly so, never `npm test`: the package alias runs the same tests, but its
 receipt does not match the `npm run test:scripts` vector, so the suite stays owed and runs a second time.
+On lane route `release-notes`, where the convergence block exempts the suite, the integrated evidence is instead
+`npm run lint:docs` and the trial build the paragraph after that block defines; each reruns on every new review head, the
+trial build because its command names the head.
 Documentation changes also run the stable `npm run lint:docs` command. Supply the applicable commands to
 `node scripts/job-evidence.mjs --checks-only` as exact vectors under the [receipt reuse rule](../.agents/skills/resume/references/deliver.md#receipt-reuse).
 The shared `node scripts/job-evidence.mjs` command defines pull request Evidence formatting. Use the [publication instructions](../.agents/skills/resume/references/deliver.md#evidence-for-publication).
@@ -181,6 +184,12 @@ For a documentation job on the pull request route, the vectors are:
 
 ```sh title="Terminal"
 node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint"]}' --check '{"argv":["npm","run","test:scripts"]}' --check '{"argv":["npm","run","lint:docs"]}'
+```
+
+For a release-notes change the block exempts, the vectors are:
+
+```sh title="Terminal"
+node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint:docs"]}' --check '{"argv":["node","scripts/release-asset.mjs","<tag>","--revision","<head>","--out","<folder>/fabraik-release.json"]}'
 ```
 
 Run each owed command through `node scripts/run-log.mjs <label> -- <command> <args>` and reassess. A passing
@@ -275,7 +284,7 @@ rule under "8. Deliver" owns how a receipt is carried.
 | Convergence check | What reruns it |
 |---|---|
 | `npm run lint` | A path under `scripts/`, `.claude/hooks/`, `.codex/hooks/`, `docs-site/` or `.agents/herdr/`, or under `src/` followed by one of them; a shell script, PowerShell script or GitHub workflow file anywhere in the tree, or actionlint's configuration file `actionlint.yaml` or `actionlint.yml` in `.github/`; an ESLint configuration file at the repository root (`eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` or `eslint.config.cts`); `tsconfig.json` at the repository root; or `package.json`, `package-lock.json` or `.npmrc` |
-| `npm run test:scripts` | Any path, and any new head even when no path changed: the suite reads the tracked tree as a whole and queries git about the repository itself |
+| `npm run test:scripts` | Any path, and any new head even when no path changed: the suite reads the tracked tree as a whole and queries git about the repository itself; on lane route `release-notes` a change made only of Markdown notes owes it not, as the paragraph after the block says |
 | `npm run lint:docs`, in a job that changes documentation | Any path: it resolves every cited path and link against the whole tracked tree |
 
 For `node scripts/job-evidence.mjs --pre-review`, the block below lists the paths that owe each check: a path matching `owedWhen` owes it, one matching only `notOwedWhen` does not, a path matching neither owes it until investigated wherever the entry lists `notOwedWhen`, and `"always"` owes it on every head.
@@ -297,7 +306,8 @@ For `node scripts/job-evidence.mjs --pre-review`, the block below lists the path
   {
     "argv": ["npm", "run", "test:scripts"],
     "owedWhen": "always",
-    "inert": {"prefixes": ["docs/releases/"]}
+    "inert": {"prefixes": ["docs/releases/"]},
+    "releaseNotesExempt": {"suffixes": [".md"]}
   },
   {
     "argv": ["npm", "run", "lint:docs"],
@@ -313,6 +323,8 @@ For `node scripts/job-evidence.mjs --pre-review`, the block below lists the path
 Where `job-evidence` computes the lane route `inert`, only the entries whose `"inert"` key matches the change are
 owed, read from this file on the fetched `main`: `true` matches any change, and an object matches as `owedWhen`
 does.
+
+On route `release-notes` an entry whose `"releaseNotesExempt"` matcher matches every changed path is not owed, read from the fetched `main` as well. The exemption holds only where every changed path is exactly `docs/releases/<tag>.md`, in that case and with no subfolder; any other path leaves `npm run test:scripts` owed, and the session passes it to `--checks-only` with the vectors above. Such a change also owes, for each note it adds or edits that is present at the review head, one trial build: `node scripts/run-log.mjs release-trial -- node scripts/release-asset.mjs <tag> --revision <head> --out <folder>/fabraik-release.json`, where `<tag>` is the note's file name without `.md`, `<head>` the full commit id of the clean review head and `<folder>` a new temporary folder outside the checkout. It passes as step 2 of [Prepare and draft](INSTALL-RELEASE-REFERENCE.md#prepare-and-draft) says. A deleted note owes none. An edited note owes none only where its copy at the job's merge base predates the format the builder reads: it lacks a `Required settings:` line or a `## You can adopt` section, or holds a code fence. The session confirms that by reading the base copy before it issues any trial vector, records which in the worklog, and leaves that note's vector out. The block cannot name the trial build, because its tag and commit change, so `--pre-review` does not report it; the pull request body quotes its receipt, and the hosted `docs_check` runs the same build for the shortcut.
 
 No path is ruled out for the script or documentation checks. `test:installed` constructs six fresh installations
 per platform: five sample installs, plus a separate Git-hook install with dependencies. It also upgrades four
