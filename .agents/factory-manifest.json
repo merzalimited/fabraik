@@ -1219,7 +1219,7 @@
     },
     {
       "path": ".githooks/pre-commit",
-      "sha256": "fd8fbf1383e81d46b3523faaa8d350b53fda0cb92a448a573eac97750bf09881",
+      "sha256": "06cdea79acc291be564de19c8e5ce66514675914a308b93dc46d7290c7ca846b",
       "executable": true
     },
     {
