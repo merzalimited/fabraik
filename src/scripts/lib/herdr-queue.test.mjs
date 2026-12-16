@@ -18868,6 +18868,9 @@ test("ANTI-REGRESSION: the owner's one pick to defer records the approval for th
   () => ({ cause: 'the approval was recorded, but the question no longer waits', calls: [deferralCall(fx.link)], answered: null }));
 
   const messages = await checkApprovalRows(rows);
+  for (const name of ['a question with no approval line', 'a malformed last line', "another card's line", 'a repository that could not be read', 'two questions', 'a multi-select question']) {
+    assert.match(messages[name], /the question is not one approval question of its card/, name);
+  }
   assert.match(messages['an unregistered checkout'], /the machine record does not list/);
   assert.match(messages['a failing writer'], /GitHub refused the status write/);
   });
@@ -18916,6 +18919,13 @@ test("ANTI-REGRESSION: the owner's one pick to defer records a Codex job's appro
     terminalPid: 2401, terminalCreatedMs: 1_794_999_999_000, deadline: Date.now() + 60_000, questions: [{ id: 'approval', ...question }] });
   const result = await pickApproval(ask, { key: 'approval' });
   assert.deepEqual(result.actual, recorded([deferralCall(fx.route.homeRepository, [`--project=${ENROLLED}`, `--clone=${fx.route.clone}`])], result.body), result.message);
+
+  // The terminal's process is replaced during the write, so the ask's own files stay unchanged and only the recheck of the held question refuses.
+  const held = askApproval(fx, question, { terminal: 't1', role: 'job', toolName: 'request_user_input', repository: fx.route.homeRepository,
+    terminalPid: 2401, terminalCreatedMs: 1_794_999_999_000, deadline: Date.now() + 60_000, questions: [{ id: 'approval', ...question }] });
+  const replaced = await pickApproval(held, { key: 'approval', writerOptions: { during: () => showTerminal({ address: 't1', state: 'live', pid: 2402, created_ms: 1_794_999_999_500,
+    foreground: { name: 'codex', pid: 2402 }, status: { state: 'working', app: 'codex' } }) } });
+  assert.deepEqual(replaced.actual, { cause: 'the approval was recorded, but the question no longer waits', calls: [deferralCall(fx.route.homeRepository, [`--project=${ENROLLED}`, `--clone=${fx.route.clone}`])], answered: null }, replaced.message);
 });
 
 // new behaviour (card #393, claim G)
@@ -18973,7 +18983,10 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
   const missing = ask();
   rows.push(['a missing settings script answers nothing', missing, { label: SETTINGS_LABEL, writerOptions: { settingsResult: { missing: true, status: null, stdout: '', stderr: '' } } },
     () => ({ ...refused('the approval was not recorded, so nothing was answered'), calls: [approvedSettingsCall(fx.link)] })]);
+  const deferralLined = approvalQuestion('settings', deferralLine());
+  rows.push(["a deferral's line on a settings question", ask({ questions: [deferralLined] }), { label: SETTINGS_LABEL, covers: lastLineOf(deferralLined), key: deferralLined.question }, () => refused('another refusal')]);
   const messages = await checkApprovalRows(rows);
+  assert.match(messages["a deferral's line on a settings question"], /the question is not one approval question of its card/);
   assert.match(messages['a Home project'], /a Home project's settings change is approved through the Coordinator/);
   assert.match(messages['a failing writer answers nothing'], /the head moved/);
   });
