@@ -1878,6 +1878,8 @@ test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verd
     ['a note beside a text file in the notes folder', { ...pullRequest, tested: merged({ 'docs/releases/draft.txt': 'draft\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_A_NOTE}).`],
     ['a note under a differently cased folder', { ...pullRequest, tested: mergeOnto(base, commitOn(base, { 'Docs/Releases/v9.9.9.md': note })) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_A_NOTE}).`],
     ['a note in a subfolder', { ...pullRequest, tested: mergeOnto(base, commitOn(base, { 'docs/releases/sub/v9.9.9.md': note })) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_A_NOTE}).`],
+    ['a prerelease note', { ...pullRequest, tested: mergeOnto(base, commitOn(base, { 'docs/releases/v9.9.9-rc.1.md': note })) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_A_NOTE}).`],
+    ['a note named without its leading v', { ...pullRequest, tested: mergeOnto(base, commitOn(base, { 'docs/releases/9.9.9.md': note })) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_A_NOTE}).`],
     ['a note beside another document', { ...pullRequest, tested: merged({ 'docs/note.md': '# Note\n' }) }, { suites: 'inert' }, INERT_DECISION],
     ['a note beside code', { ...pullRequest, tested: merged({ 'scripts/x.mjs': 'export {};\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`],
     ['a note beside a path holding a newline', { ...pullRequest, tested: merged({ 'docs/releases/a.md\nb': 'b\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`],
