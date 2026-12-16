@@ -74,7 +74,7 @@ so a true finding left unfixed waits, except an upstream finding as **Repair** u
 it, which no count includes; the add-on's counts must also nest as the template says, or the work waits.
 A Herdr job's verdict lifts the `deferred` hold alone, and only where the owner's approval covers that review:
 the `fabraik/owner-deferral` status on HEAD, or one carried to it, names the same deferred count and the fingerprint of the body from its one `## Review` line through its end. An approval carries from an earlier head only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
-`--before-merge` and the guard require it of both the saved write-up and the published body, so a changed commit or a
+`--before-merge` and the guard require it of both the saved write-up and the published body, so a
 changed, added or dropped finding holds `check` again. Every other `check` cause holds as before.
 [The merge route](herdr-job.md#the-merge-route) gives the delivery sequence.
 
