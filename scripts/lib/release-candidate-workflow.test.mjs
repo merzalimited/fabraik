@@ -96,9 +96,10 @@ test('the release candidate Windows job runs every step of the pull-request Wind
     if (step.if !== undefined) step.if = step.if.replace(' && env.TEST_SHARD == \'2/2\'', '');
   }
   const suite = expected.find((/** @type {Yaml} */ step) => step.run?.startsWith('node scripts/run-log.mjs suite installed -- '));
-  suite.run = 'node scripts/run-log.mjs suite installed -- npm run test:installed';
+  suite.run = 'node scripts/run-log.mjs suite installed -- npm run tree:test:installed';
   const hooks = expected.find((/** @type {Yaml} */ step) => step.name === 'Run the hook tests');
   hooks.if = '${{ !cancelled() && steps.short_temp.outcome == \'success\' }}';
+  assert.deepEqual(job.steps[3], { run: 'node scripts/gates/candidate.mjs here' }, 'the job composes right after Node setup');
   assert.deepEqual(job.steps.slice(1), expected);
   assert.equal(job['timeout-minutes'], installed['timeout-minutes']);
   const { PR_HEAD_SHA: _omitted, TEST_SHARD: _sharded, ...installedEnv } = installed.env;

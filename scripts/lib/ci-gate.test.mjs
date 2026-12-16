@@ -724,7 +724,7 @@ printf '%s\\n' "$jq_dir" >> "$GITHUB_PATH"
 `,
     });
     const index = steps.indexOf(setup[0]);
-    assert.equal(steps[index - 1].run, 'npm run lint', name);
+    assert.equal(steps[index - 1].run, 'npm run tree:lint', name);
     assert.deepEqual(steps[index + 1], SCRIPTS_SUITE, name);
   }
   for (const [name, lane] of Object.entries(workflow.jobs)) {
@@ -742,7 +742,7 @@ test('the quality job type checks the site browser code after the script suite e
     const steps = job(name).steps;
     const index = steps.findIndex((step) => step.run === SCRIPTS_SUITE.run);
     const install = steps.findIndex((step) => step.run === 'npm ci --ignore-scripts --prefix docs-site');
-    const lintSite = steps.findIndex((step) => step.run === 'npm run lint:site');
+    const lintSite = steps.findIndex((step) => step.run === 'npm run tree:lint:site');
     assert.ok(index >= 0 && install > index, `${name}: the site install must run after the script suite`);
     assert.ok(lintSite > install, `${name}: the site type check must run after the site install`);
     assert.equal(steps[install].if, "env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'", name);
@@ -775,13 +775,20 @@ test('quality runs package.json test:scripts in exactly two native shards with p
   for (const [index, name] of shards.entries()) {
     const lane = job(name);
     assert.equal(lane.env?.TEST_SHARD, `${index + 1}/2`, `${name} shard`);
+    assert.deepEqual(lane.steps.slice(0, 5), [
+      { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'fetch-tags': true, 'persist-credentials': false } },
+      { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+      { if: "env.TEST_SHARD == '1/2'", run: 'node --test scripts/gates/candidate.test.mjs' },
+      { run: 'node scripts/gates/candidate.mjs here' },
+      { run: 'npm ci' },
+    ], `${name} tests the composer on shard 1/2 alone, then composes, then installs`);
     const suites = lane.steps.filter(isSuiteStep);
     assert.deepEqual(suites, [{ run: `node scripts/run-log.mjs suite scripts -- ${command}`, env: STRICT_RUN }], `${name} suite step`);
     for (const [label, step] of [
-      ['lint', lane.steps.find((each) => each.run === 'npm run lint')],
+      ['lint', lane.steps.find((each) => each.run === 'npm run tree:lint')],
       ['site-skip notice', lane.steps.find((each) => each.name === 'Report the skipped site type check')],
       ['site install', lane.steps.find((each) => each.run === 'npm ci --ignore-scripts --prefix docs-site')],
-      ['lint:site', lane.steps.find((each) => each.run === 'npm run lint:site')],
+      ['lint:site', lane.steps.find((each) => each.run === 'npm run tree:lint:site')],
     ]) {
       assert.ok(step, `${name} must keep its ${label} step`);
       assert.ok(String(step.if ?? '').includes("env.TEST_SHARD == '1/2'"), `${name} ${label} must run on shard 1/2 only`);
@@ -810,6 +817,8 @@ test('every installed lane runs package.json test:installed in exactly two nativ
     const lane = job(name);
     assert.equal(lane.strategy, undefined, `${name} must be one job, not a matrix`);
     assert.equal(lane.env?.TEST_SHARD, name.endsWith('_shard_1') ? '1/2' : '2/2', `${name} shard`);
+    assert.ok(lane.steps[1].uses.startsWith('actions/setup-node@'), `${name} sets up Node second`);
+    assert.deepEqual(lane.steps[2], { run: 'node scripts/gates/candidate.mjs here' }, `${name} composes right after Node setup`);
     const suites = lane.steps.filter(isSuiteStep);
     assert.deepEqual(suites, [{ run: `node scripts/run-log.mjs suite installed -- ${command}`, env: STRICT_RUN }], `${name} suite step`);
     const staticChecks = lane.steps.find((step) => step.name === 'Run the static checks');
@@ -1228,8 +1237,9 @@ test('ANTI-REGRESSION: the required test check passes the inert fast path only w
   assert.deepEqual(docsCheck.steps, [
     { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'persist-credentials': false } },
     { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+    { run: 'node scripts/gates/candidate.mjs here' },
     { run: 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund' },
-    { run: 'npm run lint:docs' },
+    { run: 'npm run tree:lint:docs' },
   ]);
 });
 
@@ -1926,8 +1936,8 @@ test('the Windows job shares the matrix job\'s steps and runs the hook step only
     assert.equal(windows.if, WINDOWS_SUITE, name);
     assert.equal(windows['runs-on'], NATIVE_WINDOWS_RUNNER, name);
     assert.equal(windows.strategy, undefined, name);
-    assert.deepEqual([windows.steps[0], windows.steps[1], windows.steps[3]], linux.steps.slice(0, 3), name);
-    const [hookTests, staticChecks, staticCheckTests, capLock, shortNames, rollback, ...rest] = windows.steps.slice(4);
+    assert.deepEqual([...windows.steps.slice(0, 3), windows.steps[4]], linux.steps.slice(0, 4), name);
+    const [hookTests, staticChecks, staticCheckTests, capLock, shortNames, rollback, ...rest] = windows.steps.slice(5);
     assert.equal(hookTests.name, 'Run the hook tests');
     assert.equal(hookTests.if, "${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' && env.TEST_SHARD == '2/2' }}", name);
     assert.deepEqual(staticChecks, { name: 'Run the static checks', if: followUp, run: 'node scripts/static-checks.mjs' }, name);
@@ -1976,22 +1986,23 @@ test('the installed factory matrix covers all platforms and sample shapes', () =
     }
   }
   for (const name of [...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS]) {
-    const [checkout, node, installedSuite, ...rest] = job(name).steps;
+    const [checkout, node, compose, installedSuite, ...rest] = job(name).steps;
     assert.equal(checkout.uses, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1');
     assert.equal(checkout.with['persist-credentials'], false);
     assert.equal(node.uses, 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38');
     assert.equal(node.with['node-version'], '26.13.1');
+    assert.deepEqual(compose, { run: 'node scripts/gates/candidate.mjs here' }, name);
     // No root package install: the installed path imports only node: built-ins and relative modules; the hook sample installs its own.
     assert.deepEqual(installedSuite, INSTALLED_SUITE, name);
     assert.deepEqual(rest, MACOS_INSTALLED_SHARDS.includes(name)
       ? [{ name: 'Run the static checks', if: "${{ !cancelled() && env.TEST_SHARD == '1/2' }}", run: 'node scripts/static-checks.mjs' }]
       : [], name);
   }
-  const [checkout, node, installedSuite] = job('installed_linux_shard_1').steps;
+  const [checkout, node, compose, installedSuite] = job('installed_linux_shard_1').steps;
   for (const name of WINDOWS_INSTALLED_SHARDS) {
-    const [windowsCheckout, windowsNode, shortTemp, windowsSuite, hookTests] = job(name).steps;
+    const [windowsCheckout, windowsNode, windowsCompose, shortTemp, windowsSuite, hookTests] = job(name).steps;
     assert.equal(shortTemp.id, 'short_temp', name);
-    assert.deepEqual([windowsCheckout, windowsNode, windowsSuite], [checkout, node, installedSuite], name);
+    assert.deepEqual([windowsCheckout, windowsNode, windowsCompose, windowsSuite], [checkout, node, compose, installedSuite], name);
     assert.equal(hookTests.name, 'Run the hook tests', name);
   }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));

@@ -24,6 +24,7 @@ test('ANTI-REGRESSION: the Home release proof workflow stays read-only, pinned, 
   assert.deepEqual(workflow.on.pull_request.paths, [
     'scripts/fabraik.mjs',
     'scripts/lib/home-*.mjs',
+    'src/scripts/lib/home-*.mjs',
     'scripts/lib/fabraik-check.mjs',
     'scripts/lib/fabraik-release.mjs',
     'scripts/lib/init.mjs',
@@ -50,6 +51,8 @@ test('ANTI-REGRESSION: the Home release proof workflow stays read-only, pinned, 
     assert.equal(step.with.ref, '${{ github.event.pull_request.head.sha || github.sha }}');
   }
   for (const step of job.steps) assert.equal(step.with?.cache, undefined, 'no step may use a cache');
+  assert.ok(job.steps[1].uses.startsWith('actions/setup-node@'), 'Node is set up second');
+  assert.deepEqual(job.steps[2], { run: 'node scripts/gates/candidate.mjs here' }, 'the job composes right after Node setup');
   const withEnv = job.steps.filter((/** @type {Yaml} */ step) => step.env !== undefined);
   assert.deepEqual(withEnv.map((/** @type {Yaml} */ step) => step.env), [{ GH_TOKEN: '${{ github.token }}' }]);
 });
