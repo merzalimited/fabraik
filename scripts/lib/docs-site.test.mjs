@@ -690,6 +690,55 @@ test('navbar title stays visually hidden and available to assistive technology',
   assert.doesNotMatch(body, /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|content-visibility\s*:\s*hidden)\s*(?:!\s*important\s*)?(?:;|$)/i, 'the title remains available to assistive technology');
 });
 
+// The public user documents, written out by hand: the site renders these and nothing else but the stable release notes.
+const PUBLIC_DOCUMENTS = [
+  'README.md',
+  'GLOSSARY.md',
+  'docs/GETTING-STARTED.md',
+  'docs/INSTALL.md',
+  'docs/INSTALL-CHECK.md',
+  'docs/INSTALL-DOC-ROUTE.md',
+  'docs/INSTALL-DOCS-SITE.md',
+  'docs/INSTALL-EVIDENCE.md',
+  'docs/INSTALL-HOME-CHIEF.md',
+  'docs/INSTALL-INIT-REFERENCE.md',
+  'docs/INSTALL-ISSUE-TYPES.md',
+  'docs/INSTALL-QUEUE-PANEL.md',
+  'docs/INSTALL-RELEASE-REFERENCE.md',
+  'docs/INSTALL-RUNTIME-TRUST.md',
+  'docs/INSTALL-SETTINGS-REFERENCE.md',
+  'docs/INSTALL-SETUP.md',
+  'docs/INSTALL-UPDATE.md',
+  'docs/INSTALL-WORKFLOW.md',
+  'docs/QUEUE-PANEL.md',
+  'workflow/AI-WORKFLOW.md',
+  'workflow/AI-WORKFLOW-board.md',
+  'workflow/AI-WORKFLOW-enforcement.md',
+  'workflow/AI-WORKFLOW-evidence.md',
+  'workflow/AI-WORKFLOW-job.md',
+  'workflow/AI-WORKFLOW-runtimes.md',
+  'workflow/AI-WORKFLOW-seats.md',
+  'docs-site/fabraik-reference/what-ships.mdx',
+  'docs-site/fabraik-reference/seat-models.mdx',
+  'docs-site/fabraik-reference/settings-keys.mdx',
+];
+// The stable release notes from v0.20.0 are published; the patterns match digits only, so no prerelease note matches.
+const PUBLISHED_RELEASE_PATTERNS = ['docs/releases/v0.[2-9][0-9].[0-9].md', 'docs/releases/v0.[2-9][0-9].[0-9][0-9].md'];
+const PUBLIC_DOCUMENT_PATTERNS = [...PUBLIC_DOCUMENTS, ...PUBLISHED_RELEASE_PATTERNS];
+
+// The release notes on disk named after a stable release from v0.20.0, newest first, by numeric comparison.
+function publishedReleaseNotes() {
+  const stable = readdirSync(path.join(root, 'docs/releases'))
+    .flatMap((file) => {
+      const match = /^v(\d+)\.(\d+)\.(\d+)\.md$/.exec(file);
+      return match ? [{ file: `docs/releases/${file}`, version: match.slice(1).map(Number) }] : [];
+    })
+    .filter(({ version: [major, minor] }) => major > 0 || minor >= 20);
+  return stable
+    .sort((a, b) => b.version[0] - a.version[0] || b.version[1] - a.version[1] || b.version[2] - a.version[2])
+    .map(({ file }) => file);
+}
+
 test('site config keeps strict link checks and renders each skill once', async () => {
   const config = await canonicalConfig();
   const sitePackage = JSON.parse(readFileSync(path.join(root, 'docs-site/package.json'), 'utf8'));
@@ -706,25 +755,9 @@ test('site config keeps strict link checks and renders each skill once', async (
   assert.equal(presetOptions.pages, false);
   assert.equal(Reflect.get(config, 'trailingSlash'), undefined);
 
-  assert.deepEqual(include, [
-    'README.md',
-    'AGENTS.md',
-    'GLOSSARY.md',
-    '.agents/REPOSITORY.md',
-    'docs/**/*.md',
-    'workflow/*.md',
-    'docs-site/fabraik-reference/*.mdx',
-    '.agents/skills/**/*.md',
-    '.claude/agents/*.md',
-    '.githooks/README.md',
-    '.agents/DOCUMENTATION.md',
-    '.agents/GUARD-LOOSENINGS.md',
-    '.agents/templates/**/*.md',
-    '.github/pull_request_template.md',
-  ]);
+  assert.deepEqual([...include].sort(), [...PUBLIC_DOCUMENT_PATTERNS].sort(), 'include selects exactly the public documents and the stable release note patterns');
   assert.ok(include.every((pattern) => !pattern.includes('.claude/skills')), 'each skill renders from .agents/skills only');
-  assert.ok((await siteRenderedSet()).rendered.includes('.github/pull_request_template.md'), 'the pull request template is rendered because four documents link it and a broken Markdown link fails the build');
-  for (const pattern of ['.agents/skills/accessibility-review/**', '**/_*.{js,jsx,ts,tsx,md,mdx}', '**/_*/**']) {
+  for (const pattern of ['**/_*.{js,jsx,ts,tsx,md,mdx}', '**/_*/**']) {
     assert.ok(exclude.includes(pattern), `exclude holds ${pattern}`);
   }
 
@@ -1499,8 +1532,7 @@ test('rule source edit paths exist on disk for the real tree', async () => {
   const { rendered } = await siteRenderedSet();
   const sourceFields = await builtSourceFields();
 
-  assert.ok(rendered.includes('AGENTS.md') && rendered.includes('.agents/skills/resume/SKILL.md'), 'the rendered set is found');
-  assert.ok(sourceFields.vendoredSkills.includes('frontend-design'), 'the upstream folder names are read');
+  assert.ok(rendered.includes('docs/INSTALL.md'), 'the rendered set is found');
   for (const file of rendered) {
     for (const edit of ruleSource(file, sourceFields).edit) {
       assert.ok(existsSync(path.join(root, edit)), `${file}: edit path ${edit} exists`);
@@ -1531,58 +1563,60 @@ test('the sidebar places every rendered document exactly once', async () => {
     + folders.filter((folder) => file.startsWith(`${folder}/`)).length;
   const misplaced = rendered.filter((file) => places(file) !== 1).map((file) => `${file}: ${places(file)} places`);
 
-  assert.ok(rendered.includes('README.md') && rendered.includes('.agents/skills/resume/SKILL.md'), 'the rendered set is found');
+  assert.ok(rendered.includes('docs/INSTALL.md'), 'the rendered set is found');
   assert.deepEqual(misplaced, [], `each rendered document needs exactly one sidebar place:\n${misplaced.join('\n')}`);
 });
 
-test('the agents note shows on exactly the Rules for agents, Skills, Seats and Templates pages, and the source link on every other page and vendored skill page', async () => {
-  const { default: sidebars } = await import('../../docs-site/sidebars.mjs');
-  const { agentsNotePlaces, sourceNotes } = await import('../../docs-site/rule-source.mjs');
+test('ANTI-REGRESSION: the public site renders exactly the public user documents and the stable release notes from v0.20.0', async () => {
+  const { rendered } = await siteRenderedSet();
+
+  assert.deepEqual([...rendered].sort(), [...PUBLIC_DOCUMENTS, ...publishedReleaseNotes()].sort());
+});
+
+test('ANTI-REGRESSION: the site profile publishes no unlisted Markdown file: no unplaced item, and no documents pattern matches a new docs/ file or a prerelease note', async () => {
   const { readSiteProfile } = await import('../../docs-site/site-profile.mjs');
+  const { documents, sidebar } = readSiteProfile(root);
+  const unplaced = (items) => items.flatMap((item) => (typeof item === 'string' ? [] : [...(item.type === 'unplaced' ? [item] : []), ...unplaced(item.items ?? [])]));
+
+  assert.deepEqual(unplaced(sidebar), [], 'an unplaced item would publish every Markdown file of its folder');
+  assert.ok(documents.some((pattern) => path.matchesGlob('docs/releases/v0.23.1.md', pattern)), 'a stable release note is selected');
+  for (const probe of ['docs/NEW-UNLISTED.md', 'docs/releases/v0.24.0-rc.1.md']) {
+    assert.deepEqual(documents.filter((pattern) => path.matchesGlob(probe, pattern)), [], `${probe} matches no documents pattern`);
+  }
+});
+
+test('ANTI-REGRESSION: the brand folder the site serves holds no Markdown file', async () => {
+  const config = await canonicalConfig();
+  const served = config.staticDirectories.flatMap((folder) => readdirSync(path.resolve(root, 'docs-site', folder), { recursive: true, encoding: 'utf8' }));
+
+  assert.ok(served.includes('logo-on-light.svg'), 'the served brand folder is found');
+  assert.deepEqual(served.filter((file) => /\.mdx?$/i.test(file)), [], 'no Markdown file sits in a served folder');
+});
+
+test('no page the site renders carries the agents note, and each shows its source link', async () => {
+  const { sourceNotes } = await import('../../docs-site/rule-source.mjs');
   const { rendered } = await siteRenderedSet();
   const sourceFields = await builtSourceFields();
-  const groups = sidebars.documents.filter(({ label }) => ['Rules for agents', 'Skills', 'Seats', 'Templates'].includes(label));
-  const { ids, folders } = sidebarPlaces(groups);
-  const placed = (file) => ids.some((id) => `${id}.md` === file) || folders.some((folder) => file.startsWith(`${folder}/`));
-  const vendored = (file) => sourceFields.vendoredSkills.some((name) => file.startsWith(`.agents/skills/${name}/`));
 
-  assert.deepEqual(groups.map(({ label }) => label), ['Rules for agents', 'Skills', 'Seats', 'Templates']);
+  assert.ok(rendered.includes('docs/INSTALL.md'), 'the rendered set is found');
   const wrong = rendered
-    .filter((file) => {
-      const expected = placed(file);
-      return !isDeepStrictEqual(sourceNotes(file, sourceFields), { agentsNote: expected, sourceLink: !expected || vendored(file) });
-    })
+    .filter((file) => !isDeepStrictEqual(sourceNotes(file, sourceFields), { agentsNote: false, sourceLink: true }))
     .map((file) => `${file}: ${JSON.stringify(sourceNotes(file, sourceFields))}`);
-  assert.deepEqual(wrong, [], `each page needs the notes its sidebar group gives:\n${wrong.join('\n')}`);
-
-  const table = /** @type {[{ agentsNote: boolean, sourceLink: boolean }, string[]][]} */ ([
-    [{ agentsNote: false, sourceLink: true }, ['README.md', 'GLOSSARY.md', 'workflow/AI-WORKFLOW.md', 'docs/HTML-RENDERING.md', 'docs/EXTRACTION-RECORD.md']],
-    [{ agentsNote: true, sourceLink: false }, [
-      'AGENTS.md',
-      '.agents/REPOSITORY.md',
-      '.agents/skills/resume/SKILL.md',
-      '.agents/skills/resume/references/runs.md',
-      '.claude/agents/explorer.md',
-      '.agents/templates/planner-handoff.md',
-    ]],
-    [{ agentsNote: true, sourceLink: true }, ['.agents/skills/wayfinder/SKILL.md', '.agents/skills/pr/CREDITS.md']],
-  ]);
-  for (const [notes, files] of table) {
-    for (const file of files) {
-      assert.ok(rendered.includes(file), `${file} is rendered`);
-      assert.deepEqual(sourceNotes(file, sourceFields), notes, file);
-    }
-  }
-
-  const { agentsNoteGroups } = readSiteProfile(root);
-  assert.throws(() => agentsNotePlaces(sidebars.documents.filter(({ label }) => label !== 'Templates'), agentsNoteGroups), /"Templates" in agentsNoteGroups/);
+  assert.deepEqual(wrong, [], `each page shows its source link and no agents note:\n${wrong.join('\n')}`);
 });
 
 const react = { createElement: (type, props, ...children) => ({ type, props, children }), Fragment: 'Fragment' };
 
 test('a document page shows the banner before its text and the source line after it exactly where its source notes say', async () => {
-  const { sourceNoteElements } = await import('../../docs-site/rule-source.mjs');
-  const sourceFields = await builtSourceFields();
+  const { agentsNotePlaces, sourceNoteElements } = await import('../../docs-site/rule-source.mjs');
+  // The site's own pages carry no agents note, so these fields place one by hand: the agents note pages of a profile that names the groups.
+  const sourceFields = {
+    ...await builtSourceFields(),
+    sharedPaths: ['AGENTS.md', '.agents/skills/resume/SKILL.md'],
+    vendoredSkills: ['wayfinder'],
+    runtimes: ['claude', 'codex'],
+    agentsNotePlaces: { ids: ['AGENTS', 'docs/CODING-STANDARDS'], folders: ['.agents/skills'] },
+  };
   const content = { page: 'text' };
   const originals = 'https://example.test/blob/ref/';
   const elements = (docPath) => sourceNoteElements(react, { docPath, fields: sourceFields, originals, content });
@@ -1619,12 +1653,17 @@ test('a document page shows the banner before its text and the source line after
     props: { href: 'https://example.test/blob/ref/docs/INSTALL-DOC-ROUTE.md' },
     children: [{ type: 'code', props: null, children: ['docs/INSTALL-DOC-ROUTE.md'] }],
   });
+
+  const sidebar = [{ type: 'category', label: 'Rules', items: ['AGENTS', { type: 'doc', id: 'docs/CODING-STANDARDS' }, { type: 'autogenerated', dirName: '.agents/skills' }] }];
+  assert.deepEqual(agentsNotePlaces(sidebar, ['Rules']), { ids: ['AGENTS', 'docs/CODING-STANDARDS'], folders: ['.agents/skills'] });
+  assert.throws(() => agentsNotePlaces(sidebar, ['Templates']), /"Templates" in agentsNoteGroups/);
 });
 
 // A clone of this repository whose commit holds this worktree's site files and every root copy except `sourceOnly`,
-// which stay on disk and staged, as candidate.mjs here leaves them. `repository` replaces the one its profile names.
+// which stay on disk and staged, as candidate.mjs here leaves them. `repository` replaces the one its profile names, and
+// `profile` replaces any other of its keys.
 // Each state needs its own clone, because a site module reads the repository once, when it loads.
-function siteClone(t, { sourceOnly = /** @type {string[]} */ ([]), repository = /** @type {string | null} */ (null) } = {}) {
+function siteClone(t, { sourceOnly = /** @type {string[]} */ ([]), repository = /** @type {string | null} */ (null), profile = /** @type {Record<string, unknown>} */ ({}) } = {}) {
   const folder = mkdtempSync(path.join(tmpdir(), 'fabraik-source-links-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const target = path.join(folder, 'repository');
@@ -1648,9 +1687,10 @@ function siteClone(t, { sourceOnly = /** @type {string[]} */ ([]), repository = 
   if (sourceOnly.length > 0) git('add', '--force', '--', ...sourceOnly);
   assert.deepEqual(git('status', '--porcelain').split('\n').filter(Boolean), sourceOnly.map((file) => `A  ${file}`).sort(),
     'the commit lacks exactly the source-only root copies, which stay on disk and staged');
-  if (repository !== null) {
-    const profile = path.join(target, '.agents/docs-site.json');
-    writeFileSync(profile, JSON.stringify({ ...JSON.parse(readFileSync(profile, 'utf8')), repository }));
+  const overrides = { ...profile, ...(repository === null ? {} : { repository }) };
+  if (Object.keys(overrides).length > 0) {
+    const profileFile = path.join(target, '.agents/docs-site.json');
+    writeFileSync(profileFile, JSON.stringify({ ...JSON.parse(readFileSync(profileFile, 'utf8')), ...overrides }));
   }
   return target;
 }
@@ -1689,7 +1729,13 @@ test('page source links name src/ only for a source-only canonical build', async
   const link = (file) => ({ type: 'a', props: { href: `https://example.test/blob/ref/${file}` }, children: [{ type: 'code', props: null, children: [file] }] });
   const ownLinks = (pages) => Object.fromEntries(Object.keys(pages).map((page) => [page, link(page)]));
 
-  const canonical = await siteLinks(siteClone(t, { sourceOnly }));
+  // The site's own profile renders none of the vendored or installed-copy pages the states below link, so a profile selects them.
+  const profile = {
+    documents: ['.agents/skills/wayfinder/SKILL.md', '.githooks/README.md', 'docs/WEEKLY-RETRO.md', 'docs/INSTALL-DOC-ROUTE.md'],
+    sidebar: [],
+    agentsNoteGroups: [],
+  };
+  const canonical = await siteLinks(siteClone(t, { sourceOnly, profile }));
   for (const [page, file] of [
     ['.agents/skills/wayfinder/SKILL.md', 'src/.agents/skills/wayfinder/SKILL.md'],
     ['.githooks/README.md', 'src/.githooks/README.md'],
@@ -1721,8 +1767,8 @@ test('page source links name src/ only for a source-only canonical build', async
   assert.equal(canonical.switchesIn, '.agents/skills/shared-files/SKILL.md');
 
   for (const [label, state] of /** @type {[string, Parameters<typeof siteClone>[1]][]} */ ([
-    ['every root copy committed', {}],
-    ['an installed site', { sourceOnly, repository: 'octocat/widgets' }],
+    ['every root copy committed', { profile }],
+    ['an installed site', { sourceOnly, repository: 'octocat/widgets', profile }],
   ])) {
     const { pages, sources } = await siteLinks(siteClone(t, state));
     assert.ok('.agents/skills/wayfinder/SKILL.md' in pages, `${label}: the vendored page shows its source line`);
@@ -1937,19 +1983,12 @@ test('retired sidebar targets leave only adopter content and valid groups', asyn
   ]);
 });
 
-test('the sidebar lists the release notes on disk newest first', async () => {
+test('the sidebar lists the published release notes newest first', async () => {
   const { default: sidebars } = await import('../../docs-site/sidebars.mjs');
-  const records = sidebars.documents.find(({ label }) => label === 'Records').items
-    .filter((id) => id.startsWith('docs/releases/'));
-  const onDisk = readdirSync(path.join(root, 'docs/releases')).map((file) => `docs/releases/${file.slice(0, -'.md'.length)}`);
+  const { ids } = sidebarPlaces(Object.values(sidebars).flat());
 
-  assert.deepEqual([...records].sort(), onDisk.sort(), 'each release note is listed once');
-  const rank = records.map((id) => {
-    const [major, minor, patch] = id.match(/v(\d+)\.(\d+)\.(\d+)$/).slice(1).map(Number);
-    return major * 1e6 + minor * 1e3 + patch;
-  });
-  const order = rank.slice(1).filter((value, index) => value >= rank[index]);
-  assert.deepEqual(order, [], 'each release is older than the one before it');
+  assert.deepEqual(ids.filter((id) => id.startsWith('docs/releases/')), publishedReleaseNotes().map((file) => file.slice(0, -'.md'.length)),
+    'each published release note is listed once, newest first, and no other');
 });
 
 test('the sidebar names each skill by its folder and leaves other folders as generated', async () => {
@@ -2160,15 +2199,13 @@ test('the release notes template has one title and keeps the note it copies in a
 });
 
 test('every Operations manual and the edited records end with a list of links', async () => {
-  const { default: sidebars } = await import('../../docs-site/sidebars.mjs');
-  const { ids } = sidebarPlaces([sidebars.documents.find(({ label }) => label === 'Operations')]);
-  const pages = [...ids, 'docs/EXTRACTION-RECORD', 'docs/RELEASE-NOTES-TEMPLATE'].map((id) => `${id}.md`);
+  const operations = ['docs/HTML-RENDERING', 'docs/DOCS-CREDENTIAL', 'docs/DOCS-SITE', 'docs/LOCAL-CI', '.githooks/README', 'docs/DOC-SWEEP', 'docs/SWEEP-TRIAGE', 'docs/WEEKLY-RETRO'];
+  const pages = [...operations, 'docs/EXTRACTION-RECORD', 'docs/RELEASE-NOTES-TEMPLATE'].map((id) => `${id}.md`);
   const unended = pages.filter((file) => {
     const last = markdownTree(file).children.at(-1);
     return last?.type !== 'list' || !last.children.every((item) => markdownUrls(item).length > 0);
   });
 
-  assert.ok(ids.includes('docs/HTML-RENDERING') && ids.includes('.githooks/README'), 'the Operations group is found');
   assert.deepEqual(unended, [], `each page needs to end with a list of links to its next pages:\n${unended.join('\n')}`);
 });
 
