@@ -223,7 +223,7 @@ direct route covers neither, since each approval is a status on a pushed commit.
    [route verdict](#choose-the-delivery-route). On `reserved`, hold no reservation, fetch and rebase now, and carry or
    renew the review as step 1 of the merge route says. On `queue`, rebase only where GitHub reports a conflict. Push
    the draft with its final body and screenshots, before judging: the verdict on a deferral reads the pushed head. Publish as **Final rebase** in
-   [Deliver](deliver.md#delivery) says, where this question's own hold is the one its verdict recheck lets pass.
+   [Deliver](deliver.md#delivery) says, without its opening verdict recheck, which cannot read an unpushed head.
 2. Confirm the deferral is the only cause of `check`, or that the verdict names `settings`. Ask that one question. Do
    not mark the card or move it to `Awaiting push`, where a restart would pass it by.
 3. On the approving answer, judge again with `node scripts/board.mjs --waits <card> --herdr`, or, with a declared

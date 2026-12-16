@@ -89,7 +89,7 @@ import(${JSON.stringify(pathToFileURL(toolkit.script('lib/board-fixtures.mjs')).
     // The deferral approval's force-push read: the job's one own open pull request at the head the statuses name, never force pushed.
     process.stdout.write(JSON.stringify({ data: { repository: { id: JSON.parse(process.env.FAKE_WAITS_ORIGIN).id, pullRequests: { nodes: [{ number: 12,
       url: 'https://github.com/example/project/pull/12', baseRefName: 'main', headRefOid: Object.keys(JSON.parse(process.env.FAKE_WAITS_STATUS))[0],
-      isCrossRepository: false, headRepository: { id: JSON.parse(process.env.FAKE_WAITS_ORIGIN).id }, timelineItems: { nodes: [] } }] } } } }));
+      isCrossRepository: false, timelineItems: { nodes: [] } }] } } } }));
   } else if (process.env.FAKE_WAITS_PULL && args[0] === 'api' && args[1] === 'graphql' &&
     args.some((arg) => /^query=.*pullRequest\\s*\\(/s.test(arg)) &&
     args.includes('owner=example') && args.includes('name=project') && args.includes('number=12')) {

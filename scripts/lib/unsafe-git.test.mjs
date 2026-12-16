@@ -1435,7 +1435,7 @@ function preApprovedRun({
     // The force-push read of the job's pull request: one own open pull request at the local head, whose history is `carryEvents`.
     if (isGraphql(call) && args.some((arg) => arg.includes('HeadRefForcePushedEvent'))) {
       return JSON.stringify({ data: { repository: { id: repository.id ?? ORIGIN_ID, pullRequests: { nodes: [{ number: carryNumber, url: `https://github.com/acme/widgets/pull/${carryNumber}`,
-        baseRefName: 'main', headRefOid: localHead, isCrossRepository: false, headRepository: { id: ORIGIN_ID }, timelineItems: { nodes: carryEvents } }] } } } });
+        baseRefName: 'main', headRefOid: localHead, isCrossRepository: false, timelineItems: { nodes: carryEvents } }] } } } });
     }
     if (isGraphql(call)) {
       if (pinnedReads) {

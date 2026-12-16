@@ -6289,7 +6289,7 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
         // The deferral approval's force-push read: the job's one own open pull request, never force pushed.
         if (/HeadRefForcePushedEvent/u.test(query)) {
           return JSON.stringify({ data: { repository: { id: repositoryId, pullRequests: { nodes: [{ number: pull.number, url: pull.url, baseRefName: 'main',
-            headRefOid: pull.headRefOid, isCrossRepository: false, headRepository: pull.headRepository, timelineItems: { nodes: [] } }] } } } });
+            headRefOid: pull.headRefOid, isCrossRepository: false, timelineItems: { nodes: [] } }] } } } });
         }
         if (/\benqueuePullRequest\s*\(/u.test(query)) {
           const input = { id: values('pullRequestId'), head: values('expectedHeadOid') };

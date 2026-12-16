@@ -355,7 +355,7 @@ function deferralFixture(t) {
         if (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.includes('HeadRefForcePushedEvent'))) {
           // The carry read: one own open pull request at HEAD that was never force pushed.
           return JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequests: { nodes: [{ number: 12, url: 'https://github.com/example/project/pull/12',
-            baseRefName: 'main', headRefOid: head, isCrossRepository: false, headRepository: { id: DEFERRAL_REPOSITORY.id }, timelineItems: { nodes: [] } }] } } } });
+            baseRefName: 'main', headRefOid: head, isCrossRepository: false, timelineItems: { nodes: [] } }] } } } });
         }
         if (args[0] === 'api' && args[1] === 'graphql') {
           calls.push('pull request');
@@ -575,7 +575,7 @@ test('ANTI-REGRESSION: an unreadable deferral approval reply throws and never re
 // repository built once with `git fast-import`; each case points HEAD and the fetched main at named commits and the gh fake
 // answers the one GraphQL read of the pull request's open list and force-push events (its query names
 // HeadRefForcePushedEvent): `{ data: { repository: { id, pullRequests: { nodes: [{ number, url, baseRefName, headRefOid,
-// isCrossRepository, headRepository: { id }, timelineItems: { nodes: [{ beforeCommit: { oid, status: { context: { state,
+// isCrossRepository, timelineItems: { nodes: [{ beforeCommit: { oid, status: { context: { state,
 // targetUrl } } } }] } }] } } } }`, its events oldest first and a status with no deferral context as `context: null`.
 const CARRY_URL = 'https://github.com/example/project/pull/12';
 const PASS_LINE = (head) => `Run-before-merge: Windows comparison | passed | ${head} | https://github.com/example/project/actions/runs/123`;
@@ -593,9 +593,9 @@ const approvalAt = (url = CARRY_URL, description = approvalOf(1, REVIEW_OF(DEFER
 /** @param {string} oid @param {string} [state] @param {string | number | null} [targetUrl] */
 const forced = (oid, state = 'SUCCESS', targetUrl = CARRY_URL) => ({ beforeCommit: { oid, status: { context: { state, targetUrl } } } });
 const forcedWithoutApproval = (oid) => ({ beforeCommit: { oid, status: { context: null } } });
-/** @param {{ number?: number, url?: string, base?: string, head: string, cross?: boolean, repository?: string, events?: object[] }} node */
-const carryNode = ({ number = 12, url = CARRY_URL, base = 'main', head, cross = false, repository = DEFERRAL_REPOSITORY.id, events = [] }) => ({
-  number, url, baseRefName: base, headRefOid: head, isCrossRepository: cross, headRepository: { id: repository }, timelineItems: { nodes: events } });
+/** @param {{ number?: number, url?: string, base?: string, head: string, cross?: boolean, events?: object[] }} node */
+const carryNode = ({ number = 12, url = CARRY_URL, base = 'main', head, cross = false, events = [] }) => ({
+  number, url, baseRefName: base, headRefOid: head, isCrossRepository: cross, timelineItems: { nodes: events } });
 const carryReply = (nodes, id = DEFERRAL_REPOSITORY.id) => JSON.stringify({ data: { repository: { id, pullRequests: { nodes } } } });
 
 // The commits of one repository, each named by `c-<name>` in its refs: M0 and its descendants M1 and M2 (each adding a file),
@@ -815,7 +815,7 @@ test("ANTI-REGRESSION: an owner's deferral approval counts only for the pull req
   await row('an approval at HEAD naming this pull request', { atHead: withApproval, nodes: (head) => [carryNode({ head })], requestsAre: ['status R1', 'timeline'] }, []);
   await row('an approval at HEAD naming this pull request, before merge', { merge: true, atHead: withApproval, nodes: (head) => [carryNode({ head })], requestsAre: ['status R1', 'timeline'] }, []);
   await row('a pull request from a fork of the same branch is ignored', { atHead: withApproval,
-    nodes: (head) => [carryNode({ number: 99, url: other, head, cross: true, repository: 'R_fork' }), carryNode({ head })] }, []);
+    nodes: (head) => [carryNode({ number: 99, url: other, head, cross: true }), carryNode({ head })] }, []);
   await row('an approval at HEAD naming another pull request', { atHead: [approvalAt(other)], nodes: (head) => [carryNode({ head })] }, ['check']);
   await row('a replacement draft at the approved head', { head: 'A', atHead: [approvalAt()], nodes: (head) => [carryNode({ number: 13, url: other, head })] }, ['check']);
   await row('a replacement draft after its own force push whose earlier head was approved for the first pull request',

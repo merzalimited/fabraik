@@ -114,7 +114,7 @@ other check not run is named there and holds the work. A write-up missing its `F
 is unreadable, never clear.
 
 **The judgement.** `node scripts/board.mjs --waits <card>` (with `--herdr`, the verdict for a Herdr job), run in the job's worktree, takes a card number. It reads the level and the saved write-up of the card at `HEAD`, then the board for the
-card's marker, and no pull request but the one a Herdr job's deferral approval names. It prints `merges <card>` where nothing holds, or `waits <card>: ` followed by the
+card's marker, and no pull request, except that a Herdr job whose write-up defers a finding has its card's one open pull request read, which must be pushed at `HEAD`. It prints `merges <card>` where nothing holds, or `waits <card>: ` followed by the
 held reasons in that order and, at `always`, the line `every card waits for you: waitForOwner is always`, joined by a
 semicolon and a space. It exits 0 for a judgement, 1 with its usage for a rejected argument, and 2 for a level,
 write-up or board it cannot read, or a card the board does not hold, naming it on stderr as `unreadable <card>:

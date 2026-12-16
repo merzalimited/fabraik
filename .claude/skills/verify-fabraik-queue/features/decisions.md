@@ -80,16 +80,15 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   - Open a space whose terminal runs a script that prints `ESC ]7501;state=blocked:app=claude:kind=question BEL` and
     then sleeps, so Herdr lists it as a session waiting on a question.
   - Save `$P/home/data/fabraik-asks/<terminal>/<32 hex>/ask.json` with `format` 1, its `id`, `terminal`, the sleeping
-    script's `pid`, `card`, `worktree`, `repository`, `kind` `question`, `toolName`, `askedAt` and one question that
-    follows the deferral form in [the Herdr job reference](../../resume/references/herdr-job.md). A `role` or
-    `deadline` makes it a held Codex or Antigravity ask instead.
+    script's `pid`, `card`, `worktree`, `repository`, `kind` `question`, `toolName` `AskUserQuestion`, `askedAt` and one question that
+    follows the deferral form in [the Herdr job reference](../../resume/references/herdr-job.md).
   - Read the findings, the sentence on where to answer and the whole "Approval covers" line, uncut, and capture as
     `<slice>-decisions-question`. Press the approving choice: the card stays, its choices stay live, and the refusal
     reads "the approval was not recorded, so nothing was answered" with the cause. Capture as
     `<slice>-decisions-refusal`.
   - Press it again: the choices give way to "Sent; waiting for the job to take it", and the folder holds an
     `answer.json` written `by` `panel`. Both logged writes carry exactly the card, pull request, commit and review the
-    line shows. Move the ask's folder away, as a job's hook does on taking the answer, and refresh: nothing waits.
+    line shows. Write `taken.json` holding `{"takenAt":<milliseconds>}` in that folder, as a job's hook does on taking the answer, and refresh: nothing waits.
   - An `answer.json` after the refused press, a logged value that differs from the line, or a line cut short fails the
     proof. The same press on a settings question is not driven here.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.

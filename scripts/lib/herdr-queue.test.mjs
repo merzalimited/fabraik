@@ -18771,8 +18771,8 @@ async function pickApproval(ask, /** @type {PickOptions} */ { label = DEFER_LABE
   let cause = 'answered';
   let message = '';
   try {
-    await (async () => queueExports.answerMenu({ home: ask.home, terminal: ask.terminal, askId: ask.id, payload: JSON.stringify(body), coordinated, writers,
-      ...(covers !== null && { covers }), ...(caller !== undefined && { caller }) }))();
+    await queueExports.answerMenu({ home: ask.home, terminal: ask.terminal, askId: ask.id, payload: JSON.stringify(body), coordinated, writers,
+      ...(covers !== null && { covers }), ...(caller !== undefined && { caller }) });
   } catch (error) {
     cause = causeOf(/** @type {Error} */ (error));
     message = /** @type {Error} */ (error).message;
