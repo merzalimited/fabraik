@@ -2564,7 +2564,7 @@ const convergenceStrategy = (entries) => [
 
 /** @typedef {{ argv: string[], owed: boolean, owedBy: string[], uncovered: string[] }} OwedCheck */
 // Imported at run time, through unknown, so the type check passes before the export exists.
-const importOwedConvergenceChecks = async () => /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[]) => { unavailable?: string, checks: OwedCheck[] } }} */ (
+const importOwedConvergenceChecks = async () => /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[], route?: string) => { unavailable?: string, checks: OwedCheck[] } }} */ (
   /** @type {unknown} */ (await import('./job-evidence.mjs'))).owedConvergenceChecks;
 
 /**
@@ -2821,6 +2821,22 @@ test('pre-review: a releaseNotesExempt value must be a path matcher', async () =
       (error) => error instanceof Error && error.message.startsWith('convergence block: ') && /\.releaseNotesExempt (must be|has unknown key)/.test(error.message), JSON.stringify(value));
   }
   assert.doesNotThrow(() => owedConvergenceChecks(withKey({ suffixes: ['.md'] }), ['docs/releases/v1.0.0.md']));
+});
+
+// new behaviour
+test('pre-review: a releaseNotesExempt key excuses nothing on any route but release-notes', async () => {
+  const owedConvergenceChecks = await importOwedConvergenceChecks();
+  const strategy = convergenceStrategy([{ ...ALWAYS_SCRIPTS, releaseNotesExempt: { suffixes: ['.md'] } }]);
+  for (const route of ['', 'code', 'sign-off', 'seat-only', 'no-op']) {
+    for (const paths of [['docs/releases/v1.0.0.md'], ['.agents/skills/resume/SKILL.md']]) {
+      const result = owedConvergenceChecks(strategy, paths, route);
+      assert.equal(result.unavailable, undefined, `route ${route || '(none)'}: ${result.unavailable}`);
+      assert.equal(result.checks.length, 1, `route ${route || '(none)'}: ${paths.join(', ')}`);
+      assert.equal(result.checks[0].owed, true, `route ${route || '(none)'}: ${paths.join(', ')} must still owe npm run test:scripts`);
+    }
+  }
+  const released = owedConvergenceChecks(strategy, ['docs/releases/v1.0.0.md'], 'release-notes');
+  assert.equal(released.checks[0].owed, false, 'route release-notes excuses a Markdown release note');
 });
 
 // new behaviour
