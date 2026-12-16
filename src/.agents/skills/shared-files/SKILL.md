@@ -84,12 +84,11 @@ restoring and retrying; a refusal after a write is not a rollback promise.
 
 After history replay (rebase or cherry-pick) or resolving a manifest conflict, verify the intended source/copy
 bytes and modes and fingerprint integrity; if recording did not run and fingerprints are stale, use the explicit
-`--write` recovery below and stage the resulting manifest with the intended copies before continuing or committing.
+recovery below and stage the resulting manifest with the intended copies before continuing or committing.
 
-`node scripts/factory-sync.mjs --write` remains explicit canonical recovery after the cause has been diagnosed and
-repaired, and the recording route for a canonical repository whose local profile supplies no automatic gate. It
-reads working files, so verify the intended source/copy bytes and modes first, then stage the resulting manifest
-with them. Its canonical-origin check remains in force. In an adopter, restore local shared drift and apply the release
+In the canonical repository, the recording command its Conventions table's `generated artifacts` row names remains explicit canonical recovery after the cause has been diagnosed and
+repaired, and the recording route for a canonical repository whose local profile supplies no automatic gate. Verify
+the intended source/copy bytes and modes first, then stage the resulting manifest with them. Its canonical-origin check remains in force. In an adopter, restore local shared drift and apply the release
 that carries the change with a release update; use `--render` for named seat settings as below. Neither route blesses
 a local shared edit by refreshing canonical fingerprints.
 

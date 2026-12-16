@@ -150,7 +150,7 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    side adds or changes, taking either side's `sha256` where both changed the same one, and never work out a
    fingerprint by hand. Once that stop's other conflicts are resolved, re-record every fingerprint there as
    [Canonical recording](../../shared-files/SKILL.md#canonical-recording) says after a history replay, with
-   `node scripts/factory-sync.mjs --write`, and stage the manifest before `git rebase --continue`, so the replayed
+   the recording command its Conventions table's `generated artifacts` row names, and stage the manifest before `git rebase --continue`, so the replayed
    commit carries it. Once the rebase finishes, run that command again: a manifest it changes means a replayed commit
    carries a stale fingerprint, a failure that is repaired by doing the rebase again from the job's head before
    it, settled as above, and never by committing the manifest alone, which the commit gate refuses while a file the

@@ -182,8 +182,9 @@ if [ "$seat_settings_only" = yes ]; then
   echo "pre-push: the gate on the remote's main marks this push a setting-only seat change, so lint is skipped."
 else
   # Walk the ANCESTOR directories exactly as npm resolves bins: a git worktree under
-  # .claude/worktrees/ has no node_modules of its own, but `npm run lint` works there via the
-  # main checkout's.
+  # .claude/worktrees/ has no node_modules of its own, so an eslint in an ancestor's counts. This only checks
+  # that eslint is installed; the lint command resolves its own packages, and one that installs them in a
+  # copy of the checkout does not use these.
   eslint_bin=""
   dir=$repo_root
   while :; do

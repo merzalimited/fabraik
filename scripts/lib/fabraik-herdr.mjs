@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { CANONICAL, loadRelease, quote, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
-import { isRecord, kindOf, LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
+import { isRecord, kindOf, LOCAL_HERDR_TERMINAL } from '../../src/scripts/lib/runtimes.mjs';
 
 const PANEL_SOURCE = '.agents/herdr/fabraik-queue/';
 const SHA256 = /^[0-9a-f]{64}$/;

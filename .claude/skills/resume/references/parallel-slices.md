@@ -52,8 +52,8 @@ only at merge-back, so its end-of-turn checks never read a half-built slice.
 3. **Merge back** one slice at a time, in finish order. In the job worktree run
    `git diff --binary --no-renames <base> <transport commit> > .claude/worklog/helper-<name>.patch` and
    `git apply --exclude=.agents/factory-manifest.json .claude/worklog/helper-<name>.patch`, then regenerate what the
-   Conventions table's `generated artifacts` row names; in the canonical repository that is
-   `node scripts/factory-sync.mjs --write`. Rerun the slice's checks through `node scripts/run-log.mjs` in the job
+   Conventions table's `generated artifacts` row names; in the canonical repository, run the
+   recording command that row names. Rerun the slice's checks through `node scripts/run-log.mjs` in the job
    worktree, because the helper's own log is never evidence, and commit the slice as "5. Build" says.
 4. **Retire** once the slice is committed, its after-commit checks have passed and every break the `tester` reference
    requires for it is `red` or settled. In the job worktree, confirm the slice landed on `job/<issue>`:

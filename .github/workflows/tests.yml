@@ -106,7 +106,7 @@ jobs:
           changed=$(git -c core.quotePath=false diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA")
           printf '%s\n' "$changed"
           hooks=false
-          if grep -qE '^(\.codex/hooks/|\.codex/hooks\.json$|\.claude/hooks/|\.claude/settings\.json$|\.claude/templates/|\.agents/templates/|\.githooks/|scripts/lib/|scripts/gates/|scripts/lane\.mjs$|\.agents/lane-policy\.json$|scripts/run-log\.mjs$|scripts/child-dispatch-archive\.mjs$|\.gitattributes$|\.github/workflows/tests\.yml$)' <<<"$changed"; then
+          if grep -qE '^(src/)?(\.codex/hooks/|\.codex/hooks\.json$|\.claude/hooks/|\.claude/settings\.json$|\.claude/templates/|\.agents/templates/|\.githooks/|scripts/lib/|scripts/gates/|scripts/lane\.mjs$|\.agents/lane-policy\.json$|scripts/run-log\.mjs$|scripts/child-dispatch-archive\.mjs$|\.gitattributes$|\.github/workflows/tests\.yml$)' <<<"$changed"; then
             hooks=true
           fi
           echo "hooks=$hooks" >> "$GITHUB_OUTPUT"
@@ -125,7 +125,7 @@ jobs:
           site=true
           if [ "$BASE_REF" = "main" ]; then
             status=0
-            git diff --quiet "$BASE_SHA" "$MERGE_SHA" -- docs-site tsconfig.json tsconfig.site.json package.json package-lock.json npm-shrinkwrap.json .npmrc .github/workflows/tests.yml || status=$?
+            git diff --quiet "$BASE_SHA" "$MERGE_SHA" -- docs-site src/docs-site tsconfig.json tsconfig.site.json package.json package-lock.json npm-shrinkwrap.json .npmrc .github/workflows/tests.yml || status=$?
             # 0 means no site input changed; 1 (a change) or an error keeps the site check on.
             if [ "$status" -eq 0 ]; then site=false; fi
           fi
@@ -149,11 +149,11 @@ jobs:
               decision='full: the checkout is not the tested merge commit'
             elif ! pin=$(git rev-parse --verify "refs/remotes/origin/main^{commit}" 2>/dev/null); then
               decision='full: the fetched main could not be read'
-            elif ! git cat-file -e "$pin:scripts/lane.mjs" 2>/dev/null; then
+            elif ! git cat-file -e "$pin:src/scripts/lane.mjs" 2>/dev/null; then
               decision='full: main holds no lane engine'
-            elif ! git archive --format=tar "$pin" scripts/lane.mjs scripts/lib | tar -x -C "$engine"; then
+            elif ! git archive --format=tar "$pin" src/scripts/lane.mjs src/scripts/lib | tar -x -C "$engine"; then
               decision='full: the lane engine could not be unpacked from main'
-            elif ! verdict=$(node "$engine/scripts/lane.mjs" verdict --json --repo . --main "$pin" --head "$MERGE_SHA"); then
+            elif ! verdict=$(node "$engine/src/scripts/lane.mjs" verdict --json --repo . --main "$pin" --head "$MERGE_SHA"); then
               decision='full: the lane engine failed'
             else
               printf '%s\n' "$verdict"
@@ -231,9 +231,13 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.13.1'
+      # Before composing, so the composer is proven on the checkout as committed.
+      - if: env.TEST_SHARD == '1/2'
+        run: node --test scripts/gates/candidate.test.mjs
+      - run: node scripts/gates/candidate.mjs here
       - run: npm ci
       - if: env.TEST_SHARD == '1/2'
-        run: npm run lint
+        run: npm run tree:lint
       - name: Install verified jq for local quality
         if: runner.environment == 'self-hosted'
         shell: bash --noprofile --norc -e -o pipefail {0}
@@ -254,7 +258,7 @@ jobs:
       - if: env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'
         run: npm ci --ignore-scripts --prefix docs-site
       - if: env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'
-        run: npm run lint:site
+        run: npm run tree:lint:site
 
   quality_shard_2:
     needs: reach
@@ -284,6 +288,8 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.13.1'
+      - &installed_compose
+        run: node scripts/gates/candidate.mjs here
       - &installed_suite
         run: node scripts/run-log.mjs suite installed -- node --test --test-concurrency=2 --test-shard=${{ env.TEST_SHARD }} --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/lib/test-file-timings.mjs --test-reporter-destination=stdout "scripts/integration/*.test.mjs"
         env:
@@ -311,6 +317,7 @@ jobs:
     steps: &installed_macos_steps
       - *installed_checkout
       - *installed_node
+      - *installed_compose
       - *installed_suite
       - name: Run the static checks
         if: ${{ !cancelled() && env.TEST_SHARD == '1/2' }}
@@ -340,6 +347,7 @@ jobs:
     steps: &installed_windows_steps
       - *installed_checkout
       - *installed_node
+      - *installed_compose
       # Hosted Windows reaches its temporary folder through an 8.3 short name and the laptop guest's `ci` account
       # does not, so every run routes TEMP and TMP through one; a volume that makes none fails here.
       - name: Route the temporary folder through an 8.3 short name
@@ -428,8 +436,9 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.13.1'
+      - run: node scripts/gates/candidate.mjs here
       - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-      - run: npm run lint:docs
+      - run: npm run tree:lint:docs
 
   # Branch protection requires the stable `test` check. On `suites=inert` it passes only when reach
   # and `docs_check` succeeded and all eight shards were skipped; otherwise it passes only when

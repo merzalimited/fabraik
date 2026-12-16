@@ -47,10 +47,12 @@ const SOURCE = {
   engines: { node: '>=20.19.0' },
   scripts: {
     lint: 'eslint everything',
-    'lint:docs': 'node scripts/doc-lint.mjs',
+    'lint:docs': 'node scripts/gates/candidate.mjs run lint:docs',
     prepare: STOCK,
     test: 'npm run test:scripts',
-    'test:scripts': 'node --test "scripts/lib/*.test.mjs"',
+    'test:scripts': 'node scripts/gates/candidate.mjs run test:scripts',
+    'tree:lint:docs': 'node scripts/doc-lint.mjs',
+    'tree:test:scripts': 'node --test "scripts/lib/*.test.mjs"',
     'docs:build': 'eleventy',
   },
   dependencies: {
@@ -357,6 +359,19 @@ test('the lint script an install adds names the carried configuration file, whos
   const { text, kept } = mergePackage('{"scripts":{"lint":"eslint ."}}', SOURCE, ALL_RUNTIMES);
   assert.equal(JSON.parse(text).scripts.lint, 'eslint .');
   assert.deepEqual(kept, [{ key: 'scripts.lint', value: 'eslint .', expected: lintScript(ALL_RUNTIMES) }]);
+});
+
+test("ANTI-REGRESSION: an install gives a customer the direct check commands, never this repository's own", () => { // existing behaviour
+  const source = JSON.parse(readRoot('package.json'));
+  const direct = {
+    'lint:docs': 'node scripts/doc-lint.mjs',
+    prepare: 'git config core.hooksPath .githooks || true',
+    test: 'npm run test:scripts',
+    'test:scripts': 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"',
+  };
+  const copied = (text) => Object.fromEntries(Object.keys(direct).map((name) => [name, JSON.parse(text).scripts[name]]));
+  assert.deepEqual(copied(starterPackage(source, { repository: 'widgets', runtimes: ALL_RUNTIMES })), direct, 'a new project');
+  assert.deepEqual(copied(mergePackage('{}', source, ALL_RUNTIMES).text), direct, 'a merge into an empty package.json');
 });
 
 test('the ignore lines an install writes are lines of the ignore file of this repository, in its order', () => {

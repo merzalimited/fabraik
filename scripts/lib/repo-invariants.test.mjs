@@ -225,8 +225,8 @@ test('source files: nothing but a source is tracked under src/', () => {
   assert.ok(tracked.length > 0, 'the index lists no file under src/ — the census would prove nothing');
   assert.deepEqual(
     tracked.sort(),
-    sources.map((entry) => `src/${entry.path}`).sort(),
-    'src/ must track exactly one source per manifest entry that is not a skill copy',
+    ['src/scripts/lib/board-config.mjs', ...sources.map((entry) => `src/${entry.path}`)].sort(),
+    'src/ must track exactly one source per manifest entry that is not a skill copy, and the board configuration re-export',
   );
 });
 
@@ -969,6 +969,7 @@ test("the testing strategy's convergence block names exactly the convergence tab
     /** @type {unknown} */ (await import('./job-evidence.mjs')));
   const owes = (path) => Object.fromEntries(owedConvergenceChecks(strategy, [path]).checks.map(({ argv, owed }) => [argv.join(' '), owed]));
   assert.equal(owes('src/.githooks/pre-push')['npm run lint'], true, 'a source hook owes lint despite the src/ exclusion');
+  assert.equal(owes('src/docs-site/src/css/custom.css')['npm run lint:docs'], true, 'a site source owes the documentation lint');
   const skill = owes('.agents/skills/tdd/SKILL.md');
   assert.equal(skill['npm run lint:docs'], true, 'a skill page owes the documentation lint');
   assert.equal(skill['npm run lint'], false, 'a skill page does not owe lint');

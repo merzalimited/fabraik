@@ -724,7 +724,7 @@ printf '%s\\n' "$jq_dir" >> "$GITHUB_PATH"
 `,
     });
     const index = steps.indexOf(setup[0]);
-    assert.equal(steps[index - 1].run, 'npm run lint', name);
+    assert.equal(steps[index - 1].run, 'npm run tree:lint', name);
     assert.deepEqual(steps[index + 1], SCRIPTS_SUITE, name);
   }
   for (const [name, lane] of Object.entries(workflow.jobs)) {
@@ -742,7 +742,7 @@ test('the quality job type checks the site browser code after the script suite e
     const steps = job(name).steps;
     const index = steps.findIndex((step) => step.run === SCRIPTS_SUITE.run);
     const install = steps.findIndex((step) => step.run === 'npm ci --ignore-scripts --prefix docs-site');
-    const lintSite = steps.findIndex((step) => step.run === 'npm run lint:site');
+    const lintSite = steps.findIndex((step) => step.run === 'npm run tree:lint:site');
     assert.ok(index >= 0 && install > index, `${name}: the site install must run after the script suite`);
     assert.ok(lintSite > install, `${name}: the site type check must run after the site install`);
     assert.equal(steps[install].if, "env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'", name);
@@ -753,7 +753,7 @@ test('the quality job type checks the site browser code after the script suite e
     assert.equal(notice.run, 'echo "::notice::Site type check skipped because the merge result changes none of its inputs."');
   }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.scripts['lint:site'], 'tsc -p tsconfig.site.json');
+  assert.equal(pkg.scripts['tree:lint:site'], 'tsc -p tsconfig.site.json');
 });
 
 // The flags each suite step inserts after `--test-concurrency=2`, before the glob, where native sharding reads them.
@@ -770,18 +770,25 @@ test('quality runs package.json test:scripts in exactly two native shards with p
   const shards = Object.keys(workflow.jobs).filter((name) => name.startsWith('quality')).sort();
   assert.deepEqual(shards, ['quality_shard_1', 'quality_shard_2']);
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-  const command = pkg.scripts['test:scripts'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
-  assert.notEqual(command, pkg.scripts['test:scripts'], 'test:scripts must set --test-concurrency=2 before its glob');
+  const command = pkg.scripts['tree:test:scripts'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
+  assert.notEqual(command, pkg.scripts['tree:test:scripts'], 'tree:test:scripts must set --test-concurrency=2 before its glob');
   for (const [index, name] of shards.entries()) {
     const lane = job(name);
     assert.equal(lane.env?.TEST_SHARD, `${index + 1}/2`, `${name} shard`);
+    assert.deepEqual(lane.steps.slice(0, 5), [
+      { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'fetch-tags': true, 'persist-credentials': false } },
+      { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+      { if: "env.TEST_SHARD == '1/2'", run: 'node --test scripts/gates/candidate.test.mjs' },
+      { run: 'node scripts/gates/candidate.mjs here' },
+      { run: 'npm ci' },
+    ], `${name} tests the composer on shard 1/2 alone, then composes, then installs`);
     const suites = lane.steps.filter(isSuiteStep);
     assert.deepEqual(suites, [{ run: `node scripts/run-log.mjs suite scripts -- ${command}`, env: STRICT_RUN }], `${name} suite step`);
     for (const [label, step] of [
-      ['lint', lane.steps.find((each) => each.run === 'npm run lint')],
+      ['lint', lane.steps.find((each) => each.run === 'npm run tree:lint')],
       ['site-skip notice', lane.steps.find((each) => each.name === 'Report the skipped site type check')],
       ['site install', lane.steps.find((each) => each.run === 'npm ci --ignore-scripts --prefix docs-site')],
-      ['lint:site', lane.steps.find((each) => each.run === 'npm run lint:site')],
+      ['lint:site', lane.steps.find((each) => each.run === 'npm run tree:lint:site')],
     ]) {
       assert.ok(step, `${name} must keep its ${label} step`);
       assert.ok(String(step.if ?? '').includes("env.TEST_SHARD == '1/2'"), `${name} ${label} must run on shard 1/2 only`);
@@ -804,12 +811,14 @@ test('every installed lane runs package.json test:installed in exactly two nativ
     'installed_windows_shard_1', 'installed_windows_shard_2',
   ]);
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-  const command = pkg.scripts['test:installed'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
-  assert.notEqual(command, pkg.scripts['test:installed'], 'test:installed must set --test-concurrency=2 before its glob');
+  const command = pkg.scripts['tree:test:installed'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
+  assert.notEqual(command, pkg.scripts['tree:test:installed'], 'tree:test:installed must set --test-concurrency=2 before its glob');
   for (const name of shards) {
     const lane = job(name);
     assert.equal(lane.strategy, undefined, `${name} must be one job, not a matrix`);
     assert.equal(lane.env?.TEST_SHARD, name.endsWith('_shard_1') ? '1/2' : '2/2', `${name} shard`);
+    assert.ok(lane.steps[1].uses.startsWith('actions/setup-node@'), `${name} sets up Node second`);
+    assert.deepEqual(lane.steps[2], { run: 'node scripts/gates/candidate.mjs here' }, `${name} composes right after Node setup`);
     const suites = lane.steps.filter(isSuiteStep);
     assert.deepEqual(suites, [{ run: `node scripts/run-log.mjs suite installed -- ${command}`, env: STRICT_RUN }], `${name} suite step`);
     const staticChecks = lane.steps.find((step) => step.name === 'Run the static checks');
@@ -1228,8 +1237,9 @@ test('ANTI-REGRESSION: the required test check passes the inert fast path only w
   assert.deepEqual(docsCheck.steps, [
     { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'persist-credentials': false } },
     { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+    { run: 'node scripts/gates/candidate.mjs here' },
     { run: 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund' },
-    { run: 'npm run lint:docs' },
+    { run: 'npm run tree:lint:docs' },
   ]);
 });
 
@@ -1463,6 +1473,46 @@ test('ANTI-REGRESSION: the reach classifier keeps the site type check on for eve
   }
 });
 
+// new behaviour: a guard or site change may touch only src/, so an authored original reaches the suites its installed copy does.
+test('ANTI-REGRESSION: the reach classifier treats a src/ hook or site path like its installed copy', (t) => {
+  // One original for each hook-surface alternative src/ holds.
+  const hookOriginals = [
+    'src/.codex/hooks/verify-green.mjs',
+    'src/.codex/hooks.json',
+    'src/.claude/hooks/block-unsafe-git.mjs',
+    'src/.claude/settings.json',
+    'src/.agents/templates/planner-handoff.md',
+    'src/.githooks/pre-push',
+    'src/scripts/lib/posix-shell.mjs',
+    'src/scripts/lane.mjs',
+    'src/scripts/run-log.mjs',
+    'src/scripts/child-dispatch-archive.mjs',
+  ];
+  const siteOriginal = 'src/docs-site/rule-source.mjs';
+  const otherOriginals = ['src/docs/WEEKLY-RETRO.md', 'src/.agents/skills/resume/SKILL.md'];
+  for (const path of [...hookOriginals, siteOriginal, ...otherOriginals]) assert.ok(existsSync(join(LANE_ROOT, path)), `${path} must exist`);
+
+  const fixture = siteFixture(t);
+  const hooks = (path) => [path, classify([path]).match(/^hooks=.*$/m)?.[0]];
+  const site = (path, index) => [path, fixture.site(fixture.base, fixture.commitOnBranch(`original-${index}`, [path]))];
+  assert.deepEqual({
+    hooks: Object.fromEntries([...hookOriginals, ...otherOriginals, 'docs/src/scripts/lib/x.mjs'].map(hooks)),
+    site: Object.fromEntries([siteOriginal, ...otherOriginals].map(site)),
+  }, {
+    hooks: {
+      ...Object.fromEntries(hookOriginals.map((path) => [path, 'hooks=true'])),
+      'src/docs/WEEKLY-RETRO.md': 'hooks=false',
+      'src/.agents/skills/resume/SKILL.md': 'hooks=false',
+      'docs/src/scripts/lib/x.mjs': 'hooks=false',
+    },
+    site: {
+      'src/docs-site/rule-source.mjs': 'site=true',
+      'src/docs/WEEKLY-RETRO.md': 'site=false',
+      'src/.agents/skills/resume/SKILL.md': 'site=false',
+    },
+  });
+});
+
 // new behaviour: the comparison runs against the merge result quality checks, so a change that landed on main after the branch point is not a pull request change.
 test('ANTI-REGRESSION: the site type check compares the base with the merge result, not the pull request head', (t) => {
   const fixture = siteFixture(t);
@@ -1602,7 +1652,16 @@ process.stdout.write(shape === 'not-json' ? 'not json\\n' : JSON.stringify(verdi
 if (shape === 'exit-1') process.exitCode = 1;
 `;
 
-// A real repository for the lane step: E0 holds docs/README.md; B0 adds this checkout's lane engine, every scripts/lib
+// This checkout's classifier, rewritten to call every change inert.
+function spoofedClassifier() {
+  const classifierPath = join(LANE_ROOT, 'src/scripts/lib/lane/classify.mjs');
+  const classifier = readFileSync(classifierPath, 'utf8');
+  const declaration = 'export function classify({ diffs, policy, context }) {';
+  assert.ok(classifier.includes(declaration), `${classifierPath} must declare classify for the spoof to replace`);
+  return classifier.replace(declaration, "export function classify() {\n  return { lane: 'document', route: 'inert', direct: false, kinds: ['inert-asset'], reasons: [] };\n}\n\nfunction replaced({ diffs, policy, context }) {");
+}
+
+// A real repository for the lane step: E0 holds docs/README.md; B0 adds this checkout's lane engine, every src/scripts/lib
 // module but no test file, and its lane policy.
 function laneFixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-gate-lane-'));
@@ -1640,10 +1699,10 @@ function laneFixture(t) {
   git('add', '--all');
   git('commit', '--quiet', '-m', 'no engine');
   const noEngine = git('rev-parse', 'HEAD');
-  mkdirSync(join(target, 'scripts'));
+  mkdirSync(join(target, 'src/scripts'), { recursive: true });
   mkdirSync(join(target, '.agents'));
-  cpSync(join(LANE_ROOT, 'scripts/lane.mjs'), join(target, 'scripts/lane.mjs'));
-  cpSync(join(LANE_ROOT, 'scripts/lib'), join(target, 'scripts/lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+  cpSync(join(LANE_ROOT, 'src/scripts/lane.mjs'), join(target, 'src/scripts/lane.mjs'));
+  cpSync(join(LANE_ROOT, 'src/scripts/lib'), join(target, 'src/scripts/lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
   cpSync(join(LANE_ROOT, '.agents/lane-policy.json'), join(target, '.agents/lane-policy.json'));
   git('add', '--all');
   git('commit', '--quiet', '-m', 'base');
@@ -1681,11 +1740,7 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const fixture = laneFixture(t);
   const { base, commitOn, mergeOnto } = fixture;
   const image = readFileSync(join(LANE_ROOT, 'docs/brand/favicon-dark-16.png'));
-  const classifierPath = join(LANE_ROOT, 'scripts/lib/lane/classify.mjs');
-  const classifier = readFileSync(classifierPath, 'utf8');
-  const declaration = 'export function classify({ diffs, policy, context }) {';
-  assert.ok(classifier.includes(declaration), `${classifierPath} must declare classify for the spoof to replace`);
-  const spoofed = classifier.replace(declaration, "export function classify() {\n  return { lane: 'document', route: 'inert', direct: false, kinds: ['inert-asset'], reasons: [] };\n}\n\nfunction replaced({ diffs, policy, context }) {");
+  const spoofed = spoofedClassifier();
   const policy = JSON.parse(readFileSync(join(LANE_ROOT, '.agents/lane-policy.json'), 'utf8'));
   const widened = `${JSON.stringify({ ...policy, prose: [...policy.prose, 'scripts/'] }, null, 2)}\n`;
   const tightened = `${JSON.stringify({ ...policy, assets: [], prose: policy.prose.filter((path) => path !== 'docs/') }, null, 2)}\n`;
@@ -1693,14 +1748,14 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const inertHead = commitOn(base, { 'docs/logo.png': image, 'docs/page.md': '# Page\n\nAn inert page.\n' });
   const inertMerge = mergeOnto(base, inertHead);
   const logoHead = commitOn(base, { 'docs/logo.png': image });
-  const firstGroup = mergeOnto(base, commitOn(base, { 'scripts/lib/lane/classify.mjs': spoofed }));
+  const firstGroup = mergeOnto(base, commitOn(base, { 'src/scripts/lib/lane/classify.mjs': spoofed }));
   const secondGroup = mergeOnto(firstGroup, logoHead);
-  const spoof = mergeOnto(base, commitOn(base, { 'scripts/lib/lane/classify.mjs': spoofed, 'docs/logo.png': image }));
+  const spoof = mergeOnto(base, commitOn(base, { 'src/scripts/lib/lane/classify.mjs': spoofed, 'docs/logo.png': image }));
   const widenedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': widened, 'scripts/notes.md': '# Notes\n' }));
   const movedMain = commitOn(base, { 'docs/Logo.png': image });
   const collision = mergeOnto(movedMain, logoHead);
   const tightenedMain = commitOn(base, { '.agents/lane-policy.json': tightened });
-  const stubMain = commitOn(base, { 'scripts/lane.mjs': STUB_ENGINE });
+  const stubMain = commitOn(base, { 'src/scripts/lane.mjs': STUB_ENGINE });
   const stubMerge = mergeOnto(stubMain, commitOn(stubMain, { 'docs/logo.png': image }));
 
   const pullRequest = { event: 'pull_request', baseRef: 'main' };
@@ -1737,6 +1792,32 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
     const notice = reason === null ? INERT_DECISION : `::notice::The standard suite rules apply (${reason}).`;
     assert.ok(result.stdout.split('\n').includes(notice), `${label} must say ${notice}: ${result.stdout}`);
   }
+});
+
+// new behaviour: main may hold its lane engine only under src/, and that engine judges the change whatever the candidate
+// or a root file on main holds.
+test("ANTI-REGRESSION: the lane step takes its engine from main's src/ and never from the candidate", (t) => {
+  const { base, commitOn, mergeOnto, lane } = laneFixture(t);
+  const image = readFileSync(join(LANE_ROOT, 'docs/brand/favicon-dark-16.png'));
+  // The module makes the root engine unpack and run, so only the choice of engine can refuse its verdict.
+  const rootStubMain = commitOn(base, { 'scripts/lane.mjs': STUB_ENGINE, 'scripts/lib/stub.mjs': 'export {};\n' });
+  /** @type {[string, string, Record<string, string | Buffer>][]} the case, its main and the candidate's files */
+  const cases = [
+    ['an inert change', base, { 'docs/logo.png': image, 'docs/page.md': '# Page\n\nAn inert page.\n' }],
+    ['a candidate spoofing both engines', base, { 'src/scripts/lib/lane/classify.mjs': spoofedClassifier(), 'scripts/lane.mjs': STUB_ENGINE, 'docs/logo.png': image }],
+    ['a root engine on main calling everything inert', rootStubMain, { 'scripts/tool.mjs': 'export const tool = 1;\n' }],
+  ];
+  const decisions = Object.fromEntries(cases.map(([label, main, files]) => {
+    const result = lane({ main, tested: mergeOnto(main, commitOn(main, files)), event: 'pull_request', baseRef: 'main' });
+    assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+    return [label, { output: result.written, notices: result.stdout.split('\n').filter((line) => line.startsWith('::notice::')) }];
+  }));
+  const standard = { output: 'suites=full\n', notices: [`::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`] };
+  assert.deepEqual(decisions, {
+    'an inert change': { output: 'suites=inert\n', notices: [INERT_DECISION] },
+    'a candidate spoofing both engines': standard,
+    'a root engine on main calling everything inert': standard,
+  });
 });
 
 function windowsTestFiles() {
@@ -1855,8 +1936,8 @@ test('the Windows job shares the matrix job\'s steps and runs the hook step only
     assert.equal(windows.if, WINDOWS_SUITE, name);
     assert.equal(windows['runs-on'], NATIVE_WINDOWS_RUNNER, name);
     assert.equal(windows.strategy, undefined, name);
-    assert.deepEqual([windows.steps[0], windows.steps[1], windows.steps[3]], linux.steps.slice(0, 3), name);
-    const [hookTests, staticChecks, staticCheckTests, capLock, shortNames, rollback, ...rest] = windows.steps.slice(4);
+    assert.deepEqual([...windows.steps.slice(0, 3), windows.steps[4]], linux.steps.slice(0, 4), name);
+    const [hookTests, staticChecks, staticCheckTests, capLock, shortNames, rollback, ...rest] = windows.steps.slice(5);
     assert.equal(hookTests.name, 'Run the hook tests');
     assert.equal(hookTests.if, "${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' && env.TEST_SHARD == '2/2' }}", name);
     assert.deepEqual(staticChecks, { name: 'Run the static checks', if: followUp, run: 'node scripts/static-checks.mjs' }, name);
@@ -1905,29 +1986,33 @@ test('the installed factory matrix covers all platforms and sample shapes', () =
     }
   }
   for (const name of [...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS]) {
-    const [checkout, node, installedSuite, ...rest] = job(name).steps;
+    const [checkout, node, compose, installedSuite, ...rest] = job(name).steps;
     assert.equal(checkout.uses, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1');
     assert.equal(checkout.with['persist-credentials'], false);
     assert.equal(node.uses, 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38');
     assert.equal(node.with['node-version'], '26.13.1');
+    assert.deepEqual(compose, { run: 'node scripts/gates/candidate.mjs here' }, name);
     // No root package install: the installed path imports only node: built-ins and relative modules; the hook sample installs its own.
     assert.deepEqual(installedSuite, INSTALLED_SUITE, name);
     assert.deepEqual(rest, MACOS_INSTALLED_SHARDS.includes(name)
       ? [{ name: 'Run the static checks', if: "${{ !cancelled() && env.TEST_SHARD == '1/2' }}", run: 'node scripts/static-checks.mjs' }]
       : [], name);
   }
-  const [checkout, node, installedSuite] = job('installed_linux_shard_1').steps;
+  const [checkout, node, compose, installedSuite] = job('installed_linux_shard_1').steps;
   for (const name of WINDOWS_INSTALLED_SHARDS) {
-    const [windowsCheckout, windowsNode, shortTemp, windowsSuite, hookTests] = job(name).steps;
+    const [windowsCheckout, windowsNode, windowsCompose, shortTemp, windowsSuite, hookTests] = job(name).steps;
     assert.equal(shortTemp.id, 'short_temp', name);
-    assert.deepEqual([windowsCheckout, windowsNode, windowsSuite], [checkout, node, installedSuite], name);
+    assert.deepEqual([windowsCheckout, windowsNode, windowsCompose, windowsSuite], [checkout, node, compose, installedSuite], name);
     assert.equal(hookTests.name, 'Run the hook tests', name);
   }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts.test, 'npm run test:scripts');
-  assert.equal(pkg.scripts.lint, 'eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs');
-  assert.equal(pkg.scripts['test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
-  assert.equal(pkg.scripts['test:installed'], 'node --test --test-concurrency=2 "scripts/integration/*.test.mjs"');
+  assert.equal(pkg.scripts['tree:lint'], 'eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs');
+  assert.equal(pkg.scripts['tree:test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
+  assert.equal(pkg.scripts['tree:test:installed'], 'node --test --test-concurrency=2 "scripts/integration/*.test.mjs"');
+  for (const name of ['lint', 'lint:site', 'lint:docs', 'test:scripts', 'test:installed', 'docs:build', 'docs:preview']) {
+    assert.equal(pkg.scripts[name], `node scripts/gates/candidate.mjs run ${name}`, name);
+  }
   assert.deepEqual(SAMPLES.map(({ name }) => name), ['empty', 'existing-manual', 'claude-only', 'codex-only', 'both-greptile']);
   const [empty, existingManual, claudeOnly, codexOnly, bothGreptile] = SAMPLES;
   for (const sample of [empty, existingManual, bothGreptile]) {

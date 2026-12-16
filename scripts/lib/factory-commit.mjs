@@ -2,9 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isGithubRepository, MANIFEST_PATH, parseManifest, regionText } from './factory-sync.mjs';
+import { isGithubRepository, MANIFEST_PATH, parseManifest, regionText } from '../../src/scripts/lib/factory-sync.mjs';
 
 export const sourcePath = (path) => `src/${path.replace(/^\.claude\/skills\//, '.agents/skills/')}`;
+// The one source no manifest entry names: it lets the shared sources run from src/ with this repository's board.
+const UNLISTED_SOURCE = 'src/scripts/lib/board-config.mjs';
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 function requiredEntry(entries, path) {
@@ -29,22 +31,24 @@ export function prepareCommitManifest({ headText, stagedText, headEntries, stage
   if (staged.canonical !== head.canonical) throw new Error('staged canonical must remain unchanged from HEAD');
   requiredEntry(stagedEntries, MANIFEST_PATH);
   const raw = JSON.parse(stagedText);
-  const sources = new Set(staged.entries.map(({ path }) => sourcePath(path)));
+  const sources = new Set([UNLISTED_SOURCE, ...staged.entries.map(({ path }) => sourcePath(path))]);
   const hashes = new Map();
   let changed = false;
   for (const entry of raw.entries) {
-    const installed = requiredEntry(stagedEntries, entry.path);
+    const installed = stagedEntries.has(entry.path) ? requiredEntry(stagedEntries, entry.path) : undefined;
     const source = requiredEntry(stagedEntries, sourcePath(entry.path));
-    const installedData = readBlob(installed.oid);
     const sourceData = readBlob(source.oid);
     const region = 'region' in entry;
-    const data = region ? regionText(installedData.toString('utf8'), entry.path) : installedData;
-    if (region) {
-      if (data !== regionText(sourceData.toString('utf8'), sourcePath(entry.path))) throw new Error(`${entry.path}: source/copy region mismatch`);
-    } else if (!installedData.equals(sourceData) || installed.mode !== source.mode) {
-      throw new Error(`${entry.path}: source/copy bytes or modes mismatch`);
+    const data = region ? regionText(sourceData.toString('utf8'), sourcePath(entry.path)) : sourceData;
+    if (installed) {
+      const installedData = readBlob(installed.oid);
+      if (region) {
+        if (regionText(installedData.toString('utf8'), entry.path) !== data) throw new Error(`${entry.path}: source/copy region mismatch`);
+      } else if (!installedData.equals(sourceData) || installed.mode !== source.mode) {
+        throw new Error(`${entry.path}: source/copy bytes or modes mismatch`);
+      }
     }
-    const key = `${installed.oid}:${region ? 'region' : 'file'}`;
+    const key = `${source.oid}:${region ? 'region' : 'file'}`;
     if (!hashes.has(key)) hashes.set(key, sha256(data));
     const digest = hashes.get(key);
     const previous = head.entries.find(({ path }) => path === entry.path);
@@ -53,11 +57,13 @@ export function prepareCommitManifest({ headText, stagedText, headEntries, stage
       const after = stagedEntries.get(path);
       return before?.oid === after.oid && before?.mode === after.mode;
     };
-    const authored = !previous || previous.region !== entry.region || !sameIndexed(entry.path) || !sameIndexed(sourcePath(entry.path));
-    if (!authored && (digest !== previous.sha256 || (!region && (installed.mode === '100755') !== (previous.executable === true)))) {
+    // Adding or removing a copy authors nothing, so it cannot re-record a fingerprint already wrong at HEAD.
+    const copyChanged = installed && headEntries.has(entry.path) && !sameIndexed(entry.path);
+    const authored = !previous || previous.region !== entry.region || copyChanged || !sameIndexed(sourcePath(entry.path));
+    if (!authored && (digest !== previous.sha256 || (!region && (source.mode === '100755') !== (previous.executable === true)))) {
       throw new Error(`${entry.path}: unchanged content does not match its HEAD fingerprint; repair the existing integrity failure before recording new fingerprints`);
     }
-    const executable = !region && installed.mode === '100755';
+    const executable = !region && source.mode === '100755';
     if (entry.sha256 !== digest || (entry.executable === true) !== executable) changed = true;
     entry.sha256 = digest;
     if (executable) entry.executable = true;

@@ -14,12 +14,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { cpSync, readFileSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
 import { sweepOn } from './runtimes.mjs';
+import { ALLOWED, repo } from './sweep-scope-corpus.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SWEEP_ON = sweepOn(ROOT);
@@ -165,7 +166,7 @@ if ! git cat-file -e "$HEAD_SHA^{commit}"; then
   echo "sweep-scope: head $HEAD_SHA was not fetched; a later push re-runs this check" >&2
   exit 1
 fi
-node ../fabraik/scripts/sweep-scope-check.mjs "$BASE_SHA" "$HEAD_SHA"
+node ../fabraik/src/scripts/sweep-scope-check.mjs "$BASE_SHA" "$HEAD_SHA"
 `;
 
 function readCentral() {
@@ -174,8 +175,9 @@ function readCentral() {
   return { text, document, job: document.jobs.scope };
 }
 
-function runBash(run, env) {
-  return spawnSync('bash', ['-c', run], { env: { ...process.env, ...env }, encoding: 'utf8' });
+/** @param {string} run @param {Record<string, string>} env @param {string} [cwd] */
+function runBash(run, env, cwd) {
+  return spawnSync('bash', ['-c', run], { cwd, env: { ...process.env, ...env }, encoding: 'utf8' });
 }
 
 test('ANTI-REGRESSION: the central sweep check starts only from a pull request or a merge group', () => {
@@ -235,6 +237,25 @@ test("ANTI-REGRESSION: the central sweep check runs Fabraik's evaluator from its
   assert.equal(product.uses, CHECKOUT);
   assert.equal(fabraik.uses, CHECKOUT);
   assert.equal(node.uses, SETUP_NODE);
+
+  // The pinned checkout beside the product holds the evaluator under src/ alone, with its installed packages.
+  const candidate = repo();
+  const pinned = join(dirname(candidate.dir), 'fabraik');
+  for (const path of ['sweep-scope-check.mjs', 'lib/sweep-scope-evaluate.mjs', 'lib/sweep-scope.mjs']) {
+    cpSync(join(ROOT, 'src/scripts', path), join(pinned, 'src/scripts', path));
+  }
+  symlinkSync(join(ROOT, 'node_modules'), join(pinned, 'node_modules'), 'dir');
+  const judged = (path, text) => {
+    candidate.git('checkout', '--quiet', '--detach', candidate.base);
+    candidate.write(path, text);
+    return runBash(check.run, { BASE_SHA: candidate.base, HEAD_SHA: candidate.commit('sweep edit') }, candidate.dir);
+  };
+  const passed = judged('docs/ALLOWED.md', `${ALLOWED}One more plain sentence.\n`);
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.match(passed.stdout, /^sweep-scope: 1 modified path, all in the may-edit column;/);
+  const refused = judged('src/code.js', 'export const x = 2;\n');
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, /^ {2}src\/code\.js is not in the may-edit column of docs\/DOC-SWEEP\.md at /m);
 });
 
 test('the central job condition judges only sweep and triage pull requests and alone reads the branch name', () => {

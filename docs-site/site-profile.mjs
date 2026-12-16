@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { validReleaseTag } from './releases.mjs';
+import { sourceOnlyOriginals } from './rule-source.mjs';
 
 export const PROFILE_PATH = '.agents/docs-site.json';
 const PRODUCT_PROFILE_PATH = 'docs-site.json';
@@ -269,6 +270,19 @@ export function readSiteProfile(root, { product = false } = {}) {
     }
   });
   return profile;
+}
+
+/**
+ * The shared files of a workflow site's repository at `root` that a source link must reach at their `src/` original,
+ * installed path to original. `canonical` and `paths` are the manifest's and `repository` the profile's: only the canonical
+ * repository may leave an installed copy out of its commit, so any other answers `{}` and reads nothing. The commit is
+ * read, never the index or the disk, because a composed checkout holds and stages the copies its commit lacks.
+ * @type {(root: string, site: { canonical: string, paths: string[], repository: string }) => Record<string, string>}
+ */
+export function readSourceOnlyOriginals(root, { canonical, paths, repository }) {
+  if (canonical !== repository) return {};
+  const committed = execFileSync('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return sourceOnlyOriginals(paths, new Set(committed.split('\0')));
 }
 
 // The root address of a brand file: its name encoded as one path segment, so a name such as mark 1.svg keeps its space as %20.

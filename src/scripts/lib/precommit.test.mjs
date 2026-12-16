@@ -12,6 +12,7 @@
 //   9. a product gate at scripts/gates/pre-commit: passing, absent, failing, unavailable, and
 //      non-executable, each with only an unrelated staged change → the gate alone decides
 //  10. a commit staging only the repository profile or a vendored upstream skill → the doc-lint advisory RUNS, never blocks
+//      and is skipped silently, without blocking, where either shared module it imports is absent
 //  11. a staged removal of one runtime's seat folder passes only with a STAGED settings file naming the other runtime
 // The product's own gate is tested with the product.
 //
@@ -97,20 +98,43 @@ test('pre-commit: a staged scripts change with a red scripts-lib test is not blo
 });
 
 // A stub stands in for the real lint: the claim is the hook's trigger, and the real lint is tested in its own suite.
+// Commits the stub and the stub shared modules it names, so the fixture is a repository that can run the advisory.
+function armDocLintStub(repo, modules) {
+  mkdirSync(join(repo, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(join(repo, 'scripts', 'doc-lint.mjs'), 'console.error("STUB-DOC-LINT-RAN");\nprocess.exit(1);\n');
+  for (const file of modules) writeFileSync(join(repo, 'scripts', 'lib', file), 'export {};\n');
+  git(repo, ['add', '-A']);
+  git(repo, ['-c', 'user.email=test@test.dev', '-c', 'user.name=Test', 'commit', '-q', '-m', 'arm doc-lint stub']);
+}
+
 test('pre-commit: a commit staging only the repository profile or a vendored upstream skill runs the doc-lint advisory and is not blocked', () => {
   for (const path of ['.agents/REPOSITORY.md', '.agents/upstream/source/skill/SKILL.md']) {
     withScratchRoot((root) => {
       const repo = initBaseRepo(root);
-      mkdirSync(join(repo, 'scripts'), { recursive: true });
-      writeFileSync(join(repo, 'scripts', 'doc-lint.mjs'), 'console.error("STUB-DOC-LINT-RAN");\nprocess.exit(1);\n');
-      git(repo, ['add', '-A']);
-      git(repo, ['-c', 'user.email=test@test.dev', '-c', 'user.name=Test', 'commit', '-q', '-m', 'arm doc-lint stub']);
+      armDocLintStub(repo, ['doc-lint-verdict.mjs', 'runtimes.mjs']);
       mkdirSync(dirname(join(repo, path)), { recursive: true });
       writeFileSync(join(repo, path), '# Staged document\n');
       git(repo, ['add', path]);
       const r = runHook(repo);
       assert.match(r.stderr, /STUB-DOC-LINT-RAN/, `staging only ${path} must run the doc-lint advisory`);
       assert.equal(r.status, 0, `a failing doc-lint advisory must not block a commit staging only ${path}`);
+    });
+  }
+});
+
+// new behaviour: the advisory cannot run without the shared modules doc-lint.mjs imports, so it says nothing and never blocks.
+test('pre-commit: the doc-lint advisory is skipped when its shared modules are absent', () => {
+  const kept = [[], ['runtimes.mjs'], ['doc-lint-verdict.mjs']];
+  for (const modules of kept) {
+    withScratchRoot((root) => {
+      const repo = initBaseRepo(root);
+      armDocLintStub(repo, modules);
+      writeFileSync(join(repo, 'README.md'), '# Staged document\n');
+      git(repo, ['add', 'README.md']);
+      const r = runHook(repo);
+      const label = `keeping [${modules.join(', ')}]`;
+      assert.equal(r.stderr, '', `the advisory must stay silent ${label}`);
+      assert.equal(r.status, 0, `a skipped advisory must not block ${label}`);
     });
   }
 });

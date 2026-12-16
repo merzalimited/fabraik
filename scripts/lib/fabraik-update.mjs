@@ -9,14 +9,14 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { activate, capture, parseRows } from './activation.mjs';
-import { MANIFEST_PATH, gitEnvironment, honoursFileModes, isGithubRepository, parseManifest, regionText, renderSeat, replaceRegion } from './factory-sync.mjs';
+import { MANIFEST_PATH, gitEnvironment, honoursFileModes, isGithubRepository, parseManifest, regionText, renderSeat, replaceRegion } from '../../src/scripts/lib/factory-sync.mjs';
 import { CANONICAL, listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
-import { MANUAL_LIMIT } from './repository-shape.mjs';
-import { checkContained, DOCS_SITE_WORKFLOW, isRecord, leftOutCause, readSettingsFile, SETTINGS_PATH } from './runtimes.mjs';
+import { MANUAL_LIMIT } from '../../src/scripts/lib/repository-shape.mjs';
+import { checkContained, DOCS_SITE_WORKFLOW, isRecord, leftOutCause, readSettingsFile, SETTINGS_PATH } from '../../src/scripts/lib/runtimes.mjs';
 import { blankFencedBlocks } from './doc-lint.mjs';
-import { extractMarkdownLinks, resolveLinkTarget } from './doc-lint-links.mjs';
+import { extractMarkdownLinks, resolveLinkTarget } from '../../src/scripts/lib/doc-lint-links.mjs';
 import { manualSecurityLinkTargets } from './init-manual.mjs';
-import { parseSettings, seatsRecord } from './seat-settings.mjs';
+import { parseSettings, seatsRecord } from '../../src/scripts/lib/seat-settings.mjs';
 import { holdsHomeLock, runHomeUpdate } from './home-update.mjs';
 import { DIRECT_DOCS_GATE, LANE_POLICY_PATH, herdrSetupLine, sameDirectory } from './init.mjs';
 import { CODEX_CONFIG_NORMALIZATION_NOTICE, CODEX_CONFIG_PATH, mergeCodexCompaction, starterLanePolicy } from './init-project-files.mjs';
@@ -542,7 +542,7 @@ export function validUpdateTags(tag, from) {
   return validReleaseTag(tag) && (from === undefined || validReleaseTag(from));
 }
 
-/** @param {{ target: string, source?: string, canonical?: string, tag?: string, from?: string, readAnswers?: (missing: string[]) => unknown, exec: (args: string[]) => string, log: (line: string) => void, deliveryState?: import('./coordinator.mjs').DeliveryState, herdrApp?: import('./board-claim.mjs').HerdrCommand, hc?: import('./board-claim.mjs').HerdrCommand, gh?: (args: string[]) => string, env?: Record<string, string | undefined>, platform?: string, home?: string }} options */
+/** @param {{ target: string, source?: string, canonical?: string, tag?: string, from?: string, readAnswers?: (missing: string[]) => unknown, exec: (args: string[]) => string, log: (line: string) => void, deliveryState?: import('../../src/scripts/lib/coordinator.mjs').DeliveryState, herdrApp?: import('../../src/scripts/lib/board-claim.mjs').HerdrCommand, hc?: import('../../src/scripts/lib/board-claim.mjs').HerdrCommand, gh?: (args: string[]) => string, env?: Record<string, string | undefined>, platform?: string, home?: string }} options */
 export async function runUpdate({ target, source, canonical = CANONICAL, tag, from, readAnswers, exec, log, deliveryState, herdrApp, hc, gh, env = process.env, platform = process.platform, home = homedir() }) {
   // A Home names its release in its lock, so it takes no --from, and its canonical repository is the lock's.
   if (holdsHomeLock(target)) {
@@ -595,7 +595,7 @@ export async function runUpdate({ target, source, canonical = CANONICAL, tag, fr
       || plan.removals.some(({ path }) => path === DELIVERY_LANE_CONTRACT);
     let code;
     if (replacesLane) {
-      const { withDeliveryReceiptForUpdate } = await import('./coordinator.mjs');
+      const { withDeliveryReceiptForUpdate } = await import('../../src/scripts/lib/coordinator.mjs');
       code = await withDeliveryReceiptForUpdate({
         git: (args) => git(root, args).toString('utf8'), gh: exec, log, state: deliveryState,
       }, async () => apply(plan, log));

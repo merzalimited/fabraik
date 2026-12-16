@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TextDecoder } from 'node:util';
-import { parseManifest, MANIFEST_PATH, REGION_START, REGION_END } from './factory-sync.mjs';
+import { parseManifest, MANIFEST_PATH, REGION_START, REGION_END } from '../../src/scripts/lib/factory-sync.mjs';
 import { CUSTOMER_PATHS, CARRIED_PATHS } from './init.mjs';
-import { SETTINGS_PATH, isRecord } from './runtimes.mjs';
+import { SETTINGS_PATH, isRecord } from '../../src/scripts/lib/runtimes.mjs';
 
 export const CANONICAL = 'zaingulel/fabraik';
 const PUBLIC_CANONICAL = 'merzalimited/fabraik';

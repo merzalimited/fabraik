@@ -23,6 +23,18 @@ export function sharedFilesFrom(manifestText) {
   return { canonical: manifest.canonical, paths: manifest.entries.map((entry) => entry.path) };
 }
 
+// `src/` holds no `.claude/skills/` tree: the skill originals live in the source tree's one skills folder only.
+const originalOf = (path) => `src/${path.replace(/^\.claude\/skills\//, '.agents/skills/')}`;
+
+/**
+ * Each shared path the canonical repository's commit, whose files are `committed`, holds only as its `src/` original, to
+ * that original. AGENTS.md is shared only as a region, so it is always committed at the root and never listed.
+ * @type {(sharedPaths: string[], committed: Set<string>) => Record<string, string>}
+ */
+export function sourceOnlyOriginals(sharedPaths, committed) {
+  return Object.fromEntries(sharedPaths.filter((path) => !committed.has(path)).map((path) => [path, originalOf(path)]));
+}
+
 // Docusaurus gives a doc's source as `sourcePrefix<repository path>`, where the prefix is `@site/` and the root's path
 // from the site folder (`@site/../` for the repository the site sits in), and a document inside the site folder a
 // site-relative `@site/<path>`; any other shape means the generator changed.
@@ -58,8 +70,7 @@ export function ruleSource(docPath, { sharedPaths, vendoredSkills, runtimes, ins
   read = read.filter(({ runtime }) => runtime === null || runtimes.includes(RUNTIME_IDS[runtime]));
 
   const vendored = skill !== null && vendoredSkills.includes(skill[2]);
-  // `src/` holds no `.claude/skills/` tree: the skill originals live in the source tree's one skills folder only.
-  const original = ({ path }) => (sharedPaths.includes(path) ? `src/${path.replace(/^\.claude\/skills\//, '.agents/skills/')}` : path);
+  const original = ({ path }) => (sharedPaths.includes(path) ? originalOf(path) : path);
   if (installed && !vendored && read.some(({ path }) => sharedPaths.includes(path))) {
     return docPath === 'AGENTS.md'
       ? { read, edit: [docPath], note: 'installed-region' }
@@ -120,15 +131,16 @@ export function noteFields(fields, docPaths) {
   };
 }
 
-// A Docusaurus plugin (a function, as the configuration lists it) that hands the pages noteFields of the documents the docs plugin rendered as its global data. The
-// full fields stay in this closure, because the generator serialises the whole site configuration.
+// A Docusaurus plugin (a function, as the configuration lists it) that hands the pages noteFields of the documents the docs plugin rendered as its global data, and in
+// `sources` the original each source line links where the commit holds no installed copy of its page. The full fields stay in this closure, because the generator serialises the whole site configuration.
 export function sourceNotesPlugin(fields, sourcePrefix) {
   return () => ({
     name: SOURCE_NOTES_PLUGIN,
     async allContentLoaded({ allContent, actions: { setGlobalData } }) {
       const { loadedVersions } = allContent['docusaurus-plugin-content-docs'].default;
       const docPaths = loadedVersions.flatMap((version) => version.docs.map((doc) => repositoryPath(doc.source, sourcePrefix)));
-      setGlobalData(noteFields(fields, docPaths));
+      const moved = docPaths.filter((docPath) => Object.hasOwn(fields.sources, docPath) && sourceNotes(docPath, fields).sourceLink);
+      setGlobalData({ ...noteFields(fields, docPaths), sources: Object.fromEntries(moved.map((docPath) => [docPath, fields.sources[docPath]])) });
     },
   });
 }
@@ -166,6 +178,7 @@ export function sourceNoteElements({ createElement: h, Fragment }, { docPath, fi
       h('p', null, ...editSentence(h, source, originals)),
     );
   }
-  const sourceLine = sourceLink && h('p', { className: 'page-source' }, 'This page’s source file is ', h('a', { href: originals + docPath }, h('code', null, docPath)), '.');
+  const sourceFile = fields.sources[docPath] ?? docPath;
+  const sourceLine = sourceLink && h('p', { className: 'page-source' }, 'This page’s source file is ', h('a', { href: originals + sourceFile }, h('code', null, sourceFile)), '.');
   return [banner, content, sourceLine];
 }

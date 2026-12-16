@@ -11,10 +11,11 @@
 // It also derives the convergence checks the branch's changed paths owe from the `json title="Convergence paths"`
 // block in docs/TESTING-STRATEGY.md; a check whose backticked command `--pending` names is deferred, not owed.
 //
-// Every run but the usage errors asks the lane engine on fetched main (a Home job's, the release its Home's locked main
-// names) for the route of the branch, on pinned object IDs under a scrubbed Git environment, and prints the binding as a
-// `Lane:` line. A `--tier` below the route's floor is refused; only route `inert` narrows the convergence checks, by the
-// block of the strategy on fetched main. Known limit: this file starts the trusted engine and is itself unverified.
+// Every run but the usage errors asks the lane engine on fetched main (a Home job's, the release its Home's main locks, or
+// with no lock the engine on that main) for the route of the branch, on pinned object IDs under a scrubbed Git
+// environment, and prints the binding as a `Lane:` line. A `--tier` below the route's floor is refused; only route
+// `inert` narrows the convergence checks, by the block of the strategy on fetched main. Known limit: this file starts
+// the trusted engine and is itself unverified.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -1504,22 +1505,24 @@ function lockDigest(raw, spec) {
   return record.digest;
 }
 
-/** The engine on `productMain` unpacked into a new folder of `scratch`, or null where that commit holds none. */
-function unpackEngine(root, env, productMain, scratch) {
-  if (gitRun(root, env, ['cat-file', '-e', `${productMain}:scripts/lane.mjs`]) === null) return null;
+/** The engine on `main`, the fetched main of the repository at `root`, unpacked into a new folder of `scratch`, or null
+ * where that commit holds none. */
+function unpackEngine(root, env, main, scratch) {
+  if (gitRun(root, env, ['cat-file', '-e', `${main}:scripts/lane.mjs`]) === null) return null;
   const archive = join(scratch, 'engine.tar');
   const folder = join(scratch, 'engine');
   mkdirSync(folder);
-  if (gitRun(root, env, ['archive', '--format=tar', '-o', archive, productMain, 'scripts/lane.mjs', 'scripts/lib']) === null ||
+  if (gitRun(root, env, ['archive', '--format=tar', '-o', archive, main, 'scripts/lane.mjs', 'scripts/lib']) === null ||
       spawnSync('tar', ['-xf', archive, '-C', folder]).status !== 0) {
-    throw new InputError(`cannot unpack the lane engine from fetched main ${shortHead(productMain)}`);
+    throw new InputError(`cannot unpack the lane engine from fetched main ${shortHead(main)} of ${root}`);
   }
   return folder;
 }
 
 /**
  * The lane route of the job at `root`, as the engine on fetched main judges it: a Home job's engine is the release cache
- * its Home's locked main names, never `FABRAIK_WORKFLOW_ROOT`. Every Git call runs under the scrubbed `env`, and the engine
+ * its Home's locked main names, or with no lock the one on its Home's main, never the product's or
+ * `FABRAIK_WORKFLOW_ROOT`. Every Git call runs under the scrubbed `env`, and the engine
  * gets full object IDs, pinned once; a verdict bound to other IDs is refused. No engine is the `unavailable` route. A
  * checkout at a Home project's position that the Home refuses throws before any engine is chosen.
  * @param {string} root @param {NodeJS.ProcessEnv} env the environment `trustedGitEnv` returned
@@ -1551,13 +1554,19 @@ function laneOf(root, env) {
       if (folder === null) return unavailableLane('fetched main holds no scripts/lane.mjs', pins);
     } else {
       const spec = `${homeMain}:${LOCK_PATH}`;
-      if (gitRun(job.home, env, ['cat-file', '-e', spec]) === null) return unavailableLane(`the Home's main holds no ${LOCK_PATH}`, pins);
-      // Read as bytes, so the lock's strict UTF-8 check sees what the Home holds.
-      const shown = spawnSync('git', ['show', spec], { cwd: job.home, env });
-      if (shown.error || shown.status !== 0) throw new InputError(`${spec} is unreadable`);
-      release = lockDigest(shown.stdout, spec);
-      folder = releaseFolder(env, release);
-      if (!existsSync(join(folder, LANE_ENGINE))) return unavailableLane(`the release cache ${folder} holds no scripts/lane.mjs`, pins);
+      const listed = gitRun(job.home, env, ['ls-tree', '--full-tree', '--name-only', homeMain, '--', LOCK_PATH]);
+      if (listed === null) throw new InputError("the Home's main tree is unreadable");
+      if (listed.trim() === '') {
+        folder = unpackEngine(job.home, env, homeMain, scratch);
+        if (folder === null) return unavailableLane(`the Home's main holds neither ${LOCK_PATH} nor scripts/lane.mjs`, pins);
+      } else {
+        // Read as bytes, so the lock's strict UTF-8 check sees what the Home holds.
+        const shown = spawnSync('git', ['show', spec], { cwd: job.home, env });
+        if (shown.error || shown.status !== 0) throw new InputError(`${spec} is unreadable`);
+        release = lockDigest(shown.stdout, spec);
+        folder = releaseFolder(env, release);
+        if (!existsSync(join(folder, LANE_ENGINE))) return unavailableLane(`the release cache ${folder} holds no scripts/lane.mjs`, pins);
+      }
     }
 
     const pinned = { main: productMain, head, ...(job === null ? {} : { policyMain: homeMain }) };
@@ -1592,7 +1601,7 @@ function laneOf(root, env) {
       productMain,
       head,
       summary: `Lane: ${verdict.lane} route=${route} main=${productMain} head=${head} policy=${binding.policy}` +
-        (release === null ? '' : ` homeMain=${homeMain} release=${release}`),
+        (job === null ? '' : ` homeMain=${homeMain}`) + (release === null ? '' : ` release=${release}`),
     };
   } finally {
     rmSync(scratch, { recursive: true, force: true });

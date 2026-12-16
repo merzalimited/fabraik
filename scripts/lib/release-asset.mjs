@@ -1,13 +1,13 @@
 // Builds a release's fabraik-release.json from one commit's objects, never a checkout; everything the commit holds is
 // read as data, so nothing from the revision is imported or run. Each shared file is packaged from its source under
-// src/, and while the root copies remain each is held to that source as the golden master: a missing, differing or
-// differently moded copy refuses the build.
+// src/. A root copy the commit tracks is held to that source: a differing or differently moded copy refuses the build,
+// and an untracked one is not required.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { sourcePath } from './factory-commit.mjs';
-import { gitEnvironment, regionText, MANIFEST_PATH } from './factory-sync.mjs';
+import { gitEnvironment, regionText, MANIFEST_PATH } from '../../src/scripts/lib/factory-sync.mjs';
 import { parseReleaseAsset, requireReleaseRepository, validReleaseTag, REQUIRABLE_SETTINGS } from './fabraik-release.mjs';
-import { readBlobs } from './workflow-pin.mjs';
+import { readBlobs } from '../../src/scripts/lib/workflow-pin.mjs';
 
 const COMMIT = /^[0-9a-f]{40}$/;
 const DECISIONS_HEADING = '## You must decide';
@@ -161,17 +161,17 @@ export function buildReleaseAsset({ root, tag, revision }) {
   const { canonical, entries } = JSON.parse(/** @type {Buffer} */ (readBlobs(root, manifestGroup.map((e) => e.object)).get(manifest[0].object)).toString('utf8'));
   requireReleaseRepository(canonical);
   // path is the source read, so a size or readability refusal names it; installed is the path the asset ships under.
-  /** @type {{ path: string, object: string, installed: string, copy: string, region: boolean }[]} */
+  /** @type {{ path: string, object: string, installed: string, copy: string | undefined, region: boolean }[]} */
   const wanted = entries.map((/** @type {{ path: string, region?: string, executable?: boolean }} */ entry) => {
     const source = sourcePath(entry.path);
     const { object, mode } = entryAt(source);
     const expected = entry.executable === true ? '100755' : '100644';
     if (mode !== expected) throw new Error(`${source} at ${revision} has mode ${mode}, but the manifest says ${expected}`);
-    const copy = entryAt(entry.path);
-    if (copy.mode !== mode) throw new Error(`${entry.path} at ${revision} has mode ${copy.mode}, but its source ${source} has ${mode}`);
+    const copy = tree.has(entry.path) ? entryAt(entry.path) : undefined;
+    if (copy && copy.mode !== mode) throw new Error(`${entry.path} at ${revision} has mode ${copy.mode}, but its source ${source} has ${mode}`);
     const region = 'region' in entry;
-    if (!region && copy.object !== object) throw new Error(`${entry.path} at ${revision} differs from its source ${source}`);
-    return { path: source, object, installed: entry.path, copy: copy.object, region };
+    if (copy && !region && copy.object !== object) throw new Error(`${entry.path} at ${revision} differs from its source ${source}`);
+    return { path: source, object, installed: entry.path, copy: copy?.object, region };
   });
   /** @type {{ path: string, base64: string }[]} */
   const files = [];
@@ -186,7 +186,7 @@ export function buildReleaseAsset({ root, tag, revision }) {
       // The region is compared and packaged byte for byte (latin1 is one character per byte), never through a UTF-8 decoding.
       const text = regionText(data.toString('latin1'), path);
       // A copy whose blob differs from its source's may still hold the same region; only then is it read, bounded like any other.
-      if (copy !== object) {
+      if (copy !== undefined && copy !== object) {
         const [copyGroup] = groupsOf(root, revision, [{ path: installed, object: copy }]);
         const copyData = /** @type {Buffer} */ (readBlobs(root, copyGroup.map((e) => e.object)).get(copy));
         if (regionText(copyData.toString('latin1'), installed) !== text) throw new Error(`${installed} at ${revision} holds a shared region that differs from its source ${path}`);

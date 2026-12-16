@@ -1976,6 +1976,30 @@ function homeJob(t, prefix, { home: homeSettings, clone: cloneSettings }) {
   return { base, home, clone, worktree, git };
 }
 
+// Puts an always-inert product engine on the clone's fetched main and the job branch and a second one under
+// FABRAIK_WORKFLOW_ROOT, then makes a workflow file the job's only change. Returns the markers each engine writes if it runs and
+// the environment a job runs in, its cache variables inside `base`.
+/** @param {{ base: string, clone: string, worktree: string, git: (cwd: string, ...args: string[]) => string }} fixture */
+function hostileEngines({ base, clone, worktree, git }) {
+  const productMarker = join(base, 'product-engine-ran');
+  // The archive takes scripts/lib beside the launcher, so the stub needs that folder to unpack.
+  writeFiles(clone, { 'scripts/lane.mjs': stubEngine({ marker: productMarker }), 'scripts/lib/stub.mjs': '' });
+  git(clone, 'add', 'scripts/lane.mjs', 'scripts/lib/stub.mjs');
+  git(clone, 'commit', '-q', '-m', 'product engine');
+  git(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  // The job starts from that main, so its whole change is the workflow edit.
+  git(worktree, 'merge', '-q', '--ff-only', 'origin/main');
+  writeFiles(worktree, { '.github/workflows/tests.yml': 'on: pull_request\n' });
+  git(worktree, 'add', '.github/workflows/tests.yml');
+  git(worktree, 'commit', '-q', '-m', 'workflow');
+  const hostile = join(base, 'hostile-root');
+  const hostileMarker = join(base, 'hostile-ran');
+  writeFiles(hostile, { 'scripts/lane.mjs': stubEngine({ marker: hostileMarker }) });
+  const env = { ...process.env, HOME: join(base, 'user'), USERPROFILE: join(base, 'user'), XDG_CACHE_HOME: join(base, 'cache'),
+    LOCALAPPDATA: join(base, 'cache'), FABRAIK_WORKFLOW_ROOT: hostile };
+  return { productMarker, hostileMarker, env };
+}
+
 const renderLock = ({ canonical, tag, commit, id, assetId, digest }) => `${JSON.stringify({ version: 1, canonical, tag, commit, id, assetId, digest }, null, 2)}\n`;
 const HOME_LOCK = { canonical: 'merzalimited/fabraik', tag: 'v1.4.0', commit: '0123456789abcdef0123456789abcdef01234567', id: 41, assetId: 410, digest: `sha256:${'ab'.repeat(32)}` };
 const HOME_LANE_POLICY = `${JSON.stringify({
@@ -2098,6 +2122,75 @@ test("ANTI-REGRESSION job-evidence: a Home job's lane runs the engine from the r
   })} homeMain=${git(home, 'rev-parse', 'origin/main')} release=${HOME_LOCK.digest}`;
   assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
   assert.match(JSON.parse(run.stdout).review.reviewLine, /^Review: tier=document /);
+});
+
+// new behaviour
+test("ANTI-REGRESSION job-evidence: a Home job with no lock is judged by the lane engine on its Home's main, never the product's or FABRAIK_WORKFLOW_ROOT", (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-no-lock-', { home: {}, clone: {} });
+  copyEngine(home);
+  writeFiles(home, { '.agents/factory-manifest.json': `${JSON.stringify({ canonical: 'merzalimited/fabraik', entries: [] }, null, 2)}\n` });
+  git(home, 'add', 'scripts', '.agents/factory-manifest.json');
+  git(home, 'commit', '-q', '-m', 'installed workflow');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const { productMarker, hostileMarker, env } = hostileEngines({ base, clone, worktree, git });
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'sign-off'], '', env);
+
+  assert.equal(existsSync(productMarker), false, "the product's own engine never runs");
+  assert.equal(existsSync(hostileMarker), false, 'the engine under FABRAIK_WORKFLOW_ROOT never runs');
+  assert.notEqual(run.status, EXIT_INVALID, said(run));
+  const line = `${laneLine({
+    lane: 'sign-off', route: 'sign-off', main: git(clone, 'rev-parse', 'origin/main'), head: git(worktree, 'rev-parse', 'HEAD'), policy: 'none',
+  })} homeMain=${git(home, 'rev-parse', 'origin/main')}`;
+  assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
+
+  const refused = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'code'], '', env);
+  assert.equal(refused.status, EXIT_INVALID, said(refused));
+  assert.match(refused.stderr, /--tier code is below the lane route sign-off/);
+});
+
+// new behaviour
+test("ANTI-REGRESSION job-evidence: a Home job whose Home holds neither a lock nor an engine is unavailable, never judged by the product's engine or FABRAIK_WORKFLOW_ROOT", (t) => {
+  const { base, clone, worktree, git } = homeJob(t, 'home-no-engine-', { home: {}, clone: {} });
+  const { productMarker, hostileMarker, env } = hostileEngines({ base, clone, worktree, git });
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'code'], '', env);
+
+  assert.equal(existsSync(productMarker), false, "the product's own engine never runs");
+  assert.equal(existsSync(hostileMarker), false, 'the engine under FABRAIK_WORKFLOW_ROOT never runs');
+  assert.notEqual(run.status, EXIT_INVALID, said(run));
+  assert.ok(said(run).split('\n').includes("Lane: unavailable (the Home's main holds neither .agents/fabraik-lock.json nor scripts/lane.mjs)"), said(run));
+
+  const refused = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'document'], '', env);
+  assert.equal(refused.status, EXIT_INVALID, said(refused));
+  assert.match(refused.stderr, /--tier document is below the lane route unavailable/);
+});
+
+// new behaviour
+test("ANTI-REGRESSION job-evidence: a Home job whose Home's main records an unreadable lock is refused with exit 2, never judged by the engine on the Home's main", (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-lost-lock-', { home: {}, clone: {} });
+  copyEngine(home);
+  writeFiles(home, {
+    '.agents/factory-manifest.json': `${JSON.stringify({ canonical: 'merzalimited/fabraik', entries: [] }, null, 2)}\n`,
+    '.agents/fabraik-lock.json': renderLock(HOME_LOCK),
+  });
+  git(home, 'add', 'scripts', '.agents/factory-manifest.json', '.agents/fabraik-lock.json');
+  git(home, 'commit', '-q', '-m', 'installed workflow and lock');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const { productMarker, hostileMarker, env } = hostileEngines({ base, clone, worktree, git });
+  // The blob is lost from the Home's store, as a partial clone or a damaged store would lose it.
+  const id = git(home, 'rev-parse', 'origin/main:.agents/fabraik-lock.json');
+  const blob = join(home, '.git', 'objects', id.slice(0, 2), id.slice(2));
+  assert.ok(existsSync(blob), 'the lock is a loose object');
+  rmSync(blob);
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'sign-off'], '', env);
+
+  assert.equal(run.status, EXIT_INVALID, said(run));
+  assert.match(run.stderr, /\.agents\/fabraik-lock\.json.*unreadable/s);
+  assert.equal(existsSync(productMarker), false, "the product's own engine never runs");
+  assert.equal(existsSync(hostileMarker), false, 'the engine under FABRAIK_WORKFLOW_ROOT never runs');
+  assert.ok(!said(run).split('\n').some((line) => line.startsWith('Lane: sign-off')), said(run));
 });
 
 // new behaviour

@@ -2700,7 +2700,7 @@ test('every manifest entry matches the file on disk', () => {
       'These shared workflow files differ from .agents/factory-manifest.json:',
       ...mismatches.map(({ path, expected, actual }) => `  ${path}: recorded ${expected}, found ${actual}`),
       `In an adopter repository, undo the local edit, make the change in the canonical repository (${canonical}), then apply the release that carries it with a release update.`,
-      'In the canonical repository, follow .agents/skills/shared-files/SKILL.md#canonical-recording for source/copy staging, automatic commit recording where the local profile supplies it, and explicit recovery with `node scripts/factory-sync.mjs --write`.',
+      'In the canonical repository, follow .agents/skills/shared-files/SKILL.md#canonical-recording for source/copy staging, automatic commit recording where the local profile supplies it, and explicit recovery with the recording command named in the `generated artifacts` row of the Conventions table.',
       'For a seat setting, run `node scripts/factory-sync.mjs --render` and commit the seat files with the manifest.',
     ].join('\n'),
   );

@@ -9,6 +9,7 @@ on:
     paths:
       - scripts/fabraik.mjs
       - scripts/lib/home-*.mjs
+      - src/scripts/lib/home-*.mjs
       - scripts/lib/fabraik-check.mjs
       - scripts/lib/fabraik-release.mjs
       - scripts/lib/init.mjs
@@ -38,6 +39,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.13.1'
+      - run: node scripts/gates/candidate.mjs here
       # The required quality job already runs this on Linux.
       - name: Run the Home release tests
         if: matrix.os != 'ubuntu-latest'

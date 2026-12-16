@@ -74,4 +74,4 @@ jobs:
             echo "sweep-scope: head $HEAD_SHA was not fetched; a later push re-runs this check" >&2
             exit 1
           fi
-          node ../fabraik/scripts/sweep-scope-check.mjs "$BASE_SHA" "$HEAD_SHA"
+          node ../fabraik/src/scripts/sweep-scope-check.mjs "$BASE_SHA" "$HEAD_SHA"

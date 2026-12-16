@@ -3,12 +3,12 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
 import { readRegular } from './fabraik-check.mjs';
-import { gitEnvironment, honoursFileModes, indexModes, longRealpath } from './factory-sync.mjs';
+import { gitEnvironment, honoursFileModes, indexModes, longRealpath } from '../../src/scripts/lib/factory-sync.mjs';
 import { loadRelease, quote, validReleaseTag } from './fabraik-release.mjs';
 import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, lockProblem, parseLock, verifyCache } from './home-release.mjs';
 import { holdsHomeLock } from './home-update.mjs';
 import { isWorkTreeRoot } from './init.mjs';
-import { checkContained, isRecord, kindOf } from './runtimes.mjs';
+import { checkContained, isRecord, kindOf } from '../../src/scripts/lib/runtimes.mjs';
 
 const PACKAGE = 'package.json';
 const PACKAGE_PATHS = [

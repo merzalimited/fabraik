@@ -10,12 +10,12 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readRegular } from './fabraik-check.mjs';
 import { loadRelease } from './fabraik-release.mjs';
-import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
-import { homeRepositories } from './home-project.mjs';
+import { MANIFEST_PATH, settingsWithSeats } from '../../src/scripts/lib/factory-sync.mjs';
+import { homeRepositories } from '../../src/scripts/lib/home-project.mjs';
 import { LOCK_PATH, buildCache, cacheRoot, committedLockState, localReadEnv, lockProblem, parseLock, renderLock, requireNoFetch, unbornHead } from './home-release.mjs';
 import { LANE_POLICY_PATH, isWorkTreeRoot, lanePolicyRefusal, withoutRepositoryVariables } from './init.mjs';
 import { starterLanePolicy } from './init-project-files.mjs';
-import { SETTINGS_PATH, readSettingsFile, readSettingsHeader } from './runtimes.mjs';
+import { SETTINGS_PATH, readSettingsFile, readSettingsHeader } from '../../src/scripts/lib/runtimes.mjs';
 
 const PROJECT_LIST_PATH = '.agents/home-projects.json';
 // The Home policy allows no direct route; `products.default` holds the adopter's document locations for every enrolled product.

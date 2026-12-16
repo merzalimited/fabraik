@@ -40,6 +40,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.13.1'
+      - run: node scripts/gates/candidate.mjs here
       - name: Route the temporary folder through an 8.3 short name
         id: short_temp
         shell: pwsh
@@ -54,7 +55,7 @@ jobs:
           Write-Output "TEMP and TMP now $($folder.ShortPath) (long path $($probe.FullName))"
           "TEMP=$($folder.ShortPath)" >> $env:GITHUB_ENV
           "TMP=$($folder.ShortPath)" >> $env:GITHUB_ENV
-      - run: node scripts/run-log.mjs suite installed -- npm run test:installed
+      - run: node scripts/run-log.mjs suite installed -- npm run tree:test:installed
         env:
           RUN_LOG_TEMP: strict
       - name: Run the hook tests

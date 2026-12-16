@@ -227,15 +227,18 @@ request; never edit the asset or the release by hand to make a comparison pass.
    <headSha> <release commit> -- ':(top).github/workflows/release-candidate-windows.yml'` must exit 0. Its log, from
    `gh run view <databaseId> --repo zaingulel/fabraik --log`, must hold `"source":"<release commit>"` from the
    installed suite. Keep the run's address for step 4.
+   The release commit must hold the composer, `scripts/gates/candidate.mjs`, and its `tree:` commands in
+   `package.json`, which the workflow runs to compose the installed layout from `src/`.
 2. Build and validate the asset. Run `node scripts/release-asset.mjs <tag> --revision <release commit> --out <file>`,
    with `<file>` named `fabraik-release.json` in a new temporary folder outside the checkout. Accept exit 0 only. The
    command reads only the release commit's Git objects, never a checkout. It packages each shared file from its
    authored source under `src/`, and each `.claude/skills/` copy from its source under `src/.agents/skills/`. While the
-   installed copies remain at the repository root, it certifies each source against its copy as the golden master:
-   every source and copy must be a regular file with the mode the manifest gives, and their bytes must match, except
-   that for `AGENTS.md` only the shared region must match. A copy whose bytes, shared region or mode differ from its
-   source refuses the build with a line naming both paths. A source whose mode differs from the manifest's, and a
-   source or copy that is absent or not a regular file, refuses it with a line naming that one path. Its printed line
+   installed copy of a shared file is committed at the repository root, it certifies the source against that copy as
+   the golden master: both must be regular files, the source with the mode the manifest gives and the copy with the
+   source's mode, and their bytes must match, except that for `AGENTS.md` only the shared region must match. A copy whose
+   bytes, shared region or mode differ from its source refuses the build with a line naming both paths. A source whose
+   mode differs from the manifest's, a source that is absent and a source or copy that is not a regular file refuse it
+   with a line naming that one path. An absent copy is not refused: the asset takes the file from its source. Its printed line
    gives the file, the commit, the size, the digest, the decision count, the adoptable count and the required
    settings. The decision count must equal the bullets under the notes' `You must decide`, the adoptable
    count the bullets under `You can adopt`, `0` where it says `none`, and the settings must equal the notes' `Required

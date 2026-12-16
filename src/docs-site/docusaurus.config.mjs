@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { releaseFactsPlugin } from './build-facts.mjs';
 import { agentsNotePlaces, sharedFilesFrom, sourceNotesPlugin } from './rule-source.mjs';
-import { brandHref, checkProductDocuments, readSiteProfile, siteSource, withProductDriveAlias } from './site-profile.mjs';
+import { brandHref, checkProductDocuments, readSiteProfile, readSourceOnlyOriginals, siteSource, withProductDriveAlias } from './site-profile.mjs';
 import sidebars from './sidebars.mjs';
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
@@ -34,11 +34,12 @@ function workflowFields() {
     installed: canonical !== profile.repository,
     sharedFrom: canonical === profile.repository ? null : canonical,
     agentsNotePlaces: agentsNotePlaces(sidebars.documents, profile.agentsNoteGroups),
+    sources: readSourceOnlyOriginals(repositoryRoot, { canonical, paths: sharedPaths, repository: profile.repository }),
   };
 }
 
 const sourceFields = product
-  ? { sharedPaths: [], vendoredSkills: [], runtimes: [], installed: false, sharedFrom: null, agentsNotePlaces: { ids: [], folders: [] } }
+  ? { sharedPaths: [], vendoredSkills: [], runtimes: [], installed: false, sharedFrom: null, agentsNotePlaces: { ids: [], folders: [] }, sources: {} }
   : workflowFields();
 // Each vendored skill's SKILL.md, by absolute path, to its folder name, which Previous and Next show as the sidebar does:
 // a vendored SKILL.md may open without a heading, and the generator would then title it "SKILL".

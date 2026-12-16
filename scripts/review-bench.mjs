@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkCorpus, runCase, scoreCorpus, scoreSummary } from './lib/review-bench.mjs';
-import { directHookList } from './lib/review-pair.mjs';
+import { directHookList } from '../src/scripts/lib/review-pair.mjs';
 
 // Resolves the runner's exit status and its stdout, which the run keeps as runner.log.
 const runner = (command, args, options) => new Promise((resolve, reject) => {

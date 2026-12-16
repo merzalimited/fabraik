@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,9 +43,11 @@ function fixture(fn, origin = 'example/factory') {
     git(repo, ['remote', 'add', 'origin', `https://github.com/${origin}.git`]);
     put(repo, '.githooks/pre-commit', readFileSync(join(LIB, '../../.githooks/pre-commit')));
     chmodSync(join(repo, '.githooks/pre-commit'), 0o755);
-    for (const name of ['factory-sync.mjs', 'posix-shell.mjs', 'runtimes.mjs', 'seat-settings.mjs', 'check-agents.mjs']) {
-      put(repo, `scripts/lib/${name}`, readFileSync(join(LIB, name)));
-    }
+    for (const name of ['runtimes.mjs', 'check-agents.mjs']) put(repo, `scripts/lib/${name}`, readFileSync(join(LIB, name)));
+    // The recorder loads these from src/. They stay untracked because it refuses a tracked source no manifest entry names.
+    const loaded = ['factory-sync.mjs', 'posix-shell.mjs', 'runtimes.mjs', 'seat-settings.mjs', 'check-agents.mjs'].map((name) => `src/scripts/lib/${name}`);
+    for (const path of loaded) put(repo, path, readFileSync(join(LIB, '../..', path)));
+    put(repo, '.git/info/exclude', loaded.map((path) => `/${path}\n`).join(''));
     put(repo, 'scripts/lib/factory-commit.mjs', readFileSync(join(LIB, 'factory-commit.mjs')));
     put(repo, 'scripts/gates/pre-commit', readFileSync(join(LIB, '../gates/pre-commit')));
     chmodSync(join(repo, 'scripts/gates/pre-commit'), 0o755);
@@ -118,6 +120,27 @@ test('factory commit: records a shared file larger than 1 MiB', () => {
     const result = spawnSync('git', ['commit', '-q', '-m', 'record large shared file'], { cwd: repo, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(committedManifest(repo).entries[0].sha256, hash(large));
+  });
+});
+
+// new behaviour
+test('factory commit: records every fingerprint from src/ when no installed copy is tracked', () => {
+  fixture((repo) => {
+    const copies = ['shared.txt', 'AGENTS.md', '.agents/skills/example/SKILL.md', '.claude/skills/example/SKILL.md'];
+    git(repo, ['rm', '-q', '--', ...copies]);
+    put(repo, 'src/.agents/skills/example/SKILL.md', 'edited skill\n');
+    git(repo, ['add', 'src/.agents/skills/example/SKILL.md']);
+    git(repo, ['update-index', '--chmod=+x', 'src/shared.txt']);
+    const result = spawnSync('git', ['commit', '-q', '-m', 'sources only'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(committedManifest(repo).entries, [
+      { path: 'shared.txt', sha256: hash('initial\n'), executable: true },
+      { path: 'AGENTS.md', region: 'factory-shared', sha256: hash('rules\n') },
+      { path: '.agents/skills/example/SKILL.md', sha256: hash('edited skill\n') },
+      { path: '.claude/skills/example/SKILL.md', sha256: hash('edited skill\n') },
+    ]);
+    assert.equal(git(repo, ['ls-files', '--', ...copies]), '');
+    assert.deepEqual(copies.filter((path) => existsSync(join(repo, path))), []);
   });
 });
 
@@ -322,8 +345,8 @@ test('factory commit: validates manifests and preserves unchanged integrity', ()
     ['duplicate path', (p) => editManifest(p, (m) => { m.entries.push(m.entries[0]); }), /more than once/],
     ['overlapping path', (p) => editManifest(p, (m) => { m.entries.push({ path: 'shared.txt/child', sha256: hash('child') }); }), /lies under/],
     ['bad region', (p) => p.putEntry('AGENTS.md', 'no markers'), /malformed region markers/],
+    ['region mismatch', (p) => p.putEntry('AGENTS.md', region('other rules\n')), /AGENTS\.md: source\/copy region mismatch/],
     ['missing source', (p) => p.stagedEntries.delete('src/shared.txt'), /src\/shared\.txt.*missing/],
-    ['missing copy', (p) => p.stagedEntries.delete('shared.txt'), /shared\.txt.*missing/],
     ['symlink', (p) => p.putEntry('shared.txt', 'initial\n', { mode: '120000' }), /shared\.txt.*regular/],
     ['gitlink source', (p) => p.putEntry('src/shared.txt', 'initial\n', { mode: '160000' }), /src\/shared\.txt.*regular/],
     ['conflict', (p) => p.putEntry('shared.txt', 'initial\n', { stage: 2 }), /shared\.txt.*stage.zero/],
@@ -343,6 +366,32 @@ test('factory commit: validates manifests and preserves unchanged integrity', ()
     change(policy);
     assert.throws(() => prepareCommitManifest(policy), expected, name);
   }
+  const named = policyFixture();
+  named.putEntry('src/scripts/lib/board-config.mjs', 'board config\n');
+  assert.doesNotThrow(() => prepareCommitManifest(named), 'the one named unlisted source, src/scripts/lib/board-config.mjs, is admitted');
+});
+
+test('factory commit: refuses a fingerprint already wrong at HEAD when its installed copy is added or removed', () => {
+  const wrongDigest = (p) => ['headText', 'stagedText'].forEach((which) => editManifest(p, (m) => { m.entries[0].sha256 = '0'.repeat(64); }, which));
+  const wrongExecutable = (p) => ['headText', 'stagedText'].forEach((which) => editManifest(p, (m) => { m.entries[0].executable = true; }, which));
+  const removeCopy = (p) => p.stagedEntries.delete('shared.txt');
+  const addCopy = (p) => p.headEntries.delete('shared.txt');
+  /** @type {[string, (p: ReturnType<typeof policyFixture>) => void, (p: ReturnType<typeof policyFixture>) => void][]} */
+  const cases = [
+    ['copy removed, wrong sha256', wrongDigest, removeCopy],
+    ['copy added, wrong sha256', wrongDigest, addCopy],
+    ['copy removed, wrong executable bit', wrongExecutable, removeCopy],
+    ['copy added, wrong executable bit', wrongExecutable, addCopy],
+  ];
+  for (const [name, wrong, change] of cases) {
+    const policy = policyFixture();
+    wrong(policy);
+    change(policy);
+    assert.throws(() => prepareCommitManifest(policy), /shared\.txt: unchanged content does not match its HEAD fingerprint/, name);
+  }
+  const correct = policyFixture();
+  removeCopy(correct);
+  assert.doesNotThrow(() => prepareCommitManifest(correct), 'removing the copy with a correct HEAD fingerprint is allowed');
 });
 
 test('factory commit: handles manifest membership and no-op metadata', () => {

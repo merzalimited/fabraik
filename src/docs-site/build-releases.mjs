@@ -19,7 +19,7 @@ const listLine = ({ tag, commit }) => `${tag} ${commit} ${releaseAlias(tag)}\n`;
  * Builds into `<root>/_releases` the site of each published site release merged into `root`'s HEAD that `deployed`
  * (DEPLOYED's text) does not list at its commit, and returns those releases. `origin` is the profile's site address, `canonical`
  * the repository the shared files come from and `repository` this one: a delivered site builds with its own command, and a
- * legacy site only where the two are the same. `withoutSite` lists the profile's releases without a site, which are neither built nor expected.
+ * source-only site, which composes its installed layout first, or a legacy site only where the two are the same. `withoutSite` lists the profile's releases without a site, which are neither built nor expected.
  * `exec(file, args, { cwd, env })` runs git or npm and returns its standard output. Refuses what `readReleaseFacts` and `missingReleases` refuse before it
  * builds or writes anything.
  */
@@ -38,9 +38,11 @@ export async function buildReleases({ root, exec, published, deployed, origin, c
       exec('git', ['worktree', 'add', '--detach', tree, tag], { cwd: root });
       try {
         const env = { ...process.env, FABRAIK_DOCS_RELEASE: tag, FABRAIK_DOCS_PUBLISHED: JSON.stringify(published) };
-        // Both routes were eligible when the facts were read, so neither is null here.
+        // The facts kept only releases with a route, so none is null here.
         const output = async (...args) => (await git(args)).trim();
-        if ((await siteRoute({ output, tag, legacy: canonical === repository })) === 'delivered') {
+        const route = await siteRoute({ output, tag, inCanonical: canonical === repository });
+        if (route === 'source') exec('npm', ['run', 'compose'], { cwd: tree });
+        if (route !== 'legacy') {
           exec('npm', ['ci', '--ignore-scripts', '--prefix', 'docs-site'], { cwd: tree });
           exec('npm', ['--prefix', 'docs-site', 'run', 'docs:build'], { cwd: tree, env });
           cpSync(path.join(tree, 'docs-site/build'), path.join(out, tag), { recursive: true });

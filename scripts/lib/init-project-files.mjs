@@ -16,7 +16,7 @@
 // A refusal throws an Error whose message says what to change; Codex refusals never disclose config values.
 
 import { createRequire } from 'node:module';
-import { isRecord } from './runtimes.mjs';
+import { isRecord } from '../../src/scripts/lib/runtimes.mjs';
 import {
   KIND_LABELS, PARKED_LANE, PICKABLE_STATUSES, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS, TERMINAL_STATUSES, WAIT_STATUSES,
 } from './board-config.mjs';
@@ -29,7 +29,7 @@ const COMPACTION_DEFAULT = 'model_auto_compact_token_limit = 200000\nmodel_auto_
 
 export function mergeCodexCompaction(text) {
   if (text === undefined) return { text: COMPACTION_DEFAULT, normalized: false };
-  const { parse, stringify } = createRequire(import.meta.url)('../../.agents/upstream/squirrelchat-smol-toml/dist/index.cjs');
+  const { parse, stringify } = createRequire(import.meta.url)('../../src/.agents/upstream/squirrelchat-smol-toml/dist/index.cjs');
   let config;
   try {
     config = parse(text, { integersAsBigInt: true });
@@ -125,10 +125,12 @@ export function activatesHooks(script) {
 
 const LINT_PACKAGES = ['@eslint/js', 'eslint', 'globals'];
 const SWEEP_PACKAGES = ['htmlparser2', 'mdast-util-from-markdown', 'mdast-util-gfm', 'micromark-extension-gfm', 'nunjucks'];
-const COPIED_SCRIPTS = ['lint:docs', 'prepare', 'test', 'test:scripts'];
+// Each script a customer receives, by the script of this repository that holds its direct command: the public names of
+// the first and last run this repository's own composer.
+const COPIED_SCRIPTS = { 'lint:docs': 'tree:lint:docs', prepare: 'prepare', test: 'test', 'test:scripts': 'tree:test:scripts' };
 
 /** @param {{ scripts: Record<string, string> }} sourcePackage @param {readonly string[]} runtimes */
-const scriptsOf = (sourcePackage, runtimes) => ({ lint: lintScript(runtimes), ...Object.fromEntries(COPIED_SCRIPTS.map((script) => [script, sourcePackage.scripts[script]])) });
+const scriptsOf = (sourcePackage, runtimes) => ({ lint: lintScript(runtimes), ...Object.fromEntries(Object.entries(COPIED_SCRIPTS).map(([script, held]) => [script, sourcePackage.scripts[held]])) });
 
 /**
  * @param {{ engines: { node: string }, scripts: Record<string, string>, dependencies: Record<string, string>, devDependencies: Record<string, string> }} sourcePackage

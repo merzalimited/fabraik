@@ -8,7 +8,7 @@
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { gitEnvironment } from './lib/factory-sync.mjs';
+import { gitEnvironment } from '../src/scripts/lib/factory-sync.mjs';
 import { validReleaseTag } from './lib/fabraik-release.mjs';
 import { buildReleaseAsset } from './lib/release-asset.mjs';
 

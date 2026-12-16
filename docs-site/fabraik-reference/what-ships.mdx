@@ -6,16 +6,16 @@ description: Every shared file an install can write, grouped by the runtime that
 import page from '@generated/fabraik-reference-pages/default/what-ships.json';
 import FabraikReferenceTable, { SourceLink } from '@site/src/components/FabraikReferenceTable';
 
-Every shared file a repository receives is listed in <SourceLink path={page.definedIn} />. The files are grouped by the runtime that receives them, with the condition that determines whether each file ships.
+Every shared file a repository receives is listed in <SourceLink path={page.definedIn} sources={page.sources} />. The files are grouped by the runtime that receives them, with the condition that determines whether each file ships.
 
 ## Every install
 
-<FabraikReferenceTable table={page.tables.everyInstall} />
+<FabraikReferenceTable table={page.tables.everyInstall} sources={page.sources} />
 
 ## Claude Code
 
-<FabraikReferenceTable table={page.tables.claude} />
+<FabraikReferenceTable table={page.tables.claude} sources={page.sources} />
 
 ## Codex
 
-<FabraikReferenceTable table={page.tables.codex} />
+<FabraikReferenceTable table={page.tables.codex} sources={page.sources} />

@@ -10,11 +10,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { readRegular, trustedRelease, trustedSeatDefaults } from './fabraik-check.mjs';
 import { collision } from './fabraik-update.mjs';
 import { CANONICAL, quote, requireReleaseRepository, validReleaseTag } from './fabraik-release.mjs';
-import { MANIFEST_PATH, REGION_END, REGION_START, gitEnvironment, isGithubRepository, parseManifest, regionText, renderSeat, settingsWithSeats } from './factory-sync.mjs';
+import { MANIFEST_PATH, REGION_END, REGION_START, gitEnvironment, isGithubRepository, parseManifest, regionText, renderSeat, settingsWithSeats } from '../../src/scripts/lib/factory-sync.mjs';
 import { LOCK_PATH } from './home-release.mjs';
 import { CARRIED_PATHS, CUSTOMER_PATHS, sameDirectory, sameEntries } from './init.mjs';
-import { gitExecutable } from './posix-shell.mjs';
-import { SETTINGS_PATH, checkContained, kindOf, leftOutCause, readSettingsFile, readSettingsHeader } from './runtimes.mjs';
+import { gitExecutable } from '../../src/scripts/lib/posix-shell.mjs';
+import { SETTINGS_PATH, checkContained, kindOf, leftOutCause, readSettingsFile, readSettingsHeader } from '../../src/scripts/lib/runtimes.mjs';
 
 const RECORD_FIELDS = ['canonical', 'entries', 'release', 'seatDefaults'];
 const OPERATIONS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'BISECT_LOG', 'sequencer'];

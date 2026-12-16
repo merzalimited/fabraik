@@ -271,7 +271,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "caf75b4026ebe4295660d84efdbd23a9a4e0e7530db6ba1c984094df9fbe62fe"
+      "sha256": "b0b8d54c5f9591934d4e04b2a7f1311c6bebd82fc68100d8f250110c0e50d346"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "1ceab8d2be6e17fa789633179bee442772546182476cabcc8e6ef26c66e94107"
+      "sha256": "24595017ce13eaf7c25c79c1e5bd5d3583a46dc7120eb07b73897848565f928b"
     },
     {
       "path": ".agents/skills/resume/references/herdr-rate-limit.md",
@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
-      "sha256": "ce1e80c8044439fa9140c319533bb87e827fbd3c33e20ec099727ed26abce34d"
+      "sha256": "49e78d094dc31a8a8aa3f5cc01dc3a292484082b78d530500630d54145c7f4cd"
     },
     {
       "path": ".agents/skills/resume/references/pick-table.md",
@@ -375,7 +375,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "918775c36c7f052a2dd5ee59b522c328cb241e6a74e5c1d2a027f2ffb3ef4017"
+      "sha256": "32c654a0705df62bdaff68921a8f4659aa6fe0c5c85e1fd0a4fa1322c0a0ccb5"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
@@ -415,7 +415,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "38d06a5a69b8904f24cf57f71bf5ed27ec7f8af87b3a5ea701125e6de339ba4b"
+      "sha256": "dc8dc62830578586441ddefdf057a46aac46d9efd637c3f319aff8507d560e37"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "caf75b4026ebe4295660d84efdbd23a9a4e0e7530db6ba1c984094df9fbe62fe"
+      "sha256": "b0b8d54c5f9591934d4e04b2a7f1311c6bebd82fc68100d8f250110c0e50d346"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -967,7 +967,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "1ceab8d2be6e17fa789633179bee442772546182476cabcc8e6ef26c66e94107"
+      "sha256": "24595017ce13eaf7c25c79c1e5bd5d3583a46dc7120eb07b73897848565f928b"
     },
     {
       "path": ".claude/skills/resume/references/herdr-rate-limit.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
-      "sha256": "ce1e80c8044439fa9140c319533bb87e827fbd3c33e20ec099727ed26abce34d"
+      "sha256": "49e78d094dc31a8a8aa3f5cc01dc3a292484082b78d530500630d54145c7f4cd"
     },
     {
       "path": ".claude/skills/resume/references/pick-table.md",
@@ -1043,7 +1043,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "918775c36c7f052a2dd5ee59b522c328cb241e6a74e5c1d2a027f2ffb3ef4017"
+      "sha256": "32c654a0705df62bdaff68921a8f4659aa6fe0c5c85e1fd0a4fa1322c0a0ccb5"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
@@ -1083,7 +1083,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "38d06a5a69b8904f24cf57f71bf5ed27ec7f8af87b3a5ea701125e6de339ba4b"
+      "sha256": "dc8dc62830578586441ddefdf057a46aac46d9efd637c3f319aff8507d560e37"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -1219,7 +1219,7 @@
     },
     {
       "path": ".githooks/pre-commit",
-      "sha256": "fd8fbf1383e81d46b3523faaa8d350b53fda0cb92a448a573eac97750bf09881",
+      "sha256": "06cdea79acc291be564de19c8e5ce66514675914a308b93dc46d7290c7ca846b",
       "executable": true
     },
     {
@@ -1229,7 +1229,7 @@
     },
     {
       "path": ".githooks/pre-push",
-      "sha256": "1616983b90dbb7e119763767af53941d38082a90a7ccf80f68d7e474bbff9351",
+      "sha256": "54529684c8e0a4f3b0cd6177742cb44a893383e23bf3b8b60a60d12e0bf95fc0",
       "executable": true
     },
     {
@@ -1267,7 +1267,7 @@
     },
     {
       "path": "docs-site/build-releases.mjs",
-      "sha256": "baa7ae9b9c391089a093de5b217ed03c265cdefc48899cbf0039d91be88db88d"
+      "sha256": "6b8e71742adb5e6bb5f9dc5cb8823ac640e044e351a9f7fec942cb91b1284555"
     },
     {
       "path": "docs-site/build.mjs",
@@ -1275,7 +1275,7 @@
     },
     {
       "path": "docs-site/docusaurus.config.mjs",
-      "sha256": "b3c276f4b59d983e9f886303c63026f431e96dd6bc6eb5753e666219d4af0884"
+      "sha256": "0f33d9bf5c94f4282babe754aa50dcc1e0de7bf0075134cbfa08403f6f84a931"
     },
     {
       "path": "docs-site/open.mjs",
@@ -1303,11 +1303,11 @@
     },
     {
       "path": "docs-site/releases.mjs",
-      "sha256": "d0ab74a5cc4cea4e7728eff4e35712f59a089ff4c9f2b81c95ce6a0221a737a3"
+      "sha256": "cef61b099e611a463439b4ae9dc86e55a8da5bf4356612d629d9a419f274fa1e"
     },
     {
       "path": "docs-site/rule-source.mjs",
-      "sha256": "a204231f19f30f8418e5f980115209862300d3831c96d7a4d38551e9c9b90cc3"
+      "sha256": "357d81d52ea6d71dc18f56682526b45f02078caacb7b8ef2c9053f08c72fd5dc"
     },
     {
       "path": "docs-site/search.mjs",
@@ -1327,7 +1327,7 @@
     },
     {
       "path": "docs-site/site-profile.mjs",
-      "sha256": "7a224b43518386afb0e2c2d0811c811d7fe0d57d683f2af15992975356d96b63"
+      "sha256": "0e03d597d9b7725ca8586c5bd9de5cd771907c2a6529f0b3b14e8d61e32d4c40"
     },
     {
       "path": "docs-site/src/components/ReleaseNotice.js",
@@ -1429,11 +1429,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "6f00985ef7f1acd6ca26121e801f5f2f7812e2aaf29fb2694ab1f2379fbba3a1"
+      "sha256": "8d0498f70da603d40b670b56fcad79d945e0986c4e77f8254fda65b95f52bf09"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "bbb20e4db304b31b99622e3c38529bc34ad96181b4bc2e635bf2a2b369e42eb8"
+      "sha256": "7b4a79c41a84049d28629d536c002597c3dd7f4e878822ad2128995458816a9b"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/precommit.test.mjs",
-      "sha256": "7788de7ceb5b5307c3f0fa12454e6c2263ae4bca229f12bac68d3cfdeb719d59"
+      "sha256": "5bc8bd25fb7ea94dcb382860605b57a75782318f7033979be091afbdabb2912e"
     },
     {
       "path": "scripts/lib/prepush.test.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "b16665ca806b341008088498f2a58933a6e0b2d3fe088bb37d31950c29bfd70a"
+      "sha256": "fccf9f5127504025b58dea11959099ca04813b37ad8d0e88fc937464a3d37f81"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

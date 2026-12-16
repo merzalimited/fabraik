@@ -810,6 +810,13 @@ test('ANTI-REGRESSION: the central product docs workflow builds only on push, wi
   assert.equal(builder?.with.repository, '${{ job.workflow_repository }}');
   assert.equal(builder?.with.ref, '${{ job.workflow_sha }}', 'the builder comes from the commit its caller pinned');
 
+  const node = build.steps.findIndex((step) => step.uses?.startsWith('actions/setup-node@'));
+  assert.ok(node >= 0, 'the job sets up Node');
+  assert.deepEqual(build.steps.slice(node + 1, node + 3), [
+    { run: 'node fabraik/scripts/gates/candidate.mjs here' },
+    { run: 'npm ci --ignore-scripts --prefix fabraik/docs-site' },
+  ], 'the builder is composed right after Node setup, then its packages are installed');
+
   const buildStep = build.steps.find((step) => step.env?.FABRAIK_DOCS_PRODUCT_ROOT !== undefined);
   assert.equal(buildStep?.env.FABRAIK_DOCS_PRODUCT_ROOT, '${{ github.workspace }}/product');
   const upload = build.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));

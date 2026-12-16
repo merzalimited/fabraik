@@ -34,9 +34,9 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { MANIFEST_PATH, honoursFileModes, parseManifest, recordIndexModes, regionText, verifyManifest } from './factory-sync.mjs';
-import { checkContained, kindOf } from './runtimes.mjs';
-import { substituteSeatSettings } from './seat-settings.mjs';
+import { MANIFEST_PATH, honoursFileModes, parseManifest, recordIndexModes, regionText, verifyManifest } from '../../src/scripts/lib/factory-sync.mjs';
+import { checkContained, kindOf } from '../../src/scripts/lib/runtimes.mjs';
+import { substituteSeatSettings } from '../../src/scripts/lib/seat-settings.mjs';
 
 const HOOKS_KEY = 'core.hooksPath';
 const HOOKS_PATH = '.githooks';

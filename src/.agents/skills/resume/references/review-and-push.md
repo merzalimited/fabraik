@@ -44,7 +44,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   - **`document`: the session reviews its own work.** The lightest tier is anchored, never judged: it is exactly a
     change whose lane route is `inert` or `seat-only`. `node scripts/job-evidence.mjs`, run as [deliver.md](deliver.md)
     says, computes the route with the lane engine and policy on the fetched `main`, a Home job's from its Home's locked
-    release and fetched `main`, never the job's own copy; it prints `Lane:` with the route, the commits, the policy and
+    release and fetched `main`, or from the engine on that `main` where the Home holds no lock, never the job's own copy; it prints `Lane:` with the route, the commits, the policy and
     any release it judged, and refuses a `--tier` below that route. Routes `inert` and `seat-only` are this tier;
     `code`, `release-notes`, `sign-off`, `no-op` and an unavailable lane are not. A change to
     `.agents/factory-settings.json` is never this tier. Route `release-notes`, a change whose every changed path is in
