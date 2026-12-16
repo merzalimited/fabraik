@@ -21,6 +21,7 @@ import {
 } from './job-evidence.mjs';
 import { assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { buildReviewDispatch } from './review-pair.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../job-evidence.mjs', import.meta.url));
 const RUN_LOG = fileURLToPath(new URL('../run-log.mjs', import.meta.url));
@@ -1705,6 +1706,26 @@ test('subprocess wire proof: an owed herdr-direct seat with no prompt.md reports
   assert.doesNotMatch(output, /no launched seat prompts/i);
 });
 
+// new behaviour: card #431's review finding: a Home review's refused preflight records its owed seats as direct-exec, and job evidence repeats that cause too.
+test('subprocess wire proof: an owed direct-exec seat with no prompt.md reports its recorded cause', () => {
+  const { dir, head, base } = makeGitFixture('owed-direct-exec-cause');
+  const attemptDir = writeValidReviewAttempt(dir, { base, head });
+  const cause = 'the installed direct-exec reviewer hook could not be executed with its expected behavior on a supporting Codex runtime';
+  for (const seat of ['reviewer', 'reviewer-supplemental']) {
+    const seatDir = join(attemptDir, seat === 'reviewer' ? 'primary' : 'supplemental');
+    for (const file of ['prompt.md', 'review.md', 'events.jsonl']) rmSync(join(seatDir, file), { force: true });
+    writeFileSync(join(seatDir, 'outcome.json'), JSON.stringify({
+      ...JSON.parse(makeOutcome({ seat, threadId: null, exitCode: null, valid: false, cause })),
+      transport: 'direct-exec', nativeVerification: 'not-run',
+    }));
+  }
+
+  const result = runFixtureCli(dir, ['--format', 'json', '--review-attempt', 'r1']);
+  const output = result.stdout + result.stderr;
+  assert.ok(output.includes(cause), `the recorded cause of an owed direct-exec seat must be reported: ${output}`);
+  assert.doesNotMatch(output, /no launched seat prompts/i);
+});
+
 test('subprocess wire proof: a direct-exec seat that exited non-zero with no review.md reports its recorded cause', () => {
   const { dir, head, base } = makeGitFixture('direct-exec-exit-cause');
   const supplemental = join(writeValidReviewAttempt(dir, { base, head }), 'supplemental');
@@ -1722,8 +1743,8 @@ test('subprocess wire proof: a direct-exec seat that exited non-zero with no rev
   assert.ok(output.includes(cause), `the recorded exit cause of a direct-exec seat must be reported: ${output}`);
 });
 
-// new behaviour: a direct-exec proof binds to a checkout only when the proof or the caller names it.
-test('inspectSeatArtifacts refuses a direct-exec proof when neither the proof nor the caller names the checkout', () => {
+/** The in-memory direct-exec seat a unit test inspects: its artifacts, its outcome with a chosen proof, and an inspector. */
+function directExecUnitFixture() {
   const attempt = 'r1';
   const physicalCwd = join(scratch, 'direct-unit-checkout');
   const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
@@ -1749,12 +1770,30 @@ test('inspectSeatArtifacts refuses a direct-exec proof when neither the proof no
   const inspect = (input) => inspectSeatArtifacts({
     attempt, seat: 'reviewer-supplemental', dir: 'supplemental', promptText, reviewText, eventsText, resultText: null, ...input,
   });
+  return { physicalCwd, expectedVerdict, outcomeText, inspect };
+}
+
+// new behaviour: a direct-exec proof binds to a checkout only when the proof or the caller names it.
+test('inspectSeatArtifacts refuses a direct-exec proof when neither the proof nor the caller names the checkout', () => {
+  const { physicalCwd, expectedVerdict, outcomeText, inspect } = directExecUnitFixture();
 
   const bound = inspect({ outcomeText: outcomeText(), expectedCwd: physicalCwd });
   assert.equal(bound.valid, true, `baseline direct-exec proof was refused: ${bound.cause}`);
   assert.deepEqual(bound.verdict, expectedVerdict);
   const unbound = inspect({ outcomeText: outcomeText({ physicalCwd: undefined }) });
   assert.equal(unbound.valid, false, 'a direct-exec proof with no checkout named by proof or caller was accepted');
+});
+
+// new behaviour: card #431's review finding: a Home direct-exec proof binds to the reviewed checkout only when the proof or the caller names it.
+test('inspectSeatArtifacts refuses a Home direct-exec proof when neither the proof nor the caller names the reviewed checkout', () => {
+  const { physicalCwd: home, outcomeText, inspect } = directExecUnitFixture();
+
+  const unbound = inspect({ outcomeText: outcomeText({ physicalCwd: home }), expectedProcessCwd: home });
+  assert.equal(unbound.valid, false, 'a Home direct-exec proof with no reviewed checkout named by proof or caller was accepted');
+  assert.ok(
+    unbound.cause?.includes('the named proof is missing its reviewed checkout or it differs from the current physical checkout'),
+    `unexpected cause: ${unbound.cause}`,
+  );
 });
 
 // new behaviour: an incomplete fresh receipt cannot take the manual legacy route.
@@ -2284,6 +2323,60 @@ test('ANTI-REGRESSION job-evidence: a Home checkout the Home admits is still adm
   assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
   const report = JSON.parse(run.stdout.slice(0, run.stdout.lastIndexOf('}') + 1));
   assert.equal(report.head, head, said(run));
+});
+
+// new behaviour: a Home job's reviewer runs at the Home root and reads the job worktree through `git -C`, so its proof
+// names the Home as the process folder and the worktree as the checkout it reviewed.
+test('ANTI-REGRESSION job-evidence: a Home job credits a direct-exec review run at its Home root for its own worktree and refuses one bound to another checkout or process folder', (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-review-', { home: {}, clone: {} });
+  const env = { ...process.env, ...lockHomeLane(git, home, base) };
+  commitNote(git, worktree);
+  const head = git(worktree, 'rev-parse', 'HEAD');
+  const attempt = 'r1';
+  // The attempt sits only in the Home's per-project worklog, where review-pair --project writes it.
+  const attemptDir = join(home, '.claude', 'worklog', 'enrolled', 'job/7-cross-review', attempt);
+  const primaryDir = join(attemptDir, 'primary');
+  mkdirSync(primaryDir, { recursive: true });
+  const prompt = buildReviewDispatch({
+    seat: 'reviewer', issue: 7, base: git(worktree, 'merge-base', 'origin/main', 'HEAD'), head, outDir: attemptDir,
+    peerDir: join(attemptDir, 'supplemental'), plan: join(home, '.claude', 'worklog', 'enrolled', 'job-7-plan.md'),
+    pending: 'nothing', checkout: longRealpath(worktree),
+  });
+  const review = `${JSON.stringify({ findings: [], dismissed: [], failure_trace: 'Traced the Home review path.' })}\n\n${DONE}\n`;
+  const threadId = '01a2310c-0100-7000-8000-000000000009'; // 2026-12-01T10:00:00.000Z, makeOutcome's launch instant
+  const events = [
+    { type: 'thread.started', thread_id: threadId },
+    { type: 'turn.started' },
+    { type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: review } },
+    { type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 3 } },
+  ].map((event) => JSON.stringify(event)).join('\n') + '\n';
+  writeFiles(primaryDir, { 'prompt.md': prompt, 'review.md': review, 'events.jsonl': events });
+  const model = 'gpt-6.2-sol';
+  const effort = 'high';
+  const runBoundTo = ({ physicalCwd, checkout }) => {
+    writeFileSync(join(primaryDir, 'outcome.json'), JSON.stringify({
+      ...JSON.parse(makeOutcome({ threadId })), model, effort, transport: 'direct-exec', nativeVerification: 'verified',
+      nativeProof: {
+        version: 2, transport: 'direct-exec', attempt, threadId, role: 'reviewer', model, effort, physicalCwd, checkout,
+        reviewSha256: sha256(review), promptSha256: sha256(prompt), eventsSha256: sha256(events),
+      },
+    }));
+    return runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'code', '--review-attempt', attempt], '', env);
+  };
+
+  const credited = runBoundTo({ physicalCwd: longRealpath(home), checkout: longRealpath(worktree) });
+  assert.equal(credited.status, EXIT_OK, said(credited));
+  assert.deepEqual(JSON.parse(credited.stdout).review.seats.map(({ seat, runtime, verificationState }) => ({ seat, runtime, verificationState })),
+    [{ seat: 'reviewer', runtime: 'codex', verificationState: 'valid' }], said(credited));
+
+  for (const [label, binding] of /** @type {const} */ ([
+    ['another checkout', { physicalCwd: longRealpath(home), checkout: longRealpath(clone) }],
+    ['a process folder other than the Home', { physicalCwd: longRealpath(worktree), checkout: longRealpath(worktree) }],
+  ])) {
+    const refused = runBoundTo(binding);
+    assert.equal(refused.status, EXIT_INVALID, `a Home review bound to ${label} was credited: ${said(refused)}`);
+    assert.match(refused.stderr, /r1\/reviewer\b.*invalid standalone Codex proof.*checkout/i, label);
+  }
 });
 
 // Fixtures for `--pre-review`: a worklog of one mutation triplet (pass, red, restored on lines 1 to 3) and a declaration file.
@@ -2924,4 +3017,65 @@ test('ANTI-REGRESSION pre-review: a HEAD that moves after the lane pins it exits
   assert.equal(result.status, EXIT_INVALID, report);
   assert.match(result.stderr, /HEAD moved/, report);
   assert.ok(!result.lines.includes('pre-review: ready'), report);
+});
+
+// new behaviour, corrupt input: a Home job's project is untrusted, so a strategy it commits as a symbolic link could
+// point the read at any file on the machine.
+test("ANTI-REGRESSION job-evidence: a Home job's pre-review reads its testing strategy from the pinned head and refuses a committed symlink", {
+  skip: process.platform === 'win32' && 'a committed symbolic link needs a capability Windows may not grant',
+}, (t) => {
+  const { base, home, worktree, git } = homeJob(t, 'home-strategy-link-', { home: {}, clone: {} });
+  const env = { ...process.env, ...lockHomeLane(git, home, base) };
+  // The linked file sits outside the worktree and owes the script suite on every change.
+  const outside = join(base, 'outside-strategy.md');
+  writeFileSync(outside, convergenceStrategy([ALWAYS_SCRIPTS]));
+  writeFiles(worktree, { 'scripts/lib/feature.mjs': 'export const value = 1;\n' });
+  mkdirSync(join(worktree, 'docs'));
+  symlinkSync(outside, join(worktree, STRATEGY_PATH));
+  git(worktree, 'add', 'scripts/lib/feature.mjs', STRATEGY_PATH);
+  git(worktree, 'commit', '-q', '-m', 'linked strategy');
+  assert.match(git(worktree, 'ls-tree', 'HEAD', '--', STRATEGY_PATH), /^120000 /, 'the strategy is committed as a symbolic link');
+
+  const marker = join(base, 'opened');
+  const preload = join(base, 'observe.cjs');
+  writeFileSync(preload, `
+const fs = require('node:fs');
+for (const method of ['openSync', 'readFileSync']) {
+  const original = fs[method];
+  fs[method] = (file, ...args) => {
+    const result = original(file, ...args);
+    if (typeof file === 'string' && fs.realpathSync(file) === ${JSON.stringify(outside)}) fs.appendFileSync(${JSON.stringify(marker)}, method + '\\n');
+    return result;
+  };
+}
+require('node:module').syncBuiltinESMExports();
+`);
+  // The observer sees a read through the link, so its silence below is evidence.
+  const control = spawnSync(process.execPath, ['--require', preload, '-e', 'require("node:fs").readFileSync(process.argv[1])', join(worktree, STRATEGY_PATH)]);
+  assert.equal(control.status, 0, String(control.stderr));
+  assert.match(readFileSync(marker, 'utf8'), /readFileSync/);
+  writeFileSync(marker, '');
+
+  const run = runCli(worktree, ['--pre-review', '--evidence', 'none'], preload, env);
+
+  assert.equal(run.status, EXIT_INVALID, said(run));
+  assert.match(run.stderr, /\b120000\b/, said(run));
+  assert.equal(readFileSync(marker, 'utf8'), '', 'the linked file outside the worktree is never opened');
+  assert.doesNotMatch(run.stdout, /`npm run test:scripts`: owed/, said(run));
+});
+
+// new behaviour: a Home job's project is untrusted, so the checks its pre-review owes come from the strategy committed at
+// the pinned head, never from an uncommitted copy on disk that drops one.
+test("ANTI-REGRESSION job-evidence: a Home job's pre-review owes the checks its committed testing strategy names, not those of the uncommitted copy on disk", (t) => {
+  const { base, home, worktree, git } = homeJob(t, 'home-strategy-live-', { home: {}, clone: {} });
+  const env = { ...process.env, ...lockHomeLane(git, home, base) };
+  writeFiles(worktree, { 'scripts/lib/feature.mjs': 'export const value = 1;\n', [STRATEGY_PATH]: convergenceStrategy([ALWAYS_SCRIPTS]) });
+  git(worktree, 'add', 'scripts/lib/feature.mjs', STRATEGY_PATH);
+  git(worktree, 'commit', '-q', '-m', 'strategy owing the script suite');
+  assert.match(git(worktree, 'ls-tree', 'HEAD', '--', STRATEGY_PATH), /^100644 /, 'the strategy is committed as a regular file');
+  writeFileSync(join(worktree, STRATEGY_PATH), convergenceStrategy([]));
+
+  const run = runCli(worktree, ['--pre-review', '--evidence', 'none'], '', env);
+
+  assert.match(run.stdout, /`npm run test:scripts`: owed/, said(run));
 });

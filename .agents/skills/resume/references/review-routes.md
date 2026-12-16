@@ -93,7 +93,8 @@ node scripts/review-pair.mjs --issue <n> --attempt <fresh-name> --writer codex -
 ```
 
 Read the runner's validated primary outcome from the new attempt. Keep the original supplemental output private
-and give the retry only the frozen shared inputs.
+and give the retry only the frozen shared inputs. A Home job runs this from the Home root with `--project <name>`
+added, as [Job under a home](home-job.md) says.
 
 When the runner is unavailable, use a fresh [verified private reservation](codex.md#private-attempt-reservation) for
 the manual primary retry on the same frozen inputs. The `plan-reviewer` and `security-reviewer` use this manual
@@ -295,6 +296,8 @@ Where `.agents/factory-settings.json` sets `"supplementalReviewer": { "runtime":
 The `fabraik-guard` plugin's git guard also runs in the supplemental review and decides nothing else.
 
 For the normal pair, the [review runner](../../cross-review/SKILL.md#run-the-pair) launches and validates this seat.
+A Home job's manual policy prefixes each allowed read with `git -C <worktree>`, as
+[Job under a home](home-job.md) says.
 For manual fallback, launch `agy` non-interactively with terminal sandboxing, slash commands disabled and a
 session-only permission policy that allows read-only git inspection and a read-only mount of the repository's git
 common directory, and denies direct file writes, peer-folder file reads and external MCP/URL tools (known limit:

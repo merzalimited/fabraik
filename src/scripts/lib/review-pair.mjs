@@ -2,8 +2,13 @@
 // (Codex, Claude via --writer codex, and optional Antigravity), and validates each output.
 //
 // Exit 0: every selected seat is valid. Exit 1: a seat is invalid or a read or launch failed. Exit 2: bad
-// usage, a Home job worktree, a dirty tree, owed or invalid pre-review evidence, an unsafe or existing attempt path or a malformed
-// seat/settings file, with nothing launched.
+// usage, a run inside a Home's enrolled clone or its job worktree, a `--project` run the Home does not admit, a dirty
+// tree, owed or invalid pre-review evidence, an unsafe or existing attempt path or a malformed seat/settings file, with
+// nothing launched.
+//
+// --project <name>, run from a Home's root checkout, reviews that project's job worktree for --issue: every read of it
+// is `git -C <worktree>` from the Home root, every reviewer starts at the Home root on the Home's seats, the attempt is
+// written under the Home's worklog for the project, and no job history is recorded.
 //
 // Before any attempt folder it prints `job-evidence --pre-review --evidence <file|none> --pending <text>`'s report
 // and refuses while the evidence is owed.
@@ -27,8 +32,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReceipt, worklogFileName } from '../run-log.mjs';
 import { longRealpath } from './factory-sync.mjs';
-import { homeJobOf } from './home-project.mjs';
+import { admittedHomeJob, enrolledClone, homeJobOf, listedProjects, portableProjectName, readJobPolicy } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
+import { trustedGitEnv } from './lane/command.mjs';
 import { authorizedClaudeReviewFallback, readFetchedSettings } from './merge-evidence.mjs';
 import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
 import { resolveSqliteHome, verifyDirectNativeReview, verifyNativeReview } from './review-pair-native.mjs';
@@ -40,7 +46,8 @@ import { cardRef } from './tracker.mjs';
 
 export const REVIEW_PAIR_USAGE =
   'usage: node scripts/review-pair.mjs --issue <n> --attempt <name> --plan <file> --pending <text> --settled <file|none> --evidence <file|none>\n' +
-  '                                   [--card <file>] [--context <file>] [--seats both|primary|supplemental] [--writer claude|codex] [--claude-fallback]';
+  '                                   [--card <file>] [--context <file>] [--seats both|primary|supplemental] [--writer claude|codex] [--claude-fallback]\n' +
+  '                                   [--project <name>]';
 
 const SEATS = [
   { seat: 'reviewer', dir: 'primary' },
@@ -71,41 +78,44 @@ export function launchArgs({ model, effort, resultPath }) {
     '-c', 'agents.max_depth=2', '-s', 'read-only', '--skip-git-repo-check', '--json', '-o', resultPath, '-C', '.', '-'];
 }
 
-const ANTIGRAVITY_READ_COMMANDS = Object.freeze([
-  'command(git diff)',
-  'command(git show)',
-  'command(git log)',
-  'command(git status)',
-  'command(git rev-parse)',
-  'command(git merge-base)',
-  'command(git ls-files)',
-  'command(git ls-tree)',
-]);
+const ANTIGRAVITY_READS = Object.freeze(['diff', 'show', 'log', 'status', 'rev-parse', 'merge-base', 'ls-files', 'ls-tree']);
+// The reads that would otherwise run a configured external diff or text conversion from the project.
+const CONTENT_READS = new Set(['diff', 'show', 'log']);
+const CONTENT_FLAGS = '--no-ext-diff --no-textconv';
+
+// `path` in POSIX single quotes, as the prompt and the Antigravity allow list both name the reviewed worktree.
+const shellQuoted = (path) => `'${path.replaceAll("'", "'\\''")}'`;
 
 /**
  * Session-only permission policy for Antigravity reviews: allows read-only git inspection commands and a read-only
  * mount of the git common directory, which sandboxed git needs in a linked worktree, and denies file-write/edit
- * tools, external URL/MCP actuation and file reads of the peer folder.
+ * tools, external URL/MCP actuation and file reads of the peer folder. With `checkout`, a Home review's project
+ * worktree, each read is allowed only as `git -C <checkout>`, its content reads with external diff and text
+ * conversion off.
  * Known limit: sandboxed shell commands still have workspace access; this policy bounds Antigravity's
  * direct file/MCP/URL tools and unsandboxed command allowlist.
  * @param {string} gitCommonDir
  * @param {string} [peerDir]
+ * @param {string} [checkout]
  */
-function antigravitySettings(gitCommonDir, peerDir) {
+function antigravitySettings(gitCommonDir, peerDir, checkout) {
   const deny = ['write_file(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)'];
   if (peerDir) deny.splice(1, 0, `read_file(${peerDir})`);
-  return { permissions: { allow: [...ANTIGRAVITY_READ_COMMANDS, `read_file(${gitCommonDir})`], deny } };
+  const reads = ANTIGRAVITY_READS.map((read) => checkout
+    ? `command(git -C ${shellQuoted(checkout)} ${read}${CONTENT_READS.has(read) ? ` ${CONTENT_FLAGS}` : ''})`
+    : `command(git ${read})`);
+  return { permissions: { allow: [...reads, `read_file(${gitCommonDir})`], deny } };
 }
 
 /**
  * Antigravity (`agy`) argv for a sandboxed, non-interactive review with tool-level write/peer denies and a
  * read-only mount of the git common directory.
- * @param {{ model: string, prompt: string, gitCommonDir: string, peerDir?: string }} input
+ * @param {{ model: string, prompt: string, gitCommonDir: string, peerDir?: string, checkout?: string }} input
  */
-export function antigravityArgs({ model, prompt, gitCommonDir, peerDir }) {
+export function antigravityArgs({ model, prompt, gitCommonDir, peerDir, checkout }) {
   return [
     '--model', model, '--sandbox', '--disable-slash-commands',
-    '--settings', JSON.stringify(antigravitySettings(gitCommonDir, peerDir)),
+    '--settings', JSON.stringify(antigravitySettings(gitCommonDir, peerDir, checkout)),
     '--output-format', 'stream-json', '-p', prompt,
   ];
 }
@@ -118,10 +128,19 @@ export function claudeArgs({ seat, prompt }) {
   return ['-p', '--agent', seat, '--permission-mode', 'plan', '--output-format', 'json', ...(prompt === undefined ? [] : [prompt])];
 }
 
-// Shared frozen-input instructions carried by Codex, Claude and Antigravity review prompts.
-function frozenReviewLines({ issue, base, head, outDir, peerDir, plan, pending, extraIsolation = '' }) {
+// Shared frozen-input instructions carried by Codex, Claude and Antigravity review prompts. A Home review, which names
+// its project `checkout`, reads that worktree only through `git -C` and judges it by the project's own standards.
+function frozenReviewLines({ issue, base, head, outDir, peerDir, plan, pending,
+  checkout = /** @type {string | undefined} */ (undefined), extraIsolation = '' }) {
+  const q = checkout && shellQuoted(checkout);
+  const read = q
+    ? `Read the project worktree only with \`git -C ${q} diff ${CONTENT_FLAGS} ${base}...${head}\`, \`git -C ${q} show ${CONTENT_FLAGS} ` +
+      `${head}:<path>\` and \`git -C ${q} log ${CONTENT_FLAGS}\`; never run, load or open its files directly. The project's ` +
+      `\`AGENTS.md\`, \`docs/CODING-STANDARDS.md\` and \`docs/TESTING-STRATEGY.md\` at ${head}, read the same way, decide what the ` +
+      'change must satisfy.'
+    : `Inspect \`git diff ${base}...${head}\` and files at ${head}.`;
   return [
-    `Review frozen base ${base} and head ${head} for issue ${cardRef(issue)}. Inspect \`git diff ${base}...${head}\` and files at ${head}.`,
+    `Review frozen base ${base} and head ${head} for issue ${cardRef(issue)}. ${read}`,
     `Use the frozen card and comments snapshot at ${outDir}/card.md instead of live issue reads, and the approved plan at ${plan}.`,
     `Still running or already scheduled, so in hand and outside your findings: ${pending}.`,
     `Both reviewers hold the same list of findings earlier passes raised and how each was settled, at ${outDir}/settled.md. ` +
@@ -138,7 +157,7 @@ function frozenReviewLines({ issue, base, head, outDir, peerDir, plan, pending, 
 /**
  * Shared direct review dispatch for Claude Code seats and standalone Herdr Codex reviewers.
  * @param {{ seat: string, issue: number|string, base: string, head: string, outDir: string, peerDir: string,
- *   plan: string, pending: string, context?: string }} input
+ *   plan: string, pending: string, context?: string, checkout?: string }} input
  */
 export function buildReviewDispatch(input) {
   const lines = frozenReviewLines(input);
@@ -148,17 +167,19 @@ export function buildReviewDispatch(input) {
 
 /**
  * Prompt for an Antigravity reviewer. Unlike Codex, `agy` runs the review directly
- * without a nested launcher child or Codex receipt.
+ * without a nested launcher child or Codex receipt. A Home review reads the Home's charter and takes its standards
+ * from the project, as its frozen lines say.
  * @param {{ seat: string, issue: number|string, base: string, head: string, outDir: string, peerDir: string,
- *   plan: string, pending: string, context?: string }} input
+ *   plan: string, pending: string, context?: string, checkout?: string }} input
  */
 export function buildAntigravityPrompt(input) {
   const primary = input.seat === 'reviewer';
   const lines = [
     `You are the ${primary ? 'primary' : 'independent supplemental'} reviewer (\`${input.seat}\`). Work read-only; report findings and do not edit files.`,
-    'Read `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`, `.claude/agents/reviewer.md` (apply its charter body, ' +
-      'review lenses and output contract), and the full Surfaces table and standing security guarantees at the end of `AGENTS.md` ' +
-      '(in case auto-load truncated the tail of `AGENTS.md`).',
+    input.checkout ? 'Read `.claude/agents/reviewer.md` (apply its charter body, review lenses and output contract).'
+      : 'Read `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`, `.claude/agents/reviewer.md` (apply its charter body, ' +
+        'review lenses and output contract), and the full Surfaces table and standing security guarantees at the end of `AGENTS.md` ' +
+        '(in case auto-load truncated the tail of `AGENTS.md`).',
     ...frozenReviewLines({ ...input, extraIsolation: primary ? '' : 'Choose your own failure scenario independently of the primary reviewer. ' }),
   ];
   if (input.context) lines.push(input.context);
@@ -236,8 +257,13 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** @type {NodeJS.ProcessEnv | undefined} */
+let trustedEnv;
+// Every Git call runs with the inherited variables that would select another repository cleared, computed once.
+const gitEnv = () => (trustedEnv ??= trustedGitEnv(process.env));
+
 function git(cwd, ...args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  return execFileSync('git', args, { cwd, env: gitEnv(), encoding: 'utf8' }).trim();
 }
 
 function parseArguments(args) {
@@ -247,16 +273,64 @@ function parseArguments(args) {
       issue: { type: 'string' }, attempt: { type: 'string' }, plan: { type: 'string' }, pending: { type: 'string' },
       settled: { type: 'string' }, evidence: { type: 'string' }, context: { type: 'string' }, card: { type: 'string' }, seats: { type: 'string', default: 'both' },
       writer: { type: 'string', default: 'claude' }, 'claude-fallback': { type: 'boolean', default: false },
+      project: { type: 'string' },
     } }));
   } catch (error) {
     throw new UsageError(`${messageOf(error)}\n${REVIEW_PAIR_USAGE}`);
   }
-  const { issue, attempt, plan, pending, settled, evidence, context, card, seats, writer } = values;
+  const { issue, attempt, plan, pending, settled, evidence, context, card, seats, writer, project } = values;
   const valid = issue && (card !== '' && /^[1-9]\d*$/.test(issue) && Number.isSafeInteger(Number(issue))) && attempt && /^[\w][\w.-]*$/.test(attempt) && plan && pending && settled && evidence
     && ['both', 'primary', 'supplemental'].includes(seats)
-    && ['claude', 'codex'].includes(writer);
+    && ['claude', 'codex'].includes(writer)
+    && (project === undefined || portableProjectName(project));
   if (!valid) throw new UsageError(REVIEW_PAIR_USAGE);
-  return { issue, attempt, plan, pending, settled, evidence, context, card, seats, writer, claudeFallback: values['claude-fallback'] };
+  return { issue, attempt, plan, pending, settled, evidence, context, card, seats, writer, project, claudeFallback: values['claude-fallback'] };
+}
+
+const HOME_ROUTE_REFUSAL = "a Home job's reviewers run from the Home root as home-job.md's Cross-family reviewers says; nothing was launched from the project checkout";
+
+/**
+ * Where a review reads and writes. A run inside an enrolled clone or any worktree of one is refused, since a reviewer
+ * started there loads the project's configuration. Without --project the checkout is `cwd` and the worklog its own.
+ * With it, `cwd` must be a Home's physical root checkout, and the checkout is the job worktree
+ * `<home>/worktrees/<name>/job-<issue>` the Home admits, on exactly `job/<issue>`, whose worklog is the Home's for the
+ * project. Every refusal is a UsageError.
+ * @param {string} cwd @param {{ project?: string, issue: string }} options @param {NodeJS.ProcessEnv} env
+ * @returns {{ checkout: string, worklog: string, homeJob: import('./home-project.mjs').HomeJob | null }}
+ */
+function reviewTarget(cwd, { project, issue }, env) {
+  try {
+    // Each path is exactly the line git printed, since a POSIX path may end in a space.
+    const place = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel', '--path-format=absolute', '--git-common-dir'],
+      { cwd, env, encoding: 'utf8' }).split(process.platform === 'win32' ? /\r?\n/ : '\n');
+    if (place.pop() !== '' || place.length !== 2 || place.some((path) => !isAbsolute(path))) {
+      throw new Error(`the checkout at ${cwd} could not be located`);
+    }
+    const [top, commonDir] = place.map((path) => longRealpath(path));
+    if (homeJobOf(top, undefined, env)
+      || enrolledClone(dirname(commonDir), (home) => readJobPolicy({ cwd: home, home, env }).runtimes)) {
+      throw new UsageError(HOME_ROUTE_REFUSAL);
+    }
+    if (project === undefined) return { checkout: cwd, worklog: join(longRealpath(cwd), '.claude', 'worklog'), homeJob: null };
+    if (longRealpath(cwd) !== cwd || top !== cwd || commonDir !== join(cwd, '.git') || listedProjects(cwd) === null) {
+      throw new UsageError("--project runs only from a Home's root checkout");
+    }
+    const homeJob = admittedHomeJob(join(cwd, 'worktrees', project, `job-${issue}`), env);
+    if (!homeJob || longRealpath(homeJob.home) !== cwd || homeJob.entry.name !== project) {
+      throw new UsageError(`the Home at ${cwd} admits no job worktree of ${project} for ${cardRef(issue)}`);
+    }
+    requireJobBranch(homeJob.worktree, git(cwd, '-C', homeJob.worktree, 'branch', '--show-current'), issue);
+    return { checkout: homeJob.worktree, worklog: homeJob.worklog, homeJob };
+  } catch (error) {
+    throw error instanceof UsageError ? error : new UsageError(messageOf(error));
+  }
+}
+
+// The branch names the attempt folder, so a Home review reads only the card's own branch, at admission and at freezing.
+function requireJobBranch(worktree, branch, issue) {
+  if (branch !== `job/${issue}`) {
+    throw new UsageError(`the job worktree ${worktree} is on ${branch || 'no branch'}, not job/${issue}`);
+  }
 }
 
 function readInput(file, what) {
@@ -299,7 +373,8 @@ function within(root, path) {
   return subpath === '' || (!isAbsolute(subpath) && subpath !== '..' && !subpath.startsWith(`..${sep}`));
 }
 
-function boundedRead(program, args, { cwd, env = process.env }) {
+// Only Git reads take the default environment; every other program is given its own.
+function boundedRead(program, args, { cwd, env = gitEnv() }) {
   return execFileSync(program, args, { cwd, env, encoding: 'buffer', timeout: DIRECT_PREFLIGHT_MS,
     killSignal: 'SIGKILL', maxBuffer: PREFLIGHT_BYTES, stdio: ['ignore', 'pipe', 'ignore'] });
 }
@@ -533,12 +608,12 @@ function verifyDirectHookTrustArgs(args, root, parse) {
  * The physical git common directory of `cwd`. The path becomes a read grant, so it must be exactly the directory git
  * named: git ends its output with one LF, and only on Windows, where a path cannot hold a carriage return, is a CR
  * before it stripped, while a POSIX path may end in CR or space and both belong to it. Undecodable, blank, relative or
- * byte-order-marked output would grant a different directory and throws.
- * @param {string} cwd
+ * byte-order-marked output would grant a different directory and throws. Git runs from `from`.
+ * @param {string} cwd @param {string} [from]
  */
-function gitCommonDirectory(cwd) {
+function gitCommonDirectory(cwd, from = cwd) {
   const reported = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-    .decode(boundedRead('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd }))
+    .decode(boundedRead('git', ['-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: from }))
     .replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '');
   if (!isAbsolute(reported)) throw new Error();
   return longRealpath(reported);
@@ -546,13 +621,17 @@ function gitCommonDirectory(cwd) {
 
 /**
  * The git common directory an Antigravity launch may read. Refuses one that cannot be read, and one containing `*`,
- * which an Antigravity read rule treats as a wildcard that would widen the grant to every file.
- * @param {string} cwd
+ * which an Antigravity read rule treats as a wildcard that would widen the grant to every file. A Home review reads
+ * its project `homeCheckout`'s, and that worktree, which each allowed read names, is refused on the same ground.
+ * @param {string} cwd @param {string} [homeCheckout]
  */
-function antigravityGitCommonDir(cwd) {
+function antigravityGitCommonDir(cwd, homeCheckout) {
+  if (homeCheckout?.includes('*')) {
+    throw new Error(`the job worktree ${homeCheckout} contains *, which an Antigravity read rule treats as a wildcard`);
+  }
   let dir;
   try {
-    dir = gitCommonDirectory(cwd);
+    dir = gitCommonDirectory(homeCheckout ?? cwd, cwd);
   } catch {
     throw new Error('the git common directory cannot be read for the Antigravity read-only rule');
   }
@@ -746,19 +825,20 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
 /**
  * Prepares a seat to run `codex exec` directly under its committed read-only sandbox where no Herdr binding applies.
  * The one command PATH gives the job runs every native call; there is no foreground process image to bind. The seat
- * writes only into its reserved worklog folder; the native index is the pinned one.
- * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>}} input
+ * writes only into its reserved worklog folder; the native index is the pinned one. With `homeRoot`, `cwd` is the Home
+ * root checkout the caller has verified, whose committed hook and seats the reviewer runs on.
+ * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>, homeRoot?: boolean}} input
  * @param {{platform?: NodeJS.Platform, commandOnPath?: (name: string) => NativeCommand | null,
  *   listHooks?: typeof directHookList, listMcp?: typeof mcpInventory, runSync?: RunSync}} [dependencies]
  */
-export async function prepareDirectExec({ cwd, issue, seat, requested }, {
+export async function prepareDirectExec({ cwd, issue, seat, requested, homeRoot = false }, {
   platform = process.platform, commandOnPath: resolveCommand = commandOnPath, listHooks = directHookList,
   listMcp = mcpInventory, runSync = spawnSync,
 } = {}) {
   let cause = 'the exact registered job checkout could not be verified';
   const step = (next) => { cause = next; };
   try {
-    const { root } = await registeredJobCheckout(cwd, issue);
+    const root = homeRoot ? cwd : (await registeredJobCheckout(cwd, issue)).root;
 
     cause = 'the installed integration hook or reviewer charter differs or cannot be read';
     if (!SEATS.some((entry) => entry.seat === seat)) throw new Error();
@@ -772,8 +852,10 @@ export async function prepareDirectExec({ cwd, issue, seat, requested }, {
     cause = 'the physical native Codex home or SQLite index could not be pinned';
     const { codexHome, sqliteHome, indexPath } = nativeIndex(new Set([cwd]));
 
+    // A Home review's seat starts with the inherited variables that would select another repository cleared.
     /** @type {NodeJS.ProcessEnv} */
-    const env = { ...process.env, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome, FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
+    const env = { ...(homeRoot ? gitEnv() : process.env), CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome,
+      FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
     for (const name of HOOK_ENV_UNSET) delete env[name];
     const options = { cwd, env };
     const flags = [...DIRECT_REVIEWER_FLAGS, '-c', `sqlite_home=${tomlString(sqliteHome)}`,
@@ -903,13 +985,15 @@ async function launchDirect(entry, direct, attempt, snapshots) {
 }
 
 /**
- * A bound Herdr seat whose preflight refused stays owed with that cause: nothing launches on any other transport.
+ * A bound Herdr seat, or a Home review's direct-exec seat, whose preflight refused stays owed with that cause on its
+ * `transport`: nothing launches on any other transport.
  * @param {{ seat: string, dir: string, runtime: string }} entry
  * @param {ReturnType<typeof seatSettings>} requested @param {string} cause
+ * @param {'herdr-direct' | 'direct-exec'} [transport]
  */
-function owedDirect({ seat, dir, runtime }, requested, cause) {
+function owedDirect({ seat, dir, runtime }, requested, cause, transport = 'herdr-direct') {
   return { seat, dir, runtime, model: requested.model, requested, direct: null, terminal: null, exitCode: null,
-    launchedAt: null, exitedAt: null, spawnError: cause, transport: /** @type {const} */ ('herdr-direct') };
+    launchedAt: null, exitedAt: null, spawnError: cause, transport };
 }
 
 /** @param {Awaited<ReturnType<typeof launchDirect>>} exit */
@@ -967,11 +1051,12 @@ function verifyStandaloneReview(exit, { transport, events, review, prompt, chart
 }
 
 /**
- * Proves a `direct-exec` review from the files Codex wrote into the seat folder, bound to the physical checkout.
+ * Proves a `direct-exec` review from the files Codex wrote into the seat folder, bound to the physical checkout, and
+ * for a Home review to the project worktree `homeCheckout` it read.
  * @param {Awaited<ReturnType<typeof launch>> & { transport: 'direct-exec', direct: DirectExecContext }} exit
- * @param {string} seatDir @param {string} attempt
+ * @param {string} seatDir @param {string} attempt @param {string} [homeCheckout]
  */
-function saveDirectExecReview(exit, seatDir, attempt) {
+function saveDirectExecReview(exit, seatDir, attempt, homeCheckout) {
   if (exit.spawnError || exit.exitCode !== 0) {
     return { cause: exit.spawnError ?? `the codex exit status was ${exit.exitCode}`, threadId: null, proof: null };
   }
@@ -979,7 +1064,8 @@ function saveDirectExecReview(exit, seatDir, attempt) {
     const verified = verifyStandaloneReview({ ...exit, attempt }, { transport: 'direct-exec', events: readFileSync(join(seatDir, 'events.jsonl')),
       review: readFileSync(join(seatDir, 'review.md')), prompt: Buffer.from(exit.promptText), charter: exit.direct.charter,
       permissionProfile: READ_ONLY_PROFILE });
-    return verified.proof ? { ...verified, proof: { ...verified.proof, physicalCwd: exit.direct.cwd } } : verified;
+    return verified.proof ? { ...verified, proof: { ...verified.proof, physicalCwd: exit.direct.cwd,
+      ...(homeCheckout ? { checkout: homeCheckout } : {}) } } : verified;
   } catch {
     return { cause: 'the direct-exec review artifacts could not be read', threadId: null, proof: null };
   }
@@ -988,7 +1074,10 @@ function saveDirectExecReview(exit, seatDir, attempt) {
 /** @typedef {NonNullable<Awaited<ReturnType<typeof prepareDirectExec>>['context']>} DirectExecContext */
 
 // Starts one launcher, or a prepared `direct-exec` reviewer, and returns the promise of its exit; nothing is awaited here.
+// A Home review's seats start at the Home root, with the inherited variables that would select another repository
+// cleared, reading its project worktree `homeCheckout` only through `git -C`.
 function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd, gitCommonDir,
+  homeCheckout = /** @type {string | undefined} */ (undefined),
   expectedDispatch = /** @type {string | undefined} */ (undefined),
   requested = /** @type {ReturnType<typeof seatSettings> | null | undefined} */ (undefined),
   direct = /** @type {DirectExecContext | null} */ (null) }) {
@@ -999,8 +1088,9 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
   const physicalCwd = runtime === 'codex' ? longRealpath(cwd) : undefined;
   const isWindows = process.platform === 'win32';
   const promptOnStdin = runtime === 'codex' || (isWindows && runtime === 'claude');
-  const args = direct ? [...direct.flags, 'exec', '-s', 'read-only', '--skip-git-repo-check', '--json', '-o', resultPath, '-C', direct.cwd, '-']
-    : runtime === 'antigravity' ? antigravityArgs({ model: settings.model, prompt: promptText, gitCommonDir, peerDir })
+  const args = direct ? [...direct.flags, 'exec', '-s', 'read-only', '--skip-git-repo-check', '--json', '-o', resultPath,
+    '-C', homeCheckout ? '.' : direct.cwd, '-']
+    : runtime === 'antigravity' ? antigravityArgs({ model: settings.model, prompt: promptText, gitCommonDir, peerDir, checkout: homeCheckout })
       : runtime === 'claude' ? claudeArgs({ seat, prompt: promptOnStdin ? undefined : promptText })
         : launchArgs({ ...settings, resultPath });
   const fds = [
@@ -1023,7 +1113,7 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
       const command = direct ? direct.command : isWindows ? commandOnPath(name) : { file: name, prefix: [] };
       if (command) {
         child = spawn(command.file, [...command.prefix, ...args], {
-          cwd: physicalCwd, env: direct?.env, stdio: promptOnStdin ? fds : ['ignore', ...fds],
+          cwd: physicalCwd, env: direct?.env ?? (homeCheckout ? gitEnv() : undefined), stdio: promptOnStdin ? fds : ['ignore', ...fds],
         });
       }
     } catch (error) {
@@ -1061,10 +1151,9 @@ export async function main(args = process.argv.slice(2), {
   let directRoot;
   try {
     const options = parseArguments(args);
-    // A reviewer launched in a Home job's project checkout would load the project's configuration, not the Home's.
-    if (homeJobOf(cwd)) {
-      throw new UsageError("a Home job's reviewers run from the Home root as home-job.md's Cross-family reviewers says; nothing was launched from the project checkout");
-    }
+    const { checkout, worklog, homeJob } = reviewTarget(cwd, options, gitEnv());
+    // Set only for a Home review, whose project worktree every read names.
+    const homeCheckout = homeJob ? checkout : undefined;
     const selected = SEATS.filter(({ dir }) => options.seats === 'both' || options.seats === dir);
     const peerFamily = options.writer === 'codex' ? 'claude' : 'codex';
     let settings;
@@ -1138,18 +1227,22 @@ export async function main(args = process.argv.slice(2), {
       return { ...entry, runtime: 'codex', settings: launcherSettings(requested, primary), requested };
     });
 
-    if (git(cwd, 'status', '--porcelain') !== '') {
+    // Every freeze read names the reviewed checkout and runs from `cwd`; a Home review takes no index lock in the project.
+    const frozen = (...readArgs) => git(cwd, '-C', checkout, ...readArgs);
+    if (frozen(...(homeJob ? ['--no-optional-locks'] : []), 'status', '--porcelain') !== '') {
       throw new UsageError('the tree is dirty: commit or discard uncommitted changes before a review');
     }
     const preReview = spawnSync(process.execPath, [fileURLToPath(new URL('../job-evidence.mjs', import.meta.url)), '--pre-review',
-      `--evidence=${options.evidence === 'none' ? 'none' : resolve(cwd, options.evidence)}`, `--pending=${options.pending}`], { cwd, encoding: 'utf8' });
+      `--evidence=${options.evidence === 'none' ? 'none' : resolve(cwd, options.evidence)}`, `--pending=${options.pending}`],
+    { cwd: checkout, env: gitEnv(), encoding: 'utf8' });
     if (preReview.stdout) output.log(preReview.stdout.trimEnd());
     if (preReview.error || preReview.status !== 0) {
       throw new UsageError(preReview.error ? messageOf(preReview.error) : preReview.stderr.trimEnd() || 'pre-review evidence is owed');
     }
-    const branch = git(cwd, 'branch', '--show-current');
+    const branch = frozen('branch', '--show-current');
+    if (homeJob) requireJobBranch(checkout, branch, options.issue);
     const physicalCwd = longRealpath(cwd);
-    const outDir = join(physicalCwd, '.claude', 'worklog', `${branch}-cross-review`, options.attempt);
+    const outDir = join(worklog, `${branch}-cross-review`, options.attempt);
     if (existsSync(outDir)) throw new UsageError(`the attempt folder ${outDir} exists: name a new attempt`);
     /** @type {string | null} */
     let claudeFallbackPeerDir = null;
@@ -1173,9 +1266,9 @@ export async function main(args = process.argv.slice(2), {
       }
     }
 
-    const base = git(cwd, 'merge-base', 'origin/main', 'HEAD');
-    const head = git(cwd, 'rev-parse', 'HEAD');
-    const gitCommonDir = launchers.some(({ runtime }) => runtime === 'antigravity') ? antigravityGitCommonDir(cwd) : null;
+    const base = frozen('merge-base', 'origin/main', 'HEAD');
+    const head = frozen('rev-parse', 'HEAD');
+    const gitCommonDir = launchers.some(({ runtime }) => runtime === 'antigravity') ? antigravityGitCommonDir(cwd, homeCheckout) : null;
     let parent = physicalCwd;
     for (const component of relative(physicalCwd, dirname(outDir)).split(sep)) {
       parent = join(parent, component);
@@ -1201,7 +1294,8 @@ export async function main(args = process.argv.slice(2), {
     }
     const plan = join(outDir, 'plan.md');
     writeFileSync(plan, planText);
-    const card = cardSnapshot ?? execFileSync('gh', ['issue', 'view', options.issue, '--json', 'title,body,comments', '--jq',
+    const card = cardSnapshot ?? execFileSync('gh', ['issue', 'view', options.issue,
+      ...(homeJob ? ['--repo', `github.com/${homeJob.entry.repository}`] : []), '--json', 'title,body,comments', '--jq',
       '"# \\(.title)\\n\\n\\(.body)\\n\\n## Comments\\n\\n" + (.comments | map(.body) | join("\\n\\n---\\n\\n"))'],
     { cwd, encoding: 'utf8' });
     writeFileSync(join(outDir, 'card.md'), card);
@@ -1209,7 +1303,8 @@ export async function main(args = process.argv.slice(2), {
 
     // A Codex seat in a Codex Herdr job on Linux, inside a Herdr terminal with a Codex thread, launches directly, or stays
     // owed with its preflight cause and launches nothing. Anywhere else, including a Claude Herdr job, it runs
-    // `direct-exec`, or the named launcher once its direct-exec preflight has refused.
+    // `direct-exec`, or the named launcher once its direct-exec preflight has refused. A Home review's seat runs only
+    // `direct-exec` at the Home root, or stays owed.
     /** @type {Map<string, DirectContext>} */
     const direct = new Map();
     /** @type {Map<string, DirectExecContext>} */
@@ -1217,7 +1312,8 @@ export async function main(args = process.argv.slice(2), {
     /** @type {Map<string, ReturnType<typeof owedDirect>>} */
     const owed = new Map();
     if (launchers.some(({ runtime }) => runtime === 'codex')) {
-      const herdrRoute = herdr && process.platform === 'linux' && Boolean(process.env.HC_TERMINAL_ID) && Boolean(process.env.CODEX_THREAD_ID);
+      const herdrRoute = !homeJob && herdr && process.platform === 'linux' && Boolean(process.env.HC_TERMINAL_ID)
+        && Boolean(process.env.CODEX_THREAD_ID);
       if (herdrRoute) directRoot = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-review-'));
       for (const entry of launchers) {
         // Only a Codex launcher carries requested seat settings.
@@ -1229,8 +1325,9 @@ export async function main(args = process.argv.slice(2), {
           if (context) direct.set(entry.dir, context);
           else owed.set(entry.dir, owedDirect(entry, requested, cause));
         } else {
-          const { cause, context } = await prepareExec(input);
+          const { cause, context } = await prepareExec({ ...input, homeRoot: Boolean(homeJob) });
           if (context) directExec.set(entry.dir, context);
+          else if (homeJob) owed.set(entry.dir, owedDirect(entry, requested, cause, 'direct-exec'));
           else output.log(`${entry.seat}: fallback to named Codex reviewer (${cause})`);
         }
       }
@@ -1247,7 +1344,7 @@ export async function main(args = process.argv.slice(2), {
       const promptInput = {
         seat: entry.seat, issue: options.issue, base, head, peerDir,
         outDir: directContext?.inputs ?? outDir, plan: directContext ? join(directContext.inputs, 'plan.md') : plan,
-        pending: options.pending, context: promptContext,
+        pending: options.pending, context: promptContext, checkout: homeCheckout,
       };
       const prompt = entry.runtime === 'antigravity'
         ? { promptText: buildAntigravityPrompt(promptInput) }
@@ -1258,14 +1355,15 @@ export async function main(args = process.argv.slice(2), {
       return { ...entry, peerDir, ...prompt, owedExit: undefined, directContext, execContext };
     });
     if (supplementalFallback) output.log(supplementalFallback);
-    // The job's review begins with its first seat launch, so a run whose every seat is owed records nothing.
-    if (running.some((entry) => !entry.owedExit)) {
+    // The job's review begins with its first seat launch, so a run whose every seat is owed records nothing. A Home review
+    // records no job history.
+    if (!homeJob && running.some((entry) => !entry.owedExit)) {
       recordJobEvent('review', { root: cwd, issue: Number(options.issue) });
     }
     // Every selected seat starts before any is awaited, and no relay is read until all have exited.
     const exits = await Promise.all(running.map((entry) => entry.owedExit ?? (entry.directContext
       ? launchDirect(entry, entry.directContext, options.attempt, { 'card.md': card, 'plan.md': planText, 'settled.md': settledText })
-      : launch({ ...entry, outDir, cwd, gitCommonDir, direct: entry.execContext }))));
+      : launch({ ...entry, outDir, cwd, gitCommonDir, homeCheckout, direct: entry.execContext }))));
 
     let allValid = true;
     for (const exit of exits) {
@@ -1299,7 +1397,7 @@ export async function main(args = process.argv.slice(2), {
         }, null, 2)}\n`);
       };
       if (exit.transport) {
-        const { cause, threadId, proof } = exit.transport === 'direct-exec' ? saveDirectExecReview(exit, seatDir, options.attempt)
+        const { cause, threadId, proof } = exit.transport === 'direct-exec' ? saveDirectExecReview(exit, seatDir, options.attempt, homeCheckout)
           : exit.direct ? saveDirectReview(exit, seatDir) : { cause: exit.spawnError, threadId: null, proof: null };
         const ran = exit.transport === 'direct-exec' ? exit.exitCode === 0 && !exit.spawnError : Boolean(exit.terminal);
         const valid = proof !== null;
