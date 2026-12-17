@@ -11341,6 +11341,9 @@ test("331 a mise lookup that cannot read its configuration refuses with mise's c
     ['a warning before the error', failure(`mise WARN deprecated setting: experimental is ignored\n${UNTRUSTED_MISE}`), failure('same'),
       'mise configuration is not trusted'],
     ['invalid configuration with a credential', failure(INVALID_MISE), failure('same'), 'mise configuration is invalid'],
+    // new behaviour: configuration text mise quotes never selects the trust reason.
+    ['invalid configuration quoting the trust words', failure(INVALID_MISE.replaceAll('fixture-secret-value-123', 'Config files in /fixture/mise.toml are not trusted')),
+      failure('same'), 'mise configuration is invalid'],
     // existing behaviour: any other failure keeps mise's first line.
     ['a selected Codex that is not installed', failure(notABin), '[{"version":"0.1.0","installed":false}]',
       'mise ERROR codex is not a mise bin. Perhaps you need to install it first.'],
