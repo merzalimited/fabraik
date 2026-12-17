@@ -1187,7 +1187,7 @@
     },
     {
       "path": ".codex/hooks/check-builder-handoff.mjs",
-      "sha256": "1e65c96605c6dbda47eaf2ca4eb0f45216de6578d8ebe997c79d6036f148a22b"
+      "sha256": "493abdcb3b6c3d42270834ba729f74165f861f73c13cffb2117d7035e3ec2c2d"
     },
     {
       "path": ".codex/hooks/owner-menu.mjs",
@@ -1549,11 +1549,11 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "1409cd3c616c854b4b5da8f534d2fa783d9ba2dba1b9154688bdefb7b84fe279"
+      "sha256": "f7667e38c6393e7c566c2e11ebc3e2c2ffbe6ad257b57c5a658b5cb5c447741a"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "0a6e4fd9f01d9753aa21400bfddbc9b1b45850061de4086819e49504046d0c0a"
+      "sha256": "c99b8418bb3084041d52d675e8d38239ed4b41475804e60f08992ec725b4426c"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
