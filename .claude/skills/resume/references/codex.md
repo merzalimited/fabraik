@@ -183,7 +183,9 @@ manual route. Retry with the same frozen inputs and a new attempt name.
 On Codex, save the
 filled handoff as `.claude/worklog/handoffs/<task_name>.md` in the job worktree, then dispatch with that `task_name`
 (letters, digits, `-` and `_` only, starting with the card number, such as `558_s2`, because the hook takes the
-saved handoff from whichever of the repository's worktrees holds it) and the same text as the message. Dispatch
+saved handoff from whichever of the repository's worktrees holds it, or, in a Codex job a Home launched for an
+enrolled project, only from that job's own worktree `worktrees/<project>/job-<card>` under the Home) and the same text
+as the message. Dispatch
 builders one at a time: the handoff hook refuses a builder dispatch while an earlier one in the session has not yet
 started its builder, and its refusal names the record to remove if that dispatch failed. For an owner-requested
 opinion asked outside a card, save the handoff the same way in the checkout the session is in, under a task name

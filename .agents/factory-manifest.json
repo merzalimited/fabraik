@@ -255,7 +255,7 @@
     },
     {
       "path": ".agents/skills/resume/references/codex.md",
-      "sha256": "91a4259d10a990082d36eef3241443be5a4798ee58debe2b3ecb41d337985910"
+      "sha256": "d726ab33d3857bd0e2e20d1a7f7d38f2cdb212d6fee679e76940a2462e584edc"
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "bbb019ad79ba8375032b55aed8f8d34fce92b639b0c539ed587c9c7f1a40c96d"
+      "sha256": "7317db72437a504942a96ca0a45179a3d2656f36ea7cbab75e587c60203cd3bc"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -923,7 +923,7 @@
     },
     {
       "path": ".claude/skills/resume/references/codex.md",
-      "sha256": "91a4259d10a990082d36eef3241443be5a4798ee58debe2b3ecb41d337985910"
+      "sha256": "d726ab33d3857bd0e2e20d1a7f7d38f2cdb212d6fee679e76940a2462e584edc"
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
@@ -955,7 +955,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "bbb019ad79ba8375032b55aed8f8d34fce92b639b0c539ed587c9c7f1a40c96d"
+      "sha256": "7317db72437a504942a96ca0a45179a3d2656f36ea7cbab75e587c60203cd3bc"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -1183,11 +1183,11 @@
     },
     {
       "path": ".codex/hooks/block-unsafe-git.mjs",
-      "sha256": "f208aadba2f30c12eb861a95b0c66764bc6b39a7188c4f4ba6a1f2e888dc857f"
+      "sha256": "634b2498330d75ae50eeafb92345049cd4cf2a8d415be10f41794e5492cce5d0"
     },
     {
       "path": ".codex/hooks/check-builder-handoff.mjs",
-      "sha256": "1e65c96605c6dbda47eaf2ca4eb0f45216de6578d8ebe997c79d6036f148a22b"
+      "sha256": "493abdcb3b6c3d42270834ba729f74165f861f73c13cffb2117d7035e3ec2c2d"
     },
     {
       "path": ".codex/hooks/owner-menu.mjs",
@@ -1549,11 +1549,11 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "1409cd3c616c854b4b5da8f534d2fa783d9ba2dba1b9154688bdefb7b84fe279"
+      "sha256": "e9023411c1a809e134d210ad2af1da89016b9e3972257b085f1483d78f562a24"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "0a6e4fd9f01d9753aa21400bfddbc9b1b45850061de4086819e49504046d0c0a"
+      "sha256": "80a62ab91e897eee7b6555e8cb4c942244c26f49c63a251e10f494586717f77f"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1805,11 +1805,11 @@
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",
-      "sha256": "74ec970db564c8ccd0956c2360b014618b2a0b25fc3da6b0efc99736d5fa7887"
+      "sha256": "31cd966b76dd2218cae7bf6403ec5b5a509ebd43260228e00e437b4bb9077c21"
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "2360b3e296a7913c779083ec5c80f3dcebdd8c76abf7a8b688c2150f5c7da2f6"
+      "sha256": "dc3fac7f0e8bd44b64d7bbe6a1f80c1b57b8ef2a990076a5572a74959d2f11ba"
     },
     {
       "path": "scripts/lib/review-result.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "fccf9f5127504025b58dea11959099ca04813b37ad8d0e88fc937464a3d37f81"
+      "sha256": "0eaa11ade31afc98ce08cbd633c0e71cd63922d1aea8ccf52c047677f5f5dc39"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

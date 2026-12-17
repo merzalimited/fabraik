@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, cpSync, existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, posix, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -1007,8 +1008,8 @@ function observedDirectory(path) {
 // `boundRepository` and has its clone at projects/fixture: the job is launched at the Home root, pinned to the Home's
 // commit, works in the clone's worktree at worktrees/fixture/job-7 and its tab is in the clone's space; a Codex job
 // there holds a version 2 binding naming that clone, space, tab and pin. The hook's `judge` returns a refusal rather than
-// failing on it, its `jobTab` is the tab the native roster lists the job in, and its `jobRecord` is what the native read
-// of the job's terminal answers.
+// failing on it, its `jobTab` is the tab the native roster lists the job in, its `jobRecord` is what the native read
+// of the job's terminal answers, and its `payload` fields replace the callback's own.
 /** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, rootFolder?: string }} [options] */
 function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false, rootFolder = 'repo' } = {}) {
   const { dir, git } = guardFixture(t, runtime, 'main', rootFolder);
@@ -1200,6 +1201,7 @@ syncBuiltinESMExports();
     thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms, leadArgv = coordinator.argv,
     toolInput = /** @type {{ command: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
     jobRecord = /** @type {object | null} */ ({ ...terminal, parent, created_ms: createdMs }),
+    payload: fields = /** @type {object} */ ({}),
   } = {}) => {
     for (const [target, path] of [[actualForeground, processCwd], [transcript(thread), openTranscript]]) {
       rmSync(path, { force: true });
@@ -1215,7 +1217,7 @@ syncBuiltinESMExports();
     writeFileSync(trace, '');
     const payload = {
       hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-witness', session_id: thread,
-      cwd, transcript_path: transcript(thread), tool_input: toolInput,
+      cwd, transcript_path: transcript(thread), tool_input: toolInput, ...fields,
     };
     const run = spawnSync(process.execPath, ['--import', preload, join(codex ? root : pin, GUARDS[runtime].hook)], {
       cwd: codex || homeLaunch ? root : workdir, encoding: 'utf8', input: JSON.stringify(payload), timeout: 15_000,
@@ -1242,7 +1244,7 @@ syncBuiltinESMExports();
   const folder = join(state, 'fabraik-lead', 'cleanup', witnessHash(integration));
   const namedWitnesses = () => existsSync(folder) ? readdirSync(folder).filter((name) => name.startsWith('witness-')) : [];
   return { hook, record, folder, witness: join(folder, `witness-${generation}.json`), namedWitnesses, foreignId, git, binding,
-    ghCalls: gh.calls };
+    ghCalls: gh.calls, env, codexHome, runMarks, worktree, sessionId };
 }
 
 function assertAuthenticatedWitnessCallback(processReads, message) {
@@ -1538,6 +1540,78 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
     assert.deepEqual(ghCalls().slice(calls), []);
     assert.equal(worktrees(), listed);
   });
+});
+
+// new behaviour. Oracle: Codex 0.177.4 runs a fresh child's hooks in its parent's turn folder, the Home, with the root's
+// session_id and the child's agent_id, after the spawn edge write it awaits; card #437. Recurring cost: one disposable Home
+// fixture, three installed handoff hook starts and five installed guard starts, no network.
+test("437 ANTI-REGRESSION: in an installed Home Codex job a dispatched builder's child Bash runs in its job worktree, while its push, a sibling workdir and a child without its spawn edge are refused and it records no checkout witness", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, (t) => {
+  const { hook, record, namedWitnesses, git, env, codexHome, runMarks, worktree, sessionId } = witnessHookFixture(t, 'codex', { homeLaunch: true, boundRepository: 'R_1' });
+  const home = record.launchFolder;
+  for (const path of ['.codex/hooks/check-builder-handoff.mjs', '.agents/templates/builder-handoff.md']) {
+    mkdirSync(dirname(join(home, path)), { recursive: true });
+    cpSync(join(ROOT, path), join(home, path));
+  }
+  const child = '123e4567-e89b-42d3-a456-426614174437';
+  const rollout = join(codexHome, 'sessions/2026/11/19', `rollout-2026-11-19T12-00-00-${child}.jsonl`);
+  writeFileSync(rollout, '', { mode: 0o600 });
+  const index = new DatabaseSync(join(codexHome, 'state_5.sqlite'));
+  try {
+    index.exec(`CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT);
+      CREATE TABLE thread_spawn_edges (parent_thread_id TEXT NOT NULL, child_thread_id TEXT PRIMARY KEY);`);
+    index.prepare('INSERT INTO thread_spawn_edges VALUES (?, ?)').run(sessionId, child);
+  } finally {
+    index.close();
+  }
+
+  // The root's first call writes the Herdr stand-ins the handoff hook reads; a status read records no witness.
+  hook({ toolInput: { command: 'git status --short', workdir: worktree } });
+
+  // The installed handoff hook, run as Codex runs a child's hooks: from the Home, in the job's environment.
+  const handoffHook = (input) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [join(home, '.codex/hooks/check-builder-handoff.mjs')], {
+      cwd: home, encoding: 'utf8', input: JSON.stringify(input), timeout: 15_000, env: { ...env, ...runMarks, HC_TERMINAL_ID: 't14g' },
+    });
+    return { status, stdout, stderr };
+  };
+  const text = ['Slice: Home child fixture', 'Claim: a builder thread acts on this handoff', 'Construction mode: evidence-required',
+    `Working directory: ${worktree}`, 'Focused verification command: node --test scripts/lib/example.test.mjs',
+    'Stop condition: the focused test passes'].join('\n') + '\n';
+  const handoffs = join(worktree, '.claude/worklog/handoffs');
+  mkdirSync(handoffs, { recursive: true });
+  writeFileSync(join(handoffs, 'slice_two.md'), text);
+  assert.deepEqual(handoffHook({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', session_id: sessionId, cwd: home,
+    tool_input: { agent_type: 'builder', task_name: 'slice_two', message: 'opaque' } }), { status: 0, stdout: '', stderr: '' });
+  assert.deepEqual(handoffHook({ hook_event_name: 'SubagentStart', session_id: sessionId, agent_id: child, agent_type: 'builder', cwd: home }),
+    { status: 0, stdout: `Your builder handoff, checked against .agents/templates/builder-handoff.md and bound to this builder thread:\n\n${text}`, stderr: '' });
+  assert.equal(readFileSync(join(handoffs, sessionId, `${child}.md`), 'utf8'), text);
+
+  const childFields = { agent_id: child, agent_type: 'builder', transcript_path: rollout };
+  const read = { command: 'git rev-parse HEAD', workdir: worktree };
+  assert.deepEqual(handoffHook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-child', session_id: sessionId,
+    cwd: home, ...childFields, tool_input: read }), { status: 0, stdout: '', stderr: '' });
+  hook({ toolInput: read, payload: childFields });
+  assert.deepEqual(namedWitnesses(), [], 'a child thread records no checkout witness');
+
+  // The guard's decision on the child's Bash call: refused, or its raw outcome.
+  const decide = (toolInput) => {
+    const { status, stderr } = hook({ judge: true, workdir: toolInput.workdir, toolInput, payload: childFields });
+    return status === 2 && /^Blocked: /m.test(stderr) ? 'refused' : `exit ${status}: ${stderr}`;
+  };
+  const sibling = join(home, 'worktrees/fixture/job-8');
+  git('-C', record.root, 'worktree', 'add', '-q', '-b', 'job/8', sibling);
+  assert.equal(decide({ command: 'git push -u origin job/7', workdir: worktree }), 'refused', 'a child thread publishes nothing');
+  assert.equal(decide({ command: 'git rev-parse HEAD', workdir: sibling }), 'refused', 'a sibling workdir');
+  const edges = new DatabaseSync(join(codexHome, 'state_5.sqlite'));
+  try {
+    edges.exec('DELETE FROM thread_spawn_edges');
+  } finally {
+    edges.close();
+  }
+  assert.equal(decide(read), 'refused', 'a child without its spawn edge');
+  assert.deepEqual(namedWitnesses(), []);
 });
 
 // Oracle: a native host bind requires the launched Codex process and its held thread writer lock.

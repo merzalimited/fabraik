@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import fs, { chmodSync, closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bindCodexHerdrJob, checkedDeliveryCwd, codexCommandForGuard, codexCwdForGuard, codexHandoffHook } from './codex-hook-adapters.mjs';
@@ -69,6 +70,8 @@ const FIXTURE_ENV = {
   GIT_AUTHOR_EMAIL: 'codex-handoff-test@workflow.invalid',
   GIT_COMMITTER_EMAIL: 'codex-handoff-test@workflow.invalid',
 };
+// A job's own launch marks are never the fixture's: the handoff guard reads them to choose its worktree lookup.
+for (const name of ['PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO', 'FABRAIK_WORKFLOW_ROOT', 'HC_TERMINAL_ID']) delete FIXTURE_ENV[name];
 
 function git(dir, args) {
   const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: FIXTURE_ENV });
@@ -340,13 +343,15 @@ console.log(${JSON.stringify(JSON.stringify(reply))});
   }
 });
 
+// A thread's rollout in the Codex home's one session day folder.
+const rolloutOf = (codexHome, thread) => join(codexHome, 'sessions', '2026', '11', '19', `rollout-2026-11-19T12-00-00-${thread}.jsonl`);
+
 // The files a launched Codex job leaves: its absolute launch program, its Codex home's root rollout and the thread
 // writer lock Codex creates there. `created` is a Herdr terminal creation time no earlier than the launch file's change.
-function codexJobFiles(dir, thread) {
+function codexJobFiles(dir, thread, codexHome = join(dir, 'codex')) {
   const binary = join(dir, 'bin', 'codex');
-  const codexHome = join(dir, 'codex');
-  const sessions = join(codexHome, 'sessions', '2026', '11', '19');
-  const rollout = join(sessions, `rollout-2026-11-19T12-00-00-${thread}.jsonl`);
+  const rollout = rolloutOf(codexHome, thread);
+  const sessions = dirname(rollout);
   const lockFile = join(codexHome, 'thread-writer-locks', `${thread}.lock`);
   for (const folder of [dirname(binary), sessions, dirname(lockFile)]) mkdirSync(folder, { recursive: true });
   writeFileSync(binary, '', { mode: 0o755 });
@@ -431,16 +436,14 @@ function fakeCodexProcess(t, {
 
 // The valid enrolled launch 89's and 307's job tests share: `change` edits one piece of it before its stand-ins are
 // written. `codex` is the fake process running the launch, non-dumpable as every Codex release is.
-/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] */
-async function enrolledCodexJob(t, change = () => {}) {
+// `worktree` registers `job/7` at the Home's job-7 path; `codexInWorktree` puts the Codex home inside it, and `codexHome`
+// names it outright. `pinnedList` commits the project list, its entry followed by these, with the fetched settings, so
+// the pinned workflow holds it while the working list names the entry alone.
+/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] @param {{ worktree?: boolean, codexInWorktree?: boolean, codexHome?: string, pinnedList?: object[] }} [options] */
+async function enrolledCodexJob(t, change = () => {}, { worktree = false, codexInWorktree = false, codexHome, pinnedList } = {}) {
   const { root: dir, repo: home } = freshRepo(t);
   git(home, ['remote', 'add', 'origin', 'https://github.com/o/home.git']);
   mkdirSync(join(home, '.agents'));
-  writeFileSync(join(home, SETTINGS_PATH), JSON.stringify({ version: 1, herdr: true, runtimes: ['claude', 'codex'] }));
-  git(home, ['add', SETTINGS_PATH]);
-  git(home, ['-c', 'commit.gpgsign=false', 'commit', '-qm', 'fetched settings']);
-  git(home, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
-  const workflow = git(home, ['rev-parse', 'HEAD']).trim();
 
   const clone = join(home, 'projects', 'product');
   const origin = 'https://github.com/o/product.git';
@@ -448,14 +451,27 @@ async function enrolledCodexJob(t, change = () => {}) {
   git(home, ['init', '-q', clone]);
   git(clone, ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'product base']);
   git(clone, ['remote', 'add', 'origin', origin]);
+  const jobWorktree = join(home, 'worktrees', 'product', 'job-7');
+  if (worktree) git(clone, ['worktree', 'add', '-q', '-b', 'job/7', jobWorktree]);
   const entry = {
     name: 'product', path: clone, repository: 'o/product', repositoryId: 'R_product',
     board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true,
   };
 
+  writeFileSync(join(home, SETTINGS_PATH), JSON.stringify({ version: 1, herdr: true, runtimes: ['claude', 'codex'] }));
+  const committed = [SETTINGS_PATH];
+  if (pinnedList) {
+    writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [entry, ...pinnedList] }));
+    committed.push('.agents/home-projects.json');
+  }
+  git(home, ['add', ...committed]);
+  git(home, ['-c', 'commit.gpgsign=false', 'commit', '-qm', 'fetched settings']);
+  git(home, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  const workflow = git(home, ['rev-parse', 'HEAD']).trim();
+
   const bin = join(dir, 'bin');
   const thread = '123e4567-e89b-42d3-a456-426614174000';
-  const files = codexJobFiles(dir, thread);
+  const files = codexJobFiles(dir, thread, codexHome ?? (codexInWorktree ? join(jobWorktree, 'codex') : undefined));
   const childArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const launchArgv = ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z', 'PRE_APPROVED_RUN_CARD=7',
     'PRE_APPROVED_RUN_REPO=R_product', 'FABRAIK_COORDINATED_JOB=1',
@@ -491,6 +507,7 @@ async function enrolledCodexJob(t, change = () => {}) {
     'herdr-app': [[['ls'], inventory]],
     gh: [[['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', origin], repository]],
   };
+  reads.hc.push([['get', 't14g', '--json'], terminal]);
   change({ home, clone, terminal, parent, inventory, entry, reads });
 
   writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [entry] }));
@@ -517,7 +534,7 @@ console.log(reply);
   };
   const { codexBindingPath } = await import('./herdr-binding.mjs');
   return {
-    dir, home, clone, workflow, thread, env, terminal, payload, files, bindingPath: codexBindingPath(home, 't14g', env),
+    dir, home, clone, worktree: jobWorktree, workflow, thread, env, terminal, payload, files, bindingPath: codexBindingPath(home, 't14g', env),
     codex: { ...codexProcessOf(terminal, files, home), dumpable: false },
   };
 }
@@ -525,9 +542,9 @@ console.log(reply);
 /** @typedef {Awaited<ReturnType<typeof enrolledCodexJob>>} EnrolledJob */
 
 // The enrolled job's bind: `codex` returns what differs in the fake Codex process, after any change to its files.
-/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] @param {(job: EnrolledJob) => object} [codex] */
-async function enrolledCodexBind(t, change = () => {}, codex = () => ({})) {
-  const job = await enrolledCodexJob(t, change);
+/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] @param {(job: EnrolledJob) => object} [codex] @param {Parameters<typeof enrolledCodexJob>[2]} [options] */
+async function enrolledCodexBind(t, change = () => {}, codex = () => ({}), options = {}) {
+  const job = await enrolledCodexJob(t, change, options);
   const restore = fakeCodexProcess(t, { ...job.codex, ...codex(job) });
   try {
     const result = await bindCodexHerdrJob({
@@ -1299,4 +1316,268 @@ test('1126 a Windows Codex question uses the canonical Coordinator launcher', {
   assert.equal(await observe({ ...terminal, status: { app: 'claude-code', state: 'working' } }), undefined);
   assert.equal(await observe(terminal, { ...input, turn_id: '' }), undefined);
   assert.deepEqual(await observe({ ...terminal, created_ms: 1795726188609 }), { ...identity, terminalCreatedMs: 1795726188609 });
+});
+
+// The handoff guard's environment in an enrolled job's terminal: the job's own PATH and state, its terminal address and
+// any `extra` mark.
+const jobHookEnv = (job, extra = {}) => ({ ...FIXTURE_ENV, ...job.env, HC_TERMINAL_ID: 't14g', ...extra });
+const withoutHomeMarks = (argv) => argv.filter((word) => !/^(?:PRE_APPROVED_RUN_REPO|FABRAIK_WORKFLOW_ROOT)=/.test(word));
+const FIND_JOB_WORKTREE = 'Blocked: the builder handoff guard could not find this Home job\'s worktree: its launch, binding or registered job worktree could not be verified.\n';
+
+// existing behaviour
+test("437 a Home-board Codex job's builder dispatch still takes its handoff from the Home's registered worktree", LINUX_HERDR, async (t) => {
+  const job = await enrolledCodexJob(t, ({ terminal }) => {
+    terminal.argv = withoutHomeMarks(terminal.argv);
+    delete terminal.labels['fabraik.repository'];
+    delete terminal.labels['fabraik.workflow'];
+  });
+  const worktree = join(job.dir, 'home-job-7');
+  git(job.home, ['worktree', 'add', '-q', '-b', 'job/7', worktree]);
+  save(rec(worktree, 'slice_one.md'), HANDOFF);
+  const env = jobHookEnv(job, { PRE_APPROVED_RUN_CARD: '7' });
+  assert.deepEqual(await direct(spawnCall(job.home, 'slice_one', { session_id: job.thread }), { env, operatingRoot: job.home }), OK);
+  assert.equal(readFileSync(rec(worktree, job.thread, 'pending.md'), 'utf8'), HANDOFF);
+});
+
+// new behaviour
+test("437 a Home Codex job's builder dispatch takes its handoff only from its own job worktree and binds its builder there", LINUX_HERDR, async (t) => {
+  const job = await enrolledCodexBind(t, undefined, undefined, { worktree: true });
+  assert.equal(job.result, '', job.result);
+  save(rec(job.worktree, 'slice_one.md'), HANDOFF);
+  // The terminal alone marks the job as an enrolled project's: the hook's own environment carries no launch mark.
+  const options = { env: jobHookEnv(job), operatingRoot: job.home };
+  assert.deepEqual(await direct(spawnCall(job.home, 'slice_one', { session_id: job.thread }), options), OK);
+  assert.equal(readFileSync(rec(job.worktree, job.thread, 'pending.md'), 'utf8'), HANDOFF);
+  const started = await direct(start(job.home, 'builder', { session_id: job.thread }), options);
+  assert.deepEqual([started.status, started.stdout, started.bound?.worktree], [0, BOUND_RESULT.stdout, job.worktree]);
+  assert.equal(readFileSync(rec(job.worktree, job.thread, `${AGENT}.md`), 'utf8'), HANDOFF);
+  assert.deepEqual(await direct(call(job.worktree, 'builder', 'Bash', { session_id: job.thread }), options), OK);
+});
+
+// new behaviour
+test("437 ANTI-REGRESSION: a Home Codex job's builder dispatch refuses a handoff outside its own job worktree, at another path or branch, or under an unproven binding", LINUX_HERDR, async (t) => {
+  const task = 'slice_one';
+  const refused = { status: 2, stdout: '', stderr: FIND_JOB_WORKTREE };
+  const worktreeAt = (job, name, branch) => {
+    const path = join(job.home, 'worktrees', 'product', name);
+    git(job.clone, ['worktree', 'add', '-q', '-b', branch, path]);
+    return path;
+  };
+  /** @type {[string, Parameters<typeof enrolledCodexJob>[2], ((fixture: EnrolledFixture) => void) | undefined, (job: EnrolledJob) => string, object, { session?: string, mark?: Record<string, string> }?][]} */
+  const rows = [
+    ['the handoff only in the Home root', { worktree: true }, undefined, (job) => job.home, { status: 2, stdout: '', stderr: `Blocked: ${NO_SOURCE(task)}.\n` }, {}],
+    ['job/8 registered at the job-7 path', {}, undefined, (job) => worktreeAt(job, 'job-7', 'job/8'), refused, {}],
+    ['job/7 registered only at job-7-alt', {}, undefined, (job) => worktreeAt(job, 'job-7-alt', 'job/7'), refused, {}],
+    ['no binding record', { worktree: true }, undefined, (job) => {
+      unlinkSync(job.bindingPath);
+      return job.worktree;
+    }, refused, {}],
+    ['a retained binding of an earlier launch', { worktree: true }, undefined, (job) => {
+      const record = JSON.parse(readFileSync(job.bindingPath, 'utf8'));
+      writeFileSync(job.bindingPath, JSON.stringify({ ...record, runStart: '2026-11-04T11:00:00Z', terminalCreatedMs: record.terminalCreatedMs - 1000 }));
+      return job.worktree;
+    }, refused, {}],
+    ['a session other than the binding thread', { worktree: true }, undefined, (job) => job.worktree, refused, { session: SESSION }],
+    ['only the workflow root marked, under an unmarked terminal', { worktree: true }, ({ terminal, reads }) => {
+      reads.hc[1] = [['get', 't14g', '--json'], { ...terminal, argv: withoutHomeMarks(terminal.argv) }];
+    }, (job) => job.worktree, refused, { mark: { FABRAIK_WORKFLOW_ROOT: '/workflow' } }],
+    ['a Home launch whose terminal fails verification, with the handoff in the Home root', { worktree: true }, ({ terminal, reads }) => {
+      const labels = { ...terminal.labels };
+      delete labels['fabraik.role'];
+      reads.hc[1] = [['get', 't14g', '--json'], { ...terminal, labels }];
+    }, (job) => job.home, refused, {}],
+  ];
+  for (const [row, options, change, prepare, expected, { session, mark } = {}] of rows) {
+    const job = await enrolledCodexBind(t, change, undefined, options);
+    assert.equal(job.result, '', `${row}: ${job.result}`);
+    const source = prepare(job);
+    save(rec(source, `${task}.md`), HANDOFF);
+    const id = session ?? job.thread;
+    assert.deepEqual(await direct(spawnCall(job.home, task, { session_id: id }), { env: jobHookEnv(job, mark), operatingRoot: job.home }), expected, row);
+    for (const place of new Set([source, job.worktree, job.home])) assert.equal(existsSync(rec(place, id, 'pending.md')), false, `${row}: no pending record in ${place}`);
+    assert.equal(readFileSync(rec(source, `${task}.md`), 'utf8'), HANDOFF, `${row}: the source is intact`);
+  }
+});
+
+const CHILD_THREAD = '123e4567-e89b-42d3-a456-426614174437';
+const CHILD_STAGE = `${BIND_UNAVAILABLE}the native child thread, its spawn edge from the bound root thread or that thread's writer lock could not be verified`;
+const CHILD_PUBLISHES_NOTHING = `${BIND_UNAVAILABLE}a child thread publishes nothing; its root job thread delivers`;
+
+// The index Codex keeps in `folder`, replaced by one whose spawn edges are `edges`, each [parent, child]; `table: false`
+// leaves the edge table out.
+function spawnIndex(folder, edges, { table = true } = {}) {
+  const path = join(folder, 'state_5.sqlite');
+  rmSync(path, { force: true });
+  mkdirSync(folder, { recursive: true });
+  const index = new DatabaseSync(path);
+  try {
+    index.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT);');
+    if (table) {
+      index.exec('CREATE TABLE thread_spawn_edges (parent_thread_id TEXT NOT NULL, child_thread_id TEXT PRIMARY KEY);');
+      const add = index.prepare('INSERT INTO thread_spawn_edges VALUES (?, ?)');
+      for (const [parent, child] of edges) add.run(parent, child);
+    }
+  } finally {
+    index.close();
+  }
+}
+
+/** @typedef {{ terminal: EnrolledFixture['terminal'], payload: Record<string, unknown> & { tool_input: { command: string, workdir: string } } }} ChildRow */
+
+// A bound enrolled job's child thread calls Bash for a read in the job worktree: its own rollout, the root's one spawn
+// edge to it in the Codex home's index, and the read checked while the fake Codex process stays live. After the bind,
+// `child` changes one fact of the row, its payload, the terminal Herdr reports or the files, and `codex` gives what
+// differs in the fake process during the child's call. Returns the checked binding or the refusal, and what the call
+// handed to `observeCheckout`.
+/** @param {import('node:test').TestContext} t @param {{ change?: (fixture: EnrolledFixture) => void, codex?: (job: EnrolledJob) => object, options?: Parameters<typeof enrolledCodexJob>[2], child?: (job: EnrolledJob, row: ChildRow) => void }} [setup] */
+async function enrolledCodexChild(t, { change, codex = () => ({}), options = { worktree: true, pinnedList: [] }, child = () => {} } = {}) {
+  const job = await enrolledCodexBind(t, change, undefined, options);
+  assert.equal(job.result, '', job.result);
+  const rollout = rolloutOf(job.files.codexHome, CHILD_THREAD);
+  writeFileSync(rollout, '');
+  spawnIndex(job.files.codexHome, [[job.thread, CHILD_THREAD]]);
+  /** @type {ChildRow} */
+  const row = {
+    terminal: structuredClone(job.terminal),
+    payload: {
+      hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-437', session_id: job.thread,
+      agent_id: CHILD_THREAD, agent_type: 'builder', cwd: job.home, transcript_path: rollout,
+      tool_input: { command: 'git rev-parse HEAD', workdir: job.worktree },
+    },
+  };
+  child(job, row);
+  /** @type {unknown[]} */
+  const observed = [];
+  const restore = fakeCodexProcess(t, { ...job.codex, ...codex(job) });
+  try {
+    const outcome = await adapters.readCodexHerdrDeliveryBinding({
+      herdr: { terminal: row.terminal }, payload: row.payload, operatingRoot: job.home, env: job.env,
+      observeCheckout: (value) => { observed.push(value); },
+    }).then((value) => ({ value: /** @type {Record<string, unknown>} */ (value), error: undefined }),
+      (error) => ({ value: undefined, error }));
+    return { ...job, ...outcome, observed };
+  } finally {
+    restore();
+  }
+}
+
+// new behaviour
+test('437 ANTI-REGRESSION: the Herdr binding guard admits only a direct child of a bound Home Codex job proven by its spawn edge, and refuses every other child thread', LINUX_HERDR, async (t) => {
+  // The index location Codex reads from this variable must not leak in from the machine running the test.
+  const sqliteHome = process.env.CODEX_SQLITE_HOME;
+  delete process.env.CODEX_SQLITE_HOME;
+  t.after(() => {
+    if (sqliteHome === undefined) delete process.env.CODEX_SQLITE_HOME;
+    else process.env.CODEX_SQLITE_HOME = sqliteHome;
+  });
+
+  const control = await enrolledCodexChild(t);
+  assert.equal(control.error, undefined, control.error?.message);
+  assert.deepEqual([control.value?.worktree, control.value?.bound, control.value?.runUnavailable],
+    [control.worktree, { card: 7, project: 'product' }, CHILD_PUBLISHES_NOTHING]);
+  assert.deepEqual(control.observed, [], 'a child thread records no checkout witness');
+
+  // A coordinated clone outside the Home holds the Codex home; only the pinned list names it, through a symlink.
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'codex-child-alias-')));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  git(outside, ['init', '-q', 'other']);
+  const alias = join(outside, 'other-alias');
+  symlinkSync(join(outside, 'other'), alias);
+  const other = { name: 'other', path: alias, repository: 'o/other', repositoryId: 'R_other',
+    board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true };
+  const GRANDCHILD = '123e4567-e89b-42d3-a456-426614174438';
+  const ALTERNATE_ROOT = '123e4567-e89b-42d3-a456-426614174001';
+  const alternateLock = (job) => join(dirname(job.files.lockFile), `${ALTERNATE_ROOT}.lock`);
+  const ROOT_STAGE = `${BIND_UNAVAILABLE}the native root callback or its thread writer lock could not be verified`;
+  const BINDING_STAGE = `${BIND_UNAVAILABLE}the checked binding does not match the live native job, launch or root thread`;
+  const HOME_STAGE = `${BIND_UNAVAILABLE}the home job binding does not match its labels, launch marks or native roster placement`;
+  const CHECKOUT_STAGE = `${BIND_UNAVAILABLE}the Bash working directory could not be verified`;
+  /** @type {[string, Parameters<typeof enrolledCodexChild>[1], string][]} */
+  const rows = [
+    ['no edge', { child: (job) => spawnIndex(job.files.codexHome, []) }, CHILD_STAGE],
+    ['an edge to another child only', {
+      child: (job) => spawnIndex(job.files.codexHome, [[job.thread, '123e4567-e89b-42d3-a456-426614174439']]),
+    }, CHILD_STAGE],
+    ['a grandchild edge', { child: (job, row) => {
+      spawnIndex(job.files.codexHome, [[job.thread, CHILD_THREAD], [CHILD_THREAD, GRANDCHILD]]);
+      const rollout = rolloutOf(job.files.codexHome, GRANDCHILD);
+      writeFileSync(rollout, '');
+      Object.assign(row.payload, { agent_id: GRANDCHILD, transcript_path: rollout });
+    } }, CHILD_STAGE],
+    ["the transcript is the root's rollout", { child: (job, row) => { row.payload.transcript_path = job.files.rollout; } }, CHILD_STAGE],
+    ['CODEX_SQLITE_HOME names a worktree-local index holding matching data', { child: (job) => {
+      const folder = join(job.worktree, 'codex-index');
+      spawnIndex(folder, [[job.thread, CHILD_THREAD]]);
+      process.env.CODEX_SQLITE_HOME = folder;
+    } }, CHILD_STAGE],
+    ['the Codex home inside the job worktree', { options: { worktree: true, pinnedList: [], codexInWorktree: true } }, CHILD_STAGE],
+    ['the Codex home inside a clone only the pinned list names, through a symlink', {
+      options: { worktree: true, pinnedList: [other], codexHome: join(outside, 'other', 'codex') },
+    }, CHILD_STAGE],
+    ['the pinned list replaced by a local Git replace ref that omits the clone holding the Codex home', {
+      options: { worktree: true, pinnedList: [other], codexHome: join(outside, 'other', 'codex-replaced') },
+      child: (job) => {
+        const path = 'refs/remotes/origin/main:.agents/home-projects.json';
+        const listed = JSON.parse(git(job.home, ['show', path]));
+        const original = git(job.home, ['rev-parse', path]).trim();
+        const replacement = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+          cwd: job.home, encoding: 'utf8', env: FIXTURE_ENV, input: JSON.stringify({ projects: listed.projects.slice(0, 1) }),
+        }).stdout.trim();
+        git(job.home, ['replace', original, replacement]);
+      },
+    }, CHILD_STAGE],
+    ['no index', { child: (job) => rmSync(join(job.files.codexHome, 'state_5.sqlite')) }, CHILD_STAGE],
+    ['no edge table', { child: (job) => spawnIndex(job.files.codexHome, [], { table: false }) }, CHILD_STAGE],
+    ['an agent_id equal to the session_id', { child: (job, row) => {
+      row.payload.agent_id = job.thread;
+      row.payload.transcript_path = job.files.rollout;
+      spawnIndex(job.files.codexHome, [[job.thread, job.thread]]);
+    } }, CHILD_STAGE],
+    ['an agent_id that is not a UUID', { child: (job, row) => {
+      const rollout = rolloutOf(job.files.codexHome, AGENT);
+      writeFileSync(rollout, '');
+      row.payload.agent_id = AGENT;
+      row.payload.transcript_path = rollout;
+      spawnIndex(job.files.codexHome, [[job.thread, AGENT]]);
+    } }, CHILD_STAGE],
+    ['only agent_type present', { child: (job, row) => { delete row.payload.agent_id; } }, CHILD_STAGE],
+    ['no binding record', { child: (job) => unlinkSync(job.bindingPath) }, BINDING_STAGE],
+    ['an alternate root session whose lock the job process holds, with its own edge', {
+      child: (job, row) => {
+        closeSync(openSync(alternateLock(job), 'wx'));
+        spawnIndex(job.files.codexHome, [[ALTERNATE_ROOT, CHILD_THREAD]]);
+        row.payload.session_id = ALTERNATE_ROOT;
+      },
+      codex: (job) => {
+        const ino = lstatSync(alternateLock(job), { bigint: true }).ino;
+        const held = heldLock(job.terminal.pid, job.files.lockFile);
+        return { locks: () => held() + flockLine(job.terminal.pid, ino) };
+      },
+    }, BINDING_STAGE],
+    ['the repository label changed after bind', {
+      child: (job, row) => { row.terminal.labels['fabraik.repository'] = 'R_other'; },
+    }, HOME_STAGE],
+    ['a sibling worktree workdir', { child: (job, row) => {
+      const sibling = join(job.home, 'worktrees', 'product', 'job-8');
+      git(job.clone, ['worktree', 'add', '-q', '-b', 'job/8', sibling]);
+      row.payload.tool_input.workdir = sibling;
+    } }, CHECKOUT_STAGE],
+    ['a child of a plain version 1 job', { child: (job, row) => {
+      row.terminal.argv = withoutHomeMarks(row.terminal.argv);
+      delete row.terminal.labels['fabraik.repository'];
+      delete row.terminal.labels['fabraik.workflow'];
+      const record = JSON.parse(readFileSync(job.bindingPath, 'utf8'));
+      for (const field of ['projectRoot', 'spaceId', 'tabId', 'workflow']) delete record[field];
+      writeFileSync(job.bindingPath, JSON.stringify({ ...record, version: 1 }));
+    } }, ROOT_STAGE],
+  ];
+  for (const [row, setup, message] of rows) {
+    try {
+      const { error } = await enrolledCodexChild(t, setup);
+      assert.equal(error?.message, message, row);
+      assert.equal(error.cause, 'launch', `${row}: a launch refusal`);
+    } finally {
+      delete process.env.CODEX_SQLITE_HOME;
+    }
+  }
 });

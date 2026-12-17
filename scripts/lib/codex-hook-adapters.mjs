@@ -1,7 +1,7 @@
 // Codex hook adapters: provider payload shapes, Herdr bindings and question identity, and builder handoff records.
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
@@ -157,16 +157,29 @@ function nativeRootThread(payload) {
   return thread;
 }
 
-function nativeRollout(payload, env) {
-  const thread = nativeRootThread(payload);
-  const rollout = payload.transcript_path;
-  if (typeof rollout !== 'string' || !isAbsolute(rollout)) throw new Error('unverified native root callback');
-  const home = env.CODEX_HOME ?? join(homedir(), '.codex');
-  containedRollout(home, thread, rollout);
-  return { thread, rollout, home };
+// A child thread's callback carries its root's session and its own thread, distinct from that session.
+function nativeChildThread(payload) {
+  const { tool_use_id: use, session_id: thread, agent_id: child, agent_type: type } = payload;
+  if (typeof use !== 'string' || !use.trim() || typeof type !== 'string'
+      || typeof thread !== 'string' || !CODEX_ROOT_THREAD.test(thread)
+      || typeof child !== 'string' || !CODEX_ROOT_THREAD.test(child) || child === thread) {
+    throw new Error('unverified native child callback');
+  }
+  return child;
 }
 
-// The root thread's rollout lies under the Codex home's sessions folder, each the canonical path it names.
+// The callback's session thread and its own rollout, named by `rolloutThread`: the root's, or for `child` the child's.
+function nativeRollout(payload, env, child = false) {
+  const thread = child ? payload.session_id : nativeRootThread(payload);
+  const rolloutThread = child ? nativeChildThread(payload) : thread;
+  const rollout = payload.transcript_path;
+  if (typeof rollout !== 'string' || !isAbsolute(rollout)) throw new Error('unverified native callback rollout');
+  const home = env.CODEX_HOME ?? join(homedir(), '.codex');
+  containedRollout(home, rolloutThread, rollout);
+  return { thread, rollout, home, rolloutThread };
+}
+
+// A thread's rollout lies under the Codex home's sessions folder, each the canonical path it names.
 function containedRollout(home, thread, rollout) {
   const sessions = join(home, 'sessions');
   const path = new RegExp(`^([0-9]{4})/([0-9]{2})/([0-9]{2})/rollout-\\1-\\2-\\3T[0-9]{2}-[0-9]{2}-[0-9]{2}-${thread}\\.jsonl$`);
@@ -175,11 +188,11 @@ function containedRollout(home, thread, rollout) {
       || realpathSync.native(rollout) !== rollout) throw new Error('unverified provider rollout path');
 }
 
-// The hook's proof adds the root rollout, kept inside the Codex home as a single-link file the user owns.
-function proveCodexJob(native, { thread, rollout, home }) {
+// The hook's proof adds the callback thread's rollout, kept inside the Codex home as a single-link file the user owns.
+function proveCodexJob(native, { thread, rollout, home, rolloutThread }) {
   const verifyRecord = proveCodexRecord({ native, codexHome: home, thread });
   const ownedRollout = () => {
-    containedRollout(home, thread, rollout);
+    containedRollout(home, rolloutThread, rollout);
     const named = lstatSync(rollout);
     if (!named.isFile() || named.nlink !== 1 || named.uid !== process.getuid?.()) throw new Error('unverified provider rollout');
     return { dev: named.dev, ino: named.ino };
@@ -187,7 +200,7 @@ function proveCodexJob(native, { thread, rollout, home }) {
   const proven = ownedRollout();
   return () => {
     verifyRecord();
-    if (!isDeepStrictEqual(ownedRollout(), proven)) throw new Error('the root rollout changed');
+    if (!isDeepStrictEqual(ownedRollout(), proven)) throw new Error('the callback rollout changed');
   };
 }
 
@@ -256,6 +269,50 @@ const herdrRead = (program, root, env, killSignal) => async (args) => {
   return { code: result.status ?? 1, stdout: result.stdout ?? '', stderr: '' };
 };
 
+// The binding must record this live job, its launch and the root thread; a mismatch throws.
+function checkedBindingIdentity(binding, job, thread) {
+  if (binding.card !== job.card || binding.runStart !== job.runStart || binding.terminalCreatedMs !== job.created
+      || binding.parentAddress !== job.parent || binding.threadId !== thread) throw new Error('binding identity mismatch');
+}
+
+// A version 2 binding must match the job's labels and its launch marks; a mismatch throws.
+async function checkedHomeBinding(binding, job, launch, root) {
+  const { workflowStore } = await import('./workflow-pin.mjs');
+  if (binding.version !== 2 || job.space !== binding.spaceId || job.tab !== binding.tabId || job.workflow !== binding.workflow
+      || job.repository !== binding.repositoryId || launch.repositoryId !== binding.repositoryId
+      || launch.workflowRoot !== join(workflowStore(root), /** @type {string} */ (binding.workflow))) {
+    throw new Error('home binding mismatch');
+  }
+}
+
+// The home-launched job's registered worktree: the project's `job/<card>` branch checked out at the home's
+// worktrees/<name>/job-<card>, with `git` reading the project's clone.
+export async function checkedHomeJobCheckout(root, projectRoot, card, repositoryId, git) {
+  const { checkedJobCheckout } = await import('./herdr-checkout.mjs');
+  const { homeJobOf } = await import('./home-project.mjs');
+  const checkout = checkedJobCheckout(projectRoot, card, git);
+  const homeJob = homeJobOf(checkout.worktree, root);
+  if (!homeJob || homeJob.worktree !== checkout.worktree || homeJob.entry.repositoryId !== repositoryId
+      || projectRoot !== join(root, 'projects', homeJob.entry.name)
+      || checkout.worktree !== join(root, 'worktrees', homeJob.entry.name, `job-${card}`)) throw new Error('unverified home job worktree');
+  return checkout;
+}
+
+const CHILD_CHECK = "the native child thread, its spawn edge from the bound root thread or that thread's writer lock could not be verified";
+const CHILD_PUBLISHES_NOTHING = `${CODEX_HERDR_UNAVAILABLE}: a child thread publishes nothing; its root job thread delivers`;
+
+// Throws unless the Codex home's index records the root thread's one spawn edge to the child. The home must lie outside
+// the Home, the job worktree and every clone the project list names at the verified workflow commit, each compared
+// physically; the Home's working list is never read, because a job can write it, and replacement objects are disabled.
+async function checkedSpawnEdge(root, worktree, workflow, { home, thread, rolloutThread }, { env, killSignal }) {
+  const { longRealpath } = await import('./factory-sync.mjs');
+  const { projectsFromListBytes } = await import('./home-project.mjs');
+  const { nativeSpawnEdge } = await import('./review-pair-native.mjs');
+  const list = hostRepositoryReads(root, env, killSignal).git(['--no-replace-objects', 'cat-file', 'blob', `${workflow}:.agents/home-projects.json`]);
+  const clones = projectsFromListBytes(list, (cause) => new Error(cause)).map(({ path }) => path).filter((path) => existsSync(path));
+  nativeSpawnEdge(longRealpath(home), [root, worktree, ...clones].map((path) => longRealpath(path)), thread, rolloutThread);
+}
+
 // The launch proof, then the checkout proof. The launch proof is the live native job, its launch, root callback and
 // checked binding; for a home-launched job also the version 2 binding's labels, launch marks and native roster placement.
 // The checkout proof adds the job worktree registered for the project's clone, which for a home-launched job is the
@@ -263,56 +320,49 @@ const herdrRead = (program, root, env, killSignal) => async (args) => {
 // a home-launched job's failed checkout proof carries `bound`, its binding's card and enrolled project name, which
 // is '' where the bound project is not directly under the home's projects folder, and so does its successful proof, so
 // the bound holds before and after the worktree exists.
+// A home-launched job's child thread passes only as a direct child of the bound root thread, proven by that thread's one
+// spawn edge in the Codex home's index, and is strictly narrower: every failure is a launch refusal, it hands nothing to
+// `observeCheckout`, and its proof carries `runUnavailable`, so it publishes nothing.
 async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProblem, { eventAllowed = true, killSignal = 'SIGTERM', observeCheckout = /** @type {((value: CheckoutObservation) => void) | undefined} */ (undefined) } = {}) {
   let check = 'the live Codex Herdr job identity or binding is missing';
   let proof = 'launch';
   let bound;
   try {
     const home = homeCodexLaunch(terminal);
+    const child = home && (Object.hasOwn(payload ?? {}, 'agent_id') || Object.hasOwn(payload ?? {}, 'agent_type'));
     const job = nativeBindIdentity(terminal, root);
     const launch = nativeCodexLaunch(terminal.argv);
     if (launch?.card !== job.card || launch.runStart !== job.runStart) throw new Error('unverified native launch');
 
-    check = 'the native root callback or its thread writer lock could not be verified';
+    check = child ? CHILD_CHECK : 'the native root callback or its thread writer lock could not be verified';
     if (!eventAllowed) throw new Error('unexpected native event');
-    const rollout = nativeRollout(payload, env);
+    const rollout = nativeRollout(payload, env, child);
     const { thread } = rollout;
     const verifyProcess = proveCodexJob(terminal, rollout);
     verifyProcess();
 
     check = 'the checked binding does not match the live native job, launch or root thread';
     const { checkedCodexPlacement, readCodexBinding } = await import('./herdr-binding.mjs');
-    const { checkedJobCheckout } = await import('./herdr-checkout.mjs');
     const readBinding = () => readCodexBinding({ root, address: job.address, env });
     const binding = readBinding();
-    if (binding.card !== job.card || binding.runStart !== job.runStart || binding.terminalCreatedMs !== job.created
-        || binding.parentAddress !== job.parent || binding.threadId !== thread) throw new Error('binding identity mismatch');
+    checkedBindingIdentity(binding, job, thread);
     let projectRoot = root;
     if (home) {
       check = 'the home job binding does not match its labels, launch marks or native roster placement';
-      const { workflowStore } = await import('./workflow-pin.mjs');
-      if (binding.version !== 2 || job.space !== binding.spaceId || job.tab !== binding.tabId || job.workflow !== binding.workflow
-          || job.repository !== binding.repositoryId || launch.repositoryId !== binding.repositoryId
-          || launch.workflowRoot !== join(workflowStore(root), /** @type {string} */ (binding.workflow))) {
-        throw new Error('home binding mismatch');
-      }
+      await checkedHomeBinding(binding, job, launch, root);
       // Labels alone never place the job: the native roster must list it in its bound tab.
       await checkedCodexPlacement(binding, { herdrApp: herdrRead('herdr-app', root, env, killSignal), hc: herdrRead('hc', root, env, killSignal) });
       projectRoot = /** @type {string} */ (binding.projectRoot);
       bound = { card: job.card, project: dirname(projectRoot) === join(root, 'projects') ? basename(projectRoot) : '' };
     }
 
-    proof = 'checkout';
+    // A child has no checkout fallback: its checkout proof failing refuses its launch.
+    proof = child ? 'launch' : 'checkout';
     check = 'the canonical Git integration root or registered job worktree could not be verified';
     const { git } = hostRepositoryReads(projectRoot, env, killSignal);
-    const { worktree, admin } = checkedJobCheckout(projectRoot, job.card, git);
-    if (home) {
-      const { homeJobOf } = await import('./home-project.mjs');
-      const homeJob = homeJobOf(worktree, root);
-      if (!homeJob || homeJob.worktree !== worktree || homeJob.entry.repositoryId !== binding.repositoryId
-          || projectRoot !== join(root, 'projects', homeJob.entry.name)
-          || worktree !== join(root, 'worktrees', homeJob.entry.name, `job-${job.card}`)) throw new Error('unverified home job worktree');
-    }
+    const { worktree, admin } = home
+      ? await checkedHomeJobCheckout(root, projectRoot, job.card, binding.repositoryId, git)
+      : (await import('./herdr-checkout.mjs')).checkedJobCheckout(projectRoot, job.card, git);
 
     check = cwdProblem;
     if (!validCwd(worktree)) throw new Error(check);
@@ -323,6 +373,11 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
       if (!isDeepStrictEqual(readBinding(), binding)) throw new Error('binding changed');
     };
     verify();
+    if (child) {
+      check = CHILD_CHECK;
+      await checkedSpawnEdge(root, worktree, binding.workflow, rollout, { env, killSignal });
+      return { ...binding, worktree, bound, runUnavailable: CHILD_PUBLISHES_NOTHING };
+    }
     observeCheckout?.({ admin, git, verify });
     // The shared publication check compares the bound origin ID against the worktree's live origin.
     return { ...binding, worktree, ...(bound && { bound }) };
@@ -562,16 +617,18 @@ function parsePayload(raw) {
 
 // The Codex delegation and builder handoff guard: what PreToolUse and SubagentStart print and their status. A builder
 // start that bound a handoff also returns it as `bound`, for the hook to record.
-// The worktree listing runs with `env` and the `git` executable, both injectable so tests can double them.
+// The worktree listing runs with `env` and the `git` executable, both injectable so tests can double them. A Codex job a
+// Home launched for an enrolled project finds its handoffs only in its own job worktree, proven from the Home at
+// `operatingRoot`, the Home that installed this hook.
 /** @returns {Promise<{ status: number, stdout: string, stderr: string, bound?: { worktree: string, session: string, builder: string, text: string } }>} */
-export async function codexHandoffHook(raw, { env = process.env, git = gitExecutable({ env }) } = {}) {
+export async function codexHandoffHook(raw, { env = process.env, git = gitExecutable({ env }), operatingRoot } = /** @type {{ env?: NodeJS.ProcessEnv, git?: string | null, operatingRoot?: string }} */ ({})) {
   // Loaded here, not at the top, so the unsafe-git guard that imports this module never loads the handoff checker.
   const { BUILDER_SEATS, checkHandoff, helperSeatProblem } = await import('./handoff-check.mjs');
   const p = parsePayload(raw);
   const readable = p !== null && typeof p === 'object' && !Array.isArray(p);
   if (!readable) return refusal('agent handoff payload is unreadable');
   const builderThread = BUILDER_SEATS.includes(p.agent_type);
-  const listing = { env, git };
+  const listing = { env, git, operatingRoot };
   if (p.hook_event_name === 'SubagentStart') return builderThread ? bindBuilderThread(p, listing) : ALLOW;
   const spawnTool = SPAWN_TOOLS.has(p.tool_name);
   const childType = p.tool_input?.agent_type;
@@ -585,6 +642,35 @@ export async function codexHandoffHook(raw, { env = process.env, git = gitExecut
   if (builderThread) return enforceBuilderThread(p, listing, checkHandoff);
   if (spawnTool && BUILDER_SEATS.includes(childType)) return gateBuilderDispatch(p, listing, checkHandoff);
   return ALLOW;
+}
+
+// The worktrees a handoff is looked up in. A Home-board job lists its checkout's worktrees. An enrolled project's job,
+// by its home launch, even one whose terminal fails verification, or its repository or workflow mark, has only its bound
+// job worktree, each proof holding or the lookup refuses.
+async function handoffWorktrees(p, listing) {
+  const { env, operatingRoot } = listing;
+  const terminal = operatingRoot === undefined ? undefined : readCodexHerdrTerminal({ env, operatingRoot })?.terminal;
+  const marked = env.PRE_APPROVED_RUN_REPO !== undefined || env.FABRAIK_WORKFLOW_ROOT !== undefined;
+  let launched = terminal;
+  if (!terminal && operatingRoot !== undefined && env.HC_TERMINAL_ID) {
+    try { launched = nativeTerminal(env.HC_TERMINAL_ID, operatingRoot, env); } catch { /* no live terminal to read */ }
+  }
+  if (!homeCodexLaunch(launched) && !marked) return listWorktrees(p.cwd, listing);
+  try {
+    if (!terminal) throw new Error('no live Herdr job');
+    const job = nativeBindIdentity(terminal, operatingRoot);
+    const launch = nativeCodexLaunch(terminal.argv);
+    if (launch?.card !== job.card || launch.runStart !== job.runStart) throw new Error('unverified native launch');
+    const { readCodexBinding } = await import('./herdr-binding.mjs');
+    const binding = readCodexBinding({ root: operatingRoot, address: job.address, env });
+    checkedBindingIdentity(binding, job, p.session_id);
+    await checkedHomeBinding(binding, job, launch, operatingRoot);
+    const { git: read } = hostRepositoryReads(binding.projectRoot, env, 'SIGTERM');
+    const { worktree } = await checkedHomeJobCheckout(operatingRoot, binding.projectRoot, job.card, binding.repositoryId, read);
+    return [{ path: worktree }];
+  } catch {
+    throw new HandoffRecordError("find this Home job's worktree", 'its launch, binding or registered job worktree could not be verified');
+  }
 }
 
 async function listWorktrees(cwd, { env, git }) {
@@ -634,7 +720,7 @@ function createRecord(path, text) {
 async function enforceBuilderThread(p, listing, checkHandoff) {
   if (!isRecordId(p.session_id) || !isRecordId(p.agent_id)) return refusal(BAD_IDS);
   try {
-    const bound = findRecords(await listWorktrees(p.cwd, listing), [p.session_id, `${p.agent_id}.md`]);
+    const bound = findRecords(await handoffWorktrees(p, listing), [p.session_id, `${p.agent_id}.md`]);
     if (bound.length !== 1) return refusal(UNBOUND);
     const result = checkHandoff({ subagent_type: p.agent_type, prompt: bound[0].text });
     return result.ok ? ALLOW : refusal(result.reason);
@@ -648,7 +734,7 @@ async function enforceBuilderThread(p, listing, checkHandoff) {
 async function bindBuilderThread(p, listing) {
   if (!isRecordId(p.session_id) || !isRecordId(p.agent_id)) return NOTE;
   try {
-    const pending = findRecords(await listWorktrees(p.cwd, listing), [p.session_id, 'pending.md']);
+    const pending = findRecords(await handoffWorktrees(p, listing), [p.session_id, 'pending.md']);
     if (pending.length !== 1) return NOTE;
     const [{ path, text, worktree }] = pending;
     try {
@@ -669,7 +755,7 @@ async function gateBuilderDispatch(p, listing, checkHandoff) {
   if (!isRecordId(task)) return refusal(BAD_TASK);
   if (!isRecordId(p.session_id)) return refusal(BAD_IDS);
   try {
-    const worktrees = await listWorktrees(p.cwd, listing);
+    const worktrees = await handoffWorktrees(p, listing);
     const sources = findRecords(worktrees, [`${task}.md`]);
     if (sources.length === 0) return refusal(NO_SOURCE(task));
     if (sources.length > 1) return refusal(AMBIGUOUS(task, sources.map(({ path }) => path).join(', ')));

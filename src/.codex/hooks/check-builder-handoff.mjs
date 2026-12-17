@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { containedEntry, readContainedEntry } from "../../scripts/lib/checkout-context.mjs";
 import { HANDOFF_DIRS, codexHandoffHook } from "../../scripts/lib/codex-hook-adapters.mjs";
@@ -58,7 +59,9 @@ if (process.argv[2] === RECORD) {
   let raw = "";
   process.stdin.on("data", (d) => (raw += d));
   process.stdin.on("end", async () => {
-    const { status, stdout, stderr, bound } = await codexHandoffHook(raw);
+    const { status, stdout, stderr, bound } = await codexHandoffHook(raw, {
+      operatingRoot: resolve(fileURLToPath(new URL("../..", import.meta.url))),
+    });
     const line = bound ? await recordBuild(bound) : null;
     // Codex adds plain stdout as context but shows a warning only from JSON, so a failure line moves the exact context
     // into `additionalContext` beside it.
