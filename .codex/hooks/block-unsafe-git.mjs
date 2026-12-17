@@ -87,7 +87,7 @@ process.stdin.on("end", async () => {
       codexHerdr = await readCodexHerdrDeliveryBinding({ herdr, payload, operatingRoot,
         observeCheckout: (observation) => { observedCheckout = observation; },
       });
-      runUnavailable = undefined;
+      runUnavailable = codexHerdr.runUnavailable;
     } catch (error) {
       runUnavailable = /** @type {Error} */ (error).message;
       if (/** @type {Error} */ (error).cause === "launch") launchRefusal = runUnavailable;

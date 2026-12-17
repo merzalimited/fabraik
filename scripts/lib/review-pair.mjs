@@ -37,7 +37,7 @@ import { recordJobEvent } from './job-history.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
 import { authorizedClaudeReviewFallback, readFetchedSettings } from './merge-evidence.mjs';
 import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
-import { resolveSqliteHome, verifyDirectNativeReview, verifyNativeReview } from './review-pair-native.mjs';
+import { resolveSqliteHome, verifyDirectNativeReview, verifyNativeReview, within } from './review-pair-native.mjs';
 import {
   COMPLETION_LINE, ROLELESS_REMAINDER, directEventResult, isNativeThreadId, parseCodexRelayEvents, relayCause,
   validateAntigravityResult, validateClaudeResult,
@@ -367,11 +367,6 @@ const DIRECT_SHELL = 'umask 077\nexport CODEX_HOME="$1" CODEX_SQLITE_HOME="$2" F
   'exec <"$3" >"$4" 2>"$5"\nshift 5\nexec "$@"';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const tomlString = (value) => JSON.stringify(value).replaceAll(String.fromCharCode(127), '\\u007f');
-
-function within(root, path) {
-  const subpath = relative(root, path);
-  return subpath === '' || (!isAbsolute(subpath) && subpath !== '..' && !subpath.startsWith(`..${sep}`));
-}
 
 // Only Git reads take the default environment; every other program is given its own.
 function boundedRead(program, args, { cwd, env = gitEnv() }) {

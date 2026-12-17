@@ -69,6 +69,31 @@ export function resolveSqliteHome(root) {
   return resolve(configured === undefined && fromEnv ? process.cwd() : root, path);
 }
 
+export function within(root, path) {
+  const subpath = relative(root, path);
+  return subpath === '' || (!isAbsolute(subpath) && subpath !== '..' && !subpath.startsWith(`..${sep}`));
+}
+
+// Throws unless the index in the physical Codex home records exactly one spawn edge from `parentId` to `childId`. A job
+// can write an index it would be trusted to read, so the home must not overlap any of `writableRoots`, each physical,
+// and must keep its own index as a single-link file the user owns.
+export function nativeSpawnEdge(codexHome, writableRoots, parentId, childId) {
+  const indexPath = join(codexHome, 'state_5.sqlite');
+  if (!isAbsolute(codexHome) || longRealpath(codexHome) !== codexHome
+      || writableRoots.some((root) => within(root, codexHome) || within(codexHome, root))
+      || resolveSqliteHome(codexHome) !== codexHome || longRealpath(indexPath) !== indexPath) {
+    throw new NativeRefusal('the native Codex home or its index lies where a job can write');
+  }
+  const index = lstatSync(indexPath);
+  if (!index.isFile() || index.nlink !== 1 || index.uid !== process.getuid?.()) {
+    throw new NativeRefusal('the native index is not a single-link file the user owns');
+  }
+  const { n } = queryNativeIndex(() => indexPath, (db) => db.prepare(
+    'SELECT COUNT(*) AS n FROM thread_spawn_edges WHERE parent_thread_id = ? AND child_thread_id = ?',
+  ).get(parentId, childId));
+  if (n !== 1) throw new NativeRefusal('the native index records no unique spawn edge from the parent to the child');
+}
+
 function queryNativeIndex(indexPath, select) {
   try {
     const db = new DatabaseSync(indexPath(), { readOnly: true, timeout: 5000 });
