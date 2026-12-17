@@ -1826,7 +1826,7 @@ export function readMiseCodex(run) {
       // mise could not answer either: refuse below with the cause of the first failure
     }
     const lines = String(stderr ?? '').split(/\r?\n/);
-    const cause = lines.some((line) => line.includes('Config files in ') && line.includes('are not trusted')) ? 'mise configuration is not trusted'
+    const cause = lines.some((line) => line.startsWith('mise ERROR Config files in ') && line.includes('are not trusted')) ? 'mise configuration is not trusted'
       : lines.some((line) => line.includes('Invalid TOML') || line.includes('TOML parse error')) ? 'mise configuration is invalid'
         : diagnosticDetail(lines[0]).trim();
     throw new Error(`mise which codex failed: ${cause || `exit status ${status}`}`);
