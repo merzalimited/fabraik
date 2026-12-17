@@ -1553,7 +1553,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "c99b8418bb3084041d52d675e8d38239ed4b41475804e60f08992ec725b4426c"
+      "sha256": "aa5e598e3da76423aabb63f235466943b2530e4446a17a2922f1df4bf4e6dd8b"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "fccf9f5127504025b58dea11959099ca04813b37ad8d0e88fc937464a3d37f81"
+      "sha256": "0eaa11ade31afc98ce08cbd633c0e71cd63922d1aea8ccf52c047677f5f5dc39"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
