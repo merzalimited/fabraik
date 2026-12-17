@@ -11213,13 +11213,53 @@ test('307 reports a mise lookup that did not finish instead of reading it as no 
   // The error shapes execFileSync throws: a missing program, a nonzero exit, a signal, a timeout and an oversized reply.
   const failing = (shape) => () => { throw Object.assign(new Error('Command failed: mise which codex'), shape); };
   assert.equal(readMiseCodex(failing({ code: 'ENOENT' })), null, 'no mise selects none');
-  assert.equal(readMiseCodex(failing({ status: 1 })), null, 'a nonzero exit selects none');
   for (const [shape, cause] of /** @type {[object, string][]} */ ([
     [{ status: null, signal: 'SIGKILL' }, 'SIGKILL'],
     [{ code: 'ETIMEDOUT', signal: 'SIGKILL' }, 'SIGKILL'],
     [{ code: 'ENOBUFS' }, 'ENOBUFS'],
   ])) {
     assert.throws(() => readMiseCodex(failing(shape)), { message: `mise which codex failed: ${cause}` }, JSON.stringify(shape));
+  }
+});
+
+// new behaviour; declared failure `mise Codex reader is unavailable`
+test("331 a mise lookup that cannot read its configuration refuses with mise's cause, while mise selecting no Codex falls back", async () => {
+  const { readMiseCodex, selectCodex } = coordinatorModule;
+  assert.equal(typeof readMiseCodex, 'function', 'mise Codex reader is unavailable');
+  assert.equal(typeof selectCodex, 'function', 'Codex selector is unavailable');
+
+  const packaged = { executable: '/usr/bin/codex', release: '0.177.4' };
+  const notABin = 'mise ERROR codex is not a mise bin. Perhaps you need to install it first.\n';
+  const failure = (stderr) => Object.assign(new Error('Command failed: mise'), { status: 1, stderr });
+  // A fake mise: `which codex` throws `which`'s failure; `ls --current --json codex` returns `ls` or throws it when it is an Error.
+  const lookup = (which, ls) => {
+    const queried = [];
+    const run = (args) => {
+      const answer = args[0] === 'which' ? which : ls;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    const select = () => selectCodex({ which: () => readMiseCodex(run), findRelease: () => { throw new Error('no release lookup'); },
+      queryPackage: () => (queried.push('query'), packaged) });
+    return { select, queried };
+  };
+
+  const none = lookup(failure(notABin), '[]');
+  assert.deepEqual(none.select(), packaged, 'mise selecting no Codex falls back to the package');
+  assert.deepEqual(none.queried, ['query']);
+
+  for (const [label, which, ls, cause] of /** @type {[string, Error, string | Error, string][]} */ ([
+    ['configuration error', failure('mise ERROR error parsing config file: /fixture/mise.toml\nmise ERROR Version: 2026.12.7\n'), failure('same'),
+      'mise ERROR error parsing config file: /fixture/mise.toml'],
+    ['a selected Codex that is not installed', failure(notABin), '[{"version":"0.1.0","installed":false}]',
+      'mise ERROR codex is not a mise bin. Perhaps you need to install it first.'],
+    ['hostile stderr', failure('\u001b[31mmise ERROR bad fake line token=abc123\u0007\r\nsecond'), failure('same'),
+      '[31mmise ERROR bad fake line token=[redacted]'],
+    ['empty stderr', failure(''), failure('same'), 'exit status 1'],
+  ])) {
+    const refused = lookup(which, ls);
+    assert.throws(refused.select, { message: `mise which codex failed: ${cause}` }, label);
+    assert.deepEqual(refused.queried, [], `${label} never queries the package`);
   }
 });
 

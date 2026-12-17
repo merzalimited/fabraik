@@ -1573,7 +1573,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "20a95fa7bd8cc23340e56689f83c1d16f2e00839f1b2a88690c7479872e4b64b"
+      "sha256": "6e58807eabfa29cae0c7023afb232c72777d4cceb39e3f652512bf8354333f56"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
