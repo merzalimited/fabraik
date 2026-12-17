@@ -16,9 +16,10 @@ Run `node scripts/coordinator.mjs check-enrollment --project <name>` from the ho
 Its "Repository ID" check compares the entry's `repositoryId` with the ID GitHub gives the clone's origin, and a failed
 one prints the ID to record. Record it as `repositoryId`, with the clone at `<home>/projects/<name>`, in the reviewed
 project-list change. A project declares its kinds in `.agents/card-kinds.json`, and the home reads that file from the clone's fetched
-`origin/main`. Its "Card kinds" check prints the kinds in force and, only where fetched main holds no such file, the
-`cardKinds` to record in the same entry: `labels`, plus `types` for an organisation project that uses native issue types.
-The entry's `cardKinds` is a fallback only, and the check warns where it is ignored and should be removed. A card is an
+`origin/main`. Its "Card kinds" check passes when the kinds in force are valid, fails naming the cause, and warns where the entry's
+`cardKinds` is ignored and should be removed. Only where fetched main holds no such file does the entry need
+`cardKinds`, the fallback: copy `labels`, plus `types` for an organisation project that uses native issue types, from
+the project's own `scripts/lib/board-config.mjs` on its `main`. A card is an
 epic by its native type or its epic label. A cutover to native types is one project pull request; afterwards refresh the
 clone's `origin/main` and pass `check-enrollment` before relying on native-only epics or removing legacy epic labels.
 Once the entry is coordinated, the home tells the project's epics by those kinds in the startable Ready list, which `cards --project` prints and `start --project` checks, and in `board.mjs --project` listings, `--closeout` scans and intakes. While a coordinated project declares no valid card kinds, those commands refuse, naming the cause; resuming an unfinished job, `board.mjs --project --waits` and the Queue panel are unaffected, and a listed project that is not coordinated is still read with the home's own kinds. Resolve each failed prerequisite before marking that one project `"coordinated": true` in the

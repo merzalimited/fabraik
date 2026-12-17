@@ -604,7 +604,7 @@ literal formatting. The file must also meet these rules:
 | Status values and subsets | Remain canonical |
 | Routing | Either the default Workstream/options pair, or `ROUTING_FIELD = null` with `ROUTING_OPTIONS = []` |
 | `PARKED_LANE` | Null, or exactly a field/option pair whose field differs from Status and routing |
-| `KIND_LABELS` | Exactly the five supported kind keys, with unique labels; the file reads them from `.agents/card-kinds.json`, which the project declares and a coordinating home reads from fetched main |
+| `KIND_LABELS` | Exactly the five supported kind keys, with unique labels |
 | Lane names, options and labels | Nonempty strings without surrounding whitespace, control characters, double quotes or backslashes |
 
 Init preserves those configuration bytes and verifies the actual configured fields with one read-only query. It

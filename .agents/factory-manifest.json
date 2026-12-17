@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "abeb2607dff72f6093a3a674c887ca38ad72f6ff6deb62acc0641a91dbe8e09b"
+      "sha256": "1b4af33c32af0cda8392dde1cd833a720c3a3fe14f0965ccf192fa679692f86e"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -415,7 +415,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "3f4bcc78215e3f34382bdb1bd4184bc82c5ee406ce02461bc9d2c2fdd75b1279"
+      "sha256": "ff6658fbbf7b0167d8d57ef6276e9056fa1b433d76cf5be139f3a4be4ae67cb9"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -955,7 +955,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "abeb2607dff72f6093a3a674c887ca38ad72f6ff6deb62acc0641a91dbe8e09b"
+      "sha256": "1b4af33c32af0cda8392dde1cd833a720c3a3fe14f0965ccf192fa679692f86e"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -1083,7 +1083,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "3f4bcc78215e3f34382bdb1bd4184bc82c5ee406ce02461bc9d2c2fdd75b1279"
+      "sha256": "ff6658fbbf7b0167d8d57ef6276e9056fa1b433d76cf5be139f3a4be4ae67cb9"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",

@@ -29,23 +29,25 @@ Take these steps in order:
    the map's other type names.
 2. Set the type on every existing issue, closed ones included, with `gh issue edit {{NUMBER}} --type "{{TYPE}}"`.
    Replace `{{NUMBER}}` with the issue number, and keep a two-word type name inside the quotes. The command prints the
-   issue's address. Once you choose the map, the epic rules read only the type, so they do not recognise an untyped
-   epic.
+   issue's address. Until step 6 deletes the labels, the epic rules also recognise an epic by its epic label; after
+   that, they do not recognise an untyped epic.
 3. Check every filing route the repository runs besides `to-tickets`. These are its scheduled routines, including
    the documentation sweep, its day-after triage and the weekly retro, and any other automation that files issues.
    These routes file with labels, so adapt each to file with `--type` or stop it before step 5.
 4. Check every reader that depends on the kind labels, such as a dashboard that groups issues by label. Adapt it to
    read the type or stop it before step 5. Once step 6 removes the labels, a reader still using them shows no kind.
-5. Export `KIND_TYPES` from `scripts/lib/board-config.mjs`, keeping `KIND_LABELS`, which then names the labels an
-   issue must not carry. Where the project declares its kinds in `.agents/card-kinds.json`, add the same map there as
-   `types` instead. The map has exactly the keys `epic`, `feature`, `task`, `bug` and `docs`, each with a unique,
+5. Add the map. Where the project declares its kinds in `.agents/card-kinds.json`, add it there as `types`. A
+   project a home coordinates declares its kinds in that file, in this pull request if it does not yet, because the
+   home reads only that file and never the export. Otherwise export `KIND_TYPES` from
+   `scripts/lib/board-config.mjs`. Either way keep `KIND_LABELS`, which then names the labels an issue must not
+   carry. The map has exactly the keys `epic`, `feature`, `task`, `bug` and `docs`, each with a unique,
    non-empty type name:
 
    ```js title="scripts/lib/board-config.mjs"
    export const KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
    ```
 
-   With this export, the board tools read each issue's kind from its type. Then edit
+   With the map, the board tools read each issue's kind from its type. Then edit
    [docs/ISSUE-TRACKER.md](ISSUE-TRACKER.md) to say that issues carry a native type.
 6. Once every issue carries its type, delete the kind labels. Deleting a label removes it from every issue.
 
