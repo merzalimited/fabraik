@@ -13,6 +13,13 @@ These steps apply only to a GitHub tracker whose owner is an organisation. A per
 
 ## Move the kind to issue types
 
+A project may declare its card kinds in `.agents/card-kinds.json`, which its `scripts/lib/board-config.mjs` reads, and a
+home that coordinates it reads that file from the clone's fetched `origin/main`. A card is an epic by its native type or by its
+epic label. Make the change below in one project pull request. After it merges, refresh the clone's `origin/main` and
+pass `node scripts/coordinator.mjs check-enrollment --project {{NAME}}`, run from the home, where `{{NAME}}` is the
+project's name in the home's project list, before relying on native-only epics or removing legacy epic labels. An entry's `cardKinds` in the home's project list is a fallback only, used where fetched main holds no
+such file.
+
 Take these steps in order:
 
 1. Have an organisation administrator create each missing type once, with
@@ -30,7 +37,8 @@ Take these steps in order:
 4. Check every reader that depends on the kind labels, such as a dashboard that groups issues by label. Adapt it to
    read the type or stop it before step 5. Once step 6 removes the labels, a reader still using them shows no kind.
 5. Export `KIND_TYPES` from `scripts/lib/board-config.mjs`, keeping `KIND_LABELS`, which then names the labels an
-   issue must not carry. The map has exactly the keys `epic`, `feature`, `task`, `bug` and `docs`, each with a unique,
+   issue must not carry. Where the project declares its kinds in `.agents/card-kinds.json`, add the same map there as
+   `types` instead. The map has exactly the keys `epic`, `feature`, `task`, `bug` and `docs`, each with a unique,
    non-empty type name:
 
    ```js title="scripts/lib/board-config.mjs"
