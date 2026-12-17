@@ -1511,8 +1511,18 @@ test('437 ANTI-REGRESSION: the Herdr binding guard admits only a direct child of
     }, CHILD_STAGE],
     ['no index', { child: (job) => rmSync(join(job.files.codexHome, 'state_5.sqlite')) }, CHILD_STAGE],
     ['no edge table', { child: (job) => spawnIndex(job.files.codexHome, [], { table: false }) }, CHILD_STAGE],
-    ['an agent_id equal to the session_id', { child: (job, row) => { row.payload.agent_id = job.thread; } }, CHILD_STAGE],
-    ['an agent_id that is not a UUID', { child: (job, row) => { row.payload.agent_id = AGENT; } }, CHILD_STAGE],
+    ['an agent_id equal to the session_id', { child: (job, row) => {
+      row.payload.agent_id = job.thread;
+      row.payload.transcript_path = job.files.rollout;
+      spawnIndex(job.files.codexHome, [[job.thread, job.thread]]);
+    } }, CHILD_STAGE],
+    ['an agent_id that is not a UUID', { child: (job, row) => {
+      const rollout = rolloutOf(job.files.codexHome, AGENT);
+      writeFileSync(rollout, '');
+      row.payload.agent_id = AGENT;
+      row.payload.transcript_path = rollout;
+      spawnIndex(job.files.codexHome, [[job.thread, AGENT]]);
+    } }, CHILD_STAGE],
     ['only agent_type present', { child: (job, row) => { delete row.payload.agent_id; } }, CHILD_STAGE],
     ['no binding record', { child: (job) => unlinkSync(job.bindingPath) }, BINDING_STAGE],
     ['an alternate root session whose lock the job process holds, with its own edge', {
