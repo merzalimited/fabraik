@@ -14166,7 +14166,7 @@ test("coordinator home: follow-main holds the home's root while a job of an enro
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   // The job belongs to the second of two coordinated projects, the first being idle. Its folder is only compared between its
   // listing and its record, so any one absolute path serves. A live job holds the home's root while fetched main changes
-  // the home's project list, here the first project's board number; a retained one while it changes a shared contract,
+  // the home's project list, here the job's own project's board number; a retained one while it changes a shared contract,
   // the capability marker included.
   const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
     space('spenrolled', 'enrolled', [], null, join(dirname(home), 'enrolled')),
@@ -14196,7 +14196,7 @@ test("coordinator home: follow-main holds the home's root while a job of an enro
       } },
     { label: 'idle', status: 0, report: ROOT_ADVANCED, replies: {}, commit: empty },
     { label: 'live', status: 7, report: /^live: Root update held: the home's project list changes while a job of project other is live or retained\.$/m,
-      commit: (root) => editCoordinatedList(root, (projects) => { projects[0].board.project = 9; }),
+      commit: (root) => editCoordinatedList(root, (projects) => { projects[1].board.project = 9; }),
       replies: { [jobKey]: listed('live'), 'ls:--json': listed('live'), 'get:t5:--json': record('live') } },
   ]) {
     const { root, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'],
@@ -14528,7 +14528,7 @@ for (const [name, child, errno] of sampleTransitions) {
   });
 }
 
-// new behaviour: an incoming change to the home's project list or its coordinator contract waits for every project's jobs
+// new behaviour: an incoming change to a coordinated project's home list entry waits for that project's jobs, and one to the home coordinator contract for every project's jobs
 test('ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or home coordinator-contract change', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   // Job t5 of project other is live in its own space; its folder is only compared between its listing and its record.
@@ -14548,14 +14548,14 @@ test('ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or h
       pinGit(root, 'add', '.agents/home-projects.json');
       pinGit(root, 'commit', '-m', 'Enroll the projects');
     } },
-    listEdit: { local: ['enrolled', 'other'], fetched: (root) => editCoordinatedList(root, (projects) => { projects[0].board.project = 9; }) },
+    listEdit: { local: ['enrolled', 'other'], fetched: (root) => editCoordinatedList(root, (projects) => { projects[1].board.project = 9; }) },
     coordinatorContract: { local: ['enrolled', 'other'], fetched: commitHomeCleanup },
-    // One commit changing both: the project-list reason is the one printed.
+    // One commit changing both, the held job's own entry included: the project-list reason is the one printed.
     bothChange: { local: ['enrolled', 'other'], fetched: (root) => {
       mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
       writeFileSync(join(root, 'scripts', 'lib', 'herdr-cleanup.mjs'), '// cleanup\n');
       pinGit(root, 'add', 'scripts/lib/herdr-cleanup.mjs');
-      editCoordinatedList(root, (projects) => { projects[0].board.project = 9; });
+      editCoordinatedList(root, (projects) => { projects[1].board.project = 9; });
     } },
   };
   const observed = {};
@@ -14618,6 +14618,57 @@ test('ANTI-REGRESSION: coordinator home: a resumed-label change holds follow-mai
   const tip = pinGit(root, 'rev-parse', 'refs/heads/main');
   assert.deepStrictEqual({ code: followed.status, report: rootReport(said), tip: tip === localOid ? 'local' : tip === fetchedOid ? 'fetched' : 'unexpected' },
     { code: 7, report: HOME_CONTRACT_HOLD('other'), tip: 'local' }, said);
+});
+
+// new behaviour: a change to the home's project list holds only for the projects whose coordinated entry it adds, removes or changes in an identity field
+test('ANTI-REGRESSION: coordinator home: follow-main holds a project-list change only for the projects whose entry changes', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // Job t5 of project other is finished in its own space, so only the labelled inventory lists it: a retained job.
+  const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
+    space('spenrolled', 'enrolled', [], null, join(dirname(home), 'enrolled')),
+    space('spother', 'other', [['tbjob5', 'job 5']], null, join(dirname(home), 'other'))] });
+  const listed = JSON.stringify({ terminals: [{ address: 't5', state: 'finished', cwd: '/other' }] });
+  const record = JSON.stringify({ ...liveRecord({ state: 'finished' }), address: 't5', cwd: '/other',
+    labels: { 'fabraik.role': 'job', 'fabraik.space': 'spother' } });
+  const hc = { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, 'ls:--label:fabraik.role=job:--label:fabraik.space=spother:--all:--json': listed,
+    'ls:--json': JSON.stringify({ terminals: [] }), 'get:t5:--json': record };
+  /** @type {Record<string, { fetched: (root: string) => void, expected: { code: number, report?: string, tip: string } }>} */
+  const rows = {
+    // The held job's own entry changes: the positive control.
+    ownEdit: { fetched: (root) => editCoordinatedList(root, (projects) => { projects[1].board.project = 9; }),
+      expected: { code: 7, report: HOME_LIST_HOLD('other'), tip: 'local' } },
+    // Metadata only, in both entries.
+    cardKindsRemoved: { fetched: (root) => editCoordinatedList(root, (projects) => { for (const project of projects) delete project.cardKinds; }),
+      expected: { code: 0, tip: 'fetched' } },
+    // Only the idle project's entry changes.
+    siblingEdit: { fetched: (root) => editCoordinatedList(root, (projects) => { projects[0].board.project = 9; }),
+      expected: { code: 0, tip: 'fetched' } },
+    // A contract change holds for every project, whichever entry the list edit touches.
+    contractWithSiblingEdit: { fetched: (root) => {
+      mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+      writeFileSync(join(root, 'scripts', 'lib', 'herdr-cleanup.mjs'), '// cleanup\n');
+      pinGit(root, 'add', 'scripts/lib/herdr-cleanup.mjs');
+      editCoordinatedList(root, (projects) => { projects[0].board.project = 9; });
+    }, expected: { code: 7, report: HOME_CONTRACT_HOLD('other'), tip: 'local' } },
+  };
+  const observed = {};
+  const expected = {};
+  const reports = [];
+  for (const [row, { fetched, expected: want }] of Object.entries(rows)) {
+    const { root, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], hc });
+    writeCoordinatedList(root, ['enrolled', 'other']);
+    const { localOid, fetchedOid } = homeRootBehind(root, () => fetched(root));
+    const followed = run(['follow-main', localOid, fetchedOid], { HC_TERMINAL_ID: 't0' });
+    const said = `${followed.stdout}${followed.stderr}`;
+    const tip = pinGit(root, 'rev-parse', 'refs/heads/main');
+    observed[row] = { code: followed.status, ...(want.report && { report: rootReport(said) }),
+      tip: tip === localOid ? 'local' : tip === fetchedOid ? 'fetched' : 'unexpected' };
+    expected[row] = want;
+    reports.push(`${row}: ${said}`);
+  }
+  const mismatched = Object.keys(expected).filter((row) => !isDeepStrictEqual(observed[row], expected[row]))
+    .map((row) => `${row} ${JSON.stringify(observed[row])}`);
+  assert.deepStrictEqual(observed, expected, `mismatched rows: ${mismatched.join('; ')}\n${reports.join('\n')}`);
 });
 
 // new behaviour: a fetched project list the home cannot trust stops its root update before any write
