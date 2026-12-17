@@ -6187,6 +6187,7 @@ syncBuiltinESMExports();
     const name = relative(dirname(SCRIPTS), source).split(sep).join('/');
     return !isHerdrPath(name) && !name.endsWith('.test.mjs');
   } });
+  if (existsSync(join(dirname(SCRIPTS), '.agents', 'card-kinds.json'))) cpSync(join(dirname(SCRIPTS), '.agents', 'card-kinds.json'), join(root, '.agents', 'card-kinds.json'));
   const configure = (enabled) => {
     writeFileSync(settings, settingsText({ herdr: enabled }));
     git(['add', '--', '.agents/factory-settings.json']);

@@ -353,6 +353,7 @@ function fixture(t, tracked = false) {
   git(checkout, 'push', '-q', 'origin', 'main');
   const scripts = join(tracked ? checkout : join(root, 'tool'), 'scripts');
   cpSync(HERE, join(scripts, 'lib'), { recursive: true, filter: (source) => !source.endsWith('.test.mjs') });
+  if (existsSync(join(HERE, '..', '..', '.agents', 'card-kinds.json'))) cpSync(join(HERE, '..', '..', '.agents', 'card-kinds.json'), join(dirname(scripts), '.agents', 'card-kinds.json'));
   copyFileSync(join(HERE, '..', 'resume-start.mjs'), join(scripts, 'resume-start.mjs'));
   writeFileSync(join(scripts, 'board.mjs'), STAND_IN_BOARD);
   const scratch = join(root, 'scratch');

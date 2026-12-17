@@ -3067,7 +3067,7 @@ function pinnedWatch(t) {
     rmSync(repo, { recursive: true, force: true });
   });
   const library = readdirSync(join(CODE_ROOT, 'scripts/lib')).filter((name) => name.endsWith('.mjs') && !name.endsWith('.test.mjs'));
-  for (const path of ['.claude/settings.json', 'scripts/merge-watch.mjs', ...library.map((name) => `scripts/lib/${name}`)]) {
+  for (const path of ['.claude/settings.json', 'scripts/merge-watch.mjs', ...library.map((name) => `scripts/lib/${name}`), ...(existsSync(join(CODE_ROOT, '.agents/card-kinds.json')) ? ['.agents/card-kinds.json'] : [])]) {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
     copyFileSync(join(CODE_ROOT, path), join(repo, path));
   }

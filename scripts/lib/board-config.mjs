@@ -8,6 +8,9 @@
 // impossible (#572: the absence probe once asked a different project than the board
 // read it was confirming).
 
+import { readFileSync } from 'node:fs';
+import { parseCardKinds } from './tracker.mjs';
+
 // Which project the board IS.
 export const BOARD_OWNER = 'merzalimited';
 // The GraphQL root field GitHub serves the owner's Projects under: 'user' for a personal
@@ -49,11 +52,10 @@ export const ROUTING_OPTIONS = ['Go-to-market', 'Product', 'Platform'];
 // no parked lane.
 export const PARKED_LANE = null;
 
-// The label that records each kind of issue: GitHub's default label names, plus `task` and
-// `epic`, which the defaults lack.
-export const KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' };
-
-// An organisation's repository may also export `KIND_TYPES`, a map from each kind (epic, feature,
-// task, bug, docs) to a unique GitHub native issue type name. The board then records a card's kind
-// as that type and recognises an epic by its type alone, and `KIND_LABELS` names the labels a card
-// must not carry. Fabraik uses label-based kinds and omits `KIND_TYPES`.
+// The card kinds this repository declares in `.agents/card-kinds.json`: `labels` names the label that records each kind
+// of issue, and `types`, where present, maps each kind (epic, feature, task, bug, docs) to a unique GitHub native issue
+// type name. With `types` the board records a card's kind as that type and recognises an epic by its type or its epic label, and the
+// labels are those a card must not carry. Fabraik uses label-based kinds and declares no `types`.
+const kinds = parseCardKinds(readFileSync(new URL('../../.agents/card-kinds.json', import.meta.url), 'utf8'), '.agents/card-kinds.json');
+export const KIND_LABELS = kinds.labels;
+export const KIND_TYPES = kinds.types;

@@ -1573,7 +1573,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "72c25f2ce284202d8d084c30205583b86fa2213fe19cce1d755bb76a1c18d654"
+      "sha256": "d7b77a3dcb68bb5512a5e9bf7844a52502fea6b5807ee3f6d98efcba9ece4051"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1741,7 +1741,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "989fd91110a6f659281f5af22a8c2780dbdf48cf9365faf0ed56897a9ed89bc5"
+      "sha256": "6bf308990fac5c255532439ad4150c43c9d45b852289448f63bdadbe0025bc19"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
@@ -1801,7 +1801,7 @@
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
-      "sha256": "6ba1f12cad089a6bb0b1ca70f3f479c31479b1c6acf2d84c3ada4dd903f5315e"
+      "sha256": "7b02a0c554daa2520668ed1bf756d39032056e95b7e54033281e0650de4dfd56"
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",
@@ -1873,7 +1873,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "2391c57dc876aa60a6478cfba817ee88ca7537ef1e648a8b551b597f4fb8eb74"
+      "sha256": "e65a21c476d1f26867dc03541ae4dd1617d84f5a7ca275e9183e242be34f61c6"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",
@@ -1905,7 +1905,7 @@
     },
     {
       "path": "scripts/lib/tracker.test.mjs",
-      "sha256": "865ea1eda7822953e4e589e3781e1c95a2009491a18778d9b84ffac72edf8154"
+      "sha256": "84d165ef7dc5a503c13bbdc210fee12e0c4cb9eb9245250e2de5cc92eae0fe0e"
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "0eaa11ade31afc98ce08cbd633c0e71cd63922d1aea8ccf52c047677f5f5dc39"
+      "sha256": "130a12ab44aad1720af2f008ecd5df3d0c3af260f0b3ec5bab618cfab8b83265"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

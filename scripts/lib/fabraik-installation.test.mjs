@@ -1575,6 +1575,7 @@ function runtimeDistribution(t) {
   cpSync(fileURLToPath(new URL('..', import.meta.url)), temporarySource, { recursive: true });
   cpSync(temporarySource, join(distribution, 'scripts'), { recursive: true }); rmSync(temporarySource, { recursive: true });
   cpSync(join(REPOSITORY, 'src'), join(distribution, 'src'), { recursive: true });
+  cpSync(join(REPOSITORY, '.agents', 'card-kinds.json'), join(distribution, '.agents', 'card-kinds.json'));
   for (const [path, data] of Object.entries(PARSER_FILES)) {
     mkdirSync(dirname(join(distribution, path)), { recursive: true }); writeFileSync(join(distribution, path), data);
   }
