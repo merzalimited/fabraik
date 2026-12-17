@@ -69,6 +69,8 @@ const FIXTURE_ENV = {
   GIT_AUTHOR_EMAIL: 'codex-handoff-test@workflow.invalid',
   GIT_COMMITTER_EMAIL: 'codex-handoff-test@workflow.invalid',
 };
+// A job's own launch marks are never the fixture's: the handoff guard reads them to choose its worktree lookup.
+for (const name of ['PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO', 'FABRAIK_WORKFLOW_ROOT', 'HC_TERMINAL_ID']) delete FIXTURE_ENV[name];
 
 function git(dir, args) {
   const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: FIXTURE_ENV });
@@ -342,9 +344,8 @@ console.log(${JSON.stringify(JSON.stringify(reply))});
 
 // The files a launched Codex job leaves: its absolute launch program, its Codex home's root rollout and the thread
 // writer lock Codex creates there. `created` is a Herdr terminal creation time no earlier than the launch file's change.
-function codexJobFiles(dir, thread) {
+function codexJobFiles(dir, thread, codexHome = join(dir, 'codex')) {
   const binary = join(dir, 'bin', 'codex');
-  const codexHome = join(dir, 'codex');
   const sessions = join(codexHome, 'sessions', '2026', '11', '19');
   const rollout = join(sessions, `rollout-2026-11-19T12-00-00-${thread}.jsonl`);
   const lockFile = join(codexHome, 'thread-writer-locks', `${thread}.lock`);
@@ -431,8 +432,9 @@ function fakeCodexProcess(t, {
 
 // The valid enrolled launch 89's and 307's job tests share: `change` edits one piece of it before its stand-ins are
 // written. `codex` is the fake process running the launch, non-dumpable as every Codex release is.
-/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] */
-async function enrolledCodexJob(t, change = () => {}) {
+// `worktree` registers `job/7` at the Home's job-7 path; `codexInWorktree` puts the Codex home inside it.
+/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] @param {{ worktree?: boolean, codexInWorktree?: boolean }} [options] */
+async function enrolledCodexJob(t, change = () => {}, { worktree = false, codexInWorktree = false } = {}) {
   const { root: dir, repo: home } = freshRepo(t);
   git(home, ['remote', 'add', 'origin', 'https://github.com/o/home.git']);
   mkdirSync(join(home, '.agents'));
@@ -448,6 +450,8 @@ async function enrolledCodexJob(t, change = () => {}) {
   git(home, ['init', '-q', clone]);
   git(clone, ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'product base']);
   git(clone, ['remote', 'add', 'origin', origin]);
+  const jobWorktree = join(home, 'worktrees', 'product', 'job-7');
+  if (worktree) git(clone, ['worktree', 'add', '-q', '-b', 'job/7', jobWorktree]);
   const entry = {
     name: 'product', path: clone, repository: 'o/product', repositoryId: 'R_product',
     board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true,
@@ -455,7 +459,7 @@ async function enrolledCodexJob(t, change = () => {}) {
 
   const bin = join(dir, 'bin');
   const thread = '123e4567-e89b-42d3-a456-426614174000';
-  const files = codexJobFiles(dir, thread);
+  const files = codexJobFiles(dir, thread, codexInWorktree ? join(jobWorktree, 'codex') : undefined);
   const childArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const launchArgv = ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z', 'PRE_APPROVED_RUN_CARD=7',
     'PRE_APPROVED_RUN_REPO=R_product', 'FABRAIK_COORDINATED_JOB=1',
@@ -491,6 +495,7 @@ async function enrolledCodexJob(t, change = () => {}) {
     'herdr-app': [[['ls'], inventory]],
     gh: [[['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', origin], repository]],
   };
+  reads.hc.push([['get', 't14g', '--json'], terminal]);
   change({ home, clone, terminal, parent, inventory, entry, reads });
 
   writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [entry] }));
@@ -517,7 +522,7 @@ console.log(reply);
   };
   const { codexBindingPath } = await import('./herdr-binding.mjs');
   return {
-    dir, home, clone, workflow, thread, env, terminal, payload, files, bindingPath: codexBindingPath(home, 't14g', env),
+    dir, home, clone, worktree: jobWorktree, workflow, thread, env, terminal, payload, files, bindingPath: codexBindingPath(home, 't14g', env),
     codex: { ...codexProcessOf(terminal, files, home), dumpable: false },
   };
 }
@@ -525,9 +530,9 @@ console.log(reply);
 /** @typedef {Awaited<ReturnType<typeof enrolledCodexJob>>} EnrolledJob */
 
 // The enrolled job's bind: `codex` returns what differs in the fake Codex process, after any change to its files.
-/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] @param {(job: EnrolledJob) => object} [codex] */
-async function enrolledCodexBind(t, change = () => {}, codex = () => ({})) {
-  const job = await enrolledCodexJob(t, change);
+/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] @param {(job: EnrolledJob) => object} [codex] @param {Parameters<typeof enrolledCodexJob>[2]} [options] */
+async function enrolledCodexBind(t, change = () => {}, codex = () => ({}), options = {}) {
+  const job = await enrolledCodexJob(t, change, options);
   const restore = fakeCodexProcess(t, { ...job.codex, ...codex(job) });
   try {
     const result = await bindCodexHerdrJob({
@@ -1299,4 +1304,80 @@ test('1126 a Windows Codex question uses the canonical Coordinator launcher', {
   assert.equal(await observe({ ...terminal, status: { app: 'claude-code', state: 'working' } }), undefined);
   assert.equal(await observe(terminal, { ...input, turn_id: '' }), undefined);
   assert.deepEqual(await observe({ ...terminal, created_ms: 1795726188609 }), { ...identity, terminalCreatedMs: 1795726188609 });
+});
+
+// The handoff guard's environment in an enrolled job's terminal: the job's own PATH and state, its terminal address and
+// any `extra` mark.
+const jobHookEnv = (job, extra = {}) => ({ ...FIXTURE_ENV, ...job.env, HC_TERMINAL_ID: 't14g', ...extra });
+const withoutHomeMarks = (argv) => argv.filter((word) => !/^(?:PRE_APPROVED_RUN_REPO|FABRAIK_WORKFLOW_ROOT)=/.test(word));
+const FIND_JOB_WORKTREE = 'Blocked: the builder handoff guard could not find this Home job\'s worktree: its launch, binding or registered job worktree could not be verified.\n';
+
+// existing behaviour
+test("437 a Home-board Codex job's builder dispatch still takes its handoff from the Home's registered worktree", LINUX_HERDR, async (t) => {
+  const job = await enrolledCodexJob(t, ({ terminal }) => {
+    terminal.argv = withoutHomeMarks(terminal.argv);
+    delete terminal.labels['fabraik.repository'];
+    delete terminal.labels['fabraik.workflow'];
+  });
+  const worktree = join(job.dir, 'home-job-7');
+  git(job.home, ['worktree', 'add', '-q', '-b', 'job/7', worktree]);
+  save(rec(worktree, 'slice_one.md'), HANDOFF);
+  const env = jobHookEnv(job, { PRE_APPROVED_RUN_CARD: '7' });
+  assert.deepEqual(await direct(spawnCall(job.home, 'slice_one', { session_id: job.thread }), { env, operatingRoot: job.home }), OK);
+  assert.equal(readFileSync(rec(worktree, job.thread, 'pending.md'), 'utf8'), HANDOFF);
+});
+
+// new behaviour
+test("437 a Home Codex job's builder dispatch takes its handoff only from its own job worktree and binds its builder there", LINUX_HERDR, async (t) => {
+  const job = await enrolledCodexBind(t, undefined, undefined, { worktree: true });
+  assert.equal(job.result, '', job.result);
+  save(rec(job.worktree, 'slice_one.md'), HANDOFF);
+  // The terminal alone marks the job as an enrolled project's: the hook's own environment carries no launch mark.
+  const options = { env: jobHookEnv(job), operatingRoot: job.home };
+  assert.deepEqual(await direct(spawnCall(job.home, 'slice_one', { session_id: job.thread }), options), OK);
+  assert.equal(readFileSync(rec(job.worktree, job.thread, 'pending.md'), 'utf8'), HANDOFF);
+  const started = await direct(start(job.home, 'builder', { session_id: job.thread }), options);
+  assert.deepEqual([started.status, started.stdout, started.bound?.worktree], [0, BOUND_RESULT.stdout, job.worktree]);
+  assert.equal(readFileSync(rec(job.worktree, job.thread, `${AGENT}.md`), 'utf8'), HANDOFF);
+  assert.deepEqual(await direct(call(job.worktree, 'builder', 'Bash', { session_id: job.thread }), options), OK);
+});
+
+// new behaviour
+test("437 ANTI-REGRESSION: a Home Codex job's builder dispatch refuses a handoff outside its own job worktree, at another path or branch, or under an unproven binding", LINUX_HERDR, async (t) => {
+  const task = 'slice_one';
+  const refused = { status: 2, stdout: '', stderr: FIND_JOB_WORKTREE };
+  const worktreeAt = (job, name, branch) => {
+    const path = join(job.home, 'worktrees', 'product', name);
+    git(job.clone, ['worktree', 'add', '-q', '-b', branch, path]);
+    return path;
+  };
+  /** @type {[string, Parameters<typeof enrolledCodexJob>[2], ((fixture: EnrolledFixture) => void) | undefined, (job: EnrolledJob) => string, object, { session?: string, mark?: Record<string, string> }?][]} */
+  const rows = [
+    ['the handoff only in the Home root', { worktree: true }, undefined, (job) => job.home, { status: 2, stdout: '', stderr: `Blocked: ${NO_SOURCE(task)}.\n` }, {}],
+    ['job/8 registered at the job-7 path', {}, undefined, (job) => worktreeAt(job, 'job-7', 'job/8'), refused, {}],
+    ['job/7 registered only at job-7-alt', {}, undefined, (job) => worktreeAt(job, 'job-7-alt', 'job/7'), refused, {}],
+    ['no binding record', { worktree: true }, undefined, (job) => {
+      unlinkSync(job.bindingPath);
+      return job.worktree;
+    }, refused, {}],
+    ['a retained binding of an earlier launch', { worktree: true }, undefined, (job) => {
+      const record = JSON.parse(readFileSync(job.bindingPath, 'utf8'));
+      writeFileSync(job.bindingPath, JSON.stringify({ ...record, runStart: '2026-11-04T11:00:00Z', terminalCreatedMs: record.terminalCreatedMs - 1000 }));
+      return job.worktree;
+    }, refused, {}],
+    ['a session other than the binding thread', { worktree: true }, undefined, (job) => job.worktree, refused, { session: SESSION }],
+    ['only the workflow root marked, under an unmarked terminal', { worktree: true }, ({ terminal, reads }) => {
+      reads.hc[1] = [['get', 't14g', '--json'], { ...terminal, argv: withoutHomeMarks(terminal.argv) }];
+    }, (job) => job.worktree, refused, { mark: { FABRAIK_WORKFLOW_ROOT: '/workflow' } }],
+  ];
+  for (const [row, options, change, prepare, expected, { session, mark } = {}] of rows) {
+    const job = await enrolledCodexBind(t, change, undefined, options);
+    assert.equal(job.result, '', `${row}: ${job.result}`);
+    const source = prepare(job);
+    save(rec(source, `${task}.md`), HANDOFF);
+    const id = session ?? job.thread;
+    assert.deepEqual(await direct(spawnCall(job.home, task, { session_id: id }), { env: jobHookEnv(job, mark), operatingRoot: job.home }), expected, row);
+    for (const place of new Set([source, job.worktree, job.home])) assert.equal(existsSync(rec(place, id, 'pending.md')), false, `${row}: no pending record in ${place}`);
+    assert.equal(readFileSync(rec(source, `${task}.md`), 'utf8'), HANDOFF, `${row}: the source is intact`);
+  }
 });
