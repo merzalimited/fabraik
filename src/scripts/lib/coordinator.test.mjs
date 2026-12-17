@@ -14035,7 +14035,7 @@ test('ANTI-REGRESSION: coordinator home: cards --project refuses a project whose
   const rows = [
     ['not JSON', (clone) => commitFetchedKinds(clone, `{"labels":{"epic":"${marker}`)],
     ['the wrong shape', (clone) => commitFetchedKinds(clone, JSON.stringify({ labels: { epic: marker } }))],
-    ['a symbolic link', (clone) => commitFetchedKinds(clone, { link: `${marker}.json` })],
+    ['a symbolic link', (clone) => commitFetchedKinds(clone, { link: validWith(marker) })],
     ['a control character in a name', (clone) => commitFetchedKinds(clone, validWith(`${marker}\u0007`))],
     ['invalid UTF-8', (clone) => commitFetchedKinds(clone, Buffer.concat([Buffer.from(`{"labels":{"epic":"${marker}`), Buffer.from([0xff]),
       Buffer.from('","feature":"enhancement","task":"task","bug":"bug","docs":"documentation"}}')]))],
