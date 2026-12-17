@@ -490,8 +490,7 @@ export async function checkEnrollment({ readProject, gh, herdrApp, hc, print }) 
       return result;
     } catch (error) {
       failed = true;
-      const detail = redact(reasonOf(error)).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[URL]')
-        .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').slice(0, 300);
+      const detail = diagnosticDetail(reasonOf(error));
       print(`FAIL ${label}. ${detail}`);
     }
   };
@@ -1800,17 +1799,33 @@ export function chooseCodexHome(env, userHome, accountHome) {
   return physical;
 }
 
-// The executable `mise which codex` selects, or null where mise is absent or selects none. `run` runs mise with its
-// arguments and returns its output; a lookup that did not finish is refused, never read as no selection.
+// Text from a failure, safe to print: secrets redacted, URLs and control characters replaced, at most 300 characters.
+/** @param {string} text */
+function diagnosticDetail(text) {
+  return redact(text).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[URL]')
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').slice(0, 300);
+}
+
+// The executable `mise which codex` selects, or null where mise is absent or affirmatively selects none. `run` runs
+// mise with its arguments and returns its output. A lookup that did not finish is refused, never read as no selection;
+// so is a nonzero exit while `mise ls --current` lists a Codex or cannot answer, as a configuration mise cannot read.
 /** @param {(args: string[]) => string} run
  * @returns {string | null} */
 export function readMiseCodex(run) {
   try {
     return run(['which', 'codex']).trim() || null;
   } catch (error) {
-    const { code, status, signal, message } = /** @type {NodeJS.ErrnoException & { status?: number | null, signal?: string | null }} */ (error);
-    if (code === 'ENOENT' || typeof status === 'number') return null;
-    throw new Error(`mise which codex failed: ${signal ?? code ?? message}`);
+    const { code, status, signal, message, stderr } = /** @type {NodeJS.ErrnoException & { status?: number | null, signal?: string | null, stderr?: string | Buffer }} */ (error);
+    if (code === 'ENOENT') return null;
+    if (typeof status !== 'number') throw new Error(`mise which codex failed: ${signal ?? code ?? message}`);
+    try {
+      const selected = JSON.parse(run(['ls', '--current', '--json', 'codex']));
+      if (Array.isArray(selected) && selected.length === 0) return null;
+    } catch {
+      // mise could not answer either: refuse below with the cause of the first failure
+    }
+    const cause = diagnosticDetail(String(stderr ?? '').split('\n')[0]).trim();
+    throw new Error(`mise which codex failed: ${cause || `exit status ${status}`}`);
   }
 }
 
