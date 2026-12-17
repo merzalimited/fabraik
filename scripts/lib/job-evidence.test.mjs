@@ -1750,8 +1750,9 @@ function directExecUnitFixture() {
   const attempt = 'r1';
   const physicalCwd = join(scratch, 'direct-unit-checkout');
   const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
-  const expectedVerdict = { findings: [], dismissed: [], failure_trace: 'Traced direct path.' };
-  const reviewText = `${JSON.stringify(expectedVerdict)}\n\n${DONE}\n`;
+  const payload = { findings: [], dismissed: [], failure_trace: 'Traced direct path.' };
+  const reviewText = `${JSON.stringify(payload)}\n\n${DONE}\n`;
+  const expectedVerdict = { ...payload, advisory: [] };
   const threadId = '01a2310c-0100-7000-8000-000000000009'; // 2026-12-01T10:00:00.000Z
   const eventsText = [
     { type: 'thread.started', thread_id: threadId },
