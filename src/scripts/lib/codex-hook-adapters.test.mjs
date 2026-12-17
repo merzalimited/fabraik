@@ -1381,6 +1381,11 @@ test("437 ANTI-REGRESSION: a Home Codex job's builder dispatch refuses a handoff
     ['only the workflow root marked, under an unmarked terminal', { worktree: true }, ({ terminal, reads }) => {
       reads.hc[1] = [['get', 't14g', '--json'], { ...terminal, argv: withoutHomeMarks(terminal.argv) }];
     }, (job) => job.worktree, refused, { mark: { FABRAIK_WORKFLOW_ROOT: '/workflow' } }],
+    ['a Home launch whose terminal fails verification, with the handoff in the Home root', { worktree: true }, ({ terminal, reads }) => {
+      const labels = { ...terminal.labels };
+      delete labels['fabraik.role'];
+      reads.hc[1] = [['get', 't14g', '--json'], { ...terminal, labels }];
+    }, (job) => job.home, refused, {}],
   ];
   for (const [row, options, change, prepare, expected, { session, mark } = {}] of rows) {
     const job = await enrolledCodexBind(t, change, undefined, options);
@@ -1508,6 +1513,18 @@ test('437 ANTI-REGRESSION: the Herdr binding guard admits only a direct child of
     ['the Codex home inside the job worktree', { options: { worktree: true, pinnedList: [], codexInWorktree: true } }, CHILD_STAGE],
     ['the Codex home inside a clone only the pinned list names, through a symlink', {
       options: { worktree: true, pinnedList: [other], codexHome: join(outside, 'other', 'codex') },
+    }, CHILD_STAGE],
+    ['the pinned list replaced by a local Git replace ref that omits the clone holding the Codex home', {
+      options: { worktree: true, pinnedList: [other], codexHome: join(outside, 'other', 'codex-replaced') },
+      child: (job) => {
+        const path = 'refs/remotes/origin/main:.agents/home-projects.json';
+        const listed = JSON.parse(git(job.home, ['show', path]));
+        const original = git(job.home, ['rev-parse', path]).trim();
+        const replacement = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+          cwd: job.home, encoding: 'utf8', env: FIXTURE_ENV, input: JSON.stringify({ projects: listed.projects.slice(0, 1) }),
+        }).stdout.trim();
+        git(job.home, ['replace', original, replacement]);
+      },
     }, CHILD_STAGE],
     ['no index', { child: (job) => rmSync(join(job.files.codexHome, 'state_5.sqlite')) }, CHILD_STAGE],
     ['no edge table', { child: (job) => spawnIndex(job.files.codexHome, [], { table: false }) }, CHILD_STAGE],
