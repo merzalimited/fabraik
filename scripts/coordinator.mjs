@@ -444,7 +444,7 @@ async function main(args) {
     const git = gitAt(root);
     if (options.command === 'follow-main') {
       return await followMain({ ...options, root, coordinatorRoot, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID,
-        capLock: lockMachineCap, git, gh: runGh, print, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) }) });
+        capLock: lockMachineCap, git, gh: runGh, print, proveCodexProcess: proveCodexRecord, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) }) });
     }
     if (options.command === 'open') {
       // Opening from the Herdr chooser reads the configured tracker first, so a retired one is refused.

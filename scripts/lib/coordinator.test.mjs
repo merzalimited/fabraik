@@ -14,7 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync,
+import { chmodSync, closeSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync,
   rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, relative, sep, win32 } from 'node:path';
@@ -841,8 +841,9 @@ test('coordinator lists and starts only the cards the lead\'s candidate rule tak
   assert.ok(started.app.some((args) => args[1] === 'tab.new'), 'card 5 opens its tab');
 });
 
-test('1126 an active Codex question frees a running place', async (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
+// A project other than the one starting, holding a running Codex job whose question is active, as 1126 and 331 start from. `start`
+// takes the options for the coordinator start and `edit(job)` to reshape the job before it; `bind` rewrites the binding's card.
+const codexQuestionFixture = (t) => {
   const root = fabraikRepository(t);
   const other = join(dirname(root), 'palette');
   const state = join(dirname(root), 'question-state');
@@ -863,12 +864,15 @@ test('1126 an active Codex question frees a running place', async (t) => {
   const created = 1_795_000_000_100;
   const parent = 't19';
   const runStart = '2026-11-19T15:01:00Z';
-  const bindingKey = createHash('sha256').update(other + '\0t21').digest('hex');
-  writeFileSync(join(bindDir, 'bind-' + bindingKey + '.json'), JSON.stringify({
-    version: 1, root: other, repositoryId: 'R_palette', card: 21, runStart,
-    terminalAddress: 't21', terminalCreatedMs: 1_795_000_000_100, parentAddress: 't19',
-    threadId: 'd5f5b050-364c-4c87-b7bf-1539dcbc2dc9',
-  }), { mode: 0o600 });
+  const bind = (card) => {
+    const bindingKey = createHash('sha256').update(other + '\0t21').digest('hex');
+    writeFileSync(join(bindDir, 'bind-' + bindingKey + '.json'), JSON.stringify({
+      version: 1, root: other, repositoryId: 'R_palette', card, runStart,
+      terminalAddress: 't21', terminalCreatedMs: 1_795_000_000_100, parentAddress: 't19',
+      threadId: 'd5f5b050-364c-4c87-b7bf-1539dcbc2dc9',
+    }), { mode: 0o600 });
+  };
+  bind(21);
 
   const id = '1f2e3d4c5b6a79880123456789abcdef';
   const folder = join(home, 'data', 'fabraik-asks', address, id);
@@ -880,7 +884,8 @@ test('1126 an active Codex question frees a running place', async (t) => {
     terminalCreatedMs: 1_795_000_000_100, askedAt: at - 1000, deadline: at + 60_000,
     questions: [{ id: 'palette', header: 'Palette', question: 'Which palette?', options: [{ label: 'Blue', description: 'Cool shades' }] }],
   };
-  const start = async () => {
+  /** @param {Record<string, unknown>} [options] @param {(job: ReturnType<typeof jobFixture>) => void} [edit] */
+  const start = async (options = {}, edit = () => {}) => {
     const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: READY_BOARD() });
     job.addJob(address, 21, 'codex', 'working', { 'fabraik.space': 'sppalette', 'fabraik.runtime': 'codex', 'fabraik.runstart': runStart });
     const launch = ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-19T15:01:00Z', 'PRE_APPROVED_RUN_CARD=21',
@@ -891,9 +896,16 @@ test('1126 an active Codex question frees a running place', async (t) => {
       status: { app: 'codex', state: 'working' },
     });
     Object.assign(job.terminals[0], { cwd: other, parent, agent: 'codex' });
-    const code = await job.start(5, { cap: () => 1, now: () => at });
+    edit(job);
+    const code = await job.start(5, { cap: () => 1, now: () => at, ...options });
     return { code, runs: job.runs(), said: job.lines.join('\n') };
   };
+  return { id, folder, ask, at, created, root, bind, start };
+};
+
+test('1126 an active Codex question frees a running place', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { id, folder, ask, at, created, root, start } = codexQuestionFixture(t);
 
   writeFileSync(join(folder, 'ask.json'), JSON.stringify(ask));
   const available = await start();
@@ -916,6 +928,44 @@ test('1126 an active Codex question frees a running place', async (t) => {
     assert.deepEqual(occupied.runs, [], why);
     assert.match(occupied.said, /1 of 1 running places are taken \(cards 21\)/, why);
   }
+});
+
+test('331 a Codex question frees the place of a job Herdr shows with no foreground only on its proven process', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { id, folder, ask, bind, start } = codexQuestionFixture(t);
+  writeFileSync(join(folder, 'ask.json'), JSON.stringify(ask));
+  // Codex 0.177 reports no foreground for the job; the codexhome label is what its process proof reads.
+  const unforegrounded = (labelled = true) => (job) => {
+    delete job.details.t21.foreground;
+    if (labelled) job.details.t21.labels['fabraik.codexhome'] = '/fixture/codex-home';
+  };
+  const taken = (attempt, why) => {
+    assert.equal(attempt.code, 1, why);
+    assert.deepEqual(attempt.runs, [], why);
+    assert.match(attempt.said, /1 of 1 running places are taken \(cards 21\)/, why);
+  };
+
+  const proven = codexProcessProof();
+  const freed = await start({ proveCodexProcess: proven.prove }, unforegrounded());
+  assert.equal(freed.code, 0, 'a proven no-foreground job with an unanswered question takes no place: ' + freed.said);
+  assert.equal(freed.runs.length, 1);
+  assert.deepEqual(proven.calls, [{ address: 't21', thread: 'd5f5b050-364c-4c87-b7bf-1539dcbc2dc9', codexHome: '/fixture/codex-home' }]);
+
+  taken(await start({ proveCodexProcess: codexProcessProof(0).prove }, unforegrounded()), 'a throwing proof');
+  taken(await start({ proveCodexProcess: () => undefined }, unforegrounded()), 'a proof that returns no re-verifier');
+  taken(await start({}, unforegrounded()), 'no proof given');
+  const unlabelled = codexProcessProof();
+  taken(await start({ proveCodexProcess: unlabelled.prove }, unforegrounded(false)), 'no codexhome label');
+  assert.deepEqual(unlabelled.calls, [], 'no codexhome label: the proof is not called');
+
+  const mismatched = codexProcessProof();
+  bind(22);
+  taken(await start({ proveCodexProcess: mismatched.prove }, unforegrounded()), 'a binding for another card');
+  bind(21);
+  writeFileSync(join(folder, 'answer.json'), JSON.stringify({
+    format: 1, askId: id, by: 'panel', answers: { palette: { choices: ['Blue'] } },
+  }));
+  taken(await start({ proveCodexProcess: codexProcessProof().prove }, unforegrounded()), 'an answered ask');
 });
 
 test('a coordinator start counts running places from Herdr, and a job waiting on the owner takes none', async (t) => {
@@ -1794,7 +1844,8 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
   const [identityReplaced, identityZombie, identityHolder] = identityRefusals;
   const nondumpableRefusal = stageRefusal('working directories', attributed(4103, 'EACCES'));
   const workingDirectories = stageRefusal('working directories');
-  const jobInventory = stageRefusal('job inventory');
+  // Card #331 scope item 2: the job terminal the inventory cannot read is named with its cause.
+  const jobInventory = /^Root update unavailable: terminal worktree activity could not be verified \(stage: job inventory; terminal: t10; cause: record unreadable\)\.$/;
   const herdrServerList = stageRefusal('Herdr server list');
   const shellDetection = stageRefusal('shell detection', attributed(4100));
   const holder = /\bterminal t9\b/i;
@@ -2382,7 +2433,12 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * 'none' registers no worktree, 'other-card' registers only card 9's, where the job then works, 'both' registers card 5's
  * and card 9's, where the job works; `processesAt` 'root'
  * puts the job's processes at the root, and 'leaderAtRoot' only the terminal's own process; `foreground` 'child' runs the
- * tool command in its own foreground group, which Herdr then reports as the foreground; `record` 'label-only' keeps a restored shell's argv; `mark` 'outside' names a
+ * tool command in its own foreground group, which Herdr then reports as the foreground, and with `runtime` 'codex' 'none' gives
+ * t5 no foreground, as Codex 0.177 shows, its launch-form argv, a `fabraik.codexhome` label and its Codex binding, written
+ * under a test-scoped XDG_STATE_HOME, while `prove` is the process proof follow-main is given; `inventory` 'unprintable' lists t5 under UNPRINTABLE_ADDRESS, 'duplicate' lists t5's row twice and 'no-folder' lists it with
+ * no folder, each in the job-labelled listing only; 'disagree' leaves t5
+ * out of the unlabelled `hc ls` only; `record` 'label-only' keeps a restored shell's argv, and a Codex record its bare
+ * `codex`; `mark` 'outside' names a
  * copy of the snapshot outside the store in both the argv mark and the process environment, and 'no-commit' a mark that names no commit; `environ` 'other-root'
  * names another root's store copy in the process environment only; `wait` adds the job's child terminal t6 named as its
  * wait timer, running `sleep` ('timer') or a Node command ('work') in the worktree; `child` adds the tool's child process 4102 working in
@@ -2406,10 +2462,10 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, windows?: WindowsSettledJob }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, windows = {} } = {}) {
+  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, windows = {} } = {}) {
   const root = workflowRepository(t);
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-settled-')));
   t.after(() => {
@@ -2491,7 +2547,11 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   const launcher = [recordedNode, win32.join(windows.script === 'root' ? projectRoot : markRoot, 'scripts', 'coordinator.mjs'), 'launch-job',
     ...retained.filter((word) => windows.launchCard !== 'claude-argument-only' || word !== 'PRE_APPROVED_RUN_CARD=5')
       .map((word) => (windows.launchCard === 'noncanonical' && word === 'PRE_APPROVED_RUN_CARD=5' ? 'PRE_APPROVED_RUN_CARD=05' : word)), ...launchCards];
-  const argv = !claude ? ['codex'] : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
+  const runStart = codexLabels['fabraik.runstart'];
+  const unforegrounded = !claude && foreground === 'none';
+  const codexLaunch = ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1',
+    'codex', '--no-daemon', '--enable', 'default_mode_request_user_input'];
+  const argv = !claude ? (unforegrounded && record === 'launched' ? codexLaunch : ['codex']) : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
   const program = claude ? ['claude', '--resume', KEPT_SESSION] : ['codex'];
 
   // The Windows tree under t5: the launcher, its Claude child or children, and the tool Claude runs.
@@ -2524,9 +2584,21 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   };
   job.terminals.push({ address: 't5', cwd: launchFolder, state: 'live' });
   job.details.t5 = { address: 't5', name: `${folder.slice(0, 32 - '-job-5'.length)}-job-5`, state: 'live', keep: true, cwd: launchFolder,
-    created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: terminalForeground(),
+    created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: unforegrounded ? null : terminalForeground(),
     status: { app: claude ? 'claude-code' : 'codex', state: 'working' },
-    labels: claude ? { ...workflowLabels(pin), 'fabraik.workflow': label, ...(windows.labelCard ? { 'fabraik.card': String(windows.labelCard) } : {}) } :{ ...codexLabels, 'fabraik.runtime': 'codex' } };
+    labels: claude ? { ...workflowLabels(pin), 'fabraik.workflow': label, ...(windows.labelCard ? { 'fabraik.card': String(windows.labelCard) } : {}) }
+      : { ...codexLabels, 'fabraik.runtime': 'codex', ...(unforegrounded ? { 'fabraik.codexhome': '/fixture/codex-home' } : {}) } };
+  if (unforegrounded) {
+    // The job's Codex binding, as the host writes it, from t5's own folder, creation time and parent.
+    const state = join(scratch, 'state');
+    const bindDir = join(state, 'fabraik-lead', 'codex-delivery');
+    mkdirSync(bindDir, { recursive: true, mode: 0o700 });
+    const bindingKey = createHash('sha256').update(launchFolder + '\0t5').digest('hex');
+    writeFileSync(join(bindDir, 'bind-' + bindingKey + '.json'), JSON.stringify({
+      version: 1, root: launchFolder, repositoryId: 'R_settled', card: 5, runStart,
+      terminalAddress: 't5', terminalCreatedMs: created, parentAddress: 't1', threadId: '7c1e2a90-5b3d-4f6e-8a21-c4d9e0f1a2b3',
+    }), { mode: 0o600 });
+  }
   const timerArgv = wait === 'timer' ? ['sleep', '600'] : [process.execPath, 'build.mjs'];
   if (wait) {
     job.terminals.push({ address: 't6', cwd: checkout, state: 'live' });
@@ -2592,7 +2664,21 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
         directories: tree.map(({ pid, cwd }) => ({ pid, path: cwd })), launches }) };
     },
   } : settledProcessOps({ rows, socket, callerPid });
-  const hc = async (args) => (args.join(' ') === 'server status --json' ? fixtureHolders(holderPid) : job.hc(args));
+  const hc = async (args) => {
+    if (args.join(' ') === 'server status --json') return fixtureHolders(holderPid);
+    const reply = await job.hc(args);
+    if (!inventory || args[0] !== 'ls') return reply;
+    const listing = JSON.parse(reply.stdout);
+    if (inventory !== 'disagree') {
+      if (!args.includes('--label')) return reply;
+      const terminals = inventory === 'duplicate' ? [...listing.terminals, listing.terminals.find(({ address }) => address === 't5')]
+        : listing.terminals.map((terminal) => terminal.address !== 't5' ? terminal
+          : { ...terminal, ...(inventory === 'unprintable' ? { address: UNPRINTABLE_ADDRESS } : { cwd: null }) });
+      return { ...reply, stdout: JSON.stringify({ ...listing, terminals }) };
+    }
+    if (args.includes('--label')) return reply;
+    return { ...reply, stdout: JSON.stringify({ ...listing, terminals: listing.terminals.filter(({ address }) => address !== 't5') }) };
+  };
   const gitIn = (cwd) => (args) => {
     const stdout = execFileSync('git', args, { cwd, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
     if (facing(cwd) === cwd) return stdout;
@@ -2601,17 +2687,29 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
     return stdout;
   };
   const git = gitIn(root);
-  const follow = { root: projectRoot, git, localOid, fetchedOid };
+  const follow = { root: projectRoot, git, localOid, fetchedOid, proveCodexProcess: prove };
   let tipRoot = root;
   if (homeRoot) {
     Object.assign(follow, { root: facing(homeRoot), git: gitIn(homeRoot), ...behind,
       enrolledProjects: () => [{ name: 'enrolled', root: projectRoot, git }] });
     tipRoot = homeRoot;
   }
-  const code = await followMain({
-    herdrApp: job.herdrApp, hc, parent: 't1', capLock: (work) => work(), print: (line) => job.lines.push(line),
-    platform, manualProcessOps, ...(win ? { node: configuredNode } : {}), ...follow,
-  });
+  // existing behaviour: the binding's XDG_STATE_HOME holds only during this call, so the process keeps its own value
+  // however many calls one test makes.
+  const stateHome = process.env.XDG_STATE_HOME;
+  if (unforegrounded) process.env.XDG_STATE_HOME = join(scratch, 'state');
+  let code;
+  try {
+    code = await followMain({
+      herdrApp: job.herdrApp, hc, parent: 't1', capLock: (work) => work(), print: (line) => job.lines.push(line),
+      platform, manualProcessOps, ...(win ? { node: configuredNode } : {}), ...follow,
+    });
+  } finally {
+    if (unforegrounded) {
+      if (stateHome === undefined) delete process.env.XDG_STATE_HOME;
+      else process.env.XDG_STATE_HOME = stateHome;
+    }
+  }
   const tip = pinGit(tipRoot, 'rev-parse', 'refs/heads/main');
   return { code, line: job.lines.join(' | '), tip: tip === follow.localOid ? 'local' : tip === follow.fetchedOid ? 'fetched' : 'unexpected', mark: markRoot, label };
 }
@@ -2676,6 +2774,47 @@ test("ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same
   const realWork = await settledJobFollow(t, { wait: 'work' });
   assert.deepStrictEqual({ timer: timer.code, realWork: realWork.code }, { timer: 0, realWork: 7 },
     `timer: ${timer.line}\nreal work: ${realWork.line}`);
+});
+
+// A job terminal address outside Herdr's plain form: an escape sequence and a space.
+const UNPRINTABLE_ADDRESS = '\u001b[2Jt5 x';
+
+// The line follow-main prints when it cannot read job terminal t5 of the job inventory, for `cause`.
+const unreadJob = (cause) => `Root update unavailable: terminal worktree activity could not be verified (stage: job inventory; terminal: t5; cause: ${cause}).`;
+
+// new behaviour: Codex 0.177 shows a live job with no foreground; only its proven process makes it the job that holds the root
+test('331 a root update holds on a live Codex job Herdr shows with no foreground only on its proven process', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const proven = await settledJobFollow(t, { runtime: 'codex', foreground: 'none', prove: codexProcessProof().prove });
+  assert.deepStrictEqual({ code: proven.code, line: proven.line },
+    { code: 7, line: 'Root update held: the live job in terminal t5 is running: Codex jobs hold the root in this release.' });
+  const unproven = await settledJobFollow(t, { runtime: 'codex', foreground: 'none', prove: codexProcessProof(0).prove });
+  assert.deepStrictEqual({ code: unproven.code, line: unproven.line }, { code: 1, line: unreadJob('Codex process unproven') });
+});
+
+// new behaviour: a job terminal the root update cannot read, or that the two listings disagree about, is named with its cause
+test('331 a root update names the job terminal it cannot read and why', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // A Codex record with no foreground whose argv is not the launch form cannot be read as a job.
+  /** @type {Parameters<typeof settledJobFollow>[1]} */
+  const bare = { runtime: 'codex', foreground: 'none', record: 'label-only', prove: codexProcessProof().prove };
+  /** @type {[string, Parameters<typeof settledJobFollow>[1], string][]} */
+  const rows = [
+    ['launch form missing', bare, 'record unreadable'],
+    ['launch form missing in an enrolled project', { ...bare, home: true }, 'record unreadable'],
+    ['listings disagree', { inventory: 'disagree' }, 'listings disagree'],
+    // new behaviour: a job-labelled row with an address but a repeated entry or no folder is named with its cause.
+    ['repeated row', { inventory: 'duplicate' }, 'duplicate record'],
+    ['row with no folder', { inventory: 'no-folder' }, 'record unreadable'],
+  ];
+  for (const [row, options, cause] of rows) {
+    const { code, line } = await settledJobFollow(t, options);
+    assert.deepStrictEqual({ code, line }, { code: 1, line: unreadJob(cause) }, row);
+  }
+  // An address outside Herdr's plain form is printed as `unprintable`, never as given.
+  const { code, line } = await settledJobFollow(t, { inventory: 'unprintable' });
+  assert.deepStrictEqual({ code, line }, { code: 1, line: unreadJob('listings disagree').replace('terminal: t5', 'terminal: unprintable') },
+    'an address with an escape character and a space');
 });
 
 // The report and tip of a follow-main that a live Windows job t5 holds with the named `reason`.
@@ -11086,6 +11225,65 @@ test('307 refuses a selected mise Codex that is not version-addressed before any
   assert.deepEqual(made.calls().filter(({ tool }) => ['codex', 'codex-rpc', 'codex-decoy'].includes(tool)), [], 'no Codex process starts');
 });
 
+// What mise 2026.12.7 prints, exiting 1, for a configuration file it does not trust.
+const UNTRUSTED_MISE = 'mise ERROR error parsing config file: /fixture/mise.toml\nmise ERROR Config files in /fixture/mise.toml are not trusted.\n'
+  + 'Trust them with `mise trust`. See https://mise.jdx.dev/cli/trust.html for more information.\nmise ERROR Version: 2026.12.7 linux-x64 (2026-12-12)\n'
+  + 'mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information\n';
+// What mise 2026.12.7 prints, exiting 1, for a trusted mise.toml that is not valid TOML and holds a credential.
+const INVALID_MISE = 'mise WARN  Error loading settings file /fixture/mise.toml: TOML parse error at line 2, column 38\n  |\n'
+  + '2 | API_TOKEN = "fixture-secret-value-123\n  |                                      ^\ninvalid basic string, expected `"`\n\n'
+  + 'mise::config::parse_error\n\n  \u00d7 Invalid TOML in config file\n   \u256d\u2500[/fixture/mise.toml:2:38]\n'
+  + ' 1 \u2502 [env]\n 2 \u2502 API_TOKEN = "fixture-secret-value-123\n'
+  + '   \u00b7                                      \u2572\n   \u00b7                                      \u2570\u2500\u2500 invalid basic string, expected `"`\n'
+  + '   \u2570\u2500\u2500\u2500\u2500\n';
+
+// new behaviour: a mise that cannot read its configuration refuses the start with a code-owned reason, never mise's excerpt.
+test("331 refuses a start whose mise cannot read its configuration with mise's reason before any Codex process", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { fixture, start } = codexHookWireFixture(t);
+  for (const [stderr, reason] of [[UNTRUSTED_MISE, 'mise configuration is not trusted'], [INVALID_MISE, 'mise configuration is invalid']]) {
+    const made = fixture();
+    made.fake('mise', `process.stderr.write(${JSON.stringify(stderr)});\nprocess.exit(1);`, false);
+    const held = start(made);
+    const output = held.stdout + held.stderr;
+    assert.equal(held.status, 1, output);
+    assert.ok(output.includes(`mise which codex failed: ${reason}`), output);
+    assert.ok(!output.includes('fixture-secret-value-123'), output);
+    assert.deepEqual(made.calls().filter(({ tool }) => ['codex', 'codex-rpc', 'codex-decoy'].includes(tool)), [], 'no Codex process starts');
+  }
+});
+
+// existing behaviour: a mise that selects no Codex falls back to the package query at the command boundary. A preload makes
+// only /usr/bin/pacman unreadable, so the start never runs the machine's own pacman or Codex.
+test('331 a start whose mise selects no Codex falls back to the package query instead of refusing with mise', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { fixture } = codexHookWireFixture(t);
+  const made = fixture();
+  made.fake('mise', `if (args[0] === 'which') {
+  process.stderr.write('mise ERROR codex is not a mise bin. Perhaps you need to install it first.\\n');
+  process.exit(1);
+}
+process.stdout.write('[]');`);
+  const preload = join(dirname(made.root), 'no-pacman.mjs');
+  writeFileSync(preload, `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const lstat = fs.lstatSync;
+fs.lstatSync = (path, ...args) => {
+  if (path === '/usr/bin/pacman') throw Object.assign(new Error("ENOENT: no such file or directory, lstat '/usr/bin/pacman'"), { code: 'ENOENT', path });
+  return lstat(path, ...args);
+};
+syncBuiltinESMExports();
+`);
+  const held = made.run(['start', '5', '--login', 'octocat'], { HC_TERMINAL_ID: 't0', NODE_OPTIONS: `--import=${preload}` });
+  const output = held.stdout + held.stderr;
+  assert.equal(held.status, 1, output);
+  assert.ok(output.includes('mise selects none for the integration root, and package query is not trustworthy: /usr/bin/pacman is unreadable (ENOENT)'), output);
+  assert.ok(!output.includes('Config files in'), output);
+  assert.deepEqual(made.calls().filter(({ tool }) => tool === 'mise').map(({ args }) => args), [['which', 'codex'], ['ls', '--current', '--json', 'codex']],
+    'mise is asked exactly these, in this order');
+  assert.deepEqual(made.calls().filter(({ tool }) => ['codex', 'codex-rpc', 'codex-decoy'].includes(tool)), [], 'no Codex process starts');
+});
+
 // new behaviour; declared failure `mise Codex reader is unavailable`
 test('307 reports a mise lookup that did not finish instead of reading it as no mise Codex', async () => {
   const readMiseCodex = Reflect.get(await import('./coordinator.mjs'), 'readMiseCodex');
@@ -11096,16 +11294,67 @@ test('307 reports a mise lookup that did not finish instead of reading it as no 
   assert.equal(readMiseCodex((args) => (asked.push(args), ` ${executable}\n`)), executable, 'the output, trimmed');
   assert.deepEqual(asked, [['which', 'codex']]);
   assert.equal(readMiseCodex(() => '\n'), null, 'an empty output selects none');
-  // The error shapes execFileSync throws: a missing program, a nonzero exit, a signal, a timeout and an oversized reply.
+  // The error shapes execFileSync throws: a missing program, a signal, a timeout and an oversized reply.
   const failing = (shape) => () => { throw Object.assign(new Error('Command failed: mise which codex'), shape); };
   assert.equal(readMiseCodex(failing({ code: 'ENOENT' })), null, 'no mise selects none');
-  assert.equal(readMiseCodex(failing({ status: 1 })), null, 'a nonzero exit selects none');
   for (const [shape, cause] of /** @type {[object, string][]} */ ([
     [{ status: null, signal: 'SIGKILL' }, 'SIGKILL'],
     [{ code: 'ETIMEDOUT', signal: 'SIGKILL' }, 'SIGKILL'],
     [{ code: 'ENOBUFS' }, 'ENOBUFS'],
   ])) {
     assert.throws(() => readMiseCodex(failing(shape)), { message: `mise which codex failed: ${cause}` }, JSON.stringify(shape));
+  }
+});
+
+// new behaviour
+test("331 a mise lookup that cannot read its configuration refuses with mise's cause, while mise selecting no Codex falls back", async () => {
+  const { readMiseCodex, selectCodex } = coordinatorModule;
+
+  const packaged = { executable: '/usr/bin/codex', release: '0.177.4' };
+  const notABin = 'mise ERROR codex is not a mise bin. Perhaps you need to install it first.\n';
+  const failure = (stderr) => Object.assign(new Error('Command failed: mise'), { status: 1, stderr });
+  // existing behaviour: a fake mise that records each argv it is asked and answers only two: `which codex` throws `which`;
+  // `ls --current --json codex` returns `ls` or throws it when it is an Error. Any other argv throws.
+  const lookup = (which, ls) => {
+    const queried = [];
+    const asked = [];
+    const run = (args) => {
+      asked.push(args);
+      const answer = isDeepStrictEqual(args, ['which', 'codex']) ? which
+        : isDeepStrictEqual(args, ['ls', '--current', '--json', 'codex']) ? ls : new Error(`fake mise: unexpected ${args.join(' ')}`);
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    const select = () => selectCodex({ which: () => readMiseCodex(run), findRelease: () => { throw new Error('no release lookup'); },
+      queryPackage: () => (queried.push('query'), packaged) });
+    return { select, queried, asked };
+  };
+
+  const none = lookup(failure(notABin), '[]');
+  assert.deepEqual(none.select(), packaged, 'mise selecting no Codex falls back to the package');
+  assert.deepEqual(none.queried, ['query']);
+  assert.deepEqual(none.asked, [['which', 'codex'], ['ls', '--current', '--json', 'codex']], 'mise is asked exactly these, in this order');
+
+  for (const [label, which, ls, cause] of /** @type {[string, Error, string | Error, string][]} */ ([
+    // new behaviour: a configuration mise does not trust, or cannot parse, refuses with a fixed reason, never mise's excerpt.
+    ['configuration error', failure(UNTRUSTED_MISE), failure('same'), 'mise configuration is not trusted'],
+    ['a warning before the error', failure(`mise WARN deprecated setting: experimental is ignored\n${UNTRUSTED_MISE}`), failure('same'),
+      'mise configuration is not trusted'],
+    ['invalid configuration with a credential', failure(INVALID_MISE), failure('same'), 'mise configuration is invalid'],
+    // new behaviour: configuration text mise quotes never selects the trust reason.
+    ['invalid configuration quoting the trust words', failure(INVALID_MISE.replaceAll('fixture-secret-value-123', 'Config files in /fixture/mise.toml are not trusted')),
+      failure('same'), 'mise configuration is invalid'],
+    // existing behaviour: any other failure keeps mise's first line.
+    ['a selected Codex that is not installed', failure(notABin), '[{"version":"0.1.0","installed":false}]',
+      'mise ERROR codex is not a mise bin. Perhaps you need to install it first.'],
+    // existing behaviour: control and line-separator characters, a U+2028 among them, print as single spaces; only the first line stays.
+    ['hostile stderr', failure('\u001b[31mmise ERROR bad\u2028fake line token=abc123\u0007\r\nsecond'), failure('same'),
+      '[31mmise ERROR bad fake line token=[redacted]'],
+    ['empty stderr', failure(''), failure('same'), 'exit status 1'],
+  ])) {
+    const refused = lookup(which, ls);
+    assert.throws(refused.select, { message: `mise which codex failed: ${cause}` }, label);
+    assert.deepEqual(refused.queried, [], `${label} never queries the package`);
   }
 });
 
@@ -13938,6 +14187,94 @@ function commitHomeCleanup(root) {
   pinGit(root, 'add', 'scripts/lib/herdr-cleanup.mjs');
   pinGit(root, 'commit', '-m', 'Change the home coordinator contract');
 }
+
+// Runs follow-main against a live Codex job Herdr shows with no foreground, through the real process proof; as in the
+// workflow contract's guard test, only the job's /proc entry and /proc/locks are redirected. `locked` says whether the
+// redirected /proc/locks shows the process holding the thread writer lock.
+function followMainOnCodexJobWithoutForeground(t, locked) {
+  const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-codex-proof-')));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const pid = 2147483647;
+  const thread = '7c1e2a90-5b3d-4f6e-8a21-c4d9e0f1a2b3';
+  const runStart = '2026-11-27T10:00:00Z';
+  const jobFolder = join(scratch, 'job');
+  const codexHome = join(scratch, 'codex-home');
+  const binary = join(scratch, 'bin', 'codex');
+  for (const folder of [jobFolder, dirname(binary), join(codexHome, 'thread-writer-locks')]) mkdirSync(folder, { recursive: true });
+  // The absolute launch file, unchanged since Herdr created the terminal.
+  writeFileSync(binary, '', { mode: 0o755 });
+  const created = Math.floor(lstatSync(binary).ctimeMs);
+  // Codex holds an exclusive flock on its thread writer lock, a single-link file unchanged since its birth.
+  const lock = join(codexHome, 'thread-writer-locks', `${thread}.lock`);
+  closeSync(openSync(lock, 'wx', 0o600));
+  const command = [binary, '--no-daemon', '--enable', 'default_mode_request_user_input'];
+  const record = { address: 't5', state: 'live', keep: true, cwd: jobFolder, created_ms: created, parent: 't1', pid, reason: null,
+    argv: ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1', ...command],
+    foreground: null, status: { app: 'codex', state: 'working' },
+    labels: { 'fabraik.role': 'job', 'fabraik.space': 'spproject1', 'fabraik.card': '5', 'fabraik.runstart': runStart,
+      'fabraik.runtime': 'codex', 'fabraik.codexhome': codexHome } };
+  // The job's Codex binding, as the host writes it, from t5's own folder, creation time and parent.
+  const state = join(scratch, 'state');
+  const bindDir = join(state, 'fabraik-lead', 'codex-delivery');
+  mkdirSync(bindDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(bindDir, `bind-${createHash('sha256').update(`${jobFolder}\0t5`).digest('hex')}.json`), JSON.stringify({
+    version: 1, root: jobFolder, repositoryId: 'R_proof', card: 5, runStart, terminalAddress: 't5', terminalCreatedMs: created,
+    parentAddress: 't1', threadId: thread }), { mode: 0o600 });
+  const observed = join(scratch, 'proc');
+  mkdirSync(observed);
+  writeFileSync(join(observed, 'stat'), [`${pid} (codex)`, 'S', 1, pid, 2, 1, pid, ...Array(13).fill(0), 123].join(' '));
+  writeFileSync(join(observed, 'cmdline'), `${command.join('\0')}\0`);
+  writeFileSync(join(observed, 'locks'), locked ? `1: FLOCK  ADVISORY  WRITE ${pid} 00:20:${lstatSync(lock).ino} 0 EOF\n` : '');
+  const preload = join(scratch, 'observe-process.mjs');
+  writeFileSync(preload, `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const proc = ${JSON.stringify(`/proc/${pid}`)};
+const observed = ${JSON.stringify(observed)};
+const observedPath = (path) => {
+  if (path === '/proc/locks') return observed + '/locks';
+  if (typeof path !== 'string' || (path !== proc && !path.startsWith(proc + '/'))) return path;
+  return observed + path.slice(proc.length);
+};
+for (const name of ['readFileSync', 'readdirSync', 'readlinkSync', 'lstatSync', 'statSync']) {
+  const read = fs[name];
+  fs[name] = (path, ...args) => read(observedPath(path), ...args);
+}
+const nativeRealpath = fs.realpathSync.native;
+fs.realpathSync.native = (path, ...args) => nativeRealpath(observedPath(path), ...args);
+syncBuiltinESMExports();
+`);
+  const listed = JSON.stringify({ terminals: [{ address: 't5', state: 'live', cwd: jobFolder }] });
+  const { root, main, run } = wireFixture(t, {
+    listing: (name, folder) => ({ spaces: [withCoordinator(space('spproject1', name, [['tbjob5', 'job 5']], null, folder))] }),
+    hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, 'ls:--json': listed,
+      'ls:--label:fabraik.role=job:--label:fabraik.space=spproject1:--all:--json': listed, 'get:t5:--json': JSON.stringify(record) },
+  });
+  pinGit(root, 'commit', '--allow-empty', '-m', 'Fetched main');
+  const fetchedOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', fetchedOid);
+  pinGit(root, 'reset', '--hard', main);
+  const followed = run(['follow-main', main, fetchedOid], { HC_TERMINAL_ID: 't0', XDG_STATE_HOME: state, NODE_OPTIONS: `--import=${preload}` });
+  const said = followed.stdout + followed.stderr;
+  return { code: followed.status, report: rootReport(said), said, mainNow: pinGit(root, 'rev-parse', 'refs/heads/main'), main };
+}
+
+// existing behaviour: the real process proof proves the job, so the root is held.
+test('331 the follow-main command holds the root on a live Codex job with no foreground that its real process proof proves', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { code, report, said, mainNow, main } = followMainOnCodexJobWithoutForeground(t, true);
+  assert.deepStrictEqual({ code, report },
+    { code: 7, report: 'Root update held: the live job in terminal t5 is running: Codex jobs hold the root in this release.' }, said);
+  assert.equal(mainNow, main, said);
+});
+
+// existing behaviour: with no process holding the thread writer lock in /proc/locks, the proof fails and the command refuses.
+test('331 the follow-main command refuses a live Codex job with no foreground whose real process proof fails', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { code, report, said, mainNow, main } = followMainOnCodexJobWithoutForeground(t, false);
+  assert.deepStrictEqual({ code, report },
+    { code: 1, report: 'Root update unavailable: terminal worktree activity could not be verified (stage: job inventory; terminal: t5; cause: Codex process unproven).' }, said);
+  assert.equal(mainNow, main, said);
+});
 
 // new behaviour: a fresh start waits out a contract drain its own root or, for a project, its home's root still owes
 test("ANTI-REGRESSION: a pending contract drain pauses fresh starts in its scope and its home's projects, and still resumes a recorded job", async (t) => {
