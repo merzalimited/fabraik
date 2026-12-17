@@ -1809,6 +1809,7 @@ function diagnosticDetail(text) {
 // The executable `mise which codex` selects, or null where mise is absent or affirmatively selects none. `run` runs
 // mise with its arguments and returns its output. A lookup that did not finish is refused, never read as no selection;
 // so is a nonzero exit while `mise ls --current` lists a Codex or cannot answer, as a configuration mise cannot read.
+// A configuration failure is named by a fixed reason; mise's text beyond its first stderr line is never printed.
 /** @param {(args: string[]) => string} run
  * @returns {string | null} */
 export function readMiseCodex(run) {
@@ -1825,8 +1826,9 @@ export function readMiseCodex(run) {
       // mise could not answer either: refuse below with the cause of the first failure
     }
     const lines = String(stderr ?? '').split(/\r?\n/);
-    const trailer = lines.findIndex((line) => line.startsWith('mise ERROR Version:'));
-    const cause = diagnosticDetail((trailer < 0 ? lines : lines.slice(0, trailer)).join(' ')).trim();
+    const cause = lines.some((line) => line.includes('Config files in ') && line.includes('are not trusted')) ? 'mise configuration is not trusted'
+      : lines.some((line) => line.includes('Invalid TOML') || line.includes('TOML parse error')) ? 'mise configuration is invalid'
+        : diagnosticDetail(lines[0]).trim();
     throw new Error(`mise which codex failed: ${cause || `exit status ${status}`}`);
   }
 }
