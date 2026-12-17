@@ -660,6 +660,7 @@ export function readEnrollmentProject({ home, name, git }) {
     key,
     board: entry.board,
     cardKinds: entry.cardKinds,
+    declaredCardKinds: () => declaredCardKinds(entry),
     sharedKey: projects.some((other) => other !== entry && other.coordinated === true && projectKey(other.path) === key),
     // The verified effective origin, which checkRepositoryId looks up.
     checkClone() {
