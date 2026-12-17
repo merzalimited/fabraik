@@ -9,7 +9,6 @@
 // read it was confirming).
 
 import { readFileSync } from 'node:fs';
-import { parseCardKinds } from './tracker.mjs';
 
 // Which project the board IS.
 export const BOARD_OWNER = 'merzalimited';
@@ -54,8 +53,10 @@ export const PARKED_LANE = null;
 
 // The card kinds this repository declares in `.agents/card-kinds.json`: `labels` names the label that records each kind
 // of issue, and `types`, where present, maps each kind (epic, feature, task, bug, docs) to a unique GitHub native issue
-// type name. With `types` the board records a card's kind as that type and recognises an epic by its type or its epic label, and the
-// labels are those a card must not carry. Fabraik uses label-based kinds and declares no `types`.
-const kinds = parseCardKinds(readFileSync(new URL('../../.agents/card-kinds.json', import.meta.url), 'utf8'), '.agents/card-kinds.json');
+// type name. With `types` the board records a card's kind as that type and recognises an epic by its type or its epic
+// label, and the labels are those a card must not carry. Fabraik uses label-based kinds and declares no `types`. The file
+// is read as plain data, with no import, so this module loads from a distribution that tracks only sources; the tracker
+// test and Home validate it.
+const kinds = JSON.parse(readFileSync(new URL('../../.agents/card-kinds.json', import.meta.url), 'utf8'));
 export const KIND_LABELS = kinds.labels;
 export const KIND_TYPES = kinds.types;
