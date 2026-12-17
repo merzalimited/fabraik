@@ -1844,7 +1844,8 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
   const [identityReplaced, identityZombie, identityHolder] = identityRefusals;
   const nondumpableRefusal = stageRefusal('working directories', attributed(4103, 'EACCES'));
   const workingDirectories = stageRefusal('working directories');
-  const jobInventory = stageRefusal('job inventory');
+  // Card #331 scope item 2: the job terminal the inventory cannot read is named with its cause.
+  const jobInventory = /^Root update unavailable: terminal worktree activity could not be verified \(stage: job inventory; terminal: t10; cause: record unreadable\)\.$/;
   const herdrServerList = stageRefusal('Herdr server list');
   const shellDetection = stageRefusal('shell detection', attributed(4100));
   const holder = /\bterminal t9\b/i;
@@ -2432,7 +2433,11 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * 'none' registers no worktree, 'other-card' registers only card 9's, where the job then works, 'both' registers card 5's
  * and card 9's, where the job works; `processesAt` 'root'
  * puts the job's processes at the root, and 'leaderAtRoot' only the terminal's own process; `foreground` 'child' runs the
- * tool command in its own foreground group, which Herdr then reports as the foreground; `record` 'label-only' keeps a restored shell's argv; `mark` 'outside' names a
+ * tool command in its own foreground group, which Herdr then reports as the foreground, and with `runtime` 'codex' 'none' gives
+ * t5 no foreground, as Codex 0.177 shows, its launch-form argv, a `fabraik.codexhome` label and its Codex binding, written
+ * under a test-scoped XDG_STATE_HOME, while `prove` is the process proof follow-main is given; `inventory` 'disagree' leaves t5
+ * out of the unlabelled `hc ls` only; `record` 'label-only' keeps a restored shell's argv, and a Codex record its bare
+ * `codex`; `mark` 'outside' names a
  * copy of the snapshot outside the store in both the argv mark and the process environment, and 'no-commit' a mark that names no commit; `environ` 'other-root'
  * names another root's store copy in the process environment only; `wait` adds the job's child terminal t6 named as its
  * wait timer, running `sleep` ('timer') or a Node command ('work') in the worktree; `child` adds the tool's child process 4102 working in
@@ -2456,10 +2461,10 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, windows?: WindowsSettledJob }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, windows = {} } = {}) {
+  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, windows = {} } = {}) {
   const root = workflowRepository(t);
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-settled-')));
   t.after(() => {
@@ -2541,7 +2546,11 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   const launcher = [recordedNode, win32.join(windows.script === 'root' ? projectRoot : markRoot, 'scripts', 'coordinator.mjs'), 'launch-job',
     ...retained.filter((word) => windows.launchCard !== 'claude-argument-only' || word !== 'PRE_APPROVED_RUN_CARD=5')
       .map((word) => (windows.launchCard === 'noncanonical' && word === 'PRE_APPROVED_RUN_CARD=5' ? 'PRE_APPROVED_RUN_CARD=05' : word)), ...launchCards];
-  const argv = !claude ? ['codex'] : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
+  const runStart = codexLabels['fabraik.runstart'];
+  const unforegrounded = !claude && foreground === 'none';
+  const codexLaunch = ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1',
+    'codex', '--no-daemon', '--enable', 'default_mode_request_user_input'];
+  const argv = !claude ? (unforegrounded && record === 'launched' ? codexLaunch : ['codex']) : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
   const program = claude ? ['claude', '--resume', KEPT_SESSION] : ['codex'];
 
   // The Windows tree under t5: the launcher, its Claude child or children, and the tool Claude runs.
@@ -2574,9 +2583,27 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   };
   job.terminals.push({ address: 't5', cwd: launchFolder, state: 'live' });
   job.details.t5 = { address: 't5', name: `${folder.slice(0, 32 - '-job-5'.length)}-job-5`, state: 'live', keep: true, cwd: launchFolder,
-    created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: terminalForeground(),
+    created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: unforegrounded ? null : terminalForeground(),
     status: { app: claude ? 'claude-code' : 'codex', state: 'working' },
-    labels: claude ? { ...workflowLabels(pin), 'fabraik.workflow': label, ...(windows.labelCard ? { 'fabraik.card': String(windows.labelCard) } : {}) } :{ ...codexLabels, 'fabraik.runtime': 'codex' } };
+    labels: claude ? { ...workflowLabels(pin), 'fabraik.workflow': label, ...(windows.labelCard ? { 'fabraik.card': String(windows.labelCard) } : {}) }
+      : { ...codexLabels, 'fabraik.runtime': 'codex', ...(unforegrounded ? { 'fabraik.codexhome': '/fixture/codex-home' } : {}) } };
+  if (unforegrounded) {
+    // The job's Codex binding, as the host writes it, from t5's own folder, creation time and parent.
+    const state = join(scratch, 'state');
+    const bindDir = join(state, 'fabraik-lead', 'codex-delivery');
+    mkdirSync(bindDir, { recursive: true, mode: 0o700 });
+    const original = process.env.XDG_STATE_HOME;
+    process.env.XDG_STATE_HOME = state;
+    t.after(() => {
+      if (original === undefined) delete process.env.XDG_STATE_HOME;
+      else process.env.XDG_STATE_HOME = original;
+    });
+    const bindingKey = createHash('sha256').update(launchFolder + '\0t5').digest('hex');
+    writeFileSync(join(bindDir, 'bind-' + bindingKey + '.json'), JSON.stringify({
+      version: 1, root: launchFolder, repositoryId: 'R_settled', card: 5, runStart,
+      terminalAddress: 't5', terminalCreatedMs: created, parentAddress: 't1', threadId: '7c1e2a90-5b3d-4f6e-8a21-c4d9e0f1a2b3',
+    }), { mode: 0o600 });
+  }
   const timerArgv = wait === 'timer' ? ['sleep', '600'] : [process.execPath, 'build.mjs'];
   if (wait) {
     job.terminals.push({ address: 't6', cwd: checkout, state: 'live' });
@@ -2642,7 +2669,13 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
         directories: tree.map(({ pid, cwd }) => ({ pid, path: cwd })), launches }) };
     },
   } : settledProcessOps({ rows, socket, callerPid });
-  const hc = async (args) => (args.join(' ') === 'server status --json' ? fixtureHolders(holderPid) : job.hc(args));
+  const hc = async (args) => {
+    if (args.join(' ') === 'server status --json') return fixtureHolders(holderPid);
+    const reply = await job.hc(args);
+    if (inventory !== 'disagree' || args[0] !== 'ls' || args.includes('--label')) return reply;
+    const listing = JSON.parse(reply.stdout);
+    return { ...reply, stdout: JSON.stringify({ ...listing, terminals: listing.terminals.filter(({ address }) => address !== 't5') }) };
+  };
   const gitIn = (cwd) => (args) => {
     const stdout = execFileSync('git', args, { cwd, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
     if (facing(cwd) === cwd) return stdout;
@@ -2651,7 +2684,7 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
     return stdout;
   };
   const git = gitIn(root);
-  const follow = { root: projectRoot, git, localOid, fetchedOid };
+  const follow = { root: projectRoot, git, localOid, fetchedOid, proveCodexProcess: prove };
   let tipRoot = root;
   if (homeRoot) {
     Object.assign(follow, { root: facing(homeRoot), git: gitIn(homeRoot), ...behind,
@@ -2726,6 +2759,37 @@ test("ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same
   const realWork = await settledJobFollow(t, { wait: 'work' });
   assert.deepStrictEqual({ timer: timer.code, realWork: realWork.code }, { timer: 0, realWork: 7 },
     `timer: ${timer.line}\nreal work: ${realWork.line}`);
+});
+
+// The line follow-main prints when it cannot read job terminal t5 of the job inventory, for `cause`.
+const unreadJob = (cause) => `Root update unavailable: terminal worktree activity could not be verified (stage: job inventory; terminal: t5; cause: ${cause}).`;
+
+// new behaviour: Codex 0.177 shows a live job with no foreground; only its proven process makes it the job that holds the root
+test('331 a root update holds on a live Codex job Herdr shows with no foreground only on its proven process', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const proven = await settledJobFollow(t, { runtime: 'codex', foreground: 'none', prove: codexProcessProof().prove });
+  assert.deepStrictEqual({ code: proven.code, line: proven.line },
+    { code: 7, line: 'Root update held: the live job in terminal t5 is running: Codex jobs hold the root in this release.' });
+  const unproven = await settledJobFollow(t, { runtime: 'codex', foreground: 'none', prove: codexProcessProof(0).prove });
+  assert.deepStrictEqual({ code: unproven.code, line: unproven.line }, { code: 1, line: unreadJob('Codex process unproven') });
+});
+
+// new behaviour: a job terminal the root update cannot read, or that the two listings disagree about, is named with its cause
+test('331 a root update names the job terminal it cannot read and why', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // A Codex record with no foreground whose argv is not the launch form cannot be read as a job.
+  /** @type {Parameters<typeof settledJobFollow>[1]} */
+  const bare = { runtime: 'codex', foreground: 'none', record: 'label-only', prove: codexProcessProof().prove };
+  /** @type {[string, Parameters<typeof settledJobFollow>[1], string][]} */
+  const rows = [
+    ['launch form missing', bare, 'record unreadable'],
+    ['launch form missing in an enrolled project', { ...bare, home: true }, 'record unreadable'],
+    ['listings disagree', { inventory: 'disagree' }, 'listings disagree'],
+  ];
+  for (const [row, options, cause] of rows) {
+    const { code, line } = await settledJobFollow(t, options);
+    assert.deepStrictEqual({ code, line }, { code: 1, line: unreadJob(cause) }, row);
+  }
 });
 
 // The report and tip of a follow-main that a live Windows job t5 holds with the named `reason`.
