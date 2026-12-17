@@ -303,12 +303,12 @@ const CHILD_PUBLISHES_NOTHING = `${CODEX_HERDR_UNAVAILABLE}: a child thread publ
 
 // Throws unless the Codex home's index records the root thread's one spawn edge to the child. The home must lie outside
 // the Home, the job worktree and every clone the project list names at the verified workflow commit, each compared
-// physically; the Home's working list is never read, because a job can write it.
+// physically; the Home's working list is never read, because a job can write it, and replacement objects are disabled.
 async function checkedSpawnEdge(root, worktree, workflow, { home, thread, rolloutThread }, { env, killSignal }) {
   const { longRealpath } = await import('./factory-sync.mjs');
   const { projectsFromListBytes } = await import('./home-project.mjs');
   const { nativeSpawnEdge } = await import('./review-pair-native.mjs');
-  const list = hostRepositoryReads(root, env, killSignal).git(['cat-file', 'blob', `${workflow}:.agents/home-projects.json`]);
+  const list = hostRepositoryReads(root, env, killSignal).git(['--no-replace-objects', 'cat-file', 'blob', `${workflow}:.agents/home-projects.json`]);
   const clones = projectsFromListBytes(list, (cause) => new Error(cause)).map(({ path }) => path).filter((path) => existsSync(path));
   nativeSpawnEdge(longRealpath(home), [root, worktree, ...clones].map((path) => longRealpath(path)), thread, rolloutThread);
 }
@@ -645,13 +645,17 @@ export async function codexHandoffHook(raw, { env = process.env, git = gitExecut
 }
 
 // The worktrees a handoff is looked up in. A Home-board job lists its checkout's worktrees. An enrolled project's job,
-// by its home launch or its repository or workflow mark, has only its bound job worktree, each proof holding or the
-// lookup refuses.
+// by its home launch, even one whose terminal fails verification, or its repository or workflow mark, has only its bound
+// job worktree, each proof holding or the lookup refuses.
 async function handoffWorktrees(p, listing) {
   const { env, operatingRoot } = listing;
   const terminal = operatingRoot === undefined ? undefined : readCodexHerdrTerminal({ env, operatingRoot })?.terminal;
   const marked = env.PRE_APPROVED_RUN_REPO !== undefined || env.FABRAIK_WORKFLOW_ROOT !== undefined;
-  if (!homeCodexLaunch(terminal) && !marked) return listWorktrees(p.cwd, listing);
+  let launched = terminal;
+  if (!terminal && operatingRoot !== undefined && env.HC_TERMINAL_ID) {
+    try { launched = nativeTerminal(env.HC_TERMINAL_ID, operatingRoot, env); } catch { /* no live terminal to read */ }
+  }
+  if (!homeCodexLaunch(launched) && !marked) return listWorktrees(p.cwd, listing);
   try {
     if (!terminal) throw new Error('no live Herdr job');
     const job = nativeBindIdentity(terminal, operatingRoot);

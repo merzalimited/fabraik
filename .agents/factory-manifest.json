@@ -1549,7 +1549,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "f55b63354749c212715c4740d0e0d4be63f69c1282769b3653608b912c6d6bf8"
+      "sha256": "e9023411c1a809e134d210ad2af1da89016b9e3972257b085f1483d78f562a24"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
