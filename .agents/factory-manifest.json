@@ -1477,7 +1477,7 @@
     },
     {
       "path": "scripts/lib/board-portability.test.mjs",
-      "sha256": "a1d6fae4cd4d4c0898e9bea70e6968d044c6de470dc4010b5689d24a2efdb908"
+      "sha256": "3338a78be49792c13159bff8e9a3c5f86ca6a14e92cd494879cbfff0585d7c06"
     },
     {
       "path": "scripts/lib/board-read.mjs",
@@ -1489,7 +1489,7 @@
     },
     {
       "path": "scripts/lib/board-rules.test.mjs",
-      "sha256": "96f79ee5a53a0f4fefeffbb2dc98207a2b9b54a5b33a7740a0c69532ad76adb9"
+      "sha256": "f2307cf41ea58f432eaffeb46dea00d661a9087ccc4b86d77b46f5c72fd1c444"
     },
     {
       "path": "scripts/lib/board-toolkit-copy.mjs",
@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "6f6519b2de06c8c2ac5347b5d8abdb7a5614d6f61ef4c227c989aeb71cd6794f"
+      "sha256": "51599d2177a3594c896ee088fa84d025460350583bf94e3844344da82b054638"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1573,7 +1573,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "9f2db65c6dbdfe21c9837fbfb2439a8f1c888a109210fca1ef37247ad1585e7c"
+      "sha256": "c262ef967adec5e2a7f94a0080de9f1a44967bf784d729b2e07fd5a623e205a8"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",

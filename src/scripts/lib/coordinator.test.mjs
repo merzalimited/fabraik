@@ -13943,12 +13943,12 @@ test('coordinator home: cards for an enrolled organization project reads issue t
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], hc: { ls: NO_TERMINALS }, ownerType: 'Organization',
     tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([
-      enrolledIssue(5, 'Ready', { issueType: 'Initiative' }), enrolledIssue(6, 'Ready', { labels: ['epic'], issueType: 'Task' })], 'organization') } } });
+      enrolledIssue(5, 'Ready', { issueType: 'Initiative' }), enrolledIssue(6, 'Ready', { labels: ['epic'], issueType: 'Task' }), enrolledIssue(7, 'Ready', { issueType: 'Task' })], 'organization') } } });
   writeHomeList(root);
   recordCardKinds(root, INITIATIVE_KINDS);
   const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
   assert.equal(listed.status, 0, listed.stdout + listed.stderr);
-  assert.equal(listed.stdout, '#6 Enrolled card 6\n');
+  assert.equal(listed.stdout, '#7 Enrolled card 7\n');
   const queries = calls().filter(({ tool }) => tool === 'gh')
     .flatMap(({ args }) => args.filter((arg) => arg.startsWith('query=') && /\bprojectV2\(/.test(arg)));
   assert.ok(queries.length > 0, 'the board is read');

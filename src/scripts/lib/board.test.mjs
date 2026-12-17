@@ -3138,7 +3138,7 @@ test('board: a Home that uses issue types reads a coordinated labels-only projec
 
 test("board: --project scans a coordinated organization project's epics by its recorded issue type name", () => {
   const cards = [inProgressCard('PVTI_enrolled11', 11, { issueType: { name: 'Initiative' } }),
-    inProgressCard('PVTI_enrolled12', 12, { labels: ['epic'], issueType: { name: 'Task' } }),
+    inProgressCard('PVTI_enrolled12', 12, { labels: ['type: epic'], issueType: { name: 'Task' } }),
     inProgressCard('PVTI_enrolled13', 13, { issueType: { name: 'Initiative' }, subIssuesSummary: { total: 2, completed: 2 } })];
   const run = runFromHome(initiativeHome, ['--project', 'enrolled', '--all'], {
     FAKE_OWNER_TYPE: 'Organization',
@@ -3147,7 +3147,7 @@ test("board: --project scans a coordinated organization project's epics by its r
   assert.equal(run.status, 1, run.stderr);
   const lines = run.stdout.split('\n');
   assert.ok(lines.includes('#11 [In progress] enrolled card 11 — claimed in "In progress" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to Ready'), run.stdout);
-  assert.ok(lines.includes('#12 [In progress] enrolled card 12 — claimed in "In progress" but no closing pull request exists — if no session is actively building it, resume it or return it to Ready'), run.stdout);
+  assert.ok(lines.includes('#12 [In progress] enrolled card 12 — claimed in "In progress" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to Ready'), run.stdout);
   assert.ok(lines.includes('#13 [In progress] enrolled card 13 — epic open but all 2 child issues closed — close it and move to Done'), run.stdout);
   assert.ok(!lines.some((line) => line.startsWith('#11 ') && line.includes('no closing pull request')), run.stdout);
   const query = run.calls.filter((args) => boardRequestKind(args) === 'board').map((args) => args.find((arg) => arg.startsWith('query='))).join('\n');

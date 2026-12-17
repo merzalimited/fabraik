@@ -605,6 +605,15 @@ test('isEpic: true for the configured epic kind label alone, false for any other
   assert.equal(isEpic({ labels: [] }, CONFIGURED_KINDS), false);
 });
 
+test('isEpic: with types, the epic type or the epic label makes an epic, neither does not', () => {
+  const kinds = { labels: { epic: 'epic', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' },
+    types: { epic: 'Initiative', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' } };
+  assert.equal(isEpic({ issueType: 'Task', labels: ['epic'] }, kinds), true);
+  assert.equal(isEpic({ issueType: 'Initiative', labels: [] }, kinds), true);
+  assert.equal(isEpic({ issueType: 'Task', labels: ['x'] }, kinds), false);
+  assert.equal(isEpic({ issueType: null, labels: [] }, kinds), false);
+});
+
 test('formatDrift: renders #number, the column and the reason', () => {
   const line = formatDrift({ number: 319, status: 'In progress', title: 'Move refresh()', reason: 'issue closed but card still in "In progress" (not Done)' });
   assert.equal(line, '#319 [In progress] Move refresh() — issue closed but card still in "In progress" (not Done)');
