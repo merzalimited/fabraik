@@ -15,7 +15,7 @@ refuse an unknown name, an entry without `"coordinated": true` or a clone whose 
 Run `node scripts/coordinator.mjs check-enrollment --project <name>` from the home root for the listed project.
 Its "Repository ID" check compares the entry's `repositoryId` with the ID GitHub gives the clone's origin, and a failed
 one prints the ID to record. Record it as `repositoryId`, with the clone at `<home>/projects/<name>`, in the reviewed
-project-list change. A project declares its kinds in `.agents/card-kinds.json`, and the home reads that file from the clone's fetched
+project-list change. A project declares its kinds in a `card-kinds.json` file in its `.agents` folder, and the home reads that file from the clone's fetched
 `origin/main`. Its "Card kinds" check passes when the kinds in force are valid, fails naming the cause, and warns where the entry's
 `cardKinds` is ignored and should be removed. Only where fetched main holds no such file does the entry need
 `cardKinds`, the fallback: copy `labels`, plus `types` for an organisation project that uses native issue types, from
