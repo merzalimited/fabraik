@@ -343,7 +343,7 @@ Pass the same frozen refs, `card.md`, `plan.md`, `settled.md`, pending list and 
 read `.claude/agents/reviewer.md`, `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md` and the Surfaces and standing
 security guarantees at the end of `AGENTS.md`. Validate the `result` event's `status` (`SUCCESS`) and `response`
 against the [JSON review object contract](../../cross-review/SKILL.md#dispatch-barrier-and-validation)
-(plain-object entries in `findings` and `dismissed`, nonblank `failure_trace`,
+(plain-object entries in `findings`, `dismissed` and any `advisory`, nonblank `failure_trace`,
 not a top-level array) and the `review delivered in full` closing line; no Codex native-child receipt applies. Where
 `agy` is unavailable as an executable file on `PATH`, fall back to the repository's configured supplemental seat (Codex
 or Claude, matching the primary reviewer) and record the fallback in `## Review`.
@@ -385,7 +385,7 @@ to the owner unsettled, as a choice with a recommendation, and so does one that 
 judgment or evidence that cannot be bounded, or that would change the card's outcome, product meaning or a trade-off it
 rests on.
 
-The owner may defer a true finding **Repair** lets him set aside, except one on behaviour the card requires or one that
+The owner may defer a true finding **Repair** lets him set aside, except one the **Finding bar**'s floor names, one on behaviour the card requires or one that
 a test does not discriminate a protected invariant: at any round, that finding is never deferred and never ships
 unsettled, and the owner's answer buys one named pass or parks the card. A Herdr job puts a deferral to him only as the
 one deferral question [A Herdr job](owner-answer.md#a-herdr-job) gives, after every other finding is settled. Findings are never ignored: **Repair** settles

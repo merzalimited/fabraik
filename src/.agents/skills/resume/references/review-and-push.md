@@ -126,22 +126,25 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   the two lines give the answers of the part that set the tier, each reason names that part, and one sentence more
   says what the other parts take; where two parts take the same heaviest tier, either is the part named. An external
   review not requested, on tier grounds or because the add-on is off, is neither `UNAVAILABLE` nor a clean review.
-- **Finding bar.** A finding names a concrete wrong action, a wrong result or a broken written rule that the change
-  causes; a candidate that names none of them is false. On documentation and release notes, as distinct from an
-  instruction document such as a skill, a seat charter or `AGENTS.md`, which keeps the bar above, a finding is true only
-  where the text would cause material harm: a wrong command or flag, lost settings or data, a broken upgrade path, a
-  broken guard or security step, or a false safety or compatibility promise. A harmless edge case that corrects itself,
-  such as an optional step that cleanly refuses or does nothing under an uncommon configuration, is false and is
-  dismissed on the spot with that reason, never repaired. A summary that only explains, and links the manual that owns the
-  rule it summarizes, is no finding for leaving out an edge-case precondition that manual holds, unless it contradicts
-  the manual or makes a false safety or compatibility promise. An instruction that tells its reader what to do is no
-  such summary: an omission there is a finding when it causes a concrete wrong action or breaks a written rule, and in
-  documentation or release notes only where that harm is material as above.
-  A finding that asks the change to support or recover from a record shape the changed code never writes itself, such
-  as a damaged or half-written older record, is work beyond the card unless the card or the local coding standards
-  name that shape; a finding that such a record is accepted as valid is a true finding.
+- **Finding bar.** A candidate is true only where evidence shows the change causes a concrete wrong action, a wrong
+  result or a broken written rule; a false one goes in `dismissed` with its reason. A true one is a finding where the
+  floor or the materiality bar makes it one, and is otherwise advisory.
+  - **Floor**, whatever the likelihood: security, authentication, authorization, privacy, secret custody, a guard
+    loosening, money, billing or payments, data loss, silent corruption, an honesty invariant (a wrong or uncomputed
+    number shown as real), a broken acceptance criterion of the card, or a part whose `Undo:` is hard or on a
+    `sign-off` surface. It is never advisory.
+  - **Materiality bar**, elsewhere: a realistic trigger in real use or a credible failure, and real harm to a user or
+    the system; a wide `Reach:` enlarges harm, never replaces the trigger. A contrived precondition chain, a benign
+    fallback or a trivial-reach edge case is advisory. In documentation and release notes, unlike an instruction
+    document, real harm is a wrong command or flag, lost settings or data, a broken upgrade path, guard or security
+    step, or a false safety or compatibility promise.
+  - A summary that only explains and links the manual owning its rule is no finding for omitting an edge-case
+    precondition that manual holds, unless it contradicts it or promises false safety or compatibility; an instruction
+    telling its reader what to do is no such summary. Support for a record shape the changed code never writes, such
+    as a damaged older record, is work beyond the card unless the card or the local coding standards name it;
+    accepting such a record as valid is a true finding.
 - **Repair.** For paired dispatches, wait for the `cross-review` barrier before settling findings. Deduplicate and prove or refute
-  the findings. In a repository other than the canonical one the manifest names, a true finding whose only fix changes
+  the findings. Each item keeps its seat's bucket: a verdict that misfiles one against the **Finding bar** is malformed and rerun on the same frozen inputs. An advisory item starts no repair, pass, plan revision or deferral, counts in no review-line field and is not **Not done**; the pull request Summary lists it under `**Accepted trade-offs**`, or a `Backlog` card takes it. A finding the floor names is never deferred, as the **Repair stop** says. In a repository other than the canonical one the manifest names, a true finding whose only fix changes
   a shared file's released bytes, never a seat value the seat settings file names or `AGENTS.md` outside its shared
   region, is filed in the canonical repository where the session can file it, as `to-tickets` step 6 says for a card
   for another repository, or matched to an open card there that already holds it, and what the session writes there
