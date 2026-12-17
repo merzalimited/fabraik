@@ -32,11 +32,11 @@ export function isInFlight(status) {
 }
 
 // Board labels arrive as bare names; an epic carries the epic kind label of its board's `kinds`. Where
-// those kinds choose native issue types an epic is the card of the epic type, and a kind label is
-// ignored.
+// those kinds also choose native issue types, a card of the epic type is an epic as well: the type or
+// the label makes one.
 /** @param {import('./board.mjs').CardKinds} kinds */
 export function isEpic(card, kinds) {
-  return kinds.types ? card.issueType === kinds.types.epic : card.labels.includes(kinds.labels.epic);
+  return card.labels.includes(kinds.labels.epic) || (kinds.types !== undefined && card.issueType === kinds.types.epic);
 }
 
 // A card missing its Status still reaches the rules below that quote its column. The

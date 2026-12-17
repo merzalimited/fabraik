@@ -1485,7 +1485,7 @@
     },
     {
       "path": "scripts/lib/board-rules.mjs",
-      "sha256": "f64cb7a8c208fe682d8709bc68e6a46023dd855950bb9db7c620c7a51a2e6f04"
+      "sha256": "34d162a8363fa5f2597bebbd1cc74526fcfa519a4bb80a2494cd0a47985e91ae"
     },
     {
       "path": "scripts/lib/board-rules.test.mjs",
