@@ -3114,13 +3114,13 @@ test("board: --project --intake judges a coordinated project's epics by the epic
 test('ANTI-REGRESSION: board: --project refuses --closeout and --intake for a coordinated project recording no card kinds, naming cardKinds, before any GitHub read', () => {
   const unnamed = runFromHome(unnamedKindsHome, ['--project', `en${LS}rolled`, '--closeout']);
   assert.equal(unnamed.status, 1, unnamed.stderr);
-  assert.equal(unnamed.stderr, `board: ${listPathOf(unnamedKindsHome)}: project "en\\u{2028}rolled" records no cardKinds, so its epics cannot be told; first give the entry a name check-enrollment accepts (no control or formatting characters, not blank, not starting with "-"), then run check-enrollment for it and act on what it reports\n`);
+  assert.equal(unnamed.stderr, `board: ${listPathOf(unnamedKindsHome)}: project "en\\u{2028}rolled" declares no card kinds: its clone's fetched main has no .agents/card-kinds.json and its entry records no cardKinds, so its epics cannot be told; first give the entry a name check-enrollment accepts (no control or formatting characters, not blank, not starting with "-"), then run check-enrollment for it and act on what it reports\n`);
   assert.deepEqual(unnamed.calls, []);
 
   const folder = intakeFolder();
   const intake = runFromHome(noKindsHome, ['--project', 'enrolled', '--intake', folder]);
   assert.equal(intake.status, 2, intake.stderr);
-  assert.equal(intake.stderr, `board: ${listPathOf(noKindsHome)}: project "enrolled" records no cardKinds, so its epics cannot be told; run check-enrollment for it and act on what it reports\n`);
+  assert.equal(intake.stderr, `board: ${listPathOf(noKindsHome)}: project "enrolled" declares no card kinds: its clone's fetched main has no .agents/card-kinds.json and its entry records no cardKinds, so its epics cannot be told; run check-enrollment for it and act on what it reports\n`);
   assert.deepEqual(intake.calls, []);
 });
 

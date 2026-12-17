@@ -13993,6 +13993,99 @@ test('ANTI-REGRESSION: coordinator home: a fresh start --project refuses, naming
   assert.deepEqual(calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'run'), [], said);
 });
 
+const CARD_KINDS_FILE = '.agents/card-kinds.json';
+// Commits `content` as the clone's card-kinds file, a symbolic link to `link` where given, and moves its fetched main there.
+/** @param {string} clone @param {string | Buffer | { link: string }} content */
+function commitFetchedKinds(clone, content) {
+  const file = join(clone, CARD_KINDS_FILE);
+  mkdirSync(dirname(file), { recursive: true });
+  if (typeof content === 'object' && !Buffer.isBuffer(content)) symlinkSync(content.link, file);
+  else writeFileSync(file, content);
+  pinGit(clone, 'add', '--', CARD_KINDS_FILE);
+  pinGit(clone, 'commit', '-m', 'Card kinds');
+  pinGit(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+}
+const projectBoardReads = (calls) => calls().filter(({ tool, args }) => tool === 'gh' && args.some((arg) => /\bprojectV2\(/.test(arg)));
+
+// new behaviour: card #442. Oracle: the card's words, that Home reads a project's card kinds from its clone's fetched main and
+// nowhere else. Fetched main types the epic Initiative and labels it `epic`; the entry, a local commit, the checkout and a
+// replace ref each tell another set of cards as epics, so only the fetched-main file lists card 7 alone.
+test("ANTI-REGRESSION: coordinator home: cards --project tells epics by the clone's fetched-main card-kinds file, not its checkout or the Home entry", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], hc: { ls: NO_TERMINALS }, ownerType: 'Organization',
+    tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([
+      enrolledIssue(5, 'Ready', { issueType: 'Initiative' }), enrolledIssue(6, 'Ready', { labels: ['epic'], issueType: 'Task' }), enrolledIssue(7, 'Ready', { issueType: 'Task' })], 'organization') } } });
+  // The entry records labels only, whose epic label is `epic`.
+  writeHomeList(root);
+  const clone = projectFolder(root, 'enrolled');
+  commitFetchedKinds(clone, JSON.stringify(INITIATIVE_KINDS));
+  // A replace ref swaps the fetched file's blob for one whose epic type is Task.
+  const swapped = join(dirname(root), 'swapped-card-kinds.json');
+  writeFileSync(swapped, JSON.stringify({ labels: HOME_KIND_LABELS, types: { ...INITIATIVE_KINDS.types, epic: 'Task', task: 'Initiative' } }));
+  pinGit(clone, 'replace', pinGit(clone, 'rev-parse', `refs/remotes/origin/main:${CARD_KINDS_FILE}`), pinGit(clone, 'hash-object', '-w', '--', swapped));
+  // Labels only, whose epic label is `other`: committed on the local branch alone, then changed again in the checkout.
+  const otherKinds = { labels: { ...HOME_KIND_LABELS, epic: 'other' } };
+  writeFileSync(join(clone, CARD_KINDS_FILE), JSON.stringify(otherKinds));
+  pinGit(clone, 'commit', '-am', 'Local card kinds');
+  writeFileSync(join(clone, CARD_KINDS_FILE), JSON.stringify(otherKinds, null, 2));
+  const plain = spawnSync('git', ['show', `refs/remotes/origin/main:${CARD_KINDS_FILE}`], { cwd: clone, encoding: 'utf8', env: gitEnvironment() });
+  assert.match(plain.stdout, /"epic":"Task"/, `the replace ref is followed by a plain read: ${plain.stderr}`);
+
+  const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
+  assert.equal(listed.status, 0, listed.stdout + listed.stderr);
+  assert.equal(listed.stdout, '#7 Enrolled card 7\n');
+});
+
+// new behaviour: card #442. Oracle: the card's words, that an unusable fetched-main card-kinds file refuses its project, naming
+// the file, rather than falling back, and never shows what the file holds. The entry keeps valid card kinds in every row, so a
+// fallback lists card 6, and each row's file holds the marker.
+test('ANTI-REGRESSION: coordinator home: cards --project refuses a project whose fetched-main card-kinds file is unusable, and never falls back', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const marker = 'MARKER_442_FILE_BYTES';
+  const validWith = (epic) => JSON.stringify({ labels: { ...HOME_KIND_LABELS, epic } });
+  /** @type {[string, (clone: string, scratch: string) => void][]} */
+  const rows = [
+    ['not JSON', (clone) => commitFetchedKinds(clone, `{"labels":{"epic":"${marker}`)],
+    ['the wrong shape', (clone) => commitFetchedKinds(clone, JSON.stringify({ labels: { epic: marker } }))],
+    ['a symbolic link', (clone) => commitFetchedKinds(clone, { link: `${marker}.json` })],
+    ['a control character in a name', (clone) => commitFetchedKinds(clone, validWith(`${marker}\u0007`))],
+    ['invalid UTF-8', (clone) => commitFetchedKinds(clone, Buffer.concat([Buffer.from(`{"labels":{"epic":"${marker}`), Buffer.from([0xff]),
+      Buffer.from('","feature":"enhancement","task":"task","bug":"bug","docs":"documentation"}}')]))],
+    ['types on a User board', (clone) => commitFetchedKinds(clone, JSON.stringify({ ...INITIATIVE_KINDS, types: { ...INITIATIVE_KINDS.types, epic: marker } }))],
+    ['origin/main naming a blob, not a commit', (clone) => {
+      commitFetchedKinds(clone, validWith(marker));
+      pinGit(clone, 'update-ref', '--no-deref', 'refs/remotes/origin/main', pinGit(clone, 'rev-parse', `HEAD:${CARD_KINDS_FILE}`));
+    }],
+    ['a missing promisor object', (clone, scratch) => {
+      // A blob-filtered clone, with no checkout, of a source whose main holds the file, so the clone has its tree but not its blob.
+      const source = committedRoot(join(scratch, 'kinds-source'), pinGit, { [CARD_KINDS_FILE]: validWith(marker) });
+      const bare = join(scratch, 'kinds-source.git');
+      pinGit(scratch, 'clone', '--quiet', '--bare', source, bare);
+      pinGit(bare, 'config', 'uploadpack.allowFilter', 'true');
+      rmSync(clone, { recursive: true, force: true });
+      pinGit(scratch, 'clone', '--quiet', '--no-checkout', '--filter=blob:none', '--origin', 'source', pathToFileURL(bare).href, clone);
+      pinGit(clone, 'remote', 'add', 'origin', `https://github.com/${ENROLLED_OWNER}/enrolled.git`);
+      pinGit(clone, 'update-ref', 'refs/remotes/origin/main', 'refs/remotes/source/main');
+      const held = spawnSync('git', ['cat-file', '-e', `refs/remotes/origin/main:${CARD_KINDS_FILE}`], { cwd: clone, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' } });
+      assert.notEqual(held.status, 0, 'the clone already holds the blob its fetched main names');
+    }],
+  ];
+  for (const [row, build] of rows) {
+    await t.test(row, (st) => {
+      const { root, calls, run } = wireFixture(st, { listing: homeListing, projects: ['enrolled'], hc: { ls: NO_TERMINALS },
+        tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(6)]) } } });
+      writeHomeList(root);
+      build(projectFolder(root, 'enrolled'), dirname(root));
+      const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
+      const said = `${listed.stdout}${listed.stderr}`;
+      assert.equal(listed.status, 1, said);
+      assert.ok(listed.stdout.includes(CARD_KINDS_FILE), said);
+      assert.ok(!said.includes(marker), said);
+      assert.deepEqual(projectBoardReads(calls), [], said);
+    });
+  }
+});
+
 // new behaviour
 test("coordinator home: unfinished --project reads card details from the project's board", (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);

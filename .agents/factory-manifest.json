@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "51599d2177a3594c896ee088fa84d025460350583bf94e3844344da82b054638"
+      "sha256": "50b9796b20fe1d50c84871b95319e575988a617718fc9d1fc568895a00cd4977"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1573,7 +1573,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "c262ef967adec5e2a7f94a0080de9f1a44967bf784d729b2e07fd5a623e205a8"
+      "sha256": "6d5928b271173594d21dd8aad2e3fb8ee66c80426ee8593e3bbd18e15ee33c53"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1733,7 +1733,7 @@
     },
     {
       "path": "scripts/lib/local-retro.test.mjs",
-      "sha256": "261d6478c891e870a31cf69e9df8682909134c356ccfddb7b2021a7e0a7de29d"
+      "sha256": "63944de99ed53624b6d02ff93141d24e78629dc31c8113dc539dd6c7c3c7a74c"
     },
     {
       "path": "scripts/lib/merge-watch.mjs",
