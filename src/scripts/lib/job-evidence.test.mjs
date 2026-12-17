@@ -402,9 +402,11 @@ test('evaluateChecks leaves npm run test:scripts owed when the only suite receip
 
 test('inspectSeatArtifacts requires recorded outcome.json exit status, rejects failed exits with well-formed payloads, and marks Codex seats relay-valid', () => {
   const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
+  // new behaviour: card #440: the parsed verdict carries the advisory array apart from findings.
   const expectedVerdict = {
     findings: [{ file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' }],
     dismissed: [],
+    advisory: [{ summary: 'an unlikely edge case', reason: 'no realistic trigger' }],
     failure_trace: 'Checked edge case.',
   };
   const goodReview = `${JSON.stringify(expectedVerdict)}\n${DONE}\n`;
