@@ -1303,37 +1303,60 @@ async function jobRecords({ hc, space, card }) {
 const stoppedKind = ({ labels, status }) => (status === 'working' ? undefined : labels?.['fabraik.stopped'] || undefined);
 
 // The cards of the job terminals, machine-wide, that take a running place: live, running a program, not `blocked` on the owner
-// and not stopped (see stoppedKind). Codex reports an active native question as working; only the exact unanswered ask frees its place.
+// and not stopped (see stoppedKind). Codex reports an active native question as working; only the exact unanswered ask frees its place,
+// and for a job Herdr shows with no foreground only when `proveCodexProcess` also proves its process.
 // A job just started takes a place. A terminal with no card label in its `hc get` record is named by its address.
-async function placesTaken(hc, now) {
+async function placesTaken(hc, now, proveCodexProcess) {
   const taken = [];
   for (const { address, state } of await jobTerminals(hc, ['fabraik.role=job'])) {
     if (!isLive(address, state)) continue;
     const { record, live } = await readRecord(hc, address, 'tell whether it is running and its status',
       (record) => ({ record, live: interpretTerminal(record, true) }));
     const { running, status, labels } = live;
-    if (running && status !== 'blocked' && !stoppedKind({ labels, status }) && !codexQuestionFreesPlace(record, address, now)) {
+    if (running && status !== 'blocked' && !stoppedKind({ labels, status }) && !codexQuestionFreesPlace(record, address, now, proveCodexProcess)) {
       taken.push(labels?.['fabraik.card'] ?? address);
     }
   }
   return taken;
 }
 
-function codexQuestionFreesPlace(record, address, now) {
-  const { cwd: root, labels, foreground, status, pid, created_ms: created, parent } = record;
-  const card = labels?.['fabraik.card'];
-  if (record.address !== address || !LOCAL_HERDR_TERMINAL.test(address) || record.state !== 'live'
-      || labels?.['fabraik.role'] !== 'job' || labels?.['fabraik.runtime'] !== 'codex'
-      || status?.app !== 'codex' || status.state !== 'working' || foreground?.name !== 'codex' || foreground.pid !== pid
-      || typeof root !== 'string' || typeof card !== 'string') return false;
-  if (!activeCodexJobQuestion({ root, address, card, pid, created, now })) return false;
+// The Codex binding of a job record when it matches the record's card, creation time, parent and run start, else undefined.
+function matchedCodexBinding(record, address) {
+  const { cwd: root, labels, created_ms: created, parent } = record;
   try {
     const binding = readCodexBinding({ root, address });
-    return String(binding.card) === card && binding.terminalCreatedMs === created
-      && binding.parentAddress === parent && binding.runStart === labels['fabraik.runstart'];
+    return String(binding.card) === labels['fabraik.card'] && binding.terminalCreatedMs === created
+      && binding.parentAddress === parent && binding.runStart === labels['fabraik.runstart'] ? binding : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// True only when the record's binding matches and `proveCodexProcess` proves the terminal's process for the binding's thread
+// under its `fabraik.codexhome`, returning a re-verifier function; any throw is false.
+function codexJobProven(record, address, proveCodexProcess) {
+  const codexHome = record.labels?.['fabraik.codexhome'];
+  if (typeof codexHome !== 'string' || codexHome === '' || !proveCodexProcess) return false;
+  const binding = matchedCodexBinding(record, address);
+  if (!binding) return false;
+  try {
+    return typeof proveCodexProcess({ native: record, codexHome, thread: binding.threadId }) === 'function';
   } catch {
     return false;
   }
+}
+
+function codexQuestionFreesPlace(record, address, now, proveCodexProcess) {
+  const { cwd: root, labels, foreground, status, pid, created_ms: created } = record;
+  const card = labels?.['fabraik.card'];
+  if (record.address !== address || !LOCAL_HERDR_TERMINAL.test(address) || record.state !== 'live'
+      || labels?.['fabraik.role'] !== 'job' || labels?.['fabraik.runtime'] !== 'codex'
+      || status?.app !== 'codex' || status.state !== 'working'
+      || typeof root !== 'string' || typeof card !== 'string') return false;
+  // Herdr can show a live Codex job with no foreground; then only its proven process shows it is the job.
+  if (foreground != null && (foreground.name !== 'codex' || foreground.pid !== pid)) return false;
+  if (!activeCodexJobQuestion({ root, address, card, pid, created, now })) return false;
+  return foreground == null ? codexJobProven(record, address, proveCodexProcess) : matchedCodexBinding(record, address) !== undefined;
 }
 
 // Registered job worktrees by card: card -> the worktree's path.
@@ -4006,7 +4029,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       const limit = cap();
       if (limit !== 'off') {
         if (!Number.isInteger(limit) || limit < 1) throw new Error(`the cap must be a whole number of at least 1 or "off", not ${JSON.stringify(limit)}`);
-        const taken = await placesTaken(hc, now);
+        const taken = await placesTaken(hc, now, proveCodexProcess);
         if (taken.length >= limit) {
           print(`Card ${card} not started: ${taken.length} of ${limit} running places are taken (cards ${taken.join(', ')}); a job waiting on the owner takes none.`);
           return 1;
