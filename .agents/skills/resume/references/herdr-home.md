@@ -81,15 +81,22 @@ item 4a says.
 - **A stale claim** on an enrolled project's card reads and writes only `<repository>`, through the routes above and
   with every verified-target and read-back check of [herdr-stale-claim.md](herdr-stale-claim.md); the home's own issue
   of the same number is never read or edited.
-- **Finish enrolled jobs before updating the Home.** A live enrolled job holds the Home's root update, so the Home
-  waits for every enrolled job to finish.
+- **Enrolled jobs and the Home update.** The Home's root update waits for an enrolled project's job only where one of
+  the three parts of the home's root check under **Root update** holds; a job none of them holds does not delay it.
 - **Root update.** When a project's `main` has advanced, the home runs for that project, in this order, the verified
   home code's `sweep --project <name>`, then [Update local main](../../closeout/references/update-local-main.md)
   step 2's holds and step 3's activation check for the project's incoming commits, then `follow-main --project
   <name>`; the home's verified root is the verifier, and a project's own copy of the scripts never runs it. An
   activation hold found there is reported as that project's root update reporting one. The home's own root check, `follow-main` with no `--project`, applies
-  [Update local main](../../closeout/references/update-local-main.md) step 2's holds and drain to the jobs of every
-  coordinated project; a list it cannot read leaves the root untouched with exit 1. The home's root catches up at the
+  [Update local main](../../closeout/references/update-local-main.md) step 2 to the jobs of every coordinated project
+  in three parts. Root activity: a live job holds the root unless its use of the root is verified as settled, as step 2
+  defines. The workflow-contract drain: a shared workflow contract change, such as to the workflow pin or a capability
+  marker, holds while a job record whose version it reaches is retained, as step 2 says. The project-list drain: a
+  change to the home coordinator contract holds while a job of any coordinated project is live or retained, and a
+  change to the home's project list only while a job is live or retained of a coordinated project whose entry, paired
+  by `name`, it adds, removes, marks coordinated or uncoordinated, or changes in `path`, `repository`, `repositoryId`,
+  `board.tracker`, `board.owner` or `board.project`; an edit to `cardKinds` or any other field alone holds none. A
+  list it cannot read at either commit leaves the root untouched with exit 1. The home's root catches up at the
   first root check that finds no hold.
 - **Wake gap.** A Ready move made from a project's own copy sends no wake to the home, which sees the card at its next
   wake.

@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "277e9ecd3ac28ed250ca224a7b0ec07a324880ee63521c3f649b158f84139cd0"
+      "sha256": "ff773750151168d9420d8eff59efd984fac64aac7c39008803aa4b3c01fea38d"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -955,7 +955,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "277e9ecd3ac28ed250ca224a7b0ec07a324880ee63521c3f649b158f84139cd0"
+      "sha256": "ff773750151168d9420d8eff59efd984fac64aac7c39008803aa4b3c01fea38d"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -1569,11 +1569,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "30c39243005b46bdb83730091820b94eeb805e3454f006e82df084a2d29defa7"
+      "sha256": "8edc7c75571b21b795b86d09b5428dc3f5bf3ea53076a5c6fbaa75dc5b9ee971"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "52d869bbd33bfb3e22a2d677138976d2bc230bc15ea560037415126e6f40256b"
+      "sha256": "1b0aa44b808fa04c441f42d489ed4bb79921b5fc69acc013cc945be152ff6563"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
