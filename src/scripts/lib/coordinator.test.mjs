@@ -11229,18 +11229,28 @@ test('307 refuses a selected mise Codex that is not version-addressed before any
 const UNTRUSTED_MISE = 'mise ERROR error parsing config file: /fixture/mise.toml\nmise ERROR Config files in /fixture/mise.toml are not trusted.\n'
   + 'Trust them with `mise trust`. See https://mise.jdx.dev/cli/trust.html for more information.\nmise ERROR Version: 2026.12.7 linux-x64 (2026-12-12)\n'
   + 'mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information\n';
+// What mise 2026.12.7 prints, exiting 1, for a trusted mise.toml that is not valid TOML and holds a credential.
+const INVALID_MISE = 'mise WARN  Error loading settings file /fixture/mise.toml: TOML parse error at line 2, column 38\n  |\n'
+  + '2 | API_TOKEN = "fixture-secret-value-123\n  |                                      ^\ninvalid basic string, expected `"`\n\n'
+  + 'mise::config::parse_error\n\n  \u00d7 Invalid TOML in config file\n   \u256d\u2500[/fixture/mise.toml:2:38]\n'
+  + ' 1 \u2502 [env]\n 2 \u2502 API_TOKEN = "fixture-secret-value-123\n'
+  + '   \u00b7                                      \u2572\n   \u00b7                                      \u2570\u2500\u2500 invalid basic string, expected `"`\n'
+  + '   \u2570\u2500\u2500\u2500\u2500\n';
 
-// new behaviour: a mise that cannot read its configuration refuses the start with mise's reason, not only its first line.
+// new behaviour: a mise that cannot read its configuration refuses the start with a code-owned reason, never mise's excerpt.
 test("331 refuses a start whose mise cannot read its configuration with mise's reason before any Codex process", (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { fixture, start } = codexHookWireFixture(t);
-  const made = fixture();
-  made.fake('mise', `process.stderr.write(${JSON.stringify(UNTRUSTED_MISE)});\nprocess.exit(1);`, false);
-  const held = start(made);
-  const output = held.stdout + held.stderr;
-  assert.equal(held.status, 1, output);
-  assert.match(output, /mise which codex failed: .*Config files in \/fixture\/mise\.toml are not trusted\./);
-  assert.deepEqual(made.calls().filter(({ tool }) => ['codex', 'codex-rpc', 'codex-decoy'].includes(tool)), [], 'no Codex process starts');
+  for (const [stderr, reason] of [[UNTRUSTED_MISE, 'mise configuration is not trusted'], [INVALID_MISE, 'mise configuration is invalid']]) {
+    const made = fixture();
+    made.fake('mise', `process.stderr.write(${JSON.stringify(stderr)});\nprocess.exit(1);`, false);
+    const held = start(made);
+    const output = held.stdout + held.stderr;
+    assert.equal(held.status, 1, output);
+    assert.ok(output.includes(`mise which codex failed: ${reason}`), output);
+    assert.ok(!output.includes('fixture-secret-value-123'), output);
+    assert.deepEqual(made.calls().filter(({ tool }) => ['codex', 'codex-rpc', 'codex-decoy'].includes(tool)), [], 'no Codex process starts');
+  }
 });
 
 // existing behaviour: a mise that selects no Codex falls back to the package query at the command boundary. A preload makes
@@ -11326,18 +11336,17 @@ test("331 a mise lookup that cannot read its configuration refuses with mise's c
   assert.deepEqual(none.asked, [['which', 'codex'], ['ls', '--current', '--json', 'codex']], 'mise is asked exactly these, in this order');
 
   for (const [label, which, ls, cause] of /** @type {[string, Error, string | Error, string][]} */ ([
-    // new behaviour: the cause is every line of mise's report before its `mise ERROR Version:` trailer, joined with single spaces.
-    ['configuration error', failure(UNTRUSTED_MISE), failure('same'),
-      'mise ERROR error parsing config file: /fixture/mise.toml mise ERROR Config files in /fixture/mise.toml are not trusted. '
-        + 'Trust them with `mise trust`. See [URL] for more information.'],
-    ['a warning before the error', failure('mise WARN deprecated setting: experimental is ignored\nmise ERROR error parsing config file: /fixture/mise.toml\n'
-      + 'mise ERROR Version: 2026.12.7 linux-x64 (2026-12-12)\n'), failure('same'),
-      'mise WARN deprecated setting: experimental is ignored mise ERROR error parsing config file: /fixture/mise.toml'],
+    // new behaviour: a configuration mise does not trust, or cannot parse, refuses with a fixed reason, never mise's excerpt.
+    ['configuration error', failure(UNTRUSTED_MISE), failure('same'), 'mise configuration is not trusted'],
+    ['a warning before the error', failure(`mise WARN deprecated setting: experimental is ignored\n${UNTRUSTED_MISE}`), failure('same'),
+      'mise configuration is not trusted'],
+    ['invalid configuration with a credential', failure(INVALID_MISE), failure('same'), 'mise configuration is invalid'],
+    // existing behaviour: any other failure keeps mise's first line.
     ['a selected Codex that is not installed', failure(notABin), '[{"version":"0.1.0","installed":false}]',
       'mise ERROR codex is not a mise bin. Perhaps you need to install it first.'],
-    // existing behaviour: control and line-separator characters, a U+2028 among them, print as single spaces.
+    // existing behaviour: control and line-separator characters, a U+2028 among them, print as single spaces; only the first line stays.
     ['hostile stderr', failure('\u001b[31mmise ERROR bad\u2028fake line token=abc123\u0007\r\nsecond'), failure('same'),
-      '[31mmise ERROR bad fake line token=[redacted] second'],
+      '[31mmise ERROR bad fake line token=[redacted]'],
     ['empty stderr', failure(''), failure('same'), 'exit status 1'],
   ])) {
     const refused = lookup(which, ls);
@@ -14176,10 +14185,10 @@ function commitHomeCleanup(root) {
   pinGit(root, 'commit', '-m', 'Change the home coordinator contract');
 }
 
-// existing behaviour: the follow-main command proves a live Codex job Herdr shows with no foreground through the real
-// process proof; as in the workflow contract's guard test, only the job's /proc entry and /proc/locks are redirected.
-test('331 the follow-main command holds the root on a live Codex job with no foreground that its real process proof proves', (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
+// Runs follow-main against a live Codex job Herdr shows with no foreground, through the real process proof; as in the
+// workflow contract's guard test, only the job's /proc entry and /proc/locks are redirected. `locked` says whether the
+// redirected /proc/locks shows the process holding the thread writer lock.
+function followMainOnCodexJobWithoutForeground(t, locked) {
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-codex-proof-')));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
   const pid = 2147483647;
@@ -14212,7 +14221,7 @@ test('331 the follow-main command holds the root on a live Codex job with no for
   mkdirSync(observed);
   writeFileSync(join(observed, 'stat'), [`${pid} (codex)`, 'S', 1, pid, 2, 1, pid, ...Array(13).fill(0), 123].join(' '));
   writeFileSync(join(observed, 'cmdline'), `${command.join('\0')}\0`);
-  writeFileSync(join(observed, 'locks'), `1: FLOCK  ADVISORY  WRITE ${pid} 00:20:${lstatSync(lock).ino} 0 EOF\n`);
+  writeFileSync(join(observed, 'locks'), locked ? `1: FLOCK  ADVISORY  WRITE ${pid} 00:20:${lstatSync(lock).ino} 0 EOF\n` : '');
   const preload = join(scratch, 'observe-process.mjs');
   writeFileSync(preload, `import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -14243,9 +14252,25 @@ syncBuiltinESMExports();
   pinGit(root, 'reset', '--hard', main);
   const followed = run(['follow-main', main, fetchedOid], { HC_TERMINAL_ID: 't0', XDG_STATE_HOME: state, NODE_OPTIONS: `--import=${preload}` });
   const said = followed.stdout + followed.stderr;
-  assert.deepStrictEqual({ code: followed.status, report: rootReport(said) },
+  return { code: followed.status, report: rootReport(said), said, mainNow: pinGit(root, 'rev-parse', 'refs/heads/main'), main };
+}
+
+// existing behaviour: the real process proof proves the job, so the root is held.
+test('331 the follow-main command holds the root on a live Codex job with no foreground that its real process proof proves', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { code, report, said, mainNow, main } = followMainOnCodexJobWithoutForeground(t, true);
+  assert.deepStrictEqual({ code, report },
     { code: 7, report: 'Root update held: the live job in terminal t5 is running: Codex jobs hold the root in this release.' }, said);
-  assert.equal(pinGit(root, 'rev-parse', 'refs/heads/main'), main, said);
+  assert.equal(mainNow, main, said);
+});
+
+// existing behaviour: with no process holding the thread writer lock in /proc/locks, the proof fails and the command refuses.
+test('331 the follow-main command refuses a live Codex job with no foreground whose real process proof fails', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { code, report, said, mainNow, main } = followMainOnCodexJobWithoutForeground(t, false);
+  assert.deepStrictEqual({ code, report },
+    { code: 1, report: 'Root update unavailable: terminal worktree activity could not be verified (stage: job inventory; terminal: t5; cause: Codex process unproven).' }, said);
+  assert.equal(mainNow, main, said);
 });
 
 // new behaviour: a fresh start waits out a contract drain its own root or, for a project, its home's root still owes
