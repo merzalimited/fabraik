@@ -12,7 +12,7 @@ import { ghExec } from './gh-exec.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRepository, readFetchedSettings, readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
-import { KINDS } from './tracker.mjs';
+import { cardKindsProblem, parseCardKinds } from './tracker.mjs';
 
 /** @typedef {import('./board.mjs').BoardIdentity} BoardIdentity */
 
@@ -112,27 +112,6 @@ function listedEntriesFromBytes(bytes, refuse) {
   projects.forEach((entry, index) => checkEntry(entry, index, refuse));
   checkUnique(projects, refuse);
   return projects;
-}
-
-// Why `value` is not a `cardKinds` record, or undefined when it is one: `labels` maps the five kinds to non-empty strings and
-// `types`, where present, maps them to unique non-empty trimmed names, as board-config.mjs's KIND_LABELS and KIND_TYPES do.
-/** @param {unknown} value @returns {string | undefined} */
-export function cardKindsProblem(value) {
-  const record = /** @type {{ labels?: unknown, types: Record<string, string> }} */ (value);
-  if (record === null || typeof record !== 'object' || Array.isArray(record)) return 'is not an object';
-  /** @param {any} map any because the value is unvalidated JSON being checked here */
-  const mapsKinds = (map) => map !== null && typeof map === 'object' && !Array.isArray(map)
-    && Object.keys(map).length === KINDS.length && KINDS.every((kind) => typeof map[kind] === 'string' && map[kind] !== '');
-  if (!mapsKinds(record.labels)) return `needs labels mapping exactly the kinds ${KINDS.join(', ')} to non-empty strings`;
-  if (new Set(Object.values(/** @type {Record<string, string>} */ (record.labels))).size !== KINDS.length) return `has labels that do not map the kinds ${KINDS.join(', ')} to unique labels`;
-  if ('types' in record) {
-    const { types } = record;
-    if (!mapsKinds(types) || KINDS.some((kind) => types[kind] !== types[kind].trim()) || new Set(Object.values(types)).size !== KINDS.length) {
-      return `has types that do not map exactly the kinds ${KINDS.join(', ')} to unique, trimmed, non-empty names`;
-    }
-  }
-  if (Object.keys(record).some((key) => key !== 'labels' && key !== 'types')) return 'has a key other than labels and types';
-  return undefined;
 }
 
 // The home-job contract every entry keeps, whichever entry is asked for.
@@ -414,8 +393,8 @@ export function homeProject({ home, name, git, gh = ghExec }) {
  * keeps it, the entry must also be marked `"coordinated": true`. `readBoard(gh)` makes the one GitHub read its board
  * identity needs, the board owner's type, and refuses an owner that is neither a User nor an Organization.
  * `cardKinds(configured, identity)` gives, with no GitHub read, the kinds the project's epics are told by, `{ kinds }`, or
- * `{ unread }`, the refusal naming `cardKinds` where a coordinated entry records none valid; given the board `identity`,
- * recorded types on a board whose owner is not an organization are refused too.
+ * `{ unread }`, the refusal where a coordinated project declares none usable, as declaredCardKinds reads them; given the
+ * board `identity`, declared types on a board whose owner is not an organization are refused too.
  * @param {{ home: string, name: string, git?: (args: string[]) => string, enrolledOnly?: boolean,
  *   startupOrigin?: (folder: string, cloneRoots: string[]) => string }} options
  * @returns {{ root: string, repository: string, repositoryId?: string, key: string, readBoard: (gh: (args: string[]) => string) => BoardIdentity,
@@ -431,13 +410,16 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
   if (enrolledOnly && entry.coordinated !== true) throw refuse(`project "${name}" is not marked "coordinated": true`);
   assertCloneOrigin(entry, { projects, git, startupOrigin, refuse });
   const repositoryName = boardRepository(entry, refuse);
+  // Read once, since a command asks for the kinds before and after its board read.
+  /** @type {ReturnType<typeof declaredCardKinds> | undefined} */
+  let declared;
   return {
     root: entry.path,
     repository: entry.repository,
     ...(entry.repositoryId !== undefined && { repositoryId: entry.repositoryId }),
     key: projectKey(entry.path),
     readBoard: (gh) => readBoardIdentity(entry, repositoryName, gh, refuse),
-    cardKinds: (configured, identity) => entryCardKinds(entry, configured, identity, refuse),
+    cardKinds: (configured, identity) => entryCardKinds(entry, configured, identity, refuse, () => (declared ??= declaredCardKinds(entry))),
   };
 }
 
@@ -469,24 +451,116 @@ export function enrolledProject({ project: name, clone }) {
 }
 
 /** @param {HomeProjectEntry} entry @param {CardKinds} configured @param {BoardIdentity | undefined} identity
- * @param {(cause: string) => Error} refuse */
-function entryCardKinds(entry, configured, identity, refuse) {
+ * @param {(cause: string) => Error} refuse @param {() => ReturnType<typeof declaredCardKinds>} declared */
+function entryCardKinds(entry, configured, identity, refuse, declared) {
   // A listed project the home does not coordinate is read with the Home's kinds, as the board tools always read it.
   if (entry.coordinated !== true) return { kinds: configured };
-  const recorded = entry.cardKinds;
-  const problem = recorded === undefined ? undefined : cardKindsProblem(recorded);
-  if (recorded !== undefined && problem === undefined
-    && !(identity !== undefined && recorded.types !== undefined && identity.ownerType !== 'organization')) {
-    return { kinds: recorded };
+  const verdict = declared();
+  const project = `project ${shownName(entry.name)}`;
+  let cause = verdict.unread;
+  if (verdict.kinds !== undefined) {
+    if (identity === undefined || verdict.kinds.types === undefined || identity.ownerType === 'organization') return { kinds: verdict.kinds };
+    cause = verdict.source === 'entry'
+      ? `${project} records a cardKinds with types, which only an organization's board has, but its board owner ${entry.board.owner} is a User`
+      : `${project}'s ${FETCHED_CARD_KINDS} declares types, which only an organization's board has, but its board owner ${entry.board.owner} is a User`;
   }
   const tail = checkableProjectName(entry.name)
     ? ', so its epics cannot be told; run check-enrollment for it and act on what it reports'
     : ', so its epics cannot be told; first give the entry a name check-enrollment accepts (no control or formatting characters, not blank, not starting with "-"), then run check-enrollment for it and act on what it reports';
-  const project = `project ${shownName(entry.name)}`;
-  const cause = recorded === undefined ? `${project} records no cardKinds`
-    : problem !== undefined ? `${project} records a cardKinds that ${problem}`
-      : `${project} records a cardKinds with types, which only an organization's board has, but its board owner ${entry.board.owner} is a User`;
   return { unread: refuse(`${cause}${tail}`).message };
+}
+
+const CARD_KINDS_FILE = '.agents/card-kinds.json';
+const FETCHED_CARD_KINDS = `clone's fetched main ${CARD_KINDS_FILE}`;
+// Every spelling of the read preferences Git takes from the environment, removed before the three this read sets. It
+// repeats localReadEnv in Fabraik's own home-release.mjs, which a shared file cannot import.
+const READ_VARIABLES = ['GIT_NO_REPLACE_OBJECTS', 'GIT_NO_LAZY_FETCH', 'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
+
+// The Git that reads the clone at `clone` as its fetched objects stand: strict UTF-8, no replace ref, no lazy fetch of a
+// missing object and literal pathspecs, so the clone's own refs and configuration cannot change what it reads.
+/** @param {string} clone */
+function fetchedMainGit(clone) {
+  const kept = Object.entries(gitEnvironment()).filter(([name]) => !READ_VARIABLES.includes(name.toUpperCase()));
+  const env = { ...Object.fromEntries(kept), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_LITERAL_PATHSPECS: '1' };
+  const git = defaultRunner(gitExecutable(), 'git.exe', { env, strictUtf8: true });
+  return (/** @type {string[]} */ args) => git(['-C', clone, ...args]);
+}
+
+/**
+ * The card kinds a clone's fetched main declares in `.agents/card-kinds.json`, read through `git`, or null where the clone
+ * has no `origin/main` or that commit has no such file. A file that is no regular file or no valid record, an `origin/main`
+ * naming no commit, and any read that fails, a missing object or invalid UTF-8 included, throw a fixed cause that holds
+ * neither the file's bytes nor Git's own words. readFetchedSettings is not reused, since it reads an absent ref as an error.
+ * @param {(args: string[]) => string} git
+ * @returns {CardKinds | null}
+ */
+function fetchedCardKinds(git) {
+  const unreadable = new Error(`its ${FETCHED_CARD_KINDS} cannot be read`);
+  let commit;
+  try {
+    commit = git(['rev-parse', '--verify', '--quiet', '--end-of-options', 'refs/remotes/origin/main^{commit}']).trim();
+  } catch (error) {
+    if (/** @type {{ status?: number }} */ (error).status !== 1) throw unreadable;
+    let status;
+    try {
+      git(['show-ref', '--exists', '--end-of-options', 'refs/remotes/origin/main']);
+      status = 0;
+    } catch (missing) {
+      status = /** @type {{ status?: number }} */ (missing).status;
+    }
+    if (status === 2) return null;
+    throw new Error(`its clone's origin/main names no commit, so its ${CARD_KINDS_FILE} cannot be read`);
+  }
+  let listed;
+  try {
+    listed = git(['ls-tree', '-z', '--full-tree', '--end-of-options', commit, '--', CARD_KINDS_FILE]);
+  } catch {
+    throw unreadable;
+  }
+  if (listed === '') return null;
+  if (!/^100(?:644|755) blob /.test(listed)) throw new Error(`its ${FETCHED_CARD_KINDS} is not a regular file`);
+  let text;
+  try {
+    text = git(['show', '--no-textconv', '--end-of-options', `${commit}:${CARD_KINDS_FILE}`]);
+  } catch {
+    throw unreadable;
+  }
+  return parseCardKinds(text, `its ${FETCHED_CARD_KINDS}`);
+}
+
+/**
+ * The card kinds `entry`'s project declares, with no GitHub read: `{ kinds, source: 'file' }` from its clone's fetched-main
+ * `.agents/card-kinds.json` where that file exists, and `{ kinds, source: 'entry' }` from the entry's `cardKinds` only
+ * where it does not. `{ unread }` holds the cause, naming no folder, where the file cannot be used, which never falls back
+ * to the entry, or where neither source declares valid kinds.
+ * @param {HomeProjectEntry} entry
+ * @returns {{ kinds: CardKinds, source: 'file' | 'entry', unread?: undefined } | { unread: string, kinds?: undefined, source?: undefined }}
+ */
+export function declaredCardKinds(entry) {
+  const project = `project ${shownName(entry.name)}`;
+  let fetched;
+  try {
+    fetched = fetchedCardKinds(fetchedMainGit(entry.path));
+  } catch (error) {
+    return { unread: `${project} declares card kinds it cannot use: ${/** @type {Error} */ (error).message}` };
+  }
+  if (fetched !== null) return { kinds: fetched, source: 'file' };
+  const recorded = entry.cardKinds;
+  if (recorded === undefined) {
+    return { unread: `${project} declares no card kinds: its clone's fetched main has no ${CARD_KINDS_FILE} and its entry records no cardKinds` };
+  }
+  const problem = cardKindsProblem(recorded);
+  if (problem !== undefined) return { unread: `${project} records a cardKinds that ${problem}` };
+  return { kinds: recorded, source: 'entry' };
+}
+
+/**
+ * The type GitHub gives `entry`'s board owner, `user` or `organization`, read through `gh`; any other answer throws.
+ * @param {HomeProjectEntry} entry @param {(args: string[]) => string} gh
+ */
+export function boardOwnerType(entry, gh) {
+  const refuse = (cause) => new Error(cause);
+  return readBoardIdentity(entry, boardRepository(entry, refuse), gh, refuse).ownerType;
 }
 
 // In enrollment, the effective origin it verified.

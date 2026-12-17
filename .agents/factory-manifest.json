@@ -1387,7 +1387,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "f6bac5657ea0e21ec409b4c08d4b420e327f632fc819508179b6122f5c16d18f",
+      "sha256": "d63f12ccbf51f88eb12f13ac63d61822936a796a072b0a1836f1d918252d85d3",
       "executable": true
     },
     {
@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "50b9796b20fe1d50c84871b95319e575988a617718fc9d1fc568895a00cd4977"
+      "sha256": "68230d57e08cdf9eac19603f3360895c06ca8491e4fedcc5dc68a663a8cafdad"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1561,7 +1561,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "0ff5e20946523afe551b3a6155d4432bcbe86a98fc449b22e4934d1da660f294"
+      "sha256": "0c2607a68d3592063b5cb169eea33870115d2b3eb514dfb18299949695ce1d0e"
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
@@ -1569,7 +1569,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "bbecd1ca3e3051abb79f064c230c5fa85e2985f28f74609dea8cfd20f08c05e9"
+      "sha256": "7ca8f0fe9b149ef4e520154564e254b0d72c363cddeb9cd52c1808ed07e5ff4c"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1649,11 +1649,11 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "98d0255b4cb9d167961bcaa8e288712d267c8af704791fd8dac675c8d350cd7c"
+      "sha256": "bcefb29a5ae5698a5e3b4dfde4ef1c30f1f45ad5728449f5c1ab0e4f1f12054c"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "b8334dca94a5f290656a1b11dc61ed41a228d6d5579f0b1cc0ec6f61e682ced7"
+      "sha256": "1b9b678b4ca8438ccebf05c75b0301c436625044b499ddba43d8254eb14db9c1"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
@@ -1729,7 +1729,7 @@
     },
     {
       "path": "scripts/lib/local-retro.mjs",
-      "sha256": "65d1bf8eaa808a2fd5a9fa3b6d5802d954f25ca3634292aee904750e7c6e47a9"
+      "sha256": "b47ba2ddb9a15055ae3effde9339bede5d45c3ee97e6d259372c131f40dbc7cd"
     },
     {
       "path": "scripts/lib/local-retro.test.mjs",
@@ -1901,7 +1901,7 @@
     },
     {
       "path": "scripts/lib/tracker.mjs",
-      "sha256": "aa306909ae025cc3750eaba158ea6322e48215d1b18518ea435a0e9ceb2dcf1a"
+      "sha256": "48529dae1c5654dfbff8ee06e00fe390689e5ed10fe2cbdd6b9294f32f39159a"
     },
     {
       "path": "scripts/lib/tracker.test.mjs",

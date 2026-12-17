@@ -3074,7 +3074,7 @@ test("board: --project --intake heads the intake with the listed project's board
   assert.match(row ?? '', /; last step: no step recorded — /, run.stderr);
 });
 
-// ── a coordinated project's epics are told by the card kinds its entry records ──
+// ── a coordinated project's epics are told by the card kinds it declares: its clone's fetched-main file, else its entry ──
 const LS = String.fromCharCode(0x2028);
 const intakeFolders = [];
 after(() => intakeFolders.forEach((folder) => rmSync(folder, { recursive: true, force: true })));

@@ -22,7 +22,7 @@ import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
-import { cardKindsProblem, deliveryOriginSlug, homeJobOf, launchableEntryAt, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
+import { deliveryOriginSlug, homeJobOf, launchableEntryAt, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
@@ -37,7 +37,7 @@ import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNod
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
-import { cardRef, trackerOf } from './tracker.mjs';
+import { cardKindsProblem, cardRef, trackerOf } from './tracker.mjs';
 import { checkoutAtVersion, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };

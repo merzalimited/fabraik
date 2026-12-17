@@ -13,9 +13,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cardKindsProblem, coordinatedHomeProjects, homeProject, localHomeProject, projectsFromListBytes } from './home-project.mjs';
+import { coordinatedHomeProjects, homeProject, localHomeProject, projectsFromListBytes } from './home-project.mjs';
 // The launch rule's exports are read through the module, so a build without them fails inside its test, not at load.
 import * as homeProjectModule from './home-project.mjs';
+import { cardKindsProblem } from './tracker.mjs';
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'home-project-')));
 after(() => rmSync(base, { recursive: true, force: true }));

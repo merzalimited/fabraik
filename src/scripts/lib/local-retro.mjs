@@ -17,7 +17,7 @@ import { basename, join, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import * as config from './board-config.mjs';
 import { isGitHubLogin } from './gh-exec.mjs';
-import { cardKindsProblem, enrollingHome } from './home-project.mjs';
+import { boardOwnerType, declaredCardKinds, enrollingHome } from './home-project.mjs';
 import { LONG_TOKEN, draftFault, fileOnce, filedIssue, placeInBacklog, redact, retroDraftsSection } from './owner-queue.mjs';
 import { RETIRED_TRACKER_CAUSE, RETIRED_TRACKERS, kindTypesOf, trackerOf } from './tracker.mjs';
 
@@ -358,10 +358,10 @@ function interleaved(lists) {
 }
 
 // What a card for `repository` may carry, or why none can be offered. A folder some Home lists as an enrolled project takes
-// its card kinds from that Home's entry and its routing from that Home's board settings, never the product's, and gets no
-// card where that entry names a repository other than the folder's origin `repository`; every other folder is read from
-// its own board settings in `folder`.
-async function targetOf(repository, folder, { loadConfig, homeRoot, folders }) {
+// its card kinds as declaredCardKinds reads them, declared types only on a board `exec` says an organization owns, and its
+// routing from that Home's board settings, never the product's, and gets no card where that entry names a repository other
+// than the folder's origin `repository`; every other folder is read from its own board settings in `folder`.
+async function targetOf(repository, folder, { exec, loadConfig, homeRoot, folders }) {
   /** @type {ReturnType<typeof enrollingHome>} */
   let found = null;
   if (repository.toLowerCase() !== OWN.toLowerCase()) {
@@ -376,13 +376,12 @@ async function targetOf(repository, folder, { loadConfig, homeRoot, folders }) {
       if (found.entry.repository.toLowerCase() !== repository.toLowerCase()) {
         return { fault: `its Home enrolls that folder as ${found.entry.repository}, not ${repository}, so run check-enrollment` };
       }
-      const { cardKinds } = found.entry;
-      if (cardKinds === undefined) return { fault: 'its Home records no card kinds for that project, so run check-enrollment' };
-      const problem = cardKindsProblem(cardKinds);
-      if (problem) return { fault: `its Home records a cardKinds for that project that ${problem}, so run check-enrollment` };
+      const declared = declaredCardKinds(found.entry);
+      if (declared.unread !== undefined) return { fault: `that project's card kinds cannot be used (${declared.unread}), so run check-enrollment` };
+      const { types, labels } = declared.kinds;
+      if (types !== undefined && boardOwnerType(found.entry, exec) !== 'organization') return { fault: "its declared types need an organization's board" };
       const board = /** @type {any} */ (found.home === homeRoot ? config : await loadConfig(found.home)); // any because the config is parsed JSON
-      const types = cardKinds.types;
-      return { fault: null, key: types ? 'type' : 'label', names: { ...(types ?? cardKinds.labels) }, options: board.ROUTING_FIELD ? [...board.ROUTING_OPTIONS] : null };
+      return { fault: null, key: types ? 'type' : 'label', names: { ...(types ?? labels) }, options: board.ROUTING_FIELD ? [...board.ROUTING_OPTIONS] : null };
     }
     const board = /** @type {any} */ (repository.toLowerCase() === OWN.toLowerCase() ? config : await loadConfig(folder)); // any because the config is parsed JSON that trackerOf reads
     if (RETIRED_TRACKERS.includes(board.TRACKER)) return { fault: `that project's board names a tracker that ${RETIRED_TRACKER_CAUSE}` };
@@ -480,14 +479,14 @@ function bodyOf({ week, proposals, wrong, left }) {
 }
 
 // The week's write-up: the model's entries for `turns` that pass every check, numbered, with what was left out.
-async function writeUp({ turns, projects, unread, broken, week }, { run, loadConfig, homeRoot }) {
+async function writeUp({ turns, projects, unread, broken, week }, { run, exec, loadConfig, homeRoot }) {
   const left = { noChats: turns.length === 0, unread, broken, malformed: 0, unregistered: 0, unquoted: 0, over: 0, unfit: 0 };
   const kept = { proposals: /** @type {any[]} */ ([]), wrong: /** @type {unknown[]} */ ([]) }; // any because proposals are parsed model JSON the loop checks
   if (turns.length > 0) {
     const targets = new Map();
     const folders = projects.map((project) => project.folder);
     for (const { repository, folder } of projects) {
-      if (!targets.has(repository)) targets.set(repository, await targetOf(repository, folder, { loadConfig, homeRoot, folders }));
+      if (!targets.has(repository)) targets.set(repository, await targetOf(repository, folder, { exec, loadConfig, homeRoot, folders }));
     }
     const registered = new Map([...targets.keys()].map((repository) => [repository.toLowerCase(), repository]));
     const inputs = modelInputs(turns);
@@ -573,7 +572,7 @@ async function retro({ home, workstream }, { run, now, env, userHome, files, loa
     ...await claudeTurns(env.CLAUDE_CONFIG_DIR ?? join(userHome, '.claude'), files, projectOf, window, broken),
     ...await codexTurns(env.CODEX_HOME ?? join(userHome, '.codex'), files, projectOf, projectAt, window, broken),
   ].sort((a, b) => a.repository.localeCompare(b.repository) || a.session.localeCompare(b.session) || a.at - b.at);
-  const body = await writeUp({ turns, projects, unread, broken: broken.lines, week: window.week }, { run, loadConfig, homeRoot });
+  const body = await writeUp({ turns, projects, unread, broken: broken.lines, week: window.week }, { run, exec, loadConfig, homeRoot });
 
   const types = kindTypesOf(config);
   const kind = types ? ['--type', types.task] : ['--label', config.KIND_LABELS.task];
