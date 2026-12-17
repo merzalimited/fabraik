@@ -28,7 +28,7 @@ import { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_REPOSITORY, KIND_LABELS } from './
 import { KIND_TYPES } from './board.mjs';
 import { boardReadExec, boardRequestKind, issueItemReply, leanBoardPage, leanNode, membership, onePageAtATime } from './board-fixtures.mjs';
 import { wakeCoordinator as wakeAfterMove } from './board-move.mjs';
-import { deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
+import { changedCoordinatedProjects, deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
 import * as coordinatorModule from './coordinator.mjs';
 import { observeCodexBinding } from './herdr-binding.mjs';
 import { checkedJobCheckout } from './herdr-checkout.mjs';
@@ -14669,6 +14669,33 @@ test('ANTI-REGRESSION: coordinator home: follow-main holds a project-list change
   const mismatched = Object.keys(expected).filter((row) => !isDeepStrictEqual(observed[row], expected[row]))
     .map((row) => `${row} ${JSON.stringify(observed[row])}`);
   assert.deepStrictEqual(observed, expected, `mismatched rows: ${mismatched.join('; ')}\n${reports.join('\n')}`);
+});
+
+// new behaviour: the comparison pairs coordinated entries by name and reads only their identity fields
+test('coordinator home: changedCoordinatedProjects pairs coordinated entries by name and compares only their identity', () => {
+  const a = { name: 'a', path: '/p/a', repository: 'o/a', board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true, cardKinds: { labels: { epic: 'epic' } } };
+  const b = { ...a, name: 'b', path: '/p/b', repository: 'o/b', board: { ...a.board, project: 2 } };
+  const { cardKinds, ...bBare } = b;
+  const b2 = { ...b, board: { ...b.board, project: 3 } };
+  const b3 = { ...b, board: { ...b.board, owner: 'p' } };
+  const b4 = { ...b, repositoryId: 'R_b' };
+  const b5 = { ...b, path: '/p/moved' };
+  const c = { ...b, name: 'c' };
+  const cases = {
+    unchanged: [[a, b], [a, b], []],
+    'cardKinds removed': [[a, b], [a, bBare], []],
+    'extra fields': [[a, b], [a, { ...b, note: 'kept', board: { ...b.board, view: 'table' } }], []],
+    'board project changed': [[a, b], [a, b2], [b, b2]],
+    'board owner changed': [[a, b], [a, b3], [b, b3]],
+    'repositoryId recorded': [[a, b], [a, b4], [b, b4]],
+    'same-name path move': [[a, b], [a, b5], [b, b5]],
+    added: [[a], [a, b], [b]],
+    'removed or marked uncoordinated': [[a, b], [a], [b]],
+    renamed: [[a, b], [a, c], [b, c]],
+  };
+  for (const [name, [from, to, expected]] of Object.entries(cases)) {
+    assert.deepStrictEqual(changedCoordinatedProjects(from, to), expected, name);
+  }
 });
 
 // new behaviour: a fetched project list the home cannot trust stops its root update before any write

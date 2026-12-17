@@ -3465,6 +3465,20 @@ export function committedCoordinatedProjects(git, commit) {
   return projectsFromListBytes(git(['cat-file', 'blob', list.object]), refuse).filter((entry) => entry.coordinated === true);
 }
 
+// The fields of a coordinated home list entry that place and identify its project, as checkEntry in home-project.mjs
+// validates them. `name` pairs entries and `coordinated` is true in both lists, so neither is compared; any other field,
+// `cardKinds` included, is metadata a job's root and repository do not rest on.
+const projectIdentity = ({ path, repository, repositoryId, board }) =>
+  ({ path, repository, repositoryId, tracker: board.tracker, owner: board.owner, project: board.project });
+
+// The entries of `from` and `to`, two committed lists of coordinated projects, whose project changes between them:
+// paired by name, one only a list holds or whose identity differs, from each list holding it.
+export function changedCoordinatedProjects(from, to) {
+  const kept = (entry, other) => other.some((candidate) => candidate.name === entry.name
+    && isDeepStrictEqual(projectIdentity(candidate), projectIdentity(entry)));
+  return [...from.filter((entry) => !kept(entry, to)), ...to.filter((entry) => !kept(entry, from))];
+}
+
 // The first job, live or retained, of `projects` in their order, as `{ name, address }`, read from the Herdr `spaces`.
 /** @param {{ hc: HerdrCommand, spaces: Awaited<ReturnType<typeof listSpaces>>, projects: { name: string, path: string }[], platform: NodeJS.Platform }} options */
 export async function firstProjectJob({ hc, spaces, projects, platform }) {
@@ -3494,8 +3508,9 @@ export function deliveryLaneHold(lane, laneChanged) {
 // The drain a root owes before it moves from `localOid` to `fetchedOid`, read through `git` bound to that root, which
 // follow-main and start share. `pendingDrain(records)` judges the root's job records `{ pins, unpinned, invalid }`: the
 // shared-contract drain of each pinned version and, for a change from local main, of every other record, each coordinated
-// project's job and the delivery lane; then the home drain, which holds while a job of a project either list coordinates
-// is live or retained and the change touches the project list or the home coordinator contract. It returns undefined
+// project's job and the delivery lane; then the home drain, which holds while a job is live or retained of a project
+// either list coordinates where the home coordinator contract changes, or of a project whose coordinated entry the
+// project list adds, removes or changes in an identity field. It returns undefined
 // where nothing is owed, else `{ code, reason }`: 7 holds, 1 where the decision cannot be read. `gitDir`, `localChanges`,
 // `lane` and `laneHold` expose the reads it cached for the locked recheck. `verified` is passed to deliveryLaneRecords.
 // `ownerGit`, bound to the repository that owns the root's workflow versions, `git` unless a home owns them, reads each
@@ -3538,13 +3553,16 @@ function rootDrain({ git, ownerGit = git, gh, deliveryState, verified, hc, herdr
   };
   const homeDrain = async () => {
     const changes = (path) => !isDeepStrictEqual(treeEntry(git, localOid, path), treeEntry(git, fetchedOid, path));
-    const listChanges = changes(HOME_PROJECT_LIST);
-    if (!listChanges && !changes(HOME_COORDINATOR_CONTRACT)) return undefined;
-    const projects = [...listAt(localOid)];
-    for (const entry of listAt(fetchedOid)) if (!projects.some(({ path }) => path === entry.path)) projects.push(entry);
+    const contractChanges = changes(HOME_COORDINATOR_CONTRACT);
+    const changed = changes(HOME_PROJECT_LIST) ? changedCoordinatedProjects(listAt(localOid), listAt(fetchedOid)) : [];
+    if (!contractChanges && !changed.length) return undefined;
+    const projects = [];
+    for (const entry of contractChanges ? [...listAt(localOid), ...listAt(fetchedOid)] : changed) {
+      if (!projects.some(({ path }) => path === entry.path)) projects.push(entry);
+    }
     const job = await projectJob(projects);
     if (!job) return undefined;
-    return held(`${listChanges ? "the home's project list changes" : 'a home coordinator contract changes'} while a job of project ${job.name} is live or retained.`);
+    return held(`${changed.some(({ name }) => name === job.name) ? "the home's project list changes" : 'a home coordinator contract changes'} while a job of project ${job.name} is live or retained.`);
   };
   return {
     ownerGitDir: () => (ownerGitDir ??= ownerGit(['rev-parse', '--absolute-git-dir']).trim()),
