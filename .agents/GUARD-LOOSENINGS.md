@@ -704,3 +704,17 @@ Markdown note`, `ANTI-REGRESSION: docs_check trial-builds each release note the 
 note its base also refuses for the older format` and `ANTI-REGRESSION: the required test check passes the notes route
 only when docs_check succeeded and every shard was skipped` in `scripts/lib/ci-gate.test.mjs` pin it. This grants no
 other skipped check.
+
+Sixtieth, card 437: in a Codex Herdr job a Home launched for an enrolled project, a tool call that Codex reports as
+running in a child thread passes the binding guard's launch proof where its session is the bound root thread, proven
+as before, its transcript is its own rollout in the Codex home, and the index file in that Codex home, which must
+physically lie outside the Home, the job worktree and every clone the project list at the Home's verified workflow
+commit names, records exactly one spawn edge from that root thread to the child. The child is strictly narrower than
+its root: a failed checkout proof refuses it outright, with no fallback; it writes no checkout witness; and it
+publishes nothing. A grandchild, an ephemeral spawn, a child of any other job and a child whose edge, root thread or
+rollout is not proven stay refused. `437 ANTI-REGRESSION: the Herdr binding guard admits only a direct child of a
+bound Home Codex job proven by its spawn edge, and refuses every other child thread` in
+`scripts/lib/codex-hook-adapters.test.mjs` and `437 ANTI-REGRESSION: in an installed Home Codex job a dispatched
+builder's child Bash runs in its job worktree, while its push, a sibling workdir and a child without its spawn edge are
+refused and it records no checkout witness` in `scripts/lib/workflow-contract.test.mjs` pin it. This grants no other
+thread evidence.

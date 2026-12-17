@@ -92,9 +92,10 @@ item 4a says.
 - **A Codex job.** On Linux, `start` launches an enrolled project's Codex job at the home root, pinned to the home's
   workflow version. Its first command, `bind-job`, binds it to the home Coordinator, the project's space and tab, its
   native thread, the project's GitHub repository and that version; until that bind succeeds the job's git guard
-  refuses every other command. A resume or continue keeps the same thread and refuses unless the home root is still
-  at the job's pinned version. On macOS and Windows `start` refuses a Codex job for an enrolled project, fresh or a
-  retained stopped job, before any label, send or run; start it as a Claude Code job there.
+  refuses every other command. It saves each builder handoff in its own job worktree, as
+  [the Codex reference](codex.md#5-build) says. A resume or continue keeps the same thread and refuses unless the
+  home root is still at the job's pinned version. On macOS and Windows `start` refuses a Codex job for an enrolled
+  project, fresh or a retained stopped job, before any label, send or run; start it as a Claude Code job there.
 ## Job watch scopes
 
 Apply [Job watch](herdr-lead.md#job-watch) to the home's own space and every coordinated entry, including empty
