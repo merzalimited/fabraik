@@ -14632,7 +14632,7 @@ test('ANTI-REGRESSION: coordinator home: follow-main holds a project-list change
     labels: { 'fabraik.role': 'job', 'fabraik.space': 'spother' } });
   const hc = { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, 'ls:--label:fabraik.role=job:--label:fabraik.space=spother:--all:--json': listed,
     'ls:--json': JSON.stringify({ terminals: [] }), 'get:t5:--json': record };
-  /** @type {Record<string, { fetched: (root: string) => void, expected: { code: number, report?: string, tip: string } }>} */
+  /** @type {Record<string, { local?: (projects: { path: string }[]) => void, fetched: (root: string) => void, expected: { code: number, report?: string, tip: string } }>} */
   const rows = {
     // The held job's own entry changes: the positive control.
     ownEdit: { fetched: (root) => editCoordinatedList(root, (projects) => { projects[1].board.project = 9; }),
@@ -14643,6 +14643,10 @@ test('ANTI-REGRESSION: coordinator home: follow-main holds a project-list change
     // Only the idle project's entry changes.
     siblingEdit: { fetched: (root) => editCoordinatedList(root, (projects) => { projects[0].board.project = 9; }),
       expected: { code: 0, tip: 'fetched' } },
+    // The held job's project keeps its name and moves to the folder where its retained job lives.
+    pathMove: { local: (projects) => { projects[1].path = join(dirname(projects[1].path), 'other-old'); },
+      fetched: (root) => editCoordinatedList(root, (projects) => { projects[1].path = join(dirname(root), 'other'); }),
+      expected: { code: 7, report: HOME_LIST_HOLD('other'), tip: 'local' } },
     // A contract change holds for every project, whichever entry the list edit touches.
     contractWithSiblingEdit: { fetched: (root) => {
       mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
@@ -14654,9 +14658,15 @@ test('ANTI-REGRESSION: coordinator home: follow-main holds a project-list change
   const observed = {};
   const expected = {};
   const reports = [];
-  for (const [row, { fetched, expected: want }] of Object.entries(rows)) {
+  for (const [row, { local, fetched, expected: want }] of Object.entries(rows)) {
     const { root, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], hc });
     writeCoordinatedList(root, ['enrolled', 'other']);
+    if (local) {
+      const listPath = join(root, '.agents', 'home-projects.json');
+      const list = JSON.parse(readFileSync(listPath, 'utf8'));
+      local(list.projects);
+      writeFileSync(listPath, JSON.stringify(list));
+    }
     const { localOid, fetchedOid } = homeRootBehind(root, () => fetched(root));
     const followed = run(['follow-main', localOid, fetchedOid], { HC_TERMINAL_ID: 't0' });
     const said = `${followed.stdout}${followed.stderr}`;
@@ -14680,6 +14690,7 @@ test('coordinator home: changedCoordinatedProjects pairs coordinated entries by 
   const b3 = { ...b, board: { ...b.board, owner: 'p' } };
   const b4 = { ...b, repositoryId: 'R_b' };
   const b5 = { ...b, path: '/p/moved' };
+  const b6 = { ...b, repository: 'o/renamed' };
   const c = { ...b, name: 'c' };
   const cases = {
     unchanged: [[a, b], [a, b], []],
@@ -14687,6 +14698,7 @@ test('coordinator home: changedCoordinatedProjects pairs coordinated entries by 
     'extra fields': [[a, b], [a, { ...b, note: 'kept', board: { ...b.board, view: 'table' } }], []],
     'board project changed': [[a, b], [a, b2], [b, b2]],
     'board owner changed': [[a, b], [a, b3], [b, b3]],
+    'repository changed': [[a, b], [a, b6], [b, b6]],
     'repositoryId recorded': [[a, b], [a, b4], [b, b4]],
     'same-name path move': [[a, b], [a, b5], [b, b5]],
     added: [[a], [a, b], [b]],
