@@ -1824,7 +1824,9 @@ export function readMiseCodex(run) {
     } catch {
       // mise could not answer either: refuse below with the cause of the first failure
     }
-    const cause = diagnosticDetail(String(stderr ?? '').split('\n')[0]).trim();
+    const lines = String(stderr ?? '').split(/\r?\n/);
+    const trailer = lines.findIndex((line) => line.startsWith('mise ERROR Version:'));
+    const cause = diagnosticDetail((trailer < 0 ? lines : lines.slice(0, trailer)).join(' ')).trim();
     throw new Error(`mise which codex failed: ${cause || `exit status ${status}`}`);
   }
 }
@@ -3026,7 +3028,7 @@ class ProcessObservationError extends Error {
 // A job terminal the root update cannot read, carrying its address, printed only in Herdr's plain address form, and a cause
 // from a fixed set, never Herdr's stderr.
 class TerminalRecordError extends Error {
-  /** @param {string} address @param {'record unreadable' | 'listings disagree' | 'Codex process unproven'} cause */
+  /** @param {string} address @param {'record unreadable' | 'duplicate record' | 'listings disagree' | 'Codex process unproven'} cause */
   constructor(address, cause) {
     const printable = /^[A-Za-z0-9_:.-]{1,64}$/.test(address) ? address : 'unprintable';
     super(`terminal ${printable} ${cause}`);
@@ -3333,9 +3335,9 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, store, co
     const terminals = new Map();
     for (const row of rows) {
       const { address, state, cwd } = row ?? {};
-      if (!nonempty(address) || !['live', 'finished'].includes(state) || !nonempty(cwd) || terminals.has(address)) {
-        throw new Error('hc ls returned an unreadable or conflicting terminal identity');
-      }
+      if (!nonempty(address)) throw new Error('hc ls returned an unreadable or conflicting terminal identity');
+      if (terminals.has(address)) throw new TerminalRecordError(address, 'duplicate record');
+      if (!['live', 'finished'].includes(state) || !nonempty(cwd)) throw new TerminalRecordError(address, 'record unreadable');
       terminals.set(address, row);
     }
     return terminals;
