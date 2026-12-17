@@ -841,8 +841,9 @@ test('coordinator lists and starts only the cards the lead\'s candidate rule tak
   assert.ok(started.app.some((args) => args[1] === 'tab.new'), 'card 5 opens its tab');
 });
 
-test('1126 an active Codex question frees a running place', async (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
+// A project other than the one starting, holding a running Codex job whose question is active, as 1126 and 331 start from. `start`
+// takes the options for the coordinator start and `edit(job)` to reshape the job before it; `bind` rewrites the binding's card.
+const codexQuestionFixture = (t) => {
   const root = fabraikRepository(t);
   const other = join(dirname(root), 'palette');
   const state = join(dirname(root), 'question-state');
@@ -863,12 +864,15 @@ test('1126 an active Codex question frees a running place', async (t) => {
   const created = 1_795_000_000_100;
   const parent = 't19';
   const runStart = '2026-11-19T15:01:00Z';
-  const bindingKey = createHash('sha256').update(other + '\0t21').digest('hex');
-  writeFileSync(join(bindDir, 'bind-' + bindingKey + '.json'), JSON.stringify({
-    version: 1, root: other, repositoryId: 'R_palette', card: 21, runStart,
-    terminalAddress: 't21', terminalCreatedMs: 1_795_000_000_100, parentAddress: 't19',
-    threadId: 'd5f5b050-364c-4c87-b7bf-1539dcbc2dc9',
-  }), { mode: 0o600 });
+  const bind = (card) => {
+    const bindingKey = createHash('sha256').update(other + '\0t21').digest('hex');
+    writeFileSync(join(bindDir, 'bind-' + bindingKey + '.json'), JSON.stringify({
+      version: 1, root: other, repositoryId: 'R_palette', card, runStart,
+      terminalAddress: 't21', terminalCreatedMs: 1_795_000_000_100, parentAddress: 't19',
+      threadId: 'd5f5b050-364c-4c87-b7bf-1539dcbc2dc9',
+    }), { mode: 0o600 });
+  };
+  bind(21);
 
   const id = '1f2e3d4c5b6a79880123456789abcdef';
   const folder = join(home, 'data', 'fabraik-asks', address, id);
@@ -880,7 +884,8 @@ test('1126 an active Codex question frees a running place', async (t) => {
     terminalCreatedMs: 1_795_000_000_100, askedAt: at - 1000, deadline: at + 60_000,
     questions: [{ id: 'palette', header: 'Palette', question: 'Which palette?', options: [{ label: 'Blue', description: 'Cool shades' }] }],
   };
-  const start = async () => {
+  /** @param {Record<string, unknown>} [options] @param {(job: ReturnType<typeof jobFixture>) => void} [edit] */
+  const start = async (options = {}, edit = () => {}) => {
     const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: READY_BOARD() });
     job.addJob(address, 21, 'codex', 'working', { 'fabraik.space': 'sppalette', 'fabraik.runtime': 'codex', 'fabraik.runstart': runStart });
     const launch = ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-19T15:01:00Z', 'PRE_APPROVED_RUN_CARD=21',
@@ -891,9 +896,16 @@ test('1126 an active Codex question frees a running place', async (t) => {
       status: { app: 'codex', state: 'working' },
     });
     Object.assign(job.terminals[0], { cwd: other, parent, agent: 'codex' });
-    const code = await job.start(5, { cap: () => 1, now: () => at });
+    edit(job);
+    const code = await job.start(5, { cap: () => 1, now: () => at, ...options });
     return { code, runs: job.runs(), said: job.lines.join('\n') };
   };
+  return { id, folder, ask, at, created, root, bind, start };
+};
+
+test('1126 an active Codex question frees a running place', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { id, folder, ask, at, created, root, start } = codexQuestionFixture(t);
 
   writeFileSync(join(folder, 'ask.json'), JSON.stringify(ask));
   const available = await start();
@@ -916,6 +928,44 @@ test('1126 an active Codex question frees a running place', async (t) => {
     assert.deepEqual(occupied.runs, [], why);
     assert.match(occupied.said, /1 of 1 running places are taken \(cards 21\)/, why);
   }
+});
+
+test('331 a Codex question frees the place of a job Herdr shows with no foreground only on its proven process', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { id, folder, ask, bind, start } = codexQuestionFixture(t);
+  writeFileSync(join(folder, 'ask.json'), JSON.stringify(ask));
+  // Codex 0.177 reports no foreground for the job; the codexhome label is what its process proof reads.
+  const unforegrounded = (labelled = true) => (job) => {
+    delete job.details.t21.foreground;
+    if (labelled) job.details.t21.labels['fabraik.codexhome'] = '/fixture/codex-home';
+  };
+  const taken = (attempt, why) => {
+    assert.equal(attempt.code, 1, why);
+    assert.deepEqual(attempt.runs, [], why);
+    assert.match(attempt.said, /1 of 1 running places are taken \(cards 21\)/, why);
+  };
+
+  const proven = codexProcessProof();
+  const freed = await start({ proveCodexProcess: proven.prove }, unforegrounded());
+  assert.equal(freed.code, 0, 'a proven no-foreground job with an unanswered question takes no place: ' + freed.said);
+  assert.equal(freed.runs.length, 1);
+  assert.deepEqual(proven.calls, [{ address: 't21', thread: 'd5f5b050-364c-4c87-b7bf-1539dcbc2dc9', codexHome: '/fixture/codex-home' }]);
+
+  taken(await start({ proveCodexProcess: codexProcessProof(0).prove }, unforegrounded()), 'a throwing proof');
+  taken(await start({ proveCodexProcess: () => undefined }, unforegrounded()), 'a proof that returns no re-verifier');
+  taken(await start({}, unforegrounded()), 'no proof given');
+  const unlabelled = codexProcessProof();
+  taken(await start({ proveCodexProcess: unlabelled.prove }, unforegrounded(false)), 'no codexhome label');
+  assert.deepEqual(unlabelled.calls, [], 'no codexhome label: the proof is not called');
+
+  const mismatched = codexProcessProof();
+  bind(22);
+  taken(await start({ proveCodexProcess: mismatched.prove }, unforegrounded()), 'a binding for another card');
+  bind(21);
+  writeFileSync(join(folder, 'answer.json'), JSON.stringify({
+    format: 1, askId: id, by: 'panel', answers: { palette: { choices: ['Blue'] } },
+  }));
+  taken(await start({ proveCodexProcess: codexProcessProof().prove }, unforegrounded()), 'an answered ask');
 });
 
 test('a coordinator start counts running places from Herdr, and a job waiting on the owner takes none', async (t) => {
