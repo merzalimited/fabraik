@@ -55,8 +55,8 @@ export const PARKED_LANE = null;
 // of issue, and `types`, where present, maps each kind (epic, feature, task, bug, docs) to a unique GitHub native issue
 // type name. With `types` the board records a card's kind as that type and recognises an epic by its type or its epic
 // label, and the labels are those a card must not carry. Fabraik uses label-based kinds and declares no `types`. The file
-// is read as plain data, with no import, so this module loads from a distribution that tracks only sources; the tracker
-// test and Home validate it.
-const kinds = JSON.parse(readFileSync(new URL('../../.agents/card-kinds.json', import.meta.url), 'utf8'));
+// is read as strict UTF-8 plain data, with no import, so this module loads from a distribution that tracks only
+// sources; the tracker test and Home validate it.
+const kinds = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(new URL('../../.agents/card-kinds.json', import.meta.url))));
 export const KIND_LABELS = kinds.labels;
 export const KIND_TYPES = kinds.types;
