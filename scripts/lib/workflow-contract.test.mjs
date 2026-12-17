@@ -448,6 +448,7 @@ test('1213 the shipped Antigravity question hook passes an unmarked call through
     assert.doesNotThrow(() => cpSync(join(ROOT, path), join(root, path)), `the tree under test must hold ${path}`);
   }
   cpSync(join(ROOT, 'scripts', 'lib'), join(root, 'scripts', 'lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+  if (existsSync(join(ROOT, '.agents', 'card-kinds.json'))) cpSync(join(ROOT, '.agents', 'card-kinds.json'), join(root, '.agents', 'card-kinds.json'));
   writeFileSync(join(root, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, herdr: true }));
   const payload = JSON.stringify({
     toolCall: { id: 'call_3624619538016297775', name: 'ask_question', args: { questions: [{ question: 'Which colour do you pick?', options: ['Red', 'Blue'] }] } },
@@ -508,6 +509,7 @@ test('1213 the shipped Antigravity question hook prints nothing and exits 0 when
   mkdirSync(bin);
   cpSync(join(ROOT, 'scripts', 'antigravity-owner-menu.mjs'), join(root, 'scripts', 'antigravity-owner-menu.mjs'));
   cpSync(join(ROOT, 'scripts', 'lib'), join(root, 'scripts', 'lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+  if (existsSync(join(ROOT, '.agents', 'card-kinds.json'))) cpSync(join(ROOT, '.agents', 'card-kinds.json'), join(root, '.agents', 'card-kinds.json'));
   const payload = JSON.stringify({
     toolCall: { id: 'call_3624619538016297775', name: 'ask_question', args: { questions: [{ question: 'Which colour do you pick?', options: ['Red', 'Blue'] }] } },
     conversationId: 'c1f7e2a4-5b6d-4e8f-9a0b-1c2d3e4f5a6b', cwd: root, workspacePaths: [root], hookEventName: 'PreToolUse', stepIdx: 4,
@@ -1019,6 +1021,7 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     filter: (path) => !path.endsWith('.test.mjs') || path.endsWith('/delivery-lane-contract.test.mjs') });
   const settings = { version: 1, herdr: true, runtimes: [runtime] };
   mkdirSync(join(root, '.agents'));
+  if (existsSync(join(ROOT, '.agents', 'card-kinds.json'))) cpSync(join(ROOT, '.agents', 'card-kinds.json'), join(root, '.agents', 'card-kinds.json'));
   writeFileSync(join(root, '.agents/factory-settings.json'), JSON.stringify(settings));
   const clone = join(root, 'projects/fixture');
   if (homeLaunch) {
@@ -2938,6 +2941,7 @@ const ADOPTER_PATHS = {
   'package.json': 'the npm scripts every adopter defines and the shared hooks and tests run',
   'src/': 'the product source root every adopter keeps',
   'scripts/lib/board-config.mjs': 'the product board configuration the shared board scripts load',
+  '.agents/card-kinds.json': 'the card kinds a project declares, which Home and its board-config read',
   'scripts/doc-lint.mjs': 'the doc lint command every adopter runs',
   'scripts/lib/doc-lint.mjs': 'the doc lint core the shared citation and link scans run beside',
   'scripts/lib/doc-lint.test.mjs': 'the doc lint core\'s own test, which every adopter carries with the doc lint',

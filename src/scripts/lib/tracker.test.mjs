@@ -6,7 +6,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cardRef, compareCardIds, kindTypesOf, trackerOf } from './tracker.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { cardRef, compareCardIds, kindTypesOf, parseCardKinds, trackerOf } from './tracker.mjs';
 
 test('trackerOf reads a configuration without TRACKER as github and accepts github', () => {
   assert.equal(trackerOf({}), 'github');
@@ -83,4 +84,12 @@ test('kindTypesOf refuses a personal account and a malformed map', () => {
       JSON.stringify(types),
     );
   }
+});
+
+const CARD_KINDS_FILE = new URL('../../.agents/card-kinds.json', import.meta.url);
+
+test('a repository that declares .agents/card-kinds.json exports those card kinds from its board-config', { skip: !existsSync(CARD_KINDS_FILE) }, async () => { // existing behaviour
+  const { KIND_LABELS: labels, KIND_TYPES: types } = await import('./board-config.mjs');
+  const declared = parseCardKinds(readFileSync(CARD_KINDS_FILE, 'utf8'), '.agents/card-kinds.json');
+  assert.deepEqual(types ? { labels, types } : { labels }, declared);
 });

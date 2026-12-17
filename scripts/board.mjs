@@ -260,7 +260,7 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
     }
   }
   let board;
-  // The kinds the board's epics are told by: a listed project's, as its Home records them, and this configuration's otherwise.
+  // The kinds the board's epics are told by: a listed project's, as it declares them, and this configuration's otherwise.
   let kinds = CONFIGURED_KINDS;
   // The listed project's clone, whose worktrees the intake's claim observation reads; the working directory's otherwise.
   let clone;
@@ -268,7 +268,7 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
     try {
       const project = listedProject(parsed.project);
       clone = project.root;
-      // A coordinated entry that shows no valid card kinds is refused before any GitHub read.
+      // A coordinated project that declares no usable card kinds is refused before any GitHub read.
       const before = project.cardKinds(CONFIGURED_KINDS);
       if (before.unread !== undefined) {
         output.error(`board: ${before.unread}`);

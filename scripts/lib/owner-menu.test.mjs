@@ -1266,6 +1266,7 @@ test('1126 the Codex hook requires enabled Herdr question routing', {
       cpSync(join(ROOT, 'scripts', 'lib'), join(fx.main, 'scripts', 'lib'), {
         recursive: true, filter: (path) => !path.endsWith('.test.mjs') && (optionalModule || (path !== COORDINATOR_MODULE && path !== ROSTER_MODULE)),
       });
+      if (existsSync(join(ROOT, '.agents', 'card-kinds.json'))) cpSync(join(ROOT, '.agents', 'card-kinds.json'), join(fx.main, '.agents', 'card-kinds.json'));
       assert.equal(existsSync(join(fx.main, 'scripts', 'lib', 'coordinator.mjs')), optionalModule);
     }
 

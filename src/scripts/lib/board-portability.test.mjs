@@ -685,7 +685,7 @@ const typedCard = (number, issueType, { labels = [], status = 'Ready', content =
   routing: 'Product',
 });
 
-test('native types: the board read asks for the type and recognises an epic by it alone', async (t) => {
+test('native types: the board read asks for the type and recognises an epic by type or epic label', async (t) => {
   const root = adoptToolkit(t, GITHUB_KIND_TYPES_TEST_CONFIG);
   const { CONFIGURED_KINDS, fetchBoard, normalizeItem } = await load(root, 'lib/board.mjs');
   const { isEpic, scanBoard } = await load(root, 'lib/board-rules.mjs');
@@ -705,11 +705,12 @@ test('native types: the board read asks for the type and recognises an epic by i
 
   assert.ok(sent[0].find((arg) => arg.startsWith('query=')).includes('issueType { name }'), sent[0].join(' '));
   assert.deepEqual(items.map((i) => [i.content.number, i.issueType]), [[11, 'Epic'], [12, 'Task'], [13, null], [14, 'Epic'], [15, 'Task']]);
-  assert.deepEqual(items.map((i) => [i.content.number, isEpic(normalizeItem(i), CONFIGURED_KINDS)]), [[11, true], [12, false], [13, false], [14, true], [15, false]]);
+  assert.deepEqual(items.map((i) => [i.content.number, isEpic(normalizeItem(i), CONFIGURED_KINDS)]), [[11, true], [12, true], [13, true], [14, true], [15, true]]);
   assert.deepEqual(scanBoard(items, CONFIGURED_KINDS).drifted.map((row) => [row.number, row.reason]), [
     [11, 'epic open but all 2 child issues closed — close it and move to Done'],
+    [12, 'epic open but all 2 child issues closed — close it and move to Done'],
     [14, 'claimed in "In progress" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to Ready'],
-    [15, 'claimed in "In progress" but no closing pull request exists — if no session is actively building it, resume it or return it to Ready'],
+    [15, 'claimed in "In progress" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to Ready'],
   ]);
 });
 

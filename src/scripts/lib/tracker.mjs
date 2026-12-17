@@ -1,6 +1,6 @@
 // tracker.mjs — which tracker an install runs, whether it records a card's kind as a native issue
-// type, and how a card's identity prints and sorts. Pure and free of any configuration import, so
-// every tool can share it.
+// type, what a card kinds record must hold, and how a card's identity prints and sorts. Pure and free
+// of any configuration import, so every tool can share it.
 //
 // A GitHub card is identified by a positive integer.
 
@@ -50,6 +50,48 @@ export function kindTypesOf(config) {
 export function cardKindsOf(config) {
   const types = kindTypesOf(config);
   return types ? { labels: config.KIND_LABELS, types } : { labels: config.KIND_LABELS };
+}
+
+// Why `value` is not a card kinds record, or undefined when it is one: `labels` maps the five kinds to unique non-empty
+// strings and `types`, where present, maps them to unique non-empty trimmed names, as board-config.mjs's KIND_LABELS and
+// KIND_TYPES do. No name holds a control or format character, since an untrusted repository's names reach the owner's
+// terminal and the drafts a retro files.
+/** @param {unknown} value @returns {string | undefined} */
+export function cardKindsProblem(value) {
+  const record = /** @type {{ labels?: unknown, types: Record<string, string> }} */ (value);
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) return 'is not an object';
+  /** @param {any} map any because the value is unvalidated JSON being checked here */
+  const mapsKinds = (map) => map !== null && typeof map === 'object' && !Array.isArray(map)
+    && Object.keys(map).length === KINDS.length && KINDS.every((kind) => typeof map[kind] === 'string' && map[kind] !== '');
+  if (!mapsKinds(record.labels)) return `needs labels mapping exactly the kinds ${KINDS.join(', ')} to non-empty strings`;
+  const labels = /** @type {Record<string, string>} */ (record.labels);
+  if (new Set(Object.values(labels)).size !== KINDS.length) return `has labels that do not map the kinds ${KINDS.join(', ')} to unique labels`;
+  if ('types' in record) {
+    const { types } = record;
+    if (!mapsKinds(types) || KINDS.some((kind) => types[kind] !== types[kind].trim()) || new Set(Object.values(types)).size !== KINDS.length) {
+      return `has types that do not map exactly the kinds ${KINDS.join(', ')} to unique, trimmed, non-empty names`;
+    }
+  }
+  if (Object.keys(record).some((key) => key !== 'labels' && key !== 'types')) return 'has a key other than labels and types';
+  if ([...Object.values(labels), ...Object.values(record.types ?? {})].some((name) => /[\p{Cc}\p{Cf}]/u.test(name))) {
+    return 'has a name holding a control or format character';
+  }
+  return undefined;
+}
+
+// The card kinds record `text` holds, read from `source`, which every refusal names. A refusal never quotes the text, so
+// one read from an untrusted file shows none of it.
+/** @param {string} text @param {string} source @returns {{ labels: Record<string, string>, types?: Record<string, string> }} */
+export function parseCardKinds(text, source) {
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error(`${source} is not JSON`);
+  }
+  const problem = cardKindsProblem(value);
+  if (problem !== undefined) throw new Error(`${source} ${problem}`);
+  return value;
 }
 
 // A card prints as `#<value>`, including the string sentinels `(summary)` and `?` that the

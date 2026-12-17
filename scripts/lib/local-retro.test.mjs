@@ -1,7 +1,8 @@
 // local-retro.test.mjs: the weekly local retro, run in process against toolkit copies wired to literal board
 // configurations. Chat histories are real files under one temporary folder a test, read through the job's own file
 // reader wrapped to record each read; every child process is a fake `run` that records its call and answers `gh`, `git`
-// and the model from the test's own model of the issues, the board and the model's reply. The two wire tests spawn the
+// and the model from the test's own model of the issues, the board and the model's reply; the enrolled clones of the
+// Home tests are real git repositories, for the card-kinds read of their fetched main. The two wire tests spawn the
 // command once each with the suite's fake `gh` and a real git repository.
 
 import { test, after } from 'node:test';
@@ -148,6 +149,8 @@ function world(t, { kit = routed, registered = ['own', 'other'] } = {}) {
     root, home, userHome, record, folder,
     origins: /** @type {Record<string, string>} */ ({ [folder('own')]: `https://github.com/${OWN}.git`, [folder('other')]: `git@github.com:${OTHER}.git` }),
     configs: /** @type {Record<string, object>} */ ({ [folder('other')]: OTHER_CONFIG }),
+    // The account type GitHub gives each board owner, an organization where unnamed.
+    ownerTypes: /** @type {Record<string, string>} */ ({}),
     issues: /** @type {{ number: number, title: string, state: string, html_url: string, body?: string, pull_request?: object }[]} */ ([]),
     board: /** @type {Map<number, Record<string, string | null>>} */ (new Map()),
     model: /** @type {(input: string, args: string[]) => string} */ (() => reply()),
@@ -226,6 +229,8 @@ function world(t, { kit = routed, registered = ['own', 'other'] } = {}) {
     const call = args.join(' ');
     const value = (flag) => args[args.indexOf(flag) + 1];
     if (call === 'api user --jq .login') return 'example-owner\n';
+    const owner = /^api users\/([^/]+) --jq \.type$/.exec(call)?.[1];
+    if (owner !== undefined) return `${w.ownerTypes[owner] ?? 'Organization'}\n`;
     if (args.length === 4 && args[0] === 'api' && args[1].startsWith(`repos/${OWN}/issues?`) && args[2] === '--paginate' && args[3] === '--slurp') {
       return JSON.stringify([w.issues]);
     }
@@ -872,10 +877,20 @@ const reasons = (body) => Object.fromEntries(entries(part(body, 'Proposals')).ma
   /^Proposal \d+ for (\S+)/.exec(text)?.[1], /\nNo card offered: ([^\n]*)\./.exec(text)?.[1] ?? null,
 ]));
 
+// Runs git in `cwd` and gives its output, failing the test on any error.
+const gitIn = (cwd, ...args) => {
+  const done = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(done.status, 0, done.stderr);
+  return done.stdout.trim();
+};
+
 // A run whose own repository is the Home that `list(w)` writes, with two clones under its projects/ that each have a product
-// board configuration of other kinds and routing, `solo`, a registered folder no Home lists, and `more` registered folders.
+// board configuration of other kinds and routing and are repositories with no fetched main, `solo`, a registered folder no
+// Home lists, and `more` registered folders.
 function homeWorld(t, list, more = []) {
   const w = world(t, { registered: ['own', 'own/projects/other', 'own/projects/typed', 'solo', ...more] });
+  for (const clone of ['own/projects/other', 'own/projects/typed']) gitIn(w.folder(clone), 'init', '-q', '-b', 'main');
   Object.assign(w.origins, {
     [w.folder('own/projects/other')]: `git@github.com:${OTHER}.git`,
     [w.folder('own/projects/typed')]: `https://github.com/${TYPED}`,
@@ -925,6 +940,38 @@ test('local retro home data: an enrolled project drafts from its Home\'s card ki
   ]);
   assert.ok(w.loaded.includes(w.folder('solo')), 'an unlisted folder is still loaded from its own settings');
   assert.deepEqual(w.loaded.filter((folder) => folder.startsWith(w.folder('own/projects'))), [], 'no enrolled product settings are loaded');
+});
+
+// new behaviour: card #442. Oracle: the card's words, that Home reads a project's card kinds from its clone's fetched main, and
+// the plan's fault text for types on a board an organization does not own. Each entry records the Home's labels alone; each
+// clone's fetched main declares other labels, and the typed clone types too, on a board owner GitHub calls a User.
+test('local retro home data: an enrolled project drafts from its fetched-main card-kinds file, and typed kinds on a personal owner give no card', async (t) => {
+  const FILE_LABELS = { epic: 'f-epic', feature: 'f-feature', task: 'file-chore', bug: 'f-bug', docs: 'f-docs' };
+  const FILE_TYPES = { epic: 'FEpic', feature: 'FFeature', task: 'FileTask', bug: 'FBug', docs: 'FDocs' };
+  const w = homeWorld(t, (world) => ({ projects: [
+    listEntry(world.folder('own/projects/other'), 'other', OTHER, { cardKinds: { labels: HOME_LABELS } }),
+    listEntry(world.folder('own/projects/typed'), 'typed', TYPED, { cardKinds: { labels: HOME_LABELS } }),
+  ] }));
+  for (const [clone, kinds] of [['own/projects/other', { labels: FILE_LABELS }], ['own/projects/typed', { labels: FILE_LABELS, types: FILE_TYPES }]]) {
+    const folder = w.folder(clone);
+    mkdirSync(join(folder, '.agents'));
+    writeFileSync(join(folder, '.agents', 'card-kinds.json'), JSON.stringify(kinds));
+    gitIn(folder, 'add', '--', '.agents/card-kinds.json');
+    gitIn(folder, 'commit', '-q', '-m', 'Card kinds');
+    gitIn(folder, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
+  w.ownerTypes['example-owner'] = 'User';
+  proposing(w, [
+    [OTHER, card('Tidy the other board', { workstream: 'Product' })],
+    [TYPED, card('Tidy the typed board', { workstream: 'Product' })],
+  ]);
+
+  assert.equal((await w.retro()).code, 0);
+
+  assert.deepEqual(shown(w.body()), [['Tidy the other board', OTHER, 'file-chore', undefined, 'Product']]);
+  const why = reasons(w.body());
+  assert.equal(why[OTHER], null);
+  assert.equal(why[TYPED], "its declared types need an organization's board");
 });
 
 test('local retro home data: a Home that is another registered folder gives the routing of its enrolled project', async (t) => {

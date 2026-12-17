@@ -8,21 +8,19 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { pathToFileURL } from 'node:url';
 import { herdrCommand, jobTerminalListing, jobTerminals, interpretTerminal, isLive, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
 import { moveCards } from './board-move.mjs';
 import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, CONFIGURED_KINDS, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
-import * as homeBoardConfig from './board-config.mjs';
 import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
-import { cardKindsProblem, deliveryOriginSlug, homeJobOf, launchableEntryAt, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
+import { deliveryOriginSlug, homeJobOf, launchableEntryAt, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
@@ -37,7 +35,7 @@ import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNod
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
-import { cardRef, trackerOf } from './tracker.mjs';
+import { cardRef } from './tracker.mjs';
 import { checkoutAtVersion, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };
@@ -328,8 +326,8 @@ function startableCards(gh, print, board, kinds) {
 }
 
 // Prints the startable Ready cards in build order, one `#N title` line each. Exit 0; 1 when they are unknown, a coordinated
-// project's unknown card kinds included, refused before any read of its board where the entry shows them; 6 when GitHub
-// refused a read for quota.
+// project's unknown card kinds included, refused before any read of its board where its declared kinds, from its clone's
+// fetched-main .agents/card-kinds.json or its entry, show them; 6 when GitHub refused a read for quota.
 /** @param {TrackerTools} tools */
 export async function listCards({ print, ...tracker }) {
   const unknown = (verdict) => print(`The startable Ready cards are unknown: ${oneLine(verdict.unread)}`);
@@ -397,40 +395,18 @@ function checkEnrollmentBoard(project, gh) {
   }
 }
 
-// The card kinds the entry must record: the product's own KIND_LABELS and KIND_TYPES, or the Home's labels for a clone without
-// scripts/lib/board-config.mjs. `config` is that file's namespace, or undefined where the clone has none.
-function expectedCardKinds(project, gh, config) {
-  if (config === undefined) return { labels: homeBoardConfig.KIND_LABELS };
-  // A product configuration naming a retired or unknown tracker is refused with its own cause.
-  trackerOf(config);
-  const { KIND_LABELS: labels, KIND_TYPES: types } = config;
-  if (types !== undefined && project.readBoard(gh).ownerType !== 'organization') {
-    throw new Error("The product configuration declares KIND_TYPES, which only an organization's board has.");
-  }
-  const expected = types === undefined ? { labels } : { labels, types };
-  const problem = cardKindsProblem(expected);
-  if (problem) throw new Error(`The product's card kinds ${problem}.`);
-  return expected;
-}
-
-// `toRecord` receives the value to record before a failure that has one is thrown, for the line printed after the check line:
-// the expected card kinds, or for a script-free clone that declares types on a personal board, its own labels.
-function checkEnrollmentCardKinds(project, gh, config, toRecord) {
-  const expected = expectedCardKinds(project, gh, config);
-  const fail = (detail, value = expected) => {
-    toRecord(value);
-    throw new Error(detail);
-  };
-  const recorded = project.cardKinds;
-  if (recorded === undefined) fail('The entry records no cardKinds.');
-  const problem = cardKindsProblem(recorded);
-  if (problem) fail(`The entry's cardKinds ${problem}.`);
-  if (config === undefined) {
-    if (recorded.types !== undefined && project.readBoard(gh).ownerType !== 'organization') {
-      fail("The entry's cardKinds declares types, which only an organization's board has.", { labels: recorded.labels });
-    }
-  } else if (!isDeepStrictEqual(recorded, expected)) {
-    fail(`The entry records cardKinds ${JSON.stringify(recorded)}, not the product's.`);
+// The card kinds the project declares, from its clone's fetched-main .agents/card-kinds.json or else its entry, refused with
+// their cause where they cannot be used; types only on an organization's board. `ignoredEntry` is called where the file is read
+// and the entry records cardKinds too.
+/** @param {ReturnType<typeof import('./home-project.mjs').readEnrollmentProject>} project @param {(args: string[]) => string} gh
+ * @param {() => void} ignoredEntry */
+function checkEnrollmentCardKinds(project, gh, ignoredEntry) {
+  const declared = project.declaredCardKinds();
+  if (declared.unread !== undefined) throw new Error(declared.unread);
+  if (declared.source === 'file' && project.cardKinds !== undefined) ignoredEntry();
+  if (declared.kinds.types !== undefined && project.readBoard(gh).ownerType !== 'organization') {
+    const declaring = declared.source === 'file' ? "The clone's fetched main .agents/card-kinds.json" : "The entry's cardKinds";
+    throw new Error(`${declaring} declares types, which only an organization's board has.`);
   }
 }
 
@@ -511,26 +487,12 @@ export async function checkEnrollment({ readProject, gh, herdrApp, hc, print }) 
   });
   check('Main Herdr setting', () => checkMainHerdrSetting(listed()));
   check('Board schema', () => checkEnrollmentBoard(listed(), gh));
-  // The product's configuration is imported before the checks because an import is asynchronous and `check` is not. Only a
-  // clone whose origin verified is asked for its code.
-  /** @type {{ config?: object, failed?: boolean, error?: unknown }} */
-  const product = {};
-  if (project && origin !== undefined && existsSync(join(project.root, 'scripts', 'lib', 'board-config.mjs'))) {
-    try {
-      product.config = await import(pathToFileURL(join(project.root, 'scripts', 'lib', 'board-config.mjs')).href);
-    } catch (error) {
-      product.failed = true;
-      product.error = error;
-    }
-  }
-  let toRecord;
+  let ignoredEntry = false;
   check('Card kinds', () => {
     if (origin === undefined) throw new Error('Unavailable without a verified clone origin.');
-    if (product.failed) throw new Error(`The product's scripts/lib/board-config.mjs cannot be imported: ${reasonOf(product.error)}`);
-    checkEnrollmentCardKinds(listed(), gh, product.config, (value) => { toRecord = value; });
+    checkEnrollmentCardKinds(listed(), gh, () => { ignoredEntry = true; });
   });
-  // The check line is cut at 300 characters, so the whole value to record follows it on a line of its own.
-  if (toRecord !== undefined) print(`Record "cardKinds": ${JSON.stringify(toRecord)}`);
+  if (ignoredEntry) print("WARN The entry's cardKinds is ignored: the clone's fetched main declares .agents/card-kinds.json. Remove cardKinds from the entry.");
   check('Folder key', () => {
     const { key, sharedKey, placement } = listed();
     if (placement) throw new Error(placement);

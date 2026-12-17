@@ -6187,6 +6187,7 @@ syncBuiltinESMExports();
     const name = relative(dirname(SCRIPTS), source).split(sep).join('/');
     return !isHerdrPath(name) && !name.endsWith('.test.mjs');
   } });
+  if (existsSync(join(dirname(SCRIPTS), '.agents', 'card-kinds.json'))) cpSync(join(dirname(SCRIPTS), '.agents', 'card-kinds.json'), join(root, '.agents', 'card-kinds.json'));
   const configure = (enabled) => {
     writeFileSync(settings, settingsText({ herdr: enabled }));
     git(['add', '--', '.agents/factory-settings.json']);
@@ -13376,10 +13377,11 @@ const ENROLLED_HOME = { herdr: true, productHerdr: true, repositoryId: CANDIDATE
 // sets `productHerdr`, and
 // the entry `name`, candidate unless given, records `repositoryId` and `cardKinds` where given, for the clone of `<owner>/<slug>` at the Home's
 // projects/<folder>, the name and slug unless given. `productConfig` is the source of the clone's scripts/lib/board-config.mjs,
-// none unless given, and `ownerType` is the account type GitHub gives the board's owner, User unless given.
-/** @param {{ listBoardProject?: number, boardClosed?: boolean, mainRuntimes?: string[], rewriteOrigin?: boolean, unreadableInventory?: 'herdr-app' | 'hc', home?: EnrollmentHome, productConfig?: string, ownerType?: 'User' | 'Organization' }} [overrides] */
+// none unless given, `fetchedKinds` the card-kinds file committed on the clone's fetched main, none unless given, and
+// `ownerType` is the account type GitHub gives the board's owner, User unless given.
+/** @param {{ listBoardProject?: number, boardClosed?: boolean, mainRuntimes?: string[], rewriteOrigin?: boolean, unreadableInventory?: 'herdr-app' | 'hc', home?: EnrollmentHome, productConfig?: string, fetchedKinds?: string, ownerType?: 'User' | 'Organization' }} [overrides] */
 function enrollmentFixture(t, blocked = false, overrides = {}) {
-  const { listBoardProject = 8, boardClosed, mainRuntimes, rewriteOrigin = false, unreadableInventory, home, productConfig, ownerType = 'User' } = overrides;
+  const { listBoardProject = 8, boardClosed, mainRuntimes, rewriteOrigin = false, unreadableInventory, home, productConfig, fetchedKinds, ownerType = 'User' } = overrides;
   const ownerKey = ownerType.toLowerCase();
   const name = home?.name ?? 'candidate';
   const folder = home ? home.folder ?? name : 'candidate.name';
@@ -13406,6 +13408,7 @@ function enrollmentFixture(t, blocked = false, overrides = {}) {
       mkdirSync(join(clone, 'scripts', 'lib'), { recursive: true });
       writeFileSync(join(clone, 'scripts', 'lib', 'board-config.mjs'), productConfig);
     }
+    if (fetchedKinds !== undefined) commitFetchedKinds(clone, fetchedKinds);
   }
   const listPath = join(root, '.agents', 'home-projects.json');
   const projects = [{ name, path: clone, repository, board: { ...board, project: listBoardProject }, coordinated: false,
@@ -13617,60 +13620,72 @@ test('Home enrollment refuses Codex-only main settings', { skip: NO_EXTENSIONLES
 
 // The card kinds the issue-types install guide gives an organization board, written by hand.
 const ORG_KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
-const productKinds = (labels, types) => `export const TRACKER = 'github';
-export const KIND_LABELS = ${JSON.stringify(labels)};
-${types ? `export const KIND_TYPES = ${JSON.stringify(types)};` : ''}`;
+const productKinds = (labels) => `export const TRACKER = 'github';
+export const KIND_LABELS = ${JSON.stringify(labels)};`;
 const cardKindsFailures = (said) => said.match(/^FAIL [^.]+(?=\.)/gm);
 // The host's own labels with the task label replaced by one longer than every label it joins, so it is unique and the
 // map differs from the Home's labels whatever the host's board configuration declares.
 const NOT_HOME_KIND_LABELS = { ...KIND_LABELS, task: Object.values(KIND_LABELS).join('-') };
 
-// new behaviour: the entry records the card kinds the product declares, which enrollment prints to record
-test('Home enrollment checks the recorded card kinds against an organization product that declares types', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const productConfig = productKinds(HOME_KIND_LABELS, ORG_KIND_TYPES);
-  const expected = { labels: HOME_KIND_LABELS, types: ORG_KIND_TYPES };
-  const matching = enrollmentFixture(t, false, { ownerType: 'Organization', productConfig, home: { ...ENROLLED_HOME, cardKinds: expected } })(0);
-  assert.match(matching, /^PASS Card kinds\b/m, matching);
+// The warning enrollment prints where both the clone's fetched main and the entry declare card kinds, the cause it fails with
+// where neither does, and the value-to-record lines it never prints, as card #442's plan fixes them.
+const BOTH_KINDS_WARNING = "WARN The entry's cardKinds is ignored: the clone's fetched main declares .agents/card-kinds.json. Remove cardKinds from the entry.";
+const NO_KINDS_CAUSE = 'project "candidate" declares no card kinds: its clone\'s fetched main has no .agents/card-kinds.json and its entry records no cardKinds';
+const recordLines = (said) => said.split('\n').filter((line) => line.startsWith('Record "cardKinds":'));
 
-  for (const [row, cardKinds] of /** @type {[string, object | undefined][]} */ ([
-    ['no card kinds', undefined],
-    ['labels only', { labels: HOME_KIND_LABELS }],
-    ['another type', { labels: HOME_KIND_LABELS, types: { ...ORG_KIND_TYPES, task: 'Chore' } }],
+// new behaviour: card #442. Oracle: the card's words, that enrollment reads a project's card kinds from its clone's fetched main
+// and never runs the clone's code. The clone's board-config.mjs writes a marker when imported, and the fetched-main file labels
+// the task kind unlike that configuration and the entry, so a pass where the entry records none can come only from the file.
+test("ANTI-REGRESSION: Home enrollment never imports a verified clone's board-config.mjs and reads card kinds from its fetched main", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const marker = join(realpathSync(mkdtempSync(join(tmpdir(), 'enrollment-marker-'))), 'evaluated');
+  t.after(() => rmSync(dirname(marker), { recursive: true, force: true }));
+  const productConfig = `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(marker)}, 'evaluated');
+${productKinds(HOME_KIND_LABELS)}`;
+  const fetchedKinds = JSON.stringify({ labels: NOT_HOME_KIND_LABELS });
+  for (const [row, cardKinds, warned] of /** @type {[string, object | undefined, boolean][]} */ ([
+    ['the entry also records cardKinds', { labels: HOME_KIND_LABELS }, true],
+    ['the entry records none', undefined, false],
   ])) {
-    const said = enrollmentFixture(t, false, { ownerType: 'Organization', productConfig, home: { ...ENROLLED_HOME, cardKinds } })(1);
-    assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], `${row}: ${said}`);
-    assert.ok(said.includes(`"cardKinds": ${JSON.stringify(expected)}`), `${row}: the value to record is printed; ${said}`);
+    const said = enrollmentFixture(t, false, { productConfig, fetchedKinds, home: { ...ENROLLED_HOME, cardKinds } })(0);
+    assert.match(said, /^PASS Card kinds\b/m, `${row}: ${said}`);
+    assert.equal(existsSync(marker), false, `${row}: the clone's board-config.mjs was imported`);
+    assert.equal(said.split('\n').includes(BOTH_KINDS_WARNING), warned, `${row}: ${said}`);
   }
 });
 
-// new behaviour: a label product's own label for each kind is the value to record
-test('Home enrollment expects the label product\'s own card kinds', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const labels = { ...HOME_KIND_LABELS, task: 'chore' };
-  const productConfig = productKinds(labels);
-  const matching = enrollmentFixture(t, false, { productConfig, home: { ...ENROLLED_HOME, cardKinds: { labels } } })(0);
-  assert.match(matching, /^PASS Card kinds\b/m, matching);
+// new behaviour: card #442. Oracle: the card's words, that the clone's fetched-main card-kinds file declares the project's card
+// kinds, types only where an organization owns the board. The entry records none, so only the file can pass the check.
+test("Home enrollment checks the card kinds the clone's fetched main declares, types only on an organization board", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const home = { ...ENROLLED_HOME, cardKinds: undefined };
+  const labelsOnly = enrollmentFixture(t, false, { fetchedKinds: JSON.stringify({ labels: NOT_HOME_KIND_LABELS }), home })(0);
+  assert.match(labelsOnly, /^PASS Card kinds\b/m, labelsOnly);
 
-  const home = enrollmentFixture(t, false, { productConfig, home: { ...ENROLLED_HOME, cardKinds: { labels: HOME_KIND_LABELS } } })(1);
-  assert.deepEqual(cardKindsFailures(home), ['FAIL Card kinds'], home);
-  assert.ok(home.includes(`"cardKinds": ${JSON.stringify({ labels })}`), `the product's labels are printed; ${home}`);
+  const fetchedKinds = JSON.stringify({ labels: HOME_KIND_LABELS, types: ORG_KIND_TYPES });
+  const organization = enrollmentFixture(t, false, { ownerType: 'Organization', fetchedKinds, home })(0);
+  assert.match(organization, /^PASS Card kinds\b/m, organization);
 });
 
-// new behaviour: a clone with no scripts/lib/board-config.mjs takes the Home's own labels
-test('Home enrollment expects the Home\'s labels as card kinds for a script-free clone', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const matching = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: KIND_LABELS } } })(0);
-  assert.match(matching, /^PASS Card kinds\b/m, matching);
+// new behaviour: card #442. Oracle: the plan's missing-source cause, for a clone whose fetched main has no card-kinds file and
+// whose entry records no cardKinds; enrollment prints no value to record.
+test('Home enrollment fails card kinds for a clone declaring none in its fetched main or entry', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const said = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: undefined } })(1);
+  assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], said);
+  assert.ok(said.split('\n').some((line) => line.startsWith('FAIL Card kinds') && line.includes(NO_KINDS_CAUSE)), said);
+  assert.deepEqual(recordLines(said), [], said);
 });
 
-// new behaviour: a product configuration enrollment cannot trust fails the check with a one-line cause
-test('Home enrollment fails the card kinds check for a product configuration that throws or declares types on a user-owned board', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const recorded = { ...ENROLLED_HOME, cardKinds: { labels: HOME_KIND_LABELS } };
-  const throwing = enrollmentFixture(t, false, { productConfig: "throw new Error('card kinds fixture failure');", home: recorded })(1);
-  assert.deepEqual(cardKindsFailures(throwing), ['FAIL Card kinds'], throwing);
-  assert.match(throwing, /^FAIL Card kinds\b.*card kinds fixture failure.*$/m, throwing);
+// new behaviour: card #442. Oracle: the card's words, that an unusable fetched-main card-kinds file fails its project with no
+// fallback to the entry, and that types need an organization's board. The entry keeps valid card kinds, so a fallback passes.
+test('Home enrollment fails card kinds for a fetched-main file that is malformed or declares types on a user-owned board', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const malformed = enrollmentFixture(t, false, { fetchedKinds: '{"labels":', home: ENROLLED_HOME })(1);
+  assert.deepEqual(cardKindsFailures(malformed), ['FAIL Card kinds'], malformed);
+  assert.match(malformed, /^FAIL Card kinds\b.*\.agents\/card-kinds\.json/m, malformed);
 
-  const typed = enrollmentFixture(t, false, { productConfig: productKinds(HOME_KIND_LABELS, ORG_KIND_TYPES),
-    home: { ...recorded, cardKinds: { labels: HOME_KIND_LABELS, types: ORG_KIND_TYPES } } })(1);
+  const fetchedKinds = JSON.stringify({ labels: HOME_KIND_LABELS, types: ORG_KIND_TYPES });
+  const typed = enrollmentFixture(t, false, { fetchedKinds, home: ENROLLED_HOME })(1);
   assert.deepEqual(cardKindsFailures(typed), ['FAIL Card kinds'], typed);
+  assert.match(typed, /^FAIL Card kinds\b(?=.*\btypes\b)(?=.*\borganization\b)/im, typed);
 });
 
 // new behaviour: a clone whose origin did not verify is never asked for its code
@@ -13686,27 +13701,6 @@ ${productKinds(HOME_KIND_LABELS)}`;
   assert.equal(existsSync(marker), false, 'the product configuration was evaluated');
 });
 
-// new behaviour: a failed import fails the check whatever it rejects with
-test('Home enrollment fails card kinds when the product configuration rejects with no value', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const said = enrollmentFixture(t, false, { productConfig: 'throw undefined;', home: { ...ENROLLED_HOME, cardKinds: { labels: HOME_KIND_LABELS } } })(1);
-  assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], said);
-  assert.match(said, /^FAIL Card kinds\b.*scripts\/lib\/board-config\.mjs.*\bimport/m, said);
-});
-
-// new behaviour: the check line is cut at 300 characters, so the whole value follows it on a line of its own
-test('Home enrollment prints the whole card-kind value to record after a failed check', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const labels = Object.fromEntries(Object.keys(HOME_KIND_LABELS).map((kind) => [kind, `${kind}-${'long'.repeat(20)}`]));
-  const expected = { labels };
-  assert.ok(JSON.stringify(expected).length > 300, 'the record outgrows the check line');
-  const said = enrollmentFixture(t, false, { productConfig: productKinds(labels), home: { ...ENROLLED_HOME, cardKinds: undefined } })(1);
-  const lines = said.split('\n');
-  const at = lines.findIndex((line) => line.startsWith('FAIL Card kinds'));
-  assert.notEqual(at, -1, said);
-  assert.equal(lines.filter((line) => line.startsWith('Record "cardKinds": ')).length, 1, said);
-  assert.ok(lines[at + 1].startsWith('Record "cardKinds": '), `the Record line follows the FAIL line; ${said}`);
-  assert.deepEqual(JSON.parse(lines[at + 1].slice('Record "cardKinds": '.length)), expected);
-});
-
 // new behaviour: a script-free clone's entry may declare its own labels, and types only where the board is an organization's
 test("Home enrollment accepts a script-free clone's declared card kinds, types only on an organization board", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
   const labelsOnly = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: NOT_HOME_KIND_LABELS } } })(0);
@@ -13719,25 +13713,20 @@ test("Home enrollment accepts a script-free clone's declared card kinds, types o
   const user = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: typed } })(1);
   assert.deepEqual(cardKindsFailures(user), ['FAIL Card kinds'], user);
   assert.match(user, /^FAIL Card kinds\b(?=.*\btypes\b)(?=.*\borganization\b)/im, user);
-
-  const none = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: undefined } })(1);
-  assert.deepEqual(cardKindsFailures(none), ['FAIL Card kinds'], none);
-  assert.ok(none.includes(`Record "cardKinds": ${JSON.stringify({ labels: KIND_LABELS })}`), `the Home's labels are recorded; ${none}`);
 });
 
-// new behaviour: card #249, review repair F. Oracle: the repair plan's recorded value, the entry's own hand-written labels
-// with its types dropped, never the Home's labels.
-test("Home enrollment records a script-free clone's own labels when it declares types on a personal board", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+// new behaviour: card #442. Oracle: the card's words, that enrollment prints no value to record, so a script-free clone's entry
+// that declares types on a personal board fails with its cause alone.
+test("Home enrollment fails a script-free clone's entry that declares types on a personal board, printing no value to record", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
   const said = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: NOT_HOME_KIND_LABELS, types: ORG_KIND_TYPES } } })(1);
   assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], said);
-  const recorded = said.split('\n').filter((line) => line.startsWith('Record "cardKinds": '));
-  assert.equal(recorded.length, 1, said);
-  assert.deepEqual(JSON.parse(recorded[0].slice('Record "cardKinds": '.length)), { labels: NOT_HOME_KIND_LABELS });
+  assert.match(said, /^FAIL Card kinds\b(?=.*\btypes\b)(?=.*\borganization\b)/im, said);
+  assert.deepEqual(recordLines(said), [], said);
 });
 
 // new behaviour: a recorded value that is not a card-kind declaration is named, with its problem
 test('Home enrollment fails card kinds that are malformed, naming cardKinds', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const said = enrollmentFixture(t, false, { productConfig: productKinds(HOME_KIND_LABELS), home: { ...ENROLLED_HOME, cardKinds: { labels: { epic: 'epic' } } } })(1);
+  const said = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: { epic: 'epic' } } } })(1);
   assert.match(said, /^PASS Home list entry\b/m, said);
   assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], said);
   assert.match(said, /^FAIL Card kinds\b(?=.*\bcardKinds\b)(?=.*needs labels mapping exactly the kinds)/m, said);
@@ -13943,12 +13932,12 @@ test('coordinator home: cards for an enrolled organization project reads issue t
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], hc: { ls: NO_TERMINALS }, ownerType: 'Organization',
     tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([
-      enrolledIssue(5, 'Ready', { issueType: 'Initiative' }), enrolledIssue(6, 'Ready', { labels: ['epic'], issueType: 'Task' })], 'organization') } } });
+      enrolledIssue(5, 'Ready', { issueType: 'Initiative' }), enrolledIssue(6, 'Ready', { labels: ['epic'], issueType: 'Task' }), enrolledIssue(7, 'Ready', { issueType: 'Task' })], 'organization') } } });
   writeHomeList(root);
   recordCardKinds(root, INITIATIVE_KINDS);
   const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
   assert.equal(listed.status, 0, listed.stdout + listed.stderr);
-  assert.equal(listed.stdout, '#6 Enrolled card 6\n');
+  assert.equal(listed.stdout, '#7 Enrolled card 7\n');
   const queries = calls().filter(({ tool }) => tool === 'gh')
     .flatMap(({ args }) => args.filter((arg) => arg.startsWith('query=') && /\bprojectV2\(/.test(arg)));
   assert.ok(queries.length > 0, 'the board is read');
@@ -13991,6 +13980,99 @@ test('ANTI-REGRESSION: coordinator home: a fresh start --project refuses, naming
   assert.equal(ran.status, 1, said);
   assert.ok(ran.stdout.split('\n').includes(`Card 5 not started: ${listPath}: project "enrolled" records a cardKinds with types, which only an organization's board has, but its board owner enrolled-owner is a User${KINDS_TAIL}`), said);
   assert.deepEqual(calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'run'), [], said);
+});
+
+const CARD_KINDS_FILE = '.agents/card-kinds.json';
+// Commits `content` as the clone's card-kinds file, a symbolic link to `link` where given, and moves its fetched main there.
+/** @param {string} clone @param {string | Buffer | { link: string }} content */
+function commitFetchedKinds(clone, content) {
+  const file = join(clone, CARD_KINDS_FILE);
+  mkdirSync(dirname(file), { recursive: true });
+  if (typeof content === 'object' && !Buffer.isBuffer(content)) symlinkSync(content.link, file);
+  else writeFileSync(file, content);
+  pinGit(clone, 'add', '--', CARD_KINDS_FILE);
+  pinGit(clone, 'commit', '-m', 'Card kinds');
+  pinGit(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+}
+const projectBoardReads = (calls) => calls().filter(({ tool, args }) => tool === 'gh' && args.some((arg) => /\bprojectV2\(/.test(arg)));
+
+// new behaviour: card #442. Oracle: the card's words, that Home reads a project's card kinds from its clone's fetched main and
+// nowhere else. Fetched main types the epic Initiative and labels it `epic`; the entry, a local commit, the checkout and a
+// replace ref each tell another set of cards as epics, so only the fetched-main file lists card 7 alone.
+test("ANTI-REGRESSION: coordinator home: cards --project tells epics by the clone's fetched-main card-kinds file, not its checkout or the Home entry", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], hc: { ls: NO_TERMINALS }, ownerType: 'Organization',
+    tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([
+      enrolledIssue(5, 'Ready', { issueType: 'Initiative' }), enrolledIssue(6, 'Ready', { labels: ['epic'], issueType: 'Task' }), enrolledIssue(7, 'Ready', { issueType: 'Task' })], 'organization') } } });
+  // The entry records labels only, whose epic label is `epic`.
+  writeHomeList(root);
+  const clone = projectFolder(root, 'enrolled');
+  commitFetchedKinds(clone, JSON.stringify(INITIATIVE_KINDS));
+  // A replace ref swaps the fetched file's blob for one whose epic type is Task.
+  const swapped = join(dirname(root), 'swapped-card-kinds.json');
+  writeFileSync(swapped, JSON.stringify({ labels: HOME_KIND_LABELS, types: { ...INITIATIVE_KINDS.types, epic: 'Task', task: 'Initiative' } }));
+  pinGit(clone, 'replace', pinGit(clone, 'rev-parse', `refs/remotes/origin/main:${CARD_KINDS_FILE}`), pinGit(clone, 'hash-object', '-w', '--', swapped));
+  // Labels only, whose epic label is `other`: committed on the local branch alone, then changed again in the checkout.
+  const otherKinds = { labels: { ...HOME_KIND_LABELS, epic: 'other' } };
+  writeFileSync(join(clone, CARD_KINDS_FILE), JSON.stringify(otherKinds));
+  pinGit(clone, 'commit', '-am', 'Local card kinds');
+  writeFileSync(join(clone, CARD_KINDS_FILE), JSON.stringify(otherKinds, null, 2));
+  const plain = spawnSync('git', ['show', `refs/remotes/origin/main:${CARD_KINDS_FILE}`], { cwd: clone, encoding: 'utf8', env: gitEnvironment() });
+  assert.match(plain.stdout, /"epic":"Task"/, `the replace ref is followed by a plain read: ${plain.stderr}`);
+
+  const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
+  assert.equal(listed.status, 0, listed.stdout + listed.stderr);
+  assert.equal(listed.stdout, '#7 Enrolled card 7\n');
+});
+
+// new behaviour: card #442. Oracle: the card's words, that an unusable fetched-main card-kinds file refuses its project, naming
+// the file, rather than falling back, and never shows what the file holds. The entry keeps valid card kinds in every row, so a
+// fallback lists card 6, and each row's file holds the marker.
+test('ANTI-REGRESSION: coordinator home: cards --project refuses a project whose fetched-main card-kinds file is unusable, and never falls back', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const marker = 'MARKER_442_FILE_BYTES';
+  const validWith = (epic) => JSON.stringify({ labels: { ...HOME_KIND_LABELS, epic } });
+  /** @type {[string, (clone: string, scratch: string) => void][]} */
+  const rows = [
+    ['not JSON', (clone) => commitFetchedKinds(clone, `{"labels":{"epic":"${marker}`)],
+    ['the wrong shape', (clone) => commitFetchedKinds(clone, JSON.stringify({ labels: { epic: marker } }))],
+    ['a symbolic link', (clone) => commitFetchedKinds(clone, { link: validWith(marker) })],
+    ['a control character in a name', (clone) => commitFetchedKinds(clone, validWith(`${marker}\u0007`))],
+    ['invalid UTF-8', (clone) => commitFetchedKinds(clone, Buffer.concat([Buffer.from(`{"labels":{"epic":"${marker}`), Buffer.from([0xff]),
+      Buffer.from('","feature":"enhancement","task":"task","bug":"bug","docs":"documentation"}}')]))],
+    ['types on a User board', (clone) => commitFetchedKinds(clone, JSON.stringify({ ...INITIATIVE_KINDS, types: { ...INITIATIVE_KINDS.types, epic: marker } }))],
+    ['origin/main naming a blob, not a commit', (clone) => {
+      commitFetchedKinds(clone, validWith(marker));
+      pinGit(clone, 'update-ref', '--no-deref', 'refs/remotes/origin/main', pinGit(clone, 'rev-parse', `HEAD:${CARD_KINDS_FILE}`));
+    }],
+    ['a missing promisor object', (clone, scratch) => {
+      // A blob-filtered clone, with no checkout, of a source whose main holds the file, so the clone has its tree but not its blob.
+      const source = committedRoot(join(scratch, 'kinds-source'), pinGit, { [CARD_KINDS_FILE]: validWith(marker) });
+      const bare = join(scratch, 'kinds-source.git');
+      pinGit(scratch, 'clone', '--quiet', '--bare', source, bare);
+      pinGit(bare, 'config', 'uploadpack.allowFilter', 'true');
+      rmSync(clone, { recursive: true, force: true });
+      pinGit(scratch, 'clone', '--quiet', '--no-checkout', '--filter=blob:none', '--origin', 'source', pathToFileURL(bare).href, clone);
+      pinGit(clone, 'remote', 'add', 'origin', `https://github.com/${ENROLLED_OWNER}/enrolled.git`);
+      pinGit(clone, 'update-ref', 'refs/remotes/origin/main', 'refs/remotes/source/main');
+      const held = spawnSync('git', ['cat-file', '-e', `refs/remotes/origin/main:${CARD_KINDS_FILE}`], { cwd: clone, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' } });
+      assert.notEqual(held.status, 0, 'the clone already holds the blob its fetched main names');
+    }],
+  ];
+  for (const [row, build] of rows) {
+    await t.test(row, (st) => {
+      const { root, calls, run } = wireFixture(st, { listing: homeListing, projects: ['enrolled'], hc: { ls: NO_TERMINALS },
+        tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(6)]) } } });
+      writeHomeList(root);
+      build(projectFolder(root, 'enrolled'), dirname(root));
+      const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
+      const said = `${listed.stdout}${listed.stderr}`;
+      assert.equal(listed.status, 1, said);
+      assert.ok(listed.stdout.includes(CARD_KINDS_FILE), said);
+      assert.ok(!said.includes(marker), said);
+      assert.deepEqual(projectBoardReads(calls), [], said);
+    });
+  }
 });
 
 // new behaviour

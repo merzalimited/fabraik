@@ -176,6 +176,7 @@ function withSaveRemote({ canonical = false, github = canonical ? CANONICAL : un
     ok(root, ['init', '-q', '--bare', '-b', 'main', remote]);
     ok(root, ['init', '-q', '-b', 'main', repo]);
     cpSync(join(ROOT, 'scripts'), join(repo, 'scripts'), { recursive: true, filter: (source) => !source.endsWith('.test.mjs') });
+    cpSync(join(ROOT, '.agents', 'card-kinds.json'), join(repo, '.agents', 'card-kinds.json'));
     // The copy holds the lane launcher and every module under scripts/lib, which the gate on main runs.
     if (gate === 'real') {
       chmodSync(join(repo, GATE_PATH), 0o755);

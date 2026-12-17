@@ -353,6 +353,7 @@ function fixture(t, tracked = false) {
   git(checkout, 'push', '-q', 'origin', 'main');
   const scripts = join(tracked ? checkout : join(root, 'tool'), 'scripts');
   cpSync(HERE, join(scripts, 'lib'), { recursive: true, filter: (source) => !source.endsWith('.test.mjs') });
+  if (existsSync(join(HERE, '..', '..', '.agents', 'card-kinds.json'))) cpSync(join(HERE, '..', '..', '.agents', 'card-kinds.json'), join(dirname(scripts), '.agents', 'card-kinds.json'));
   copyFileSync(join(HERE, '..', 'resume-start.mjs'), join(scripts, 'resume-start.mjs'));
   writeFileSync(join(scripts, 'board.mjs'), STAND_IN_BOARD);
   const scratch = join(root, 'scratch');
@@ -470,6 +471,7 @@ test('ANTI-REGRESSION: home startup skips Git executables from listed clones', a
 test('home startup preflight is read only and fails closed', async (t) => {
   const f = fixture(t);
   renameSync(f.scripts, join(f.home, 'scripts'));
+  if (existsSync(join(HERE, '..', '..', '.agents', 'card-kinds.json'))) cpSync(join(HERE, '..', '..', '.agents', 'card-kinds.json'), join(f.home, '.agents', 'card-kinds.json'));
   const project = 'example';
   const repository = 'example/workflow';
   const origin = 'https://github.com/example/workflow.git';
@@ -1017,6 +1019,7 @@ test('repo job startup records start at its ready line', (t) => {
 test('home startup preflight records no start', (t) => {
   const f = fixture(t);
   renameSync(f.scripts, join(f.home, 'scripts'));
+  if (existsSync(join(HERE, '..', '..', '.agents', 'card-kinds.json'))) cpSync(join(HERE, '..', '..', '.agents', 'card-kinds.json'), join(f.home, '.agents', 'card-kinds.json'));
   const project = 'example';
   f.git(f.home, 'init', '-q', '-b', 'main');
   f.git(f.checkout, 'remote', 'set-url', 'origin', 'https://github.com/example/workflow.git');
@@ -1277,6 +1280,7 @@ function fullHomeFixture(t, files = {}, { gitlink = false, sparse = false, proje
   const readClone = (...args) => f.git(f.checkout, ...args).trim();
   const homeScripts = join(f.home, 'scripts');
   renameSync(f.scripts, homeScripts);
+  if (existsSync(join(HERE, '..', '..', '.agents', 'card-kinds.json'))) cpSync(join(HERE, '..', '..', '.agents', 'card-kinds.json'), join(f.home, '.agents', 'card-kinds.json'));
   copyFileSync(join(HERE, '..', 'run-log.mjs'), join(homeScripts, 'run-log.mjs'));
   f.git(f.home, 'init', '-q', '-b', 'main');
   mkdirSync(join(f.home, '.agents'), { recursive: true });

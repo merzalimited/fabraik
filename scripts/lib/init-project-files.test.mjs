@@ -140,7 +140,7 @@ test('starterBoardConfig renders a module whose exports are the answered board, 
       writeFileSync(file, text);
       const written = await import(pathToFileURL(file).href);
 
-      assert.deepEqual(Object.keys(written).sort(), Object.keys(fabraikBoard).sort(), 'the same twelve exports');
+      assert.deepEqual(Object.keys(written).sort(), Object.keys(fabraikBoard).filter((name) => fabraikBoard[name] !== undefined).sort(), 'the same twelve exports');
       assert.equal(written.BOARD_OWNER, owner);
       assert.equal(written.BOARD_OWNER_TYPE, ownerType);
       assert.equal(written.BOARD_PROJECT_NUMBER, project);

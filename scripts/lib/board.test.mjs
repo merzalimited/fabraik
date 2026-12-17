@@ -3074,7 +3074,7 @@ test("board: --project --intake heads the intake with the listed project's board
   assert.match(row ?? '', /; last step: no step recorded — /, run.stderr);
 });
 
-// ── a coordinated project's epics are told by the card kinds its entry records ──
+// ── a coordinated project's epics are told by the card kinds it declares: its clone's fetched-main file, else its entry ──
 const LS = String.fromCharCode(0x2028);
 const intakeFolders = [];
 after(() => intakeFolders.forEach((folder) => rmSync(folder, { recursive: true, force: true })));
@@ -3114,13 +3114,13 @@ test("board: --project --intake judges a coordinated project's epics by the epic
 test('ANTI-REGRESSION: board: --project refuses --closeout and --intake for a coordinated project recording no card kinds, naming cardKinds, before any GitHub read', () => {
   const unnamed = runFromHome(unnamedKindsHome, ['--project', `en${LS}rolled`, '--closeout']);
   assert.equal(unnamed.status, 1, unnamed.stderr);
-  assert.equal(unnamed.stderr, `board: ${listPathOf(unnamedKindsHome)}: project "en\\u{2028}rolled" records no cardKinds, so its epics cannot be told; first give the entry a name check-enrollment accepts (no control or formatting characters, not blank, not starting with "-"), then run check-enrollment for it and act on what it reports\n`);
+  assert.equal(unnamed.stderr, `board: ${listPathOf(unnamedKindsHome)}: project "en\\u{2028}rolled" declares no card kinds: its clone's fetched main has no .agents/card-kinds.json and its entry records no cardKinds, so its epics cannot be told; first give the entry a name check-enrollment accepts (no control or formatting characters, not blank, not starting with "-"), then run check-enrollment for it and act on what it reports\n`);
   assert.deepEqual(unnamed.calls, []);
 
   const folder = intakeFolder();
   const intake = runFromHome(noKindsHome, ['--project', 'enrolled', '--intake', folder]);
   assert.equal(intake.status, 2, intake.stderr);
-  assert.equal(intake.stderr, `board: ${listPathOf(noKindsHome)}: project "enrolled" records no cardKinds, so its epics cannot be told; run check-enrollment for it and act on what it reports\n`);
+  assert.equal(intake.stderr, `board: ${listPathOf(noKindsHome)}: project "enrolled" declares no card kinds: its clone's fetched main has no .agents/card-kinds.json and its entry records no cardKinds, so its epics cannot be told; run check-enrollment for it and act on what it reports\n`);
   assert.deepEqual(intake.calls, []);
 });
 
@@ -3138,7 +3138,7 @@ test('board: a Home that uses issue types reads a coordinated labels-only projec
 
 test("board: --project scans a coordinated organization project's epics by its recorded issue type name", () => {
   const cards = [inProgressCard('PVTI_enrolled11', 11, { issueType: { name: 'Initiative' } }),
-    inProgressCard('PVTI_enrolled12', 12, { labels: ['epic'], issueType: { name: 'Task' } }),
+    inProgressCard('PVTI_enrolled12', 12, { labels: ['type: epic'], issueType: { name: 'Task' } }),
     inProgressCard('PVTI_enrolled13', 13, { issueType: { name: 'Initiative' }, subIssuesSummary: { total: 2, completed: 2 } })];
   const run = runFromHome(initiativeHome, ['--project', 'enrolled', '--all'], {
     FAKE_OWNER_TYPE: 'Organization',
@@ -3147,7 +3147,7 @@ test("board: --project scans a coordinated organization project's epics by its r
   assert.equal(run.status, 1, run.stderr);
   const lines = run.stdout.split('\n');
   assert.ok(lines.includes('#11 [In progress] enrolled card 11 — claimed in "In progress" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to Ready'), run.stdout);
-  assert.ok(lines.includes('#12 [In progress] enrolled card 12 — claimed in "In progress" but no closing pull request exists — if no session is actively building it, resume it or return it to Ready'), run.stdout);
+  assert.ok(lines.includes('#12 [In progress] enrolled card 12 — claimed in "In progress" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to Ready'), run.stdout);
   assert.ok(lines.includes('#13 [In progress] enrolled card 13 — epic open but all 2 child issues closed — close it and move to Done'), run.stdout);
   assert.ok(!lines.some((line) => line.startsWith('#11 ') && line.includes('no closing pull request')), run.stdout);
   const query = run.calls.filter((args) => boardRequestKind(args) === 'board').map((args) => args.find((arg) => arg.startsWith('query='))).join('\n');

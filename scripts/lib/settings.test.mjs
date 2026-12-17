@@ -317,6 +317,7 @@ test('settings: in a repository with Herdr off the cap command refuses before to
     return !isHerdrPath(name) && !name.endsWith('.test.mjs');
   } });
   mkdirSync(join(root, '.agents'));
+  if (existsSync(join(dirname(SCRIPTS), '.agents', 'card-kinds.json'))) cpSync(join(dirname(SCRIPTS), '.agents', 'card-kinds.json'), join(root, '.agents', 'card-kinds.json'));
   const settings = join(root, '.agents', 'factory-settings.json');
   const config = join(scratch, 'config');
   const state = join(scratch, 'state');
@@ -641,6 +642,7 @@ function approvalRepository({ settings, herdrFiles, remote = APPROVAL_REMOTE }) 
   realGit(cwd, 'init', '-q', '-b', 'main');
   realGit(cwd, 'remote', 'add', 'origin', remote);
   mkdirSync(join(cwd, '.agents'));
+  if (existsSync(join(dirname(SCRIPTS), '.agents', 'card-kinds.json'))) cpSync(join(dirname(SCRIPTS), '.agents', 'card-kinds.json'), join(cwd, '.agents', 'card-kinds.json'));
   writeFileSync(join(cwd, settingsPath), settings);
   realGit(cwd, 'add', settingsPath, 'scripts/lib/runtimes.mjs');
   realGit(cwd, 'commit', '-q', '-m', 'main');
