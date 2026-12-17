@@ -2435,7 +2435,7 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * puts the job's processes at the root, and 'leaderAtRoot' only the terminal's own process; `foreground` 'child' runs the
  * tool command in its own foreground group, which Herdr then reports as the foreground, and with `runtime` 'codex' 'none' gives
  * t5 no foreground, as Codex 0.177 shows, its launch-form argv, a `fabraik.codexhome` label and its Codex binding, written
- * under a test-scoped XDG_STATE_HOME, while `prove` is the process proof follow-main is given; `inventory` 'disagree' leaves t5
+ * under a test-scoped XDG_STATE_HOME, while `prove` is the process proof follow-main is given; `inventory` 'unprintable' lists t5 under UNPRINTABLE_ADDRESS in the job-labelled listing only; 'disagree' leaves t5
  * out of the unlabelled `hc ls` only; `record` 'label-only' keeps a restored shell's argv, and a Codex record its bare
  * `codex`; `mark` 'outside' names a
  * copy of the snapshot outside the store in both the argv mark and the process environment, and 'no-commit' a mark that names no commit; `environ` 'other-root'
@@ -2461,7 +2461,7 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, windows?: WindowsSettledJob }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
   processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, windows = {} } = {}) {
@@ -2672,8 +2672,13 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   const hc = async (args) => {
     if (args.join(' ') === 'server status --json') return fixtureHolders(holderPid);
     const reply = await job.hc(args);
-    if (inventory !== 'disagree' || args[0] !== 'ls' || args.includes('--label')) return reply;
+    if (!inventory || args[0] !== 'ls') return reply;
     const listing = JSON.parse(reply.stdout);
+    if (inventory === 'unprintable') {
+      if (!args.includes('--label')) return reply;
+      return { ...reply, stdout: JSON.stringify({ ...listing, terminals: listing.terminals.map((terminal) => terminal.address === 't5' ? { ...terminal, address: UNPRINTABLE_ADDRESS } : terminal) }) };
+    }
+    if (args.includes('--label')) return reply;
     return { ...reply, stdout: JSON.stringify({ ...listing, terminals: listing.terminals.filter(({ address }) => address !== 't5') }) };
   };
   const gitIn = (cwd) => (args) => {
@@ -2761,6 +2766,9 @@ test("ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same
     `timer: ${timer.line}\nreal work: ${realWork.line}`);
 });
 
+// A job terminal address outside Herdr's plain form: an escape sequence and a space.
+const UNPRINTABLE_ADDRESS = '\u001b[2Jt5 x';
+
 // The line follow-main prints when it cannot read job terminal t5 of the job inventory, for `cause`.
 const unreadJob = (cause) => `Root update unavailable: terminal worktree activity could not be verified (stage: job inventory; terminal: t5; cause: ${cause}).`;
 
@@ -2790,6 +2798,10 @@ test('331 a root update names the job terminal it cannot read and why', async (t
     const { code, line } = await settledJobFollow(t, options);
     assert.deepStrictEqual({ code, line }, { code: 1, line: unreadJob(cause) }, row);
   }
+  // An address outside Herdr's plain form is printed as `unprintable`, never as given.
+  const { code, line } = await settledJobFollow(t, { inventory: 'unprintable' });
+  assert.deepStrictEqual({ code, line }, { code: 1, line: unreadJob('listings disagree').replace('terminal: t5', 'terminal: unprintable') },
+    'an address with an escape character and a space');
 });
 
 // The report and tip of a follow-main that a live Windows job t5 holds with the named `reason`.
