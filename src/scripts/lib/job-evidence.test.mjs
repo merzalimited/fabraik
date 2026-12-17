@@ -160,6 +160,7 @@ function makeGitFixture(name, {
  *   issue?: number,
  *   seats?: ('primary' | 'supplemental')[],
  *   primaryFindings?: Record<string, unknown>[],
+ *   primaryAdvisory?: Record<string, unknown>[],
  *   supplementalFindings?: Record<string, unknown>[],
  *   supplementalRuntime?: 'antigravity' | 'claude',
  *   supplementalError?: boolean,
