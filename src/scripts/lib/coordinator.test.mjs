@@ -13726,7 +13726,7 @@ test("Home enrollment fails a script-free clone's entry that declares types on a
 
 // new behaviour: a recorded value that is not a card-kind declaration is named, with its problem
 test('Home enrollment fails card kinds that are malformed, naming cardKinds', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const said = enrollmentFixture(t, false, { productConfig: productKinds(HOME_KIND_LABELS), home: { ...ENROLLED_HOME, cardKinds: { labels: { epic: 'epic' } } } })(1);
+  const said = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: { epic: 'epic' } } } })(1);
   assert.match(said, /^PASS Home list entry\b/m, said);
   assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], said);
   assert.match(said, /^FAIL Card kinds\b(?=.*\bcardKinds\b)(?=.*needs labels mapping exactly the kinds)/m, said);
