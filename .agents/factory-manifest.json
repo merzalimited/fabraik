@@ -99,11 +99,11 @@
     },
     {
       "path": ".agents/skills/council/SKILL.md",
-      "sha256": "b2f1fc90cd54e638750083ca7ad7001909eb8321577529bd9b2e12632e963a8f"
+      "sha256": "15a7935766dce9beda1e27f67b1176c9db59dbf4664ba744d1048068c9f1e027"
     },
     {
       "path": ".agents/skills/council/references/launch.md",
-      "sha256": "1b816d474c2834689bb80ad7b0d1ac765815e09db63c48b671f159559911631d"
+      "sha256": "55a8df09a33964812b215332420a417a93d38f51ec16416bf16a654979697558"
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
@@ -771,11 +771,11 @@
     },
     {
       "path": ".claude/skills/council/SKILL.md",
-      "sha256": "b2f1fc90cd54e638750083ca7ad7001909eb8321577529bd9b2e12632e963a8f"
+      "sha256": "15a7935766dce9beda1e27f67b1176c9db59dbf4664ba744d1048068c9f1e027"
     },
     {
       "path": ".claude/skills/council/references/launch.md",
-      "sha256": "1b816d474c2834689bb80ad7b0d1ac765815e09db63c48b671f159559911631d"
+      "sha256": "55a8df09a33964812b215332420a417a93d38f51ec16416bf16a654979697558"
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",

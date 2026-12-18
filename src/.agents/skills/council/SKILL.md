@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # council
 
-The owner convenes a council on one question: a design question, a bug or a board card. Two to four members, each a
+The owner convenes a council on one question: a design question, a bug or a board card. Two to five members, each a
 distinct model at effort `high`, answer it blind in Round 1, then cross-review every answer and vote in Round 2; the
 convening session then reports who proposed and voted what, and why. Members run read-only, so the repository's
 tracked files stay untouched, and every prompt, answer and vote is a file in the council's attempt folder.
@@ -26,17 +26,20 @@ tracked files stay untouched, and every prompt, answer and vote is a file in the
 
    | Candidate | Where | Model |
    |---|---|---|
-   | Claude | `claude` is on `PATH` and `.claude/agents/architect.md` sets `effort: high` | the `architect` seat's model |
-   | Codex | `codex` is on `PATH` and `.codex/agents/architect.toml` sets `model_reasoning_effort = "high"` | the `architect` seat's model |
+   | Claude Oracle | `claude` is on `PATH` and `.claude/agents/oracle.md` sets `effort: high` | the `oracle` seat's model |
+   | Claude Architect | `claude` is on `PATH` and `.claude/agents/architect.md` sets `effort: high` | the `architect` seat's model |
+   | Codex Oracle | `codex` is on `PATH` and `.codex/agents/oracle.toml` sets `model_reasoning_effort = "high"` | the `oracle` seat's model |
+   | Codex Architect | `codex` is on `PATH` and `.codex/agents/architect.toml` sets `model_reasoning_effort = "high"` | the `architect` seat's model |
    | Antigravity | `agy` is on `PATH` | the model `supplementalReviewer.model` names in the settings file, or else `gemini-4-neon-high` |
    | Antigravity Claude | `agy` is on `PATH` and the settings file names `claudeReviewFallback` | the model `claudeReviewFallback` names |
 
-   An `architect` seat set to another effort leaves its candidate out with that cause, because a session never
+   An `oracle` or `architect` seat set to another effort leaves its candidate out with that cause, because a session never
    overrides a seat's configured effort. An Antigravity model runs in its `-high` form, the name ending `-high` that
    `agy models` lists for it; a model without one leaves its candidate out. Then count each model once across every
    row: two candidates are one model where their names, without a trailing `-high`, are equal or one contains the
    other, as the alias `opus` and `claude-opus-5-5-high` do. Keep the earlier row of such a pair, and hold the later row
-   as that model's other route.
+   as that model's other route. Keep at most five distinct members in table order (typically Claude Oracle, Claude
+   Architect, Codex Oracle, Codex Architect and Antigravity).
 4. Where fewer than two members remain, convene nothing: tell the owner which candidates were left out and why, and
    stop. A single model's view is an ordinary opinion request, never a council.
 5. Ask for disclosure consent. A model on a service other than the convening session's own receives the frozen
@@ -93,7 +96,7 @@ request.
 Where fewer than two valid proposals return, stop: show the owner each proposal that returned under its member's runtime
 and model, and each other member's cause.
 
-**Round 2.** Label the valid proposals A, B, C and D in an order unrelated to the members, and write them under their
+**Round 2.** Label the valid proposals A, B, C, D and E (as many letters as valid proposals returned) in an order unrelated to the members, and write them under their
 letters, with no member or model name, to `<attempt>/proposals.md`. Each member with a valid proposal gets its own
 request: the request below, then `## Question` over the quoted `question.md`, then `## Proposal <letter>` over each
 quoted proposal.
