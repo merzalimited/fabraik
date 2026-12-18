@@ -943,8 +943,9 @@ const CODEX_STOP_WITNESS = { terminalAddress: 't5', parentAddress: 't99', runtim
 
 // The sweep's stop step for `record`, run in process on the real stop rule with Herdr doubled. `proof` 'throws' makes the
 // process proof fail and 'undefined' makes it return nothing; a returned re-verifier traces 'recheck' and, with `recheck`
-// 'fails', throws as a changed process would. `trace` holds 'verify', each `hc` call's arguments and 'recheck' in order.
-function codexStopHarness({ record, witness = CODEX_STOP_WITNESS, selector = { cls: 'merged-pr' }, proof = 'passes', recheck = 'holds' }) {
+// 'fails', throws as a changed process would. `trace` holds 'verify', each `hc` call's arguments and 'recheck' in order;
+// `verified` runs after each delivery check.
+function codexStopHarness({ record, witness = CODEX_STOP_WITNESS, selector = { cls: 'merged-pr' }, proof = 'passes', recheck = 'holds', verified = () => {} }) {
   /** @type {unknown[]} */
   const trace = [];
   /** @type {string[]} */
@@ -963,8 +964,7 @@ function codexStopHarness({ record, witness = CODEX_STOP_WITNESS, selector = { c
   const killed = () => trace.some((entry) => Array.isArray(entry) && entry[0] === 'kill');
   const unreached = () => { throw new Error('the stop step reached a retirement effect'); };
   const retirement = wakeRetirement({
-    // The rule's arguments are spread so the harness holds across a change of the rule's own parameters.
-    wake: { liveStopAllowed: (...args) => Reflect.apply(coordinator.sweepStopAllowed, undefined, [...args, prove]), print: (line) => printed.push(line) },
+    wake: { liveStopAllowed: (raw, witness, selector) => coordinator.sweepStopAllowed(raw, witness, selector, prove), print: (line) => printed.push(line) },
     native: {
       hc: async (args) => {
         trace.push(args);
@@ -976,7 +976,10 @@ function codexStopHarness({ record, witness = CODEX_STOP_WITNESS, selector = { c
     },
     checkpoint: { placement: {}, selector },
     witness,
-    verifyBefore: () => trace.push('verify'),
+    verifyBefore: () => {
+      trace.push('verify');
+      verified();
+    },
     verifyAbsent: unreached,
     clear: unreached,
   });
@@ -1152,15 +1155,14 @@ test("445 ANTI-REGRESSION: coordinator sweep retires a merged enrolled Codex job
 });
 
 // existing behaviour: card #445 keeps a merged Codex job's live idle tab that Herdr shows with no foreground when the real
-// process proof does not hold, here because the writer lock the process holds is another thread's than the binding's.
+// process proof does not hold, here because the binding thread's writer lock is absent.
 // Oracle: the card's acceptance criterion 2 and the refusal line at herdr-cleanup.mjs's live stop check. Recurring cost: one
 // disposable Home fixture with real Git and native command doubles, one sweep with one preload file, no network.
 test("445 ANTI-REGRESSION: coordinator sweep keeps and reports a merged enrolled Codex job's live idle tab that Herdr shows with no foreground whose process does not prove the witnessed thread", (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const f = wakeSweepFixture(t, { local: [5], enrolled: 'selected', homeLaunch: true, codexJob: true });
   const preload = codexProcessPreload(f, 4242);
-  const lockFolder = join(preload.codexHome, 'thread-writer-locks');
-  renameSync(join(lockFolder, `${SESSION}.lock`), join(lockFolder, 'another-thread.lock'));
+  unlinkSync(join(preload.codexHome, 'thread-writer-locks', `${SESSION}.lock`));
   wakeChangeNative(f, (world) => {
     const t5 = world.records.t5;
     world.records.t5 = { ...CAPTURED_CODEX_0177_IDLE, address: t5.address, name: t5.name, parent: t5.parent, cwd: t5.cwd, created_ms: t5.created_ms,
@@ -1195,6 +1197,21 @@ test('445 sweep keeps a live Codex tab Herdr shows with no foreground whose proc
   await assert.rejects(harness.beforeLocal(), { message: "the live job's process proof no longer holds before its stop" });
   assert.deepEqual(harness.trace.slice(-2), ['verify', 'recheck']);
   assert.ok(!harness.trace.some((entry) => Array.isArray(entry) && entry[0] === 'kill'), JSON.stringify(harness.trace));
+});
+
+// new behaviour: card #445's stop reads the job's status after the delivery checks, so a tab that starts working while
+// they run is kept. Oracle: the card's acceptance criteria 2 and 3 and the refusal line at herdr-cleanup.mjs's live stop
+// check. Recurring cost: in process, no subprocess.
+test('445 sweep keeps a live Codex tab Herdr shows with no foreground that starts working during the delivery checks before its stop', async () => {
+  const record = codexStopRecord();
+  let checks = 0;
+  const harness = codexStopHarness({ record, verified: () => {
+    checks += 1;
+    if (checks === 2) record.status = { ...record.status, state: 'working' };
+  } });
+  await assert.rejects(harness.beforeLocal(), { message: 'the live job has no verified idle or done runtime or restored shell' });
+  assert.ok(!harness.trace.some((entry) => Array.isArray(entry) && entry[0] === 'kill'), JSON.stringify(harness.trace));
+  assert.ok(!harness.trace.includes('recheck'), JSON.stringify(harness.trace));
 });
 
 // existing behaviour
