@@ -2164,6 +2164,64 @@ test('ANTI-REGRESSION job-evidence: light-code keeps the code floor and refuses 
   assert.ok(said(atFloor).split('\n').includes(lightLine), `${lightLine}\n${said(atFloor)}`);
 });
 
+// new behaviour: card #352 S4: a light-code job's evidence compares its light seat with the Full attempt frozen on the
+// light seat's own head, never the later attempt that passed after a repair.
+test("job-evidence: a light-code job's evidence carries one Light shadow line comparing the light seat with the Full attempt on the same head, in render and render-evidence", () => {
+  const lightPolicy = `${JSON.stringify({ ...JSON.parse(FIXTURE_LANE_POLICY), lightCode: { paths: ['src/'], tests: [], surfaces: [] } }, null, 2)}\n`;
+  const { dir, git, base, head: fullHead } = makeGitFixture('light-shadow-line', { engine: true, mainFiles: { '.agents/lane-policy.json': lightPolicy }, branchFiles: { 'src/a.mjs': 'export const a = 1;\n' } });
+  const finding = (line, summary) => ({ file: 'src/a.mjs', line, verdict: 'CONFIRMED', lens: 'constraint', summary, failure_scenario: `${summary} on a call.` });
+  const repaired = finding(10, 'The repaired defect');
+  const dismissed = finding(40, 'The dismissed defect');
+  const fullAttempt = writeValidReviewAttempt(dir, { base, head: fullHead, attempt: 'r1', primaryFindings: [repaired], supplementalFindings: [dismissed] });
+  writeFiles(dir, { 'src/a.mjs': 'export const a = 2;\n' });
+  git('commit', '-q', '-am', 'repair');
+  writeValidReviewAttempt(dir, { base, head: git('rev-parse', 'HEAD'), attempt: 'r2', supplementalFindings: [dismissed] });
+
+  const lightDir = join(dir, '.claude', 'worklog', 'job/1203-light-shadow', 'r1', 'light');
+  // A Claude light seat frozen on the Full attempt's head, one finding within 3 lines of the repaired one.
+  const placeClaudeLight = (modelId) => {
+    rmSync(lightDir, { recursive: true, force: true });
+    const staged = writeValidReviewAttempt(join(scratch, 'light-shadow-line-seat', modelId), {
+      base, head: fullHead, attempt: 'light', seats: ['supplemental'], supplementalRuntime: 'claude',
+      supplementalFindings: [finding(12, 'The defect the light seat saw')],
+    });
+    mkdirSync(dirname(lightDir), { recursive: true });
+    cpSync(join(staged, 'supplemental'), lightDir, { recursive: true });
+    const result = JSON.parse(readFileSync(join(lightDir, 'result.json'), 'utf8'));
+    writeFileSync(join(lightDir, 'result.json'), JSON.stringify({ ...result, modelUsage: { [modelId]: { inputTokens: 1000, outputTokens: 200, costUSD: 0.01 } } }));
+    writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'claude', model: 'sonnet' }));
+  };
+  const shadowLines = () => [
+    runCli(dir, [...RENDER, '--codex-native-verified', '--fixed', '0', '--dismissed', '1', '--deferred', '0']),
+    runCli(dir, ['--render-evidence', '--no-checks']),
+  ].map((run) => {
+    assert.equal(run.status, EXIT_OK, said(run));
+    return run.stdout.split('\n').filter((line) => line.startsWith('Light shadow:'));
+  });
+
+  placeClaudeLight('claude-sonnet-5-5');
+  const measured = `Light shadow: head=${fullHead} runtime=claude model=claude-sonnet-5-5 full=2 light=1 caught=1`;
+  assert.deepEqual(shadowLines(), [[measured], [measured]]);
+
+  // A Codex light seat, whose review.md is the verdict its validation reads: measured while that verdict is well formed,
+  // so the malformed verdict below is the only cause of its invalid line.
+  rmSync(lightDir, { recursive: true, force: true });
+  cpSync(join(fullAttempt, 'primary'), lightDir, { recursive: true });
+  writeFileSync(join(lightDir, 'outcome.json'), makeOutcome({ seat: 'reviewer-supplemental', runtime: 'codex', threadId: 'th-primary-1' }));
+  const events = join(lightDir, 'events.jsonl');
+  writeFileSync(events, readFileSync(events, 'utf8').replace('completed: reviewer (', 'completed: reviewer-supplemental ('));
+  writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'codex', model: 'gpt-6.1-terra' }));
+  const codexMeasured = `Light shadow: head=${fullHead} runtime=codex model=gpt-6.1-terra full=2 light=1 caught=1`;
+  assert.deepEqual(shadowLines(), [[codexMeasured], [codexMeasured]]);
+  writeFileSync(join(lightDir, 'review.md'), '{"findings": [\nnot a verdict\n');
+  const invalid = 'Light shadow: unavailable (light seat invalid)';
+  assert.deepEqual(shadowLines(), [[invalid], [invalid]]);
+
+  placeClaudeLight('claude-opus-5-5');
+  const notPin = 'Light shadow: unavailable (model not the pin)';
+  assert.deepEqual(shadowLines(), [[notPin], [notPin]]);
+});
+
 // new behaviour
 test('job-evidence: an unavailable lane admits code with its cause printed and refuses document', () => {
   const plain = makeGitFixture('lane-unavailable');

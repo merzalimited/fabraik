@@ -184,6 +184,14 @@ const NATIVE_SEATS = {
     launcherTurnId: '019ba000-0000-7000-8000-000000000008',
     taskName: 'reviewer_supplemental',
   },
+  // The `--shadow-light` run's reviewer-supplemental, under `<branch>-light-shadow/<attempt>/light/`.
+  light: {
+    launcherSuffix: '000000000009',
+    childSuffix: '000000000010',
+    turnId: '019ba000-0000-7000-8000-000000000011',
+    launcherTurnId: '019ba000-0000-7000-8000-000000000012',
+    taskName: 'reviewer_supplemental',
+  },
 };
 const NATIVE_PRIVATE_MESSAGE = 'private text inside a synthetic native session';
 const ALTERED_ASSIGNMENT = 'synthetic replacement for the original review assignment';
@@ -239,7 +247,7 @@ const JOB_IDENTITY_NAMES = ['HC_SESSION', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET'
 // Every one of those names set in a run's environment, so a launch that leaks one is observed.
 const SEEDED_JOB_IDENTITY = Object.fromEntries(JOB_IDENTITY_NAMES.map((name) => [name, `seeded-${name}`]));
 
-// Seat identity comes from the `-o` result path (`.../<primary|supplemental>/review.md`). Each seat records its start,
+// Seat identity comes from the `-o` result path (`.../<primary|supplemental|light>/review.md`). Each seat records its start,
 // then waits (bounded) for its peer's start marker and fails if the peer never starts, so a runner that awaits one
 // seat before starting the other cannot pass. FAKE_BAD names the seat folder whose review lacks the completion
 // line; FAKE_PRIMARY_LAST makes the primary exit only after the supplemental has.
@@ -1053,6 +1061,53 @@ test('review pair command: refuses unknown arguments, a dirty tree and an existi
   assert.match(result.stderr, /reviewer-supplemental\.toml/);
   assert.ok(!existsSync(join(broken.marks, 'log.txt')));
   assert.deepEqual(readdirSync(fixture.state), [], 'a refused run recorded no history');
+});
+
+// new behaviour: card #352 S4: the Light shadow runs the pinned reviewer-supplemental of the reviewers' family beside the
+// Full pair, into its own folder, and a seat file naming another model is refused before anything launches.
+test('review-pair: --shadow-light launches the pinned opposite-family reviewer-supplemental into its own folder and refuses another model', () => {
+  const lightAttempt = (fixture) => join(fixture.repo, '.claude', 'worklog', 'job-77-light-shadow', 'a1');
+
+  const codex = makeFixture('shadow-light-codex');
+  const codexRun = runCommand(codex, pairArgs(codex, '--writer', 'claude', '--seats', 'both', '--shadow-light'));
+  assert.ok(marked(codex, 'light.call.json'), `no light seat was launched\n${codexRun.stdout}${codexRun.stderr}`);
+  const { args } = calls(codex, 'light');
+  assert.equal(args[args.indexOf('-m') + 1], 'gpt-6.1-terra');
+  assert.ok(existsSync(join(lightAttempt(codex), 'light', 'review.md')), 'the light review did not land in its own folder');
+  assert.deepEqual(JSON.parse(readFileSync(join(lightAttempt(codex), 'light', 'light.json'), 'utf8')),
+    { runtime: 'codex', model: 'gpt-6.1-terra' });
+  for (const peer of ['primary', 'supplemental']) {
+    assert.ok(!existsSync(join(lightAttempt(codex), peer)), `the light attempt holds a ${peer} folder`);
+  }
+
+  // Each Claude launch's argv is recorded, since the Full supplemental and the light seat share one agent name.
+  const claude = makeFixture('shadow-light-claude');
+  writeFileSync(join(claude.bin, 'claude-seat.cjs'), FAKE_CLAUDE);
+  writeFileSync(join(claude.bin, 'claude'), `#!/usr/bin/env node
+require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_MARKS, 'claude-argv.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');
+require('./claude-seat.cjs');
+`);
+  chmodSync(join(claude.bin, 'claude'), 0o755);
+  mkdirSync(join(claude.repo, '.claude', 'agents'));
+  writeFileSync(join(claude.repo, '.claude', 'agents', 'reviewer-supplemental.md'),
+    '---\nname: reviewer-supplemental\nmodel: sonnet\neffort: medium\n---\nSynthetic supplemental reviewer charter.\n');
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'add', '.claude/agents'],
+    { cwd: claude.repo, env: cleanEnv() });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'claude seat'],
+    { cwd: claude.repo, env: cleanEnv() });
+  const claudeRun = runCommand(claude, pairArgs(claude, '--writer', 'codex', '--seats', 'both', '--shadow-light'));
+  const argvs = marked(claude, 'claude-argv.jsonl')
+    ? readFileSync(join(claude.marks, 'claude-argv.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+  assert.equal(argvs.length, 3, `the Full pair and the light seat each launch once\n${claudeRun.stdout}${claudeRun.stderr}`);
+  assert.ok(argvs.some((argv) => argv[argv.indexOf('--agent') + 1] === 'reviewer-supplemental' && argv[argv.indexOf('--model') + 1] === 'sonnet'),
+    JSON.stringify(argvs));
+
+  const luna = makeFixture('shadow-light-luna', { supplemental: 'name = "reviewer-supplemental"\nmodel = "gpt-6-luna"\n'
+    + 'model_reasoning_effort = "medium"\nsandbox_mode = "read-only"\ndeveloper_instructions = "Synthetic supplemental reviewer charter."\n' });
+  const refused = runCommand(luna, pairArgs(luna, '--writer', 'claude', '--seats', 'both', '--shadow-light'));
+  refusedBeforeLaunch(luna, refused, /gpt-6-luna/);
+  assert.match(refused.stderr, /gpt-6\.1-terra/);
+  assert.ok(!existsSync(dirname(lightAttempt(luna))), 'a refused run left a light-shadow folder');
 });
 
 // new behaviour: card #250's paired-review stop: in a job worktree of a Home's enrolled clone, a reviewer launched there
