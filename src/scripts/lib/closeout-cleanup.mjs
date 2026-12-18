@@ -851,7 +851,7 @@ export function sweepReport(result) {
  */
 
 /** @typedef {{ local?: ReturnType<typeof heldSingle> | ReturnType<typeof failure>, native?: 'retired' | { held: string } }} SweepCardOutcome */
-/** @typedef {{ liveStopAllowed: (record: unknown, runtime: 'claude' | 'codex') => boolean, print: (line: string) => void }} CleanupWake */
+/** @typedef {{ liveStopAllowed: (record: unknown, witness: { runtime: 'claude' | 'codex', sessionId?: string }, selector: { cls?: string } | undefined) => (() => void) | undefined, print: (line: string) => void }} CleanupWake */
 /** @typedef {{ root: string, project?: string, authorize: () => Promise<void>, liveStopAllowed: CleanupWake['liveStopAllowed'] }} SweepSelection */
 /** @typedef {CleanupWake & Pick<SweepSelection, 'authorize'>} SweepWake */
 

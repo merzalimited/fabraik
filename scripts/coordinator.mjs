@@ -409,7 +409,7 @@ async function main(args) {
     if (options.command === 'sweep') {
       const git = defaultRunner(gitExecutable(), 'git.exe', { env: gitEnvironment() });
       return await sweepCoordinator({ root: process.cwd(), project: options.project, git,
-        herdrApp: herdrCommand('herdr-app', 5_000), hc: herdrCommand('hc', 5_000), parent: process.env.HC_TERMINAL_ID, print });
+        herdrApp: herdrCommand('herdr-app', 5_000), hc: herdrCommand('hc', 5_000), parent: process.env.HC_TERMINAL_ID, print, proveCodexProcess: proveCodexRecord });
     }
     const chooser = options.command === 'open' && options.login === undefined;
     const repository = repositoryRoot();
