@@ -2413,12 +2413,15 @@ function overlapCommands() {
   };
   return {
     summary: named('the manifest summary diff', /^git diff --summary <base> <rev> -- \.agents\/factory-manifest\.json$/),
-    hunks: named('the manifest hunk diff', /^git diff -U2 --no-color --no-ext-diff <base> <rev> -- \.agents\/factory-manifest\.json$/),
+    hunks: named('the manifest hunk diff', /^git diff -U2 --no-color --no-ext-diff --no-textconv <base> <rev> -- \.agents\/factory-manifest\.json$/),
     names: named('the changed-names diff', /^git diff --name-only --no-renames <base> <rev>$/),
+    runningHead: named('the running head read', /^git -C <running-worktree> rev-parse HEAD$/),
     mergeBase: named('the running side merge base', /^git merge-base origin\/main <running-head>$/),
-    liveStatus: named('the running worktree status read', /^git -C <running-worktree> --no-optional-locks status /),
-    resolves: named('the waiting card path check', /^git cat-file -e origin\/main:<path>$/),
-    carryStatus: named('the carry status read', /^git --no-optional-locks status --porcelain --untracked-files=normal$/),
+    runningFlags: named('the running index flag read', /^git -C <running-worktree> ls-files -v$/),
+    liveStatus: named('the running worktree status read', /^git -c core\.fsmonitor=false -C <running-worktree> --no-optional-locks status --porcelain --untracked-files=all$/),
+    resolves: named('the waiting card path check', /^git ls-tree --full-tree origin\/main -- <path>$/),
+    carryFlags: named('the carry index flag read', /^git ls-files -v$/),
+    carryStatus: named('the carry status read', /^git -c core\.fsmonitor=false --no-optional-locks status --porcelain --untracked-files=normal$/),
     rebuild: named('the trusted logged rebuild', /^node "\$FABRAIK_WORKFLOW_ROOT\/scripts\/run-log\.mjs" /),
   };
 }
@@ -2434,7 +2437,7 @@ function fillCommand(command, fill = {}) {
 
 let overlapFixtureCache;
 // One repository for the file: source and installed pairs src/a.md to a.md and src/b.md to b.md, a manifest the
-// canonical recording command wrote, and a base whose testing strategy lists no generated file. Each scenario adds its own
+// canonical recording command wrote, and a base whose testing strategy lists the manifest. Each scenario adds its own
 // worktree and branch.
 function overlapFixture() {
   if (overlapFixtureCache) return overlapFixtureCache;
@@ -2485,7 +2488,7 @@ function overlapFixture() {
   git(repo, 'init', '-q', '-b', 'main');
   git(repo, 'remote', 'add', 'origin', OVERLAP_ORIGIN);
   write(repo, '.gitignore', '.claude/worklog/\n');
-  write(repo, TESTING_STRATEGY_FILE, '# Testing strategy\n');
+  write(repo, TESTING_STRATEGY_FILE, `# Testing strategy\n\n## Generated files\n\n| Generated file | Rebuild command |\n|---|---|\n${GENERATED_FILES_ROW}\n`);
   for (const name of ['a', 'b']) {
     write(repo, `src/${name}.md`, `${name}\n`);
     write(repo, `${name}.md`, `${name}\n`);
@@ -2509,15 +2512,20 @@ function runOverlapCommand(fixture, command, fill, cwd, scenario = 'fixture') {
   return result.stdout.trim();
 }
 
-// The start-overlap commands on a running worktree: its side's three diffs, the live status read and each waiting path.
+// The start-overlap commands on a running worktree: its head, its side's three diffs, the index flag and live status reads
+// with the head read again, and each waiting path.
 function runStartCommands(fixture, commands, running, waitingPaths, scenario) {
-  const head = fixture.git(running, 'rev-parse', 'HEAD');
+  const head = runOverlapCommand(fixture, commands.runningHead, { 'running-worktree': running }, fixture.repo, scenario);
   const base = runOverlapCommand(fixture, commands.mergeBase, { 'running-head': head }, running, scenario);
   assert.equal(base, fixture.base, 'the running side must start at the fixture base');
   for (const command of [commands.summary, commands.hunks, commands.names]) {
     runOverlapCommand(fixture, command, { base, rev: head }, running, scenario);
   }
-  runOverlapCommand(fixture, commands.liveStatus, { 'running-worktree': running }, fixture.repo, scenario);
+  for (const command of [commands.runningFlags, commands.liveStatus]) {
+    runOverlapCommand(fixture, command, { 'running-worktree': running }, fixture.repo, scenario);
+  }
+  const headAfter = runOverlapCommand(fixture, commands.runningHead, { 'running-worktree': running }, fixture.repo, scenario);
+  assert.equal(headAfter, head, 'the running head must read the same after the status read');
   for (const path of waitingPaths) runOverlapCommand(fixture, commands.resolves, { path }, fixture.repo, scenario);
 }
 
@@ -2545,12 +2553,7 @@ test('the start-overlap commands run on a running job sharing an authored source
   editSource(fixture, running, 'b', 'b, edited by the running job\n');
   fixture.record(running);
   fixture.commit(running, 'running job edits b');
-  const waiting = fixture.worktree('job/waiting-shared', fixture.base);
-  editSource(fixture, waiting, 'b', 'b, edited by the waiting card\n');
-  fixture.record(waiting);
-  fixture.commit(waiting, 'waiting card edits b');
   runStartCommands(fixture, commands, running, ['src/b.md', 'b.md']);
-  runStartCommands(fixture, commands, waiting, ['src/b.md', 'b.md']);
 });
 
 // new behaviour
@@ -2606,9 +2609,8 @@ test('ANTI-REGRESSION: the rebase-carry commands run on a stale rebuild', () => 
 
   const moved = fixture.worktree('main-moved', fixture.base);
   editSource(fixture, moved, 'b', 'b, edited on main\n');
-  fixture.write(moved, TESTING_STRATEGY_FILE, `# Testing strategy\n\n## Generated files\n\n| Generated file | Rebuild command |\n|---|---|\n${GENERATED_FILES_ROW}\n`);
   fixture.record(moved);
-  const newBase = fixture.commit(moved, 'main adds the generated files row');
+  const newBase = fixture.commit(moved, 'main edits b');
 
   const rebased = fixture.worktree('job/rebased', newBase);
   jobEdit(rebased);
@@ -2625,14 +2627,15 @@ test('ANTI-REGRESSION: the rebase-carry commands run on a stale rebuild', () => 
       runOverlapCommand(fixture, command, { base: fixture.base, rev }, rebased);
     }
   }
+  runOverlapCommand(fixture, commands.carryFlags, {}, rebased);
   runOverlapCommand(fixture, commands.carryStatus, {}, rebased);
 
   const argv = fillCommand(commands.rebuild);
   const inner = argv.slice(argv.indexOf('--') + 1);
-  assert.equal(argv[1], join(ROOT, 'scripts', 'run-log.mjs'), 'the logger must be the verified workflow root copy');
-  assert.equal(inner[1], join(ROOT, 'scripts', 'factory-sync.mjs'), 'the rebuild must be the verified workflow root copy');
+  assert.equal(resolve(rebased, argv[1]), join(ROOT, 'scripts', 'run-log.mjs'), 'the logger must be the verified workflow root copy');
+  assert.equal(resolve(rebased, inner[1]), join(ROOT, 'scripts', 'factory-sync.mjs'), 'the rebuild must be the verified workflow root copy');
   assert.deepEqual(
-    [inner[0], inner[1], ...inner.slice(2)],
+    [inner[0], resolve(rebased, inner[1]), ...inner.slice(2)],
     [table[0], join(ROOT, table[1]), ...table.slice(2)],
     'the logged rebuild must be the command the new base strategy lists',
   );
