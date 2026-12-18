@@ -128,7 +128,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   review not requested, on tier grounds or because the add-on is off, is neither `UNAVAILABLE` nor a clean review.
 - **Finding bar.** A candidate is true only where evidence shows the change causes a concrete wrong action, a wrong
   result or a broken written rule; a false one goes in `dismissed` with its reason. A true one is a finding where the
-  floor or the materiality bar makes it one, and is otherwise advisory.
+  floor or the materiality bar makes it one, or where it is dead or unreachable code or an orphaned import the change adds, and is otherwise advisory.
   - **Floor**, whatever the likelihood: security, authentication, authorization, privacy, secret custody, a guard
     loosening, money, billing or payments, data loss, silent corruption, an honesty invariant (a wrong or uncomputed
     number shown as real), a broken acceptance criterion of the card, or a part whose `Undo:` is hard or on a
@@ -144,7 +144,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     as a damaged older record, is work beyond the card unless the card or the local coding standards name it;
     accepting such a record as valid is a true finding.
 - **Repair.** For paired dispatches, wait for the `cross-review` barrier before settling findings. Deduplicate and prove or refute
-  the findings. Each item keeps its seat's bucket: a verdict that misfiles one against the **Finding bar** is malformed and rerun on the same frozen inputs. An advisory item starts no repair, pass, plan revision or deferral, counts in no review-line field and is not **Not done**; the pull request Summary lists it under `**Accepted trade-offs**`, or a `Backlog` card takes it. A finding the floor names is never deferred, as the **Repair stop** says. In a repository other than the canonical one the manifest names, a true finding whose only fix changes
+  the findings. A false item in any bucket is dismissed with its reason, as below. A true item keeps its seat's bucket, so the session never downgrades a finding itself: a verdict that files a true item in the wrong bucket against the **Finding bar** is malformed and rerun on the same frozen inputs. An advisory item starts no repair, pass, plan revision or deferral, counts in no review-line field and is not **Not done**; the pull request Summary lists it under `**Accepted trade-offs**`, or a `Backlog` card takes it. A finding the floor names is never deferred, as the **Repair stop** says. In a repository other than the canonical one the manifest names, a true finding whose only fix changes
   a shared file's released bytes, never a seat value the seat settings file names or `AGENTS.md` outside its shared
   region, is filed in the canonical repository where the session can file it, as `to-tickets` step 6 says for a card
   for another repository, or matched to an open card there that already holds it, and what the session writes there
@@ -152,7 +152,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   private detail. The finding is an upstream finding where that card is on the canonical repository's board, a receipt
   of `check` at the final head that names no `--target` other than `.` reads `tree=clean` and reports the drift category
   healthy, and nothing else the pull request changes causes the finding or relies on what it breaks. It is never an
-  upstream finding where the file, merged at the final head, would harm this repository under the settings in force when
+  upstream finding where the **Finding bar**'s floor names it, or where the file, merged at the final head, would harm this repository under the settings in force when
   it merges, with no further fault, such as by exposing its secrets, bypassing its checks or refusing its valid
   delivery; where the head moves after the review, the session judges this again at the final head before pushing it. An
   upstream finding is settled and holds no merge: the Review findings block names its card's link, no count of the

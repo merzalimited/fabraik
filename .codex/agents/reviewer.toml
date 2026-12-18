@@ -64,7 +64,7 @@ Lenses:
    detector + advisory + test; a security/privacy/honesty fix has a named anti-regression test in the same change.
 3. **Code-quality bar**: no dead or unreachable code, redundant guards, duplicated logic, or orphaned imports. For dead
    or unreachable code and orphaned imports the deciding question is **"is it TRUE?"**, not "does it change runtime?";
-   every other candidate meets the **Finding bar** or goes under `advisory`. Judge structure against
+   every other true candidate meets the **Finding bar** or goes under `advisory`. Judge structure against
    `docs/CODING-STANDARDS.md`; skip anything ESLint already enforces.
    Then match the diff against the code-smell baseline: Fowler's smells (*Refactoring*, chapter 3) as the
    `code-review` skill of mattpocock/skills carries them at commit 5b15a47f2d7150f545fbcacbfe381787fc0230dc. A smell is
