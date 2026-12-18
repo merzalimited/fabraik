@@ -1993,6 +1993,20 @@ test('subprocess wire proof: paired seat enforcement from fetched main, outage s
   assert.match(heldByFail.stderr, /failing probe/);
 });
 
+// existing behaviour: card #352 S4e: a light shadow seat under `<branch>-light-shadow/` never satisfies a required review seat.
+test('ANTI-REGRESSION job-evidence: a light seat never satisfies a required review seat', () => {
+  const { dir, base, head } = makeGitFixture('light-shadow-not-required');
+  writeValidReviewAttempt(dir, { base, head, attempt: 'r1', seats: ['primary', 'supplemental'] });
+  const attemptDir = join(dir, '.claude', 'worklog', 'job/1203-cross-review', 'r1');
+  const lightDir = join(dir, '.claude', 'worklog', 'job/1203-light-shadow', 'r1', 'light');
+  mkdirSync(lightDir, { recursive: true });
+  cpSync(join(attemptDir, 'supplemental'), lightDir, { recursive: true });
+  rmSync(join(attemptDir, 'supplemental'), { recursive: true, force: true });
+  const owed = runFixtureCli(dir, ['--review-attempt', 'r1', '--codex-native-verified']);
+  assert.equal(owed.status, EXIT_OWED);
+  assert.match(owed.stdout, /missing required reviewer-supplemental seat/);
+});
+
 // A Home with a coordinated clone `enrolled` and one job worktree on it, each repository holding its settings on its
 // fetched main.
 /** @param {import('node:test').TestContext} t @param {string} prefix @param {{ home: object, clone: object }} settings */
