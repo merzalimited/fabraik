@@ -1183,7 +1183,7 @@
     },
     {
       "path": ".codex/hooks/block-unsafe-git.mjs",
-      "sha256": "634b2498330d75ae50eeafb92345049cd4cf2a8d415be10f41794e5492cce5d0"
+      "sha256": "8cf2c30be25b334b8d25144a426ff16effd9cfca0de23bd3adb5a7e2f6194dd3"
     },
     {
       "path": ".codex/hooks/check-builder-handoff.mjs",
@@ -1841,7 +1841,7 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "4e03a5f06d5d7cf9d34cc95fc836d97f20799cd5f99bebdb5c9e409a457514ef"
+      "sha256": "bfacdca345ce3fff514a5ba95def771a3db2fe1fafc74859ac78c5e9904fd922"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
@@ -1909,7 +1909,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "6ebeeff4eb29b0f92fc4df4cd00c33b2aa752f903d9ed2bea34d356095dd7862"
+      "sha256": "58ad3a18d614282ad88bedfca9790ba94c3ec2ab88561610ced00fda00584782"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",

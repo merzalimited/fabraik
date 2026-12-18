@@ -83,6 +83,9 @@ export const LOCAL_HERDR_TERMINAL = /^t[1-9][0-9bcdfghjkmnpqrstvwxyz]*$/;
 export const CLAUDE_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // A Codex root thread ID is a canonical UUID of version 1 to 8.
 export const CODEX_ROOT_THREAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// The environment variable a read-only seat launch sets to its seat; the Codex git guard holds such a process to the
+// restricted floor without reading its terminal.
+export const SEAT_ROLE_ENV = 'FABRAIK_SEAT_ROLE';
 
 const HERDR_PATHS = [
   '.agents/herdr/',
