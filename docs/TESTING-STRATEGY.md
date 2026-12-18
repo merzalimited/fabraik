@@ -404,6 +404,15 @@ non-GitHub tracker. Each omitted profile keeps its acceptance checks and emits `
 Repository-specific choices are adopted from local measurement, not from external publication, and local evidence
 wins on conflict.
 
+## Generated files
+
+A file listed here is rebuilt by its command and never edited by hand. The rebase carry in `resume`'s delivery
+reference reads this table on the new base.
+
+| Generated file | Rebuild command |
+|---|---|
+| `.agents/factory-manifest.json` | `node scripts/factory-sync.mjs --write` |
+
 ## 7. What this authority does not do
 
 It sets no coverage target and no test quota, imposes no universal red-green-refactor sequence, and adds no hard

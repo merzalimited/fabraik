@@ -2389,6 +2389,260 @@ test('Git permits job branch deletion only after its linked worktree is removed'
   }
 });
 
+// Independent oracle for the delivery reference's "Generated manifest overlap" commands: Git and node run each command the
+// subsection names verbatim, on repositories whose histories this file builds by hand. Each test extracts its commands from
+// the installed reference, fills their placeholders and asserts exit 0; the rule's verdicts are judged by review, never here.
+// Recurring cost: one disposable repository for the file, about sixty Git subprocesses and one logged rebuild.
+// Remove with the rule's commands.
+const MANIFEST_FILE = '.agents/factory-manifest.json';
+const OVERLAP_ORIGIN = 'https://github.com/example-owner/example-repo.git';
+const OVERLAP_WRONG_DIGEST = 'f'.repeat(64);
+const TESTING_STRATEGY_FILE = 'docs/TESTING-STRATEGY.md';
+const GENERATED_FILES_ROW = '| `.agents/factory-manifest.json` | `node scripts/factory-sync.mjs --write` |';
+
+// Every command the subsection names, as the code span the installed reference holds; a missing one fails here.
+function overlapCommands() {
+  const reference = readFileSync(resolve(ROOT, RESUME_REFERENCES, 'deliver.md'), 'utf8');
+  const section = reference.match(/^### Generated manifest overlap\n([\s\S]*?)(?=^#{1,3} )/m)?.[1];
+  assert.ok(section, 'deliver.md must hold a "Generated manifest overlap" subsection that names the commands');
+  const spans = [...section.replace(/\s+/g, ' ').matchAll(/`([^`]+)`/g)].map(([, span]) => span);
+  const named = (what, pattern) => {
+    const span = spans.find((candidate) => pattern.test(candidate));
+    assert.ok(span, `the Generated manifest overlap subsection must name ${what}`);
+    return span;
+  };
+  return {
+    summary: named('the manifest summary diff', /^git diff --summary <base> <rev> -- \.agents\/factory-manifest\.json$/),
+    hunks: named('the manifest hunk diff', /^git diff -U2 --no-color --no-ext-diff --no-textconv <base> <rev> -- \.agents\/factory-manifest\.json$/),
+    names: named('the changed-names diff', /^git diff --name-only --no-renames <base> <rev>$/),
+    runningHead: named('the running head read', /^git -C <running-worktree> rev-parse HEAD$/),
+    mergeBase: named('the running side merge base', /^git merge-base origin\/main <running-head>$/),
+    runningFlags: named('the running index flag read', /^git -C <running-worktree> ls-files -v$/),
+    liveStatus: named('the running worktree status read', /^git -c core\.fsmonitor=false -C <running-worktree> --no-optional-locks status --porcelain --untracked-files=all$/),
+    resolves: named('the waiting card path check', /^git ls-tree --full-tree origin\/main -- <path>$/),
+    carryFlags: named('the carry index flag read', /^git ls-files -v$/),
+    carryStatus: named('the carry status read', /^git -c core\.fsmonitor=false --no-optional-locks status --porcelain --untracked-files=normal$/),
+    rebuild: named('the trusted logged rebuild', /^node "\$FABRAIK_WORKFLOW_ROOT\/scripts\/run-log\.mjs" /),
+  };
+}
+
+// Splits a command into words, keeping a double-quoted word whole, and fills its placeholders; ROOT stands in for
+// the verified workflow root.
+function fillCommand(command, fill = {}) {
+  const argv = [...command.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, bare]) => quoted ?? bare).map((word) =>
+    Object.entries(fill).reduce((text, [name, value]) => text.replaceAll(`<${name}>`, value), word).replaceAll('$FABRAIK_WORKFLOW_ROOT', ROOT));
+  for (const word of argv) assert.doesNotMatch(word, /<[^>]+>/, `unfilled placeholder in \`${command}\``);
+  return argv;
+}
+
+let overlapFixtureCache;
+// One repository for the file: source and installed pairs src/a.md to a.md and src/b.md to b.md, a manifest the
+// canonical recording command wrote, and a base whose testing strategy lists the manifest. Each scenario adds its own
+// worktree and branch.
+function overlapFixture() {
+  if (overlapFixtureCache) return overlapFixtureCache;
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-manifest-overlap-')));
+  process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir, 'repo');
+  const env = {
+    ...gitEnvironment(),
+    ...MARKS_OFF,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Workflow Contract Test',
+    GIT_AUTHOR_EMAIL: 'contract-test@workflow.invalid',
+    GIT_COMMITTER_NAME: 'Workflow Contract Test',
+    GIT_COMMITTER_EMAIL: 'contract-test@workflow.invalid',
+  };
+  const execute = (argv, cwd) => spawnSync(argv[0], argv.slice(1), { cwd, env, encoding: 'utf8' });
+  const run = (cwd, file, args) => {
+    const result = execute([file, ...args], cwd);
+    assert.equal(result.status, 0, `${file} ${args.join(' ')} failed: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  const git = (cwd, ...args) => run(cwd, 'git', args);
+  const write = (cwd, name, text) => {
+    mkdirSync(dirname(join(cwd, name)), { recursive: true });
+    writeFileSync(join(cwd, name), text);
+  };
+  const record = (cwd) => run(cwd, process.execPath, [join(ROOT, 'scripts', 'factory-sync.mjs'), '--write']);
+  const commit = (cwd, message) => {
+    git(cwd, 'add', '-A');
+    git(cwd, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message);
+    return git(cwd, 'rev-parse', 'HEAD');
+  };
+  const editManifest = (cwd, edit) => {
+    const path = join(cwd, MANIFEST_FILE);
+    const manifest = JSON.parse(readFileSync(path, 'utf8'));
+    edit(manifest);
+    writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
+  };
+  let worktrees = 0;
+  const worktree = (branch, from) => {
+    const path = join(dir, `worktree-${++worktrees}`);
+    git(repo, 'worktree', 'add', '-q', '-b', branch, path, from);
+    return path;
+  };
+
+  mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'remote', 'add', 'origin', OVERLAP_ORIGIN);
+  write(repo, '.gitignore', '.claude/worklog/\n');
+  write(repo, TESTING_STRATEGY_FILE, `# Testing strategy\n\n## Generated files\n\n| Generated file | Rebuild command |\n|---|---|\n${GENERATED_FILES_ROW}\n`);
+  for (const name of ['a', 'b']) {
+    write(repo, `src/${name}.md`, `${name}\n`);
+    write(repo, `${name}.md`, `${name}\n`);
+  }
+  write(repo, MANIFEST_FILE, JSON.stringify({
+    canonical: 'example-owner/example-repo',
+    entries: ['a.md', 'b.md'].map((path) => ({ path, sha256: '0'.repeat(64) })),
+  }));
+  record(repo);
+  const base = commit(repo, 'baseline');
+  git(repo, 'update-ref', 'refs/remotes/origin/main', base);
+  overlapFixtureCache = { repo, base, execute, git, write, record, commit, editManifest, worktree };
+  return overlapFixtureCache;
+}
+
+// Runs one filled command and asserts exit 0.
+function runOverlapCommand(fixture, command, fill, cwd, scenario = 'fixture') {
+  const argv = fillCommand(command, fill);
+  const result = fixture.execute(argv, cwd);
+  assert.equal(result.status, 0, `${scenario}: \`${argv.join(' ')}\` failed: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+// The start-overlap commands on a running worktree: its head, its side's three diffs, the index flag and live status reads
+// with the head read again, and each waiting path.
+function runStartCommands(fixture, commands, running, waitingPaths, scenario) {
+  const head = runOverlapCommand(fixture, commands.runningHead, { 'running-worktree': running }, fixture.repo, scenario);
+  const base = runOverlapCommand(fixture, commands.mergeBase, { 'running-head': head }, running, scenario);
+  assert.equal(base, fixture.base, 'the running side must start at the fixture base');
+  for (const command of [commands.summary, commands.hunks, commands.names]) {
+    runOverlapCommand(fixture, command, { base, rev: head }, running, scenario);
+  }
+  for (const command of [commands.runningFlags, commands.liveStatus]) {
+    runOverlapCommand(fixture, command, { 'running-worktree': running }, fixture.repo, scenario);
+  }
+  const headAfter = runOverlapCommand(fixture, commands.runningHead, { 'running-worktree': running }, fixture.repo, scenario);
+  assert.equal(headAfter, head, 'the running head must read the same after the status read');
+  for (const path of waitingPaths) runOverlapCommand(fixture, commands.resolves, { path }, fixture.repo, scenario);
+}
+
+const editSource = (fixture, worktree, name, text) => {
+  fixture.write(worktree, `src/${name}.md`, text);
+  fixture.write(worktree, `${name}.md`, text);
+};
+
+// new behaviour
+test('the start-overlap commands run on a disjoint hash-only running job', () => {
+  const commands = overlapCommands();
+  const fixture = overlapFixture();
+  const running = fixture.worktree('job/running-disjoint', fixture.base);
+  editSource(fixture, running, 'a', 'a, edited by the running job\n');
+  fixture.record(running);
+  fixture.commit(running, 'running job edits a');
+  runStartCommands(fixture, commands, running, ['src/b.md', 'b.md']);
+});
+
+// new behaviour
+test('the start-overlap commands run on a running job sharing an authored source', () => {
+  const commands = overlapCommands();
+  const fixture = overlapFixture();
+  const running = fixture.worktree('job/running-shared', fixture.base);
+  editSource(fixture, running, 'b', 'b, edited by the running job\n');
+  fixture.record(running);
+  fixture.commit(running, 'running job edits b');
+  runStartCommands(fixture, commands, running, ['src/b.md', 'b.md']);
+});
+
+// new behaviour
+test('ANTI-REGRESSION: the start-overlap commands run on structural manifest changes', () => {
+  const commands = overlapCommands();
+  const fixture = overlapFixture();
+  const variants = {
+    'an added entry': (worktree) => {
+      editSource(fixture, worktree, 'c', 'c\n');
+      fixture.editManifest(worktree, (manifest) => manifest.entries.push({ path: 'c.md', sha256: createHash('sha256').update('c\n').digest('hex') }));
+      return true;
+    },
+    'an empty seatDefaults key': (worktree) => {
+      fixture.editManifest(worktree, (manifest) => { manifest.seatDefaults = {}; });
+      return true;
+    },
+    'manifest mode 100755': (worktree) => {
+      chmodSync(join(worktree, MANIFEST_FILE), 0o755);
+      fixture.git(worktree, 'update-index', '--chmod=+x', MANIFEST_FILE);
+      return true;
+    },
+    'an installed-only digest': (worktree) => {
+      fixture.write(worktree, 'a.md', 'a, edited without its source\n');
+      fixture.record(worktree);
+      return true;
+    },
+    'a pending value': (worktree) => {
+      fixture.editManifest(worktree, (manifest) => { manifest.entries[0].sha256 = 'pending'; });
+      return true;
+    },
+    'an uncommitted manifest edit in the running worktree': (worktree) => {
+      fixture.editManifest(worktree, (manifest) => { manifest.entries[0].sha256 = OVERLAP_WRONG_DIGEST; });
+      return false;
+    },
+  };
+  Object.entries(variants).forEach(([label, change], index) => {
+    const running = fixture.worktree(`job/running-structural-${index}`, fixture.base);
+    if (change(running)) fixture.commit(running, label);
+    runStartCommands(fixture, commands, running, ['src/a.md', 'a.md'], label);
+  });
+});
+
+// new behaviour
+test('ANTI-REGRESSION: the rebase-carry commands run on a stale rebuild', () => {
+  const commands = overlapCommands();
+  const fixture = overlapFixture();
+  const jobEdit = (worktree) => editSource(fixture, worktree, 'a', 'a, edited by the job\n');
+
+  const receipt = fixture.worktree('job/receipt', fixture.base);
+  jobEdit(receipt);
+  fixture.record(receipt);
+  const receiptHead = fixture.commit(receipt, 'job edits a');
+
+  const moved = fixture.worktree('main-moved', fixture.base);
+  editSource(fixture, moved, 'b', 'b, edited on main\n');
+  fixture.record(moved);
+  const newBase = fixture.commit(moved, 'main edits b');
+
+  const rebased = fixture.worktree('job/rebased', newBase);
+  jobEdit(rebased);
+  fixture.record(rebased);
+  fixture.editManifest(rebased, (manifest) => { manifest.entries.find(({ path }) => path === 'a.md').sha256 = OVERLAP_WRONG_DIGEST; });
+  fixture.commit(rebased, 'job head with a stale manifest digest');
+
+  const row = fixture.git(fixture.repo, 'show', `${newBase}:${TESTING_STRATEGY_FILE}`).match(/^\| `\.agents\/factory-manifest\.json` \| `([^`]+)` \|$/m);
+  assert.ok(row, 'the new base testing strategy must list the manifest rebuild command');
+  const table = fillCommand(row[1]);
+
+  for (const rev of [newBase, receiptHead]) {
+    for (const command of [commands.summary, commands.hunks, commands.names]) {
+      runOverlapCommand(fixture, command, { base: fixture.base, rev }, rebased);
+    }
+  }
+  runOverlapCommand(fixture, commands.carryFlags, {}, rebased);
+  runOverlapCommand(fixture, commands.carryStatus, {}, rebased);
+
+  const argv = fillCommand(commands.rebuild);
+  const inner = argv.slice(argv.indexOf('--') + 1);
+  assert.equal(resolve(rebased, argv[1]), join(ROOT, 'scripts', 'run-log.mjs'), 'the logger must be the verified workflow root copy');
+  assert.equal(resolve(rebased, inner[1]), join(ROOT, 'scripts', 'factory-sync.mjs'), 'the rebuild must be the verified workflow root copy');
+  assert.deepEqual(
+    [inner[0], resolve(rebased, inner[1]), ...inner.slice(2)],
+    [table[0], join(ROOT, table[1]), ...table.slice(2)],
+    'the logged rebuild must be the command the new base strategy lists',
+  );
+  runOverlapCommand(fixture, commands.rebuild, {}, rebased);
+  runOverlapCommand(fixture, commands.carryStatus, {}, rebased);
+});
+
 // `git worktree remove` deletes ignored files without refusing, so each status read that precedes one must list them.
 test('every worktree status read in closeout also lists ignored files', () => {
   const references = '.agents/skills/closeout/references';
