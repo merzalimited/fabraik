@@ -50,7 +50,7 @@ import { SCRIPTS, COMMAND, OFF_LINUX, OID, settingsText, gitFor, ROOT, space, wi
   committedRoot, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT, keptLabels, keptTerminal, pinGit, LANE_CONTRACT, writable, pinnedRoot, pinMark,
   WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, BOUND_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord, CAP_LOCK_URL, externalLockProbe, wireFixture,
   DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, DELIVERY_FIELDS, READY, OPEN_PR, deliveryWorld, nodeProcessFixture,
-  WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
+  WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS, codexProcessProof } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
 
 const NO_EXTENSIONLESS_FAKES = process.platform === 'win32' && 'the fixture\'s fake git and hc are extensionless #! scripts on a colon-separated PATH, which Windows cannot run';
@@ -4013,19 +4013,6 @@ const assertNoHookSetting = (runs, label) => {
 
 const nativeArgv = (command) => command.slice(command.indexOf('--') + 1);
 const codex = liveRecord({ foreground: 'codex', argv: ['codex', '--no-daemon'], status: { state: 'working' }, foregroundPid: 100 });
-// A stand-in for the native Codex process proof: it records each call's record address, thread and Codex home, and throws once
-// it has passed `passes` calls.
-const codexProcessProof = (passes = Infinity) => {
-  /** @type {{ address: unknown, thread: unknown, codexHome: unknown }[]} */
-  const calls = [];
-  /** @param {{ native?: { address?: unknown }, thread?: unknown, codexHome?: unknown }} proof */
-  const prove = ({ native, thread, codexHome }) => {
-    calls.push({ address: native?.address, thread, codexHome });
-    if (calls.length > passes) throw new Error('the native Codex process could not be proven');
-    return () => {};
-  };
-  return { calls, prove };
-};
 /** @param {boolean} [restart] @param {[string, string][]} [tabs] @param {{ branches?: number[], pages?: unknown }} [tracker] */
 const codexJobFixture = (restart = false, tabs = [['tbjob5', 'job 5']], {
   branches = restart ? [5] : [],

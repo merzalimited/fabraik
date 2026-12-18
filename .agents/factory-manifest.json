@@ -1561,7 +1561,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "de42a127501f8bff520256d4b31d26108e52578270344a3168aed62dc00aa6d3"
+      "sha256": "8000a773221739d7ccc11015827b2bbf00f1d95e324f16085efcbfeb4bf0bf16"
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
@@ -1569,11 +1569,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "8edc7c75571b21b795b86d09b5428dc3f5bf3ea53076a5c6fbaa75dc5b9ee971"
+      "sha256": "3d7c4810ed7af8f4827943187daef9be5c8dbeb543bfaf6e6671c384d318150f"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "1b0aa44b808fa04c441f42d489ed4bb79921b5fc69acc013cc945be152ff6563"
+      "sha256": "f6beccd04a59a4f81165ad63b08632a9da5a6b2ba675e2d535f755e1f7f993ac"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1637,7 +1637,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "5c49a1326978fc41ec9b357bf677eb1ea323cacdbcf5475e9f339831459e6b29"
+      "sha256": "6a95e2f51e178be92b45894ca1ea34b6407638c1bf15fbddfc0f4be6f09d24cb"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",

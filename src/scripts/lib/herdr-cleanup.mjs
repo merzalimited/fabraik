@@ -384,7 +384,7 @@ function validWakeWitness(witness, scope, card, generation) {
     && generationKey(address, created, parent, folder) === generation;
 }
 
-function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore, verifyAbsent, clear }) {
+export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore, verifyAbsent, clear }) {
   const { terminalAddress: address, runtime } = witness;
   const { placement } = checkpoint;
   const inspect = () => native.inspect(checkpoint, witness);

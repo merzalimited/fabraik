@@ -535,7 +535,7 @@ async function verifySweepCoordinator({ root, herdrApp, hc, parent }) {
       || listed[0].created_ms !== undefined && listed[0].created_ms !== match.terminal.createdMs) throw refuse();
 }
 
-function sweepStopAllowed(raw, runtime) {
+export function sweepStopAllowed(raw, runtime) {
   if (raw?.state !== 'live') return false;
   try {
     const terminal = interpretCoordinatorTerminal(raw.address, raw);
