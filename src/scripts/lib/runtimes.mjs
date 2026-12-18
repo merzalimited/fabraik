@@ -83,6 +83,25 @@ export const LOCAL_HERDR_TERMINAL = /^t[1-9][0-9bcdfghjkmnpqrstvwxyz]*$/;
 export const CLAUDE_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // A Codex root thread ID is a canonical UUID of version 1 to 8.
 export const CODEX_ROOT_THREAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// The environment variable a read-only seat launch sets to its seat; the Codex git guard holds such a process to the
+// restricted floor without reading its terminal.
+export const SEAT_ROLE_ENV = 'FABRAIK_SEAT_ROLE';
+// The variables that tie a process to a job's terminal, run or workflow root; a read-only seat launch clears them.
+export const JOB_IDENTITY_ENV = Object.freeze(['HC_SESSION', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE',
+  'PRE_APPROVED_RUN_SESSION', 'PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO', 'FABRAIK_COORDINATED_JOB',
+  'FABRAIK_COORDINATED_COORDINATOR', 'FABRAIK_WORKFLOW_ROOT', 'CODEX_THREAD_ID']);
+
+/**
+ * A copy of `env` without the job's identity, stamped with the seat it launches.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} seat
+ * @returns {NodeJS.ProcessEnv}
+ */
+export function readOnlySeatEnv(env, seat) {
+  const copy = { ...env, [SEAT_ROLE_ENV]: seat };
+  for (const name of JOB_IDENTITY_ENV) delete copy[name];
+  return copy;
+}
 
 const HERDR_PATHS = [
   '.agents/herdr/',

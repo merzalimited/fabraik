@@ -9,10 +9,10 @@
 import { fileURLToPath } from "node:url";
 import { lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { blockReason } from "../../scripts/lib/unsafe-git.mjs";
+import { READ_ONLY_SEAT, blockReason } from "../../scripts/lib/unsafe-git.mjs";
 import { checkoutContext, homeJobWorktrees } from "../../scripts/lib/checkout-context.mjs";
 import { CODEX_HERDR_BIND, bindCodexHerdrJob, codexCommandForGuard, codexCwdForGuard, homeCodexLaunch, readCodexAppRun, readCodexHerdrDeliveryBinding, readCodexHerdrTerminal } from "../../scripts/lib/codex-hook-adapters.mjs";
-import { treeSettings } from "../../scripts/lib/runtimes.mjs";
+import { SEAT_ROLE_ENV, treeSettings } from "../../scripts/lib/runtimes.mjs";
 
 const operatingRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
@@ -43,12 +43,14 @@ process.stdin.on("end", async () => {
   } catch {
     // A removed session directory leaves an unavailable anchor.
   }
-  const herdr = readCodexHerdrTerminal({ operatingRoot });
-  const connection = herdr ?? readCodexAppRun({ sessionCwd, payload, operatingRoot });
-  let runUnavailable = connection?.runUnavailable;
+  // A read-only seat launch meets the restricted floor without its terminal or run marks being read.
+  const seat = process.env[SEAT_ROLE_ENV] !== undefined;
+  const herdr = seat ? null : readCodexHerdrTerminal({ operatingRoot });
+  const connection = seat ? null : herdr ?? readCodexAppRun({ sessionCwd, payload, operatingRoot });
+  let runUnavailable = seat ? READ_ONLY_SEAT : connection?.runUnavailable;
   const appJob = connection?.kind === "pre-approved" ? { card: connection.card, worktree: connection.worktree } : undefined;
-  const preApprovedStart = connection === null ? process.env.PRE_APPROVED_RUN_SESSION : appJob && connection.runStart;
-  const boundCard = connection === null ? process.env.PRE_APPROVED_RUN_CARD : undefined;
+  const preApprovedStart = seat ? undefined : connection === null ? process.env.PRE_APPROVED_RUN_SESSION : appJob && connection.runStart;
+  const boundCard = seat || connection !== null ? undefined : process.env.PRE_APPROVED_RUN_CARD;
 
   if (payload === undefined) {
     if (runUnavailable) refuse(runUnavailable);
@@ -59,7 +61,7 @@ process.stdin.on("end", async () => {
   }
 
   const cmd = codexCommandForGuard(payload?.tool_input);
-  if (cmd === "" && connection !== null) {
+  if (cmd === "" && (connection !== null || seat)) {
     refuse(runUnavailable ?? "a native app run session is refused a call whose hook payload holds no string command");
   }
   const binding = herdr && (cmd === CODEX_HERDR_BIND || payload?.tool_input?.command === CODEX_HERDR_BIND);
@@ -72,13 +74,13 @@ process.stdin.on("end", async () => {
   if (cmd === "" && preApprovedStart !== undefined) refusePreApproved("is refused a call whose hook payload holds no string command");
   let codexHerdr;
   let observedCheckout;
-  let homeCodex;
-  // A marker lookup that fails counts as a home, so the refusal below still applies.
+  let homeCodex = seat ? { refusal: READ_ONLY_SEAT, worktree: "" } : undefined;
+  // A marker lookup that fails counts as a home, so the floor below still applies.
   const atHome = () => {
     try { return lstatSync(join(operatingRoot, ".agents", "home-projects.json"), { throwIfNoEntry: false }) !== undefined; } catch { return true; }
   };
   if (herdr && !herdr.terminal && herdr.runUnavailable && atHome()) {
-    // At a home, a terminal whose identity cannot be read may be one of its jobs, so it runs nothing.
+    // At a home, a terminal whose identity cannot be read may be one of its jobs, so it meets the restricted floor.
     homeCodex = { refusal: herdr.runUnavailable, worktree: "" };
   } else if (herdr?.terminal && !binding) {
     let launchRefusal = "";
@@ -93,15 +95,16 @@ process.stdin.on("end", async () => {
       if (/** @type {Error} */ (error).cause === "launch") launchRefusal = runUnavailable;
       ({ bound } = /** @type {Error & { bound?: { card: number, project: string } }} */ (error));
     }
-    // A home-launched job runs nothing but its bind without the launch proof, works only in its bound worktree, and
-    // claims and starts only its bound card and project, before and after that worktree exists.
-    if (homeCodexLaunch(herdr.terminal)) homeCodex = { refusal: launchRefusal, worktree: codexHerdr?.worktree ?? "", ...(codexHerdr?.bound ?? bound) };
+    // A home-launched job, or any job at a home, meets the restricted floor without the launch proof; a home-launched job
+    // works only in its bound worktree, and claims and starts only its bound card and project, before and after that
+    // worktree exists.
+    if (homeCodexLaunch(herdr.terminal) || (launchRefusal && atHome())) homeCodex = { refusal: launchRefusal, worktree: codexHerdr?.worktree ?? "", ...(codexHerdr?.bound ?? bound) };
   }
   const reason = blockReason(cmd, checkout, {
     preApproved: (codexHerdr?.runStart ?? preApprovedStart) === undefined ? null : { appJob, boundCard, codexHerdr },
     appRun: Boolean(connection?.kind || codexHerdr),
     runUnavailable,
-    herdrTerminal: Boolean(herdr?.terminal),
+    herdrTerminal: Boolean(herdr?.terminal || homeCodex),
     homeJobs: () => homeJobWorktrees(operatingRoot),
     homeCodex,
   });

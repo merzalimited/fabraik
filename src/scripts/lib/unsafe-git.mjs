@@ -132,17 +132,24 @@
 //                                `checkout` ({ cwd, isRootCheckout(dir), platform }, resolved in
 //                                scripts/lib/checkout-context.mjs); `git switch main`,
 //                                `git branch -d`, pulls, and worktree upkeep stay allowed
-//   any command but the bind, from a Codex job a home launched for an enrolled project
-//                            -> refused until its version 2 binding, labels, launch marks and native
-//                                roster placement are proven, and its branch work above is refused
-//                                unless every directory the walk resolves, after each `cd` and `-C`,
-//                                lies inside the job worktree its checkout proof bound; an unresolved
-//                                directory, --git-dir or --work-tree refuses. Before that worktree
-//                                exists or after, a plainly written board claim or home job startup
-//                                naming another card or project than its binding's is refused, as is a
-//                                repository-job startup; a read-only `--check` claim or
-//                                fifth-argument `--preflight-only` startup is admitted. Judged only
-//                                when the hook passes `homeCodex`
+//   branch work, claims and startups from a Codex job a home launched for an enrolled project
+//                            -> its branch work above is refused unless every directory the walk
+//                                resolves, after each `cd` and `-C`, lies inside the job worktree its
+//                                checkout proof bound; an unresolved directory, --git-dir or
+//                                --work-tree refuses. Before that worktree exists or after, a plainly
+//                                written board claim or home job startup naming another card or
+//                                project than its binding's is refused, as is a repository-job
+//                                startup; a read-only `--check` claim or fifth-argument
+//                                `--preflight-only` startup is admitted. Judged only when the hook
+//                                passes `homeCodex`
+//   a home Codex caller whose identity proof failed, or a read-only seat marked FABRAIK_SEAT_ROLE
+//                            -> the restricted floor: its reads run, while its publish, every claim
+//                                and startup but the read-only forms above, every branch mutation
+//                                (pulls, resets, every clean, `switch main`, branch deletion, renaming,
+//                                copying and upstream changes, a fast-forward or aborted merge, and
+//                                `git worktree add` included) and the owner-only commands are refused; the publish,
+//                                claim, startup and branch refusals name the failed proof. Judged
+//                                when the hook passes `homeCodex` with a non-empty `refusal`
 //
 // The guard is an accident-catcher for an agent's own plainly written tool calls, not a security
 // boundary (AGENTS.md guarantee 1), except where it bounds a command the permission list runs
@@ -225,9 +232,14 @@ const BOOLEAN_FALSE = ['0', 'f', 'F', 'false', 'FALSE', 'False'];
 // under a value the guard did not judge.
 const REASON_PINS = 'gh pr merge names --match-head-commit more than once, and gh merges under the last, which the guard does not judge: name it once, with the full head';
 const NEVER_DELEGATES = 'a Herdr job never turns on Chief delegation: the owner does';
-const REASON_HOME_CODEX_UNPROVEN = "a home's Codex job runs nothing but its bind until its binding, launch marks and native roster placement are proven, so it never claims, starts or works as another job (AGENTS.md guarantee 1)";
 const REASON_HOME_CODEX_WORKTREE = "a home's Codex job commits and does other branch work only in the job worktree it is bound to, with every `cd` and `-C` landing inside it (AGENTS.md guarantee 1)";
+// The refusal the Codex hook gives a process whose environment carries FABRAIK_SEAT_ROLE, as the failed proof that holds
+// it to the restricted floor.
+export const READ_ONLY_SEAT = 'a read-only seat launch, marked FABRAIK_SEAT_ROLE, publishes, claims, starts and branches nothing (AGENTS.md guarantee 1)';
 const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
+
+// A home Codex refusal, naming first the failed proof that holds the caller to the restricted floor, where there is one.
+const homeCodexRefusal = (homeCodex, reason) => (homeCodex.refusal ? `${homeCodex.refusal}: ${reason}` : reason);
 
 // The refusal for a home's Codex job's claim or startup naming another card or project than its binding's, or starting
 // a repository job, judged on the shell words each script receives, at the positions its own argument reader gives them
@@ -236,7 +248,7 @@ const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
 // written: an expansion or substitution, a redirection, a node option before the script, and any other launcher or path
 // spelling of either script are not read, and an unrecognised command is admitted, the known limit of this accident-catcher.
 function foreignStartReason(segments, homeCodex) {
-  const refusal = `a home's Codex job claims and starts only its bound card ${homeCodex.card ?? 'of no binding'} of project ${homeCodex.project || 'of no binding'} (AGENTS.md guarantee 1)`;
+  const refusal = homeCodexRefusal(homeCodex, `a home's Codex job claims and starts only its bound card ${homeCodex.card ?? 'of no binding'} of project ${homeCodex.project || 'of no binding'} (AGENTS.md guarantee 1)`);
   const own = (project, card) => Boolean(homeCodex.project) && project === homeCodex.project && card === String(homeCodex.card);
   for (const words of segments) {
     if (words[0] !== 'node') continue;
@@ -379,10 +391,13 @@ function apiClearsMarker(args) {
 // native classification failed. Either protects the reserved metadata name.
 // `runMarkUnreadable` is the cause where a desktop app session's first message, which may hold a run mark, cannot
 // be read: that session publishes nothing. `herdrTerminal` marks a Codex Herdr job terminal whose binding could not be
-// read: it publishes nothing, as `runUnavailable` says, and still never clears the show-me-first marker.
+// read, or a caller at the restricted floor: it publishes nothing, as `runUnavailable` says, and still never clears the
+// show-me-first marker.
 // `homeJobs` returns the home job worktrees, read only for a home form, and `env` is the environment gh would inherit.
-// `homeCodex` marks a Codex job a home launched for an enrolled project: `refusal` is why its launch proof failed, which
-// refuses every command, and `worktree` is the job worktree its checkout proof bound, '' where that proof failed;
+// `homeCodex` marks a Codex job a home launched for an enrolled project, or a caller the hook holds to the restricted
+// floor: `refusal` is why its identity proof failed, which holds it to that floor, where its reads run and every branch
+// mutation and `git worktree add` are refused, and `worktree` is the job worktree its checkout proof bound, '' where that
+// proof failed;
 // `card` and `project` are its binding's card and enrolled project name, set whether or not the checkout proof held.
 /** @typedef {Omit<import('./merge-evidence.mjs').PublicationOptions, 'pinnedPull' | 'pinnedSource' | 'cwd' | 'repository'> & { start?: string, tracker?: string }} PreApprovedRun */
 /** @typedef {{ path: string, head: string, branch: string, repository: string }} HomeJob */
@@ -399,7 +414,6 @@ export function blockReason(cmd, checkout, {
   homeCodex = undefined, publication = {},
 } = {}) {
   cmd = cmd ?? "";
-  if (homeCodex?.refusal) return `${homeCodex.refusal}: ${REASON_HOME_CODEX_UNPROVEN}`;
   const codexHerdr = preApproved?.codexHerdr;
   const herdrJob = codexHerdr || preApproved?.coordinated;
   // Check submitted text, including quoted paths, without importing the Git-spawning checkout module.
@@ -647,6 +661,7 @@ export function blockReason(cmd, checkout, {
     if (subcommand === 'remove') {
       return forced ? "git worktree remove --force deletes the worktree's uncommitted and untracked changes, and given twice a locked worktree: commit what it holds or discard it on purpose, unlock it if it is locked, then remove it without --force" : '';
     }
+    if (homeCodex?.refusal) return homeCodexRefusal(homeCodex, 'a caller at the restricted floor adds no worktree (AGENTS.md guarantee 1)');
     if (words.some((word) => WORKTREE_RESET.test(word))) {
       return "git worktree add -B resets the branch to the start point when it already exists, dropping the commits only it held: create a new branch with -b instead";
     }
@@ -848,7 +863,7 @@ export function blockReason(cmd, checkout, {
   // taken it, and so does `cd <root>; cd <worktree>; git commit`, because a `;`-chained cd is never
   // known to have succeeded. All are visible and recoverable: chain with `&&`.
   const CD_SEGMENT = /^cd(?:\s+(\S+))?(?:\s|$)/;
-  const GIT_BRANCH_WORK = new RegExp(String.raw`${GIT_START}\s+((?:${GIT_OPT_WITH_ARG}|-\S+\s+)*)(commit|checkout|switch|branch|merge|cherry-pick|revert|rebase|am)(?=\s|$)(.*)$`);
+  const GIT_BRANCH_WORK = new RegExp(String.raw`${GIT_START}\s+((?:${GIT_OPT_WITH_ARG}|-\S+\s+)*)(commit|checkout|switch|branch|merge|cherry-pick|revert|rebase|am|pull|reset|clean)(?=\s|$)(.*)$`);
   const onWindows = checkout?.platform === 'win32';
   const { isAbsolute, resolve, sep } = onWindows ? win32 : posix;
   const relocate = (from, target) => {
@@ -864,6 +879,8 @@ export function blockReason(cmd, checkout, {
     return resolve(from ?? '', path);
   };
   const isBranchWork = (subcommand, args) => {
+    // Pulls, resets and cleans are refused only at the restricted floor, which counts every subcommand but `branch`.
+    if (subcommand === 'pull' || subcommand === 'reset' || subcommand === 'clean') return false;
     const tokens = args.trim().split(/\s+/).filter(Boolean);
     if (subcommand === 'branch') {
       // A revision-taking listing option (`--merged main`, `--contains <sha>`, `--list 'job/*'`) is
@@ -882,6 +899,16 @@ export function blockReason(cmd, checkout, {
     return positional.join(' ') !== 'main'
       || !options.every((token) => /^(?:-q|--quiet|--guess|--no-guess|--progress|--no-progress|--ignore-other-worktrees|--no-ignore-other-worktrees|--recurse-submodules|--no-recurse-submodules)$/.test(token));
   };
+  // At the restricted floor every branch-work invocation counts, pulls, resets and every clean (a dry run included)
+  // among them, except a `git branch` read carrying no delete, rename, copy or upstream option, alone, in a short-option
+  // cluster or in its `=` form. Only the value word after a space-separated `--format` or `--sort` is no branch name,
+  // since a bare `--column` takes no value.
+  const isFloorBranchWork = (subcommand, args) => {
+    if (subcommand !== 'branch') return true;
+    const kept = args.replace(/(^|\s)--(?:format|sort)\s+\S+/g, '$1');
+    return isBranchWork(subcommand, kept)
+      || kept.trim().split(/\s+/).some((token) => /^(?:-[A-Za-z]*[dDmMcCu][A-Za-z]*|--delete|--move|--copy|--set-upstream-to(?:=.*)?|--unset-upstream)$/.test(token));
+  };
   let dirs = [checkout?.cwd ?? null];
   // A home's Codex job does branch work only where every directory the walk holds lies inside its bound worktree; an
   // unresolved directory, --git-dir or --work-tree, or a job without that worktree refuses.
@@ -891,11 +918,11 @@ export function blockReason(cmd, checkout, {
     const invocation = checkout || homeCodex ? GIT_BRANCH_WORK.exec(s) : null;
     if (!invocation) return '';
     const [, options, subcommand, args] = invocation;
-    if (!isBranchWork(subcommand, args)) return '';
+    if (!(homeCodex?.refusal ? isFloorBranchWork : isBranchWork)(subcommand, args)) return '';
     const unknown = /(?:^|\s)--(?:git-dir|work-tree)(?:=|\s)/.test(options);
     const hops = [...options.matchAll(/(?:^|\s)-C\s+(\S+)/g)].map((hop) => hop[1]);
     const at = dirs.map((dir) => hops.reduce(relocate, dir));
-    if (homeCodex && (unknown || !homeCodex.worktree || !at.every(insideBound))) return REASON_HOME_CODEX_WORKTREE;
+    if (homeCodex && (unknown || !homeCodex.worktree || !at.every(insideBound))) return homeCodexRefusal(homeCodex, REASON_HOME_CODEX_WORKTREE);
     if (unknown || !checkout) return '';
     if (!at.some((dir) => dir !== null && checkout.isRootCheckout(dir))) return '';
     return `git ${subcommand} in the integration checkout: the root stays on main and nothing is branched, switched, or committed there — open a job checkout with git worktree add and run it from there`;

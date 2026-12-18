@@ -62,14 +62,17 @@ For a manual paired review, freeze the exact text for the native child's assignm
 Prepare the launcher prompt, result and events paths there before starting.
 
 ```sh
-codex --ask-for-approval never -c 'approval_policy="never"' exec -m <launcher-model> -c model_reasoning_effort=<launcher-effort> \
+env -u HC_SESSION -u HC_TERMINAL_ID -u HC_TERMINAL_SOCKET -u HC_SCOPE -u PRE_APPROVED_RUN_SESSION -u PRE_APPROVED_RUN_CARD \
+  -u PRE_APPROVED_RUN_REPO -u FABRAIK_COORDINATED_JOB -u FABRAIK_COORDINATED_COORDINATOR -u FABRAIK_WORKFLOW_ROOT \
+  -u CODEX_THREAD_ID FABRAIK_SEAT_ROLE=<seat> \
+  codex --ask-for-approval never -c 'approval_policy="never"' --disable apps --disable plugins --disable memories -c 'web_search="disabled"' exec -m <launcher-model> -c model_reasoning_effort=<launcher-effort> \
   -c agents.max_depth=2 -s read-only --skip-git-repo-check --json -o <private-result> -C . - \
   < <private-prompt> > <private-events>
 ```
 
 The invocation sets two levels, from launcher to named seat and from named seat to Explorer. Normal Codex session
 recording lets the named seat start its Explorer. Keep the local session records and private attempt files private.
-The launcher and its children run read-only. The configuration override pins the effective approval policy to `never`.
+The launcher and its children run read-only. The `env` prefix clears the job terminal's identity and stamps the seat, so the git guard never judges the launcher or its children as the job: it holds them to the restricted floor, where reads run and push, pull request publication, claims, startups and branch work are refused. Apps, plugins, memories and web search are off. The configuration override pins the effective approval policy to `never`.
 
 In the prompt, give the launcher the installed seat name, the frozen dispatch and the mode's output contract.
 Instruct the launcher to start exactly one native child. Use the installed seat name as the role and a separate task label the runtime

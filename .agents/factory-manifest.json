@@ -255,7 +255,7 @@
     },
     {
       "path": ".agents/skills/resume/references/codex.md",
-      "sha256": "d726ab33d3857bd0e2e20d1a7f7d38f2cdb212d6fee679e76940a2462e584edc"
+      "sha256": "81a089b6f42dd80ba1deb45a469e8e64e3f0148dfbbc4626f5d5c6703d7c5916"
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "ff773750151168d9420d8eff59efd984fac64aac7c39008803aa4b3c01fea38d"
+      "sha256": "d74f42dd39161cbd4b5e16f3ecdb6dcacc55ab7f8fd8bed0d6e99efc2d29a46c"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -923,7 +923,7 @@
     },
     {
       "path": ".claude/skills/resume/references/codex.md",
-      "sha256": "d726ab33d3857bd0e2e20d1a7f7d38f2cdb212d6fee679e76940a2462e584edc"
+      "sha256": "81a089b6f42dd80ba1deb45a469e8e64e3f0148dfbbc4626f5d5c6703d7c5916"
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
@@ -955,7 +955,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "ff773750151168d9420d8eff59efd984fac64aac7c39008803aa4b3c01fea38d"
+      "sha256": "d74f42dd39161cbd4b5e16f3ecdb6dcacc55ab7f8fd8bed0d6e99efc2d29a46c"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -1183,7 +1183,7 @@
     },
     {
       "path": ".codex/hooks/block-unsafe-git.mjs",
-      "sha256": "634b2498330d75ae50eeafb92345049cd4cf2a8d415be10f41794e5492cce5d0"
+      "sha256": "91f4b48ef33685b2717d511ac6c386d27af82c010232315e2d18a4c1f2c5a0fb"
     },
     {
       "path": ".codex/hooks/check-builder-handoff.mjs",
@@ -1809,7 +1809,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "01534de7e80244bc0522fe793e2682b9d9fa3bfbbbc56c13f3d33074f6b258d4"
+      "sha256": "43bc1243dfee7b62f28fdf971c20d7fd90536151c92ebc0cf76b07d93185636c"
     },
     {
       "path": "scripts/lib/review-result.mjs",
@@ -1841,7 +1841,7 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "4e03a5f06d5d7cf9d34cc95fc836d97f20799cd5f99bebdb5c9e409a457514ef"
+      "sha256": "14e6c6206ac040676c35751462e9f0c621d618ba50ffeff171f59867dfb9b987"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
@@ -1909,11 +1909,11 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "6ebeeff4eb29b0f92fc4df4cd00c33b2aa752f903d9ed2bea34d356095dd7862"
+      "sha256": "6d029aaac69301a837c87a5c42c99f5d82612c810dc14e01c178a12b852a614e"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "13231f99386149122e7b6e2f4915909dd630f157c516af794e2f6ae33545c132"
+      "sha256": "2bc8f364a5c7478d367e73bc0ed0c59764059b5b61bc38e24ea68f30b9d6947e"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "a9ee8a9056d443d70c02aa138ae0829fe9702674dd0857e926388507dc248dd2"
+      "sha256": "390d2d2e3244f0929f2f8e0117877c6a38c3bd6f6fec914980bc8dbec94173a7"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

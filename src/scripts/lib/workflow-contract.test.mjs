@@ -1011,7 +1011,8 @@ function observedDirectory(path) {
 // commit, works in the clone's worktree at worktrees/fixture/job-7 and its tab is in the clone's space; a Codex job
 // there holds a version 2 binding naming that clone, space, tab and pin. The hook's `judge` returns a refusal rather than
 // failing on it, its `jobTab` is the tab the native roster lists the job in, its `jobRecord` is what the native read
-// of the job's terminal answers, and its `payload` fields replace the callback's own.
+// of the job's terminal answers, its `payload` fields replace the callback's own, and its `extraEnv` is added to the
+// hook's environment; a hook whose `extraEnv` carries FABRAIK_SEAT_ROLE must never read the job's terminal.
 /** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, rootFolder?: string }} [options] */
 function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false, rootFolder = 'repo' } = {}) {
   const { dir, git } = guardFixture(t, runtime, 'main', rootFolder);
@@ -1202,9 +1203,9 @@ syncBuiltinESMExports();
   const hook = ({
     judge = false, jobTab = 'tbjob7', workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
     thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms, leadArgv = coordinator.argv,
-    toolInput = /** @type {{ command: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
+    toolInput = /** @type {{ command?: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
     jobRecord = /** @type {object | null} */ ({ ...terminal, parent, created_ms: createdMs }),
-    payload: fields = /** @type {object} */ ({}),
+    payload: fields = /** @type {object} */ ({}), extraEnv = /** @type {Record<string, string>} */ ({}),
   } = {}) => {
     for (const [target, path] of [[actualForeground, processCwd], [transcript(thread), openTranscript]]) {
       rmSync(path, { force: true });
@@ -1224,7 +1225,7 @@ syncBuiltinESMExports();
     };
     const run = spawnSync(process.execPath, ['--import', preload, join(codex ? root : pin, GUARDS[runtime].hook)], {
       cwd: codex || homeLaunch ? root : workdir, encoding: 'utf8', input: JSON.stringify(payload), timeout: 15_000,
-      env: { ...env, HC_TERMINAL_ID: terminal.address, ...(codex ? {} : runMarks) },
+      env: { ...env, HC_TERMINAL_ID: terminal.address, ...(codex ? {} : runMarks), ...extraEnv },
     });
     assert.equal(run.error, undefined);
     if (!judge) {
@@ -1232,8 +1233,9 @@ syncBuiltinESMExports();
       assert.equal(run.stdout, '', 'the hook adds no special permission for the safe read');
     }
     const nativeReads = hc().slice(before);
-    if (codex) assert.ok(nativeReads.some((args) => args.join(' ') === `get ${terminal.address} --json`),
-      'the installed hook read the addressed native job');
+    const seat = extraEnv.FABRAIK_SEAT_ROLE !== undefined;
+    if (codex) assert.equal(nativeReads.some((args) => args.join(' ') === `get ${terminal.address} --json`), !seat,
+      seat ? 'the installed hook never read the job for a stamped seat' : 'the installed hook read the addressed native job');
     appCalls();
     if (!judge) assert.deepEqual(gh.calls(), [], 'a safe read uses no GitHub commands');
     return { status: run.status, stderr: run.stderr, processReads: readFileSync(trace, 'utf8').split('\n') };
@@ -1247,7 +1249,7 @@ syncBuiltinESMExports();
   const folder = join(state, 'fabraik-lead', 'cleanup', witnessHash(integration));
   const namedWitnesses = () => existsSync(folder) ? readdirSync(folder).filter((name) => name.startsWith('witness-')) : [];
   return { hook, record, folder, witness: join(folder, `witness-${generation}.json`), namedWitnesses, foreignId, git, binding,
-    ghCalls: gh.calls, env, codexHome, runMarks, worktree, sessionId };
+    ghCalls: gh.calls, env, codexHome, runMarks, worktree, sessionId, terminal };
 }
 
 function assertAuthenticatedWitnessCallback(processReads, message) {
@@ -1413,15 +1415,17 @@ test('ANTI-REGRESSION: automated Codex Herdr startup witnesses the registered ch
     'Codex accepted the startup HEAD check but did not record the authenticated checkout witness');
 });
 
-// new behaviour: card #89's guard and witness for an enrolled Codex job launched at its Home. Every command but the bind
-// needs the live binding and roster placement; branch work and publishing also need the bound job worktree, wherever a
-// `-C` aims them. Oracle: the plan's C3a rows, with literal Home layout paths and commands, and card #250's witness layout
-// (root the product clone, launchFolder the Home). Recurring cost: one disposable Home fixture (a Home, its clone and two
-// linked job worktrees), one plain fixture for the outside-a-Home row, and thirty-three installed hook starts, no network.
+// new behaviour: card #89's guard and witness for an enrolled Codex job launched at its Home. Without the live binding
+// and roster placement it meets card #460's restricted floor, where a read runs and its commit, push, claim and startup
+// are refused; branch work and publishing also need the bound job worktree, wherever a `-C` aims them. Oracle: the plan's
+// C3a rows, with literal Home layout paths and commands, card #250's witness layout (root the product clone, launchFolder
+// the Home) and card #460's acceptance criteria 2 and 4. Recurring cost: one disposable Home fixture (a Home, its clone
+// and two linked job worktrees), one plain fixture for the outside-a-Home row, and thirty-nine installed hook starts, no
+// network.
 test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home job worktree and placement and witnesses product root with Home launch folder", {
   skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
 }, async (t) => {
-  const { hook, record, witness, namedWitnesses, git, binding, ghCalls } = witnessHookFixture(t, 'codex', { homeLaunch: true, boundRepository: 'R_1' });
+  const { hook, record, witness, namedWitnesses, git, binding, ghCalls, terminal, runMarks } = witnessHookFixture(t, 'codex', { homeLaunch: true, boundRepository: 'R_1' });
   const home = record.launchFolder;
   const clone = join(home, 'projects/fixture');
   const job = join(home, 'worktrees/fixture/job-7');
@@ -1471,19 +1475,33 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
     assert.deepEqual(ghCalls().slice(calls), []);
     assert.equal(worktrees(), listed);
   });
-  await t.test('after the roster moves the job to another tab with its labels unchanged, every guarded command is refused', () => {
+  // existing behaviour, but for the read, which card #460's restricted floor now admits.
+  await t.test('after the roster moves the job to another tab with its labels unchanged, a read is admitted and every commit, push, claim and startup is refused', () => {
     const moved = { jobTab: 'tbmoved' };
     assert.deepEqual({
       commit: decide(commit, job, moved), push: decide(push, job, moved), read: decide('git rev-parse HEAD', job, moved),
       claim: decide(claim, home, moved), startup: decide(startup, home, moved),
-    }, { commit: 'refused', push: 'refused', read: 'refused', claim: 'refused', startup: 'refused' });
+    }, { commit: 'refused', push: 'refused', read: 'admitted', claim: 'refused', startup: 'refused' });
     assert.deepEqual(namedWitnesses(), []);
   });
-  await t.test('at a Home, an unreadable terminal identity refuses every command', () => {
+  // new behaviour: card #460's finding 4, a job whose labels remain but whose native launch marks are missing meets the
+  // restricted floor rather than only the publication refusal.
+  await t.test('with its labels kept and its native launch marks missing, a read is admitted and its commit, claim and startup are refused', () => {
+    const unmarked = { jobRecord: { ...terminal, argv: terminal.argv.filter((word) => !Object.keys(runMarks).some((key) => word.startsWith(`${key}=`))) } };
+    assert.deepEqual({
+      read: decide('git rev-parse HEAD', job, unmarked), commit: decide(commit, job, unmarked),
+      claim: decide(claim, home, unmarked), startup: decide(startup, home, unmarked),
+    }, { read: 'admitted', commit: 'refused', claim: 'refused', startup: 'refused' });
+  });
+  // existing behaviour for the commit and claim; new behaviour for the read, which card #460's restricted floor admits,
+  // and for the marker clearing, which keeps its owner-only refusal at the floor.
+  await t.test('at a Home, an unreadable terminal identity meets the restricted floor: a read is admitted and its commit, claim and marker clearing are refused', () => {
     const unreadable = { jobRecord: null };
     const [calls, head] = [ghCalls().length, git('-C', job, 'rev-parse', 'HEAD')];
-    assert.deepEqual({ commit: decide('git commit -m wip', job, unreadable), claim: decide(claim, home, unreadable) },
-      { commit: 'refused', claim: 'refused' });
+    assert.deepEqual({
+      read: decide('git rev-parse HEAD', job, unreadable), commit: decide('git commit -m wip', job, unreadable),
+      claim: decide(claim, home, unreadable), marker: decide('gh issue edit 7 --remove-label show-me-first', job, unreadable),
+    }, { read: 'admitted', commit: 'refused', claim: 'refused', marker: 'refused' });
     assert.deepEqual(ghCalls().slice(calls), []);
     assert.equal(git('-C', job, 'rev-parse', 'HEAD'), head);
   });
@@ -1546,9 +1564,10 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
 });
 
 // new behaviour. Oracle: Codex 0.177.4 runs a fresh child's hooks in its parent's turn folder, the Home, with the root's
-// session_id and the child's agent_id, after the spawn edge write it awaits; card #437. Recurring cost: one disposable Home
-// fixture, three installed handoff hook starts and five installed guard starts, no network.
-test("437 ANTI-REGRESSION: in an installed Home Codex job a dispatched builder's child Bash runs in its job worktree, while its push, a sibling workdir and a child without its spawn edge are refused and it records no checkout witness", {
+// session_id and the child's agent_id, after the spawn edge write it awaits; card #437. A child in a sibling workdir or
+// without its spawn edge meets card #460's restricted floor: its read runs and its commit is refused. Recurring cost: one
+// disposable Home fixture, three installed handoff hook starts and seven installed guard starts, no network.
+test("437 ANTI-REGRESSION: in an installed Home Codex job a dispatched builder's child Bash runs in its job worktree, while its push and its commit in a sibling workdir or without its spawn edge are refused and it records no checkout witness", {
   skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
 }, (t) => {
   const { hook, record, namedWitnesses, git, env, codexHome, runMarks, worktree, sessionId } = witnessHookFixture(t, 'codex', { homeLaunch: true, boundRepository: 'R_1' });
@@ -1606,15 +1625,50 @@ test("437 ANTI-REGRESSION: in an installed Home Codex job a dispatched builder's
   const sibling = join(home, 'worktrees/fixture/job-8');
   git('-C', record.root, 'worktree', 'add', '-q', '-b', 'job/8', sibling);
   assert.equal(decide({ command: 'git push -u origin job/7', workdir: worktree }), 'refused', 'a child thread publishes nothing');
-  assert.equal(decide({ command: 'git rev-parse HEAD', workdir: sibling }), 'refused', 'a sibling workdir');
+  // new behaviour: card #460's restricted floor runs the read and refuses the commit in a sibling workdir.
+  assert.equal(decide({ command: 'git rev-parse HEAD', workdir: sibling }), 'exit 0: ', 'a read in a sibling workdir');
+  assert.equal(decide({ command: 'git commit -qm wip', workdir: sibling }), 'refused', 'a commit in a sibling workdir');
   const edges = new DatabaseSync(join(codexHome, 'state_5.sqlite'));
   try {
     edges.exec('DELETE FROM thread_spawn_edges');
   } finally {
     edges.close();
   }
-  assert.equal(decide(read), 'refused', 'a child without its spawn edge');
+  // new behaviour: card #460's restricted floor runs the read and refuses the commit of a child without its spawn edge.
+  assert.equal(decide(read), 'exit 0: ', 'a read from a child without its spawn edge');
+  assert.equal(decide({ command: 'git commit -qm wip', workdir: worktree }), 'refused', 'a commit from a child without its spawn edge');
   assert.deepEqual(namedWitnesses(), []);
+});
+
+// new behaviour: a read-only seat launch stamped with FABRAIK_SEAT_ROLE meets the restricted floor without its inherited
+// terminal or stale run marks being read: its read runs, its push, claim and commit are refused as a read-only seat, and
+// its marker clearing keeps its owner-only refusal (AGENTS.md guarantee 1). Oracle: card #460's first acceptance
+// criterion's seat-role stamp and its criteria 2 and 4. Recurring cost: one disposable Home fixture and five installed
+// guard starts, no network.
+test("460 ANTI-REGRESSION: in an installed Home Codex job, a stamped read-only seat carrying the job's inherited terminal ID and stale run marks runs a read, while its push, claim, commit and marker clearing are refused", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, (t) => {
+  const { hook, record, worktree, foreignId, ghCalls } = witnessHookFixture(t, 'codex', { homeLaunch: true, boundRepository: 'R_1' });
+  const READ_ONLY_SEAT = 'a read-only seat launch, marked FABRAIK_SEAT_ROLE, publishes, claims, starts and branches nothing (AGENTS.md guarantee 1)';
+  const stamped = { FABRAIK_SEAT_ROLE: 'architect', PRE_APPROVED_RUN_SESSION: RUN_START, PRE_APPROVED_RUN_CARD: '7' };
+  // The hook's decision on the seat's `command` run with `workdir` as its Bash folder: admitted, refused naming the
+  // seat, refused naming the marker's owner, or its raw outcome.
+  const decide = (command, workdir = worktree) => classify(hook({ judge: true, workdir, thread: foreignId, toolInput: { command, workdir }, extraEnv: stamped }));
+  const classify = ({ status, stderr }) => {
+    if (status === 0) return 'admitted';
+    if (status === 2 && stderr.startsWith(`Blocked: ${READ_ONLY_SEAT}`)) return 'refused as a read-only seat';
+    return status === 2 && stderr.startsWith('Blocked: a Herdr job never clears the show-me-first marker: the owner removes it') ? 'refused for the owner' : `exit ${status}: ${stderr}`;
+  };
+  assert.deepEqual({
+    read: decide('git rev-parse HEAD'), push: decide('git push -u origin job/7'),
+    claim: decide('node scripts/board-claim.mjs 7 --project fixture --intake intake.md --runtime Codex', record.launchFolder),
+    commit: decide('git commit -qm wip'), marker: decide('gh issue edit 7 --remove-label show-me-first'),
+    missing: classify(hook({ judge: true, workdir: worktree, thread: foreignId, toolInput: { workdir: worktree }, extraEnv: stamped })),
+  }, {
+    read: 'admitted', push: 'refused as a read-only seat', claim: 'refused as a read-only seat', commit: 'refused as a read-only seat',
+    marker: 'refused for the owner', missing: 'refused as a read-only seat',
+  });
+  assert.deepEqual(ghCalls(), []);
 });
 
 // Oracle: a native host bind requires the launched Codex process and its held thread writer lock.

@@ -710,11 +710,49 @@ running in a child thread passes the binding guard's launch proof where its sess
 as before, its transcript is its own rollout in the Codex home, and the index file in that Codex home, which must
 physically lie outside the Home, the job worktree and every clone the project list at the Home's verified workflow
 commit names, records exactly one spawn edge from that root thread to the child. The child is strictly narrower than
-its root: a failed checkout proof refuses it outright, with no fallback; it writes no checkout witness; and it
+its root: a failed checkout proof holds it to the restricted floor of the Sixty-first entry, with no fallback; it writes no checkout witness; and it
 publishes nothing. A grandchild, an ephemeral spawn, a child of any other job and a child whose edge, root thread or
-rollout is not proven stay refused. `437 ANTI-REGRESSION: the Herdr binding guard admits only a direct child of a
+rollout is not proven meet that floor. `437 ANTI-REGRESSION: the Herdr binding guard admits only a direct child of a
 bound Home Codex job proven by its spawn edge, and refuses every other child thread` in
 `scripts/lib/codex-hook-adapters.test.mjs` and `437 ANTI-REGRESSION: in an installed Home Codex job a dispatched
-builder's child Bash runs in its job worktree, while its push, a sibling workdir and a child without its spawn edge are
+builder's child Bash runs in its job worktree, while its push and its commit in a sibling workdir or without its spawn edge are
 refused and it records no checkout witness` in `scripts/lib/workflow-contract.test.mjs` pin it. This grants no other
 thread evidence.
+
+Sixty-first, on card #460 the owner approved that a Codex caller a home's git guard cannot prove is its job meets
+the restricted floor, where before it was refused every shell command. Such a caller is one in a home's Herdr
+terminal whose identity cannot be read, a job at a home whose launch proof fails with or without its home launch
+mark, or a child thread of such a job that is not a proven direct child of its bound root thread, a grandchild
+included.
+
+At the floor a read runs. These stay refused:
+
+- a push;
+- a pull request create, ready or merge;
+- a board claim other than `--check`;
+- a job startup other than `--preflight-only`;
+- every branch mutation: commit, checkout, switch, `switch main` included; branch creation, deletion, renaming,
+  copying and upstream changes; every merge, fast-forward and abort included; cherry-pick, revert, rebase, am,
+  pull, reset, every clean, a dry run included, and `git worktree add`;
+- the settings approval, clearing the show-me-first marker, approving deferred findings and turning on Chief
+  delegation.
+
+The publish, claim, startup and branch refusals name the failed proof. The owner-only refusals keep their own
+reasons. Every rule an ordinary session meets still applies.
+
+A Codex process whose environment carries `FABRAIK_SEAT_ROLE` meets the same floor without its terminal or run
+marks being read. The read-only seat launches set that variable after clearing the job terminal's identity.
+Setting it only adds refusals.
+
+The residual risk he accepted has three parts:
+
+- The guard reads only Bash calls. A caller at the floor may therefore run other commands the wall refused, such
+  as a file write, an issue comment or label other than the marker, a board move or a `git worktree remove`
+  without `--force`.
+- Any process of his account can launch Codex without the job's identity and without the stamp. The guard then
+  judges that process as an ordinary session.
+- The seats' boundary remains Codex's read-only sandbox.
+
+`460 ANTI-REGRESSION: a home Codex caller whose identity proof failed meets the restricted floor: its reads run, and its publish, claim, startup, branch mutations and owner-only commands are refused` in `scripts/lib/unsafe-git.test.mjs`, and `460 ANTI-REGRESSION: in an installed Home Codex job, a stamped read-only seat carrying the job's inherited terminal ID and stale run marks runs a read, while its push, claim, commit and marker clearing are refused` and `ANTI-REGRESSION: an enrolled Codex job's guarded Bash
+admits only its Home job worktree and placement and witnesses product root with Home launch folder` in
+`scripts/lib/workflow-contract.test.mjs`, pin it. This grants no other command.

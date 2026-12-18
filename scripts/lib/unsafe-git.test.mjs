@@ -903,6 +903,7 @@ test('pulling main forward, deleting branches, worktree upkeep, and reads pass i
     'git merge-base HEAD main',
     'git merge-base --is-ancestor job/1170 main',
     'git reset --hard origin/main',
+    'git clean -fd',
     'git branch -d job/1170',
     'git branch -D job/1170',
     'git branch --delete job/1170',
@@ -2862,6 +2863,49 @@ test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its
     Object.fromEntries(refused.map((command) => [command, pinnedDelivery(command, { cwd }, { verified: false }).reason])),
     Object.fromEntries(refused.map((command) => [command, ''])),
     'a session without the Herdr mark',
+  );
+});
+
+// new behaviour: a home's Codex caller whose identity proof failed, its terminal unreadable, its launch proof failed or
+// its child unproven, meets the restricted floor rather than a wall that refuses every command. Its reads, a claim
+// `--check` and a startup `--preflight-only` run; its publish, claim, startup and every branch mutation, `switch main`,
+// branch deletion and renaming, a fast-forward or aborted merge and `git worktree add` included, are refused naming the
+// failed proof; its owner-only commands keep their own reasons (AGENTS.md guarantee 1). The expected outcomes come from
+// card #460's acceptance criteria 2 and 4: read-only inspection runs, and push, merge, publish, claim, start and branch
+// mutations are refused.
+test('460 ANTI-REGRESSION: a home Codex caller whose identity proof failed meets the restricted floor: its reads run, and its publish, claim, startup, branch mutations and owner-only commands are refused', () => {
+  const FAILED = 'the caller failed its identity proof';
+  const floor = { runUnavailable: FAILED, herdrTerminal: true, homeCodex: { refusal: FAILED, worktree: '' } };
+  const AT_FLOOR = 'refused at the floor, naming the failed proof';
+  const rows = [
+    ...['git status --short', 'git log -1', 'git diff', 'git branch', 'git branch --list', 'git worktree list',
+      'git branch --format "%(refname:short)"', 'git branch --sort=-committerdate', 'git branch --sort -committerdate',
+      'git branch --column', 'git branch --column=always',
+      'node scripts/board-claim.mjs 7 --project fixture --intake intake.md --check',
+      'node scripts/resume-start.mjs --home-job fixture 7 codex --preflight-only'].map((command) => [command, '']),
+    ...[PUSH, CREATE, 'gh pr ready 7', `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 7`,
+      'node scripts/board-claim.mjs 7 --project fixture --intake intake.md --runtime Codex',
+      'node scripts/resume-start.mjs --home-job fixture 7 codex',
+      'node scripts/resume-start.mjs --repo-job 7 codex 0123456789abcdef0123456789abcdef01234567',
+      'git commit -m x', 'git switch -c x', 'git switch main', 'git branch -D x', 'git branch -m a b',
+      'git merge --ff-only origin/main', 'git merge --abort', 'git rebase main', 'git worktree add ../w -b x',
+      'git worktree add ../w job/7', 'git pull', 'git pull --ff-only', 'git reset --hard', 'git reset --hard origin/main',
+      'git reset HEAD~1', 'git clean -fd', 'git branch --format "%(refname:short)" topic',
+      'git branch -f --column topic', 'git branch --column -f topic', 'git clean -fi', 'git clean -f -en',
+      'git clean -f --exclude=n', 'git clean -f -- -n',
+      'git clean -n -f --no-dry-run', 'git clean -fn --no-dry-r', 'git clean -f -e -n',
+      'git clean -f --exclude -n', 'git clean -n', 'git clean -nd', 'git clean -fdn', 'git clean --dry-run',
+      'git clean -n -i', "git clean -n -f '--no-dry-run'", 'git clean -n -e .env',
+      'git clean -n --exclude=.env'].map((command) => [command, AT_FLOOR]),
+    [`node scripts/settings.mjs approve-settings --pull=12 --head=${HEAD_COMMIT} --base=${'b'.repeat(64)}`, 'a Herdr job never approves its own settings change: the owner does'],
+    ['gh issue edit 7 --remove-label show-me-first', 'a Herdr job never clears the show-me-first marker: the owner removes it'],
+    [`node scripts/owner-queue.mjs approve-deferral --card=7 --head=${HEAD_COMMIT} --review=${'a'.repeat(64)}`, 'a Herdr job never approves its own deferred findings: the owner does'],
+    ['node .agents/herdr/fabraik-queue/queue.mjs delegate on t3 2026-12-15T07:00:00Z --home /tmp/h', 'a Herdr job never turns on Chief delegation: the owner does'],
+  ];
+  const verdict = (reason) => (reason.startsWith(FAILED) ? AT_FLOOR : reason);
+  assert.deepEqual(
+    Object.fromEntries(rows.map(([command]) => [command, verdict(blockReason(command, undefined, floor))])),
+    Object.fromEntries(rows),
   );
 });
 

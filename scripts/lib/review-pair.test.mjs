@@ -19,6 +19,7 @@ import * as nativeReview from './review-pair-native.mjs';
 import { parseReviewVerdict, validateAntigravityResult, validateClaudeResult, validateRelay } from './review-result.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { JOB_IDENTITY_ENV, SEAT_ROLE_ENV } from './runtimes.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../review-pair.mjs', import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'review-pair-'));
@@ -67,15 +68,18 @@ test('review pair: named launcher args keep the primary reviewer settings and di
   assert.throws(() => seatSettings('model = "gpt-6.2-sol"\n', 'a.toml'), /a\.toml/);
   assert.throws(() => seatSettings('model_reasoning_effort = "high"\n', 'b.toml'), /b\.toml/);
   assert.deepEqual(launchArgs({ model: 'gpt-6.2-sol', effort: 'high', resultPath: '/o/review.md' }), [
-    '--ask-for-approval', 'never', '-c', 'approval_policy="never"', 'exec', '-m', 'gpt-6.2-sol',
+    '--ask-for-approval', 'never', '-c', 'approval_policy="never"', '--disable', 'apps', '--disable', 'plugins',
+    '--disable', 'memories', '-c', 'web_search="disabled"', 'exec', '-m', 'gpt-6.2-sol',
     '-c', 'model_reasoning_effort=high', '-c', 'agents.max_depth=2', '-s', 'read-only', '--skip-git-repo-check',
     '--json', '-o', '/o/review.md', '-C', '.', '-']);
   const codexDoc = readFileSync(new URL('../../src/.agents/skills/resume/references/codex.md', import.meta.url), 'utf8');
-  const documented = /```sh\n(codex --ask-for-approval[\s\S]*?)\n```/.exec(codexDoc)?.[1];
+  const documented = /```sh\n(env [^`]*?codex --ask-for-approval[\s\S]*?)\n```/.exec(codexDoc)?.[1];
   assert.ok(documented, 'codex.md must document the named launcher command');
   const tokens = documented.replace(/\\\n\s*/g, ' ').replace(/\s*< <private-prompt> > <private-events>$/, '').trim()
     .split(/\s+/).map((token) => token.replace(/^'(.*)'$/, '$1'));
-  assert.deepEqual(tokens, ['codex', ...launchArgs({
+  const codexAt = tokens.indexOf('codex');
+  assert.deepEqual(tokens.slice(0, codexAt), ['env', ...JOB_IDENTITY_ENV.flatMap((name) => ['-u', name]), `${SEAT_ROLE_ENV}=<seat>`]);
+  assert.deepEqual(tokens.slice(codexAt), ['codex', ...launchArgs({
     model: '<launcher-model>', effort: '<launcher-effort>', resultPath: '<private-result>',
   })]);
 });
@@ -228,6 +232,13 @@ process.stdout.write('# Card title\\n\\nCARD-BODY\\n');
   return { repo, bin, marks, base, head, plan, out, codexHome: join(root, 'codex-home') };
 }
 
+// The job terminal identity a read-only seat launch must not inherit, written out here, not imported from the code under test.
+const JOB_IDENTITY_NAMES = ['HC_SESSION', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE', 'PRE_APPROVED_RUN_SESSION',
+  'PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO', 'FABRAIK_COORDINATED_JOB', 'FABRAIK_COORDINATED_COORDINATOR',
+  'FABRAIK_WORKFLOW_ROOT', 'CODEX_THREAD_ID'];
+// Every one of those names set in a run's environment, so a launch that leaks one is observed.
+const SEEDED_JOB_IDENTITY = Object.fromEntries(JOB_IDENTITY_NAMES.map((name) => [name, `seeded-${name}`]));
+
 // Seat identity comes from the `-o` result path (`.../<primary|supplemental>/review.md`). Each seat records its start,
 // then waits (bounded) for its peer's start marker and fails if the peer never starts, so a runner that awaits one
 // seat before starting the other cannot pass. FAKE_BAD names the seat folder whose review lacks the completion
@@ -260,7 +271,9 @@ const epochHex = now.getTime().toString(16).padStart(12, '0');
 const threadId = (suffix) => epochHex.slice(0, 8) + '-' + epochHex.slice(8) + '-7000-8000-' + suffix;
 const launcherThreadId = threadId(launcherSuffix);
 const childThreadId = threadId(childSuffix);
-fs.writeFileSync(mark(seat + '.call.json'), JSON.stringify({ args, cwd: process.cwd(), prompt, launcherThreadId, childThreadId }));
+fs.writeFileSync(mark(seat + '.call.json'), JSON.stringify({ args, cwd: process.cwd(), prompt, launcherThreadId, childThreadId,
+  identity: ${JSON.stringify(JOB_IDENTITY_NAMES)}.filter((name) => process.env[name] !== undefined),
+  seatRole: process.env.FABRAIK_SEAT_ROLE ?? null }));
 log('start ' + seat);
 fs.writeFileSync(mark(seat + '.started'), '');
 process.stderr.write('stderr-noise-' + seat + '\\n');
@@ -1197,10 +1210,12 @@ test('review pair command: freezes the merge base, reads the card once and write
 test('review pair command: an Astra supplemental seat launches on the primary reviewer\'s model and effort', () => {
   const fixture = makeFixture('astra-supplemental', {
     supplemental: 'name = "reviewer-supplemental"\nmodel = "gpt-6.3-astra"\nmodel_reasoning_effort = "xhigh"\n' });
-  const result = runCommand(fixture, pairArgs(fixture));
+  const result = runCommand(fixture, pairArgs(fixture), SEEDED_JOB_IDENTITY);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(calls(fixture, 'supplemental').args,
     launchArgs({ model: 'gpt-6.2-sol', effort: 'high', resultPath: join(fixture.out, 'supplemental', 'review.md') }));
+  assert.deepEqual([calls(fixture, 'primary'), calls(fixture, 'supplemental')].map(({ identity, seatRole }) => ({ identity, seatRole })),
+    [{ identity: [], seatRole: 'reviewer' }, { identity: [], seatRole: 'reviewer-supplemental' }]);
 });
 
 test('review pair command: prints the count of malformed events lines a seat skipped', () => {
@@ -2805,6 +2820,8 @@ const { parse } = require(${JSON.stringify(DIRECT_TOML)});
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), direct: process.env.FABRAIK_CODEX_DIRECT_REVIEWER ?? null,
   sqliteHome: process.env.CODEX_SQLITE_HOME ?? null,
+  identity: ${JSON.stringify(JOB_IDENTITY_NAMES)}.filter((name) => process.env[name] !== undefined),
+  seat: process.env.FABRAIK_SEAT_ROLE ?? null,
   foreign: ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'].filter((name) => process.env[name] !== undefined) }) + '\\n');
 if (!args.includes('exec')) process.exit(1);
 if (process.env.FAKE_EXEC_EXITS) process.exit(Number(process.env.FAKE_EXEC_EXITS));
@@ -3030,9 +3047,12 @@ console.log('TMP-ENTRIES ' + JSON.stringify([...new Set(tmpEntries)].sort()));
   // run direct-exec; inside one, a failed binding read leaves both seats owed and launches nothing.
   const herdrOn = execFixture('direct-exec-herdr-on', true);
   await t.test('a Herdr job outside every Herdr terminal runs both seats direct-exec', () => {
-    const unbound = run('herdr-unbound', { HC_TERMINAL_ID: undefined }, herdrOn);
+    const unbound = run('herdr-unbound', { ...SEEDED_JOB_IDENTITY, HC_TERMINAL_ID: undefined }, herdrOn);
     assert.equal(unbound.invocations.length, 2, `outside a Herdr terminal each seat runs direct-exec once\n${unbound.output}`);
     assert.equal(unbound.result.status, 0, unbound.output);
+    // new behaviour: each seat starts without the job terminal identity it inherits, stamped with its own role.
+    assert.deepEqual(seats.map(({ charter }) => launchOf(unbound.invocations, charter).map(({ identity, seat }) => ({ identity, seat }))),
+      [[{ identity: [], seat: 'reviewer' }], [{ identity: [], seat: 'reviewer-supplemental' }]], unbound.output);
     for (const { dir, seat } of seats) {
       const outcome = savedOutcome({ out: unbound.out }, dir);
       assert.deepEqual({ transport: outcome.transport, valid: outcome.valid, verification: outcome.nativeVerification },
@@ -3153,6 +3173,7 @@ process.exit(spawnSync(${JSON.stringify(prepared.gitExecutable)}, args, { stdio:
   const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
   // FAKE_HOOK_REFUSED makes the installed hook's probe let the call through, so the seat's preflight refuses.
   const evaluate = `
+import { appendFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(${JSON.stringify(moduleUrl)});
 const { parse } = require(${JSON.stringify(DIRECT_TOML)});
@@ -3160,27 +3181,39 @@ const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.m
 const { main, prepareDirectExec } = await import(${JSON.stringify(moduleUrl)});
 ${DIRECT_PREFLIGHT_DOUBLES}
 const [cwd, sourcePath, command, ...args] = process.argv.slice(1);
+// Each hook list and hook probe records which job identity names its environment holds.
+const recordPreflight = (kind, env) => appendFileSync(process.env.FAKE_PREFLIGHT_LOG, JSON.stringify({ kind,
+  identity: ${JSON.stringify(JOB_IDENTITY_NAMES)}.filter((name) => env[name] !== undefined) }) + '\\n');
 process.exitCode = await main(args, { cwd, output: console, prepareDirectExec: (input) => prepareDirectExec(input, {
-  listHooks: execHookList({ cwd, hook: trustedHook(sourcePath, command) }),
+  listHooks: (hookCommand, flags, options) => {
+    recordPreflight('hook list', options.env);
+    return execHookList({ cwd, hook: trustedHook(sourcePath, command) })(hookCommand, flags, options);
+  },
   listMcp: () => new Map(),
-  runSync: (_file, args) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
-    : process.env.FAKE_HOOK_REFUSED ? { status: 0, stdout: '', stderr: '' }
-      : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' },
+  runSync: (_file, args, options) => {
+    if (args.at(-1) === '--version') return { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' };
+    recordPreflight('hook probe', options.env);
+    return process.env.FAKE_HOOK_REFUSED ? { status: 0, stdout: '', stderr: '' }
+      : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' };
+  },
 }) });
 `;
   const logLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
+  const preflightLog = join(fixture.marks, 'preflight-calls.jsonl');
   const run = (attempt, extra = {}) => {
-    for (const log of [codexLog, gitLog]) rmSync(log, { force: true });
+    for (const log of [codexLog, gitLog, preflightLog]) rmSync(log, { force: true });
     const marks = join(fixture.marks, attempt);
     mkdirSync(marks);
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', home, join(home, '.codex', 'hooks.json'),
       command, '--project', 'proj', '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan, '--pending', 'the full suite',
       '--settled', 'none', '--evidence', 'none'], {
-      cwd: home, encoding: 'utf8', env: { ...env, FAKE_MARKS: marks, FAKE_SOLO: '1', XDG_STATE_HOME: state,
+      cwd: home, encoding: 'utf8', env: { ...env, ...SEEDED_JOB_IDENTITY, FAKE_MARKS: marks, FAKE_SOLO: '1', XDG_STATE_HOME: state,
+        FAKE_PREFLIGHT_LOG: preflightLog,
         GIT_DIR: join(decoy, '.git'), GIT_WORK_TREE: decoy, GIT_INDEX_FILE: join(decoy, '.git', 'index'), ...extra },
     });
     assert.ifError(result.error);
     return { result, marks, output: result.stdout + result.stderr, codex: logLines(codexLog), gitCalls: logLines(gitLog),
+      preflight: logLines(preflightLog),
       out: join(home, '.claude', 'worklog', 'proj', 'job', '1190-cross-review', attempt) };
   };
   const outcomeOf = (out, dir) => JSON.parse(readFileSync(join(out, dir, 'outcome.json'), 'utf8'));
@@ -3198,6 +3231,11 @@ process.exitCode = await main(args, { cwd, output: console, prepareDirectExec: (
 
   assert.deepEqual(pair.codex.map(({ args, cwd }) => ({ cwd, chdir: args[args.indexOf('-C') + 1], addDir: args.includes('--add-dir'),
     exec: args.includes('exec') })), [{ cwd: home, chdir: '.', addDir: false, exec: true }], pair.output);
+  // new behaviour: the Codex primary starts without the job terminal identity it inherits, stamped with its seat.
+  assert.deepEqual(pair.codex.map(({ identity, seat }) => ({ identity, seat })), [{ identity: [], seat: 'reviewer' }], pair.output);
+  // new behaviour: the hook list and the hook probe run in that same environment.
+  assert.deepEqual([...new Set(pair.preflight.map(({ kind }) => kind))].sort(), ['hook list', 'hook probe'], pair.output);
+  assert.deepEqual(pair.preflight.filter(({ identity }) => identity.length > 0), [], pair.output);
   assert.doesNotMatch(pair.result.stdout, /fallback to named/);
   assert.ok(existsSync(join(home, '.claude', 'worklog', 'proj', 'job', '1190-cross-review', 'a1', 'primary')),
     `the attempt is saved under the Home's worklog for the project\n${pair.output}`);
