@@ -1437,11 +1437,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "26b5fdf3ad44624bc216ecaa435e26ea42c7345ca6dcaef280a6893b13a4e57a"
+      "sha256": "cfe282cca09db390a24d8cbdd9268a1efb983ad2fbf5e0591d9fc37bafb576bc"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "bf975d9f1897376f2a1ae76de8a0a7aa888531580738b1f5965ebded0d7dd8d8"
+      "sha256": "b4d8fbdc87b404c714f3cf8f9912d3cd83572991bcd36cc94e5827cd640a1a15"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1737,7 +1737,7 @@
     },
     {
       "path": "scripts/lib/light-shadow.mjs",
-      "sha256": "4666c1df71b786e14a06dce46a1ac80d858837ff8249615fa524a961dd08ccec"
+      "sha256": "04626c23d6a185c3879f2af86fa414f0b7efa2b9d2be0b557250c0fdc5375709"
     },
     {
       "path": "scripts/lib/local-retro.mjs",
@@ -1821,7 +1821,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "cbe17a04824794ceef52374890589d13e65ab39c4770d22dbf7a55aa55db5987"
+      "sha256": "8da966d3b29ed29d9029e25a82badd6d2cbe728108f2f5a0b7e66fa60afa9d0f"
     },
     {
       "path": "scripts/lib/review-result.mjs",

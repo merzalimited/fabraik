@@ -1117,10 +1117,19 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
     let settled = false;
     let timer;
     let overdue = false;
+    // An interrupt of review-pair stops the detached seat's whole process group, then takes its default course.
+    const interrupted = (signal) => {
+      endProcessTree(child, process.platform, spawnSync);
+      process.off('SIGINT', interrupted);
+      process.off('SIGTERM', interrupted);
+      process.kill(process.pid, signal);
+    };
     const finish = (exitCode, spawnError) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      process.off('SIGINT', interrupted);
+      process.off('SIGTERM', interrupted);
       for (const fd of fds) closeSync(fd);
       done({ seat, dir, runtime, model: direct ? requested?.model ?? null : settings?.model ?? null, requested, promptText,
         expectedDispatch, physicalCwd, launchedAt, exitedAt: new Date().toISOString(), exitCode, spawnError, direct,
@@ -1144,6 +1153,10 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
     if (!child) {
       finish(null, `${name} not on PATH`);
       return;
+    }
+    if (deadlineMs !== undefined && !isWindows) {
+      process.on('SIGINT', interrupted);
+      process.on('SIGTERM', interrupted);
     }
     child.once('error', (error) => finish(null, error.message));
     child.once('close', (code, signal) => finish(code, overdue ? 'light seat exceeded its deadline' : signal ? `killed by ${signal}` : undefined));

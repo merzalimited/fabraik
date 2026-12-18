@@ -30,14 +30,12 @@ function distanceOf(a, b) {
   return !aSpan && !bSpan && String(a).trim() === String(b).trim() ? 0 : null;
 }
 
-/** Counts Full findings (deduplicated by folded file and line interval, or trimmed text where a line has none), Light
+/** Counts Full findings (deduplicated by the folded file and line interval, or trimmed text where a line has none, kept as
+ *  a pair so no separator joins two findings), Light
  *  findings, and the Full ones a Light finding caught: same folded file, line intervals within 3, each finding used
  *  once, nearest pairs first. */
 export function compareFindings(full, light) {
-  const key = ({ file, line }) => {
-    const span = interval(line);
-    return `${fold(file)}:${span ? `${span[0]}-${span[1]}` : String(line).trim()}`;
-  };
+  const key = ({ file, line }) => JSON.stringify([fold(file), interval(line) ?? String(line).trim()]);
   const fullFindings = [...new Map(full.map((finding) => [key(finding), finding])).values()];
   const pairs = [];
   fullFindings.forEach((fullFinding, fullIndex) => light.forEach((lightFinding, lightIndex) => {

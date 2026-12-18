@@ -90,7 +90,7 @@ class InputError extends Error {}
 /** @typedef {{ argv: string[], command: string, status: 'reusable' | 'owed', reason: string, receipt: ReceiptEntry | null, carriedFrom: string | null, changedPaths: string[], failed: boolean }} CheckResult */
 /** @typedef {{ from: string, to: string, changedPaths: string[], receipts: string[] }} CarriedGroup */
 /** @typedef {NonNullable<ReturnType<typeof parseCodexRelayEvents>['usage']>} LauncherUsage */
-/** @typedef {{ attempt?: string, transport?: 'herdr-direct' | 'direct-exec', seat: string, dir: string, runtime: 'codex' | 'claude' | 'antigravity' | 'unknown', valid: boolean, outcomeReadable: boolean, recordedFailure: boolean, verificationState: 'valid' | 'relay-valid' | 'invalid', cause: string | null, head: string | null, base: string | null, issue: number | null, threadId: string | null, verdict: { findings: Record<string, unknown>[], dismissed: Record<string, unknown>[], advisory: Record<string, unknown>[], failure_trace: string } | null, usage: LauncherUsage | null, nativeModel?: string | null }} SeatReport */
+/** @typedef {{ attempt?: string, transport?: 'herdr-direct' | 'direct-exec', seat: string, dir: string, runtime: 'codex' | 'claude' | 'antigravity' | 'unknown', valid: boolean, outcomeReadable: boolean, recordedFailure: boolean, verificationState: 'valid' | 'relay-valid' | 'invalid', cause: string | null, head: string | null, base: string | null, issue: number | null, threadId: string | null, verdict: { findings: Record<string, unknown>[], dismissed: Record<string, unknown>[], advisory: Record<string, unknown>[], failure_trace: string } | null, usage: LauncherUsage | null, nativeModel?: string }} SeatReport */
 /** @typedef {{ attempt: string, seat: string, dir: string, cause: string }} PromptFailure */
 
 function messageOf(error) {
@@ -679,7 +679,7 @@ function inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport)
     return {
       seat, dir, runtime: 'codex', transport: outcome.transport, valid: true, outcomeReadable: true,
       recordedFailure: false, verificationState: 'valid', cause: null, head, base, issue, threadId, verdict, usage,
-      nativeModel: typeof outcome.nativeProof?.model === 'string' ? outcome.nativeProof.model : null,
+      nativeModel: outcome.nativeProof.model,
     };
   }
   const review = reviewText.toString();
@@ -713,7 +713,7 @@ function inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport)
     seat, dir, runtime: 'codex', valid: true, outcomeReadable: true, recordedFailure: false,
     verificationState: hasNativeProof ? 'valid' : 'relay-valid', cause: null,
     head, base, issue, threadId: validated.threadId, verdict: parsed.verdict, usage,
-    ...(hasNativeProof && { nativeModel: typeof outcome.nativeProof?.model === 'string' ? outcome.nativeProof.model : null }),
+    ...(hasNativeProof && { nativeModel: outcome.nativeProof.model }),
   };
 }
 
@@ -1335,7 +1335,7 @@ function listAttempts(root) {
  * `light.json` and the pin all name it.
  * @param {string} seatDir @param {SeatReport} seat
  */
-function lightModel(seatDir, seat) {
+export function lightModel(seatDir, seat) { // exported for its test, which calls it directly
   const parsed = (name) => {
     try {
       return JSON.parse(readSeatArtifact(seatDir, name)?.toString() ?? 'null');

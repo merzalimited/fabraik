@@ -16,11 +16,13 @@ import {
   buildReviewLine,
   evaluateChecks,
   inspectSeatArtifacts,
+  lightModel,
   main,
   parseWorklog,
 } from './job-evidence.mjs';
 import { assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { LIGHT_MODELS } from './light-shadow.mjs';
 import { buildReviewDispatch } from './review-pair.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../job-evidence.mjs', import.meta.url));
@@ -3295,4 +3297,14 @@ test("ANTI-REGRESSION job-evidence: a Home job's pre-review owes the checks its 
   const run = runCli(worktree, ['--pre-review', '--evidence', 'none'], '', env);
 
   assert.match(run.stdout, /`npm run test:scripts`: owed/, said(run));
+});
+
+test('job-evidence: the light model comes from the validated seat report, never a second read of outcome.json', () => { // existing behaviour
+  const seatDir = longRealpath(mkdtempSync(join(scratch, 'light-model-')));
+  writeFileSync(join(seatDir, 'light.json'), JSON.stringify({ runtime: 'codex', model: LIGHT_MODELS.codex }));
+  writeFileSync(join(seatDir, 'outcome.json'), JSON.stringify({ nativeProof: { model: 'gpt-6.2-sol' } }));
+  const seat = /** @type {import('./job-evidence.mjs').SeatReport} */ (/** @type {unknown} */ ({ runtime: 'codex', nativeModel: LIGHT_MODELS.codex }));
+
+  assert.equal(lightModel(seatDir, seat), LIGHT_MODELS.codex, 'the validated report names the pin');
+  assert.equal(lightModel(seatDir, { ...seat, nativeModel: 'gpt-6.2-sol' }), null, 'a validated report naming another model is refused');
 });
