@@ -2137,6 +2137,19 @@ test("ANTI-REGRESSION job-evidence: the lane comes from fetched main's engine an
   }
 });
 
+// existing behaviour
+test('ANTI-REGRESSION job-evidence: light-code keeps the code floor and refuses a document tier', () => {
+  const lightPolicy = `${JSON.stringify({ ...JSON.parse(FIXTURE_LANE_POLICY), lightCode: { paths: ['src/'], tests: [], surfaces: [] } }, null, 2)}\n`;
+  const light = makeGitFixture('lane-light', { engine: true, mainFiles: { '.agents/lane-policy.json': lightPolicy }, branchFiles: { 'src/a.mjs': 'export const a = 1;\n' } });
+  const refused = runCli(light.dir, [...RENDER, '--tier', 'document']);
+  assert.equal(refused.status, EXIT_INVALID, said(refused));
+  assert.match(refused.stderr, /--tier document is below the lane route light-code/);
+  const atFloor = runCli(light.dir, ['--no-checks', '--format', 'json', '--tier', 'code']);
+  assert.notEqual(atFloor.status, EXIT_INVALID, said(atFloor));
+  const lightLine = laneLine({ lane: 'code', route: 'light-code', main: light.git('rev-parse', 'origin/main'), head: light.head, policy: sha256(lightPolicy) });
+  assert.ok(said(atFloor).split('\n').includes(lightLine), `${lightLine}\n${said(atFloor)}`);
+});
+
 // new behaviour
 test('job-evidence: an unavailable lane admits code with its cause printed and refuses document', () => {
   const plain = makeGitFixture('lane-unavailable');
