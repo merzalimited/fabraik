@@ -1728,6 +1728,10 @@
       "sha256": "23c86bd31333eda6b05101cd190e4b0603d254a8ced00e6b8cd0a9474d78df38"
     },
     {
+      "path": "scripts/lib/light-shadow.mjs",
+      "sha256": "bfcd6b5c7865195372cc884650a0b76ce847521591e711a493d24fc8ec9f2b2f"
+    },
+    {
       "path": "scripts/lib/local-retro.mjs",
       "sha256": "b47ba2ddb9a15055ae3effde9339bede5d45c3ee97e6d259372c131f40dbc7cd"
     },
@@ -1934,6 +1938,10 @@
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
       "sha256": "b71c558fc834c25d99d69d38a3eb88cb0be39b581336e03b4b17d90290a7ea28"
+    },
+    {
+      "path": "scripts/light-shadow.mjs",
+      "sha256": "9fe7840b4177e8515e055b41b19d4815f0c85ebc91eb9d764b641cc9f8777d47"
     },
     {
       "path": "scripts/local-retro.mjs",

@@ -1,0 +1,68 @@
+// light-shadow.mjs — the Light shadow sample: how Full and Light review findings match, the one line a pull request
+// body carries, and the catch rate over merged pull requests. scripts/light-shadow.mjs is the report command.
+
+const WINDOW = 3;
+const CAUSES = ['no Full attempt on the light head', 'light seat invalid', 'model not the pin'];
+const MEASURED = /^Light shadow: head=([0-9a-f]{40}|[0-9a-f]{64}) runtime=(claude|codex) model=([A-Za-z0-9._-]+) full=(\d+) light=(\d+) caught=(\d+)$/;
+const UNAVAILABLE = /^Light shadow: unavailable \((.+)\)$/;
+
+const fold = (file) => file.normalize('NFC').toLowerCase();
+
+/** Counts Full findings (deduplicated by folded file and line), Light findings, and the Full ones a Light finding
+ *  caught: same folded file, line within 3, each finding used once, nearest pairs first. */
+export function compareFindings(full, light) {
+  const key = ({ file, line }) => `${fold(file)}:${line}`;
+  const fullFindings = [...new Map(full.map((finding) => [key(finding), finding])).values()];
+  const pairs = [];
+  fullFindings.forEach((fullFinding, fullIndex) => light.forEach((lightFinding, lightIndex) => {
+    const distance = Math.abs(fullFinding.line - lightFinding.line);
+    if (fold(fullFinding.file) === fold(lightFinding.file) && distance <= WINDOW) pairs.push({ fullIndex, lightIndex, distance });
+  }));
+  pairs.sort((a, b) => a.distance - b.distance);
+  const usedFull = new Set();
+  const usedLight = new Set();
+  for (const { fullIndex, lightIndex } of pairs) {
+    if (usedFull.has(fullIndex) || usedLight.has(lightIndex)) continue;
+    usedFull.add(fullIndex);
+    usedLight.add(lightIndex);
+  }
+  return { full: fullFindings.length, light: light.length, caught: usedFull.size };
+}
+
+/** The line a pull request body carries for a measured, not-run or unavailable shadow. */
+export function shadowLine(shadow) {
+  if (shadow.state === 'not run') return 'Light shadow: not run';
+  if (shadow.state === 'unavailable') return `Light shadow: unavailable (${shadow.cause})`;
+  const { head, runtime, model, full, light, caught } = shadow;
+  return `Light shadow: head=${head} runtime=${runtime} model=${model} full=${full} light=${light} caught=${caught}`;
+}
+
+/** Parses one shadow line, or returns null for anything that is not exactly one of the three forms. */
+export function parseShadowLine(text) {
+  if (text === 'Light shadow: not run') return { state: 'not run' };
+  const unavailable = UNAVAILABLE.exec(text);
+  if (unavailable) return CAUSES.includes(unavailable[1]) ? { state: 'unavailable', cause: unavailable[1] } : null;
+  const match = MEASURED.exec(text);
+  if (!match) return null;
+  const [full, light, caught] = match.slice(4).map(Number);
+  if (![full, light, caught].every(Number.isSafeInteger) || caught > full) return null;
+  return { head: match[1], runtime: match[2], model: match[3], full, light, caught };
+}
+
+/** Reads the shadow lines of merged pull requests `[{number, body}]` into the catch-rate summary. */
+export function summarise(pulls) {
+  const measured = [];
+  let skipped = 0;
+  for (const { number, body } of pulls) {
+    const lines = (body ?? '').split(/\r?\n/).filter((text) => text.startsWith('Light shadow:'));
+    if (lines.length === 0) continue;
+    const parsed = lines.length === 1 ? parseShadowLine(lines[0]) : null;
+    if (!parsed) skipped += 1;
+    else if (parsed.head) measured.push({ number, ...parsed });
+  }
+  const full = measured.reduce((sum, shadow) => sum + shadow.full, 0);
+  const caught = measured.reduce((sum, shadow) => sum + shadow.caught, 0);
+  const missed = measured.filter((shadow) => shadow.caught < shadow.full).map((shadow) => shadow.number);
+  const models = [...new Set(measured.map((shadow) => shadow.model))].sort();
+  return { shadowed: measured.length, full, caught, missed, models, skipped };
+}
