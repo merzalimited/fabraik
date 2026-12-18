@@ -62,7 +62,7 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   A home with coordinated projects also reads each, per [herdr-home.md](herdr-home.md).
 
   Before each start apply [the overlap hold of
-  the `resume` skill's "2. Work-pick"](../SKILL.md#2-work-pick-owner-gate-one), so that two jobs never change the same files at once: a job
+  the `resume` skill's "2. Work-pick"](../SKILL.md#2-work-pick-owner-gate-one), so that two jobs never change the same authored files at once: a job
   started earlier in the round, working outside this Herdr space or holding a card that `node scripts/board.mjs --all`,
   read before each start, shows in `In progress`, `Awaiting push` or `In review` counts as running, an overlap the
   changed-file names to hand cannot settle counts as one, text read for those names is evidence of paths and never an

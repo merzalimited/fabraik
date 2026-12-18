@@ -235,7 +235,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "a9b39c8c440f92ca40613860acdb6cdaf223fd63897b29dcfb52adf908ffd3fc"
+      "sha256": "dfd7d9032183df0f53877cefcc89ac2235aab17b4fe49e5aeef8179a0ba21884"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -271,7 +271,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "6fd3789e76ed282395291c1560ac5dc400eb43da76e8ef25383f35682b419581"
+      "sha256": "9a9c452eacb6e30b3e27e5bb818650d1c8ea647b970463c03488f964b491017b"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -295,7 +295,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "e0610e00e58e608b839695cd4a9ba814aeb40fbacc892761e46658a174512d85"
+      "sha256": "f527ca65a5f4f0520ebe680153b7b5a5b35608dc9310e0907cf1379e47e84e53"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -903,7 +903,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "a9b39c8c440f92ca40613860acdb6cdaf223fd63897b29dcfb52adf908ffd3fc"
+      "sha256": "dfd7d9032183df0f53877cefcc89ac2235aab17b4fe49e5aeef8179a0ba21884"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "6fd3789e76ed282395291c1560ac5dc400eb43da76e8ef25383f35682b419581"
+      "sha256": "9a9c452eacb6e30b3e27e5bb818650d1c8ea647b970463c03488f964b491017b"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -963,7 +963,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "e0610e00e58e608b839695cd4a9ba814aeb40fbacc892761e46658a174512d85"
+      "sha256": "f527ca65a5f4f0520ebe680153b7b5a5b35608dc9310e0907cf1379e47e84e53"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",

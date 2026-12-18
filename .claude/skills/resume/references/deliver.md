@@ -6,6 +6,7 @@
   - A coordinated Herdr job
   - The direct route
   - Receipt reuse
+  - Generated manifest overlap
   - Evidence for publication
   - The pull request route
     - Step 1: Rebase, settle the convergence checks, push and open the draft
@@ -106,7 +107,9 @@ node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint"
   `git rev-list --merges <old-base>..<receipt-head>` and `git rev-list --merges <new-base>..HEAD` to print nothing.
   Require disjoint paths in `git diff --name-only --no-renames <old-base> <new-base>` and
   `git diff --name-only --no-renames <new-base> HEAD`. Exclude a shared generated path only if the strategy on
-  `<new-base>` lists it and its rebuild command in the **Generated files** table. Log the rebuild with
+  `<new-base>` lists it and its rebuild command in the **Generated files** table. For `.agents/factory-manifest.json`
+  also require [Generated manifest overlap](#generated-manifest-overlap), whose rebuild replaces the rebuild sentences
+  that follow for that file. Log the rebuild with
   `node scripts/run-log.mjs` on the clean current head. It must exit 0 and leave
   `git status --porcelain --untracked-files=normal` empty. Keep sources in both comparisons. Commit a changed
   rebuild before settling checks again. A missing commit, failed comparison or rebuild, merge commit, unequal row or
@@ -121,6 +124,37 @@ For rebase carry include both path comparisons, any generated exceptions and the
 followed by a commit on top give both stages in order. `Carried receipts:` names each carried command. With no carry,
 write `Carried from: none` and remove the other two lines, keeping `Changed paths:` with the starting commit and any
 uncovered-path findings when investigated.
+
+### Generated manifest overlap
+
+This applies only where the testing strategy on the fetched `main`, or on `<new-base>` for a rebase, lists
+`.agents/factory-manifest.json` and its rebuild command in its **Generated files** table. A side is the change from
+`<base>` to `<rev>`. It is hash-only only when `git diff --summary <base> <rev> -- .agents/factory-manifest.json`
+prints nothing, and every hunk of `git diff -U2 --no-color --no-ext-diff <base> <rev> -- .agents/factory-manifest.json`
+removes exactly one `"sha256"` line and adds exactly one beside it, each value 64 lowercase hexadecimal digits,
+within one entry whose unchanged `"path"` line the hunk shows, and the authored source of that path, as the
+Conventions table's `generated artifacts` row derives it, is among the names
+`git diff --name-only --no-renames <base> <rev>` prints. Anything else, an added, removed or moved entry, a changed
+or added key, a mode or type change, any other value, a digest for a path whose source the side did not change, or
+output that cannot be read so, is a structural change and an overlap.
+
+- **Start.** The manifest alone is no overlap only when every point holds; otherwise the overlap holds:
+  - the running side is hash-only, with `<base>` from `git merge-base origin/main <running-head>`;
+  - `git -C <running-worktree> --no-optional-locks status --porcelain --untracked-files=all` lists no change to
+    the manifest, and every name it lists and every name `git diff --name-only --no-renames <base> <running-head>`
+    prints is in the running job's approved plan, which lists its files and says its manifest change is digests only;
+  - the waiting card names every file it changes as a path that `git cat-file -e origin/main:<path>` resolves, says
+    its manifest change is digests only, and names no shared file it adds or removes and no mode, shared-region or
+    entry-order change;
+  - the two lists share no name but the manifest.
+- **Rebase carry.** With `<old-base>`, `<new-base>` and `<receipt-head>` from the rebase bullet of **Receipt reuse**,
+  exclude the manifest from its path comparison only when the sides `<old-base>` to `<new-base>` and `<old-base>` to
+  `<receipt-head>` are each hash-only. Step 1's rebuild settles the rebase but proves nothing here. On the committed
+  rebased head, with `git --no-optional-locks status --porcelain --untracked-files=normal` empty, run from the job
+  worktree
+  `node "$FABRAIK_WORKFLOW_ROOT/scripts/run-log.mjs" manifest rebuild -- node "$FABRAIK_WORKFLOW_ROOT/scripts/factory-sync.mjs" --write`,
+  the table's command from the job's verified workflow root. It must exit 0 and leave that status empty. Without a
+  verified `FABRAIK_WORKFLOW_ROOT` the manifest stays a shared path and the check reruns.
 
 ### Evidence for publication
 
