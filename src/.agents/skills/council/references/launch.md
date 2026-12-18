@@ -6,10 +6,11 @@ Quote every path.
 
 ## Claude
 
-Write `<request>` to `<launch>/request.md`, then run:
+Write `<request>` to `<launch>/request.md`, then run with `<seat>` set to `oracle` for Claude Oracle or `architect`
+for Claude Architect:
 
 ```sh
-env -u CLAUDE_CODE_EFFORT_LEVEL claude -p --agent architect --permission-mode plan --output-format json \
+env -u CLAUDE_CODE_EFFORT_LEVEL claude -p --agent "<seat>" --permission-mode plan --output-format json \
   < "<launch>/request.md" > "<launch>/result.json" 2> "<launch>/stderr.txt"
 ```
 
@@ -18,7 +19,7 @@ The command clears `CLAUDE_CODE_EFFORT_LEVEL`, which a convening session may set
 
 ## Codex
 
-Run the `architect` seat through the
+Run the member's seat (`oracle` for Codex Oracle, `architect` for Codex Architect) through the
 [named read-only seat launcher](../../resume/references/codex.md#named-read-only-seat-launcher) as an owner-requested
 opinion, with `<request>` as the frozen assignment, `<launch>` as its private attempt and `opinion delivered in full` as
 the completion line of the output contract. The launch succeeds when the launcher relays a success and
@@ -38,9 +39,9 @@ model:
 
 ```sh
 agy --model "<model>" --effort high --sandbox --disable-slash-commands --settings "<launch>/settings.json" \
-  --output-format stream-json -p "$(cat "<launch>/prompt.md")" > "<launch>/events.jsonl" \
+  --input-format text --output-format stream-json < "<launch>/prompt.md" > "<launch>/events.jsonl" \
   2> "<launch>/stderr.txt"
 ```
 
 The launch succeeds when the command exits 0 and its `result` event's `status` is `SUCCESS`; the answer is that event's
-`response`. A prompt longer than the platform's command-line limit cannot launch: leave the member out with that cause.
+`response`. Reading `<launch>/prompt.md` from stdin avoids command-line argument length limits on large Round 2 payloads.
