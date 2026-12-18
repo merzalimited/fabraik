@@ -2005,6 +2005,22 @@ test('ANTI-REGRESSION job-evidence: a light seat never satisfies a required revi
   const owed = runFixtureCli(dir, ['--review-attempt', 'r1', '--codex-native-verified']);
   assert.equal(owed.status, EXIT_OWED);
   assert.match(owed.stdout, /missing required reviewer-supplemental seat/);
+  // existing behaviour: with no attempt named, discovery lists only the cross-review attempts
+  const discovered = runFixtureCli(dir, ['--codex-native-verified']);
+  assert.equal(discovered.status, EXIT_OWED);
+  assert.match(discovered.stdout, /missing required reviewer-supplemental seat/);
+
+  // existing behaviour: nor does a light seat stand in for a missing primary
+  const primaryOnly = makeGitFixture('light-shadow-not-primary');
+  writeValidReviewAttempt(primaryOnly.dir, { base: primaryOnly.base, head: primaryOnly.head, attempt: 'r1', seats: ['primary', 'supplemental'] });
+  const primaryAttempt = join(primaryOnly.dir, '.claude', 'worklog', 'job/1203-cross-review', 'r1');
+  const primaryLight = join(primaryOnly.dir, '.claude', 'worklog', 'job/1203-light-shadow', 'r1', 'light');
+  mkdirSync(primaryLight, { recursive: true });
+  cpSync(join(primaryAttempt, 'primary'), primaryLight, { recursive: true });
+  rmSync(join(primaryAttempt, 'primary'), { recursive: true, force: true });
+  const noPrimary = runFixtureCli(primaryOnly.dir, ['--review-attempt', 'r1', '--codex-native-verified']);
+  assert.equal(noPrimary.status, EXIT_OWED);
+  assert.match(noPrimary.stdout, /missing required primary reviewer seat/);
 });
 
 // A Home with a coordinated clone `enrolled` and one job worktree on it, each repository holding its settings on its
