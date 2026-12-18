@@ -255,7 +255,7 @@
     },
     {
       "path": ".agents/skills/resume/references/codex.md",
-      "sha256": "29bb09563aaaaf5bd73210de2f00be6d1f20c4e77acbcac3883ee482843d148f"
+      "sha256": "81a089b6f42dd80ba1deb45a469e8e64e3f0148dfbbc4626f5d5c6703d7c5916"
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
@@ -923,7 +923,7 @@
     },
     {
       "path": ".claude/skills/resume/references/codex.md",
-      "sha256": "29bb09563aaaaf5bd73210de2f00be6d1f20c4e77acbcac3883ee482843d148f"
+      "sha256": "81a089b6f42dd80ba1deb45a469e8e64e3f0148dfbbc4626f5d5c6703d7c5916"
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
@@ -1183,7 +1183,7 @@
     },
     {
       "path": ".codex/hooks/block-unsafe-git.mjs",
-      "sha256": "8cf2c30be25b334b8d25144a426ff16effd9cfca0de23bd3adb5a7e2f6194dd3"
+      "sha256": "91f4b48ef33685b2717d511ac6c386d27af82c010232315e2d18a4c1f2c5a0fb"
     },
     {
       "path": ".codex/hooks/check-builder-handoff.mjs",
@@ -1909,7 +1909,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "58ad3a18d614282ad88bedfca9790ba94c3ec2ab88561610ced00fda00584782"
+      "sha256": "9ce76860497e18c81d18312bdf76c60ba12c635d7ef7a88276599c9953c1a530"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",

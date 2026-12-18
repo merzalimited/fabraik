@@ -145,9 +145,9 @@
 //   a home Codex caller whose identity proof failed, or a read-only seat marked FABRAIK_SEAT_ROLE
 //                            -> the restricted floor: its reads run, while its publish, every claim
 //                                and startup but the read-only forms above, every branch mutation
-//                                (`switch main`, branch deletion, renaming, copying and upstream
-//                                changes, a fast-forward or aborted merge, and `git worktree add`
-//                                included) and the owner-only commands are refused; the publish,
+//                                (pulls, resets, cleans, `switch main`, branch deletion, renaming,
+//                                copying and upstream changes, a fast-forward or aborted merge, and
+//                                `git worktree add` included) and the owner-only commands are refused; the publish,
 //                                claim, startup and branch refusals name the failed proof. Judged
 //                                when the hook passes `homeCodex` with a non-empty `refusal`
 //
@@ -863,7 +863,7 @@ export function blockReason(cmd, checkout, {
   // taken it, and so does `cd <root>; cd <worktree>; git commit`, because a `;`-chained cd is never
   // known to have succeeded. All are visible and recoverable: chain with `&&`.
   const CD_SEGMENT = /^cd(?:\s+(\S+))?(?:\s|$)/;
-  const GIT_BRANCH_WORK = new RegExp(String.raw`${GIT_START}\s+((?:${GIT_OPT_WITH_ARG}|-\S+\s+)*)(commit|checkout|switch|branch|merge|cherry-pick|revert|rebase|am)(?=\s|$)(.*)$`);
+  const GIT_BRANCH_WORK = new RegExp(String.raw`${GIT_START}\s+((?:${GIT_OPT_WITH_ARG}|-\S+\s+)*)(commit|checkout|switch|branch|merge|cherry-pick|revert|rebase|am|pull|reset|clean)(?=\s|$)(.*)$`);
   const onWindows = checkout?.platform === 'win32';
   const { isAbsolute, resolve, sep } = onWindows ? win32 : posix;
   const relocate = (from, target) => {
@@ -879,6 +879,8 @@ export function blockReason(cmd, checkout, {
     return resolve(from ?? '', path);
   };
   const isBranchWork = (subcommand, args) => {
+    // Pulls, resets and cleans are refused only at the restricted floor, which counts every subcommand but `branch`.
+    if (subcommand === 'pull' || subcommand === 'reset' || subcommand === 'clean') return false;
     const tokens = args.trim().split(/\s+/).filter(Boolean);
     if (subcommand === 'branch') {
       // A revision-taking listing option (`--merged main`, `--contains <sha>`, `--list 'job/*'`) is
@@ -897,10 +899,15 @@ export function blockReason(cmd, checkout, {
     return positional.join(' ') !== 'main'
       || !options.every((token) => /^(?:-q|--quiet|--guess|--no-guess|--progress|--no-progress|--ignore-other-worktrees|--no-ignore-other-worktrees|--recurse-submodules|--no-recurse-submodules)$/.test(token));
   };
-  // At the restricted floor every branch-work invocation counts, except a `git branch` read carrying no delete, rename,
-  // copy or upstream option, alone, in a short-option cluster or in its `=` form.
-  const isFloorBranchWork = (subcommand, args) => subcommand !== 'branch' || isBranchWork(subcommand, args)
-    || args.trim().split(/\s+/).some((token) => /^(?:-[A-Za-z]*[dDmMcCu][A-Za-z]*|--delete|--move|--copy|--set-upstream-to(?:=.*)?|--unset-upstream)$/.test(token));
+  // At the restricted floor every branch-work invocation counts, pulls, resets and cleans included, except a `git branch`
+  // read carrying no delete, rename, copy or upstream option, alone, in a short-option cluster or in its `=` form. The
+  // value word after a space-separated `--format`, `--sort` or `--column` is no branch name.
+  const isFloorBranchWork = (subcommand, args) => {
+    if (subcommand !== 'branch') return true;
+    const kept = args.replace(/(^|\s)--(?:format|sort|column)\s+\S+/g, '$1');
+    return isBranchWork(subcommand, kept)
+      || kept.trim().split(/\s+/).some((token) => /^(?:-[A-Za-z]*[dDmMcCu][A-Za-z]*|--delete|--move|--copy|--set-upstream-to(?:=.*)?|--unset-upstream)$/.test(token));
+  };
   let dirs = [checkout?.cwd ?? null];
   // A home's Codex job does branch work only where every directory the walk holds lies inside its bound worktree; an
   // unresolved directory, --git-dir or --work-tree, or a job without that worktree refuses.

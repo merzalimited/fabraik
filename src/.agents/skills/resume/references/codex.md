@@ -72,7 +72,7 @@ env -u HC_SESSION -u HC_TERMINAL_ID -u HC_TERMINAL_SOCKET -u HC_SCOPE -u PRE_APP
 
 The invocation sets two levels, from launcher to named seat and from named seat to Explorer. Normal Codex session
 recording lets the named seat start its Explorer. Keep the local session records and private attempt files private.
-The launcher and its children run read-only. The `env` prefix clears the job terminal's identity and stamps the seat, so the git guard never judges the launcher or its children as the job: it holds them to the restricted floor, where reads run and push, pull request publication, claims, startups and branch work are refused. Apps, plugins, memories and web search are off, so the seat reaches no tool beyond its read-only shell and its Explorer. The configuration override pins the effective approval policy to `never`.
+The launcher and its children run read-only. The `env` prefix clears the job terminal's identity and stamps the seat, so the git guard never judges the launcher or its children as the job: it holds them to the restricted floor, where reads run and push, pull request publication, claims, startups and branch work are refused. Apps, plugins, memories and web search are off. The configuration override pins the effective approval policy to `never`.
 
 In the prompt, give the launcher the installed seat name, the frozen dispatch and the mode's output contract.
 Instruct the launcher to start exactly one native child. Use the installed seat name as the role and a separate task label the runtime

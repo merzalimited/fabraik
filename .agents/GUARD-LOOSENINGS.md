@@ -732,8 +732,8 @@ At the floor a read runs. These stay refused:
 - a board claim other than `--check`;
 - a job startup other than `--preflight-only`;
 - every branch mutation: commit, checkout, switch, `switch main` included; branch creation, deletion, renaming,
-  copying and upstream changes; every merge, fast-forward and abort included; cherry-pick, revert, rebase, am and
-  `git worktree add`;
+  copying and upstream changes; every merge, fast-forward and abort included; cherry-pick, revert, rebase, am,
+  pull, reset, clean and `git worktree add`;
 - the settings approval, clearing the show-me-first marker, approving deferred findings and turning on Chief
   delegation.
 

@@ -61,7 +61,7 @@ process.stdin.on("end", async () => {
   }
 
   const cmd = codexCommandForGuard(payload?.tool_input);
-  if (cmd === "" && connection !== null) {
+  if (cmd === "" && (connection !== null || seat)) {
     refuse(runUnavailable ?? "a native app run session is refused a call whose hook payload holds no string command");
   }
   const binding = herdr && (cmd === CODEX_HERDR_BIND || payload?.tool_input?.command === CODEX_HERDR_BIND);
