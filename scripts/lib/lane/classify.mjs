@@ -21,7 +21,7 @@
 // is a code-lane change whose every entry the light-code recognizer claimed with nothing refused or unclaimed; it is
 // never direct.
 
-import { proseRefusal, rasterRefusal, svgRefusal } from './content.mjs';
+import { proseRefusal, rasterRefusal, sourceRefusal, svgRefusal } from './content.mjs';
 import { seatSetting, settingsSave } from './settings.mjs';
 
 // The one command whose NUL-terminated output parseRawDiff reads; every judged diff uses it.
@@ -45,7 +45,7 @@ const LIGHT_EXTENSIONS = new Set(
   'js mjs cjs ts mts cts jsx tsx py go rs rb java kt swift cs php css scss html vue svelte'.split(' '),
 );
 // A build or tool configuration file, run by its tool rather than reviewed as source.
-const BUILD_FILE = /^(?:setup|noxfile|fabfile|gulpfile|gruntfile)\.|\.config\.[^./]+$/i;
+const BUILD_FILE = /^(?:setup|noxfile|fabfile|gulpfile|gruntfile)\.|\.config\.[^./]+$|^(?:package\.swift|build\.rs)$/i;
 const TEST_FILES = [/\.(?:test|spec)\.[^./]+$/, /^test_.+\.py$/, /_test\.[^./]+$/];
 const TEST_FOLDERS = new Set(['test', 'tests', '__tests__', 'spec', 'specs']);
 
@@ -283,6 +283,11 @@ function lightRefusal(entry, folded, scope) {
   if (manifest) return { reason: manifest };
   const instruction = instructionRefusal(folded, context);
   if (instruction) return instruction;
+  const blobs = [entry.status === 'A' ? null : entry.oldId, entry.status === 'D' ? null : entry.newId];
+  for (const id of blobs) {
+    const source = id === null ? null : sourceRefusal(context.readBlob(id));
+    if (source) return { reason: source };
+  }
   if (entry.status === 'D' && context.foldCollision(diff.base, entry.path)) return { reason: 'a path that collides with another once folded' };
   if (scope.aggregate && entry.status !== 'A' && isTest(folded, policy.lightCode.tests)) return { reason: 'changes a test on main' };
   return null;

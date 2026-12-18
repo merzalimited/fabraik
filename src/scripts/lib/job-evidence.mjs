@@ -1329,7 +1329,7 @@ function listAttempts(root) {
 
 /**
  * The concrete model a valid light seat ran, or null when it is not the pin: a Claude seat's one `claude-sonnet-*` key
- * of `result.json` `modelUsage`, a Codex seat's `light.json` model.
+ * of `result.json` `modelUsage`; a Codex seat's model where its native proof, `light.json` and the pin all name it.
  * @param {string} seatDir @param {SeatReport} seat
  */
 function lightModel(seatDir, seat) {
@@ -1346,12 +1346,16 @@ function lightModel(seatDir, seat) {
     return sonnet.length === 1 ? sonnet[0] : null;
   }
   const light = parsed('light.json');
-  return seat.runtime === 'codex' && light?.runtime === 'codex' && light.model === LIGHT_MODELS.codex ? light.model : null;
+  const provenModel = parsed('outcome.json')?.nativeProof?.model;
+  return seat.runtime === 'codex' && light?.runtime === 'codex' && light.model === LIGHT_MODELS.codex && provenModel === light.model
+    ? light.model
+    : null;
 }
 
 /**
- * The `Light shadow:` line of a light-code job: its light seat, validated as the Full seats are, against the union of the
- * Full findings in the cross-review attempts frozen on the light seat's own head.
+ * The `Light shadow:` line of a light-code job: its light seat, validated as the Full seats are and, on Codex, natively
+ * verified, against the union of the Full findings in the cross-review attempts frozen on the light seat's own head,
+ * measured only where valid `reviewer` and `reviewer-supplemental` seats both stand on that head.
  * @param {{ root: string, home: string | null, branch: string, gitEnv: NodeJS.ProcessEnv }} input
  */
 function lightShadowLine({ root, home, branch, gitEnv }) {
@@ -1368,7 +1372,7 @@ function lightShadowLine({ root, home, branch, gitEnv }) {
     const attempts = listAttempts(shadowRoot);
     if (attempts.length !== 1) return unavailable('light seat invalid');
     const read = readAttemptSeats(expectedCwd, expectedProcessCwd, join(shadowRoot, attempts[0]), attempts[0], LIGHT_SEAT_SPECS);
-    if (read.seats.length !== 1 || read.promptFailures.length > 0 || !read.seats[0].valid) return unavailable('light seat invalid');
+    if (read.seats.length !== 1 || read.promptFailures.length > 0 || read.seats[0].verificationState !== 'valid') return unavailable('light seat invalid');
     [light] = read.seats;
     lightDir = join(shadowRoot, attempts[0], 'light');
   } catch (error) {
@@ -1382,7 +1386,8 @@ function lightShadowLine({ root, home, branch, gitEnv }) {
   const fullSeats = (existsSync(crossReviewRoot) ? listAttempts(crossReviewRoot) : [])
     .flatMap((name) => readAttemptSeats(expectedCwd, expectedProcessCwd, join(crossReviewRoot, name), name).seats)
     .filter((seat) => seat.valid && seat.head === light.head);
-  if (fullSeats.length === 0) return unavailable('no Full attempt on the light head');
+  const fullRoles = new Set(fullSeats.map(({ seat }) => seat));
+  if (!SEAT_SPECS.every(({ seat }) => fullRoles.has(seat))) return unavailable('no Full attempt on the light head');
   const findings = (seats) => seats.flatMap((seat) => seat.verdict?.findings ?? []);
   return shadowLine({ head: light.head, runtime: light.runtime, model, ...compareFindings(findings(fullSeats), findings([light])) });
 }

@@ -54,6 +54,13 @@ const SEATS = [
   { seat: 'reviewer', dir: 'primary' },
   { seat: 'reviewer-supplemental', dir: 'supplemental' },
 ];
+// The Light shadow's seat: reviewer-supplemental's role in a folder of its own.
+const LIGHT_SEAT = { seat: 'reviewer-supplemental', dir: 'light' };
+// Every seat a Herdr-direct run launches, each staged in its own folder.
+const DIRECT_SEATS = [...SEATS, LIGHT_SEAT];
+// The light seat's result is information only, so it is stopped at the Herdr reviewer terminal's own deadline rather
+// than holding the Full outcomes; a Full seat has none.
+const LIGHT_DEADLINE_MS = 20 * 60_000;
 
 // Bad usage or a refused starting state: reported with exit 2, nothing launched.
 class UsageError extends Error {}
@@ -722,12 +729,13 @@ function verifyListedHook(data, { cwd, sourcePath, hookCommand }) {
 
 /**
  * An in-process proof can compose the live binding with a disposable checkout and its trust settings. The seat's
- * private folder is made under the caller's attempt staging root, beside its peer's, which its profile denies.
- * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>, stagingRoot: string}} input
+ * private folder, named by its seat folder `dir`, is made under the caller's attempt staging root, beside its peers',
+ * which its profile denies.
+ * @param {{cwd: string, issue: string, seat: string, dir: string, requested: ReturnType<typeof seatSettings>, stagingRoot: string}} input
  * @param {{readBinding?: typeof import('./herdr-binding.mjs').readLiveCodexBinding, codexConfigArgs?: readonly string[],
  * listHooks?: typeof directHookList, listMcp?: typeof mcpInventory, probeHook?: typeof probeInstalledHook}} dependencies
  */
-export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagingRoot }, {
+export async function prepareDirectReviewer({ cwd, issue, seat, dir, requested, stagingRoot }, {
   readBinding, codexConfigArgs = [], listHooks = directHookList, listMcp = mcpInventory, probeHook = probeInstalledHook,
 } = {}) {
   const hookTrustArgs = Object.freeze([...codexConfigArgs]);
@@ -759,8 +767,7 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
     if (readlinkSync(`/proc/${foreground.pid}/exe`) !== executable || !lstatSync(executable).isFile()) throw new Error();
 
     cause = 'the installed integration hook or reviewer charter differs or cannot be read';
-    const seatDir = SEATS.find((entry) => entry.seat === seat)?.dir;
-    if (!seatDir) throw new Error();
+    if (!DIRECT_SEATS.some((entry) => entry.seat === seat && entry.dir === dir)) throw new Error();
     const { charter, model, effort } = verifyInstalledReviewer({ root, cwd, seat, requested, platform: process.platform,
       trustArgs: hookTrustArgs }, step);
 
@@ -781,7 +788,7 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
       '-c', `developer_instructions=${tomlString(charter)}`];
 
     cause = 'a private standalone review staging directory could not be isolated';
-    const seatStaging = join(stagingRoot, seatDir);
+    const seatStaging = join(stagingRoot, dir);
     mkdirSync(seatStaging, { mode: 0o700 });
     staging = seatStaging;
     if ((statSync(stagingRoot).mode & 0o777) !== 0o700
@@ -790,8 +797,8 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
     mkdirSync(inputs, { mode: 0o700 });
     writeFileSync(join(inputs, EXECUTION_RECEIPTS), receipts, { mode: 0o600 });
     // Explicit denies keep private storage out of the broader read grants, including :minimal.
-    const peer = join(stagingRoot, seatDir === 'primary' ? 'supplemental' : 'primary');
-    const denied = new Set([worklog, codexHome, sqliteHome, peer]);
+    const peers = DIRECT_SEATS.filter((entry) => entry.dir !== dir).map((entry) => join(stagingRoot, entry.dir));
+    const denied = new Set([worklog, codexHome, sqliteHome, ...peers]);
     const filesystem = [[':minimal', 'read'], ...[...readable, inputs].map((path) => [path, 'read']),
       ...[...denied].map((path) => [path, 'deny'])];
     const permissionProfile = { type: 'managed', network: 'restricted', file_system: { type: 'restricted',
@@ -1081,9 +1088,11 @@ function saveDirectExecReview(exit, seatDir, attempt, homeCheckout) {
 
 // Starts one launcher, or a prepared `direct-exec` reviewer, and returns the promise of its exit; nothing is awaited here.
 // A Home review's seats start at the Home root, with the inherited variables that would select another repository
-// cleared, reading its project worktree `homeCheckout` only through `git -C`.
+// cleared, reading its project worktree `homeCheckout` only through `git -C`. A seat still running at `deadlineMs` is
+// killed, and its exit records that as its spawn error.
 function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd, gitCommonDir,
   homeCheckout = /** @type {string | undefined} */ (undefined),
+  deadlineMs = /** @type {number | undefined} */ (undefined),
   expectedDispatch = /** @type {string | undefined} */ (undefined),
   requested = /** @type {ReturnType<typeof seatSettings> | null | undefined} */ (undefined),
   direct = /** @type {DirectExecContext | null} */ (null) }) {
@@ -1106,9 +1115,12 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
   ];
   return new Promise((done) => {
     let settled = false;
+    let timer;
+    let overdue = false;
     const finish = (exitCode, spawnError) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
       for (const fd of fds) closeSync(fd);
       done({ seat, dir, runtime, model: direct ? requested?.model ?? null : settings?.model ?? null, requested, promptText,
         expectedDispatch, physicalCwd, launchedAt, exitedAt: new Date().toISOString(), exitCode, spawnError, direct,
@@ -1133,7 +1145,14 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
       return;
     }
     child.once('error', (error) => finish(null, error.message));
-    child.once('close', (code, signal) => finish(code, signal ? `killed by ${signal}` : undefined));
+    child.once('close', (code, signal) => finish(code, overdue ? 'light seat exceeded its deadline' : signal ? `killed by ${signal}` : undefined));
+    if (deadlineMs !== undefined) {
+      timer = setTimeout(() => {
+        overdue = true;
+        if (isWindows) endProcessTree(child, process.platform, spawnSync);
+        else child.kill('SIGKILL');
+      }, deadlineMs);
+    }
   });
 }
 
@@ -1150,12 +1169,12 @@ function requirePhysicalAttemptDirectory(path) {
 /**
  * @param {string[]} [args]
  * @param {{ cwd?: string, output?: Pick<Console, 'log' | 'error'>, prepareDirectReviewer?: typeof prepareDirectReviewer,
- *   prepareDirectExec?: typeof prepareDirectExec }} [options]
+ *   prepareDirectExec?: typeof prepareDirectExec, lightDeadlineMs?: number }} [options]
  * @returns {Promise<number>}
  */
 export async function main(args = process.argv.slice(2), {
   cwd = process.cwd(), output = console, prepareDirectReviewer: prepareDirect = prepareDirectReviewer,
-  prepareDirectExec: prepareExec = prepareDirectExec,
+  prepareDirectExec: prepareExec = prepareDirectExec, lightDeadlineMs = LIGHT_DEADLINE_MS,
 } = {}) {
   // The private attempt staging root that holds each Herdr-direct seat's folder.
   /** @type {string | undefined} */
@@ -1261,10 +1280,9 @@ export async function main(args = process.argv.slice(2), {
       return { ...entry, runtime: 'codex', settings: launcherSettings(requested, primary), requested };
     });
     if (options.shadowLight) {
-      const light = { seat: 'reviewer-supplemental', dir: 'light' };
       const requested = peerFamily === 'codex' ? settingsOf('supplemental') : null;
-      launchers.push(requested ? { ...light, runtime: 'codex', settings: launcherSettings(requested, primary), requested }
-        : { ...light, runtime: 'claude', settings: { model: lightPin } });
+      launchers.push(requested ? { ...LIGHT_SEAT, runtime: 'codex', settings: launcherSettings(requested, primary), requested }
+        : { ...LIGHT_SEAT, runtime: 'claude', settings: { model: lightPin } });
     }
 
     // Every freeze read names the reviewed checkout and runs from `cwd`; a Home review takes no index lock in the project.
@@ -1382,7 +1400,7 @@ export async function main(args = process.argv.slice(2), {
         if (!requested) continue;
         const input = { cwd: longRealpath(cwd), issue: options.issue, seat: entry.seat, requested };
         if (directRoot) {
-          const { cause, context } = await prepareDirect({ ...input, stagingRoot: directRoot });
+          const { cause, context } = await prepareDirect({ ...input, dir: entry.dir, stagingRoot: directRoot });
           if (context) direct.set(entry.dir, context);
           else owed.set(entry.dir, owedDirect(entry, requested, cause));
         } else {
@@ -1429,7 +1447,8 @@ export async function main(args = process.argv.slice(2), {
     // Every selected seat starts before any is awaited, and no relay is read until all have exited.
     const exits = await Promise.all(running.map((entry) => entry.owedExit ?? (entry.directContext
       ? launchDirect(entry, entry.directContext, options.attempt, { 'card.md': card, 'plan.md': planText, 'settled.md': settledText })
-      : launch({ ...entry, cwd, gitCommonDir, homeCheckout, direct: entry.execContext }))));
+      : launch({ ...entry, cwd, gitCommonDir, homeCheckout, direct: entry.execContext,
+        deadlineMs: entry.dir === 'light' ? lightDeadlineMs : undefined }))));
 
     let allValid = true;
     for (const [index, exit] of exits.entries()) {

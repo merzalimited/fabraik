@@ -10,16 +10,32 @@ const MEASURED = /^Light shadow: head=([0-9a-f]{40}|[0-9a-f]{64}) runtime=(claud
 const UNAVAILABLE = /^Light shadow: unavailable \((.+)\)$/;
 
 const fold = (file) => file.normalize('NFC').toLowerCase();
+const LINE_RANGE = /^\s*L?(\d+)\s*(?:-\s*L?(\d+)\s*)?$/;
 
-/** Counts Full findings (deduplicated by folded file and line), Light findings, and the Full ones a Light finding
- *  caught: same folded file, line within 3, each finding used once, nearest pairs first. */
+/** A finding's line as `[start, end]`: a positive integer, or a line, range or `L`-labelled line in text; else null. */
+function interval(line) {
+  if (Number.isSafeInteger(line) && line > 0) return [line, line];
+  const match = typeof line === 'string' ? LINE_RANGE.exec(line) : null;
+  return match ? [Number(match[1]), Number(match[2] ?? match[1])] : null;
+}
+
+/** How far apart two findings' lines are, or null when they cannot match: a line without an interval matches only
+ *  another without one whose trimmed text is equal. */
+function distanceOf(a, b) {
+  const [aSpan, bSpan] = [interval(a), interval(b)];
+  if (aSpan && bSpan) return Math.max(0, aSpan[0] - bSpan[1], bSpan[0] - aSpan[1]);
+  return !aSpan && !bSpan && String(a).trim() === String(b).trim() ? 0 : null;
+}
+
+/** Counts Full findings (deduplicated by folded file and trimmed line), Light findings, and the Full ones a Light
+ *  finding caught: same folded file, line intervals within 3, each finding used once, nearest pairs first. */
 export function compareFindings(full, light) {
-  const key = ({ file, line }) => `${fold(file)}:${line}`;
+  const key = ({ file, line }) => `${fold(file)}:${String(line).trim()}`;
   const fullFindings = [...new Map(full.map((finding) => [key(finding), finding])).values()];
   const pairs = [];
   fullFindings.forEach((fullFinding, fullIndex) => light.forEach((lightFinding, lightIndex) => {
-    const distance = Math.abs(fullFinding.line - lightFinding.line);
-    if (fold(fullFinding.file) === fold(lightFinding.file) && distance <= WINDOW) pairs.push({ fullIndex, lightIndex, distance });
+    const distance = distanceOf(fullFinding.line, lightFinding.line);
+    if (fold(fullFinding.file) === fold(lightFinding.file) && distance !== null && distance <= WINDOW) pairs.push({ fullIndex, lightIndex, distance });
   }));
   pairs.sort((a, b) => a.distance - b.distance);
   const usedFull = new Set();
@@ -48,7 +64,7 @@ export function parseShadowLine(text) {
   const match = MEASURED.exec(text);
   if (!match) return null;
   const [full, light, caught] = match.slice(4).map(Number);
-  if (![full, light, caught].every(Number.isSafeInteger) || caught > full) return null;
+  if (![full, light, caught].every(Number.isSafeInteger) || caught > full || caught > light) return null;
   return { head: match[1], runtime: match[2], model: match[3], full, light, caught };
 }
 

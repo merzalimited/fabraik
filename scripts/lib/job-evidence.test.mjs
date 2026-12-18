@@ -2232,9 +2232,7 @@ test("job-evidence: a light-code job's evidence carries one Light shadow line co
   // so the malformed verdict below is the only cause of its invalid line.
   rmSync(lightDir, { recursive: true, force: true });
   cpSync(join(fullAttempt, 'primary'), lightDir, { recursive: true });
-  writeFileSync(join(lightDir, 'outcome.json'), makeOutcome({ seat: 'reviewer-supplemental', runtime: 'codex', threadId: 'th-primary-1' }));
-  const events = join(lightDir, 'events.jsonl');
-  writeFileSync(events, readFileSync(events, 'utf8').replace('completed: reviewer (', 'completed: reviewer-supplemental ('));
+  verifyNatively(lightDir, { attempt: 'r1', dir, role: 'reviewer-supplemental', model: 'gpt-6.1-terra' });
   writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'codex', model: 'gpt-6.1-terra' }));
   const codexMeasured = `Light shadow: head=${fullHead} runtime=codex model=gpt-6.1-terra full=2 light=1 caught=1`;
   assert.deepEqual(shadowLines(), [[codexMeasured], [codexMeasured]]);

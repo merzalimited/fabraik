@@ -8,8 +8,9 @@ import { summarise } from './lib/light-shadow.mjs';
 
 const USAGE = 'usage: light-shadow.mjs report [--limit N]';
 
-/** Runs `gh` with the arguments and returns its spawn result. */
-const runGh = (args) => spawnSync('gh', args, { encoding: 'utf8' });
+/** Runs `gh` with the arguments and returns its spawn result. `--limit` and GitHub's body cap bound the response, which
+ *  outgrows Node's 1 MiB default buffer. */
+const runGh = (args) => spawnSync('gh', args, { encoding: 'utf8', maxBuffer: Infinity });
 
 /** Runs the command and returns its exit status; `run` is the injected `gh` runner. */
 export function main(argv, run = runGh) {

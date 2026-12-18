@@ -2795,7 +2795,8 @@ for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, e
       git('commit', '-q', '-m', 'omit native hook failure policy in fixture');
     }
     const seat = renamedSupplemental ? 'reviewer-supplemental' : unknownSeat ? 'reviewer-extra' : input.seat;
-    const prepared = await prepareDirectReviewer({ ...input, seat, requested: { ...input.requested, ...settings } }, {
+    const prepared = await prepareDirectReviewer({ ...input, seat, dir: renamedSupplemental ? 'supplemental' : 'primary',
+      requested: { ...input.requested, ...settings } }, {
       readBinding: async () => binding,
       listHooks: effectiveHookList({ cwd, hook: { ...hook, ...hookChanges }, inheritedSet, onList: () => hookLists++,
         extraReads: [...(extraRead ? [foreignReadable] : []), ...(nativeRead ? [codexHome] : [])] }),
@@ -2907,6 +2908,7 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
       assert.deepEqual(paths, new Map([
         [cwd, 'read'], [longRealpath(process.execPath), 'read'], [join(root, '.git'), 'read'],
         [outcome.inputs, 'read'], [worklog, 'deny'], ...nativeDenies, [join(dirname(outcome.staging), 'supplemental'), 'deny'],
+        [join(dirname(outcome.staging), 'light'), 'deny'],
       ]));
     }
   });
