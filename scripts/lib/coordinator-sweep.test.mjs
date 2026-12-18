@@ -1098,6 +1098,82 @@ test('445 ANTI-REGRESSION: coordinator sweep keeps and reports a merged enrolled
   assert.ok(!observed.writes.some((write) => wakeSameArgs(write, ['hc', 'kill', 't5'])), observed.said);
 });
 
+// Herdr 0.1.23, Codex 0.177.4: identity values replaced; keys, missing foreground and status as captured.
+const CAPTURED_CODEX_0177_IDLE = {
+  address: 't5',
+  argv: ['codex'],
+  cols: 200,
+  created_ms: 1795089982439,
+  cwd: '/fixture/home',
+  die_with_parent: true,
+  exit_code: null,
+  finished_ms: null,
+  identity: 'ghostty 1.3.2-dev',
+  keep: false,
+  labels: {},
+  name: 'fixture-job',
+  notify: false,
+  parent: 't99',
+  pid: 4242,
+  reason: null,
+  reported: true,
+  rm: false,
+  rows: 120,
+  screen: 'exact',
+  signal: null,
+  state: 'live',
+  status: { app: 'codex', state: 'idle' },
+  status_ms: 1795089983520,
+  template: null,
+  title: 'fixture',
+  turn: 0,
+};
+
+// new behaviour: card #445's admission retires a verified merged Codex job's live tab that Herdr shows with no foreground on
+// its process proof. Oracle: the card's acceptance criterion 1 and the stop lines of herdr-cleanup.mjs. Recurring cost: one
+// disposable Home fixture with real Git and native command doubles, one sweep with one preload file, no network.
+test("445 ANTI-REGRESSION: coordinator sweep retires a merged enrolled Codex job's live idle tab that Herdr shows with no foreground on its proven process", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const f = wakeSweepFixture(t, { local: [5], enrolled: 'selected', homeLaunch: true, codexJob: true });
+  const preload = codexProcessPreload(f, 4242);
+  assert.equal('foreground' in CAPTURED_CODEX_0177_IDLE, false);
+  wakeChangeNative(f, (world) => {
+    const t5 = world.records.t5;
+    world.records.t5 = { ...CAPTURED_CODEX_0177_IDLE, address: t5.address, name: t5.name, parent: t5.parent, cwd: t5.cwd, created_ms: t5.created_ms,
+      keep: t5.keep, argv: preload.argv, labels: { ...t5.labels, 'fabraik.codexhome': preload.codexHome } };
+  });
+  assert.equal(f.readNative().records.t5.status.state, 'idle');
+
+  const observed = wakeOutcome(f.effect(['sweep', '--project', 'selected'], COMMAND, preload.env));
+  assert.equal(observed.result.status, 0, observed.said);
+  assert.deepEqual(observed.writes, [['hc', 'kill', 't5'], wakeClose('p-t5'), ['hc', 'rm', 't5']], observed.said);
+  assert.ok(observed.said.split('\n').includes('sweep terminal t5: stopped'), observed.said);
+  assert.deepEqual(f.targets(5), wakeAbsent);
+});
+
+// new behaviour: card #445's admission also stops a live done tab, and proves the process against the binding's thread and
+// the record's Codex home. Oracle: the card's acceptance criterion 1. Recurring cost: in process, no subprocess.
+test("445 sweep stops a merged Codex job's live done tab that Herdr shows with no foreground on its proof against the witnessed thread", async () => {
+  const fixture = codexStopRecord();
+  const record = { ...CAPTURED_CODEX_0177_IDLE, address: fixture.address, name: fixture.name, parent: fixture.parent, cwd: fixture.cwd,
+    created_ms: fixture.created_ms, keep: fixture.keep, argv: fixture.argv, labels: fixture.labels,
+    status: { ...CAPTURED_CODEX_0177_IDLE.status, state: 'done' } };
+  const harness = codexStopHarness({ record });
+  await harness.beforeLocal();
+  assert.deepEqual(harness.trace, ['verify', ['read', 't5', '--lines', '40'], 'verify', 'recheck', ['kill', 't5']]);
+  assert.deepEqual(harness.calls, [{ address: 't5', thread: CODEX_STOP_WITNESS.sessionId, codexHome: CODEX_STOP_HOME }]);
+  assert.deepEqual(harness.printed, ['sweep terminal t5: stopped']);
+});
+
+// new behaviour: card #445's recheck keeps the tab when its process proof no longer holds immediately before the stop.
+// Oracle: the card's acceptance criterion 3. Recurring cost: in process, no subprocess.
+test('445 sweep keeps a live Codex tab Herdr shows with no foreground whose process proof no longer holds immediately before the stop', async () => {
+  const harness = codexStopHarness({ record: codexStopRecord(), recheck: 'fails' });
+  await assert.rejects(harness.beforeLocal(), { message: "the live job's process proof no longer holds before its stop" });
+  assert.deepEqual(harness.trace.slice(-2), ['verify', 'recheck']);
+  assert.ok(!harness.trace.some((entry) => Array.isArray(entry) && entry[0] === 'kill'), JSON.stringify(harness.trace));
+});
+
 // existing behaviour
 test('ANTI-REGRESSION: coordinator wake retires the witnessed Codex job checkout and generation', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
