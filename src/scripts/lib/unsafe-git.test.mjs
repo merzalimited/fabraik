@@ -2878,6 +2878,7 @@ test('460 ANTI-REGRESSION: a home Codex caller whose identity proof failed meets
   const AT_FLOOR = 'refused at the floor, naming the failed proof';
   const rows = [
     ...['git status --short', 'git log -1', 'git diff', 'git branch', 'git branch --list', 'git worktree list',
+      'git branch --format "%(refname:short)"', 'git branch --sort=-committerdate', 'git branch --sort -committerdate',
       'node scripts/board-claim.mjs 7 --project fixture --intake intake.md --check',
       'node scripts/resume-start.mjs --home-job fixture 7 codex --preflight-only'].map((command) => [command, '']),
     ...[PUSH, CREATE, 'gh pr ready 7', `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} 7`,
@@ -2886,7 +2887,8 @@ test('460 ANTI-REGRESSION: a home Codex caller whose identity proof failed meets
       'node scripts/resume-start.mjs --repo-job 7 codex 0123456789abcdef0123456789abcdef01234567',
       'git commit -m x', 'git switch -c x', 'git switch main', 'git branch -D x', 'git branch -m a b',
       'git merge --ff-only origin/main', 'git merge --abort', 'git rebase main', 'git worktree add ../w -b x',
-      'git worktree add ../w job/7'].map((command) => [command, AT_FLOOR]),
+      'git worktree add ../w job/7', 'git pull', 'git pull --ff-only', 'git reset --hard', 'git reset --hard origin/main',
+      'git reset HEAD~1', 'git clean -fd', 'git branch --format "%(refname:short)" topic'].map((command) => [command, AT_FLOOR]),
     [`node scripts/settings.mjs approve-settings --pull=12 --head=${HEAD_COMMIT} --base=${'b'.repeat(64)}`, 'a Herdr job never approves its own settings change: the owner does'],
     ['gh issue edit 7 --remove-label show-me-first', 'a Herdr job never clears the show-me-first marker: the owner removes it'],
     [`node scripts/owner-queue.mjs approve-deferral --card=7 --head=${HEAD_COMMIT} --review=${'a'.repeat(64)}`, 'a Herdr job never approves its own deferred findings: the owner does'],

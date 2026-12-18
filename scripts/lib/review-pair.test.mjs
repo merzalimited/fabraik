@@ -232,6 +232,13 @@ process.stdout.write('# Card title\\n\\nCARD-BODY\\n');
   return { repo, bin, marks, base, head, plan, out, codexHome: join(root, 'codex-home') };
 }
 
+// The job terminal identity a read-only seat launch must not inherit, written out here, not imported from the code under test.
+const JOB_IDENTITY_NAMES = ['HC_SESSION', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE', 'PRE_APPROVED_RUN_SESSION',
+  'PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO', 'FABRAIK_COORDINATED_JOB', 'FABRAIK_COORDINATED_COORDINATOR',
+  'FABRAIK_WORKFLOW_ROOT', 'CODEX_THREAD_ID'];
+// Every one of those names set in a run's environment, so a launch that leaks one is observed.
+const SEEDED_JOB_IDENTITY = Object.fromEntries(JOB_IDENTITY_NAMES.map((name) => [name, `seeded-${name}`]));
+
 // Seat identity comes from the `-o` result path (`.../<primary|supplemental>/review.md`). Each seat records its start,
 // then waits (bounded) for its peer's start marker and fails if the peer never starts, so a runner that awaits one
 // seat before starting the other cannot pass. FAKE_BAD names the seat folder whose review lacks the completion
@@ -264,7 +271,9 @@ const epochHex = now.getTime().toString(16).padStart(12, '0');
 const threadId = (suffix) => epochHex.slice(0, 8) + '-' + epochHex.slice(8) + '-7000-8000-' + suffix;
 const launcherThreadId = threadId(launcherSuffix);
 const childThreadId = threadId(childSuffix);
-fs.writeFileSync(mark(seat + '.call.json'), JSON.stringify({ args, cwd: process.cwd(), prompt, launcherThreadId, childThreadId }));
+fs.writeFileSync(mark(seat + '.call.json'), JSON.stringify({ args, cwd: process.cwd(), prompt, launcherThreadId, childThreadId,
+  identity: ${JSON.stringify(JOB_IDENTITY_NAMES)}.filter((name) => process.env[name] !== undefined),
+  seatRole: process.env.FABRAIK_SEAT_ROLE ?? null }));
 log('start ' + seat);
 fs.writeFileSync(mark(seat + '.started'), '');
 process.stderr.write('stderr-noise-' + seat + '\\n');
@@ -1201,10 +1210,12 @@ test('review pair command: freezes the merge base, reads the card once and write
 test('review pair command: an Astra supplemental seat launches on the primary reviewer\'s model and effort', () => {
   const fixture = makeFixture('astra-supplemental', {
     supplemental: 'name = "reviewer-supplemental"\nmodel = "gpt-6.3-astra"\nmodel_reasoning_effort = "xhigh"\n' });
-  const result = runCommand(fixture, pairArgs(fixture));
+  const result = runCommand(fixture, pairArgs(fixture), SEEDED_JOB_IDENTITY);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(calls(fixture, 'supplemental').args,
     launchArgs({ model: 'gpt-6.2-sol', effort: 'high', resultPath: join(fixture.out, 'supplemental', 'review.md') }));
+  assert.deepEqual([calls(fixture, 'primary'), calls(fixture, 'supplemental')].map(({ identity, seatRole }) => ({ identity, seatRole })),
+    [{ identity: [], seatRole: 'reviewer' }, { identity: [], seatRole: 'reviewer-supplemental' }]);
 });
 
 test('review pair command: prints the count of malformed events lines a seat skipped', () => {
@@ -2795,13 +2806,6 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
 });
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-
-// The job terminal identity a read-only seat launch must not inherit, written out here, not imported from the code under test.
-const JOB_IDENTITY_NAMES = ['HC_SESSION', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE', 'PRE_APPROVED_RUN_SESSION',
-  'PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO', 'FABRAIK_COORDINATED_JOB', 'FABRAIK_COORDINATED_COORDINATOR',
-  'FABRAIK_WORKFLOW_ROOT', 'CODEX_THREAD_ID'];
-// Every one of those names set in a run's environment, so a launch that leaks one is observed.
-const SEEDED_JOB_IDENTITY = Object.fromEntries(JOB_IDENTITY_NAMES.map((name) => [name, `seeded-${name}`]));
 
 // A direct-exec `codex` double: it records each invocation and, for `exec`, writes the native records Codex 0.174.0
 // writes, derived only from the arguments it received. Only an explicit `-s read-only` records the read-only sandbox,

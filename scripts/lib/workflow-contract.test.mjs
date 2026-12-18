@@ -1203,7 +1203,7 @@ syncBuiltinESMExports();
   const hook = ({
     judge = false, jobTab = 'tbjob7', workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
     thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms, leadArgv = coordinator.argv,
-    toolInput = /** @type {{ command: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
+    toolInput = /** @type {{ command?: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
     jobRecord = /** @type {object | null} */ ({ ...terminal, parent, created_ms: createdMs }),
     payload: fields = /** @type {object} */ ({}), extraEnv = /** @type {Record<string, string>} */ ({}),
   } = {}) => {
@@ -1653,8 +1653,8 @@ test("460 ANTI-REGRESSION: in an installed Home Codex job, a stamped read-only s
   const stamped = { FABRAIK_SEAT_ROLE: 'architect', PRE_APPROVED_RUN_SESSION: RUN_START, PRE_APPROVED_RUN_CARD: '7' };
   // The hook's decision on the seat's `command` run with `workdir` as its Bash folder: admitted, refused naming the
   // seat, refused naming the marker's owner, or its raw outcome.
-  const decide = (command, workdir = worktree) => {
-    const { status, stderr } = hook({ judge: true, workdir, thread: foreignId, toolInput: { command, workdir }, extraEnv: stamped });
+  const decide = (command, workdir = worktree) => classify(hook({ judge: true, workdir, thread: foreignId, toolInput: { command, workdir }, extraEnv: stamped }));
+  const classify = ({ status, stderr }) => {
     if (status === 0) return 'admitted';
     if (status === 2 && stderr.startsWith(`Blocked: ${READ_ONLY_SEAT}`)) return 'refused as a read-only seat';
     return status === 2 && stderr.startsWith('Blocked: a Herdr job never clears the show-me-first marker: the owner removes it') ? 'refused for the owner' : `exit ${status}: ${stderr}`;
@@ -1663,9 +1663,10 @@ test("460 ANTI-REGRESSION: in an installed Home Codex job, a stamped read-only s
     read: decide('git rev-parse HEAD'), push: decide('git push -u origin job/7'),
     claim: decide('node scripts/board-claim.mjs 7 --project fixture --intake intake.md --runtime Codex', record.launchFolder),
     commit: decide('git commit -qm wip'), marker: decide('gh issue edit 7 --remove-label show-me-first'),
+    missing: classify(hook({ judge: true, workdir: worktree, thread: foreignId, toolInput: { workdir: worktree }, extraEnv: stamped })),
   }, {
     read: 'admitted', push: 'refused as a read-only seat', claim: 'refused as a read-only seat', commit: 'refused as a read-only seat',
-    marker: 'refused for the owner',
+    marker: 'refused for the owner', missing: 'refused as a read-only seat',
   });
   assert.deepEqual(ghCalls(), []);
 });
