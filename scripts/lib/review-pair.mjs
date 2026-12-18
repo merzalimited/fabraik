@@ -36,7 +36,7 @@ import { admittedHomeJob, enrolledClone, homeJobOf, listedProjects, portableProj
 import { recordJobEvent } from './job-history.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
 import { authorizedClaudeReviewFallback, readFetchedSettings } from './merge-evidence.mjs';
-import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
+import { LOCAL_HERDR_TERMINAL, readOnlySeatEnv, treeSettings } from './runtimes.mjs';
 import { resolveSqliteHome, verifyDirectNativeReview, verifyNativeReview, within } from './review-pair-native.mjs';
 import {
   COMPLETION_LINE, ROLELESS_REMAINDER, directEventResult, isNativeThreadId, parseCodexRelayEvents, relayCause,
@@ -849,8 +849,8 @@ export async function prepareDirectExec({ cwd, issue, seat, requested, homeRoot 
 
     // A Home review's seat starts with the inherited variables that would select another repository cleared.
     /** @type {NodeJS.ProcessEnv} */
-    const env = { ...(homeRoot ? gitEnv() : process.env), CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome,
-      FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
+    const env = readOnlySeatEnv({ ...(homeRoot ? gitEnv() : process.env), CODEX_HOME: codexHome,
+      CODEX_SQLITE_HOME: sqliteHome, FABRAIK_CODEX_DIRECT_REVIEWER: '1' }, seat);
     for (const name of HOOK_ENV_UNSET) delete env[name];
     const options = { cwd, env };
     const flags = [...DIRECT_REVIEWER_FLAGS, '-c', `sqlite_home=${tomlString(sqliteHome)}`,
@@ -1108,7 +1108,9 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
       const command = direct ? direct.command : isWindows ? commandOnPath(name) : { file: name, prefix: [] };
       if (command) {
         child = spawn(command.file, [...command.prefix, ...args], {
-          cwd: physicalCwd, env: direct?.env ?? (homeCheckout ? gitEnv() : undefined), stdio: promptOnStdin ? fds : ['ignore', ...fds],
+          cwd: physicalCwd, env: direct?.env ?? (runtime === 'codex' ? readOnlySeatEnv(homeCheckout ? gitEnv() : process.env, seat)
+            : homeCheckout ? gitEnv() : undefined),
+          stdio: promptOnStdin ? fds : ['ignore', ...fds],
         });
       }
     } catch (error) {

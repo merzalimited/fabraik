@@ -1809,7 +1809,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "01534de7e80244bc0522fe793e2682b9d9fa3bfbbbc56c13f3d33074f6b258d4"
+      "sha256": "4d6c449cec4ac7d6c1d5fb337d6578342e1fb4f21c13e0d0bf8ac7e2864ac504"
     },
     {
       "path": "scripts/lib/review-result.mjs",
@@ -1841,7 +1841,7 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "bfacdca345ce3fff514a5ba95def771a3db2fe1fafc74859ac78c5e9904fd922"
+      "sha256": "14e6c6206ac040676c35751462e9f0c621d618ba50ffeff171f59867dfb9b987"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
