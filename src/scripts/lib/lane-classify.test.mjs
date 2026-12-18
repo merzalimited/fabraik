@@ -113,8 +113,9 @@ const EMPTY_POLICY_TEXT =
 const fold = (path) => path.normalize('NFC').toLowerCase();
 
 // `manifests` maps a commit to its manifest, or to an Error the context throws for it; other commits read `manifest`.
-function classifyDiffs(diffs, { policy = ADOPTER, manifest = MANIFEST, manifests = {} } = {}) {
-  const trees = new Map();
+// `trees` seeds a commit's tree with paths no diff adds, such as a base the diffs only delete from.
+function classifyDiffs(diffs, { policy = ADOPTER, manifest = MANIFEST, manifests = {}, trees: seeded = {} } = {}) {
+  const trees = new Map(Object.entries(seeded).map(([commit, paths]) => [commit, new Set(paths)]));
   for (const { head, entries } of diffs) {
     const tree = trees.get(head) ?? new Set();
     for (const { status, path } of entries) if (status !== 'D') tree.add(path);
@@ -305,7 +306,7 @@ test('ANTI-REGRESSION lane: every module the lane launcher statically imports, a
   }
 });
 
-test('lane: recognizers claim in order, the lane is the highest rank, direct is separate, and the route is inert, release-notes, code, sign-off or no-op', () => {
+test('lane: recognizers claim in order, the lane is the highest rank, direct is separate, and the route is inert, release-notes, code, light-code, sign-off or no-op', () => {
   const options = { policy: FABRAIK };
   assert.deepEqual(
     verdictOf(judge([add('docs/releases/v1.md', MD1)], options)),
@@ -409,6 +410,83 @@ test('lane: the policy parse refuses unknown keys, guard in direct, a product po
 
 test('lane: the policy parse refuses light-code on the direct route', () => {
   assert.throws(() => parsePolicy(policyText({ ...ADOPTER_POLICY, direct: ['light-code'] })), /is not one of/);
+});
+
+const LIGHT_CODE = { paths: ['src/'], tests: ['src/__tests__/'], surfaces: ['src/access/'] };
+// Parsed inside each test, so a parse that refuses the block fails that test alone.
+const LIGHT_POLICY = { ...ADOPTER_POLICY, lightCode: LIGHT_CODE };
+const LIGHT = { lane: 'code', route: 'light-code', direct: false };
+const SOURCE = 'export {};\n';
+const CHANGED = 'export const x = 1;\n';
+
+// new behaviour
+test('ANTI-REGRESSION lane: light-code needs every changed path inside the allowlist on both sides, outside its surfaces, of a known source type, and is never direct', () => {
+  const options = { policy: parsePolicy(policyText(LIGHT_POLICY)) };
+  assert.deepEqual(verdictOf(judge([modify('src/a.mjs', SOURCE, CHANGED)], options)), LIGHT, 'modify src/a.mjs');
+  const rows = [
+    row('rename src/a.mjs to lib/a.mjs', [remove('src/a.mjs', SOURCE), add('lib/a.mjs', SOURCE)], CODE),
+    row('rename lib/a.mjs to src/a.mjs', [remove('lib/a.mjs', SOURCE), add('src/a.mjs', SOURCE)], CODE),
+    row('modify src/access/id.ts', [modify('src/access/id.ts', SOURCE, CHANGED)], CODE),
+    row('rename src/access/id.ts to src/b.ts', [remove('src/access/id.ts', SOURCE), add('src/b.ts', SOURCE)], CODE),
+  ];
+  for (const { name, entries, expected } of rows) assert.deepEqual(verdictOf(judge(entries, options)), expected, name);
+});
+
+// new behaviour
+test('ANTI-REGRESSION lane: light-code fails closed on dependency and build files, unknown types, guard, manifest and instruction paths, lossy paths and base-side collisions', () => {
+  const allowlisted = { ...LIGHT_CODE, paths: [...LIGHT_CODE.paths, '.github/', 'scripts/board.mjs', 'AGENTS.md'] };
+  const policy = parsePolicy(policyText({ ...LIGHT_POLICY, lightCode: allowlisted }));
+  const beside = (entry) => [modify('src/a.mjs', SOURCE, CHANGED), entry];
+  const rows = [
+    row('src/package.json', beside(add('src/package.json', '{}\n')), CODE),
+    row('src/build.gradle.kts', beside(add('src/build.gradle.kts', 'plugins {}\n')), CODE),
+    row('src/vite.config.ts', beside(add('src/vite.config.ts', SOURCE)), CODE),
+    row('src/data.bin', beside(add('src/data.bin', 'x\n')), CODE),
+    row('an allowlisted .github/workflows/x.yml', beside(add('.github/workflows/x.yml', 'on: push\n')), SIGN_OFF),
+    row('an allowlisted manifest-listed scripts/board.mjs', beside(modify('scripts/board.mjs', SOURCE, CHANGED)), CODE),
+    row('an allowlisted AGENTS.md', beside(modify('AGENTS.md', MD1, 'changed\n')), CODE),
+    row('a 100755 src/x.mjs', beside(add('src/x.mjs', SOURCE, '100755')), CODE),
+    row('src/�.mjs', beside(add('src/�.mjs', SOURCE)), CODE),
+  ];
+  for (const { name, entries, expected } of rows) assert.deepEqual(verdictOf(judge(entries, { policy })), expected, name);
+  assert.deepEqual(
+    verdictOf(judge(beside(remove('src/A.mjs', SOURCE)), { policy, trees: { [BASE]: ['src/a.mjs', 'src/A.mjs'] } })),
+    CODE,
+    'delete src/A.mjs while the base also holds src/a.mjs',
+  );
+});
+
+// new behaviour
+test('ANTI-REGRESSION lane: light-code judges tests on the aggregate diff only, so a test new on the branch stays light and any change to a test on main goes to code', () => {
+  const options = { policy: parsePolicy(policyText(LIGHT_POLICY)) };
+  const twoAssertions = "assert.equal(1, 1);\nassert.equal(2, 2);\n";
+  const oneAssertion = "assert.equal(1, 1);\n";
+  const branchOnly = classifyDiffs(
+    [
+      { base: BASE, head: MIDDLE, entries: [add('src/a.test.mjs', twoAssertions)] },
+      { base: MIDDLE, head: HEAD, entries: [modify('src/a.test.mjs', twoAssertions, oneAssertion)] },
+      { base: BASE, head: HEAD, entries: [add('src/a.test.mjs', oneAssertion)] },
+    ],
+    options,
+  );
+  assert.deepEqual(verdictOf(branchOnly), LIGHT, 'aggregate A src/a.test.mjs after a commit removes an assertion an earlier one added');
+  assert.deepEqual(verdictOf(judge([modify('src/__tests__/x.mjs', oneAssertion, twoAssertions)], options)), CODE, 'aggregate M src/__tests__/x.mjs');
+  assert.deepEqual(verdictOf(judge([remove('src/b.test.mjs', oneAssertion)], options)), CODE, 'aggregate D src/b.test.mjs');
+});
+
+// new behaviour
+test('lane: the policy parse takes a lightCode block of paths, tests and surfaces, and a product uses only its own block', () => {
+  assert.throws(() => parsePolicy(policyText({ ...ADOPTER_POLICY, lightCode: { paths: ['src/'], tests: [] } })), /surfaces/);
+
+  const product = { assets: [], reviewAssets: [], prose: [], releaseNotes: [], instructionRoots: [], citations: [] };
+  const enrolledLight = { paths: ['app/'], tests: [], surfaces: [] };
+  const withProducts = parsePolicy(
+    policyText({ ...LIGHT_POLICY, products: { default: product, enrolled: { ...product, lightCode: enrolledLight } } }),
+  );
+  assert.deepEqual(selectPolicy(withProducts, 'enrolled').lightCode, enrolledLight, "the product's own block, not the top-level one");
+
+  assert.deepEqual(parsePolicy(policyText(ADOPTER_POLICY)), ADOPTER_POLICY, 'a policy without lightCode parses unchanged');
+  assert.deepEqual(verdictOf(judge([modify('src/a.mjs', SOURCE, CHANGED)])), CODE, 'a source change under a policy without lightCode');
 });
 
 test('lane: a missing policy is EMPTY_POLICY with digest none, leaving no document location and an empty direct list', () => {

@@ -2054,9 +2054,9 @@ const HOME_LANE_POLICY = `${JSON.stringify({
 
 // Commits the lock and the lane policy of the Home on its fetched main and lays out the release cache the lock names, which
 // holds the engine as `writeCache` in home-release.test.mjs lays out a release. Returns the environment a job runs in.
-/** @param {(cwd: string, ...args: string[]) => string} git @param {string} home @param {string} base */
-function lockHomeLane(git, home, base) {
-  writeFiles(home, { '.agents/fabraik-lock.json': renderLock(HOME_LOCK), '.agents/lane-policy.json': HOME_LANE_POLICY });
+/** @param {(cwd: string, ...args: string[]) => string} git @param {string} home @param {string} base @param {string} [policy] */
+function lockHomeLane(git, home, base, policy = HOME_LANE_POLICY) {
+  writeFiles(home, { '.agents/fabraik-lock.json': renderLock(HOME_LOCK), '.agents/lane-policy.json': policy });
   git(home, 'add', '.agents/fabraik-lock.json', '.agents/lane-policy.json');
   git(home, 'commit', '-q', '-m', 'lock and lane policy');
   git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
@@ -2167,6 +2167,33 @@ test("ANTI-REGRESSION job-evidence: a Home job's lane runs the engine from the r
   })} homeMain=${git(home, 'rev-parse', 'origin/main')} release=${HOME_LOCK.digest}`;
   assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
   assert.match(JSON.parse(run.stdout).review.reviewLine, /^Review: tier=document /);
+});
+
+// new behaviour
+test("ANTI-REGRESSION job-evidence: a Home job's product takes light-code from its Home's locked policy with no Fabraik file in the product", (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-light-', { home: {}, clone: {} });
+  const product = { assets: [], reviewAssets: [], prose: [], releaseNotes: [], instructionRoots: [], citations: [] };
+  // The top-level block leaves `src/` out, so only the product's own block can make the change light.
+  const policy = `${JSON.stringify({
+    schema: 1, direct: [], settingsSave: 'render', ...product, lightCode: { paths: ['lib/'], tests: [], surfaces: [] },
+    products: { default: product, enrolled: { ...product, lightCode: { paths: ['src/'], tests: [], surfaces: [] } } },
+  }, null, 2)}\n`;
+  const cacheEnv = lockHomeLane(git, home, base, policy);
+  writeFiles(worktree, { 'src/a.mjs': 'export const a = 1;\n' });
+  git(worktree, 'add', 'src/a.mjs');
+  git(worktree, 'commit', '-q', '-m', 'source');
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'code'], '', { ...process.env, ...cacheEnv });
+
+  assert.notEqual(run.status, EXIT_INVALID, said(run));
+  const line = `${laneLine({
+    lane: 'code', route: 'light-code', main: git(clone, 'rev-parse', 'origin/main'), head: git(worktree, 'rev-parse', 'HEAD'),
+    policy: sha256(`${policy}\0enrolled`),
+  })} homeMain=${git(home, 'rev-parse', 'origin/main')} release=${HOME_LOCK.digest}`;
+  assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
+  const fabraikFiles = git(worktree, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n')
+    .filter((path) => /^(?:scripts|\.claude|\.agents)\//.test(path) && path !== '.agents/factory-settings.json');
+  assert.deepEqual(fabraikFiles, [], 'the product holds no Fabraik file beyond its settings');
 });
 
 // new behaviour
