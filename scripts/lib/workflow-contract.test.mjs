@@ -2629,11 +2629,11 @@ test('ANTI-REGRESSION: the rebase-carry commands run on a stale rebuild', () => 
 
   const argv = fillCommand(commands.rebuild);
   const inner = argv.slice(argv.indexOf('--') + 1);
-  assert.equal(resolve(argv[1]), join(ROOT, 'scripts', 'run-log.mjs'), 'the logger must be the verified workflow root copy');
-  assert.equal(resolve(inner[1]), join(ROOT, 'scripts', 'factory-sync.mjs'), 'the rebuild must be the verified workflow root copy');
+  assert.equal(argv[1], join(ROOT, 'scripts', 'run-log.mjs'), 'the logger must be the verified workflow root copy');
+  assert.equal(inner[1], join(ROOT, 'scripts', 'factory-sync.mjs'), 'the rebuild must be the verified workflow root copy');
   assert.deepEqual(
-    [inner[0], resolve(inner[1]), ...inner.slice(2)],
-    [table[0], resolve(ROOT, table[1]), ...table.slice(2)],
+    [inner[0], inner[1], ...inner.slice(2)],
+    [table[0], join(ROOT, table[1]), ...table.slice(2)],
     'the logged rebuild must be the command the new base strategy lists',
   );
   runOverlapCommand(fixture, commands.rebuild, {}, rebased);
