@@ -903,6 +903,7 @@ test('pulling main forward, deleting branches, worktree upkeep, and reads pass i
     'git merge-base HEAD main',
     'git merge-base --is-ancestor job/1170 main',
     'git reset --hard origin/main',
+    'git clean -fd',
     'git branch -d job/1170',
     'git branch -D job/1170',
     'git branch --delete job/1170',
