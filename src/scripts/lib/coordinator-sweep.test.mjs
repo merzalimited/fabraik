@@ -1151,6 +1151,29 @@ test("445 ANTI-REGRESSION: coordinator sweep retires a merged enrolled Codex job
   assert.deepEqual(f.targets(5), wakeAbsent);
 });
 
+// existing behaviour: card #445 keeps a merged Codex job's live idle tab that Herdr shows with no foreground when the real
+// process proof does not hold, here because the writer lock the process holds is another thread's than the binding's.
+// Oracle: the card's acceptance criterion 2 and the refusal line at herdr-cleanup.mjs's live stop check. Recurring cost: one
+// disposable Home fixture with real Git and native command doubles, one sweep with one preload file, no network.
+test("445 ANTI-REGRESSION: coordinator sweep keeps and reports a merged enrolled Codex job's live idle tab that Herdr shows with no foreground whose process does not prove the witnessed thread", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const f = wakeSweepFixture(t, { local: [5], enrolled: 'selected', homeLaunch: true, codexJob: true });
+  const preload = codexProcessPreload(f, 4242);
+  const lockFolder = join(preload.codexHome, 'thread-writer-locks');
+  renameSync(join(lockFolder, `${SESSION}.lock`), join(lockFolder, 'another-thread.lock'));
+  wakeChangeNative(f, (world) => {
+    const t5 = world.records.t5;
+    world.records.t5 = { ...CAPTURED_CODEX_0177_IDLE, address: t5.address, name: t5.name, parent: t5.parent, cwd: t5.cwd, created_ms: t5.created_ms,
+      keep: t5.keep, argv: preload.argv, labels: { ...t5.labels, 'fabraik.codexhome': preload.codexHome } };
+  });
+
+  const observed = wakeOutcome(f.effect(['sweep', '--project', 'selected'], COMMAND, preload.env));
+  wakeHeld(observed, 't5');
+  assert.ok(observed.said.split('\n').includes('sweep record t5: held: the live job has no verified idle or done runtime or restored shell'), observed.said);
+  assert.ok(!observed.writes.some((write) => wakeSameArgs(write, ['hc', 'kill', 't5']) || wakeSameArgs(write, ['hc', 'rm', 't5'])), observed.said);
+  assert.notDeepEqual(f.targets(5), wakeAbsent);
+});
+
 // new behaviour: card #445's admission also stops a live done tab, and proves the process against the binding's thread and
 // the record's Codex home. Oracle: the card's acceptance criterion 1. Recurring cost: in process, no subprocess.
 test("445 sweep stops a merged Codex job's live done tab that Herdr shows with no foreground on its proof against the witnessed thread", async () => {

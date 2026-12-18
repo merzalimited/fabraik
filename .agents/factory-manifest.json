@@ -1565,7 +1565,7 @@
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
-      "sha256": "0239a14b7eb2ec89284f6a6ebd7e4f10b852d9dcb422c9cf334e6e2f3272d587"
+      "sha256": "4f653b4726c499974abcf47f0fcc8e98726a67fbe8fbcb7133702dbaa0ed0f84"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
