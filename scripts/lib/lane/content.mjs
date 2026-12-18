@@ -6,6 +6,7 @@
 //                                       5 MiB and 16,777,216 pixels; the extension must name the format
 //   proseRefusal(bytes)                 strict UTF-8 with no NUL or bidi control, and, outside code, no raw HTML and no
 //                                       unsafe link scheme, within 256 KiB. A bounded scanner, not a Markdown parser
+//   sourceRefusal(bytes)                strict UTF-8 with no NUL, so a reviewer reads every byte of a light-code blob
 
 import { crc32 } from 'node:zlib';
 
@@ -381,4 +382,9 @@ export function proseRefusal(bytes) {
     }
   }
   return null;
+}
+
+export function sourceRefusal(bytes) {
+  const text = decodedText(bytes);
+  return text === null || text.includes('\0') ? 'source that is not strict UTF-8 text' : null;
 }

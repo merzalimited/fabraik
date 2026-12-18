@@ -8,7 +8,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -184,6 +184,14 @@ const NATIVE_SEATS = {
     launcherTurnId: '019ba000-0000-7000-8000-000000000008',
     taskName: 'reviewer_supplemental',
   },
+  // The `--shadow-light` run's reviewer-supplemental, under `<branch>-light-shadow/<attempt>/light/`.
+  light: {
+    launcherSuffix: '000000000009',
+    childSuffix: '000000000010',
+    turnId: '019ba000-0000-7000-8000-000000000011',
+    launcherTurnId: '019ba000-0000-7000-8000-000000000012',
+    taskName: 'reviewer_supplemental',
+  },
 };
 const NATIVE_PRIVATE_MESSAGE = 'private text inside a synthetic native session';
 const ALTERED_ASSIGNMENT = 'synthetic replacement for the original review assignment';
@@ -239,7 +247,7 @@ const JOB_IDENTITY_NAMES = ['HC_SESSION', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET'
 // Every one of those names set in a run's environment, so a launch that leaks one is observed.
 const SEEDED_JOB_IDENTITY = Object.fromEntries(JOB_IDENTITY_NAMES.map((name) => [name, `seeded-${name}`]));
 
-// Seat identity comes from the `-o` result path (`.../<primary|supplemental>/review.md`). Each seat records its start,
+// Seat identity comes from the `-o` result path (`.../<primary|supplemental|light>/review.md`). Each seat records its start,
 // then waits (bounded) for its peer's start marker and fails if the peer never starts, so a runner that awaits one
 // seat before starting the other cannot pass. FAKE_BAD names the seat folder whose review lacks the completion
 // line; FAKE_PRIMARY_LAST makes the primary exit only after the supplemental has.
@@ -451,12 +459,15 @@ function cleanEnv(extra = {}) {
   return env;
 }
 
+// A fixture run's environment: its fake commands first on PATH, its marks folder and its private Codex home.
+const fixtureEnv = (fixture, extra = {}) => cleanEnv({ PATH: `${fixture.bin}${delimiter}${process.env.PATH}`, FAKE_MARKS: fixture.marks,
+  CODEX_HOME: fixture.codexHome, CODEX_SQLITE_HOME: fixture.codexHome, FAKE_CODEX_HOME: fixture.codexHome, ...fixture.env, ...extra });
+
 function runCommand(fixture, args, extra = {}, preload) {
   return spawnSync(process.execPath, [...(preload ? ['--require', preload] : []), SCRIPT, ...args], {
     cwd: fixture.repo,
     encoding: 'utf8',
-    env: cleanEnv({ PATH: `${fixture.bin}${delimiter}${process.env.PATH}`, FAKE_MARKS: fixture.marks,
-      CODEX_HOME: fixture.codexHome, CODEX_SQLITE_HOME: fixture.codexHome, FAKE_CODEX_HOME: fixture.codexHome, ...fixture.env, ...extra }),
+    env: fixtureEnv(fixture, extra),
   });
 }
 
@@ -1053,6 +1064,180 @@ test('review pair command: refuses unknown arguments, a dirty tree and an existi
   assert.match(result.stderr, /reviewer-supplemental\.toml/);
   assert.ok(!existsSync(join(broken.marks, 'log.txt')));
   assert.deepEqual(readdirSync(fixture.state), [], 'a refused run recorded no history');
+});
+
+// new behaviour: card #352 S4: the Light shadow runs the pinned reviewer-supplemental of the reviewers' family beside the
+// Full pair, into its own folder, and a seat file naming another model is refused before anything launches.
+test('review-pair: --shadow-light launches the pinned opposite-family reviewer-supplemental into its own folder and refuses another model', () => {
+  const lightAttempt = (fixture) => join(fixture.repo, '.claude', 'worklog', 'job-77-light-shadow', 'a1');
+
+  const codex = makeFixture('shadow-light-codex');
+  const codexRun = runCommand(codex, pairArgs(codex, '--writer', 'claude', '--seats', 'both', '--shadow-light'));
+  assert.ok(marked(codex, 'light.call.json'), `no light seat was launched\n${codexRun.stdout}${codexRun.stderr}`);
+  const { args } = calls(codex, 'light');
+  assert.equal(args[args.indexOf('-m') + 1], 'gpt-6.1-terra');
+  assert.ok(existsSync(join(lightAttempt(codex), 'light', 'review.md')), 'the light review did not land in its own folder');
+  assert.deepEqual(JSON.parse(readFileSync(join(lightAttempt(codex), 'light', 'light.json'), 'utf8')),
+    { runtime: 'codex', model: 'gpt-6.1-terra' });
+  for (const peer of ['primary', 'supplemental']) {
+    assert.ok(!existsSync(join(lightAttempt(codex), peer)), `the light attempt holds a ${peer} folder`);
+  }
+
+  // Each Claude launch's argv is recorded, since the Full supplemental and the light seat share one agent name.
+  const claude = makeFixture('shadow-light-claude');
+  writeFileSync(join(claude.bin, 'claude-seat.cjs'), FAKE_CLAUDE);
+  writeFileSync(join(claude.bin, 'claude'), `#!/usr/bin/env node
+require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_MARKS, 'claude-argv.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');
+require('./claude-seat.cjs');
+`);
+  chmodSync(join(claude.bin, 'claude'), 0o755);
+  mkdirSync(join(claude.repo, '.claude', 'agents'));
+  writeFileSync(join(claude.repo, '.claude', 'agents', 'reviewer-supplemental.md'),
+    '---\nname: reviewer-supplemental\nmodel: sonnet\neffort: medium\n---\nSynthetic supplemental reviewer charter.\n');
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'add', '.claude/agents'],
+    { cwd: claude.repo, env: cleanEnv() });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'claude seat'],
+    { cwd: claude.repo, env: cleanEnv() });
+  const claudeRun = runCommand(claude, pairArgs(claude, '--writer', 'codex', '--seats', 'both', '--shadow-light'));
+  const argvs = marked(claude, 'claude-argv.jsonl')
+    ? readFileSync(join(claude.marks, 'claude-argv.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+  assert.equal(argvs.length, 3, `the Full pair and the light seat each launch once\n${claudeRun.stdout}${claudeRun.stderr}`);
+  assert.ok(argvs.some((argv) => argv[argv.indexOf('--agent') + 1] === 'reviewer-supplemental' && argv[argv.indexOf('--model') + 1] === 'sonnet'),
+    JSON.stringify(argvs));
+
+  const luna = makeFixture('shadow-light-luna', { supplemental: 'name = "reviewer-supplemental"\nmodel = "gpt-6-luna"\n'
+    + 'model_reasoning_effort = "medium"\nsandbox_mode = "read-only"\ndeveloper_instructions = "Synthetic supplemental reviewer charter."\n' });
+  const refused = runCommand(luna, pairArgs(luna, '--writer', 'claude', '--seats', 'both', '--shadow-light'));
+  refusedBeforeLaunch(luna, refused, /gpt-6-luna/);
+  assert.match(refused.stderr, /gpt-6\.1-terra/);
+  assert.ok(!existsSync(dirname(lightAttempt(luna))), 'a refused run left a light-shadow folder');
+});
+
+// new behaviour: card #352 repair: the light seat's result is information only, so a light seat that never exits is
+// stopped at its deadline instead of holding the Full outcomes.
+test('review-pair: a light seat past its deadline is stopped and the Full outcomes are still written', { timeout: 30_000 }, async (t) => {
+  const fixture = makeFixture('shadow-light-deadline');
+  const lightPid = join(fixture.marks, 'light.pid');
+  const lightChildPid = join(fixture.marks, 'light-child.pid');
+  const grandchild = `require('node:fs').writeFileSync(${JSON.stringify(lightChildPid)}, String(process.pid)); setInterval(() => {}, 1 << 30);`;
+  // The Claude seat setup of the test above, whose body this change leaves as it is; here the light run, the one launch
+  // naming a model, records its process ID, starts one grandchild that records its own and sleeps, and exits after
+  // 5 seconds once the grandchild has recorded it.
+  writeFileSync(join(fixture.bin, 'claude-seat.cjs'), FAKE_CLAUDE);
+  writeFileSync(join(fixture.bin, 'claude'), `#!/usr/bin/env node
+if (process.argv.includes('--model')) {
+  const fs = require('node:fs');
+  fs.writeFileSync(${JSON.stringify(lightPid)}, String(process.pid));
+  require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' });
+  const wait = setInterval(() => {
+    if (!fs.existsSync(${JSON.stringify(lightChildPid)})) return;
+    clearInterval(wait);
+    setTimeout(() => process.exit(0), 5000);
+  }, 10);
+} else {
+  require('./claude-seat.cjs');
+}
+`);
+  chmodSync(join(fixture.bin, 'claude'), 0o755);
+  mkdirSync(join(fixture.repo, '.claude', 'agents'));
+  writeFileSync(join(fixture.repo, '.claude', 'agents', 'reviewer-supplemental.md'),
+    '---\nname: reviewer-supplemental\nmodel: sonnet\neffort: medium\n---\nSynthetic supplemental reviewer charter.\n');
+  for (const args of [['add', '.claude/agents'], ['commit', '-q', '-m', 'claude seat']]) {
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args],
+      { cwd: fixture.repo, env: cleanEnv() });
+  }
+  const evaluate = `
+const { main } = await import(${JSON.stringify(new URL('./review-pair.mjs', import.meta.url).href)});
+process.exitCode = await main(process.argv.slice(1), { cwd: process.cwd(), lightDeadlineMs: 1000 });
+`;
+  const runner = spawn(process.execPath, ['--input-type=module', '--eval', evaluate, '--',
+    ...pairArgs(fixture, '--writer', 'codex', '--seats', 'both', '--shadow-light')], { cwd: fixture.repo, env: fixtureEnv(fixture) });
+  // A run that never resolves fails by the test's timeout; this stops it and its sleeping light seat either way.
+  t.after(() => {
+    runner.kill('SIGKILL');
+    for (const recorded of [lightPid, lightChildPid]) {
+      if (!existsSync(recorded)) continue;
+      try {
+        process.kill(Number(readFileSync(recorded, 'utf8')), 'SIGKILL');
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH') throw error;
+      }
+    }
+  });
+  let output = '';
+  runner.stdout.on('data', (chunk) => { output += chunk; });
+  runner.stderr.on('data', (chunk) => { output += chunk; });
+  const status = await new Promise((done) => runner.once('close', done));
+
+  assert.equal(status, 0, output);
+  for (const seat of ['primary', 'supplemental']) assert.equal(savedOutcome(fixture, seat).valid, true, `${seat}\n${output}`);
+  const light = JSON.parse(readFileSync(join(fixture.repo, '.claude', 'worklog', 'job-77-light-shadow', 'a1', 'light', 'outcome.json'), 'utf8'));
+  assert.equal(light.valid, false, output);
+  assert.match(light.cause ?? '', /light seat exceeded its deadline/);
+  assert.ok(existsSync(lightPid), `the light seat never launched\n${output}`);
+  assert.throws(() => process.kill(Number(readFileSync(lightPid, 'utf8')), 0), { code: 'ESRCH' }, 'the light seat is still running');
+  assert.ok(existsSync(lightChildPid), `the light seat's child never started\n${output}`);
+  const childPid = Number(readFileSync(lightChildPid, 'utf8'));
+  const gone = () => { try { process.kill(childPid, 0); return false; } catch (error) { return /** @type {NodeJS.ErrnoException} */ (error).code === 'ESRCH'; } };
+  for (let waited = 0; !gone() && waited < 2000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' }, "the light seat's child is still running");
+});
+
+// new behaviour: card #352 repair: an interrupt of review-pair must stop the light seat's detached process group too.
+test("review-pair: interrupting review-pair stops the light seat's process group", {
+  timeout: 60_000, skip: process.platform === 'win32' && 'Windows has no process groups',
+}, async (t) => {
+  const fixture = makeFixture('shadow-light-interrupt');
+  const lightPid = join(fixture.marks, 'light.pid');
+  const lightChildPid = join(fixture.marks, 'light-child.pid');
+  const grandchild = `require('node:fs').writeFileSync(${JSON.stringify(lightChildPid)}, String(process.pid)); setInterval(() => {}, 1 << 30);`;
+  writeFileSync(join(fixture.bin, 'claude-seat.cjs'), FAKE_CLAUDE);
+  writeFileSync(join(fixture.bin, 'claude'), `#!/usr/bin/env node
+if (process.argv.includes('--model')) {
+  require('node:fs').writeFileSync(${JSON.stringify(lightPid)}, String(process.pid));
+  require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' });
+  setInterval(() => {}, 1 << 30);
+} else {
+  require('./claude-seat.cjs');
+}
+`);
+  chmodSync(join(fixture.bin, 'claude'), 0o755);
+  mkdirSync(join(fixture.repo, '.claude', 'agents'));
+  writeFileSync(join(fixture.repo, '.claude', 'agents', 'reviewer-supplemental.md'),
+    '---\nname: reviewer-supplemental\nmodel: sonnet\neffort: medium\n---\nSynthetic supplemental reviewer charter.\n');
+  for (const args of [['add', '.claude/agents'], ['commit', '-q', '-m', 'claude seat']]) {
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args],
+      { cwd: fixture.repo, env: cleanEnv() });
+  }
+  const harness = join(fixture.marks, 'harness.mjs');
+  writeFileSync(harness, `import { main } from ${JSON.stringify(new URL('./review-pair.mjs', import.meta.url).href)};
+process.exitCode = await main(process.argv.slice(2), { cwd: process.cwd(), lightDeadlineMs: 120000 });
+`);
+  const runner = spawn(process.execPath, [harness,
+    ...pairArgs(fixture, '--writer', 'codex', '--seats', 'both', '--shadow-light')], { cwd: fixture.repo, env: fixtureEnv(fixture) });
+  t.after(() => {
+    runner.kill('SIGKILL');
+    for (const recorded of [lightPid, lightChildPid]) {
+      if (!existsSync(recorded)) continue;
+      try {
+        process.kill(Number(readFileSync(recorded, 'utf8')), 'SIGKILL');
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH') throw error;
+      }
+    }
+  });
+  let output = '';
+  runner.stdout.on('data', (chunk) => { output += chunk; });
+  runner.stderr.on('data', (chunk) => { output += chunk; });
+  const exited = new Promise((done) => runner.once('close', done));
+  for (let waited = 0; !existsSync(lightChildPid) && waited < 20_000; waited += 50) await delay(50);
+  assert.ok(existsSync(lightChildPid), `the light seat's child never started\n${output}`);
+  const childPid = Number(readFileSync(lightChildPid, 'utf8'));
+  runner.kill('SIGINT');
+  await exited;
+  const gone = () => { try { process.kill(childPid, 0); return false; } catch (error) { return /** @type {NodeJS.ErrnoException} */ (error).code === 'ESRCH'; } };
+  for (let waited = 0; !gone() && waited < 2000; waited += 50) await delay(50);
+  assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' }, "the light seat's child is still running after an interrupt");
 });
 
 // new behaviour: card #250's paired-review stop: in a job worktree of a Home's enrolled clone, a reviewer launched there
@@ -2472,6 +2657,64 @@ try {
   }
 });
 
+// new behaviour: card #352 repair: the light seat shares reviewer-supplemental's role, so its staging folder follows its
+// own seat folder, and each of the three seats denies both others' folders.
+test("review-pair: on the Herdr-direct route the light seat stages in its own folder, denied its peers' folders, and all three seats launch", { skip: process.platform !== 'linux' }, () => {
+  const { fixture, root, cwd, hookPath, command, launches, env } = directPreflightFixture('direct-light');
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  // Each seat's marker names its folder under the staging root, so a launch's markers show the folders its profile
+  // reads and denies.
+  const evaluate = `
+import { rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join, relative } from 'node:path';
+const require = createRequire(${JSON.stringify(moduleUrl)});
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
+const { main, prepareDirectReviewer } = await import(${JSON.stringify(moduleUrl)});
+${DIRECT_PREFLIGHT_DOUBLES}
+const [cwd, sourcePath, command, ...args] = process.argv.slice(1);
+const made = [];
+const staged = [];
+try {
+  process.exitCode = await main(args, { cwd, output: console, async prepareDirectReviewer(input) {
+    made.push(input.stagingRoot);
+    const prepared = await prepareDirectReviewer(input, {
+      readBinding: async () => binding,
+      listHooks: effectiveHookList({ cwd, hook: trustedHook(sourcePath, command) }),
+      listMcp: () => new Map(),
+      probeHook: () => true,
+    });
+    if (prepared.context) {
+      made.push(prepared.context.staging);
+      const folder = relative(input.stagingRoot, prepared.context.staging);
+      staged.push([folder, dirname(prepared.context.staging) === input.stagingRoot]);
+      writeFileSync(join(prepared.context.inputs, ${JSON.stringify(DIRECT_SEAT_MARKER)}), folder, { mode: 0o600 });
+    }
+    return prepared;
+  } });
+  console.log('STAGED ' + JSON.stringify(staged));
+} finally {
+  discardPrivate(made);
+}
+`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
+    '--issue', '1190', '--attempt', 'light', '--plan', fixture.plan, '--pending', 'the full suite', '--settled', 'none',
+    '--evidence', 'none', '--writer', 'claude', '--seats', 'both', '--shadow-light'], { cwd, encoding: 'utf8', env });
+  assert.ifError(result.error);
+  const output = result.stdout + result.stderr;
+  const launched = launches();
+  assert.equal(launched.length, 3, `all three seats must launch in Herdr terminals\n${output}`);
+  const staged = JSON.parse(/^STAGED (.*)$/m.exec(result.stdout)?.[1] ?? 'null');
+  assert.deepEqual(staged?.map(([folder]) => folder).sort(), ['light', 'primary', 'supplemental'], output);
+  assert.ok(staged.every(([, underRoot]) => underRoot), `each seat stages directly under the staging root: ${JSON.stringify(staged)}`);
+  assert.deepEqual(launched.map(({ markers }) => JSON.stringify(markers)).sort(), [
+    { read: ['primary'], deny: ['light', 'supplemental'] },
+    { read: ['supplemental'], deny: ['light', 'primary'] },
+    { read: ['light'], deny: ['primary', 'supplemental'] },
+  ].map((markers) => JSON.stringify(markers)).sort(), "each seat reads its own folder and denies both peers'");
+});
+
 // new behaviour: direct preflight admits installed reviewer settings, a verified hook entrypoint and disabled connectors,
 // and freezes the job receipts inside the review sandbox.
 test('review pair: real preflight requires trusted hooks and disabled connectors', { skip: process.platform !== 'linux' }, async (t) => {
@@ -2580,10 +2823,10 @@ const cases = [
   { entrypoint: 'absent' }, { entrypoint: 'stale' }, { extraRead: true }, { staleAdapter: true },
   { inheritedSet: { FAKE_REVIEW_ONLY_CREDENTIAL: ${JSON.stringify(credentialValue)} } }, { executableHook: false },
   { missingFailurePolicy: true }, { editedCharter: true }, { nestedSqlite: true }, { nativeRead: true },
-  { sharedHome: true }, { missingReceipt: true }, { renamedSupplemental: true }, { unknownSeat: true },
+  { sharedHome: true }, { missingReceipt: true }, { renamedSupplemental: true }, { unknownSeat: true }, { mispairedSeat: true },
 ];
 for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, entrypoint, extraRead, staleAdapter,
-  inheritedSet = {}, executableHook = true, missingFailurePolicy, editedCharter, nestedSqlite, nativeRead, sharedHome, renamedSupplemental, unknownSeat } of cases) {
+  inheritedSet = {}, executableHook = true, missingFailurePolicy, editedCharter, nestedSqlite, nativeRead, sharedHome, renamedSupplemental, unknownSeat, mispairedSeat } of cases) {
   if (missingReceipt) rmSync(receiptPath);
   if (entrypoint === 'absent') rmSync(integrationEntrypoint);
   if (entrypoint === 'stale') {
@@ -2625,7 +2868,8 @@ for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, e
       git('commit', '-q', '-m', 'omit native hook failure policy in fixture');
     }
     const seat = renamedSupplemental ? 'reviewer-supplemental' : unknownSeat ? 'reviewer-extra' : input.seat;
-    const prepared = await prepareDirectReviewer({ ...input, seat, requested: { ...input.requested, ...settings } }, {
+    const prepared = await prepareDirectReviewer({ ...input, seat, dir: renamedSupplemental ? 'supplemental' : mispairedSeat ? 'light' : 'primary',
+      requested: { ...input.requested, ...settings } }, {
       readBinding: async () => binding,
       listHooks: effectiveHookList({ cwd, hook: { ...hook, ...hookChanges }, inheritedSet, onList: () => hookLists++,
         extraReads: [...(extraRead ? [foreignReadable] : []), ...(nativeRead ? [codexHome] : [])] }),
@@ -2683,7 +2927,7 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
   const { outcomes, pair } = JSON.parse(result.stdout);
   const [accepted, disabled, untrusted, enabledConnector, wrongModel, wrongEffort, absentEntrypoint, staleEntrypoint,
     extraPermission, staleAdapter, inheritedEnvironment, failedProbe, missingFailurePolicy, editedCharter, nestedSqlite,
-    nativePermission, sharedHome, missingReceipt, renamedSupplemental, unknownSeat] = outcomes;
+    nativePermission, sharedHome, missingReceipt, renamedSupplemental, unknownSeat, mispairedSeat] = outcomes;
   assert.equal(accepted.cause, null, `Trusted enabled hook with disabled connectors was refused: ${accepted.cause}`);
   assert.equal(accepted.admitted, true);
   const disableArgument = 'mcp_servers={"fixture-connector"={enabled=false}}';
@@ -2737,6 +2981,7 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
       assert.deepEqual(paths, new Map([
         [cwd, 'read'], [longRealpath(process.execPath), 'read'], [join(root, '.git'), 'read'],
         [outcome.inputs, 'read'], [worklog, 'deny'], ...nativeDenies, [join(dirname(outcome.staging), 'supplemental'), 'deny'],
+        [join(dirname(outcome.staging), 'light'), 'deny'],
       ]));
     }
   });
@@ -2796,6 +3041,11 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
     assert.deepEqual({ admitted: unknownSeat.admitted, hooks: unknownSeat.hookLists, connectors: unknownSeat.inventories.length },
       { admitted: false, hooks: 0, connectors: 0 });
     assert.equal(unknownSeat.cause, 'the installed integration hook or reviewer charter differs or cannot be read');
+  });
+  await t.test('refuses a reviewer seat paired with another seat\'s folder with the charter cause', () => {
+    assert.deepEqual({ admitted: mispairedSeat.admitted, hooks: mispairedSeat.hookLists, connectors: mispairedSeat.inventories.length },
+      { admitted: false, hooks: 0, connectors: 0 });
+    assert.equal(mispairedSeat.cause, 'the installed integration hook or reviewer charter differs or cannot be read');
   });
   await t.test('refuses a trusted hook with no native failure policy before probing it', () => {
     const { admitted, cause, hookProbes } = missingFailurePolicy;

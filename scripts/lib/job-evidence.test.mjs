@@ -16,11 +16,13 @@ import {
   buildReviewLine,
   evaluateChecks,
   inspectSeatArtifacts,
+  lightModel,
   main,
   parseWorklog,
 } from './job-evidence.mjs';
 import { assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { LIGHT_MODELS } from './light-shadow.mjs';
 import { buildReviewDispatch } from './review-pair.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../job-evidence.mjs', import.meta.url));
@@ -1006,6 +1008,37 @@ test('subprocess wire proof: a declared release-update check receipt converges a
 
 const sha256 = (/** @type {string | Buffer} */ bytes) => createHash('sha256').update(bytes).digest('hex');
 
+/**
+ * Rewrites a relay Codex seat folder that `writeValidReviewAttempt` wrote as natively verified for `role`: its events
+ * carry a native launcher thread and the role's child path, and its outcome a version 1 proof binding the folder's files
+ * to `attempt` and the checkout `dir`. `saveProof` saves the outcome with another proof.
+ * @param {string} seatDir @param {{ attempt: string, dir: string, role?: string, model?: string }} options
+ */
+function verifyNatively(seatDir, { attempt, dir, role = 'reviewer', model = 'gpt-6.2-sol' }) {
+  const launcherThreadId = '019a0000-0000-7000-8000-000000000001';
+  const agentPath = `/root/${role.replace('-', '_')}`;
+  const eventsPath = join(seatDir, 'events.jsonl');
+  const events = readFileSync(eventsPath, 'utf8')
+    .replace('th-primary-1', launcherThreadId)
+    .replace('completed: reviewer (/tmp/child.jsonl)', `completed: ${role} (${agentPath})`);
+  writeFileSync(eventsPath, events);
+
+  const promptPath = join(seatDir, 'prompt.md');
+  const prompt = readFileSync(promptPath, 'utf8');
+  const reviewPath = join(seatDir, 'review.md');
+  const review = readFileSync(reviewPath);
+  const nativeProof = {
+    version: 1, attempt, physicalCwd: longRealpath(dir), launcherThreadId, childThreadId: '019a0000-0000-7000-8000-000000000002',
+    agentPath, role, model, effort: 'high',
+    reviewSha256: sha256(review), promptSha256: sha256(prompt), eventsSha256: sha256(events),
+  };
+  const outcomePath = join(seatDir, 'outcome.json');
+  const outcome = { ...JSON.parse(makeOutcome({ seat: role, threadId: launcherThreadId })), model, nativeVerification: 'verified' };
+  const saveProof = (proof) => writeFileSync(outcomePath, JSON.stringify({ ...outcome, nativeProof: proof }));
+  saveProof(nativeProof);
+  return { promptPath, prompt, eventsPath, events, reviewPath, review, nativeProof, saveProof };
+}
+
 function makeNativeProofFixture(name) {
   const { dir, git, head, base } = makeGitFixture(name);
   const attempt = 'r1';
@@ -1015,31 +1048,9 @@ function makeNativeProofFixture(name) {
     makeReceipt({ label: 'lint', command: ['npm', 'run', 'lint'], head }),
     makeReceipt({ label: 'scripts', command: ['npm', 'run', 'test:scripts'], head }),
   ].join('\n') + '\n');
-
-  const launcherThreadId = '019a0000-0000-7000-8000-000000000001';
-  const agentPath = '/root/reviewer';
-  const model = 'gpt-6.2-sol';
-  const eventsPath = join(primaryDir, 'events.jsonl');
-  const events = readFileSync(eventsPath, 'utf8')
-    .replace('th-primary-1', launcherThreadId)
-    .replace('/tmp/child.jsonl', agentPath);
-  writeFileSync(eventsPath, events);
-
   const promptPath = join(primaryDir, 'prompt.md');
-  const prompt = `${readFileSync(promptPath, 'utf8')}Inspect failure A.\n`;
-  writeFileSync(promptPath, prompt);
-  const reviewPath = join(primaryDir, 'review.md');
-  const review = readFileSync(reviewPath);
-  const nativeProof = {
-    version: 1, attempt, physicalCwd: longRealpath(dir), launcherThreadId, childThreadId: '019a0000-0000-7000-8000-000000000002',
-    agentPath, role: 'reviewer', model, effort: 'high',
-    reviewSha256: sha256(review), promptSha256: sha256(prompt), eventsSha256: sha256(events),
-  };
-  const outcomePath = join(primaryDir, 'outcome.json');
-  const outcome = { ...JSON.parse(makeOutcome({ threadId: launcherThreadId })), model, nativeVerification: 'verified' };
-  const saveProof = (proof) => writeFileSync(outcomePath, JSON.stringify({ ...outcome, nativeProof: proof }));
-  saveProof(nativeProof);
-  return { dir, git, head, attemptDir, promptPath, prompt, eventsPath, events, reviewPath, review, nativeProof, saveProof };
+  writeFileSync(promptPath, `${readFileSync(promptPath, 'utf8')}Inspect failure A.\n`);
+  return { dir, git, head, attemptDir, ...verifyNatively(primaryDir, { attempt, dir }) };
 }
 
 test('subprocess wire proof: accepts bound Codex native proof and refuses corrupt proof', () => {
@@ -1993,6 +2004,36 @@ test('subprocess wire proof: paired seat enforcement from fetched main, outage s
   assert.match(heldByFail.stderr, /failing probe/);
 });
 
+// existing behaviour: card #352 S4e: a light shadow seat under `<branch>-light-shadow/` never satisfies a required review seat.
+test('ANTI-REGRESSION job-evidence: a light seat never satisfies a required review seat', () => {
+  const { dir, base, head } = makeGitFixture('light-shadow-not-required');
+  writeValidReviewAttempt(dir, { base, head, attempt: 'r1', seats: ['primary', 'supplemental'] });
+  const attemptDir = join(dir, '.claude', 'worklog', 'job/1203-cross-review', 'r1');
+  const lightDir = join(dir, '.claude', 'worklog', 'job/1203-light-shadow', 'r1', 'light');
+  mkdirSync(lightDir, { recursive: true });
+  cpSync(join(attemptDir, 'supplemental'), lightDir, { recursive: true });
+  rmSync(join(attemptDir, 'supplemental'), { recursive: true, force: true });
+  const owed = runFixtureCli(dir, ['--review-attempt', 'r1', '--codex-native-verified']);
+  assert.equal(owed.status, EXIT_OWED);
+  assert.match(owed.stdout, /missing required reviewer-supplemental seat/);
+  // existing behaviour: with no attempt named, discovery lists only the cross-review attempts
+  const discovered = runFixtureCli(dir, ['--codex-native-verified']);
+  assert.equal(discovered.status, EXIT_OWED);
+  assert.match(discovered.stdout, /missing required reviewer-supplemental seat/);
+
+  // existing behaviour: nor does a light seat stand in for a missing primary
+  const primaryOnly = makeGitFixture('light-shadow-not-primary');
+  writeValidReviewAttempt(primaryOnly.dir, { base: primaryOnly.base, head: primaryOnly.head, attempt: 'r1', seats: ['primary', 'supplemental'] });
+  const primaryAttempt = join(primaryOnly.dir, '.claude', 'worklog', 'job/1203-cross-review', 'r1');
+  const primaryLight = join(primaryOnly.dir, '.claude', 'worklog', 'job/1203-light-shadow', 'r1', 'light');
+  mkdirSync(primaryLight, { recursive: true });
+  cpSync(join(primaryAttempt, 'primary'), primaryLight, { recursive: true });
+  rmSync(join(primaryAttempt, 'primary'), { recursive: true, force: true });
+  const noPrimary = runFixtureCli(primaryOnly.dir, ['--review-attempt', 'r1', '--codex-native-verified']);
+  assert.equal(noPrimary.status, EXIT_OWED);
+  assert.match(noPrimary.stdout, /missing required primary reviewer seat/);
+});
+
 // A Home with a coordinated clone `enrolled` and one job worktree on it, each repository holding its settings on its
 // fetched main.
 /** @param {import('node:test').TestContext} t @param {string} prefix @param {{ home: object, clone: object }} settings */
@@ -2054,9 +2095,9 @@ const HOME_LANE_POLICY = `${JSON.stringify({
 
 // Commits the lock and the lane policy of the Home on its fetched main and lays out the release cache the lock names, which
 // holds the engine as `writeCache` in home-release.test.mjs lays out a release. Returns the environment a job runs in.
-/** @param {(cwd: string, ...args: string[]) => string} git @param {string} home @param {string} base */
-function lockHomeLane(git, home, base) {
-  writeFiles(home, { '.agents/fabraik-lock.json': renderLock(HOME_LOCK), '.agents/lane-policy.json': HOME_LANE_POLICY });
+/** @param {(cwd: string, ...args: string[]) => string} git @param {string} home @param {string} base @param {string} [policy] */
+function lockHomeLane(git, home, base, policy = HOME_LANE_POLICY) {
+  writeFiles(home, { '.agents/fabraik-lock.json': renderLock(HOME_LOCK), '.agents/lane-policy.json': policy });
   git(home, 'add', '.agents/fabraik-lock.json', '.agents/lane-policy.json');
   git(home, 'commit', '-q', '-m', 'lock and lane policy');
   git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
@@ -2137,6 +2178,151 @@ test("ANTI-REGRESSION job-evidence: the lane comes from fetched main's engine an
   }
 });
 
+// existing behaviour
+test('ANTI-REGRESSION job-evidence: light-code keeps the code floor and refuses a document tier', () => {
+  const lightPolicy = `${JSON.stringify({ ...JSON.parse(FIXTURE_LANE_POLICY), lightCode: { paths: ['src/'], tests: [], surfaces: [] } }, null, 2)}\n`;
+  const light = makeGitFixture('lane-light', { engine: true, mainFiles: { '.agents/lane-policy.json': lightPolicy }, branchFiles: { 'src/a.mjs': 'export const a = 1;\n' } });
+  const refused = runCli(light.dir, [...RENDER, '--tier', 'document']);
+  assert.equal(refused.status, EXIT_INVALID, said(refused));
+  assert.match(refused.stderr, /--tier document is below the lane route light-code/);
+  const atFloor = runCli(light.dir, ['--no-checks', '--format', 'json', '--tier', 'code']);
+  assert.notEqual(atFloor.status, EXIT_INVALID, said(atFloor));
+  const lightLine = laneLine({ lane: 'code', route: 'light-code', main: light.git('rev-parse', 'origin/main'), head: light.head, policy: sha256(lightPolicy) });
+  assert.ok(said(atFloor).split('\n').includes(lightLine), `${lightLine}\n${said(atFloor)}`);
+});
+
+// new behaviour: card #352 S4: a light-code job's evidence compares its light seat with the Full attempt frozen on the
+// light seat's own head, never the later attempt that passed after a repair.
+test("job-evidence: a light-code job's evidence carries one Light shadow line comparing the light seat with the Full attempt on the same head, in render and render-evidence", () => {
+  const lightPolicy = `${JSON.stringify({ ...JSON.parse(FIXTURE_LANE_POLICY), lightCode: { paths: ['src/'], tests: [], surfaces: [] } }, null, 2)}\n`;
+  const { dir, git, base, head: fullHead } = makeGitFixture('light-shadow-line', { engine: true, mainFiles: { '.agents/lane-policy.json': lightPolicy }, branchFiles: { 'src/a.mjs': 'export const a = 1;\n' } });
+  const finding = (line, summary) => ({ file: 'src/a.mjs', line, verdict: 'CONFIRMED', lens: 'constraint', summary, failure_scenario: `${summary} on a call.` });
+  const repaired = finding(10, 'The repaired defect');
+  const dismissed = finding(40, 'The dismissed defect');
+  const fullAttempt = writeValidReviewAttempt(dir, { base, head: fullHead, attempt: 'r1', primaryFindings: [repaired], supplementalFindings: [dismissed] });
+  writeFiles(dir, { 'src/a.mjs': 'export const a = 2;\n' });
+  git('commit', '-q', '-am', 'repair');
+  writeValidReviewAttempt(dir, { base, head: git('rev-parse', 'HEAD'), attempt: 'r2', supplementalFindings: [dismissed] });
+
+  const lightDir = join(dir, '.claude', 'worklog', 'job/1203-light-shadow', 'r1', 'light');
+  // A Claude light seat frozen on the Full attempt's head, one finding within 3 lines of the repaired one.
+  const placeClaudeLight = (modelId) => {
+    rmSync(lightDir, { recursive: true, force: true });
+    const staged = writeValidReviewAttempt(join(scratch, 'light-shadow-line-seat', modelId), {
+      base, head: fullHead, attempt: 'light', seats: ['supplemental'], supplementalRuntime: 'claude',
+      supplementalFindings: [finding(12, 'The defect the light seat saw')],
+    });
+    mkdirSync(dirname(lightDir), { recursive: true });
+    cpSync(join(staged, 'supplemental'), lightDir, { recursive: true });
+    const result = JSON.parse(readFileSync(join(lightDir, 'result.json'), 'utf8'));
+    writeFileSync(join(lightDir, 'result.json'), JSON.stringify({ ...result, modelUsage: { [modelId]: { inputTokens: 1000, outputTokens: 200, costUSD: 0.01 } } }));
+    writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'claude', model: 'sonnet' }));
+  };
+  const shadowLines = () => [
+    runCli(dir, [...RENDER, '--codex-native-verified', '--fixed', '0', '--dismissed', '1', '--deferred', '0']),
+    runCli(dir, ['--render-evidence', '--no-checks']),
+  ].map((run) => {
+    assert.equal(run.status, EXIT_OK, said(run));
+    return run.stdout.split('\n').filter((line) => line.startsWith('Light shadow:'));
+  });
+
+  placeClaudeLight('claude-sonnet-5-5');
+  const measured = `Light shadow: head=${fullHead} runtime=claude model=claude-sonnet-5-5 full=2 light=1 caught=1`;
+  assert.deepEqual(shadowLines(), [[measured], [measured]]);
+
+  // A Codex light seat, whose review.md is the verdict its validation reads: measured while that verdict is well formed,
+  // so the malformed verdict below is the only cause of its invalid line.
+  rmSync(lightDir, { recursive: true, force: true });
+  cpSync(join(fullAttempt, 'primary'), lightDir, { recursive: true });
+  verifyNatively(lightDir, { attempt: 'r1', dir, role: 'reviewer-supplemental', model: 'gpt-6.1-terra' });
+  writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'codex', model: 'gpt-6.1-terra' }));
+  const codexMeasured = `Light shadow: head=${fullHead} runtime=codex model=gpt-6.1-terra full=2 light=1 caught=1`;
+  assert.deepEqual(shadowLines(), [[codexMeasured], [codexMeasured]]);
+  writeFileSync(join(lightDir, 'review.md'), '{"findings": [\nnot a verdict\n');
+  const invalid = 'Light shadow: unavailable (light seat invalid)';
+  assert.deepEqual(shadowLines(), [[invalid], [invalid]]);
+
+  placeClaudeLight('claude-opus-5-5');
+  const notPin = 'Light shadow: unavailable (model not the pin)';
+  assert.deepEqual(shadowLines(), [[notPin], [notPin]]);
+});
+
+// new behaviour: card #352 repair: the shadow measures Light against the complete Full pair on the light head, and a
+// Codex light seat's model is trusted only from its native proof.
+test('job-evidence: the Light shadow needs both Full seats valid on its head and a natively verified Codex light seat', () => {
+  // The fixture, light seats and line reader mirror the test above, whose body this change leaves as it is.
+  const lightPolicy = `${JSON.stringify({ ...JSON.parse(FIXTURE_LANE_POLICY), lightCode: { paths: ['src/'], tests: [], surfaces: [] } }, null, 2)}\n`;
+  const { dir, git, base, head: lightHead } = makeGitFixture('light-shadow-pair', { engine: true, mainFiles: { '.agents/lane-policy.json': lightPolicy }, branchFiles: { 'src/a.mjs': 'export const a = 1;\n' } });
+  const finding = (line, summary) => ({ file: 'src/a.mjs', line, verdict: 'CONFIRMED', lens: 'constraint', summary, failure_scenario: `${summary} on a call.` });
+  const repaired = finding(10, 'The repaired defect');
+  const dismissed = finding(40, 'The dismissed defect');
+  writeFiles(dir, { 'src/a.mjs': 'export const a = 2;\n' });
+  git('commit', '-q', '-am', 'repair');
+  const repairedHead = git('rev-parse', 'HEAD');
+
+  const crossReview = join(dir, '.claude', 'worklog', 'job/1203-cross-review');
+  // Lays out the Full attempts on the light head in order, then a passing pair on the repaired head so the render passes.
+  const layFull = (...attempts) => {
+    rmSync(crossReview, { recursive: true, force: true });
+    attempts.forEach((options, index) => writeValidReviewAttempt(dir, { base, head: lightHead, attempt: `r${index + 1}`, ...options }));
+    writeValidReviewAttempt(dir, { base, head: repairedHead, attempt: `r${attempts.length + 1}`, supplementalFindings: [dismissed] });
+    return join(crossReview, 'r1');
+  };
+  const lightDir = join(dir, '.claude', 'worklog', 'job/1203-light-shadow', 'r1', 'light');
+  const placeClaudeLight = () => {
+    rmSync(lightDir, { recursive: true, force: true });
+    const staged = writeValidReviewAttempt(join(scratch, 'light-shadow-pair-seat'), {
+      base, head: lightHead, attempt: 'light', seats: ['supplemental'], supplementalRuntime: 'claude',
+      supplementalFindings: [finding(12, 'The defect the light seat saw')],
+    });
+    mkdirSync(dirname(lightDir), { recursive: true });
+    cpSync(join(staged, 'supplemental'), lightDir, { recursive: true });
+    const result = JSON.parse(readFileSync(join(lightDir, 'result.json'), 'utf8'));
+    writeFileSync(join(lightDir, 'result.json'), JSON.stringify({ ...result, modelUsage: { 'claude-sonnet-5-5': { inputTokens: 1000, outputTokens: 200, costUSD: 0.01 } } }));
+    writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'claude', model: 'sonnet' }));
+  };
+  // A relay Codex light seat copied from the Full attempt's primary, naming the pinned model in light.json.
+  const placeRelayCodexLight = (fullAttempt) => {
+    rmSync(lightDir, { recursive: true, force: true });
+    mkdirSync(dirname(lightDir), { recursive: true });
+    cpSync(join(fullAttempt, 'primary'), lightDir, { recursive: true });
+    writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'codex', model: 'gpt-6.1-terra' }));
+  };
+  const shadowLines = () => [
+    runCli(dir, [...RENDER, '--codex-native-verified', '--fixed', '0', '--dismissed', '1', '--deferred', '0']),
+    runCli(dir, ['--render-evidence', '--no-checks']),
+  ].map((run) => {
+    assert.equal(run.status, EXIT_OK, said(run));
+    return run.stdout.split('\n').filter((line) => line.startsWith('Light shadow:'));
+  });
+  const noFull = 'Light shadow: unavailable (no Full attempt on the light head)';
+
+  // (a) A valid primary alone on the light head, its supplemental's outcome failed.
+  layFull({ primaryFindings: [repaired], supplementalFindings: [dismissed], supplementalError: true });
+  placeClaudeLight();
+  assert.deepEqual(shadowLines(), [[noFull], [noFull]], 'a Full pair whose supplemental failed on the light head');
+
+  // (b) Positive control: the pair split across two attempts frozen on the light head is complete.
+  layFull({ seats: ['primary'], primaryFindings: [repaired] }, { seats: ['supplemental'], supplementalFindings: [dismissed] });
+  const measured = `Light shadow: head=${lightHead} runtime=claude model=claude-sonnet-5-5 full=2 light=1 caught=1`;
+  assert.deepEqual(shadowLines(), [[measured], [measured]], 'a Full pair split across attempts on the light head');
+
+  // (c) A Codex light seat whose outcome carries only the relay, with no native proof.
+  const fullAttempt = layFull({ primaryFindings: [repaired], supplementalFindings: [dismissed] });
+  placeRelayCodexLight(fullAttempt);
+  writeFileSync(join(lightDir, 'outcome.json'), makeOutcome({ seat: 'reviewer-supplemental', runtime: 'codex', threadId: 'th-primary-1' }));
+  const events = join(lightDir, 'events.jsonl');
+  writeFileSync(events, readFileSync(events, 'utf8').replace('completed: reviewer (', 'completed: reviewer-supplemental ('));
+  const invalid = 'Light shadow: unavailable (light seat invalid)';
+  assert.deepEqual(shadowLines(), [[invalid], [invalid]], 'a relay-only Codex light seat');
+
+  // (d) A natively verified Codex light seat whose proof names another model than light.json and the pin.
+  placeRelayCodexLight(fullAttempt);
+  verifyNatively(lightDir, { attempt: 'r1', dir, role: 'reviewer-supplemental', model: 'gpt-6.2-sol' });
+  const notPin = 'Light shadow: unavailable (model not the pin)';
+  assert.deepEqual(shadowLines(), [[notPin], [notPin]], 'a native proof naming gpt-6.2-sol while light.json names gpt-6.1-terra');
+});
+
 // new behaviour
 test('job-evidence: an unavailable lane admits code with its cause printed and refuses document', () => {
   const plain = makeGitFixture('lane-unavailable');
@@ -2167,6 +2353,33 @@ test("ANTI-REGRESSION job-evidence: a Home job's lane runs the engine from the r
   })} homeMain=${git(home, 'rev-parse', 'origin/main')} release=${HOME_LOCK.digest}`;
   assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
   assert.match(JSON.parse(run.stdout).review.reviewLine, /^Review: tier=document /);
+});
+
+// new behaviour
+test("ANTI-REGRESSION job-evidence: a Home job's product takes light-code from its Home's locked policy with no Fabraik file in the product", (t) => {
+  const { base, home, clone, worktree, git } = homeJob(t, 'home-light-', { home: {}, clone: {} });
+  const product = { assets: [], reviewAssets: [], prose: [], releaseNotes: [], instructionRoots: [], citations: [] };
+  // The top-level block leaves `src/` out, so only the product's own block can make the change light.
+  const policy = `${JSON.stringify({
+    schema: 1, direct: [], settingsSave: 'render', ...product, lightCode: { paths: ['lib/'], tests: [], surfaces: [] },
+    products: { default: product, enrolled: { ...product, lightCode: { paths: ['src/'], tests: [], surfaces: [] } } },
+  }, null, 2)}\n`;
+  const cacheEnv = lockHomeLane(git, home, base, policy);
+  writeFiles(worktree, { 'src/a.mjs': 'export const a = 1;\n' });
+  git(worktree, 'add', 'src/a.mjs');
+  git(worktree, 'commit', '-q', '-m', 'source');
+
+  const run = runCli(worktree, ['--no-checks', '--format', 'json', '--tier', 'code'], '', { ...process.env, ...cacheEnv });
+
+  assert.notEqual(run.status, EXIT_INVALID, said(run));
+  const line = `${laneLine({
+    lane: 'code', route: 'light-code', main: git(clone, 'rev-parse', 'origin/main'), head: git(worktree, 'rev-parse', 'HEAD'),
+    policy: sha256(`${policy}\0enrolled`),
+  })} homeMain=${git(home, 'rev-parse', 'origin/main')} release=${HOME_LOCK.digest}`;
+  assert.ok(said(run).split('\n').includes(line), `${line}\n${said(run)}`);
+  const fabraikFiles = git(worktree, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n')
+    .filter((path) => /^(?:scripts|\.claude|\.agents)\//.test(path) && path !== '.agents/factory-settings.json');
+  assert.deepEqual(fabraikFiles, [], 'the product holds no Fabraik file beyond its settings');
 });
 
 // new behaviour
@@ -3084,4 +3297,14 @@ test("ANTI-REGRESSION job-evidence: a Home job's pre-review owes the checks its 
   const run = runCli(worktree, ['--pre-review', '--evidence', 'none'], '', env);
 
   assert.match(run.stdout, /`npm run test:scripts`: owed/, said(run));
+});
+
+test('job-evidence: the light model comes from the validated seat report, never a second read of outcome.json', () => { // existing behaviour
+  const seatDir = longRealpath(mkdtempSync(join(scratch, 'light-model-')));
+  writeFileSync(join(seatDir, 'light.json'), JSON.stringify({ runtime: 'codex', model: LIGHT_MODELS.codex }));
+  writeFileSync(join(seatDir, 'outcome.json'), JSON.stringify({ nativeProof: { model: 'gpt-6.2-sol' } }));
+  const seat = /** @type {import('./job-evidence.mjs').SeatReport} */ (/** @type {unknown} */ ({ runtime: 'codex', nativeModel: LIGHT_MODELS.codex }));
+
+  assert.equal(lightModel(seatDir, seat), LIGHT_MODELS.codex, 'the validated report names the pin');
+  assert.equal(lightModel(seatDir, { ...seat, nativeModel: 'gpt-6.2-sol' }), null, 'a validated report naming another model is refused');
 });

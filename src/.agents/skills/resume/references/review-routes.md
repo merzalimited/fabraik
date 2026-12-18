@@ -70,6 +70,8 @@ In a repository that runs one runtime the `sign-off` tier's first pass is the si
 same way, then the external review where the add-on is on; where that review settles as `UNAVAILABLE` it proceeds on
 that pass plus that record, both declared.
 
+On route `light-code`, read [light-code.md](light-code.md) whole before the first Full attempt.
+
 ### Antigravity Claude fallback
 
 Use this fallback for a Codex-built job on the already-authorized dual-runtime route when the actual Claude Code
