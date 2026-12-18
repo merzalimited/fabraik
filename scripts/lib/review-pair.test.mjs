@@ -1118,13 +1118,22 @@ require('./claude-seat.cjs');
 test('review-pair: a light seat past its deadline is stopped and the Full outcomes are still written', { timeout: 30_000 }, async (t) => {
   const fixture = makeFixture('shadow-light-deadline');
   const lightPid = join(fixture.marks, 'light.pid');
+  const lightChildPid = join(fixture.marks, 'light-child.pid');
+  const grandchild = `require('node:fs').writeFileSync(${JSON.stringify(lightChildPid)}, String(process.pid)); setInterval(() => {}, 1 << 30);`;
   // The Claude seat setup of the test above, whose body this change leaves as it is; here the light run, the one launch
-  // naming a model, records its process ID and never exits.
+  // naming a model, records its process ID, starts one grandchild that records its own and sleeps, and exits after
+  // 5 seconds once the grandchild has recorded it.
   writeFileSync(join(fixture.bin, 'claude-seat.cjs'), FAKE_CLAUDE);
   writeFileSync(join(fixture.bin, 'claude'), `#!/usr/bin/env node
 if (process.argv.includes('--model')) {
-  require('node:fs').writeFileSync(${JSON.stringify(lightPid)}, String(process.pid));
-  setInterval(() => {}, 1 << 30);
+  const fs = require('node:fs');
+  fs.writeFileSync(${JSON.stringify(lightPid)}, String(process.pid));
+  require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' });
+  const wait = setInterval(() => {
+    if (!fs.existsSync(${JSON.stringify(lightChildPid)})) return;
+    clearInterval(wait);
+    setTimeout(() => process.exit(0), 5000);
+  }, 10);
 } else {
   require('./claude-seat.cjs');
 }
@@ -1139,18 +1148,20 @@ if (process.argv.includes('--model')) {
   }
   const evaluate = `
 const { main } = await import(${JSON.stringify(new URL('./review-pair.mjs', import.meta.url).href)});
-process.exitCode = await main(process.argv.slice(1), { cwd: process.cwd(), lightDeadlineMs: 300 });
+process.exitCode = await main(process.argv.slice(1), { cwd: process.cwd(), lightDeadlineMs: 1000 });
 `;
   const runner = spawn(process.execPath, ['--input-type=module', '--eval', evaluate, '--',
     ...pairArgs(fixture, '--writer', 'codex', '--seats', 'both', '--shadow-light')], { cwd: fixture.repo, env: fixtureEnv(fixture) });
   // A run that never resolves fails by the test's timeout; this stops it and its sleeping light seat either way.
   t.after(() => {
     runner.kill('SIGKILL');
-    if (!existsSync(lightPid)) return;
-    try {
-      process.kill(Number(readFileSync(lightPid, 'utf8')), 'SIGKILL');
-    } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH') throw error;
+    for (const recorded of [lightPid, lightChildPid]) {
+      if (!existsSync(recorded)) continue;
+      try {
+        process.kill(Number(readFileSync(recorded, 'utf8')), 'SIGKILL');
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH') throw error;
+      }
     }
   });
   let output = '';
@@ -1165,6 +1176,11 @@ process.exitCode = await main(process.argv.slice(1), { cwd: process.cwd(), light
   assert.match(light.cause ?? '', /light seat exceeded its deadline/);
   assert.ok(existsSync(lightPid), `the light seat never launched\n${output}`);
   assert.throws(() => process.kill(Number(readFileSync(lightPid, 'utf8')), 0), { code: 'ESRCH' }, 'the light seat is still running');
+  assert.ok(existsSync(lightChildPid), `the light seat's child never started\n${output}`);
+  const childPid = Number(readFileSync(lightChildPid, 'utf8'));
+  const gone = () => { try { process.kill(childPid, 0); return false; } catch (error) { return /** @type {NodeJS.ErrnoException} */ (error).code === 'ESRCH'; } };
+  for (let waited = 0; !gone() && waited < 2000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' }, "the light seat's child is still running");
 });
 
 // new behaviour: card #250's paired-review stop: in a job worktree of a Home's enrolled clone, a reviewer launched there
@@ -2750,10 +2766,10 @@ const cases = [
   { entrypoint: 'absent' }, { entrypoint: 'stale' }, { extraRead: true }, { staleAdapter: true },
   { inheritedSet: { FAKE_REVIEW_ONLY_CREDENTIAL: ${JSON.stringify(credentialValue)} } }, { executableHook: false },
   { missingFailurePolicy: true }, { editedCharter: true }, { nestedSqlite: true }, { nativeRead: true },
-  { sharedHome: true }, { missingReceipt: true }, { renamedSupplemental: true }, { unknownSeat: true },
+  { sharedHome: true }, { missingReceipt: true }, { renamedSupplemental: true }, { unknownSeat: true }, { mispairedSeat: true },
 ];
 for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, entrypoint, extraRead, staleAdapter,
-  inheritedSet = {}, executableHook = true, missingFailurePolicy, editedCharter, nestedSqlite, nativeRead, sharedHome, renamedSupplemental, unknownSeat } of cases) {
+  inheritedSet = {}, executableHook = true, missingFailurePolicy, editedCharter, nestedSqlite, nativeRead, sharedHome, renamedSupplemental, unknownSeat, mispairedSeat } of cases) {
   if (missingReceipt) rmSync(receiptPath);
   if (entrypoint === 'absent') rmSync(integrationEntrypoint);
   if (entrypoint === 'stale') {
@@ -2795,7 +2811,7 @@ for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, e
       git('commit', '-q', '-m', 'omit native hook failure policy in fixture');
     }
     const seat = renamedSupplemental ? 'reviewer-supplemental' : unknownSeat ? 'reviewer-extra' : input.seat;
-    const prepared = await prepareDirectReviewer({ ...input, seat, dir: renamedSupplemental ? 'supplemental' : 'primary',
+    const prepared = await prepareDirectReviewer({ ...input, seat, dir: renamedSupplemental ? 'supplemental' : mispairedSeat ? 'light' : 'primary',
       requested: { ...input.requested, ...settings } }, {
       readBinding: async () => binding,
       listHooks: effectiveHookList({ cwd, hook: { ...hook, ...hookChanges }, inheritedSet, onList: () => hookLists++,
@@ -2854,7 +2870,7 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
   const { outcomes, pair } = JSON.parse(result.stdout);
   const [accepted, disabled, untrusted, enabledConnector, wrongModel, wrongEffort, absentEntrypoint, staleEntrypoint,
     extraPermission, staleAdapter, inheritedEnvironment, failedProbe, missingFailurePolicy, editedCharter, nestedSqlite,
-    nativePermission, sharedHome, missingReceipt, renamedSupplemental, unknownSeat] = outcomes;
+    nativePermission, sharedHome, missingReceipt, renamedSupplemental, unknownSeat, mispairedSeat] = outcomes;
   assert.equal(accepted.cause, null, `Trusted enabled hook with disabled connectors was refused: ${accepted.cause}`);
   assert.equal(accepted.admitted, true);
   const disableArgument = 'mcp_servers={"fixture-connector"={enabled=false}}';
@@ -2968,6 +2984,11 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
     assert.deepEqual({ admitted: unknownSeat.admitted, hooks: unknownSeat.hookLists, connectors: unknownSeat.inventories.length },
       { admitted: false, hooks: 0, connectors: 0 });
     assert.equal(unknownSeat.cause, 'the installed integration hook or reviewer charter differs or cannot be read');
+  });
+  await t.test('refuses a reviewer seat paired with another seat\'s folder with the charter cause', () => {
+    assert.deepEqual({ admitted: mispairedSeat.admitted, hooks: mispairedSeat.hookLists, connectors: mispairedSeat.inventories.length },
+      { admitted: false, hooks: 0, connectors: 0 });
+    assert.equal(mispairedSeat.cause, 'the installed integration hook or reviewer charter differs or cannot be read');
   });
   await t.test('refuses a trusted hook with no native failure policy before probing it', () => {
     const { admitted, cause, hookProbes } = missingFailurePolicy;

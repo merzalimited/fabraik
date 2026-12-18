@@ -108,7 +108,7 @@ test('light-shadow: the report counts one well-formed line per merged pull reque
 // new behaviour: card #352 repair: one Light finding catches at most one Full finding, so caught never exceeds full or light.
 test('light-shadow: a line whose caught count exceeds its full or light count is refused and skipped by the report', () => {
   const overLight = line({ runtime: 'claude', model: 'claude-sonnet-5-5', full: 4, light: 0, caught: 4 });
-  const overFull = line({ runtime: 'claude', model: 'claude-sonnet-5-5', full: 5, light: 1, caught: 2 });
+  const overFull = line({ runtime: 'claude', model: 'claude-sonnet-5-5', full: 2, light: 5, caught: 3 });
   for (const text of [overLight, overFull]) assert.equal(parseShadowLine(text), null, text);
   const summary = summarise([{ number: 41, body: `${overLight}\n` }]);
   assert.equal(summary.skipped, 1);
@@ -126,6 +126,11 @@ test('light-shadow: line ranges and labelled lines match by interval, and unpars
   assert.equal(caught('top of file', 'end of file'), 0, "Full 'top of file' against Light 'end of file'");
   assert.equal(caught('top of file', 1), 0, "Full 'top of file' against Light 1");
   assert.equal(compareFindings([at('42-48'), at('42-48')], []).full, 1, 'two Full findings on the same range are one');
+  assert.equal(caught('0', 1), 0, "Full '0' against Light 1");
+  assert.equal(caught('44-42', 43), 0, "Full '44-42' against Light 43");
+  assert.equal(caught('44-42', '44-42'), 1, "Full '44-42' against Light '44-42'");
+  assert.equal(caught('9007199254740993', '9007199254740992'), 0, "Full '9007199254740993' against Light '9007199254740992'");
+  assert.deepEqual(compareFindings([at(42), at('L42')], [at(42)]), { full: 1, light: 1, caught: 1 }, "Full [42, 'L42'] against Light [42]");
 });
 
 // new behaviour: card #352 repair: Node's spawnSync refuses output past 1 MiB by default, and merged bodies exceed it.
