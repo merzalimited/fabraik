@@ -1913,7 +1913,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "ca3d2afc2bbd19d20b366f3944acfa3b60ab99ab9bf5d524564a267461135ac0"
+      "sha256": "42178164334bd626982221dd98c5d9891c252dc2fe4f57a86577583a22246544"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
