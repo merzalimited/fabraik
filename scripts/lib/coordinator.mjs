@@ -535,27 +535,42 @@ async function verifySweepCoordinator({ root, herdrApp, hc, parent }) {
       || listed[0].created_ms !== undefined && listed[0].created_ms !== match.terminal.createdMs) throw refuse();
 }
 
-function sweepStopAllowed(raw, runtime) {
-  if (raw?.state !== 'live') return false;
+// The sweep's one reader of a live job record: `undefined` keeps the job, a function is the check to repeat immediately
+// before the stop. A job Herdr shows with no foreground is admitted only as a Codex job of a verified merged pull request
+// whose process `proveCodexProcess` proves against the witnessed thread and the record's Codex home.
+export function sweepStopAllowed(raw, witness, selector, proveCodexProcess) {
+  if (raw?.state !== 'live') return undefined;
+  const { runtime } = witness;
   try {
+    if (raw.foreground == null) {
+      if (selector?.cls !== 'merged-pr') return undefined;
+      interpretTerminal(raw, true);
+      if (runtime !== 'codex') return undefined;
+      if (raw.status?.app !== 'codex') return undefined;
+      if (!['idle', 'done'].includes(raw.status.state)) return undefined;
+      const codexHome = raw.labels?.['fabraik.codexhome'];
+      if (typeof codexHome !== 'string' || codexHome === '') return undefined;
+      const reverify = proveCodexProcess({ native: raw, codexHome, thread: witness.sessionId });
+      return typeof reverify === 'function' ? reverify : undefined;
+    }
     const terminal = interpretCoordinatorTerminal(raw.address, raw);
     const statusApp = runtime === 'claude' ? 'claude-code' : runtime;
     if (terminal.running && raw.foreground.name === runtime && raw.status?.app === statusApp
-        && ['idle', 'done'].includes(raw.status.state)) return true;
-    return !terminal.running && isRestoredShell(raw.argv) && raw.foreground.pid === raw.pid;
+        && ['idle', 'done'].includes(raw.status.state)) return () => {};
+    return !terminal.running && isRestoredShell(raw.argv) && raw.foreground.pid === raw.pid ? () => {} : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-/** @param {{ root: string, project?: string, git: (args: string[]) => string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, print: (line: string) => void }} options */
-export async function sweepCoordinator({ root, project, git, herdrApp, hc, parent, print }) {
+/** @param {{ root: string, project?: string, git: (args: string[]) => string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, print: (line: string) => void, proveCodexProcess: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
+export async function sweepCoordinator({ root, project, git, herdrApp, hc, parent, print, proveCodexProcess }) {
   if (longRealpath(root) !== root) throw new Error('run sweep from the canonical integration root');
   integrationGitDir(root, git);
   const seams = jobSeams();
   if (!seams) throw new Error('Git is unavailable for cleanup');
   const result = await sweepJobs(seams, { root, project, authorize: () => verifySweepCoordinator({ root, herdrApp, hc, parent }),
-    liveStopAllowed: sweepStopAllowed });
+    liveStopAllowed: (raw, witness, selector) => sweepStopAllowed(raw, witness, selector, proveCodexProcess) });
   for (const line of result.lines) print(line);
   return result.exitCode;
 }

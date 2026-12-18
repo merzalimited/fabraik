@@ -314,7 +314,7 @@ function branchIdentity(git, card, tip) {
   return { identity, digest };
 }
 
-/** @typedef {{ liveStopAllowed: (raw: unknown, runtime: 'claude' | 'codex') => boolean, print: (line: string) => void }} CleanupWake */
+/** @typedef {{ liveStopAllowed: (raw: unknown, witness: { runtime: 'claude' | 'codex', sessionId?: string }, selector: { cls?: string } | undefined) => (() => void) | undefined, print: (line: string) => void }} CleanupWake */
 /** @typedef {{ folder: string, root: ReturnType<typeof directoryIdentity>, launchRoot: string, origin: string, native: Awaited<ReturnType<typeof localNativeInventory>>, verifyRoot: () => string, wake?: CleanupWake, pendingCards?: number[] }} LocalCleanupScope */
 
 // The same lock protects the first durable record and the existing local effect checks. `launch`, given only for an
@@ -384,8 +384,8 @@ function validWakeWitness(witness, scope, card, generation) {
     && generationKey(address, created, parent, folder) === generation;
 }
 
-function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore, verifyAbsent, clear }) {
-  const { terminalAddress: address, runtime } = witness;
+export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore, verifyAbsent, clear }) {
+  const { terminalAddress: address } = witness;
   const { placement } = checkpoint;
   const inspect = () => native.inspect(checkpoint, witness);
   const stopped = (phase) => {
@@ -406,10 +406,19 @@ function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore, verif
       if (report.stdout.trim()) wake.print(report.stdout.trim());
       const current = await inspect();
       if (!current.raw) throw new Error('the live generation disappeared before it could be stopped');
-      if (current.raw.state === 'live' && !wake.liveStopAllowed(current.raw, runtime)) throw new Error('the live job has no verified idle or done runtime or restored shell');
+      const recheck = current.raw.state === 'live' ? wake.liveStopAllowed(current.raw, witness, checkpoint.selector) : undefined;
+      if (current.raw.state === 'live' && !recheck) throw new Error('the live job has no verified idle or done runtime or restored shell');
       requireNoLiveDescendants(current, witness);
       if (current.raw.state === 'finished') return;
+      // Known limit: the delivery checks run after the status read above, so a job that starts working during them is
+      // still stopped (#465).
       verifyBefore();
+      // A live job's admission proof is checked again directly before the stop.
+      try {
+        recheck?.();
+      } catch {
+        throw new Error("the live job's process proof no longer holds before its stop");
+      }
       const inspectStopping = () => native.inspect(checkpoint, witness, { stopping: true });
       let after = await observeNativeEffect(native.hc, ['kill', address], inspectStopping);
       for (let rereads = 0; !after.finished && rereads < 2; rereads++) {

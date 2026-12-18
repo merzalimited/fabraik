@@ -654,3 +654,17 @@ export function writeCoordinatedList(home, names, enrolled = false) {
 }
 
 export const NO_TERMINALS = JSON.stringify({ hidden_finished: 0, machines: [], terminals: [] });
+
+// A stand-in for the native Codex process proof: it records each call's record address, thread and Codex home, and throws once
+// it has passed `passes` calls.
+export const codexProcessProof = (passes = Infinity) => {
+  /** @type {{ address: unknown, thread: unknown, codexHome: unknown }[]} */
+  const calls = [];
+  /** @param {{ native?: { address?: unknown }, thread?: unknown, codexHome?: unknown }} proof */
+  const prove = ({ native, thread, codexHome }) => {
+    calls.push({ address: native?.address, thread, codexHome });
+    if (calls.length > passes) throw new Error('the native Codex process could not be proven');
+    return () => {};
+  };
+  return { calls, prove };
+};

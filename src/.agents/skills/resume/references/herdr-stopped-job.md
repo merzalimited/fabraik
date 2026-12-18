@@ -84,9 +84,11 @@ witness.
 The sweep verifies the exact native generation and unique pane. It reads the final report with
 `hc read <address> --lines 40` for a live job before stopping it. Give the report once. For a live runtime,
 the sweep requires fresh matching foreground and raw `hc get` status with the matching runtime in
-`status.app` and `idle` or `done` in `status.state`. A verified restored shell must match the saved job and
-pane, have matching terminal and foreground process IDs and run no command or script. In both cases live
-descendants hold. After `hc kill <address>`, a fresh exact read must confirm that the same generation is
+`status.app` and `idle` or `done` in `status.state`. For a Codex job of a verified merged pull request that Herdr
+shows with no foreground, the process proof against the job's binding thread and Codex home stands in for the
+foreground, and the sweep checks that proof again immediately before the stop. A verified restored shell must match
+the saved job and pane, have matching terminal and foreground process IDs and run no command or script. In both
+cases live descendants hold. After `hc kill <address>`, a fresh exact read must confirm that the same generation is
 `finished` before local cleanup in that wake.
 
 After fresh delivery and verified local absence, the sweep closes only the saved pane using
