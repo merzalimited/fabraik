@@ -145,7 +145,7 @@
 //   a home Codex caller whose identity proof failed, or a read-only seat marked FABRAIK_SEAT_ROLE
 //                            -> the restricted floor: its reads run, while its publish, every claim
 //                                and startup but the read-only forms above, every branch mutation
-//                                (pulls, resets, cleans but a dry run, `switch main`, branch deletion, renaming,
+//                                (pulls, resets, every clean, `switch main`, branch deletion, renaming,
 //                                copying and upstream changes, a fast-forward or aborted merge, and
 //                                `git worktree add` included) and the owner-only commands are refused; the publish,
 //                                claim, startup and branch refusals name the failed proof. Judged
@@ -899,19 +899,11 @@ export function blockReason(cmd, checkout, {
     return positional.join(' ') !== 'main'
       || !options.every((token) => /^(?:-q|--quiet|--guess|--no-guess|--progress|--no-progress|--ignore-other-worktrees|--no-ignore-other-worktrees|--recurse-submodules|--no-recurse-submodules)$/.test(token));
   };
-  // At the restricted floor every branch-work invocation counts, pulls, resets and cleans included, except a dry-run clean
-  // and a `git branch` read carrying no delete, rename, copy or upstream option, alone, in a short-option cluster or in
-  // its `=` form. Only the value word after a space-separated `--format` or `--sort` is no branch name, since a bare
-  // `--column` takes no value. A clean is a dry run only when every option before `--` is one the floor reads, so a later
-  // `--no-dry-run`, an abbreviated long option or an exclude pattern is refused.
+  // At the restricted floor every branch-work invocation counts, pulls, resets and every clean (a dry run included)
+  // among them, except a `git branch` read carrying no delete, rename, copy or upstream option, alone, in a short-option
+  // cluster or in its `=` form. Only the value word after a space-separated `--format` or `--sort` is no branch name,
+  // since a bare `--column` takes no value.
   const isFloorBranchWork = (subcommand, args) => {
-    if (subcommand === 'clean') {
-      const words = args.trim().split(/\s+/);
-      const end = words.indexOf('--');
-      const options = (end < 0 ? words : words.slice(0, end)).filter((word) => word.startsWith('-'));
-      const known = options.every((word) => /^(?:--(?:dry-run|quiet|force|interactive)|-[dfinqxX]+)$/.test(word));
-      return !(known && options.some((word) => word === '--dry-run' || (!word.startsWith('--') && word.includes('n'))));
-    }
     if (subcommand !== 'branch') return true;
     const kept = args.replace(/(^|\s)--(?:format|sort)\s+\S+/g, '$1');
     return isBranchWork(subcommand, kept)

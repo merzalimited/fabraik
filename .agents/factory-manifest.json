@@ -1909,7 +1909,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "122650790e3fafa0626c22bd99661c2d5c8e699dfac4904406611d8b9a7ad943"
+      "sha256": "6d029aaac69301a837c87a5c42c99f5d82612c810dc14e01c178a12b852a614e"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
