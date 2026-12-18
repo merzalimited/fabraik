@@ -1474,7 +1474,7 @@ function mutationProblems(test, pass, red, restored) {
 const TIERS = ['document', 'code', 'sign-off'];
 // The lowest review tier each route the engine returns allows; an unavailable lane allows `code`.
 /** @type {Record<string, Tier>} */
-const ROUTE_FLOOR = { inert: 'document', 'seat-only': 'document', 'release-notes': 'code', code: 'code', 'no-op': 'code', 'sign-off': 'sign-off' };
+const ROUTE_FLOOR = { inert: 'document', 'seat-only': 'document', 'release-notes': 'code', code: 'code', 'light-code': 'code', 'no-op': 'code', 'sign-off': 'sign-off' };
 const VERDICT_KEYS = ['binding', 'direct', 'kinds', 'lane', 'reasons', 'route'];
 const LANE_ENGINE = join('scripts', 'lane.mjs');
 const STRATEGY_PATH = 'docs/TESTING-STRATEGY.md';

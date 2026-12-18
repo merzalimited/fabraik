@@ -1,8 +1,9 @@
 // policy.mjs — the lane policy, `.agents/lane-policy.json`: where a repository keeps its inert assets, its prose, its
-// release notes and its own instruction roots, and which kinds may take the direct route.
+// release notes, its own instruction roots and its light-code paths, and which kinds may take the direct route.
 //
 //   parsePolicy(text)               the policy, or a throw naming the cause for anything outside its fixed shape
-//   selectPolicy(policy, product)   a product's policy, else the `default` one: no direct route, the top settingsSave
+//   selectPolicy(policy, product)   a product's policy, else the `default` one: no direct route, the top settingsSave,
+//                                   and only that block's own lightCode, never the top-level one
 //   policyDigest(bytes, product?)   the sha256 binding the selected policy, `none` for an absent file
 //   EMPTY_POLICY                    the policy an absent file stands for, frozen at every level
 
@@ -15,6 +16,7 @@ const DIRECT_KINDS = ['settings-save', 'seat-setting', 'inert-asset', 'prose'];
 const SETTINGS_SAVE = ['render', 'seat-files'];
 const REVIEW_ASSET = /\.(?:svg|png|jpe?g|gif|webp)$/;
 const LOCATION_KEYS = ['assets', 'prose', 'releaseNotes', 'instructionRoots'];
+const LIGHT_CODE_KEYS = ['paths', 'tests', 'surfaces'];
 const PRODUCT_KEYS = ['assets', 'reviewAssets', 'prose', 'releaseNotes', 'instructionRoots', 'citations'];
 const POLICY_KEYS = ['schema', 'direct', 'settingsSave', ...PRODUCT_KEYS];
 
@@ -89,6 +91,10 @@ function checkLocations(value, name) {
   for (const key of LOCATION_KEYS) checkList(value[key], `${name}.${key}`, checkLocation);
   checkList(value.reviewAssets, `${name}.reviewAssets`, checkReviewAsset);
   checkList(value.citations, `${name}.citations`, checkCitation);
+  if (Object.hasOwn(value, 'lightCode')) {
+    checkKeys(value.lightCode, `${name}.lightCode`, LIGHT_CODE_KEYS);
+    for (const key of LIGHT_CODE_KEYS) checkList(value.lightCode[key], `${name}.lightCode.${key}`, checkLocation);
+  }
 }
 
 export function parsePolicy(text) {
@@ -102,7 +108,7 @@ export function parsePolicy(text) {
   }
   const repeated = repeatedKey(text);
   if (repeated !== null) invalid(`duplicate key ${repeated}`);
-  checkKeys(policy, 'the policy', POLICY_KEYS, ['products']);
+  checkKeys(policy, 'the policy', POLICY_KEYS, ['lightCode', 'products']);
   if (policy.schema !== 1) invalid('schema must be 1');
   checkList(policy.direct, 'direct', (kind, name) => {
     if (!DIRECT_KINDS.includes(kind)) invalid(`${name} ${JSON.stringify(kind)} is not one of ${DIRECT_KINDS.join(', ')}`);
@@ -113,7 +119,7 @@ export function parsePolicy(text) {
     if (!isObject(policy.products)) invalid('products must be an object');
     for (const [product, value] of Object.entries(policy.products)) {
       if (product === '') invalid('a product name must not be empty');
-      checkKeys(value, `products.${product}`, PRODUCT_KEYS);
+      checkKeys(value, `products.${product}`, PRODUCT_KEYS, ['lightCode']);
       checkLocations(value, `products.${product}`);
     }
   }

@@ -17,7 +17,9 @@
 // refusal, an unsafe path, a symlink, a gitlink, an executable file, a type change and a path that collides once
 // folded are each `code`. The lane is the highest rank across every diff; the route is the one effective verdict
 // callers use; direct is the policy's answer for the direct route, kept separate from both. A claimed path whose kind
-// the policy does not take directly, and which has no other reason, carries that as its reason.
+// the policy does not take directly, and which has no other reason, carries that as its reason. The route `light-code`
+// is a code-lane change whose every entry the light-code recognizer claimed with nothing refused or unclaimed; it is
+// never direct.
 
 import { proseRefusal, rasterRefusal, svgRefusal } from './content.mjs';
 import { seatSetting, settingsSave } from './settings.mjs';
@@ -39,6 +41,13 @@ const MANIFEST_PATH = '.agents/factory-manifest.json';
 const SOURCE_PREFIX = 'src/';
 const ASSET_EXTENSIONS = new Set(['svg', 'png', 'jpg', 'jpeg', 'gif', 'webp']);
 const PROSE_EXTENSIONS = new Set(['md', 'txt']);
+const LIGHT_EXTENSIONS = new Set(
+  'js mjs cjs ts mts cts jsx tsx py go rs rb java kt swift cs php css scss html vue svelte'.split(' '),
+);
+// A build or tool configuration file, run by its tool rather than reviewed as source.
+const BUILD_FILE = /^(?:setup|noxfile|fabfile|gulpfile|gruntfile)\.|\.config\.[^./]+$/i;
+const TEST_FILES = [/\.(?:test|spec)\.[^./]+$/, /^test_.+\.py$/, /_test\.[^./]+$/];
+const TEST_FOLDERS = new Set(['test', 'tests', '__tests__', 'spec', 'specs']);
 
 // The guard floor, folded: the lane engine, its imports and its policy, the gates, the hooks and the workflows. A path
 // matches as written or with `src/` stripped.
@@ -224,6 +233,14 @@ function assetRefusal(extension, bytes, review) {
   return extension === 'svg' ? svgRefusal(bytes) : rasterRefusal(extension, bytes);
 }
 
+// Why the instruction graph keeps a path out of its kind, or null: while an instruction file is unread every path is
+// refused, since its unread edges could reach this one.
+function instructionRefusal(folded, context) {
+  if (context.tooLarge?.length) return { reason: 'an instruction file the lane cannot read, too large or a symlink' };
+  const chain = context.instructionChain(folded);
+  return chain === null ? null : { reason: `instruction: ${chain.join(' -> ')}`, chain };
+}
+
 const prose = {
   kind: 'prose',
   lane: 'document',
@@ -236,13 +253,9 @@ const prose = {
     for (const entry of entries) {
       const folded = /** @type {string} */ (normalPath(entry.path));
       if (!PROSE_EXTENSIONS.has(extensionOf(folded)) || !inLocation(folded, policy.prose) || !plainFile(entry)) continue;
-      if (context.tooLarge?.length) {
-        refusals.push({ path: entry.path, reason: 'an instruction file the lane cannot read, too large or a symlink' });
-        continue;
-      }
-      const chain = context.instructionChain(folded);
-      if (chain !== null) {
-        refusals.push({ path: entry.path, reason: `instruction: ${chain.join(' -> ')}`, chain });
+      const instruction = instructionRefusal(folded, context);
+      if (instruction) {
+        refusals.push({ path: entry.path, ...instruction });
         continue;
       }
       const refusal = manifestRefusal(folded, scope) ?? (entry.status === 'D' ? null : proseRefusal(context.readBlob(entry.newId)));
@@ -253,8 +266,52 @@ const prose = {
   },
 };
 
+function isTest(folded, tests) {
+  const segments = folded.split('/');
+  const basename = /** @type {string} */ (segments.pop());
+  return inLocation(folded, tests) || TEST_FILES.some((pattern) => pattern.test(basename)) || segments.some((segment) => TEST_FOLDERS.has(segment));
+}
+
+// Why a source file inside the light-code paths still needs the full code review, or null. Tests are judged on the
+// aggregate diff alone: a test new on the branch stays light however its commits edit it, and any change to or deletion
+// of a test on main is code, because no line reading proves an edited test still runs its assertions.
+function lightRefusal(entry, folded, scope) {
+  const { policy, context, diff } = scope;
+  if (inLocation(folded, policy.lightCode.surfaces)) return { reason: 'a light-code surface' };
+  if (entry.path.includes('\uFFFD')) return { reason: 'a path the lane cannot read exactly' };
+  const manifest = manifestRefusal(folded, scope);
+  if (manifest) return { reason: manifest };
+  const instruction = instructionRefusal(folded, context);
+  if (instruction) return instruction;
+  if (entry.status === 'D' && context.foldCollision(diff.base, entry.path)) return { reason: 'a path that collides with another once folded' };
+  if (scope.aggregate && entry.status !== 'A' && isTest(folded, policy.lightCode.tests)) return { reason: 'changes a test on main' };
+  return null;
+}
+
+const lightCode = {
+  kind: 'light-code',
+  lane: 'code',
+  recognize(entries, scope) {
+    const light = scope.policy.lightCode;
+    /** @type {Entry[]} */
+    const claimed = [];
+    /** @type {Reason[]} */
+    const refusals = [];
+    if (light === undefined) return { claimed, refusals };
+    for (const entry of entries) {
+      const folded = /** @type {string} */ (normalPath(entry.path));
+      const basename = folded.slice(folded.lastIndexOf('/') + 1);
+      if (!plainFile(entry) || !inLocation(folded, light.paths) || !LIGHT_EXTENSIONS.has(extensionOf(folded)) || BUILD_FILE.test(basename)) continue;
+      const refusal = lightRefusal(entry, folded, scope);
+      if (refusal) refusals.push({ path: entry.path, ...refusal });
+      else claimed.push(entry);
+    }
+    return { claimed, refusals };
+  },
+};
+
 // The one ordered registry.
-const RECOGNIZERS = [guard, settingsSave, seatSetting, inertAsset, prose];
+const RECOGNIZERS = [guard, settingsSave, seatSetting, inertAsset, prose, lightCode];
 
 function checkDiffs(diffs) {
   if (!Array.isArray(diffs) || diffs.length === 0) throw new Error('classify needs a nonempty list of diffs');
@@ -291,8 +348,8 @@ export function classify({ diffs, policy, context }) {
   /** @type {Reason[]} */
   const notDirect = [];
 
-  for (const diff of diffs) {
-    const scope = { diff, policy, context, manifests };
+  for (const [index, diff] of diffs.entries()) {
+    const scope = { diff, policy, context, manifests, aggregate: index === diffs.length - 1 };
     let remaining = [];
     for (const entry of diff.entries) {
       if (normalPath(entry.path) === null) {
@@ -345,7 +402,7 @@ export function classify({ diffs, policy, context }) {
   const empty = diffs[diffs.length - 1].entries.length === 0;
   if (empty) lane = higher(lane, 'code');
   const kindList = RECOGNIZERS.map(({ kind }) => kind).filter((kind) => kinds.has(kind));
-  const route = routeOf(lane, kindList, prosePaths, policy, empty);
+  const route = routeOf(lane, kindList, prosePaths, policy, empty, failed);
   const mixedSeat = lane === 'document' && route === 'code';
   const onDirectRoute = kindList.every((kind) => policy.direct.includes(kind));
   if (mixedSeat && onDirectRoute) for (const path of documentEntries) note({ path, reason: 'a seat change mixed with a document change' });
@@ -353,8 +410,9 @@ export function classify({ diffs, policy, context }) {
   return { lane, route, direct, kinds: kindList, reasons };
 }
 
-function routeOf(lane, kinds, prosePaths, policy, empty) {
+function routeOf(lane, kinds, prosePaths, policy, empty, failed) {
   if (empty) return 'no-op';
+  if (lane === 'code' && !failed && kinds.every((kind) => kind === 'light-code')) return 'light-code';
   if (lane !== 'document') return lane;
   if (kinds.includes('seat-setting')) return kinds.every((kind) => kind === 'seat-setting') ? 'seat-only' : 'code';
   if (kinds.every((kind) => kind === 'prose') && prosePaths.every((path) => inLocation(path, policy.releaseNotes))) return 'release-notes';
