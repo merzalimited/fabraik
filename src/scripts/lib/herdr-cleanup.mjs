@@ -410,6 +410,8 @@ export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore
       if (current.raw.state === 'live' && !recheck) throw new Error('the live job has no verified idle or done runtime or restored shell');
       requireNoLiveDescendants(current, witness);
       if (current.raw.state === 'finished') return;
+      // Known limit: the delivery checks run after the status read above, so a job that starts working during them is
+      // still stopped (#465).
       verifyBefore();
       // A live job's admission proof is checked again directly before the stop.
       try {

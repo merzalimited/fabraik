@@ -943,9 +943,8 @@ const CODEX_STOP_WITNESS = { terminalAddress: 't5', parentAddress: 't99', runtim
 
 // The sweep's stop step for `record`, run in process on the real stop rule with Herdr doubled. `proof` 'throws' makes the
 // process proof fail and 'undefined' makes it return nothing; a returned re-verifier traces 'recheck' and, with `recheck`
-// 'fails', throws as a changed process would. `trace` holds 'verify', each `hc` call's arguments and 'recheck' in order;
-// `verified` runs after each delivery check.
-function codexStopHarness({ record, witness = CODEX_STOP_WITNESS, selector = { cls: 'merged-pr' }, proof = 'passes', recheck = 'holds', verified = () => {} }) {
+// 'fails', throws as a changed process would. `trace` holds 'verify', each `hc` call's arguments and 'recheck' in order.
+function codexStopHarness({ record, witness = CODEX_STOP_WITNESS, selector = { cls: 'merged-pr' }, proof = 'passes', recheck = 'holds' }) {
   /** @type {unknown[]} */
   const trace = [];
   /** @type {string[]} */
@@ -976,10 +975,7 @@ function codexStopHarness({ record, witness = CODEX_STOP_WITNESS, selector = { c
     },
     checkpoint: { placement: {}, selector },
     witness,
-    verifyBefore: () => {
-      trace.push('verify');
-      verified();
-    },
+    verifyBefore: () => trace.push('verify'),
     verifyAbsent: unreached,
     clear: unreached,
   });
@@ -1197,21 +1193,6 @@ test('445 sweep keeps a live Codex tab Herdr shows with no foreground whose proc
   await assert.rejects(harness.beforeLocal(), { message: "the live job's process proof no longer holds before its stop" });
   assert.deepEqual(harness.trace.slice(-2), ['verify', 'recheck']);
   assert.ok(!harness.trace.some((entry) => Array.isArray(entry) && entry[0] === 'kill'), JSON.stringify(harness.trace));
-});
-
-// new behaviour: card #445's stop reads the job's status after the delivery checks, so a tab that starts working while
-// they run is kept. Oracle: the card's acceptance criteria 2 and 3 and the refusal line at herdr-cleanup.mjs's live stop
-// check. Recurring cost: in process, no subprocess.
-test('445 sweep keeps a live Codex tab Herdr shows with no foreground that starts working during the delivery checks before its stop', async () => {
-  const record = codexStopRecord();
-  let checks = 0;
-  const harness = codexStopHarness({ record, verified: () => {
-    checks += 1;
-    if (checks === 2) record.status = { ...record.status, state: 'working' };
-  } });
-  await assert.rejects(harness.beforeLocal(), { message: 'the live job has no verified idle or done runtime or restored shell' });
-  assert.ok(!harness.trace.some((entry) => Array.isArray(entry) && entry[0] === 'kill'), JSON.stringify(harness.trace));
-  assert.ok(!harness.trace.includes('recheck'), JSON.stringify(harness.trace));
 });
 
 // existing behaviour

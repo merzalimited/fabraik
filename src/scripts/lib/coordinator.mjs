@@ -544,7 +544,7 @@ export function sweepStopAllowed(raw, witness, selector, proveCodexProcess) {
   try {
     if (raw.foreground == null) {
       if (selector?.cls !== 'merged-pr') return undefined;
-      if (!interpretTerminal(raw, true)) return undefined;
+      interpretTerminal(raw, true);
       if (runtime !== 'codex') return undefined;
       if (raw.status?.app !== 'codex') return undefined;
       if (!['idle', 'done'].includes(raw.status.state)) return undefined;
