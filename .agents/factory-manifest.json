@@ -1441,7 +1441,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "6a77de2603760f9e54934a580dd30063c49c05bd72f94d6d459d4c3451012c27"
+      "sha256": "6b743c033457a253afcc28aeb26717ed535137a7cc692b0a7b8269531d532b4c"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1693,7 +1693,7 @@
     },
     {
       "path": "scripts/lib/lane-classify.test.mjs",
-      "sha256": "05f18c90beae026647477f7641bd937a8e3550fa9b88b2f031894fa14003b0c7"
+      "sha256": "e7dc9b604134feb98087a41f62e81d97b259d52777ad4cd4428124564e567ac2"
     },
     {
       "path": "scripts/lib/lane-command.test.mjs",

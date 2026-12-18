@@ -491,6 +491,20 @@ test('ANTI-REGRESSION lane: light-code judges tests on the aggregate diff only, 
   }
 });
 
+// new behaviour: card #352 repair: Swift Package Manager's Package.swift and Cargo's build.rs run at build time, and a
+// blob a reviewer cannot read as text hides what it changes, so each sends the change to code.
+test('ANTI-REGRESSION lane: light-code refuses Package.swift, build.rs and source blobs that are not strict UTF-8 text', () => {
+  const options = { policy: parsePolicy(policyText(LIGHT_POLICY)) };
+  const rows = [
+    row('control: modify src/library.swift with plain-text blobs', [modify('src/library.swift', SOURCE, CHANGED)], LIGHT),
+    row('modify src/Package.swift', [modify('src/Package.swift', SOURCE, CHANGED)], CODE),
+    row('modify src/sdk/build.rs', [modify('src/sdk/build.rs', SOURCE, CHANGED)], CODE),
+    row('modify src/button.ts to a blob holding a NUL byte', [modify('src/button.ts', SOURCE, 'export const x = 1;\0\n')], CODE),
+    row('modify src/button.ts from an invalid UTF-8 blob', [modify('src/button.ts', Buffer.from([0xff, 0xfe]), CHANGED)], CODE),
+  ];
+  for (const { name, entries, expected } of rows) assert.deepEqual(verdictOf(judge(entries, options)), expected, name);
+});
+
 // new behaviour
 test('lane: the policy parse takes a lightCode block of paths, tests and surfaces, and a product uses only its own block', () => {
   assert.throws(() => parsePolicy(policyText({ ...ADOPTER_POLICY, lightCode: { paths: ['src/'], tests: [] } })), /surfaces/);

@@ -1006,6 +1006,37 @@ test('subprocess wire proof: a declared release-update check receipt converges a
 
 const sha256 = (/** @type {string | Buffer} */ bytes) => createHash('sha256').update(bytes).digest('hex');
 
+/**
+ * Rewrites a relay Codex seat folder that `writeValidReviewAttempt` wrote as natively verified for `role`: its events
+ * carry a native launcher thread and the role's child path, and its outcome a version 1 proof binding the folder's files
+ * to `attempt` and the checkout `dir`. `saveProof` saves the outcome with another proof.
+ * @param {string} seatDir @param {{ attempt: string, dir: string, role?: string, model?: string }} options
+ */
+function verifyNatively(seatDir, { attempt, dir, role = 'reviewer', model = 'gpt-6.2-sol' }) {
+  const launcherThreadId = '019a0000-0000-7000-8000-000000000001';
+  const agentPath = `/root/${role.replace('-', '_')}`;
+  const eventsPath = join(seatDir, 'events.jsonl');
+  const events = readFileSync(eventsPath, 'utf8')
+    .replace('th-primary-1', launcherThreadId)
+    .replace('completed: reviewer (/tmp/child.jsonl)', `completed: ${role} (${agentPath})`);
+  writeFileSync(eventsPath, events);
+
+  const promptPath = join(seatDir, 'prompt.md');
+  const prompt = readFileSync(promptPath, 'utf8');
+  const reviewPath = join(seatDir, 'review.md');
+  const review = readFileSync(reviewPath);
+  const nativeProof = {
+    version: 1, attempt, physicalCwd: longRealpath(dir), launcherThreadId, childThreadId: '019a0000-0000-7000-8000-000000000002',
+    agentPath, role, model, effort: 'high',
+    reviewSha256: sha256(review), promptSha256: sha256(prompt), eventsSha256: sha256(events),
+  };
+  const outcomePath = join(seatDir, 'outcome.json');
+  const outcome = { ...JSON.parse(makeOutcome({ seat: role, threadId: launcherThreadId })), model, nativeVerification: 'verified' };
+  const saveProof = (proof) => writeFileSync(outcomePath, JSON.stringify({ ...outcome, nativeProof: proof }));
+  saveProof(nativeProof);
+  return { promptPath, prompt, eventsPath, events, reviewPath, review, nativeProof, saveProof };
+}
+
 function makeNativeProofFixture(name) {
   const { dir, git, head, base } = makeGitFixture(name);
   const attempt = 'r1';
@@ -1015,31 +1046,9 @@ function makeNativeProofFixture(name) {
     makeReceipt({ label: 'lint', command: ['npm', 'run', 'lint'], head }),
     makeReceipt({ label: 'scripts', command: ['npm', 'run', 'test:scripts'], head }),
   ].join('\n') + '\n');
-
-  const launcherThreadId = '019a0000-0000-7000-8000-000000000001';
-  const agentPath = '/root/reviewer';
-  const model = 'gpt-6.2-sol';
-  const eventsPath = join(primaryDir, 'events.jsonl');
-  const events = readFileSync(eventsPath, 'utf8')
-    .replace('th-primary-1', launcherThreadId)
-    .replace('/tmp/child.jsonl', agentPath);
-  writeFileSync(eventsPath, events);
-
   const promptPath = join(primaryDir, 'prompt.md');
-  const prompt = `${readFileSync(promptPath, 'utf8')}Inspect failure A.\n`;
-  writeFileSync(promptPath, prompt);
-  const reviewPath = join(primaryDir, 'review.md');
-  const review = readFileSync(reviewPath);
-  const nativeProof = {
-    version: 1, attempt, physicalCwd: longRealpath(dir), launcherThreadId, childThreadId: '019a0000-0000-7000-8000-000000000002',
-    agentPath, role: 'reviewer', model, effort: 'high',
-    reviewSha256: sha256(review), promptSha256: sha256(prompt), eventsSha256: sha256(events),
-  };
-  const outcomePath = join(primaryDir, 'outcome.json');
-  const outcome = { ...JSON.parse(makeOutcome({ threadId: launcherThreadId })), model, nativeVerification: 'verified' };
-  const saveProof = (proof) => writeFileSync(outcomePath, JSON.stringify({ ...outcome, nativeProof: proof }));
-  saveProof(nativeProof);
-  return { dir, git, head, attemptDir, promptPath, prompt, eventsPath, events, reviewPath, review, nativeProof, saveProof };
+  writeFileSync(promptPath, `${readFileSync(promptPath, 'utf8')}Inspect failure A.\n`);
+  return { dir, git, head, attemptDir, ...verifyNatively(primaryDir, { attempt, dir }) };
 }
 
 test('subprocess wire proof: accepts bound Codex native proof and refuses corrupt proof', () => {
@@ -2236,6 +2245,82 @@ test("job-evidence: a light-code job's evidence carries one Light shadow line co
   placeClaudeLight('claude-opus-5-5');
   const notPin = 'Light shadow: unavailable (model not the pin)';
   assert.deepEqual(shadowLines(), [[notPin], [notPin]]);
+});
+
+// new behaviour: card #352 repair: the shadow measures Light against the complete Full pair on the light head, and a
+// Codex light seat's model is trusted only from its native proof.
+test('job-evidence: the Light shadow needs both Full seats valid on its head and a natively verified Codex light seat', () => {
+  // The fixture, light seats and line reader mirror the test above, whose body this change leaves as it is.
+  const lightPolicy = `${JSON.stringify({ ...JSON.parse(FIXTURE_LANE_POLICY), lightCode: { paths: ['src/'], tests: [], surfaces: [] } }, null, 2)}\n`;
+  const { dir, git, base, head: lightHead } = makeGitFixture('light-shadow-pair', { engine: true, mainFiles: { '.agents/lane-policy.json': lightPolicy }, branchFiles: { 'src/a.mjs': 'export const a = 1;\n' } });
+  const finding = (line, summary) => ({ file: 'src/a.mjs', line, verdict: 'CONFIRMED', lens: 'constraint', summary, failure_scenario: `${summary} on a call.` });
+  const repaired = finding(10, 'The repaired defect');
+  const dismissed = finding(40, 'The dismissed defect');
+  writeFiles(dir, { 'src/a.mjs': 'export const a = 2;\n' });
+  git('commit', '-q', '-am', 'repair');
+  const repairedHead = git('rev-parse', 'HEAD');
+
+  const crossReview = join(dir, '.claude', 'worklog', 'job/1203-cross-review');
+  // Lays out the Full attempts on the light head in order, then a passing pair on the repaired head so the render passes.
+  const layFull = (...attempts) => {
+    rmSync(crossReview, { recursive: true, force: true });
+    attempts.forEach((options, index) => writeValidReviewAttempt(dir, { base, head: lightHead, attempt: `r${index + 1}`, ...options }));
+    writeValidReviewAttempt(dir, { base, head: repairedHead, attempt: `r${attempts.length + 1}`, supplementalFindings: [dismissed] });
+    return join(crossReview, 'r1');
+  };
+  const lightDir = join(dir, '.claude', 'worklog', 'job/1203-light-shadow', 'r1', 'light');
+  const placeClaudeLight = () => {
+    rmSync(lightDir, { recursive: true, force: true });
+    const staged = writeValidReviewAttempt(join(scratch, 'light-shadow-pair-seat'), {
+      base, head: lightHead, attempt: 'light', seats: ['supplemental'], supplementalRuntime: 'claude',
+      supplementalFindings: [finding(12, 'The defect the light seat saw')],
+    });
+    mkdirSync(dirname(lightDir), { recursive: true });
+    cpSync(join(staged, 'supplemental'), lightDir, { recursive: true });
+    const result = JSON.parse(readFileSync(join(lightDir, 'result.json'), 'utf8'));
+    writeFileSync(join(lightDir, 'result.json'), JSON.stringify({ ...result, modelUsage: { 'claude-sonnet-5-5': { inputTokens: 1000, outputTokens: 200, costUSD: 0.01 } } }));
+    writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'claude', model: 'sonnet' }));
+  };
+  // A relay Codex light seat copied from the Full attempt's primary, naming the pinned model in light.json.
+  const placeRelayCodexLight = (fullAttempt) => {
+    rmSync(lightDir, { recursive: true, force: true });
+    mkdirSync(dirname(lightDir), { recursive: true });
+    cpSync(join(fullAttempt, 'primary'), lightDir, { recursive: true });
+    writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'codex', model: 'gpt-6.1-terra' }));
+  };
+  const shadowLines = () => [
+    runCli(dir, [...RENDER, '--codex-native-verified', '--fixed', '0', '--dismissed', '1', '--deferred', '0']),
+    runCli(dir, ['--render-evidence', '--no-checks']),
+  ].map((run) => {
+    assert.equal(run.status, EXIT_OK, said(run));
+    return run.stdout.split('\n').filter((line) => line.startsWith('Light shadow:'));
+  });
+  const noFull = 'Light shadow: unavailable (no Full attempt on the light head)';
+
+  // (a) A valid primary alone on the light head, its supplemental's outcome failed.
+  layFull({ primaryFindings: [repaired], supplementalFindings: [dismissed], supplementalError: true });
+  placeClaudeLight();
+  assert.deepEqual(shadowLines(), [[noFull], [noFull]], 'a Full pair whose supplemental failed on the light head');
+
+  // (b) Positive control: the pair split across two attempts frozen on the light head is complete.
+  layFull({ seats: ['primary'], primaryFindings: [repaired] }, { seats: ['supplemental'], supplementalFindings: [dismissed] });
+  const measured = `Light shadow: head=${lightHead} runtime=claude model=claude-sonnet-5-5 full=2 light=1 caught=1`;
+  assert.deepEqual(shadowLines(), [[measured], [measured]], 'a Full pair split across attempts on the light head');
+
+  // (c) A Codex light seat whose outcome carries only the relay, with no native proof.
+  const fullAttempt = layFull({ primaryFindings: [repaired], supplementalFindings: [dismissed] });
+  placeRelayCodexLight(fullAttempt);
+  writeFileSync(join(lightDir, 'outcome.json'), makeOutcome({ seat: 'reviewer-supplemental', runtime: 'codex', threadId: 'th-primary-1' }));
+  const events = join(lightDir, 'events.jsonl');
+  writeFileSync(events, readFileSync(events, 'utf8').replace('completed: reviewer (', 'completed: reviewer-supplemental ('));
+  const invalid = 'Light shadow: unavailable (light seat invalid)';
+  assert.deepEqual(shadowLines(), [[invalid], [invalid]], 'a relay-only Codex light seat');
+
+  // (d) A natively verified Codex light seat whose proof names another model than light.json and the pin.
+  placeRelayCodexLight(fullAttempt);
+  verifyNatively(lightDir, { attempt: 'r1', dir, role: 'reviewer-supplemental', model: 'gpt-6.2-sol' });
+  const notPin = 'Light shadow: unavailable (model not the pin)';
+  assert.deepEqual(shadowLines(), [[notPin], [notPin]], 'a native proof naming gpt-6.2-sol while light.json names gpt-6.1-terra');
 });
 
 // new behaviour

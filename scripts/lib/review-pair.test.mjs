@@ -8,7 +8,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -459,12 +459,15 @@ function cleanEnv(extra = {}) {
   return env;
 }
 
+// A fixture run's environment: its fake commands first on PATH, its marks folder and its private Codex home.
+const fixtureEnv = (fixture, extra = {}) => cleanEnv({ PATH: `${fixture.bin}${delimiter}${process.env.PATH}`, FAKE_MARKS: fixture.marks,
+  CODEX_HOME: fixture.codexHome, CODEX_SQLITE_HOME: fixture.codexHome, FAKE_CODEX_HOME: fixture.codexHome, ...fixture.env, ...extra });
+
 function runCommand(fixture, args, extra = {}, preload) {
   return spawnSync(process.execPath, [...(preload ? ['--require', preload] : []), SCRIPT, ...args], {
     cwd: fixture.repo,
     encoding: 'utf8',
-    env: cleanEnv({ PATH: `${fixture.bin}${delimiter}${process.env.PATH}`, FAKE_MARKS: fixture.marks,
-      CODEX_HOME: fixture.codexHome, CODEX_SQLITE_HOME: fixture.codexHome, FAKE_CODEX_HOME: fixture.codexHome, ...fixture.env, ...extra }),
+    env: fixtureEnv(fixture, extra),
   });
 }
 
@@ -1108,6 +1111,60 @@ require('./claude-seat.cjs');
   refusedBeforeLaunch(luna, refused, /gpt-6-luna/);
   assert.match(refused.stderr, /gpt-6\.1-terra/);
   assert.ok(!existsSync(dirname(lightAttempt(luna))), 'a refused run left a light-shadow folder');
+});
+
+// new behaviour: card #352 repair: the light seat's result is information only, so a light seat that never exits is
+// stopped at its deadline instead of holding the Full outcomes.
+test('review-pair: a light seat past its deadline is stopped and the Full outcomes are still written', { timeout: 30_000 }, async (t) => {
+  const fixture = makeFixture('shadow-light-deadline');
+  const lightPid = join(fixture.marks, 'light.pid');
+  // The Claude seat setup of the test above, whose body this change leaves as it is; here the light run, the one launch
+  // naming a model, records its process ID and never exits.
+  writeFileSync(join(fixture.bin, 'claude-seat.cjs'), FAKE_CLAUDE);
+  writeFileSync(join(fixture.bin, 'claude'), `#!/usr/bin/env node
+if (process.argv.includes('--model')) {
+  require('node:fs').writeFileSync(${JSON.stringify(lightPid)}, String(process.pid));
+  setInterval(() => {}, 1 << 30);
+} else {
+  require('./claude-seat.cjs');
+}
+`);
+  chmodSync(join(fixture.bin, 'claude'), 0o755);
+  mkdirSync(join(fixture.repo, '.claude', 'agents'));
+  writeFileSync(join(fixture.repo, '.claude', 'agents', 'reviewer-supplemental.md'),
+    '---\nname: reviewer-supplemental\nmodel: sonnet\neffort: medium\n---\nSynthetic supplemental reviewer charter.\n');
+  for (const args of [['add', '.claude/agents'], ['commit', '-q', '-m', 'claude seat']]) {
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args],
+      { cwd: fixture.repo, env: cleanEnv() });
+  }
+  const evaluate = `
+const { main } = await import(${JSON.stringify(new URL('./review-pair.mjs', import.meta.url).href)});
+process.exitCode = await main(process.argv.slice(1), { cwd: process.cwd(), lightDeadlineMs: 300 });
+`;
+  const runner = spawn(process.execPath, ['--input-type=module', '--eval', evaluate, '--',
+    ...pairArgs(fixture, '--writer', 'codex', '--seats', 'both', '--shadow-light')], { cwd: fixture.repo, env: fixtureEnv(fixture) });
+  // A run that never resolves fails by the test's timeout; this stops it and its sleeping light seat either way.
+  t.after(() => {
+    runner.kill('SIGKILL');
+    if (!existsSync(lightPid)) return;
+    try {
+      process.kill(Number(readFileSync(lightPid, 'utf8')), 'SIGKILL');
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH') throw error;
+    }
+  });
+  let output = '';
+  runner.stdout.on('data', (chunk) => { output += chunk; });
+  runner.stderr.on('data', (chunk) => { output += chunk; });
+  const status = await new Promise((done) => runner.once('close', done));
+
+  assert.equal(status, 0, output);
+  for (const seat of ['primary', 'supplemental']) assert.equal(savedOutcome(fixture, seat).valid, true, `${seat}\n${output}`);
+  const light = JSON.parse(readFileSync(join(fixture.repo, '.claude', 'worklog', 'job-77-light-shadow', 'a1', 'light', 'outcome.json'), 'utf8'));
+  assert.equal(light.valid, false, output);
+  assert.match(light.cause ?? '', /light seat exceeded its deadline/);
+  assert.ok(existsSync(lightPid), `the light seat never launched\n${output}`);
+  assert.throws(() => process.kill(Number(readFileSync(lightPid, 'utf8')), 0), { code: 'ESRCH' }, 'the light seat is still running');
 });
 
 // new behaviour: card #250's paired-review stop: in a job worktree of a Home's enrolled clone, a reviewer launched there
@@ -2525,6 +2582,64 @@ try {
     assert.equal(new Set(stagingRoots?.map(([root]) => root)).size, 1, 'main must hand every seat the one attempt staging root');
     assert.ok(stagingRoots.every(([, exists]) => !exists), `the attempt staging root must be gone after main returns: ${stagingRoots}`);
   }
+});
+
+// new behaviour: card #352 repair: the light seat shares reviewer-supplemental's role, so its staging folder follows its
+// own seat folder, and each of the three seats denies both others' folders.
+test("review-pair: on the Herdr-direct route the light seat stages in its own folder, denied its peers' folders, and all three seats launch", { skip: process.platform !== 'linux' }, () => {
+  const { fixture, root, cwd, hookPath, command, launches, env } = directPreflightFixture('direct-light');
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  // Each seat's marker names its folder under the staging root, so a launch's markers show the folders its profile
+  // reads and denies.
+  const evaluate = `
+import { rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join, relative } from 'node:path';
+const require = createRequire(${JSON.stringify(moduleUrl)});
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
+const { main, prepareDirectReviewer } = await import(${JSON.stringify(moduleUrl)});
+${DIRECT_PREFLIGHT_DOUBLES}
+const [cwd, sourcePath, command, ...args] = process.argv.slice(1);
+const made = [];
+const staged = [];
+try {
+  process.exitCode = await main(args, { cwd, output: console, async prepareDirectReviewer(input) {
+    made.push(input.stagingRoot);
+    const prepared = await prepareDirectReviewer(input, {
+      readBinding: async () => binding,
+      listHooks: effectiveHookList({ cwd, hook: trustedHook(sourcePath, command) }),
+      listMcp: () => new Map(),
+      probeHook: () => true,
+    });
+    if (prepared.context) {
+      made.push(prepared.context.staging);
+      const folder = relative(input.stagingRoot, prepared.context.staging);
+      staged.push([folder, dirname(prepared.context.staging) === input.stagingRoot]);
+      writeFileSync(join(prepared.context.inputs, ${JSON.stringify(DIRECT_SEAT_MARKER)}), folder, { mode: 0o600 });
+    }
+    return prepared;
+  } });
+  console.log('STAGED ' + JSON.stringify(staged));
+} finally {
+  discardPrivate(made);
+}
+`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
+    '--issue', '1190', '--attempt', 'light', '--plan', fixture.plan, '--pending', 'the full suite', '--settled', 'none',
+    '--evidence', 'none', '--writer', 'claude', '--seats', 'both', '--shadow-light'], { cwd, encoding: 'utf8', env });
+  assert.ifError(result.error);
+  const output = result.stdout + result.stderr;
+  const launched = launches();
+  assert.equal(launched.length, 3, `all three seats must launch in Herdr terminals\n${output}`);
+  const staged = JSON.parse(/^STAGED (.*)$/m.exec(result.stdout)?.[1] ?? 'null');
+  assert.deepEqual(staged?.map(([folder]) => folder).sort(), ['light', 'primary', 'supplemental'], output);
+  assert.ok(staged.every(([, underRoot]) => underRoot), `each seat stages directly under the staging root: ${JSON.stringify(staged)}`);
+  assert.deepEqual(launched.map(({ markers }) => JSON.stringify(markers)).sort(), [
+    { read: ['primary'], deny: ['light', 'supplemental'] },
+    { read: ['supplemental'], deny: ['light', 'primary'] },
+    { read: ['light'], deny: ['primary', 'supplemental'] },
+  ].map((markers) => JSON.stringify(markers)).sort(), "each seat reads its own folder and denies both peers'");
 });
 
 // new behaviour: direct preflight admits installed reviewer settings, a verified hook entrypoint and disabled connectors,

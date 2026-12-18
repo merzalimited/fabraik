@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { compareFindings, parseShadowLine, shadowLine } from './light-shadow.mjs';
+import { compareFindings, parseShadowLine, shadowLine, summarise } from './light-shadow.mjs';
+import { main } from '../light-shadow.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../light-shadow.mjs', import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'light-shadow-'));
@@ -56,8 +57,8 @@ test('light-shadow: the shadow line round-trips and hostile lines are refused', 
   ]) assert.equal(parseShadowLine(hostile), null, hostile);
 });
 
-/** Runs the report CLI with a fake `gh` that answers `pr list` with the given merged pull requests. */
-function runReport(name, pulls) {
+/** Writes a fake `gh` that answers `pr list` with the given merged pull requests, and returns its folder. */
+function fakeGh(name, pulls) {
   const dir = join(scratch, name);
   const bin = join(dir, 'bin');
   mkdirSync(bin, { recursive: true });
@@ -68,6 +69,12 @@ const want = ['pr', 'list', '--state', 'merged', '--limit', '200', '--json', 'nu
 if (args.join(' ') !== want.join(' ')) { console.error('unexpected gh call: ' + args.join(' ')); process.exit(1); }
 process.stdout.write(require('node:fs').readFileSync(${JSON.stringify(join(dir, 'pulls.json'))}, 'utf8'));
 `, { mode: 0o755 });
+  return bin;
+}
+
+/** Runs the report CLI with a fake `gh` that answers `pr list` with the given merged pull requests. */
+function runReport(name, pulls) {
+  const bin = fakeGh(name, pulls);
   return spawnSync(process.execPath, [SCRIPT, 'report'], {
     encoding: 'utf8',
     env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
@@ -96,4 +103,46 @@ test('light-shadow: the report counts one well-formed line per merged pull reque
   assert.equal(negative.status, 3, negative.stderr);
   assert.match(negative.stdout, /unavailable \(no Full findings across 2 shadowed pull requests\)/);
   assert.doesNotMatch(negative.stdout, /catch rate: \d/);
+});
+
+// new behaviour: card #352 repair: one Light finding catches at most one Full finding, so caught never exceeds full or light.
+test('light-shadow: a line whose caught count exceeds its full or light count is refused and skipped by the report', () => {
+  const overLight = line({ runtime: 'claude', model: 'claude-sonnet-5-5', full: 4, light: 0, caught: 4 });
+  const overFull = line({ runtime: 'claude', model: 'claude-sonnet-5-5', full: 5, light: 1, caught: 2 });
+  for (const text of [overLight, overFull]) assert.equal(parseShadowLine(text), null, text);
+  const summary = summarise([{ number: 41, body: `${overLight}\n` }]);
+  assert.equal(summary.skipped, 1);
+  assert.equal(summary.shadowed, 0);
+});
+
+// new behaviour: card #352 repair: a reviewer may give a finding's line as a range, an `L`-labelled line or prose.
+test('light-shadow: line ranges and labelled lines match by interval, and unparsed lines only by equal text', () => {
+  const at = (lineValue) => ({ file: 'src/a.mjs', line: lineValue });
+  const caught = (fullLine, lightLine) => compareFindings([at(fullLine)], [at(lightLine)]).caught;
+  assert.equal(caught('42-48', 42), 1, "Full '42-48' against Light 42");
+  assert.equal(caught('L42', '40-41'), 1, "Full 'L42' against Light '40-41'");
+  assert.equal(caught('top of file', ' top of file '), 1, "Full 'top of file' against Light ' top of file '");
+  assert.equal(caught('42-48', 52), 0, "Full '42-48' against Light 52");
+  assert.equal(caught('top of file', 'end of file'), 0, "Full 'top of file' against Light 'end of file'");
+  assert.equal(caught('top of file', 1), 0, "Full 'top of file' against Light 1");
+  assert.equal(compareFindings([at('42-48'), at('42-48')], []).full, 1, 'two Full findings on the same range are one');
+});
+
+// new behaviour: card #352 repair: Node's spawnSync refuses output past 1 MiB by default, and merged bodies exceed it.
+test('light-shadow: the report reads a merged pull request response larger than 1 MiB', (t) => {
+  const measured = line({ runtime: 'claude', model: 'claude-sonnet-5-5', full: 2, light: 1, caught: 1 });
+  const bin = fakeGh('large', [{ number: 31, body: `${'filler\n'.repeat(Math.ceil((1.5 * 1024 * 1024) / 7) + 1)}${measured}\n` }]);
+  const printed = [];
+  t.mock.method(console, 'log', (text) => printed.push(text));
+  t.mock.method(console, 'error', (text) => printed.push(text));
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${path}`;
+  let status;
+  try {
+    status = main(['report']);
+  } finally {
+    process.env.PATH = path;
+  }
+  assert.equal(status, 0, printed.join('\n'));
+  assert.match(printed.join('\n'), /^Light shadow catch rate: 1\/2/m);
 });
