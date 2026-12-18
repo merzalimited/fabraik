@@ -902,13 +902,15 @@ export function blockReason(cmd, checkout, {
   // At the restricted floor every branch-work invocation counts, pulls, resets and cleans included, except a dry-run clean
   // and a `git branch` read carrying no delete, rename, copy or upstream option, alone, in a short-option cluster or in
   // its `=` form. Only the value word after a space-separated `--format` or `--sort` is no branch name, since a bare
-  // `--column` takes no value. Known limit: a `-n` that is the value of a separated `-e` or `--exclude` reads as a dry run.
+  // `--column` takes no value. A clean is a dry run only when every option before `--` is one the floor reads, so a later
+  // `--no-dry-run`, an abbreviated long option or an exclude pattern is refused.
   const isFloorBranchWork = (subcommand, args) => {
     if (subcommand === 'clean') {
       const words = args.trim().split(/\s+/);
       const end = words.indexOf('--');
-      const options = end < 0 ? words : words.slice(0, end);
-      return !options.some((word) => word === '--dry-run' || (!word.startsWith('--') && /^-[A-Za-df-z]*n/.test(word)));
+      const options = (end < 0 ? words : words.slice(0, end)).filter((word) => word.startsWith('-'));
+      const known = options.every((word) => /^(?:--(?:dry-run|quiet|force|interactive)|-[dfinqxX]+)$/.test(word));
+      return !(known && options.some((word) => word === '--dry-run' || (!word.startsWith('--') && word.includes('n'))));
     }
     if (subcommand !== 'branch') return true;
     const kept = args.replace(/(^|\s)--(?:format|sort)\s+\S+/g, '$1');
