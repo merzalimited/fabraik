@@ -1183,6 +1183,63 @@ process.exitCode = await main(process.argv.slice(1), { cwd: process.cwd(), light
   assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' }, "the light seat's child is still running");
 });
 
+// new behaviour: card #352 repair: an interrupt of review-pair must stop the light seat's detached process group too.
+test("review-pair: interrupting review-pair stops the light seat's process group", {
+  timeout: 60_000, skip: process.platform === 'win32' && 'Windows has no process groups',
+}, async (t) => {
+  const fixture = makeFixture('shadow-light-interrupt');
+  const lightPid = join(fixture.marks, 'light.pid');
+  const lightChildPid = join(fixture.marks, 'light-child.pid');
+  const grandchild = `require('node:fs').writeFileSync(${JSON.stringify(lightChildPid)}, String(process.pid)); setInterval(() => {}, 1 << 30);`;
+  writeFileSync(join(fixture.bin, 'claude-seat.cjs'), FAKE_CLAUDE);
+  writeFileSync(join(fixture.bin, 'claude'), `#!/usr/bin/env node
+if (process.argv.includes('--model')) {
+  require('node:fs').writeFileSync(${JSON.stringify(lightPid)}, String(process.pid));
+  require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' });
+  setInterval(() => {}, 1 << 30);
+} else {
+  require('./claude-seat.cjs');
+}
+`);
+  chmodSync(join(fixture.bin, 'claude'), 0o755);
+  mkdirSync(join(fixture.repo, '.claude', 'agents'));
+  writeFileSync(join(fixture.repo, '.claude', 'agents', 'reviewer-supplemental.md'),
+    '---\nname: reviewer-supplemental\nmodel: sonnet\neffort: medium\n---\nSynthetic supplemental reviewer charter.\n');
+  for (const args of [['add', '.claude/agents'], ['commit', '-q', '-m', 'claude seat']]) {
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args],
+      { cwd: fixture.repo, env: cleanEnv() });
+  }
+  const harness = join(fixture.marks, 'harness.mjs');
+  writeFileSync(harness, `import { main } from ${JSON.stringify(new URL('./review-pair.mjs', import.meta.url).href)};
+process.exitCode = await main(process.argv.slice(2), { cwd: process.cwd(), lightDeadlineMs: 120000 });
+`);
+  const runner = spawn(process.execPath, [harness,
+    ...pairArgs(fixture, '--writer', 'codex', '--seats', 'both', '--shadow-light')], { cwd: fixture.repo, env: fixtureEnv(fixture) });
+  t.after(() => {
+    runner.kill('SIGKILL');
+    for (const recorded of [lightPid, lightChildPid]) {
+      if (!existsSync(recorded)) continue;
+      try {
+        process.kill(Number(readFileSync(recorded, 'utf8')), 'SIGKILL');
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH') throw error;
+      }
+    }
+  });
+  let output = '';
+  runner.stdout.on('data', (chunk) => { output += chunk; });
+  runner.stderr.on('data', (chunk) => { output += chunk; });
+  const exited = new Promise((done) => runner.once('close', done));
+  for (let waited = 0; !existsSync(lightChildPid) && waited < 20_000; waited += 50) await delay(50);
+  assert.ok(existsSync(lightChildPid), `the light seat's child never started\n${output}`);
+  const childPid = Number(readFileSync(lightChildPid, 'utf8'));
+  runner.kill('SIGINT');
+  await exited;
+  const gone = () => { try { process.kill(childPid, 0); return false; } catch (error) { return /** @type {NodeJS.ErrnoException} */ (error).code === 'ESRCH'; } };
+  for (let waited = 0; !gone() && waited < 2000; waited += 50) await delay(50);
+  assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' }, "the light seat's child is still running after an interrupt");
+});
+
 // new behaviour: card #250's paired-review stop: in a job worktree of a Home's enrolled clone, a reviewer launched there
 // would load the project's configuration, so the command names the Home route and launches nothing. The worktree is
 // a linked worktree of the Home's coordinated entry, its clone at projects/<name> recording a repositoryId, under the

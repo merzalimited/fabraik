@@ -131,6 +131,9 @@ test('light-shadow: line ranges and labelled lines match by interval, and unpars
   assert.equal(caught('44-42', '44-42'), 1, "Full '44-42' against Light '44-42'");
   assert.equal(caught('9007199254740993', '9007199254740992'), 0, "Full '9007199254740993' against Light '9007199254740992'");
   assert.deepEqual(compareFindings([at(42), at('L42')], [at(42)]), { full: 1, light: 1, caught: 1 }, "Full [42, 'L42'] against Light [42]");
+  assert.deepEqual(compareFindings([{ file: 'src/button.ts', line: '12:42-42' }, { file: 'src/button.ts:12', line: 'L42' }],
+    [{ file: 'src/button.ts', line: '12:42-42' }]), { full: 2, light: 1, caught: 1 },
+  "Full [src/button.ts '12:42-42', src/button.ts:12 'L42'] against Light [src/button.ts '12:42-42']");
 });
 
 // new behaviour: card #352 repair: Node's spawnSync refuses output past 1 MiB by default, and merged bodies exceed it.
