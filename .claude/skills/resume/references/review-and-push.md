@@ -128,7 +128,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   review not requested, on tier grounds or because the add-on is off, is neither `UNAVAILABLE` nor a clean review.
 - **Finding bar.** A candidate is true only where evidence shows the change causes a concrete wrong action, a wrong
   result or a broken written rule; a false one goes in `dismissed` with its reason. A true one is a finding where the
-  floor or the materiality bar makes it one, or where it is dead or unreachable code or an orphaned import the change adds, and is otherwise advisory.
+  floor or the materiality bar makes it one, or where it is dead or unreachable code or an orphaned import the change adds or leaves behind, and is otherwise advisory.
   - **Floor**, whatever the likelihood: security, authentication, authorization, privacy, secret custody, a guard
     loosening, money, billing or payments, data loss, silent corruption, an honesty invariant (a wrong or uncomputed
     number shown as real), a broken acceptance criterion of the card, or a part whose `Undo:` is hard or on a
