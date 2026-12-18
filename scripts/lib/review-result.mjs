@@ -22,7 +22,7 @@ function missingFindingField(finding) {
 /**
  * Parses and validates one review response against the primary reviewer charter output contract.
  * @param {string} review
- * @returns {{ valid: boolean, cause: string | null, verdict: { findings: Record<string, unknown>[], dismissed: Record<string, unknown>[], failure_trace: string } | null }}
+ * @returns {{ valid: boolean, cause: string | null, verdict: { findings: Record<string, unknown>[], dismissed: Record<string, unknown>[], advisory: Record<string, unknown>[], failure_trace: string } | null }}
  */
 export function parseReviewVerdict(review) {
   const lines = review.split('\n').map((line) => line.trim()).filter((line) => line !== '');
@@ -57,6 +57,19 @@ export function parseReviewVerdict(review) {
   if (verdict.dismissed.some((entry) => !nonblank(entry.candidate) || !nonblank(entry.reason))) {
     return { valid: false, cause: 'the review JSON dismissed entry needs a nonblank string candidate and reason', verdict: null };
   }
+  if (Object.hasOwn(verdict, 'advisory')) {
+    if (!Array.isArray(verdict.advisory)) {
+      return { valid: false, cause: 'the review JSON advisory is not an array', verdict: null };
+    }
+    if (verdict.advisory.some((entry) => entry === null || typeof entry !== 'object' || Array.isArray(entry)
+      || !nonblank(entry.summary) || !nonblank(entry.reason))) {
+      return {
+        valid: false,
+        cause: 'the review JSON advisory entry needs a nonblank string summary and reason',
+        verdict: null,
+      };
+    }
+  }
   for (const finding of verdict.findings) {
     const missing = missingFindingField(finding);
     if (missing) {
@@ -69,7 +82,12 @@ export function parseReviewVerdict(review) {
   return {
     valid: true,
     cause: null,
-    verdict: { findings: verdict.findings, dismissed: verdict.dismissed, failure_trace: verdict.failure_trace },
+    verdict: {
+      findings: verdict.findings,
+      dismissed: verdict.dismissed,
+      advisory: Object.hasOwn(verdict, 'advisory') ? verdict.advisory : [],
+      failure_trace: verdict.failure_trace,
+    },
   };
 }
 

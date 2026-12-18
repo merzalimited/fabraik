@@ -938,8 +938,50 @@ test('ANTI-REGRESSION: review pair rejects a dismissal without a candidate and r
   }
 });
 
+const completeFinding = { file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' };
+
+// new behaviour: card #440: an advisory array rides apart from findings, defaults to [] and a malformed one names advisory.
+test('review pair: a verdict\'s advisory array is carried apart from its findings when well-formed and refused with a named cause when malformed', async (t) => {
+  const review = (extra) => `${JSON.stringify({ findings: [completeFinding], dismissed: [], failure_trace: 'trace', ...extra })}\n${DONE}\n`;
+  await t.test('a well-formed or absent advisory is carried apart from findings', () => {
+    const advisory = [{ summary: 'an unlikely edge case', reason: 'no realistic trigger' }];
+    const carried = parseReviewVerdict(review({ advisory }));
+    assert.equal(carried.valid, true, String(carried.cause));
+    const verdictOf = (parsed) => /** @type {Record<string, unknown>} */ (parsed.verdict);
+    assert.deepEqual(verdictOf(carried).findings, [completeFinding]);
+    assert.deepEqual(verdictOf(carried).advisory, advisory);
+    const absent = parseReviewVerdict(review({}));
+    assert.equal(absent.valid, true, String(absent.cause));
+    assert.deepEqual(verdictOf(absent).advisory, []);
+  });
+  await t.test('a malformed advisory is invalid and names advisory', () => {
+    const entry = { summary: 'an unlikely edge case', reason: 'no realistic trigger' };
+    const { summary: _s, ...noSummary } = entry;
+    const { reason: _r, ...noReason } = entry;
+    /** @type {[string, unknown][]} */
+    const cases = [
+      ['an object', {}],
+      ['a string', 'none'],
+      ['null', null],
+      ['a null entry', [null]],
+      ['an array entry', [[]]],
+      ['an empty entry', [{}]],
+      ['an entry without summary', [noSummary]],
+      ['an entry without reason', [noReason]],
+      ['a blank summary', [{ ...entry, summary: '  ' }]],
+      ['a blank reason', [{ ...entry, reason: '  ' }]],
+      ['a non-string summary', [{ ...entry, summary: 42 }]],
+    ];
+    for (const [name, advisory] of cases) {
+      const parsed = parseReviewVerdict(review({ advisory }));
+      assert.equal(parsed.valid, false, name);
+      assert.match(String(parsed.cause), /advisory/, name);
+    }
+  });
+});
+
 test('review pair: a primary verdict whose finding lacks a charter field is invalid and names that field', () => {
-  const complete = { file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' };
+  const complete = completeFinding;
   const { failure_scenario: _omitted, ...noScenario } = complete;
   /** @type {[string, object, RegExp][]} */
   const cases = [

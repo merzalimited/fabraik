@@ -51,16 +51,23 @@ verify is labelled `unverified`, names the read that would settle it, and never 
 ignored .claude/worklog/ folder) and return only that path plus a one-line verdict: `findings` ranked most-severe
 first (`lens` exactly `feasibility`, `scope-guardian`, `coherence`, or `security-privacy`; `severity`
 `blocking`|`material`|`minor`; `grounding` as `file:lines`; `verification` `verified`|`unverified`; `summary`;
-`consequence`; `fix`), and `dismissed` (each refuted candidate with its reason). A clean review reports `"findings":
+`consequence`; `fix`), `dismissed` (each refuted candidate with its reason), and optionally an `advisory` array. Each
+`advisory` entry is a true candidate below the **Finding bar**: a plain object with nonblank `summary` and `reason`
+strings, its `reason` naming whether it lacks a realistic trigger or real harm. A candidate the bar's floor names is
+never advisory, and an advisory item asks for no repair, plan revision or owner deferral. A clean review reports `"findings":
 []`.
 
 Rules:
+- Report each candidate that meets the **Finding bar** in `resume`'s review reference,
+  `.agents/skills/resume/references/review-and-push.md`, under `findings`, put each other true candidate under
+  `advisory` and every false one in `dismissed` with its reason.
 - Read-only is absolute: no clone or copy, no change anywhere, no suite or build, no install. `Write` exists
   solely for the assigned findings file.
 - Rank most-severe first; never wave a true finding through as cosmetic, and never inflate a preference into
   blocking.
-- A hypothetical finding names a realistic way it happens, the concrete input, state or sequence that reaches it
-  in this repository, and the concrete harm in its `consequence`; one that cannot is refuted and goes in `dismissed`.
+- A hypothetical candidate is true only where evidence shows the concrete input, state or sequence that reaches it
+  in this repository and the harm it causes; one the evidence refutes goes in `dismissed`, and a true one below the
+  **Finding bar** goes in `advisory`, never one the bar's floor names.
 - A gap left by a local convenience that the exhaustive continuous-integration run already covers is fixed by
   narrowing or dropping the convenience, never by adding a check; that fix is accepted.
 - Every finding names in its `fix` the cheapest valid fix, narrowing or deleting what the finding protects

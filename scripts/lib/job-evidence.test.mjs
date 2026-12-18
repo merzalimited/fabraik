@@ -160,6 +160,7 @@ function makeGitFixture(name, {
  *   issue?: number,
  *   seats?: ('primary' | 'supplemental')[],
  *   primaryFindings?: Record<string, unknown>[],
+ *   primaryAdvisory?: Record<string, unknown>[],
  *   supplementalFindings?: Record<string, unknown>[],
  *   supplementalRuntime?: 'antigravity' | 'claude',
  *   supplementalError?: boolean,
@@ -173,6 +174,7 @@ function writeValidReviewAttempt(dir, {
   issue = 1203,
   seats = ['primary', 'supplemental'],
   primaryFindings = [],
+  primaryAdvisory = [],
   supplementalFindings = [],
   supplementalRuntime = 'antigravity',
   supplementalError = false,
@@ -184,7 +186,7 @@ function writeValidReviewAttempt(dir, {
     const primaryDir = join(attemptDir, 'primary');
     mkdirSync(primaryDir, { recursive: true });
     writeFileSync(join(primaryDir, 'prompt.md'), promptLine);
-    const primaryVerdict = `${JSON.stringify({ findings: primaryFindings, dismissed: [], failure_trace: 'Traced primary path.' })}\n\n${DONE}\n`;
+    const primaryVerdict = `${JSON.stringify({ findings: primaryFindings, dismissed: [], advisory: primaryAdvisory, failure_trace: 'Traced primary path.' })}\n\n${DONE}\n`;
     writeFileSync(join(primaryDir, 'review.md'), primaryVerdict);
     writeFileSync(join(primaryDir, 'events.jsonl'), [
       JSON.stringify({ type: 'thread.started', thread_id: 'th-primary-1' }),
@@ -402,9 +404,11 @@ test('evaluateChecks leaves npm run test:scripts owed when the only suite receip
 
 test('inspectSeatArtifacts requires recorded outcome.json exit status, rejects failed exits with well-formed payloads, and marks Codex seats relay-valid', () => {
   const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
+  // new behaviour: card #440: the parsed verdict carries the advisory array apart from findings.
   const expectedVerdict = {
     findings: [{ file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' }],
     dismissed: [],
+    advisory: [{ summary: 'an unlikely edge case', reason: 'no realistic trigger' }],
     failure_trace: 'Checked edge case.',
   };
   const goodReview = `${JSON.stringify(expectedVerdict)}\n${DONE}\n`;
@@ -880,7 +884,8 @@ test('subprocess wire proof: exit codes 3/0/2, read-only index and object store,
   rmSync(staleAttempt, { recursive: true });
 
   // 3. Add valid review-pair artifacts -> Codex relay-valid stays owed (exit 3) until --codex-native-verified!
-  writeValidReviewAttempt(dir, { base, head });
+  // existing behaviour: card #440: an advisory entry never counts in the review line.
+  writeValidReviewAttempt(dir, { base, head, primaryAdvisory: [{ summary: 'an unlikely edge case', reason: 'no realistic trigger' }] });
   const codexPending = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS, '--no-visual-change']);
   assert.equal(codexPending.status, EXIT_OWED);
   assert.equal(codexPending.stdout, '');
@@ -1748,8 +1753,9 @@ function directExecUnitFixture() {
   const attempt = 'r1';
   const physicalCwd = join(scratch, 'direct-unit-checkout');
   const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
-  const expectedVerdict = { findings: [], dismissed: [], failure_trace: 'Traced direct path.' };
-  const reviewText = `${JSON.stringify(expectedVerdict)}\n\n${DONE}\n`;
+  const payload = { findings: [], dismissed: [], failure_trace: 'Traced direct path.' };
+  const reviewText = `${JSON.stringify(payload)}\n\n${DONE}\n`;
+  const expectedVerdict = { ...payload, advisory: [] };
   const threadId = '01a2310c-0100-7000-8000-000000000009'; // 2026-12-01T10:00:00.000Z
   const eventsText = [
     { type: 'thread.started', thread_id: threadId },

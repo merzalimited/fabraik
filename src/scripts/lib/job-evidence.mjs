@@ -83,7 +83,7 @@ class InputError extends Error {}
 /** @typedef {{ argv: string[], command: string, status: 'reusable' | 'owed', reason: string, receipt: ReceiptEntry | null, carriedFrom: string | null, changedPaths: string[], failed: boolean }} CheckResult */
 /** @typedef {{ from: string, to: string, changedPaths: string[], receipts: string[] }} CarriedGroup */
 /** @typedef {NonNullable<ReturnType<typeof parseCodexRelayEvents>['usage']>} LauncherUsage */
-/** @typedef {{ attempt?: string, transport?: 'herdr-direct' | 'direct-exec', seat: string, dir: string, runtime: 'codex' | 'claude' | 'antigravity' | 'unknown', valid: boolean, outcomeReadable: boolean, recordedFailure: boolean, verificationState: 'valid' | 'relay-valid' | 'invalid', cause: string | null, head: string | null, base: string | null, issue: number | null, threadId: string | null, verdict: { findings: Record<string, unknown>[], dismissed: Record<string, unknown>[], failure_trace: string } | null, usage: LauncherUsage | null }} SeatReport */
+/** @typedef {{ attempt?: string, transport?: 'herdr-direct' | 'direct-exec', seat: string, dir: string, runtime: 'codex' | 'claude' | 'antigravity' | 'unknown', valid: boolean, outcomeReadable: boolean, recordedFailure: boolean, verificationState: 'valid' | 'relay-valid' | 'invalid', cause: string | null, head: string | null, base: string | null, issue: number | null, threadId: string | null, verdict: { findings: Record<string, unknown>[], dismissed: Record<string, unknown>[], advisory: Record<string, unknown>[], failure_trace: string } | null, usage: LauncherUsage | null }} SeatReport */
 /** @typedef {{ attempt: string, seat: string, dir: string, cause: string }} PromptFailure */
 
 function messageOf(error) {

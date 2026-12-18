@@ -149,8 +149,8 @@ function frozenReviewLines({ issue, base, head, outDir, peerDir, plan, pending,
     `${extraIsolation}Inspect only this frozen code and requirements. ` +
       `Do not read peer output folders or peer findings, including ${peerDir}.`,
     'Take no output path: return the review in your final message as one JSON review object under the primary reviewer ' +
-      'charter\'s output contract (`findings`, `dismissed`, and a nonblank `failure_trace`). Each dismissal must have a nonblank ' +
-      `string \`candidate\` and \`reason\`. End with the charter completion line \`${COMPLETION_LINE}\`.`,
+      'charter\'s output contract (`findings`, `dismissed`, any `advisory`, and a nonblank `failure_trace`). Each dismissal must have a nonblank ' +
+      `string \`candidate\` and \`reason\`, and each advisory entry a nonblank string \`summary\` and \`reason\`. End with the charter completion line \`${COMPLETION_LINE}\`.`,
   ];
 }
 

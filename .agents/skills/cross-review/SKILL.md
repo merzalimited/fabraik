@@ -110,8 +110,8 @@ review needs it. `<pending>` names every check and review still running or alrea
 full suite, a convergence check, `security-reviewer` or the external review among them, or reads `none`. Freeze that
 list once too. Then run `node scripts/job-evidence.mjs --pre-review --evidence=<file|none> --pending=<pending>`
 with that frozen list, as the review runner does, and dispatch only on its exit 0. Write `<out>/settled.md` once as
-well: a summary of every finding an earlier pass on this job raised that is already settled, each with its
-settlement, which is fixed, dismissed with its reason, or set aside by the owner. It holds the one word `none` before
+well: a summary of every finding and advisory item an earlier pass on this job raised that is already settled, each with
+its settlement, which is fixed, dismissed with its reason, recorded as advisory, or set aside by the owner. It holds the one word `none` before
 any finding is settled, and never a private attempt file. Every dispatch carries the frozen refs, requirements,
 pending list and that settled list, a native own-family primary dispatch included, so each reviewer reports only on
 what is already settled.
@@ -157,7 +157,7 @@ its failure never permits reading the other result early.
 
 After the manual attempts return, validate each required result separately. Require successful exit, a valid JSON review object
 under the primary charter's output contract (including a nonblank `failure_trace`), and the literal closing
-line `review delivered in full`. Every `dismissed` entry requires nonblank `candidate` and `reason` strings.
+line `review delivered in full`. Every `dismissed` entry requires nonblank `candidate` and `reason` strings. An `advisory` array is optional; where present, every entry requires nonblank `summary` and `reason` strings.
 For Codex, read the relay in `<seat-out>/review.md`, require the named completion
 receipt in a launcher progress event in `<seat-out>/events.jsonl`, and
 [verify the native result](../resume/references/codex.md#verify-the-native-result). For Claude, read the final message
