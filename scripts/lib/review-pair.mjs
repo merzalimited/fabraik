@@ -1134,6 +1134,7 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
           cwd: physicalCwd, env: direct?.env ?? (runtime === 'codex' ? readOnlySeatEnv(homeCheckout ? gitEnv() : process.env, seat)
             : homeCheckout ? gitEnv() : undefined),
           stdio: promptOnStdin ? fds : ['ignore', ...fds],
+          detached: deadlineMs !== undefined && !isWindows,
         });
       }
     } catch (error) {
@@ -1149,8 +1150,7 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
     if (deadlineMs !== undefined) {
       timer = setTimeout(() => {
         overdue = true;
-        if (isWindows) endProcessTree(child, process.platform, spawnSync);
-        else child.kill('SIGKILL');
+        endProcessTree(child, process.platform, spawnSync);
       }, deadlineMs);
     }
   });

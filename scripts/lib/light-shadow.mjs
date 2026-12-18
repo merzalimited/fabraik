@@ -12,11 +12,14 @@ const UNAVAILABLE = /^Light shadow: unavailable \((.+)\)$/;
 const fold = (file) => file.normalize('NFC').toLowerCase();
 const LINE_RANGE = /^\s*L?(\d+)\s*(?:-\s*L?(\d+)\s*)?$/;
 
-/** A finding's line as `[start, end]`: a positive integer, or a line, range or `L`-labelled line in text; else null. */
+/** A finding's line as `[start, end]`: a positive safe integer, or a line, range or `L`-labelled line in text whose
+ *  endpoints are safe integers, positive and running forward; else null. */
 function interval(line) {
   if (Number.isSafeInteger(line) && line > 0) return [line, line];
   const match = typeof line === 'string' ? LINE_RANGE.exec(line) : null;
-  return match ? [Number(match[1]), Number(match[2] ?? match[1])] : null;
+  if (!match) return null;
+  const [start, end] = [Number(match[1]), Number(match[2] ?? match[1])];
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start > 0 && end >= start ? [start, end] : null;
 }
 
 /** How far apart two findings' lines are, or null when they cannot match: a line without an interval matches only
@@ -27,10 +30,14 @@ function distanceOf(a, b) {
   return !aSpan && !bSpan && String(a).trim() === String(b).trim() ? 0 : null;
 }
 
-/** Counts Full findings (deduplicated by folded file and trimmed line), Light findings, and the Full ones a Light
- *  finding caught: same folded file, line intervals within 3, each finding used once, nearest pairs first. */
+/** Counts Full findings (deduplicated by folded file and line interval, or trimmed text where a line has none), Light
+ *  findings, and the Full ones a Light finding caught: same folded file, line intervals within 3, each finding used
+ *  once, nearest pairs first. */
 export function compareFindings(full, light) {
-  const key = ({ file, line }) => `${fold(file)}:${String(line).trim()}`;
+  const key = ({ file, line }) => {
+    const span = interval(line);
+    return `${fold(file)}:${span ? `${span[0]}-${span[1]}` : String(line).trim()}`;
+  };
   const fullFindings = [...new Map(full.map((finding) => [key(finding), finding])).values()];
   const pairs = [];
   fullFindings.forEach((fullFinding, fullIndex) => light.forEach((lightFinding, lightIndex) => {
