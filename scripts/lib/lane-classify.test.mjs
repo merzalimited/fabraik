@@ -407,6 +407,10 @@ test('lane: the policy parse refuses unknown keys, guard in direct, a product po
   assert.equal(policyDigest(bytes, 'beta'), '3bf56288150519bcceaae3cb7bbef57593950591b20f3d027315f7e4256d4427');
 });
 
+test('lane: the policy parse refuses light-code on the direct route', () => {
+  assert.throws(() => parsePolicy(policyText({ ...ADOPTER_POLICY, direct: ['light-code'] })), /is not one of/);
+});
+
 test('lane: a missing policy is EMPTY_POLICY with digest none, leaving no document location and an empty direct list', () => {
   assert.deepEqual(EMPTY_POLICY, parsePolicy(EMPTY_POLICY_TEXT));
   const frozenThroughout = (value) =>
