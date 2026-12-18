@@ -76,6 +76,7 @@ const MANIFEST_PATH = '.agents/factory-manifest.json';
 const CHAINS = new Map([
   ['docs/coding-standards.md', ['AGENTS.md', 'docs/CODING-STANDARDS.md']],
   ['docs/team-rules.md', ['AGENTS.md', 'docs/CODING-STANDARDS.md', 'docs/team-rules.md']],
+  ['src/chained.mjs', ['AGENTS.md', 'src/chained.mjs']],
 ]);
 
 const LOGOS = [
@@ -114,7 +115,7 @@ const fold = (path) => path.normalize('NFC').toLowerCase();
 
 // `manifests` maps a commit to its manifest, or to an Error the context throws for it; other commits read `manifest`.
 // `trees` seeds a commit's tree with paths no diff adds, such as a base the diffs only delete from.
-function classifyDiffs(diffs, { policy = ADOPTER, manifest = MANIFEST, manifests = {}, trees: seeded = {} } = {}) {
+function classifyDiffs(diffs, { policy = ADOPTER, manifest = MANIFEST, manifests = {}, trees: seeded = {}, tooLarge = [] } = {}) {
   const trees = new Map(Object.entries(seeded).map(([commit, paths]) => [commit, new Set(paths)]));
   for (const { head, entries } of diffs) {
     const tree = trees.get(head) ?? new Set();
@@ -135,6 +136,7 @@ function classifyDiffs(diffs, { policy = ADOPTER, manifest = MANIFEST, manifests
     },
     foldCollision: (commit, path) => [...(trees.get(commit) ?? [])].filter((other) => fold(other) === fold(path)).length > 1,
     settingsAt: () => null,
+    tooLarge,
   };
   return classify({ diffs, policy, context });
 }
@@ -447,12 +449,20 @@ test('ANTI-REGRESSION lane: light-code fails closed on dependency and build file
     row('an allowlisted AGENTS.md', beside(modify('AGENTS.md', MD1, 'changed\n')), CODE),
     row('a 100755 src/x.mjs', beside(add('src/x.mjs', SOURCE, '100755')), CODE),
     row('src/�.mjs', beside(add('src/�.mjs', SOURCE)), CODE),
+    // existing behaviour
+    row('an allowlisted source file the instruction graph reaches', [modify('src/chained.mjs', SOURCE, CHANGED)], CODE),
   ];
   for (const { name, entries, expected } of rows) assert.deepEqual(verdictOf(judge(entries, { policy })), expected, name);
   assert.deepEqual(
     verdictOf(judge(beside(remove('src/A.mjs', SOURCE)), { policy, trees: { [BASE]: ['src/a.mjs', 'src/A.mjs'] } })),
     CODE,
     'delete src/A.mjs while the base also holds src/a.mjs',
+  );
+  // existing behaviour
+  assert.deepEqual(
+    verdictOf(judge([modify('src/a.mjs', SOURCE, CHANGED)], { policy, tooLarge: ['AGENTS.md'] })),
+    CODE,
+    'a source change while an instruction file is too large or a symlink',
   );
 });
 
@@ -472,6 +482,13 @@ test('ANTI-REGRESSION lane: light-code judges tests on the aggregate diff only, 
   assert.deepEqual(verdictOf(branchOnly), LIGHT, 'aggregate A src/a.test.mjs after a commit removes an assertion an earlier one added');
   assert.deepEqual(verdictOf(judge([modify('src/__tests__/x.mjs', oneAssertion, twoAssertions)], options)), CODE, 'aggregate M src/__tests__/x.mjs');
   assert.deepEqual(verdictOf(judge([remove('src/b.test.mjs', oneAssertion)], options)), CODE, 'aggregate D src/b.test.mjs');
+
+  // existing behaviour
+  const ownTests = { policy: parsePolicy(policyText({ ...LIGHT_POLICY, lightCode: { ...LIGHT_CODE, tests: ['src/checks/'] } })) };
+  assert.deepEqual(verdictOf(judge([modify('src/checks/x.mjs', oneAssertion, twoAssertions)], ownTests)), CODE, 'aggregate M in a location of the policy tests list');
+  for (const folder of ['test', 'tests', 'spec', 'specs']) {
+    assert.deepEqual(verdictOf(judge([modify(`src/${folder}/x.mjs`, oneAssertion, twoAssertions)], options)), CODE, `aggregate M src/${folder}/x.mjs`);
+  }
 });
 
 // new behaviour
@@ -484,6 +501,12 @@ test('lane: the policy parse takes a lightCode block of paths, tests and surface
     policyText({ ...LIGHT_POLICY, products: { default: product, enrolled: { ...product, lightCode: enrolledLight } } }),
   );
   assert.deepEqual(selectPolicy(withProducts, 'enrolled').lightCode, enrolledLight, "the product's own block, not the top-level one");
+
+  // existing behaviour
+  assert.deepEqual(selectPolicy(withProducts, 'default').lightCode, undefined, 'a product without its own block ignores the top-level one');
+  assert.deepEqual(verdictOf(judge([modify('src/a.mjs', SOURCE, CHANGED)], { policy: selectPolicy(withProducts, 'default') })), CODE, 'a source change under that selected policy');
+  assert.throws(() => parsePolicy(policyText({ ...ADOPTER_POLICY, lightCode: { ...LIGHT_CODE, extra: [] } })), /extra/, 'an unknown lightCode key');
+  assert.throws(() => parsePolicy(policyText({ ...ADOPTER_POLICY, lightCode: { ...LIGHT_CODE, tests: ['../x/'] } })), /lightCode\.tests\[0\]/, 'a bad location in a lightCode list');
 
   assert.deepEqual(parsePolicy(policyText(ADOPTER_POLICY)), ADOPTER_POLICY, 'a policy without lightCode parses unchanged');
   assert.deepEqual(verdictOf(judge([modify('src/a.mjs', SOURCE, CHANGED)])), CODE, 'a source change under a policy without lightCode');
