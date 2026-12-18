@@ -35,8 +35,10 @@ Use the runtime-specific job-directory invocation in `resume` section 3 from a c
 
 ```sh
 node scripts/review-pair.mjs [--project <name>] --issue <n> --attempt <name> --writer <claude|codex> \
-  --plan <file> --pending <text> --settled <file|none> --evidence <file|none> [--card <file>] [--context <file>] [--seats both|primary|supplemental]
+  --plan <file> --pending <text> --settled <file|none> --evidence <file|none> [--card <file>] [--context <file>] [--seats both|primary|supplemental] [--shadow-light]
 ```
+
+Pass `--shadow-light` only as the [review routes](../resume/references/review-routes.md) say for route `light-code`.
 
 A Home job adds `--project <name>` and runs it from the Home root, as
 [Job under a home](../resume/references/home-job.md) says.

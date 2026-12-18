@@ -70,6 +70,15 @@ In a repository that runs one runtime the `sign-off` tier's first pass is the si
 same way, then the external review where the add-on is on; where that review settles as `UNAVAILABLE` it proceeds on
 that pass plus that record, both declared.
 
+On route `light-code`, which `node scripts/job-evidence.mjs` prints on the lane line, the review floor is `code`: the
+route lowers no review. Its first Full attempt also runs `review-pair` with `--shadow-light`, valid only with
+`--seats both`, which launches one more `reviewer-supplemental` on the reviewers' family, pinned to a cheaper model, in
+the same frozen run. The shadow is a cross-family pass under the Cross-family authorization rule in [6. Verify and
+review](review-and-push.md#6-verify-and-review): where authorization is not recorded and the owner has not said yes for
+this job, the shadow does not run and the evidence line reads `Light shadow: not run`. A Home job runs it from the Home
+root with `--project <name>`. The shadow writes under `<branch>-light-shadow/`, never satisfies a required review seat
+and never changes the evidence status; `job-evidence` adds its `Light shadow:` line to the evidence block.
+
 ### Antigravity Claude fallback
 
 Use this fallback for a Codex-built job on the already-authorized dual-runtime route when the actual Claude Code

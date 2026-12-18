@@ -107,7 +107,7 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "e562151d256661df33151b17e6c0e02035687398a8961d29348c840d676f6b4c"
+      "sha256": "a527696382dce8e2ffe813f1cae041677c6e2171bd0fe96d2ecf90cf6bf8bdf3"
     },
     {
       "path": ".agents/skills/cross-review/references/run-plan-review.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "df16662af28cf8dbe1f960ab06d0e383a800fdd25645ea17611578777a51386b"
+      "sha256": "30182362649a9c8d62ed02b5f37a28a529f92f5bd4cd29efe7aa8f72105f3a94"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -775,7 +775,7 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "e562151d256661df33151b17e6c0e02035687398a8961d29348c840d676f6b4c"
+      "sha256": "a527696382dce8e2ffe813f1cae041677c6e2171bd0fe96d2ecf90cf6bf8bdf3"
     },
     {
       "path": ".claude/skills/cross-review/references/run-plan-review.md",
@@ -1047,7 +1047,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "df16662af28cf8dbe1f960ab06d0e383a800fdd25645ea17611578777a51386b"
+      "sha256": "30182362649a9c8d62ed02b5f37a28a529f92f5bd4cd29efe7aa8f72105f3a94"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",

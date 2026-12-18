@@ -42,6 +42,49 @@ through a pull request, and keeps the wrapper's executable mode and guard outcom
 helper's rules until one pull request replaces it with this release's starter gate, keeps `.agents/lane-policy.json`
 with any path the old gate named added to its `instructionRoots`, and deletes the helper. A preserved gate's actual policy needs review before anyone relies on it.
 
+## The Light Code route
+
+The same policy can name the source folders whose changes take the `light-code` route. It is a code-lane route: it keeps
+the `code` review floor, is never direct, and adds one shadow review that measures a cheaper reviewer without replacing
+any required one. It is off until the policy holds a `lightCode` block.
+
+`lightCode` is optional at the top level and in each `products` block. It holds three keys, all required, each a list of
+safe relative paths, a folder path ending `/` or an exact file:
+
+- `paths` are the folders where a change may qualify.
+- `tests` are further folders that hold test files. Test names are also recognised by shape: `*.test.*`, `*.spec.*`,
+  `test_*.py`, `*_test.*`, or a `test`, `tests`, `__tests__`, `spec` or `specs` folder.
+- `surfaces` are folders inside `paths` that always need the full review.
+
+A product uses only its own block, or the `default` block, and never the top-level one. A policy that names an unknown
+key in the block, omits one of the three keys, gives a value that is not a list, or gives a path that is not a safe
+relative path is refused with `invalid lane policy` and the cause.
+
+A change takes the route only when every file it touches qualifies on both sides of the change: it is a regular
+non-executable file inside `paths`, outside `surfaces`, of a known source type, not a dependency manifest, lockfile or
+build configuration, with a path the lane can read exactly. A rename counts as a delete plus an add. Changing or
+deleting a test file that exists on `main` goes to the full review; a test file new on the branch stays light. A
+guard, manifest-listed or instruction file never qualifies.
+
+A Home upgrades its locked engine before its policy gains `lightCode`, because an engine from before this route refuses
+the key and so refuses the whole policy.
+
+### Read the shadow sample
+
+The shadow sample is one `Light shadow:` line in the evidence block of each `light-code` job's pull request body.
+`node scripts/light-shadow.mjs report [--limit N]` reads the merged pull requests through `gh`, the newest 200 unless
+`--limit` names a positive whole number, and prints:
+
+- `Light shadow catch rate: <caught>/<full> Full findings matched by file and line within 3 (<percent>%) over <n> shadowed
+  pull requests, models <list>`;
+- `Missed: #<number>, ...`, or `none`;
+- `Skipped: <count>`, the pull requests whose line was malformed or repeated;
+- `Body lines are trusted as published (D2).`
+
+It exits 0 when it computed the rate, 3 when the sample holds no Full findings (the first line then reads
+`unavailable`), 1 when `gh` fails, and 2 on a usage error. Its limit: it reads the lines as the pull request bodies
+publish them, so a body edited by hand can forge one.
+
 ## Add the gate after install
 
 [Install the workflow](INSTALL-WORKFLOW.md#add-the-gate-after-install) gives the steps.
