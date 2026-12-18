@@ -35,6 +35,7 @@ import { longRealpath } from './factory-sync.mjs';
 import { admittedHomeJob, enrolledClone, homeJobOf, listedProjects, portableProjectName, readJobPolicy } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
+import { LIGHT_MODELS } from './light-shadow.mjs';
 import { authorizedClaudeReviewFallback, readFetchedSettings } from './merge-evidence.mjs';
 import { LOCAL_HERDR_TERMINAL, readOnlySeatEnv, treeSettings } from './runtimes.mjs';
 import { resolveSqliteHome, verifyDirectNativeReview, verifyNativeReview, within } from './review-pair-native.mjs';
@@ -47,7 +48,7 @@ import { cardRef } from './tracker.mjs';
 export const REVIEW_PAIR_USAGE =
   'usage: node scripts/review-pair.mjs --issue <n> --attempt <name> --plan <file> --pending <text> --settled <file|none> --evidence <file|none>\n' +
   '                                   [--card <file>] [--context <file>] [--seats both|primary|supplemental] [--writer claude|codex] [--claude-fallback]\n' +
-  '                                   [--project <name>]';
+  '                                   [--project <name>] [--shadow-light]';
 
 const SEATS = [
   { seat: 'reviewer', dir: 'primary' },
@@ -122,11 +123,19 @@ export function antigravityArgs({ model, prompt, gitCommonDir, peerDir, checkout
 }
 
 /**
- * Claude Code (`claude`) argv for a read-only non-interactive cross-review seat on Codex-built jobs.
- * @param {{ seat: string, prompt?: string }} input
+ * Claude Code (`claude`) argv for a read-only non-interactive cross-review seat on Codex-built jobs; `model` overrides the
+ * seat's own.
+ * @param {{ seat: string, model?: string, prompt?: string }} input
  */
-export function claudeArgs({ seat, prompt }) {
-  return ['-p', '--agent', seat, '--permission-mode', 'plan', '--output-format', 'json', ...(prompt === undefined ? [] : [prompt])];
+export function claudeArgs({ seat, model, prompt }) {
+  return ['-p', '--agent', seat, ...(model === undefined ? [] : ['--model', model]), '--permission-mode', 'plan', '--output-format', 'json',
+    ...(prompt === undefined ? [] : [prompt])];
+}
+
+/** The `model:` a Claude seat file's frontmatter names, or null. @param {string} text */
+function claudeSeatModel(text) {
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+  return /^model:\s*(\S+)\s*$/m.exec(frontmatter)?.[1] ?? null;
 }
 
 // Shared frozen-input instructions carried by Codex, Claude and Antigravity review prompts. A Home review, which names
@@ -274,7 +283,7 @@ function parseArguments(args) {
       issue: { type: 'string' }, attempt: { type: 'string' }, plan: { type: 'string' }, pending: { type: 'string' },
       settled: { type: 'string' }, evidence: { type: 'string' }, context: { type: 'string' }, card: { type: 'string' }, seats: { type: 'string', default: 'both' },
       writer: { type: 'string', default: 'claude' }, 'claude-fallback': { type: 'boolean', default: false },
-      project: { type: 'string' },
+      project: { type: 'string' }, 'shadow-light': { type: 'boolean', default: false },
     } }));
   } catch (error) {
     throw new UsageError(`${messageOf(error)}\n${REVIEW_PAIR_USAGE}`);
@@ -285,7 +294,8 @@ function parseArguments(args) {
     && ['claude', 'codex'].includes(writer)
     && (project === undefined || portableProjectName(project));
   if (!valid) throw new UsageError(REVIEW_PAIR_USAGE);
-  return { issue, attempt, plan, pending, settled, evidence, context, card, seats, writer, project, claudeFallback: values['claude-fallback'] };
+  return { issue, attempt, plan, pending, settled, evidence, context, card, seats, writer, project, claudeFallback: values['claude-fallback'],
+    shadowLight: values['shadow-light'] };
 }
 
 const HOME_ROUTE_REFUSAL = "a Home job's reviewers run from the Home root as home-job.md's Cross-family reviewers says; nothing was launched from the project checkout";
@@ -1087,7 +1097,7 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
   const args = direct ? [...direct.flags, 'exec', '-s', 'read-only', '--skip-git-repo-check', '--json', '-o', resultPath,
     '-C', homeCheckout ? '.' : direct.cwd, '-']
     : runtime === 'antigravity' ? antigravityArgs({ model: settings.model, prompt: promptText, gitCommonDir, peerDir, checkout: homeCheckout })
-      : runtime === 'claude' ? claudeArgs({ seat, prompt: promptOnStdin ? undefined : promptText })
+      : runtime === 'claude' ? claudeArgs({ seat, model: settings.model, prompt: promptOnStdin ? undefined : promptText })
         : launchArgs({ ...settings, resultPath });
   const fds = [
     ...(promptOnStdin ? [openSync(join(seatDir, 'prompt.md'), 'r')] : []),
@@ -1127,6 +1137,9 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
   });
 }
 
+// The name a seat's log lines carry; the light seat shares reviewer-supplemental's seat name.
+const seatLabel = ({ seat, dir }) => (dir === 'light' ? `${seat} light shadow` : seat);
+
 function requirePhysicalAttemptDirectory(path) {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (!stat?.isDirectory() || longRealpath(path) !== path) {
@@ -1161,6 +1174,13 @@ export async function main(args = process.argv.slice(2), {
       throw new UsageError(messageOf(error));
     }
     const { supplementalReviewer: configuredSupplemental, herdr } = settings;
+    if (options.shadowLight) {
+      if (options.seats !== 'both') throw new UsageError('--shadow-light needs --seats both');
+      if (options.claudeFallback) throw new UsageError('--shadow-light cannot run with --claude-fallback');
+      if (configuredSupplemental?.runtime === 'antigravity') {
+        throw new UsageError('--shadow-light cannot run while an Antigravity reviewer-supplemental is configured');
+      }
+    }
     /** @type {{ model: string } | null} */
     let claudeFallback = null;
     if (options.claudeFallback) {
@@ -1194,6 +1214,22 @@ export async function main(args = process.argv.slice(2), {
         throw new UsageError(messageOf(error));
       }
     };
+    // The Light shadow's reviewer-supplemental, of the reviewers' family, runs only on that family's pin.
+    const lightPin = LIGHT_MODELS[peerFamily];
+    if (options.shadowLight) {
+      const file = peerFamily === 'codex' ? '.codex/agents/reviewer-supplemental.toml' : '.claude/agents/reviewer-supplemental.md';
+      let found;
+      if (peerFamily === 'codex') {
+        found = settingsOf('supplemental').model;
+      } else {
+        try {
+          found = claudeSeatModel(readFileSync(join(cwd, file), 'utf8'));
+        } catch {
+          throw new UsageError(`the light seat file ${file} cannot be read`);
+        }
+      }
+      if (found !== lightPin) throw new UsageError(`the light seat ${file} names model ${found ?? 'none'}, not the pin ${lightPin}`);
+    }
     /** @type {Buffer | null} */
     let cardSnapshot = null;
     const cardSource = options.card && resolve(cwd, options.card);
@@ -1224,6 +1260,12 @@ export async function main(args = process.argv.slice(2), {
       const requested = entry.dir === 'primary' ? primary : settingsOf(entry.dir);
       return { ...entry, runtime: 'codex', settings: launcherSettings(requested, primary), requested };
     });
+    if (options.shadowLight) {
+      const light = { seat: 'reviewer-supplemental', dir: 'light' };
+      const requested = peerFamily === 'codex' ? settingsOf('supplemental') : null;
+      launchers.push(requested ? { ...light, runtime: 'codex', settings: launcherSettings(requested, primary), requested }
+        : { ...light, runtime: 'claude', settings: { model: lightPin } });
+    }
 
     // Every freeze read names the reviewed checkout and runs from `cwd`; a Home review takes no index lock in the project.
     const frozen = (...readArgs) => git(cwd, '-C', checkout, ...readArgs);
@@ -1242,6 +1284,11 @@ export async function main(args = process.argv.slice(2), {
     const physicalCwd = longRealpath(cwd);
     const outDir = join(worklog, `${branch}-cross-review`, options.attempt);
     if (existsSync(outDir)) throw new UsageError(`the attempt folder ${outDir} exists: name a new attempt`);
+    // The light seat writes only here, so the cross-review attempt's folders, outcomes and receipts stay the Full pair's.
+    const lightOutDir = options.shadowLight ? join(worklog, `${branch}-light-shadow`, options.attempt) : null;
+    if (lightOutDir && existsSync(dirname(lightOutDir))) {
+      throw new UsageError(`the light shadow folder ${dirname(lightOutDir)} exists: a job's Light shadow runs once`);
+    }
     /** @type {string | null} */
     let claudeFallbackPeerDir = null;
     if (claudeFallback) {
@@ -1290,6 +1337,17 @@ export async function main(args = process.argv.slice(2), {
       mkdirSync(seatDir, { mode: 0o700 });
       requirePhysicalAttemptDirectory(seatDir);
     }
+    if (lightOutDir) {
+      for (const path of [dirname(lightOutDir), lightOutDir, join(lightOutDir, 'light')]) {
+        try {
+          mkdirSync(path, { mode: 0o700 });
+        } catch (error) {
+          if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') throw new UsageError(`the light shadow folder ${path} exists: a job's Light shadow runs once`);
+          throw error;
+        }
+        requirePhysicalAttemptDirectory(path);
+      }
+    }
     const plan = join(outDir, 'plan.md');
     writeFileSync(plan, planText);
     const card = cardSnapshot ?? execFileSync('gh', ['issue', 'view', options.issue,
@@ -1298,6 +1356,11 @@ export async function main(args = process.argv.slice(2), {
     { cwd, encoding: 'utf8' });
     writeFileSync(join(outDir, 'card.md'), card);
     writeFileSync(join(outDir, 'settled.md'), settledText);
+    if (lightOutDir) {
+      for (const [name, text] of Object.entries({ 'plan.md': planText, 'card.md': card, 'settled.md': settledText })) {
+        writeFileSync(join(lightOutDir, name), text);
+      }
+    }
 
     // A Codex seat in a Codex Herdr job on Linux, inside a Herdr terminal with a Codex thread, launches directly, or stays
     // owed with its preflight cause and launches nothing. Anywhere else, including a Claude Herdr job, it runs
@@ -1326,22 +1389,24 @@ export async function main(args = process.argv.slice(2), {
           const { cause, context } = await prepareExec({ ...input, homeRoot: Boolean(homeJob) });
           if (context) directExec.set(entry.dir, context);
           else if (homeJob) owed.set(entry.dir, owedDirect(entry, requested, cause, 'direct-exec'));
-          else output.log(`${entry.seat}: fallback to named Codex reviewer (${cause})`);
+          else output.log(`${seatLabel(entry)}: fallback to named Codex reviewer (${cause})`);
         }
       }
     }
     const running = launchers.map((entry) => {
+      const seatOutDir = entry.dir === 'light' && lightOutDir ? lightOutDir : outDir;
       const owedExit = owed.get(entry.dir);
-      if (owedExit) return { ...entry, owedExit, directContext: null, execContext: null };
+      if (owedExit) return { ...entry, outDir: seatOutDir, owedExit, directContext: null, execContext: null };
       const execContext = directExec.get(entry.dir) ?? null;
-      const peerDir = claudeFallbackPeerDir ?? join(outDir, entry.dir === 'primary' ? 'supplemental' : 'primary');
+      // The light seat's peers are both Full seats, so its prompt names their whole attempt folder.
+      const peerDir = claudeFallbackPeerDir ?? (entry.dir === 'light' ? outDir : join(outDir, entry.dir === 'primary' ? 'supplemental' : 'primary'));
       const directContext = direct.get(entry.dir) ?? null;
       const promptContext = directContext
         ? [`Inspect the frozen test evidence at ${join(directContext.inputs, EXECUTION_RECEIPTS)}.`, context].filter(Boolean).join('\n\n')
         : context || undefined;
       const promptInput = {
         seat: entry.seat, issue: options.issue, base, head, peerDir,
-        outDir: directContext?.inputs ?? outDir, plan: directContext ? join(directContext.inputs, 'plan.md') : plan,
+        outDir: directContext?.inputs ?? seatOutDir, plan: join(directContext?.inputs ?? seatOutDir, 'plan.md'),
         pending: options.pending, context: promptContext, checkout: homeCheckout,
       };
       const prompt = entry.runtime === 'antigravity'
@@ -1349,8 +1414,11 @@ export async function main(args = process.argv.slice(2), {
         : entry.runtime === 'claude' || directContext || execContext
           ? { promptText: buildReviewDispatch(promptInput) }
           : buildNamedPrompt(promptInput);
-      writeFileSync(join(outDir, entry.dir, 'prompt.md'), prompt.promptText);
-      return { ...entry, peerDir, ...prompt, owedExit: undefined, directContext, execContext };
+      writeFileSync(join(seatOutDir, entry.dir, 'prompt.md'), prompt.promptText);
+      if (entry.dir === 'light') {
+        writeFileSync(join(seatOutDir, 'light', 'light.json'), `${JSON.stringify({ runtime: entry.runtime, model: lightPin })}\n`);
+      }
+      return { ...entry, outDir: seatOutDir, peerDir, ...prompt, owedExit: undefined, directContext, execContext };
     });
     if (supplementalFallback) output.log(supplementalFallback);
     // The job's review begins with its first seat launch, so a run whose every seat is owed records nothing. A Home review
@@ -1361,11 +1429,14 @@ export async function main(args = process.argv.slice(2), {
     // Every selected seat starts before any is awaited, and no relay is read until all have exited.
     const exits = await Promise.all(running.map((entry) => entry.owedExit ?? (entry.directContext
       ? launchDirect(entry, entry.directContext, options.attempt, { 'card.md': card, 'plan.md': planText, 'settled.md': settledText })
-      : launch({ ...entry, outDir, cwd, gitCommonDir, homeCheckout, direct: entry.execContext }))));
+      : launch({ ...entry, cwd, gitCommonDir, homeCheckout, direct: entry.execContext }))));
 
     let allValid = true;
-    for (const exit of exits) {
-      const seatDir = join(outDir, exit.dir);
+    for (const [index, exit] of exits.entries()) {
+      const seatDir = join(running[index].outDir, exit.dir);
+      // The light seat's result is information only, so it never decides the run's exit.
+      const light = exit.dir === 'light';
+      const label = seatLabel(exit);
       const read = (name) => (existsSync(join(seatDir, name)) ? readFileSync(join(seatDir, name), 'utf8') : '');
       const times = `launched=${exit.launchedAt} exited=${exit.exitedAt}`;
       /**
@@ -1401,9 +1472,9 @@ export async function main(args = process.argv.slice(2), {
         const valid = proof !== null;
         writeOutcome({ valid, cause, threadId, nativeProof: proof ?? undefined,
           nativeVerification: valid ? 'verified' : ran ? 'refused' : 'not-run' });
-        if (valid) output.log(`${exit.seat}: valid runtime=codex transport=${exit.transport} thread_id=${threadId} ${times} native-verified`);
-        else output.log(`${exit.seat}: invalid: ${cause} runtime=codex transport=${exit.transport} ${times}`);
-        allValid &&= valid;
+        if (valid) output.log(`${label}: valid runtime=codex transport=${exit.transport} thread_id=${threadId} ${times} native-verified`);
+        else output.log(`${label}: invalid: ${cause} runtime=codex transport=${exit.transport} ${times}`);
+        allValid &&= light || valid;
       } else if (exit.runtime === 'antigravity') {
         const result = validateAntigravityResult({ exitCode: exit.exitCode, events: read('events.jsonl') });
         if (result.response !== '') writeFileSync(join(seatDir, 'review.md'), result.response);
@@ -1411,12 +1482,12 @@ export async function main(args = process.argv.slice(2), {
         const effectiveCause = exit.spawnError ?? result.cause ?? null;
         writeOutcome({ valid: result.valid && !exit.spawnError, cause: effectiveCause, threadId: result.threadId });
         if (result.valid) {
-          output.log(`${exit.seat}: valid runtime=antigravity model=${exit.model} conversation_id=${conv} ${times}`);
+          output.log(`${label}: valid runtime=antigravity model=${exit.model} conversation_id=${conv} ${times}`);
         } else {
-          output.log(`${exit.seat}: invalid: ${effectiveCause ?? ''} runtime=antigravity conversation_id=${conv} ${times}`);
+          output.log(`${label}: invalid: ${effectiveCause ?? ''} runtime=antigravity conversation_id=${conv} ${times}`);
         }
-        if (result.malformed > 0) output.log(`${exit.seat}: skipped ${result.malformed} malformed events lines`);
-        allValid &&= result.valid;
+        if (result.malformed > 0) output.log(`${label}: skipped ${result.malformed} malformed events lines`);
+        allValid &&= light || result.valid;
       } else if (exit.runtime === 'claude') {
         const result = validateClaudeResult({ exitCode: exit.exitCode, raw: read('result.json') });
         if (result.response !== '') writeFileSync(join(seatDir, 'review.md'), result.response);
@@ -1424,11 +1495,11 @@ export async function main(args = process.argv.slice(2), {
         const effectiveCause = exit.spawnError ?? result.cause ?? null;
         writeOutcome({ valid: result.valid && !exit.spawnError, cause: effectiveCause, threadId: result.threadId });
         if (result.valid) {
-          output.log(`${exit.seat}: valid runtime=claude session_id=${session} ${times}`);
+          output.log(`${label}: valid runtime=claude session_id=${session} ${times}`);
         } else {
-          output.log(`${exit.seat}: invalid: ${effectiveCause ?? ''} runtime=claude session_id=${session} ${times}`);
+          output.log(`${label}: invalid: ${effectiveCause ?? ''} runtime=claude session_id=${session} ${times}`);
         }
-        allValid &&= result.valid;
+        allValid &&= light || result.valid;
       } else {
         const reviewPath = join(seatDir, 'review.md');
         const eventsPath = join(seatDir, 'events.jsonl');
@@ -1448,10 +1519,10 @@ export async function main(args = process.argv.slice(2), {
         const nativeVerification = valid ? 'verified' : launchProblem ? 'not-run' : 'refused';
         writeOutcome({ valid, cause: result.cause, threadId, nativeProof, nativeVerification });
         const thread = threadId ?? 'unavailable: the events hold no unique native launcher thread ID';
-        if (valid) output.log(`${exit.seat}: relay-valid thread_id=${thread} ${times} native-verified`);
-        else output.log(`${exit.seat}: invalid: ${result.cause} thread_id=${thread} ${times}`);
-        if (parsed.malformed > 0) output.log(`${exit.seat}: skipped ${parsed.malformed} malformed events lines`);
-        allValid &&= valid;
+        if (valid) output.log(`${label}: relay-valid thread_id=${thread} ${times} native-verified`);
+        else output.log(`${label}: invalid: ${result.cause} thread_id=${thread} ${times}`);
+        if (parsed.malformed > 0) output.log(`${label}: skipped ${parsed.malformed} malformed events lines`);
+        allValid &&= light || valid;
       }
     }
     return allValid ? 0 : 1;

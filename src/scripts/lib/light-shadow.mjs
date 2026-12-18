@@ -1,6 +1,9 @@
 // light-shadow.mjs — the Light shadow sample: how Full and Light review findings match, the one line a pull request
 // body carries, and the catch rate over merged pull requests. scripts/light-shadow.mjs is the report command.
 
+/** The Light shadow's pinned reviewer-supplemental model per family: an alias for Claude, whose run records the concrete ID. */
+export const LIGHT_MODELS = Object.freeze({ claude: 'sonnet', codex: 'gpt-6.1-terra' });
+
 const WINDOW = 3;
 const CAUSES = ['no Full attempt on the light head', 'light seat invalid', 'model not the pin'];
 const MEASURED = /^Light shadow: head=([0-9a-f]{40}|[0-9a-f]{64}) runtime=(claude|codex) model=([A-Za-z0-9._-]+) full=(\d+) light=(\d+) caught=(\d+)$/;

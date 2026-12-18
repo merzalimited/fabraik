@@ -1429,7 +1429,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "e1c57ed1d3548a4634a1f5cefe24636061acd2fb8d7c2326fd62dd132b6bf8f5"
+      "sha256": "c4db78151f2f4268471ec69d6a529ff0da36443ec5096985238b087630a6d275"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
@@ -1729,7 +1729,7 @@
     },
     {
       "path": "scripts/lib/light-shadow.mjs",
-      "sha256": "bfcd6b5c7865195372cc884650a0b76ce847521591e711a493d24fc8ec9f2b2f"
+      "sha256": "0a8ce3375a59b7a532f6d86b128cee6613092b8dc0e3a697b5a7ac844b9e50f7"
     },
     {
       "path": "scripts/lib/local-retro.mjs",
@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "43bc1243dfee7b62f28fdf971c20d7fd90536151c92ebc0cf76b07d93185636c"
+      "sha256": "b34c1a67ff44a5f8b403ece7ef5d60befab89e3e905de35f547c7ca254817f23"
     },
     {
       "path": "scripts/lib/review-result.mjs",

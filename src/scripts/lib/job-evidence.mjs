@@ -16,6 +16,10 @@
 // environment, and prints the binding as a `Lane:` line. A `--tier` below the route's floor is refused; only route
 // `inert` narrows the convergence checks, by the block of the strategy on fetched main. Known limit: this file starts
 // the trusted engine and is itself unverified.
+//
+// A `light-code` job's `--render` and `--render-evidence` also print one `Light shadow:` line comparing the light seat
+// under `<branch>-light-shadow/<attempt>/light/` with the cross-review attempt frozen on the same head. The line is
+// information only: it never changes the status, the exit code or the review a job owes.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -30,6 +34,7 @@ import { longRealpath } from './factory-sync.mjs';
 import { admittedHomeJob, homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
 import { readFetchedSettings } from './merge-evidence.mjs';
+import { compareFindings, LIGHT_MODELS, shadowLine } from './light-shadow.mjs';
 import { isNativeAgentPath, timestamp } from './review-pair-native.mjs';
 import {
   directEventResult,
@@ -71,6 +76,8 @@ const SEAT_SPECS = Object.freeze([
   { seat: 'reviewer', dir: 'primary' },
   { seat: 'reviewer-supplemental', dir: 'supplemental' },
 ]);
+const LIGHT_SEAT_SPECS = Object.freeze([{ seat: 'reviewer-supplemental', dir: 'light' }]);
+const CLAUDE_SONNET_RE = /^claude-sonnet-[A-Za-z0-9._-]+$/;
 
 class InputError extends Error {}
 
@@ -853,9 +860,10 @@ function summarizeReceipt(receipt) {
  *   noVisualChange: boolean,
  *   releaseAccepted: ReceiptEntry | null,
  *   releaseDrift: string | null,
+ *   lightShadow: string | null,
  * }} input
  */
-function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, carried, noVisualChange, releaseAccepted, releaseDrift }) {
+function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, carried, noVisualChange, releaseAccepted, releaseDrift, lightShadow }) {
   const selected = new Set(publishedReceipts.map((receipt) => receipt.line));
   const passedParts = [];
   for (const check of checks) {
@@ -886,6 +894,7 @@ function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, 
       ? `Failed: ${inlineCode(releaseAccepted.label)}: ${summarizeReceipt(releaseAccepted)} ${releaseAccepted.outcome}, accepted by the release-update rule; drift line ${inlineCode(releaseDrift ?? '')}`
       : 'Failed: none',
     'Untested: none',
+    ...(lightShadow ? ['', lightShadow] : []),
     '',
     '<details>',
     '',
@@ -1042,7 +1051,7 @@ function verifyGitCarry(cwd, env, carry) {
   return expected.size === 0 ? null : 'carry changed paths do not match Git';
 }
 
-/** @param {string} seatDir @param {'prompt.md' | 'outcome.json' | 'review.md' | 'events.jsonl' | 'result.json' | 'terminal.json'} name */
+/** @param {string} seatDir @param {'prompt.md' | 'outcome.json' | 'review.md' | 'events.jsonl' | 'result.json' | 'terminal.json' | 'light.json'} name */
 function readSeatArtifact(seatDir, name) {
   const file = join(seatDir, name);
   try {
@@ -1074,7 +1083,7 @@ function recordedOwedDirectCause(seatDir, seat) {
   }
 }
 
-function readAttemptSeats(expectedCwd, expectedProcessCwd, attemptDir, attemptName) {
+function readAttemptSeats(expectedCwd, expectedProcessCwd, attemptDir, attemptName, specs = SEAT_SPECS) {
   if (!existsSync(attemptDir) || !statSync(attemptDir).isDirectory()) {
     throw new InputError(`review attempt folder ${attemptDir} does not exist or is not a directory`);
   }
@@ -1085,7 +1094,7 @@ function readAttemptSeats(expectedCwd, expectedProcessCwd, attemptDir, attemptNa
   /** @type {string[]} */
   const recordedCauses = [];
   let isFocusedFollowUp = false;
-  for (const spec of SEAT_SPECS) {
+  for (const spec of specs) {
     const seatDir = join(attemptDir, spec.dir);
     let promptText;
     try {
@@ -1135,9 +1144,7 @@ function inspectReviews({ root, home, branch, head, tier, requestedAttempts, nee
   if (requestedAttempts.length > 0) {
     candidateNames = requestedAttempts;
   } else if (existsSync(crossReviewRoot)) {
-    candidateNames = readdirSync(crossReviewRoot)
-      .filter((name) => ATTEMPT_NAME_RE.test(name) && statSync(join(crossReviewRoot, name)).isDirectory())
-      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    candidateNames = listAttempts(crossReviewRoot);
   }
 
   if (candidateNames.length === 0) {
@@ -1311,6 +1318,73 @@ function inspectReviews({ root, home, branch, head, tier, requestedAttempts, nee
     attempts: attemptNames,
     evidencedSupplementalOutage,
   };
+}
+
+/** The attempt folders under `root`, in natural order. @param {string} root */
+function listAttempts(root) {
+  return readdirSync(root)
+    .filter((name) => ATTEMPT_NAME_RE.test(name) && statSync(join(root, name)).isDirectory())
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+}
+
+/**
+ * The concrete model a valid light seat ran, or null when it is not the pin: a Claude seat's one `claude-sonnet-*` key
+ * of `result.json` `modelUsage`, a Codex seat's `light.json` model.
+ * @param {string} seatDir @param {SeatReport} seat
+ */
+function lightModel(seatDir, seat) {
+  const parsed = (name) => {
+    try {
+      return JSON.parse(readSeatArtifact(seatDir, name)?.toString() ?? 'null');
+    } catch {
+      return null;
+    }
+  };
+  if (seat.runtime === 'claude') {
+    const usage = parsed('result.json')?.modelUsage;
+    const sonnet = isRecord(usage) ? Object.keys(usage).filter((id) => CLAUDE_SONNET_RE.test(id)) : [];
+    return sonnet.length === 1 ? sonnet[0] : null;
+  }
+  const light = parsed('light.json');
+  return seat.runtime === 'codex' && light?.runtime === 'codex' && light.model === LIGHT_MODELS.codex ? light.model : null;
+}
+
+/**
+ * The `Light shadow:` line of a light-code job: its light seat, validated as the Full seats are, against the union of the
+ * Full findings in the cross-review attempts frozen on the light seat's own head.
+ * @param {{ root: string, home: string | null, branch: string, gitEnv: NodeJS.ProcessEnv }} input
+ */
+function lightShadowLine({ root, home, branch, gitEnv }) {
+  const expectedCwd = longRealpath(root);
+  const expectedProcessCwd = home === null ? undefined : longRealpath(home);
+  const worklog = jobWorklogDir(expectedCwd, gitEnv);
+  const shadowRoot = join(worklog, `${branch}-light-shadow`);
+  if (!existsSync(shadowRoot)) return shadowLine({ state: 'not run' });
+  const unavailable = (cause) => shadowLine({ state: 'unavailable', cause });
+
+  let light;
+  let lightDir;
+  try {
+    const attempts = listAttempts(shadowRoot);
+    if (attempts.length !== 1) return unavailable('light seat invalid');
+    const read = readAttemptSeats(expectedCwd, expectedProcessCwd, join(shadowRoot, attempts[0]), attempts[0], LIGHT_SEAT_SPECS);
+    if (read.seats.length !== 1 || read.promptFailures.length > 0 || !read.seats[0].valid) return unavailable('light seat invalid');
+    [light] = read.seats;
+    lightDir = join(shadowRoot, attempts[0], 'light');
+  } catch (error) {
+    if (!(error instanceof InputError)) throw error;
+    return unavailable('light seat invalid');
+  }
+  const model = lightModel(lightDir, light);
+  if (model === null) return unavailable('model not the pin');
+
+  const crossReviewRoot = join(worklog, `${branch}-cross-review`);
+  const fullSeats = (existsSync(crossReviewRoot) ? listAttempts(crossReviewRoot) : [])
+    .flatMap((name) => readAttemptSeats(expectedCwd, expectedProcessCwd, join(crossReviewRoot, name), name).seats)
+    .filter((seat) => seat.valid && seat.head === light.head);
+  if (fullSeats.length === 0) return unavailable('no Full attempt on the light head');
+  const findings = (seats) => seats.flatMap((seat) => seat.verdict?.findings ?? []);
+  return shadowLine({ head: light.head, runtime: light.runtime, model, ...compareFindings(findings(fullSeats), findings([light])) });
 }
 
 /**
@@ -2077,8 +2151,9 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
         output.error(`job-evidence: cannot render PR blocks while required evidence is owed:\n- ${missing.join('\n- ')}`);
         return EXIT_OWED;
       }
+      const lightShadow = lane.route === 'light-code' ? lightShadowLine({ root, home: lane.home, branch: before.branch, gitEnv }) : null;
       const evidence = renderEvidenceMarkdown({
-        head: before.head, noVisualChange: opts.noVisualChange, publishedReceipts, releaseDrift, ...evaluation,
+        head: before.head, noVisualChange: opts.noVisualChange, publishedReceipts, releaseDrift, lightShadow, ...evaluation,
       });
       const sections = [evidence];
       if (reviewLine) sections.push(renderReviewMarkdown({ reviewLine, seats: review.seats, extraRounds: opts.extraRounds }));
