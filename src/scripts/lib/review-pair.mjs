@@ -74,7 +74,8 @@ export function launcherSettings(seat, primary) {
 }
 
 export function launchArgs({ model, effort, resultPath }) {
-  return ['--ask-for-approval', 'never', '-c', 'approval_policy="never"', 'exec', '-m', model, '-c', `model_reasoning_effort=${effort}`,
+  return ['--ask-for-approval', 'never', '-c', 'approval_policy="never"', '--disable', 'apps', '--disable', 'plugins', '--disable', 'memories',
+    '-c', 'web_search="disabled"', 'exec', '-m', model, '-c', `model_reasoning_effort=${effort}`,
     '-c', 'agents.max_depth=2', '-s', 'read-only', '--skip-git-repo-check', '--json', '-o', resultPath, '-C', '.', '-'];
 }
 

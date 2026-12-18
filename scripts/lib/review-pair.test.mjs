@@ -19,6 +19,7 @@ import * as nativeReview from './review-pair-native.mjs';
 import { parseReviewVerdict, validateAntigravityResult, validateClaudeResult, validateRelay } from './review-result.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { JOB_IDENTITY_ENV, SEAT_ROLE_ENV } from './runtimes.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../review-pair.mjs', import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'review-pair-'));
@@ -67,15 +68,18 @@ test('review pair: named launcher args keep the primary reviewer settings and di
   assert.throws(() => seatSettings('model = "gpt-6.2-sol"\n', 'a.toml'), /a\.toml/);
   assert.throws(() => seatSettings('model_reasoning_effort = "high"\n', 'b.toml'), /b\.toml/);
   assert.deepEqual(launchArgs({ model: 'gpt-6.2-sol', effort: 'high', resultPath: '/o/review.md' }), [
-    '--ask-for-approval', 'never', '-c', 'approval_policy="never"', 'exec', '-m', 'gpt-6.2-sol',
+    '--ask-for-approval', 'never', '-c', 'approval_policy="never"', '--disable', 'apps', '--disable', 'plugins',
+    '--disable', 'memories', '-c', 'web_search="disabled"', 'exec', '-m', 'gpt-6.2-sol',
     '-c', 'model_reasoning_effort=high', '-c', 'agents.max_depth=2', '-s', 'read-only', '--skip-git-repo-check',
     '--json', '-o', '/o/review.md', '-C', '.', '-']);
   const codexDoc = readFileSync(new URL('../../src/.agents/skills/resume/references/codex.md', import.meta.url), 'utf8');
-  const documented = /```sh\n(codex --ask-for-approval[\s\S]*?)\n```/.exec(codexDoc)?.[1];
+  const documented = /```sh\n(env [^`]*?codex --ask-for-approval[\s\S]*?)\n```/.exec(codexDoc)?.[1];
   assert.ok(documented, 'codex.md must document the named launcher command');
   const tokens = documented.replace(/\\\n\s*/g, ' ').replace(/\s*< <private-prompt> > <private-events>$/, '').trim()
     .split(/\s+/).map((token) => token.replace(/^'(.*)'$/, '$1'));
-  assert.deepEqual(tokens, ['codex', ...launchArgs({
+  const codexAt = tokens.indexOf('codex');
+  assert.deepEqual(tokens.slice(0, codexAt), ['env', ...JOB_IDENTITY_ENV.flatMap((name) => ['-u', name]), `${SEAT_ROLE_ENV}=<seat>`]);
+  assert.deepEqual(tokens.slice(codexAt), ['codex', ...launchArgs({
     model: '<launcher-model>', effort: '<launcher-effort>', resultPath: '<private-result>',
   })]);
 });

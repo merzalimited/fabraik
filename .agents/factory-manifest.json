@@ -1809,7 +1809,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "4d6c449cec4ac7d6c1d5fb337d6578342e1fb4f21c13e0d0bf8ac7e2864ac504"
+      "sha256": "43bc1243dfee7b62f28fdf971c20d7fd90536151c92ebc0cf76b07d93185636c"
     },
     {
       "path": "scripts/lib/review-result.mjs",
