@@ -50,12 +50,12 @@ have checked them.
    `npm_config_ignore_scripts=true`, which the owner sets once per machine: for Claude Code as
    `"env": {"npm_config_ignore_scripts": "true"}` in the Home's untracked `settings.local.json` file in its `.claude`
    folder, and for Codex as `shell_environment_policy.set = { npm_config_ignore_scripts = "true" }` in the Home's
-   tracked `config.toml` file in its `.codex` folder, landed through a Home pull request, never edited in place in the Home root. Every command a session or its builders
-   run, scratch scripts and project tests included, inherits it, so npm never lets the project's `prepare` script set
-   `core.hooksPath` in the clone's shared Git configuration. Startup refuses an enrolled job without it; setting it on
-   the startup command line alone protects nothing later, and a session started before it was added restarts before it
-   installs. Startup trusts the clone's configured checkout
-   filters, which can run during restore. On Claude Code the worktree is at the home's
+   tracked `config.toml` file in its `.codex` folder, landed through a Home pull request, never edited in place in the
+   Home root. Every command a session or its builders run, scratch scripts and project tests included, inherits it, so
+   npm never lets the project's `prepare` script set `core.hooksPath` in the clone's shared Git configuration. Startup
+   refuses an enrolled job whose fetched commit tracks a `package.json` anywhere unless it is set; setting it on the
+   startup command line alone protects nothing later, and a session started before it was added restarts before it
+   installs. Startup trusts the clone's configured checkout filters, which can run during restore. On Claude Code the worktree is at the home's
    `worktrees/<project>/<job>`. Work by path and keep the session at the home root. In the main session, before any
    edit, run exactly `git -C <worktree> rev-parse HEAD` as its own command; the guard records the cleanup witness from
    it. On Codex the worktree is at `.claude/worktrees/<job>` inside the listed clone, normally

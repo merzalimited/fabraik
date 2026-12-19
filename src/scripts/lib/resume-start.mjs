@@ -319,7 +319,7 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
         const executable = startupGitExecutable(platform, env, cloneRoots);
         if (!executable) throw new Error(gitVersionRequired);
         const read = (args, childEnv) => {
-          const result = run(executable, args, { cwd: home, env: childEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+          const result = run(executable, args, { cwd: home, env: childEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: INTAKE_MAX_OUTPUT_BYTES });
           return {
             status: result.error ? null : result.status, signal: result.signal,
             stdout: result.stdout ?? '', stderr: result.stderr ?? '',
@@ -361,10 +361,11 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     checkWorktreeDestination(rootFolder, destination, platform);
     if (enrolledClone(clone)) {
       step = 'job environment';
-      const manifest = cloneGit('ls-tree', '--full-tree', '--format=%(objectmode)', commit, '--', 'package.json');
-      requireGitSuccess(manifest);
+      const tracked = cloneGit('ls-tree', '-r', '--full-tree', '--name-only', '-z', commit);
+      requireGitSuccess(tracked);
+      const hasManifest = tracked.stdout.split('\0').some((path) => path === 'package.json' || path.endsWith('/package.json'));
       const switches = Object.entries(env).filter(([key, value]) => value !== '' && npmConfigKey(key) === 'ignore-scripts');
-      if (manifest.stdout.trim() !== '' && (switches.length === 0 || switches.some(([, value]) => value !== 'true'))) {
+      if (hasManifest && (switches.length === 0 || switches.some(([, value]) => value !== 'true'))) {
         return stop(step, `npm_config_ignore_scripts is not true in this job's environment, so npm could run the project's prepare script and set core.hooksPath in ${clone}; add "env": {"npm_config_ignore_scripts": "true"} to the Home's .claude/settings.local.json (Claude Code), or land shell_environment_policy.set = { npm_config_ignore_scripts = "true" } in the Home's .codex/config.toml through a Home pull request (Codex), then start a new session`);
       }
     }
