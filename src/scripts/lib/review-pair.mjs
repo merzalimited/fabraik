@@ -565,7 +565,7 @@ function matchesDirectShellPolicy(config) {
   if (policy.set == null) return true;
   if (Object.getPrototypeOf(policy.set) !== Object.prototype) return false;
   const keys = Object.keys(policy.set);
-  // The one admitted variable only stops npm running package scripts in the reviewer's shell.
+  // The one admitted variable only stops npm running lifecycle scripts, such as prepare, in the reviewer's shell.
   return keys.length === 0 || (keys.length === 1 && keys[0] === 'npm_config_ignore_scripts' && policy.set[keys[0]] === 'true');
 }
 
