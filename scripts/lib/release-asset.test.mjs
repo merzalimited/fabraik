@@ -752,6 +752,46 @@ test('release asset: refuses notes whose front matter is missing, malformed or n
   }
 });
 
+// new behaviour: notes whose first line attempts front matter are refused as front matter, never as the older prose format.
+test('release asset: an attempted front-matter opening is refused as front matter, never as the older prose format', async (t) => {
+  const withHeading = `${NOTES}\n## You must decide\n\n- Old decision.\n`;
+  /** @type {[string, string][]} the case and its notes */
+  const cases = [
+    ['both --- lines carry a trailing space', withHeading.replaceAll('---\n', '--- \n')],
+    ['the first line carries a leading space', ` ${withHeading}`],
+    ['CRLF line endings throughout', withHeading.replaceAll('\n', '\r\n')],
+  ];
+  for (const [name, notes] of cases) {
+    await t.test(name, () => {
+      const revision = withNotes(notes);
+      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: 'malformed release notes docs/releases/v1.0.0.md: the notes open with no front matter' }, notes);
+    });
+  }
+});
+
+// new behaviour: an older prose note may hold a --- line in its body and is still recognised by its opening.
+test('release asset: notes in the older prose format are recognised when their body holds a --- line', () => {
+  const older = '# Fabraik v1.0.0\n\nTag: `v1.0.0`\n\nRequired settings: `none`\n\n---\n\n## You must decide\n\n- Keep customer files.\n\n## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n## Changes\n\n- Fixture change.\n';
+  const revision = withNotes(older);
+  assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: 'malformed release notes docs/releases/v1.0.0.md: the notes are in the older prose format' });
+});
+
+// new behaviour: the front matter holds only fabraikRelease.
+test('release asset: refuses front matter holding a key besides fabraikRelease', async (t) => {
+  const fabraikRelease = { requiredSettings: [], decisions: ['Keep customer files.'], adoptable: [ADOPT] };
+  /** @type {[string, Record<string, unknown>][]} the case and its front matter */
+  const cases = [
+    ['a title key',{ fabraikRelease, title: 'Fabraik' }],
+    ['a nested extra key', { fabraikRelease, extra: { nested: {} } }],
+  ];
+  for (const [name, value] of cases) {
+    await t.test(name, () => {
+      const revision = withNotes(fronted(JSON.stringify(value, null, 2)));
+      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: 'malformed release notes docs/releases/v1.0.0.md: the front matter holds a key besides fabraikRelease' });
+    });
+  }
+});
+
 test('release asset: a replacement object cannot substitute the notes', () => {
   // Distinct notes text, so the replacement touches no blob another test reads.
   const original = NOTES.replace('Keep customer files.', 'Keep the original text.');
