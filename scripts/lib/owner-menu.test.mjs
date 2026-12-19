@@ -36,6 +36,7 @@ import { presentRuntimes } from './runtimes.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const HOOK = join(ROOT, '.claude/hooks/owner-menu.mjs');
+const QUEUE = join(ROOT, '.agents/herdr/fabraik-queue/queue.mjs');
 const COORDINATOR_MODULE = join(ROOT, 'scripts', 'lib', 'coordinator.mjs');
 const ROSTER_MODULE = join(ROOT, 'scripts', 'lib', 'herdr-roster.mjs');
 const withoutClaude = !presentRuntimes(ROOT).includes('claude') && 'the settings file names no claude runtime';
@@ -1298,6 +1299,10 @@ test("ANTI-REGRESSION: a job's hook sets aside a Chief answer that would take it
   }, "the hook takes Chief's answer only within the job's cap");
 });
 
+// An earlier answer of the same job to another ask, as the relay writes it; `fields` override the line.
+const earlierLine = (fx, fields = {}) => chiefLine(fx, { terminal: 't2', repository: fx.main, worktree: fx.worktree, card: CARD, id: 'e'.repeat(32) },
+  chiefDecisions([[PLAN, 'Remove as proposed']]), 'an earlier answer\n', fields);
+
 // Expectations from card #464's first repair plan, R4, which comes from its criteria and its first review's findings: the
 // hook holds every audit line to the schema the queue's `readAudit` applies and compares its own line whole.
 // new behaviour
@@ -1308,9 +1313,6 @@ test("ANTI-REGRESSION: a job's hook sets aside a Chief answer while any audit li
   const MISMATCH = "Chief's answer does not match its audit line";
   // The schema refusal naming the audit's line `n`: the window's opening is line 1.
   const schema = (n) => new RegExp(`^the Chief delegation audit cannot be read: line ${n}: `);
-  // An earlier answer of the same job to another ask, as the relay writes it; `fields` override the line.
-  const earlierLine = (fx, fields = {}) => chiefLine(fx, { terminal: 't2', repository: fx.main, worktree: fx.worktree, card: CARD, id: 'e'.repeat(32) },
-    chiefDecisions([[PLAN, 'Remove as proposed']]), 'an earlier answer\n', fields);
   // Each case: an earlier line written before the answer's own, the override of the answer's own line, and the reasons
   // the hook may give.
   /** @type {Record<string, { earlier?: (fx: ReturnType<typeof menuFixture>) => string, line?: Record<string, unknown>, reasons: (string | RegExp)[] }>} */
@@ -1345,6 +1347,62 @@ test("ANTI-REGRESSION: a job's hook sets aside a Chief answer while any audit li
   }
   assert.deepEqual(outcomes, Object.fromEntries(Object.keys(cases).map((name) => [name, SET_ASIDE])),
     "the hook takes Chief's answer only from an audit that keeps its schema and holds its own line whole");
+});
+
+// A synthetic credential of a shape `redact` replaces, test data only, and the first eight characters of it that `text`
+// holds, if any.
+const SYNTHETIC_CREDENTIAL = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+const credentialPart = (text) => Array.from({ length: SYNTHETIC_CREDENTIAL.length - 7 }, (_, at) => SYNTHETIC_CREDENTIAL.slice(at, at + 8))
+  .find((part) => text.includes(part));
+
+// Expectations from card #464's second repair plan, F1, which comes from its security re-check: a damaged audit line is
+// refused by its line number alone, so none of its own text reaches `rejected.json` or the Queue Inbox, which lists the
+// waiting ask through `queue.mjs menus` with why its hook set the answer aside.
+// new behaviour
+test("ANTI-REGRESSION: a job's hook refuses a damaged audit line without copying its key or text into the rejection or the Queue Inbox", async (t) => {
+  const picks = [[PLAN, 'Park the card']];
+  const prefix = 'the Chief delegation audit cannot be read: line 2: ';
+  const terminals = JSON.stringify([{ address: TERMINAL, report: { state: 'blocked', app: 'claude-code' } }]);
+  /** @type {Record<string, (fx: ReturnType<typeof menuFixture>) => string>} */
+  const cases = {
+    'an earlier line with an extra key naming a credential': (fx) => earlierLine(fx, { [SYNTHETIC_CREDENTIAL]: 'pasted by mistake' }),
+    'an earlier line that is not JSON and holds a credential': () => `${SYNTHETIC_CREDENTIAL} pasted by mistake\n`,
+  };
+  const leaks = (text) => {
+    const part = credentialPart(text);
+    return part === undefined ? 'no part of the credential' : `the credential's ${part} in ${text}`;
+  };
+  /** @type {Record<string, Record<string, string>>} */
+  const outcomes = {};
+  for (const [name, earlier] of Object.entries(cases)) {
+    const fx = menuFixture(t);
+    openChiefWindow(fx);
+    /** @type {{ status: number | null, stdout: string, stderr: string }} */
+    let inbox = { status: null, stdout: '', stderr: 'the Queue Inbox was never read' };
+    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: picks.map(([q]) => q) }), (ask) => [
+      () => {
+        appendFileSync(chiefAuditFile(fx), earlier(fx));
+        chiefPicks(fx, ask.id, picks);
+      },
+      () => (existsSync(fx.file(ask.id, 'answer.json')) ? AGAIN : undefined),
+      () => {
+        inbox = spawnSync(process.execPath, [QUEUE, 'menus', terminals, '--home', fx.home], { encoding: 'utf8' });
+      },
+      tabEnds(fx, ask),
+    ]);
+    const why = setAsideWhy(fx, waited.id);
+    const item = inbox.status === 0 ? JSON.parse(inbox.stdout).items.find((entry) => entry.askId === waited.id) : undefined;
+    outcomes[name] = {
+      hook: waited.result === undefined && !existsSync(fx.file(waited.id, 'taken.json')) && why.startsWith(prefix)
+        ? 'set aside naming line 2, the ask waits' : `result ${JSON.stringify(waited.result)}, set aside: ${why}`,
+      rejection: existsSync(fx.file(waited.id, 'rejected.json')) ? leaks(readFileSync(fx.file(waited.id, 'rejected.json'), 'utf8')) : 'none written',
+      inbox: item?.cause === `the job's hook set it aside: ${why}` ? leaks(`${inbox.stdout}${inbox.stderr}`)
+        : `the Inbox does not show why: exit ${inbox.status}: ${inbox.stdout}${inbox.stderr}`,
+    };
+  }
+  const expected = { hook: 'set aside naming line 2, the ask waits', rejection: 'no part of the credential', inbox: 'no part of the credential' };
+  assert.deepEqual(outcomes, Object.fromEntries(Object.keys(cases).map((name) => [name, expected])),
+    "the hook refuses a damaged audit line by its number alone, and neither its rejection nor the Inbox repeats the line's text");
 });
 
 // existing behaviour
