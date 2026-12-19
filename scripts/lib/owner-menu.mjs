@@ -875,12 +875,18 @@ function auditLines(text) {
 // .agents/herdr/fabraik-queue/queue.mjs, so the hook takes only under a record the relay reads.
 function windowRecord(text) {
   try {
-    const record = JSON.parse(text);
+    let record;
+    try {
+      record = JSON.parse(text);
+    } catch {
+      throw new Error('it is not JSON');
+    }
     if (!isRecord(record)) throw new Error('it is not a JSON object');
-    onlyKeys(record, record.state === 'off' ? [...DELEGATION_KEYS, 'closedAt'] : DELEGATION_KEYS, 'it');
+    const keys = record.state === 'off' ? [...DELEGATION_KEYS, 'closedAt'] : DELEGATION_KEYS;
+    if (Object.keys(record).some((key) => !keys.includes(key))) throw new Error('it holds a key it may not');
     const { chief } = record;
     if (!isRecord(chief)) throw new Error('its chief is missing or invalid');
-    onlyKeys(chief, Object.keys(CHIEF_FIELDS), 'its chief');
+    if (Object.keys(chief).some((key) => !Object.hasOwn(CHIEF_FIELDS, key))) throw new Error('its chief holds a key it may not');
     const valid = {
       format: record.format === 1,
       window: typeof record.window === 'string' && ASK_ID.test(record.window),

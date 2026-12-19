@@ -3003,16 +3003,24 @@ function delegationPaths(home) {
 }
 
 // The delegation record: undefined where none was ever written, or throws why it cannot be read, which reads as off.
+// A refusal names only a field this code defines, never a key or text of the record, which may hold a credential.
 function readDelegation(path) {
   try {
     const stats = lstatSync(path, { throwIfNoEntry: false });
     if (stats === undefined) return undefined;
-    const record = JSON.parse(readMenuFile(path, DELEGATION_RECORD_MAX, singleLinkMenuStats(path, stats)));
+    const text = readMenuFile(path, DELEGATION_RECORD_MAX, singleLinkMenuStats(path, stats));
+    let record;
+    try {
+      record = JSON.parse(text);
+    } catch {
+      throw new Error('it is not JSON');
+    }
     if (!isObject(record)) throw new Error('it is not a JSON object');
-    menuOnlyKeys(record, record.state === 'off' ? [...DELEGATION_KEYS, 'closedAt'] : DELEGATION_KEYS, 'it');
+    const keys = record.state === 'off' ? [...DELEGATION_KEYS, 'closedAt'] : DELEGATION_KEYS;
+    if (Object.keys(record).some((key) => !keys.includes(key))) throw new Error('it holds a key it may not');
     const { chief } = record;
     if (!isObject(chief)) throw new Error('its chief is missing or invalid');
-    menuOnlyKeys(chief, CHIEF_KEYS, 'its chief');
+    if (Object.keys(chief).some((key) => !CHIEF_KEYS.includes(key))) throw new Error('its chief holds a key it may not');
     const valid = {
       format: record.format === 1,
       window: isWindowId(record.window),
