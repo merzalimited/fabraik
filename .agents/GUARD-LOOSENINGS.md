@@ -776,3 +776,11 @@ stand-in under check even where the Home authorizes autoReviewFallback` in `scri
 `ANTI-REGRESSION: owner queue and merge report judge a setting-approved stand-in by the settings they read` and
 `ANTI-REGRESSION: a Home job's setting-approved stand-in holds check whatever the Home's or the clone's policy says` in
 `scripts/lib/owner-queue.test.mjs` pin these bounds. This grants no other permission.
+
+Sixty-third, on card #434 the owner approved that the Herdr direct Codex reviewer's shell check admits an effective
+`shell_environment_policy.set` holding exactly `npm_config_ignore_scripts = "true"`, beside the absent and empty `set` it
+admitted before, so a Home whose Codex configuration turns npm install scripts off keeps its direct reviewer. The variable
+only stops npm running package scripts in the reviewer's shell; `inherit` stays `none`, and any other key, value or
+spelling is still refused. `434 ANTI-REGRESSION: the direct reviewer admits an effective shell policy whose only set is
+npm_config_ignore_scripts = "true", and refuses any other set` in `scripts/lib/review-pair.test.mjs` pins it. This grants
+no other environment variable.

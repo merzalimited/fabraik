@@ -1829,7 +1829,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "8da966d3b29ed29d9029e25a82badd6d2cbe728108f2f5a0b7e66fa60afa9d0f"
+      "sha256": "bd1497ae537f90e03c686223c8483736dc3052ecc26b9c737d02534056ac7f4d"
     },
     {
       "path": "scripts/lib/review-result.mjs",
