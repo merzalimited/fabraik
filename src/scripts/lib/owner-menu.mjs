@@ -26,9 +26,10 @@
 // sent only when the hook writes the result to stdout. Antigravity gets the answer only as a deny whose reason carries it, one
 // JSON value per question, and never an approval, so its own review stays in charge.
 //
-// A Chief answer, `"by": "chief"` with its delegation window's id, is taken only for one fixed Class-B checkpoint
-// (CHIEF_CHECKPOINTS) and only under the queue's write lock, while the window is open, the audit holds its one `answered` line
-// with the SHA-256 of its exact bytes and the job has not spent its one extra pass. Any other Chief answer is set aside.
+// A Chief answer, `"by": "chief"` with its delegation window's id and rationale, is taken only for a Class-B checkpoint
+// (chiefCheckpoint) and only under the queue's write lock, while the window is open, the audit holds its one `answered` line
+// with the SHA-256 of its exact bytes and the decision record this hook computes from the ask and answer, within 2 KiB, and
+// the job has not spent its one extra pass. Any other Chief answer is set aside.
 //
 // Seams: `env` (the marks and HERDR_APP_HOME), `git(args)` (git in the checkout, returning stdout), `hc(args)` and
 // `herdrApp(args)` (resolving `{ code, stdout, stderr }`), `now()` (milliseconds), `sleep(ms)` and `duringTake()`, run under
@@ -84,13 +85,15 @@ const HELD_PREFIXES = {
 const CHIEF_PREFIX = 'Chief, under Class-B delegation: ';
 const EXTRA_PASS = 'B extra pass';
 const EXTRA_PASS_SPENT = "the job's one extra pass is spent";
-// The Class-B checkpoints Chief may answer, each a header and its exact choices. Mirrors CHIEF_CHECKPOINTS in
-// .agents/herdr/fabraik-queue/queue.mjs, which relays the answer by the same table.
-const CHIEF_CHECKPOINTS = {
-  [EXTRA_PASS]: ['Run one more pass', 'Park the card'],
-  'B simplify': ['Remove as proposed', 'Park the card'],
-  'B trade-off': ['Option A', 'Option B'],
-};
+// The exact choices of the `B extra pass` template, the checkpoint kinds each tab of an ordinary Class-B checkpoint is
+// headed with, and the options only the owner picks, refused to Chief on any tab. Mirror LEGACY_CHECKPOINTS' extra-pass row,
+// CHIEF_KINDS and OWNER_ONLY_LABELS in .agents/herdr/fabraik-queue/queue.mjs, which relays the answer by the same verdict.
+const EXTRA_PASS_LABELS = ['Run one more pass', 'Park the card'];
+const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
+const OWNER_ONLY_LABELS = [APPROVE_LABEL, DEFER_LABEL, SETTINGS_LABEL, 'I removed the marker'];
+const RATIONALE_MAX = 300;
+// The queue's limit on one audit line, AUDIT_LINE_MAX in .agents/herdr/fabraik-queue/queue.mjs.
+const AUDIT_LINE_MAX = 2 * 1024;
 // C0, DEL, C1 and the bidirectional controls, which could make a checkpoint read differently from its bytes.
 // eslint-disable-next-line no-control-regex -- matching control characters is this pattern's purpose
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
@@ -285,7 +288,7 @@ async function awaitAnswer(input, context) {
   let checkout = { worktree: input.cwd, git: context.git };
   const deliver = !coordinator && kind === 'question' ? deliverQuestion(toolInput.questions) : undefined;
   // A checkpoint Chief may answer, or a question offering an approval, records its job's own checkout, as a deliver menu does.
-  const checkpoint = !coordinator && kind === 'question' && toolInput.questions.some((q) => Object.hasOwn(CHIEF_CHECKPOINTS, q.header)
+  const checkpoint = !coordinator && kind === 'question' && toolInput.questions.some((q) => q.header === EXTRA_PASS || CHIEF_KINDS.includes(q.header)
     || q.options.some((option) => option.label === DEFER_LABEL || option.label === SETTINGS_LABEL));
   if (deliver?.cause) version = { versionUnread: deliver.cause };
   else if (deliver || checkpoint) {
@@ -695,8 +698,8 @@ function answerRecord(ask, text) {
   return record;
 }
 
-// The keys an answer record of `record`'s source may hold: `keys`, and a Chief answer's window.
-const answerKeys = (record, keys) => (record.by === 'chief' ? [...keys, 'window'] : keys);
+// The keys an answer record of `record`'s source may hold: `keys`, and a Chief answer's window and rationale.
+const answerKeys = (record, keys) => (record.by === 'chief' ? [...keys, 'window', 'rationale'] : keys);
 
 // The decision answer text `text` gives ask `ask`, whose tool call carried `toolInput`, or throws why it is refused.
 function decide(ask, toolInput, text) {
@@ -725,32 +728,51 @@ function decide(ask, toolInput, text) {
 // A repository or worktree path Chief's checkpoint may name: 1 to 200 printable ASCII characters holding no credential.
 const isCheckpointPlace = (value) => typeof value === 'string' && /^[\x20-\x7e]{1,200}$/.test(value) && redact(value) === value;
 
-// The Class-B checkpoint `record` answers for `ask`, `{ checkpoint, label }`, or throws why the ask is Class A and stays the
-// owner's: a job's one single-choice question whose header and exact choices are a CHIEF_CHECKPOINTS row, its text free of
-// credentials and control characters, its card and checkout read and plain, answered by one of its choices and no text.
-// Mirrors `chiefCheckpoint` in .agents/herdr/fabraik-queue/queue.mjs, so the relay and the hook give one verdict.
+// Chief's rationale: 1 to 300 printable characters holding no credential.
+const isRationale = (value) => typeof value === 'string' && [...value].length >= 1 && [...value].length <= RATIONALE_MAX
+  && !CONTROL_CHARACTER.test(value) && redact(value) === value;
+const spendsExtraPass = (decisions) => Array.isArray(decisions) && decisions.some((decision) => isRecord(decision) && decision.header === EXTRA_PASS);
+
+// The decision record Chief's answer `record` gives `ask`, `{ decisions, rationale }`, or throws why the ask is Class A and
+// stays the owner's, or why the answer is refused: a job's question whose every tab is single-choice, its text free of
+// credentials and control characters, and either headed with a CHIEF_KINDS kind with 2 to 4 options or, alone, the exact
+// `B extra pass` template; no tab offers an OWNER_ONLY_LABELS option or ends on an approval line, the ask carries no version,
+// its card and checkout are read and plain; each tab answered by one of its choices and no text, recorded as its header,
+// its options with any descriptions and the choice; and the answer's rationale. Mirrors `checkpointQuestions` and
+// `chiefCheckpoint` in .agents/herdr/fabraik-queue/queue.mjs, so the relay and the hook give one verdict.
 function chiefCheckpoint(ask, record) {
   const classA = (why) => new Error(`Chief answers only a Class-B checkpoint, and ${why}`);
   if (ask.kind !== 'question' || ask.role === 'coordinator') throw classA('this is no job question');
-  if (!Array.isArray(ask.questions) || ask.questions.length !== 1 || ask.questions[0].multiSelect !== false) {
-    throw classA('this ask is not one single-choice question');
+  const { questions } = ask;
+  if (!Array.isArray(questions) || questions.length === 0 || questions.some((q) => q.multiSelect !== false)) {
+    throw classA('a tab of this ask is not single-choice');
   }
-  const [q] = ask.questions;
-  const labels = Object.hasOwn(CHIEF_CHECKPOINTS, q.header) ? CHIEF_CHECKPOINTS[q.header] : undefined;
-  if (labels === undefined || !isDeepStrictEqual(q.options.map((option) => option.label), labels)) {
-    throw classA('its header and choices match no checkpoint template');
-  }
-  const texts = [q.question, q.header, ...q.options.flatMap((option) => [option.label, option.description ?? ''])];
+  const texts = questions.flatMap((q) => [q.question, q.header, ...q.options.flatMap((option) => [option.label, option.description ?? ''])]);
   if (texts.some((value) => typeof value !== 'string' || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
     throw classA('its text holds a credential or a control character');
   }
-  if (!CARD_NUMBER.test(ask.card ?? '') || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree)
-      || ask.repositoryUnread !== undefined || ask.versionUnread !== undefined) {
+  const labels = (q) => q.options.map((option) => option.label);
+  const extraPass = questions.length === 1 && questions[0].header === EXTRA_PASS && isDeepStrictEqual(labels(questions[0]), EXTRA_PASS_LABELS);
+  if (!extraPass && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
+    throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask the extra-pass template alone');
+  }
+  if (questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
+  // The control-character check leaves each question one line, so its last line is the question itself.
+  if (questions.some((q) => q.question.includes('Approval covers')) || ask.version !== undefined || ask.versionUnread !== undefined) {
+    throw classA('it carries an approval line or a version');
+  }
+  if (!CARD_NUMBER.test(ask.card ?? '') || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree) || ask.repositoryUnread !== undefined) {
     throw classA('its card or checkout is unread or not plain');
   }
-  const entry = record.answers[[CODEX_QUESTION, ANTIGRAVITY_QUESTION].includes(ask.toolName) ? q.id : q.question];
-  if (Object.keys(entry).join() !== 'choices' || entry.choices.length !== 1) throw classA('Chief may pick only one of its choices');
-  return { checkpoint: q.header, label: entry.choices[0] };
+  const decisions = questions.map((q) => {
+    const entry = record.answers[[CODEX_QUESTION, ANTIGRAVITY_QUESTION].includes(ask.toolName) ? q.id : q.question];
+    if (Object.keys(entry).join() !== 'choices' || entry.choices.length !== 1) throw classA('Chief may pick only one of its choices');
+    const options = q.options.map(({ label, description }) => ({ label, ...(description !== undefined && { description }) }));
+    return { header: q.header, options, choice: entry.choices[0] };
+  });
+  if (!Object.hasOwn(record, 'rationale')) throw new Error("Chief's answer gives no rationale");
+  if (!isRationale(record.rationale)) throw new Error(`Chief's rationale must be 1 to ${RATIONALE_MAX} printable characters with no credential`);
+  return { decisions, rationale: record.rationale };
 }
 
 // The window record's keys, and its Chief's keys with their checks, as `readDelegation` in
@@ -792,7 +814,8 @@ function windowRecord(text) {
 
 // Takes Chief's answer `record`, whose exact bytes are `bytes`, for `ask` in `folder` of the ask store `store`, under the
 // queue's write lock: the window must be on, unexpired at `now()` and the record's own, the audit must hold one unwithdrawn
-// `answered` line for it with the SHA-256 of `bytes`, the ask must be a Class-B checkpoint and an extra pass the job's first.
+// `answered` line for it with the SHA-256 of `bytes`, the ask must be a Class-B checkpoint whose decision record and rationale,
+// subject and line size match that line as this hook computes them, and an extra pass the job's first.
 // It then runs `duringTake` and writes `taken.json`. Returns false, taking nothing, where the lock stays busy, and throws why
 // the answer is set aside.
 function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = () => {} }) {
@@ -816,13 +839,20 @@ function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = 
     if (!lines.every(isRecord)) throw new Error('the Chief delegation audit holds a line that is no record');
     const withdrawn = (line) => lines.some((other) => other.event === 'withdrawn' && other.window === line.window && other.askId === line.askId);
     const answered = lines.filter((line) => line.event === 'answered' && line.window === record.window && line.askId === ask.id);
-    if (answered.length !== 1 || answered[0].answer !== sha256(bytes) || withdrawn(answered[0])) {
+    const [line] = answered;
+    if (answered.length !== 1 || line.answer !== sha256(bytes) || withdrawn(line)) {
       throw new Error("Chief's answer has no one unwithdrawn audit line holding its hash");
     }
-    // The extra-pass cap, mirroring `extraPassSpent` in .agents/herdr/fabraik-queue/queue.mjs.
-    if (chiefCheckpoint(ask, record).checkpoint === EXTRA_PASS && lines.some((line) => line.event === 'answered'
-        && line.checkpoint === EXTRA_PASS && line.askId !== ask.id && line.repository === ask.repository
-        && line.worktree === ask.worktree && line.card === ask.card && !withdrawn(line))) throw new Error(EXTRA_PASS_SPENT);
+    // The hook's own line for the checked ask and answer, held to the relay's limit and matched field by field.
+    const own = { terminal: ask.terminal, repository: ask.repository, worktree: ask.worktree, card: ask.card, ...chiefCheckpoint(ask, record) };
+    const ownLine = `${JSON.stringify({ format: 1, event: 'answered', window: record.window, at: line.at, askId: ask.id, ...own, answer: line.answer })}\n`;
+    if (Buffer.byteLength(ownLine) > AUDIT_LINE_MAX) throw new Error(`its decision record is over ${AUDIT_LINE_MAX} bytes`);
+    if (Object.keys(own).some((key) => !isDeepStrictEqual(line[key], own[key]))) throw new Error("Chief's answer does not match its audit line");
+    // The extra-pass cap, mirroring `extraPassSpent` in .agents/herdr/fabraik-queue/queue.mjs: a legacy line names its
+    // checkpoint, a decision record its tabs' headers.
+    if (spendsExtraPass(own.decisions) && lines.some((other) => other.event === 'answered'
+        && (other.checkpoint === EXTRA_PASS || spendsExtraPass(other.decisions)) && other.askId !== ask.id && other.repository === ask.repository
+        && other.worktree === ask.worktree && other.card === ask.card && !withdrawn(other))) throw new Error(EXTRA_PASS_SPENT);
     duringTake();
     writeAtomic(join(folder, 'taken.json'), `${JSON.stringify({ takenAt: now() })}\n`);
     return true;
