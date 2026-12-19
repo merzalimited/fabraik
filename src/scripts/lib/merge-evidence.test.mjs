@@ -313,10 +313,12 @@ test("ANTI-REGRESSION: a Home job's wait reasons read its saved review and polic
 
 // ── owner-deferred findings ──────────────────────────────────────────────────
 // The owner's approval of deferred findings is the commit status `fabraik/owner-deferral` on HEAD, whose description
-// names the deferred count and the review fingerprint: the SHA-256 of the write-up from its one `## Review` line through
-// its end, line endings read as line feeds. The gh fake answers `repos/example/project/commits/<sha>/status?per_page=100`
-// per sha, with no status for a sha it holds no reply for. Each expected fingerprint is computed here over the literal
-// suffix `REVIEW_OF(section)` the fixture ends with.
+// names the deferred count and the review fingerprint: the SHA-256 of the write-up's disclosed Failed and Untested lines,
+// each followed by a line feed, and then the write-up from its one `## Review` line through its end, line endings read as
+// line feeds; a write-up disclosing nothing hashes its Review suffix alone. The gh fake answers
+// `repos/example/project/commits/<sha>/status?per_page=100` per sha, with no status for a sha it holds no reply for. Each
+// expected fingerprint is computed here over the disclosed lines written out and the literal suffix `REVIEW_OF(section)`
+// the fixture ends with.
 const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
 const DEFERRAL_ORIGIN = 'https://github.com/example/project.git';
 const DEFERRAL_REPOSITORY = { id: 'R_project', nameWithOwner: 'example/project', defaultBranchRef: { name: 'main' } };
@@ -338,16 +340,18 @@ const statusReply = (sha, statuses, total = statuses.length) => JSON.stringify({
 
 // The held reasons of card 7 whose saved write-up is `saved`, in Herdr mode unless `options` says otherwise, where the
 // status endpoint answers `replies[sha]`, a sha it holds none for answering no status, and `published` answers the
-// pull request snapshot; `calls` records each gh read.
+// pull request snapshot; given `pullBody`, the judgment is of pull request #12 at HEAD, whose published body that is.
+// `calls` records each gh read.
 function deferralFixture(t) {
   const { head, cwd, folder, git } = reviewFolder(t);
   const calls = [];
-  const held = (saved, replies, options = {}, published = /** @type {() => string} */ (() => assert.fail('unexpected pull request read'))) => {
+  const held = (saved, replies, options = {}, published = /** @type {() => string} */ (() => assert.fail('unexpected pull request read')), pullBody) => {
     writeFileSync(join(folder, 'body.md'), saved);
     calls.length = 0;
     return heldReasons(7, cwd, {
       git: (args) => args[0] === 'remote' ? DEFERRAL_ORIGIN : git(args),
       exec: (args) => {
+        if (pullBody !== undefined && args.join(' ') === 'pr view 12 --json body') return JSON.stringify({ body: pullBody });
         if (args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- ${DEFERRAL_ORIGIN}`) {
           calls.push('origin');
           return JSON.stringify(DEFERRAL_REPOSITORY);
@@ -366,7 +370,7 @@ function deferralFixture(t) {
         calls.push(`status ${sha}`);
         return replies[sha] ?? statusReply(sha, []);
       },
-    }, undefined, { level: 'when-needed', marked: false, herdr: true, ...options });
+    }, pullBody === undefined ? undefined : { number: 12, headRefOid: head }, { level: 'when-needed', marked: false, herdr: true, ...options });
   };
   return { head, held, calls };
 }
@@ -851,6 +855,93 @@ test("ANTI-REGRESSION: an owner's deferral approval counts only for the pull req
   await row('a pull request on another base', { nodes: (head) => [carryNode({ head, base: 'develop', events: [forced(world.sha.A)] })] }, /./);
   await row('a pull request at another head', { nodes: () => [carryNode({ head: world.sha.M2, events: [forced(world.sha.A)] })] }, /./);
   await row('a pull request other than the pinned one', { merge: true, nodes: (head) => [carryNode({ number: 13, url: other, head, events: [forced(world.sha.A)] })] }, /./);
+});
+
+// Card #486, acceptance criteria 1 to 3. Oracle: the plan's fixed encoding, where the fingerprint is the SHA-256 of the
+// write-up's disclosed Failed and Untested lines, raw and in body order, a `none` value and an `Untested: run-before-merge`
+// line left out and a blank value kept, joined by line feeds with the Review suffix. Each expected digest is written out
+// here over those literal lines.
+test("ANTI-REGRESSION: an owner's deferral approval clears disclosed Failed and Untested lines only where its fingerprint covers them", async (t) => {
+  const { head, held } = deferralFixture(t);
+  const SAVED = 'the saved write-up';
+  const REVIEWED = REVIEW_OF(DEFERRED_SECTION);
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const disclosing = (body, failed, untested) => edit(edit(body, 'Failed: none', failed), 'Untested: none', untested);
+  const A = disclosing(DEFERRED, ...D);
+  // The status replies at HEAD of the owner's approval of one deferred finding over `lines`, naming the pull request `url`.
+  const approvedOver = (lines, url = CARRY_URL) => ({ [head]: statusReply(head, [approvalAt(url, approvalOf(1, lines.join('\n')))]) });
+  const approvedA = approvedOver([...D, REVIEWED]);
+
+  // existing behaviour: without a covering approval a disclosed line holds, here in Herdr mode with nothing deferred.
+  await t.test('C1: a settled body disclosing Failed and Untested lines, in Herdr mode', () => {
+    assert.deepEqual(held(disclosing(CLEAR, ...D), {}), ['check']);
+  });
+
+  // new behaviour: the approval covering the disclosed lines clears them; one naming another pull request does not.
+  await t.test('C2(a): the saved and published write-up disclosing both lines under its covering approval', () => {
+    assert.deepEqual(held(A, approvedA, {}, undefined, A), []);
+  });
+  await t.test('C2(a) control: the same approval naming pull request 13', () => {
+    assert.deepEqual(held(A, approvedOver([...D, REVIEWED], 'https://github.com/example/project/pull/13'), {}, undefined, A), ['check']);
+  });
+  await t.test('C2(b): before merge, a Failed-only disclosure mirrored in the Decision card with a passed record', () => {
+    // Test 377's snapshot builder is local to it, so this one is written out again.
+    const snapshot = (body) => () => JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequest: {
+      number: 12, body, headRefOid: head, headRefName: 'job/7', baseRefName: 'main', state: 'OPEN', isDraft: false,
+      isCrossRepository: false, headRepository: { id: DEFERRAL_REPOSITORY.id }, isInMergeQueue: false, autoMergeRequest: null,
+    } } } });
+    const failedOnly = edit(DEFERRED, `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
+      [PASSED_SUMMARY, RECEIPT, D[0], `Reviewed commit: ${head}`, 'Untested: none', PASS_LINE(head), '', '<details>',
+        '<summary>Decision card</summary>', '', '**Checks:**', PASSED_SUMMARY, D[0], 'Untested: none', '', '</details>'].join('\n'));
+    assert.deepEqual(held(failedOnly, approvedOver([D[0], D[0], REVIEWED]), { beforeMerge: 12 }, snapshot(failedOnly)), []);
+  });
+
+  // new behaviour: the fingerprint covers the disclosed lines, so an edit to either, or a none becoming a disclosure,
+  // changes it.
+  await t.test('C3: the fingerprint of a write-up disclosing both lines', () => {
+    assert.equal(reviewFingerprint(A, SAVED), fingerprint([...D, REVIEWED].join('\n')));
+  });
+  await t.test('C3: an edit to the Failed text changes the fingerprint', () => {
+    assert.notEqual(reviewFingerprint(edit(A, D[0], 'Failed: lint flake, cause unknown'), SAVED), reviewFingerprint(A, SAVED));
+  });
+  await t.test('C3: an edit to the Untested text changes the fingerprint', () => {
+    assert.notEqual(reviewFingerprint(edit(A, D[1], 'Untested: Windows smoke, follow-up #10'), SAVED), reviewFingerprint(A, SAVED));
+  });
+  await t.test('C3: an Untested none becoming a disclosure changes the fingerprint', () => {
+    assert.notEqual(reviewFingerprint(A, SAVED), reviewFingerprint(edit(A, D[1], 'Untested: none'), SAVED));
+  });
+
+  // new behaviour: the published copy is judged with the saved write-up's approval, so dropping the deferral and the
+  // disclosed lines there holds, though that body is clear on its own.
+  await t.test('C3: a published body dropping the deferral and both disclosed lines', () => {
+    const published = edit(edit(edit(A, DEFERRED_SECTION, deferredSection(0, [])), D[0], 'Failed: none'), D[1], 'Untested: none');
+    assert.deepEqual(held(published, {}, {}, undefined, published), [], 'the published body is clear on its own');
+    assert.deepEqual(held(A, approvedA, {}, undefined, published), ['check']);
+  });
+
+  // new behaviour: the run-before-merge sentinel stays out of the fingerprint and is never cleared as an Untested line,
+  // while a Failed line reading it is an ordinary disclosure; a blank value is never cleared.
+  await t.test('Sentinel: an approved Untested run-before-merge line with no record', () => {
+    const sentinel = edit(A, D[1], 'Untested: run-before-merge');
+    assert.deepEqual(held(sentinel, approvedOver([D[0], REVIEWED])), ['check']);
+  });
+  await t.test('Sentinel: an approved Failed run-before-merge line', () => {
+    const failedSentinel = edit(A, D[0], 'Failed: run-before-merge');
+    assert.deepEqual(held(failedSentinel, approvedOver(['Failed: run-before-merge', D[1], REVIEWED])), []);
+  });
+  await t.test('Blank: an approved blank Failed line', () => {
+    const blank = edit(A, D[0], 'Failed:');
+    assert.deepEqual(held(blank, approvedOver(['Failed:', D[1], REVIEWED])), ['check']);
+  });
+
+  // new behaviour: a disclosed line an HTML comment changes cannot be approved, even where another body line reads as the
+  // masked one does.
+  await t.test('Provenance: a Decision card mirror whose Failed line an HTML comment changes', () => {
+    const commented = edit(DEFERRED, 'Failed: none\nUntested: none', ['Failed: x    ', 'Untested: none', '', '<details>',
+      '<summary>Decision card</summary>', '', 'Failed: x<!--', '-->', 'Untested: none', '', '</details>'].join('\n'));
+    assert.throws(() => reviewFingerprint(commented, SAVED),
+      { message: 'the saved write-up has a Failed or Untested line an HTML comment changes, which an approval cannot cover' });
+  });
 });
 
 test('ANTI-REGRESSION: evidenced Codex fallback clears only the routine review hold', (t) => {

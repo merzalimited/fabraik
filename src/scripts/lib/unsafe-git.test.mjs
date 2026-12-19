@@ -2556,13 +2556,18 @@ test('967 a Herdr publication needs the head its review named', (t) => {
 
 // new behaviour: a Herdr job, under either mark, merges a write-up that defers findings to the owner only where the
 // owner's approval at HEAD, the commit status `fabraik/owner-deferral`, names the deferred count and the review
-// fingerprint of both the saved write-up and the published body: the SHA-256 of each one from its one `## Review` line
-// through its end, computed here over the literal suffix the fixture ends with. A missing approval, one on another
-// head, a published review that differs from the approved one, and an unreadable status reply each refuse; marking
-// ready and a merge deferring nothing read no status. The expected outcomes come from card #213's acceptance
-// criteria 1 and 2.
+// fingerprint of both the saved write-up and the published body: the SHA-256 of each one's disclosed Failed and Untested
+// lines and its text from its one `## Review` line through its end, computed here over those literal lines and the
+// suffix the fixture ends with. A missing approval, one on another head, a published review or disclosed line that
+// differs from the approved one, and an unreadable status reply each refuse; marking ready and a merge deferring nothing
+// read no status. A merge refuses, before any status read, a disclosed line in bodies deferring nothing and a deferring
+// body missing its Failed or Untested line, and refuses an Untested line still reading run-before-merge. The expected
+// outcomes come from card #213's acceptance criteria 1 and 2 and card #486's acceptance criteria 1 to 3.
 test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner's approval of that review at HEAD", (t) => {
   const HOLD = `${PRE_APPROVED}merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD`;
+  const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
+  const SENTINEL = `${PRE_APPROVED}merges nothing while an Untested line still reads run-before-merge`;
+  const LABELS = `${PRE_APPROVED}merges nothing while a body deferring a finding lacks its Failed or Untested line`;
   const UNREADABLE = `the commit status of ${HEAD_COMMIT} is unreadable`;
   const deferredSection = (finding) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '',
     '<details>', '<summary>Review findings</summary>', '', finding, '', '</details>', ''].join('\n');
@@ -2582,6 +2587,16 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
       description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(`## Review\n${section}`).digest('hex')}` },
   ] });
   const approved = { [HEAD_COMMIT]: approval(HEAD_COMMIT) };
+  // Card #486: the approval at HEAD, naming the pinned pull request, of one deferred finding over the disclosed Failed and
+  // Untested lines `disclosed` and the Review suffix, the plan's fixed encoding written out over the literal lines.
+  const approvedOver = (...disclosed) => ({ [HEAD_COMMIT]: JSON.stringify({ sha: HEAD_COMMIT, total_count: 1, statuses: [
+    { context: 'fabraik/owner-deferral', state: 'success', target_url: 'https://github.com/acme/widgets/pull/12',
+      description: `Owner approved 1 deferred finding at review ${createHash('sha256').update([...disclosed, `## Review\n${section}`].join('\n')).digest('hex')}` },
+  ] }) });
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const disclosing = edit(edit(deferred, 'Failed: none', D[0]), 'Untested: none', D[1]);
+  const disclosedApproved = approvedOver(...D);
+  const noneApproved = approvedOver();
   const statusRead = /^gh api repos\/acme\/widgets\/commits\/[0-9a-f]{40}\/status\?per_page=100$/;
   const pinnedMerge = { pinnedPull: PINNED_PULL };
   // Each row: its label, the command, its pull request, the saved write-up, the published body, the status replies, the
@@ -2596,10 +2611,22 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
     ['an unreadable status reply', PINNED_MERGE, pinnedMerge, deferred, deferred, { [HEAD_COMMIT]: 'not JSON' }, 'unreadable', true],
     ['marking ready with no approval', READY, { pinnedPull: { ...PINNED_PULL, isDraft: true } }, deferred, deferred, {}, 'admitted', false],
     ['a merge deferring nothing', PINNED_MERGE, pinnedMerge, CLEAR, CLEAR, {}, 'admitted', false],
+    ['g1: both bodies deferring and disclosing under an approval covering them', PINNED_MERGE, pinnedMerge, disclosing, disclosing, disclosedApproved, 'admitted', true],
+    ['g2: a published Untested line edited after the approval', PINNED_MERGE, pinnedMerge, disclosing,
+      edit(disclosing, D[1], 'Untested: Windows smoke, follow-up #10'), disclosedApproved, 'held', true],
+    ['g3: both bodies disclosing with the deferral dropped to a balanced deferred=0', PINNED_MERGE, pinnedMerge,
+      edit(disclosing, section, ['', REVIEW_LINE, ''].join('\n')), edit(disclosing, section, ['', REVIEW_LINE, ''].join('\n')), disclosedApproved, 'disclosed', false],
+    ['g4: a published Failed none line blanked after the approval', PINNED_MERGE, pinnedMerge, deferred, edit(deferred, 'Failed: none', 'Failed:'), noneApproved, 'held', true],
+    ['g5: both approved bodies reading Untested run-before-merge with no record', PINNED_MERGE, pinnedMerge,
+      edit(deferred, 'Untested: none', 'Untested: run-before-merge'), edit(deferred, 'Untested: none', 'Untested: run-before-merge'), noneApproved, 'sentinel', true],
+    ['g6: a published body deferring a finding without its Untested line', PINNED_MERGE, pinnedMerge, deferred, edit(deferred, 'Untested: none\n', ''), noneApproved, 'labels', false],
   ]);
   const verdict = (reason) => {
     if (reason === '') return 'admitted';
     if (reason === HOLD) return 'held';
+    if (reason === DISCLOSED) return 'disclosed';
+    if (reason === SENTINEL) return 'sentinel';
+    if (reason === LABELS) return 'labels';
     return reason.startsWith(PRE_APPROVED) && reason.includes(UNREADABLE) ? 'unreadable' : reason;
   };
   const actual = {};
