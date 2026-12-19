@@ -656,11 +656,11 @@ export function writeCoordinatedList(home, names, enrolled = false) {
 export const NO_TERMINALS = JSON.stringify({ hidden_finished: 0, machines: [], terminals: [] });
 
 // Herdr 0.1.23, Codex 0.177.4: identity values replaced; keys, missing foreground and status as captured.
-export const CAPTURED_CODEX_0177_WORKING = {
+const CAPTURED_CODEX_0177_WORKING = {
   address: 't5',
   argv: ['codex'],
   cols: 200,
-  created_ms: 1795089982439,
+  created_ms: 1795000000000,
   cwd: '/fixture/home',
   die_with_parent: true,
   exit_code: null,
@@ -680,12 +680,12 @@ export const CAPTURED_CODEX_0177_WORKING = {
   signal: null,
   state: 'live',
   status: { app: 'codex', state: 'working' },
-  status_ms: 1795089982439,
+  status_ms: 1795000000000,
   template: null,
   title: 'fixture-title',
   turn: 0,
 };
-export const CAPTURED_CODEX_0177_WORKING_ROW = {
+const CAPTURED_CODEX_0177_WORKING_ROW = {
   address: 't5',
   agent: 'codex',
   cwd: '/fixture/home',
@@ -696,11 +696,11 @@ export const CAPTURED_CODEX_0177_WORKING_ROW = {
   turn: 0,
   where: 'fixture-where',
 };
-export const CAPTURED_CODEX_0177_DONE = {
+const CAPTURED_CODEX_0177_DONE = {
   address: 't5',
   argv: ['codex'],
   cols: 200,
-  created_ms: 1795089982439,
+  created_ms: 1795000000000,
   cwd: '/fixture/home',
   die_with_parent: true,
   exit_code: null,
@@ -720,12 +720,12 @@ export const CAPTURED_CODEX_0177_DONE = {
   signal: null,
   state: 'live',
   status: { app: 'codex', state: 'done' },
-  status_ms: 1795089982439,
+  status_ms: 1795000000000,
   template: null,
   title: 'fixture-title',
   turn: 1,
 };
-export const CAPTURED_CODEX_0177_DONE_ROW = {
+const CAPTURED_CODEX_0177_DONE_ROW = {
   address: 't5',
   agent: 'codex',
   cwd: '/fixture/home',
@@ -736,6 +736,134 @@ export const CAPTURED_CODEX_0177_DONE_ROW = {
   turn: 1,
   where: 'fixture-where',
 };
+
+// The idle record carries its own capture times: its status time is later than its creation time.
+export const CAPTURED_CODEX_0177_IDLE = {
+  address: 't5',
+  argv: ['codex'],
+  cols: 200,
+  created_ms: 1795000000000,
+  cwd: '/fixture/home',
+  die_with_parent: true,
+  exit_code: null,
+  finished_ms: null,
+  identity: 'fixture-identity',
+  keep: false,
+  labels: {},
+  name: 'fixture-job',
+  notify: false,
+  parent: 't99',
+  pid: 4242,
+  reason: null,
+  reported: true,
+  rm: false,
+  rows: 120,
+  screen: 'exact',
+  signal: null,
+  state: 'live',
+  status: { app: 'codex', state: 'idle' },
+  status_ms: 1795000001000,
+  template: null,
+  title: 'fixture',
+  turn: 0,
+};
+
+// Herdr 0.1.21, Claude Code 2.1.328: identity values replaced; keys, foreground and status as captured.
+const CAPTURED_CLAUDE_2_1_328_DONE = {
+  address: 't5',
+  argv: ['claude', '--model', 'haiku', '--session-id', 'fixture-session-done', 'fixture-prompt'],
+  cols: 200,
+  created_ms: 1795000000000,
+  cwd: '/fixture/home',
+  die_with_parent: false,
+  exit_code: null,
+  finished_ms: null,
+  foreground: { argv: ['/fixture/claude-bin/claude', '--model', 'haiku', '--session-id', 'fixture-session-done', 'fixture-prompt'], cwd: '/fixture/home', name: 'claude', pid: 4243 },
+  identity: 'fixture-identity',
+  keep: true,
+  labels: { 'fabraik.card': 'fixture-card', 'fabraik.role': 'job', 'fabraik.runstart': '2026-01-01T00:00:00Z', 'fabraik.session': 'fixture-session-done', 'herdr.space': 'fixture-space', 'herdr.tab': 'fixture-tab' },
+  name: 'fixture-job',
+  notify: true,
+  parent: 't99',
+  pid: 4243,
+  reason: null,
+  reported: true,
+  rm: false,
+  rows: 120,
+  screen: 'exact',
+  signal: null,
+  state: 'live',
+  status: { app: 'claude-code', state: 'done' },
+  status_ms: 1795000004000,
+  template: null,
+  title: 'fixture-title',
+  turn: 1,
+};
+const CAPTURED_CLAUDE_2_1_328_DONE_ROW = {
+  address: 't5',
+  agent: 'claude-code',
+  cwd: '/fixture/home',
+  name: 'fixture-job',
+  parent: 't99',
+  state: 'live',
+  status: 'done',
+  turn: 1,
+};
+const CAPTURED_CLAUDE_2_1_328_BLOCKED = {
+  address: 't5',
+  argv: ['claude', '--model', 'haiku', '--session-id', 'fixture-session-blocked', 'fixture-prompt'],
+  cols: 200,
+  created_ms: 1795000000000,
+  cwd: '/fixture/home',
+  die_with_parent: false,
+  exit_code: null,
+  finished_ms: null,
+  foreground: { argv: ['/fixture/claude-bin/claude', '--model', 'haiku', '--session-id', 'fixture-session-blocked', 'fixture-prompt'], cwd: '/fixture/home', name: 'claude', pid: 4243 },
+  identity: 'fixture-identity',
+  keep: true,
+  labels: { 'fabraik.role': 'fixture-role', 'herdr.space': 'fixture-space', 'herdr.tab': 'fixture-tab', where: 'fixture-where' },
+  name: 'fixture-job',
+  notify: true,
+  parent: 't99',
+  pid: 4243,
+  reason: null,
+  reported: true,
+  rm: false,
+  rows: 120,
+  screen: 'exact',
+  signal: null,
+  state: 'live',
+  status: { app: 'claude-code', kind: 'question', msg: 'fixture-message', state: 'blocked' },
+  status_ms: 1795000003000,
+  template: null,
+  title: 'fixture-title',
+  turn: 1,
+};
+const CAPTURED_CLAUDE_2_1_328_BLOCKED_ROW = {
+  address: 't5',
+  agent: 'claude-code',
+  cwd: '/fixture/home',
+  name: 'fixture-job',
+  parent: 't99',
+  state: 'live',
+  status: 'blocked',
+  turn: 1,
+  where: 'fixture-where',
+};
+
+/** @typedef {Record<string, unknown> & { status: { state: string, app?: string }, foreground?: { name: string, pid: number } | null }} CapturedDetail */
+// Herdr terminal records captured from real runs, each stamped with the Herdr version, runtime and runtime version it came
+// from: `detail` is the `hc get --json` record and `row` its `hc ls --json` row, undefined where the row was not captured.
+// Sanitized as docs/TESTING-STRATEGY.md "Captured runtime records" says.
+/** @type {{ herdr: string, runtime: 'claude' | 'codex', version: string, detail: CapturedDetail, row?: Record<string, unknown> }[]} */
+export const CAPTURED_RECORDS = [
+  { herdr: '0.1.23', runtime: 'codex', version: '0.177.4', detail: CAPTURED_CODEX_0177_WORKING, row: CAPTURED_CODEX_0177_WORKING_ROW },
+  { herdr: '0.1.23', runtime: 'codex', version: '0.177.4', detail: CAPTURED_CODEX_0177_IDLE },
+  { herdr: '0.1.23', runtime: 'codex', version: '0.177.4', detail: CAPTURED_CODEX_0177_DONE, row: CAPTURED_CODEX_0177_DONE_ROW },
+  { herdr: '0.1.21', runtime: 'claude', version: '2.1.328', detail: CAPTURED_CLAUDE_2_1_328_DONE, row: CAPTURED_CLAUDE_2_1_328_DONE_ROW },
+  { herdr: '0.1.21', runtime: 'claude', version: '2.1.328', detail: CAPTURED_CLAUDE_2_1_328_BLOCKED, row: CAPTURED_CLAUDE_2_1_328_BLOCKED_ROW },
+];
+export const capturedName = ({ herdr, runtime, version, detail }) => `Herdr ${herdr}, ${runtime} ${version}, ${detail.status.state}`;
 
 // A stand-in for the native Codex process proof: it records each call's record address, thread and Codex home, and throws once
 // it has passed `passes` calls.

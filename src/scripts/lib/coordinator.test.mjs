@@ -51,7 +51,7 @@ import { SCRIPTS, COMMAND, OFF_LINUX, OID, settingsText, gitFor, ROOT, space, wi
   WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, BOUND_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord, CAP_LOCK_URL, externalLockProbe, wireFixture,
   DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, DELIVERY_FIELDS, READY, OPEN_PR, deliveryWorld, nodeProcessFixture,
   WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS, codexProcessProof,
-  CAPTURED_CODEX_0177_WORKING, CAPTURED_CODEX_0177_WORKING_ROW, CAPTURED_CODEX_0177_DONE, CAPTURED_CODEX_0177_DONE_ROW } from './coordinator-fixtures.mjs';
+  CAPTURED_RECORDS, capturedName } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
 
 const NO_EXTENSIONLESS_FAKES = process.platform === 'win32' && 'the fixture\'s fake git and hc are extensionless #! scripts on a colon-separated PATH, which Windows cannot run';
@@ -2466,7 +2466,7 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row: Record<string, unknown> }, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, windows?: WindowsSettledJob }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
   processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, windows = {} } = {}) {
@@ -2589,7 +2589,7 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   const jobName = `${folder.slice(0, 32 - '-job-5'.length)}-job-5`;
   const jobLabels = claude ? { ...workflowLabels(pin), 'fabraik.workflow': label, ...(windows.labelCard ? { 'fabraik.card': String(windows.labelCard) } : {}) }
     : { ...codexLabels, 'fabraik.runtime': 'codex', ...(unforegrounded ? { 'fabraik.codexhome': '/fixture/codex-home' } : {}) };
-  job.terminals.push(native ? { ...native.row, address: 't5', name: jobName, parent: 't1', cwd: launchFolder } : { address: 't5', cwd: launchFolder, state: 'live' });
+  job.terminals.push(native?.row ? { ...native.row, address: 't5', name: jobName, parent: 't1', cwd: launchFolder } : { address: 't5', cwd: launchFolder, state: 'live' });
   job.details.t5 = native ? { ...native.detail, address: 't5', name: jobName, parent: 't1', cwd: launchFolder, created_ms: created, keep: true, pid: jobPid, argv, labels: jobLabels }
     : { address: 't5', name: jobName, state: 'live', keep: true, cwd: launchFolder,
       created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: unforegrounded ? null : terminalForeground(),
@@ -2798,14 +2798,19 @@ test('331 a root update holds on a live Codex job Herdr shows with no foreground
   assert.deepStrictEqual({ code: unproven.code, line: unproven.line }, { code: 1, line: unreadJob('Codex process unproven') });
 });
 
-// existing behaviour: a live Codex 0.177 job holds the root on the records Herdr 0.1.23 printed, working or done, foreground omitted
+// existing behaviour: the root update holds on every captured Codex record, working, idle or done. Oracle: the CODEX_HOLDS line of
+// coordinator.mjs's follow-main job judgment. Recurring cost: one settled follow-main fixture per captured Codex record, no network.
 test('443 a root update holds on a live Codex 0.177 job as Herdr prints it, working or done', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  /** @type {[string, Record<string, unknown>, Record<string, unknown>][]} */
-  const records = [['working', CAPTURED_CODEX_0177_WORKING, CAPTURED_CODEX_0177_WORKING_ROW], ['done', CAPTURED_CODEX_0177_DONE, CAPTURED_CODEX_0177_DONE_ROW]];
-  for (const [status, detail, row] of records) {
-    const { code, line } = await settledJobFollow(t, { runtime: 'codex', foreground: 'none', prove: codexProcessProof().prove, native: { detail, row } });
-    assert.deepStrictEqual({ code, line }, { code: 7, line: 'Root update held: the live job in terminal t5 is running: Codex jobs hold the root in this release.' }, status);
+  const CODEX_HELD = { code: 7, line: 'Root update held: the live job in terminal t5 is running: Codex jobs hold the root in this release.' };
+  const ROOT_UPDATE = { 'codex working': CODEX_HELD, 'codex idle': CODEX_HELD, 'codex done': CODEX_HELD };
+  for (const entry of CAPTURED_RECORDS.filter((captured) => captured.runtime === 'codex')) {
+    const name = capturedName(entry);
+    const expected = ROOT_UPDATE[`${entry.runtime} ${entry.detail.status.state}`];
+    assert.ok(expected, `${name}: no expected root-update outcome`);
+    assert.equal('foreground' in entry.detail, false, name);
+    const { code, line } = await settledJobFollow(t, { runtime: 'codex', foreground: 'none', prove: codexProcessProof().prove, native: { detail: entry.detail, row: entry.row } });
+    assert.deepStrictEqual({ code, line }, expected, name);
   }
 });
 
