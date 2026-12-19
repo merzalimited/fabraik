@@ -1,6 +1,6 @@
 // init-project-files.mjs — the machine-read files `fabraik init` writes into a customer repository, each as text.
 //
-// starterSettings: the seat settings file records the settings answers: the sweep, the add-ons, the owner gates, the Herdr
+// starterSettings: the seat settings file records the settings answers: the add-ons, the owner gates, the Herdr
 // coordinator's runtime, a yes to cross-family review and, only with both runtimes cross-checking, the Antigravity reviewer.
 // boardConfigParts / starterBoardConfig: the board configuration module. The two parts surround the project number, so the
 // preflight can recognise a file this command wrote and read its number without running it.
@@ -60,10 +60,10 @@ export function mergeCodexCompaction(text) {
   }
 }
 
-/** @param {{ runtimes: readonly string[], greptile: unknown, herdr: unknown, docSweep: unknown, docsSite?: unknown, crossFamilyReview?: unknown, gemini?: unknown, coordinator?: unknown, waitForOwner?: unknown, planApproval?: unknown }} answers */
-export function starterSettings({ runtimes, greptile, herdr, docSweep, docsSite, crossFamilyReview, gemini, coordinator, waitForOwner, planApproval }) {
+/** @param {{ runtimes: readonly string[], greptile: unknown, herdr: unknown, docsSite?: unknown, crossFamilyReview?: unknown, gemini?: unknown, coordinator?: unknown, waitForOwner?: unknown, planApproval?: unknown }} answers */
+export function starterSettings({ runtimes, greptile, herdr, docsSite, crossFamilyReview, gemini, coordinator, waitForOwner, planApproval }) {
   return `${JSON.stringify({
-    version: 1, runtimes, seats: {}, greptile, herdr, docSweep,
+    version: 1, runtimes, seats: {}, greptile, herdr,
     ...(docsSite === 'off' ? {} : { docsSite }),
     ...(crossFamilyReview === true ? { crossFamilyReview } : {}),
     planApproval, waitForOwner,
@@ -124,7 +124,6 @@ export function activatesHooks(script) {
 }
 
 const LINT_PACKAGES = ['@eslint/js', 'eslint', 'globals'];
-const SWEEP_PACKAGES = ['htmlparser2', 'mdast-util-from-markdown', 'mdast-util-gfm', 'micromark-extension-gfm', 'nunjucks'];
 // Each script a customer receives, by the script of this repository that holds its direct command: the public names of
 // the first and last run this repository's own composer.
 const COPIED_SCRIPTS = { 'lint:docs': 'tree:lint:docs', prepare: 'prepare', test: 'test', 'test:scripts': 'tree:test:scripts' };
@@ -133,10 +132,10 @@ const COPIED_SCRIPTS = { 'lint:docs': 'tree:lint:docs', prepare: 'prepare', test
 const scriptsOf = (sourcePackage, runtimes) => ({ lint: lintScript(runtimes), ...Object.fromEntries(Object.entries(COPIED_SCRIPTS).map(([script, held]) => [script, sourcePackage.scripts[held]])) });
 
 /**
- * @param {{ engines: { node: string }, scripts: Record<string, string>, dependencies: Record<string, string>, devDependencies: Record<string, string> }} sourcePackage
- * @param {{ repository: string, runtimes: readonly string[], docSweep?: unknown }} answers
+ * @param {{ engines: { node: string }, scripts: Record<string, string>, devDependencies: Record<string, string> }} sourcePackage
+ * @param {{ repository: string, runtimes: readonly string[] }} answers
  */
-export function starterPackage(sourcePackage, { repository, runtimes, docSweep }) {
+export function starterPackage(sourcePackage, { repository, runtimes }) {
   const name = repository.toLowerCase();
   const devDependencies = Object.fromEntries(LINT_PACKAGES.map((pkg) => [pkg, sourcePackage.devDependencies[pkg]]));
   return `${JSON.stringify({
@@ -144,7 +143,6 @@ export function starterPackage(sourcePackage, { repository, runtimes, docSweep }
     private: true,
     engines: { node: sourcePackage.engines.node },
     scripts: scriptsOf(sourcePackage, runtimes),
-    ...(docSweep ? { dependencies: Object.fromEntries(SWEEP_PACKAGES.map((pkg) => [pkg, sourcePackage.dependencies[pkg]])) } : {}),
     devDependencies,
   }, null, 2)}\n`;
 }
@@ -154,13 +152,11 @@ const refuse = (reason) => new Error(`package.json: ${reason}`);
 const indentOf = (text) => text.match(/^([ \t]+)\S/m)?.[1] ?? '  ';
 
 // Adds what is missing and never rewrites what exists. `kept` lists each existing value that differs from what this
-// command would write, as { key, value, expected }, except that with the sweep on a differing pin of the four guard
-// parsers is refused, since the sweep-scope check's four parsers are pinned at the versions it was tested with; `nunjucks`,
-// loaded only for a Content-only Markdown table and version-checked there, is kept with a notice. A missing `@eslint/js` is added at the value the target holds for
+// command would write, as { key, value, expected }. A missing `@eslint/js` is added at the value the target holds for
 // `eslint`, since every eslint release needs the `@eslint/js` of its own version; an `eslint` value with a `:` or `/`, a
 // leading `.`, or an archive ending (`.tgz`, `.tar.gz`, `.tar`) names a source (an alias, a file, a workspace, an address,
 // a GitHub shorthand, an archive, a dot folder) and is no version, so it is refused.
-export function mergePackage(text, sourcePackage, runtimes, docSweep) {
+export function mergePackage(text, sourcePackage, runtimes) {
   let pkg;
   try {
     pkg = JSON.parse(text);
@@ -173,21 +169,6 @@ export function mergePackage(text, sourcePackage, runtimes, docSweep) {
   }
   if (pkg.scripts && 'prepare' in pkg.scripts && !activatesHooks(pkg.scripts.prepare)) {
     throw refuse(`its "prepare" script is ${JSON.stringify(pkg.scripts.prepare)}, which does not turn the git hooks on, so nothing was written. The installed test runs \`npm run prepare\` in a repository that holds only package.json, so "prepare" must be one of these two lines: "${BARE_PREPARE}" or "${STOCK_PREPARE}". Make "prepare" one of them and move the other work of that script to a script of another name.`);
-  }
-
-  if (docSweep) {
-    for (const name of SWEEP_PACKAGES) {
-      if (pkg.devDependencies?.[name] !== undefined && pkg.dependencies?.[name] === undefined) {
-        throw refuse(`"${name}" is under "devDependencies", and the sweep-scope workflow installs only "dependencies" with npm ci --omit=dev, so nothing was written. Move it to "dependencies" and run again.`);
-      }
-    }
-    for (const name of SWEEP_PACKAGES.filter((pkgName) => pkgName !== 'nunjucks')) {
-      const held = pkg.dependencies?.[name];
-      const expected = sourcePackage.dependencies[name];
-      if (held !== undefined && held !== expected) {
-        throw refuse(`"${name}" is ${JSON.stringify(held)}, and the sweep-scope check's four parsers are pinned at the versions it was tested with, so nothing was written. Set "${name}" to ${JSON.stringify(expected)} under "dependencies" and run again.`);
-      }
-    }
   }
 
   const eslintKept = pkg.devDependencies?.eslint ?? pkg.dependencies?.eslint;
@@ -205,7 +186,6 @@ export function mergePackage(text, sourcePackage, runtimes, docSweep) {
       expected: sourcePackage.devDependencies[name],
       addedValue: name === '@eslint/js' ? eslintKept : undefined,
     })),
-    ...(docSweep ? SWEEP_PACKAGES.map((name) => ({ homes: ['dependencies'], name, expected: sourcePackage.dependencies[name] })) : []),
   ];
   const kept = [];
   let added = false;

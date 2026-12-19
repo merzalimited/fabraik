@@ -9,7 +9,7 @@ import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, gitRunFai
 import { STARTER_MARKER, starterPages } from './init-documents.mjs';
 import { sameDirectory, sameEntries } from './init.mjs';
 import { MANUAL_LIMIT } from '../../src/scripts/lib/repository-shape.mjs';
-import { SETTINGS_PATH, checkContained, kindOf, readSettingsFile, treeSettings } from '../../src/scripts/lib/runtimes.mjs';
+import { checkContained, kindOf, readSettingsFile } from '../../src/scripts/lib/runtimes.mjs';
 
 export function readRegular(target, path) {
   checkContained(target, path);
@@ -165,12 +165,7 @@ export async function runCheck({ target, from, exec, log, env = {}, platform = p
     else log(`${category}: healthy; no action needed`);
   };
   const blanks = [];
-  let settings;
-  try { settings = treeSettings(root); } catch (error) {
-    unavailable = true;
-    blanks.push(`${quote(SETTINGS_PATH)} unreadable (${quote(/** @type {Error} */ (error).message)}), so the documentation format pages could not be judged; put the settings file right`);
-  }
-  for (const path of starterPages(root, settings?.docSweep)) {
+  for (const path of starterPages(root)) {
     try {
       if (readRegular(root, path).toString('utf8').includes(STARTER_MARKER)) blanks.push(`${quote(path)} is still a blank starter; complete its repository-specific instructions and remove the starter marker`);
     } catch (error) { unavailable = true; blanks.push(`${quote(path)} missing or unreadable (${quote(/** @type {Error} */ (error).message)}); restore or complete this customer-owned document`); }

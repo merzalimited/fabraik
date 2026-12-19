@@ -335,7 +335,7 @@ if (args[0] === 'release') attestRelease(args); else if (!Object.hasOwn(replies,
   assert.match(forgedWitness.join('\n'), /seatDefaults differs from trusted rendering witnesses/);
 });
 
-test('check judges a documentation format page only where the sweep is on and the page exists, and reports an unreadable settings file as unavailable', async (t) => {
+test('check judges a documentation format page wherever the page exists', async (t) => {
   const { runCheck } = await import('./fabraik-check.mjs');
   const { target, put, fixture } = installation(t);
   for (const path of ['docs/ARCHITECTURE.md', 'docs/TOURS.md']) put(path, '# Completed customer document\n');
@@ -346,29 +346,17 @@ test('check judges a documentation format page only where the sweep is on and th
     return { status, blanks: lines.filter((line) => line.startsWith('blanks:')).join('\n') };
   };
   const removePages = () => { for (const path of FORMAT_PAGES) rmSync(join(target, path), { force: true }); };
-  const settings = (docSweep) => put('.agents/factory-settings.json', JSON.stringify({ version: 1, ...(docSweep === undefined ? {} : { docSweep }), seats: {} }));
-  // No docSweep key counts as the sweep on: the one blank page is reported and the completed pages are not.
+  // The one blank page is reported and the completed pages are not.
   let seen = await run();
   assert.equal(seen.status, 1);
   assert.match(seen.blanks, /^blanks: "docs\/DIAGRAMS\.md" is still a blank starter; complete/);
   assert.doesNotMatch(seen.blanks, /ARCHITECTURE|TOURS/);
-  // An absent page is not a blank and does not make the check unavailable, with no key or with true.
+  // An absent page is not a blank and does not make the check unavailable.
   removePages();
   seen = await run();
   assert.equal(seen.status, 0);
   assert.match(seen.blanks, /^blanks: healthy/);
-  settings(true);
-  seen = await run();
-  assert.equal(seen.status, 0);
-  assert.match(seen.blanks, /^blanks: healthy/);
-  // With the sweep off a blank page is not judged.
-  settings(false);
-  put('docs/DIAGRAMS.md', `# Diagrams\n${STARTER_MARKER}\n`);
-  seen = await run();
-  assert.equal(seen.status, 0);
-  assert.match(seen.blanks, /^blanks: healthy/);
   // A completed page is healthy.
-  settings(true);
   put('docs/DIAGRAMS.md', '# Completed customer document\n');
   seen = await run();
   assert.equal(seen.status, 0);
@@ -393,11 +381,6 @@ test('check judges a documentation format page only where the sweep is on and th
   assert.match(seen.blanks, /^blanks: "docs\/TOURS\.md" missing or unreadable \(.*(ENOTDIR|not a directory).*\); restore or complete this customer-owned document/m);
   assert.match(seen.blanks, /^blanks: "docs\/DIAGRAMS\.md" missing or unreadable \(.*(ENOTDIR|not a directory).*\); restore or complete this customer-owned document/m);
   assert.doesNotMatch(seen.blanks, /factory-settings|could not be judged/);
-  put('.agents/factory-settings.json', '{');
-  seen = await run();
-  assert.equal(seen.status, 4);
-  assert.match(seen.blanks, /^blanks: ".agents\/factory-settings\.json" unreadable \(.*\), so the documentation format pages could not be judged; put the settings file right/);
-  assert.doesNotMatch(seen.blanks, /healthy/);
 });
 
 test('check never reports unavailable release lag as zero', async (t) => {
@@ -2902,7 +2885,7 @@ const initRelease = (change = () => {}) => releaseFixture((payload) => {
 // own target repository.
 const INIT_PACKAGE = `${JSON.stringify({ name: 'fixture-workflow', private: true, engines: { node: '>=20.19.0' }, scripts: { 'lint:docs': 'node scripts/gates/candidate.mjs run lint:docs', prepare: 'git config core.hooksPath .githooks || true', test: 'npm run test:scripts', 'test:scripts': 'node scripts/gates/candidate.mjs run test:scripts', 'tree:lint:docs': 'node scripts/doc-lint.mjs', 'tree:test:scripts': 'node --test "scripts/lib/*.test.mjs"' }, devDependencies: { '@eslint/js': '^10.0.1', eslint: '^10.5.0', globals: '^17.6.0' } }, null, 2)}\n`;
 // The board is an existing GitHub Project, so an install reads it with one graphql call that initFrom answers; every other gh call is a release call.
-const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
+const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' }, 'answers');
 function taggedSource(t, tags, release = initRelease()) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-release-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -3039,7 +3022,7 @@ test('a fresh install refuses a tagged copy that differs from its published rele
 test('a fresh install proves its release before it creates a board: a tagged copy that cannot be proven reaches no board call', async (t) => {
   const published = 'console.log("published fixture");\n';
   const differing = initRelease((payload) => { payload.files[1].base64 = Buffer.from(published).toString('base64'); payload.manifest.entries[1].sha256 = hash(published); });
-  const creating = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
+  const creating = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' }, 'answers');
   const fx = taggedSource(t, [TAG]);
   const before = snapshot(fx.target);
   const refused = await initFrom(fx, transport(differing, fx.commit).exec, creating);
@@ -3166,13 +3149,12 @@ async function checkedDrift(target, exec) {
   return { status, drift, output: lines.join('\n') };
 }
 
-test('update applies changed runtimes, greptile, herdr and docSweep settings at the installed and a newer release, and check fails before and passes after each update', async (t) => {
+test('update applies changed runtimes, greptile and herdr settings at the installed and a newer release, and check fails before and passes after each update', async (t) => {
   const { runUpdate } = await import('./fabraik-update.mjs');
   const claude = '.claude/agents/builder.md'; const claudeBytes = '---\nmodel: sonnet\n---\nBuild the approved plan.\n';
   const greptile = '.agents/skills/greptile/SKILL.md'; const addon = '# Synthetic optional add-on\n';
   const herdr = ['.agents/skills/herdr-setup/SKILL.md', '.claude/skills/herdr-setup/SKILL.md']; const herdrBytes = '# Synthetic Herdr add-on\n';
-  const sweep = 'scripts/sweep-scope-check.mjs'; const sweepBytes = 'console.log("sweep fixture");\n';
-  const main = updateInstallation(t, { settings: { version: 1, seats: {}, greptile: false }, extra: { [claude]: claudeBytes, [greptile]: addon, ...Object.fromEntries(herdr.map((path) => [path, herdrBytes])), [sweep]: sweepBytes } });
+  const main = updateInstallation(t, { settings: { version: 1, seats: {}, greptile: false }, extra: { [claude]: claudeBytes, [greptile]: addon, ...Object.fromEntries(herdr.map((path) => [path, herdrBytes])) } });
   // The updated target is a linked worktree of the main checkout, as a job worktree is, so the line must name the main checkout.
   const linked = `${main.target}-linked`; t.after(() => rmSync(linked, { recursive: true, force: true }));
   gitAt(main.target, 'worktree', 'add', '--quiet', '--detach', linked);
@@ -3183,9 +3165,9 @@ test('update applies changed runtimes, greptile, herdr and docSweep settings at 
   const checked = (exec) => checkedDrift(f.target, exec);
   const absent = (path) => lstatSync(join(f.target, path), { throwIfNoEntry: false });
   const text = (path) => readFileSync(join(f.target, path), 'utf8');
-  const toggled = [greptile, ...herdr, SEAT_PATH, sweep].sort();
-  // Step 1, the installed release: claude only, both add-ons on, the sweep off. The one-release catalog leaves no lag after the update.
-  setSettings({ version: 1, seats: {}, runtimes: ['claude'], greptile: true, herdr: true, docSweep: false });
+  const toggled = [greptile, ...herdr, SEAT_PATH].sort();
+  // Step 1, the installed release: claude only, both add-ons on. The one-release catalog leaves no lag after the update.
+  setSettings({ version: 1, seats: {}, runtimes: ['claude'], greptile: true, herdr: true });
   const sameTag = fixtureExec({ ...f.replies, [`repos/${CANONICAL}/releases?per_page=100`]: JSON.stringify([[f.previous.metadata]]) });
   let seen = await checked(sameTag);
   assert.equal(seen.status, 1, seen.output); assert.deepEqual(seen.drift, toggled);
@@ -3196,7 +3178,7 @@ test('update applies changed runtimes, greptile, herdr and docSweep settings at 
   assert.equal(firstCalls.includes(`repos/${CANONICAL}/releases?per_page=100`), false);
   assert.equal(lines.at(-1), owed); assert.notEqual(realpathSync(f.target), realpathSync(main.target));
   assert.deepEqual(changedPaths(before, snapshot(f.target)), toggled);
-  assert.equal(text(greptile), addon); assert.equal(absent(SEAT_PATH), undefined); assert.equal(absent(sweep), undefined);
+  assert.equal(text(greptile), addon); assert.equal(absent(SEAT_PATH), undefined);
   for (const path of herdr) assert.equal(text(path), herdrBytes);
   assert.deepEqual(JSON.parse(text(MANIFEST_PATH)), { canonical: CANONICAL, release: { tag: TAG, id: 10, assetId: 100, digest: f.previous.metadata.assets[0].digest }, entries: f.previous.payload.manifest.entries });
   seen = await checked(sameTag);
@@ -3210,7 +3192,7 @@ test('update applies changed runtimes, greptile, herdr and docSweep settings at 
   assert.equal(noopCalls.includes(`repos/${CANONICAL}/releases?per_page=100`), false);
   assert.match(lines.at(-2), /verified no-op/); assert.equal(lines.at(-1), owed);
   assert.deepEqual(snapshot(f.target), before);
-  // Step 2, a newer release: both runtimes and the sweep back on, both add-ons off.
+  // Step 2, a newer release: both runtimes on, both add-ons off.
   setSettings({ version: 1, seats: {}, greptile: false, herdr: false });
   const newer = fixtureExec(f.replies);
   seen = await checked(newer);
@@ -3218,10 +3200,10 @@ test('update applies changed runtimes, greptile, herdr and docSweep settings at 
   before = snapshot(f.target); lines = [];
   assert.equal(await runUpdate({ target: f.target, source, tag: NEXT_TAG, exec: newer, log: (line) => lines.push(line) }), 0, lines.join('\n'));
   assert.doesNotMatch(lines.join('\n'), /Herdr setup/);
-  assert.deepEqual(changedPaths(before, snapshot(f.target)), ['.githooks/fixture', greptile, ...herdr, 'AGENTS.md', SEAT_PATH, sweep, 'shared/new.txt', 'shared/retired.txt', '.codex/config.toml'].sort());
+  assert.deepEqual(changedPaths(before, snapshot(f.target)), ['.githooks/fixture', greptile, ...herdr, 'AGENTS.md', SEAT_PATH, 'shared/new.txt', 'shared/retired.txt', '.codex/config.toml'].sort());
   assert.equal(absent(greptile), undefined); assert.equal(absent('shared/retired.txt'), undefined);
   for (const path of herdr) assert.equal(absent(path), undefined);
-  assert.equal(text(SEAT_PATH), NEW_SEAT); assert.equal(text(sweep), sweepBytes); assert.equal(text('shared/new.txt'), 'New shared bytes.\n');
+  assert.equal(text(SEAT_PATH), NEW_SEAT); assert.equal(text('shared/new.txt'), 'New shared bytes.\n');
   assert.equal(text('.githooks/fixture'), NEW_HOOK);
   assert.equal(text('AGENTS.md'), `# Adopter synthetic fixture\n${REGION_START}\nNext shared rules.\n${REGION_END}\nAdopter product tail.\n`);
   assert.deepEqual(JSON.parse(text(MANIFEST_PATH)).release, { tag: NEXT_TAG, id: 20, assetId: 200, digest: f.next.metadata.assets[0].digest });

@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "fc68fe8049b4f717c84071db5346743c2efb7f626f85ab96bc30fe5345a30919"
+      "sha256": "33ccb694ba698b4bdb9bfa6e707be6ad44442f7fad788bc60a21886b4704f89e"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "b9f98f34b49ac5f874872c7d636aebb06992e7e3bbe50e7d11ce5e030a954340"
+      "sha256": "8813d412045645d99e7bb5f19b524b0f623278a8b6632365be1b6e895cdc79a5"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -1617,11 +1617,11 @@
     },
     {
       "path": "scripts/lib/factory-sync.mjs",
-      "sha256": "254c7d769253353e49b4ec1b0305498e2616c85bb7ea3c3758fefe52f8a6211f"
+      "sha256": "3e1cce71cdd03056bb708ca9739745a2c2368496cb854847c79a77b1c2a03b47"
     },
     {
       "path": "scripts/lib/factory-sync.test.mjs",
-      "sha256": "b4101835615aac22082f2f5264b66db3ab2806d0578ca8a4f7fce8c5eecfb07b"
+      "sha256": "365db966ce1596c1b9c2bd25ee00f2d274397312989131880c7ecd5677fa4c92"
     },
     {
       "path": "scripts/lib/fake-gh.mjs",
@@ -1657,7 +1657,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "5314cb00cf32a2ec6b5f8cfa3586cdc36530f79e5cb67d9ee059dfab2fbd5953"
+      "sha256": "cdedc826d9f9106b82948387ddf25a1da8348b4ce3df20de7961f833a3dc81bc"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1861,19 +1861,19 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "8078e0b6e1a3dbfab62dfa71315145ee26e7385890a4f3adf542ca3bba1bf3a2"
+      "sha256": "9c1c90ba14959d3259b04e617a31955253741240477db1a88e040ab2497e804b"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "50173bc7365e6238dee46f524293538a0e34eb25dbcb28a981a51188108a9d8f"
+      "sha256": "98064c721f071839cfe7a330b1a170a1224f42af00bb31062b775fb9e001ac0d"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
-      "sha256": "dab52abbe82069274313ea59b51722839c0c3ab04c9a37d87f94317823c18cc7"
+      "sha256": "e2be60d5fc43d7edeafb4bddd412b57eddc4fe431e0e08c5539340d784c8be83"
     },
     {
       "path": "scripts/lib/seat-settings.test.mjs",
-      "sha256": "e852742df99cbcce98028832d3f371b0527ebbf1033ec3bb5d58dce055335e1d"
+      "sha256": "66c9f7f09bd196c8c1681feb13c3ebcd3b17d619350712ee0c8c74cfdab4cf17"
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
@@ -1881,7 +1881,7 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "e903e8ef34a07064bac4f9074d77b9cf0cb3ae69684fad892f7c3ed40a5799e6"
+      "sha256": "8957a213a096840eed51de4d2750bbd843688df1755ca0e739c6d1cc5fece7b7"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
@@ -1889,7 +1889,7 @@
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "df39b81ef1504a53dcadb8b795e1abbb529516fbfe012690aea3b73fb7ad7782"
+      "sha256": "8bb2d4e9713798de4bef01d52f1db31a6719041fb229343689e912fb535d9c23"
     },
     {
       "path": "scripts/lib/settings.test.mjs",
@@ -1945,7 +1945,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "390d2d2e3244f0929f2f8e0117877c6a38c3bd6f6fec914980bc8dbec94173a7"
+      "sha256": "891c18d5cf159f022005d8461f1d9d42984ba0bd64b8188dd416b10ca10598c9"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

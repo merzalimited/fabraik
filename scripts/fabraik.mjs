@@ -129,7 +129,6 @@ async function readUpdateAnswers(missing) {
   const questions = {
     runtimes: 'Which runtimes should this repository use? Enter ["claude"], ["codex"] or ["claude","codex"]: ',
     greptile: 'Enable the Greptile add-on? Enter true or false: ',
-    docSweep: 'Enable the documentation sweep? Enter true or false: ',
     planApproval: 'Require owner approval before building a plan? Enter true or false: ',
   };
   try {

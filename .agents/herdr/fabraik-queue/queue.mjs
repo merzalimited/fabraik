@@ -1598,9 +1598,9 @@ const SAVED = /^Saved to main as ([0-9a-f]{40}|[0-9a-f]{64})$/;
 const UNDO_HINT = 'Undo the tightening with: node scripts/settings.mjs undo ';
 const COMMIT_OPERAND = /^[0-9a-f]{40}$/;
 const MODEL_OPERAND = /^[A-Za-z][A-Za-z0-9.-]*$/;
-// The ten settings the panel reads and offers, and the four of them a `main` save takes; the settings reader's `status`
+// The nine settings the panel reads and offers, and the four of them a `main` save takes; the settings reader's `status`
 // prints a pull request's change in the same keys, and the panel draws no other.
-const PANEL_KEYS = ['waitForOwner', 'planApproval', 'claudeReviewFallback', 'supplementalReviewer', 'greptile', 'herdr', 'docSweep', 'docsSite',
+const PANEL_KEYS = ['waitForOwner', 'planApproval', 'claudeReviewFallback', 'supplementalReviewer', 'greptile', 'herdr', 'docsSite',
   'crossFamilyReview', 'runtimes'];
 const SAVE_KEYS = PANEL_KEYS.slice(0, 4);
 const CHOICE_DIRECTIONS = ['tighten', 'loosen', 'change', null];
@@ -1682,7 +1682,6 @@ const PANEL_VALUE = {
   supplementalReviewer: isReviewer,
   greptile: isFlag,
   herdr: isFlag,
-  docSweep: isFlag,
   docsSite: (value) => DOCS_LEVELS.includes(value),
   crossFamilyReview: isFlag,
   runtimes: (value) => listOf(value, (runtime) => ['claude', 'codex'].includes(runtime)) && value.length > 0 && new Set(value).size === value.length,
@@ -1950,7 +1949,6 @@ const PROJECT_VALUES = {
   runtimes: mapped({ claude: '["claude"]', codex: '["codex"]', 'claude,codex': '["claude","codex"]' }),
   herdr: oneOf('true', 'false'),
   greptile: oneOf('true', 'false'),
-  docSweep: oneOf('true', 'false'),
   docsSite: oneOf(...DOCS_LEVELS),
   crossFamilyReview: mapped({ true: 'true', false: 'default' }),
 };

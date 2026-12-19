@@ -610,14 +610,12 @@ test('documentation verdict preserves runtime resolution and omitted manual read
   ]);
 });
 
-test('documentation verdict preserves sweep resolution settings', () => {
+test('documentation verdict reports a sweep path the tree does not hold', () => {
   const contents = {
     ...SCAN_SET_SEEDS,
-    '.agents/factory-settings.json': '{"version":1,"docSweep":false,"seats":{}}\n',
+    '.agents/factory-settings.json': '{"version":1,"seats":{}}\n',
     'docs/cite.md': 'The sweep runs by `docs/DOC-SWEEP.md` and [triage](SWEEP-TRIAGE.md), checked by `scripts/sweep-scope-check.mjs`.\n',
   };
-  assert.deepEqual(fixtureVerdict(contents), { errors: [], advisories: [] });
-  contents['.agents/factory-settings.json'] = '{"version":1,"seats":{}}\n';
   assert.deepEqual(fixtureVerdict(contents).errors, [
     'docs/cite.md:1 — dangling path ref: `docs/DOC-SWEEP.md` does not exist',
     'docs/cite.md:1 — dangling path ref: `scripts/sweep-scope-check.mjs` does not exist',
@@ -716,7 +714,7 @@ test('documentation verdict reports every blocking scan and advisory', () => {
   };
   assert.deepEqual(docLintVerdict({
     files: Object.keys(files), read: (rel) => files[rel],
-    settings: { runtimes: ['claude', 'codex'], greptile: false, docSweep: true },
+    settings: { runtimes: ['claude', 'codex'], greptile: false },
   }), {
     errors: [
       'docs/report.md:1 — dangling path ref: `docs/missing.md` does not exist',

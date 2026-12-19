@@ -107,19 +107,26 @@ function settingsValue(held) {
   const { seats: overrides, ...values } = parseSettings(text, SETTINGS_PATH);
   return { ...values, overrides, raw: text === undefined ? undefined : JSON.parse(text) };
 }
+// The documentation sweep's six files and the documentation standard, which a release that shipped the sweep left out
+// of a tree whose settings held docSweep false; that release's manifest lists SWEEP_WITNESS.
+const SWEEP_OMISSIONS = ['.github/workflows/sweep-scope.yml', 'scripts/lib/sweep-scope-corpus.mjs', 'scripts/lib/sweep-scope-evaluate.mjs', 'scripts/lib/sweep-scope.mjs', 'scripts/lib/sweep-scope.test.mjs', 'scripts/sweep-scope-check.mjs', 'docs/DOCUMENTATION-STANDARD.md'];
+const SWEEP_WITNESS = 'scripts/sweep-scope-check.mjs';
 // The committed settings alone may still hold the retired workflowGuides key: it proves which guides the release being
-// replaced left out. The working copy goes through settingsValue, which refuses the key.
-function committedSettingsValue(held) {
+// replaced left out. The working copy goes through settingsValue, which refuses the key. The retired docSweep key,
+// which every reader ignores, is read here alone, to prove which paths the verified `previous` release left out.
+function committedSettingsValue(held, previous) {
   let raw;
   try { raw = held && JSON.parse(held.data.toString('utf8')); } catch { /* settingsValue gives the invalid-JSON refusal */ }
-  if (!isRecord(raw) || !Object.hasOwn(raw, 'workflowGuides')) return { ...settingsValue(held), guidesOmitted: false };
+  const sweepOmitted = isRecord(raw) && raw.docSweep === false && previous.manifest.entries.some(({ path }) => path === SWEEP_WITNESS);
+  if (!isRecord(raw) || !Object.hasOwn(raw, 'workflowGuides')) return { ...settingsValue(held), guidesOmitted: false, sweepOmitted };
   const { workflowGuides, ...rest } = raw;
   if (typeof workflowGuides !== 'boolean') throw new Error(`${SETTINGS_PATH}: committed workflowGuides: must be true or false; found ${JSON.stringify(workflowGuides)}`);
   const { seats: overrides, ...values } = parseSettings(JSON.stringify(rest), SETTINGS_PATH);
-  return { ...values, overrides, raw: rest, guidesOmitted: workflowGuides === false };
+  return { ...values, overrides, raw: rest, guidesOmitted: workflowGuides === false, sweepOmitted };
 }
-// The settings leftOutCause (runtimes.mjs) reads to choose a tree's shared files; an update applies a change to these,
-// HEAD's values proving the installed files and the working file's values choosing the new ones.
+// The settings leftOutCause (runtimes.mjs) reads to choose a tree's shared files, except the retired docSweep, which
+// committedSettingsValue reads alone for the predecessor omission; an update applies a change to these, HEAD's values
+// proving the installed files and the working file's values choosing the new ones.
 const SELECTION_KEYS = ['runtimes', 'greptile', 'herdr', 'docSweep', 'docsSite'];
 // Paths an older release left out under a rule the current omission rules no longer name. Where the requested release
 // no longer lists one, that rule left it out under the committed settings and it is absent, the update counts it as
@@ -146,7 +153,7 @@ function rendered(release, settings, remedy) {
   const files = new Map(); const defaults = new Map();
   for (const path of settings.overrides.keys()) if (!release.manifest.entries.some((entry) => entry.path === path && !('region' in entry))) throw new Error(`${SETTINGS_PATH}: release does not share ${path}; ${remedy}`);
   for (const entry of release.manifest.entries) {
-    if (leftOutCause(settings, entry.path) || (settings.guidesOmitted && isWorkflowGuidePath(entry.path))) continue;
+    if (leftOutCause(settings, entry.path) || (settings.guidesOmitted && isWorkflowGuidePath(entry.path)) || (settings.sweepOmitted && SWEEP_OMISSIONS.includes(entry.path))) continue;
     const shared = release.files.get(entry.path);
     const values = settings.overrides.get(entry.path);
     const seat = values ? renderSeat(entry.path, shared, values) : undefined;
@@ -354,7 +361,7 @@ export function planUpdate({ target, previous, next, expectedManifest }) {
   const manifestHead = committed(root, MANIFEST_PATH);
   if (!manifestHead?.data.equals(localHeld.data)) throw new Error('manifest disk bytes differ from HEAD; restore or commit the verified installed manifest and retry');
   const oldHeld = committed(root, SETTINGS_PATH); const currentHeld = capture(root, SETTINGS_PATH);
-  const old = { ...committedSettingsValue(oldHeld), held: oldHeld }; const current = { ...settingsValue(currentHeld), held: currentHeld };
+  const old = { ...committedSettingsValue(oldHeld, previous), held: oldHeld }; const current = { ...settingsValue(currentHeld), held: currentHeld };
   settingsChange(root, old, current, next);
   const previousPaths = new Set(previous.manifest.entries.map(({ path }) => path));
   const nextPaths = new Set(next.manifest.entries.map(({ path }) => path));

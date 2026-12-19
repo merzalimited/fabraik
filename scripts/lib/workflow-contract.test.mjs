@@ -2315,9 +2315,7 @@ test('ANTI-REGRESSION: a native pre-approved job publishes only its bound worktr
 
 // Pins the independently reviewed workflow, including its job-level branch condition.
 // Recurring cost: one file read and hash; update only after configuration review.
-test('ANTI-REGRESSION: the sweep scope workflow retains its reviewed job gate and execution configuration', {
-  skip: !SETTINGS.docSweep && 'the settings file turns the documentation sweep off',
-}, () => {
+test('ANTI-REGRESSION: the sweep scope workflow retains its reviewed job gate and execution configuration', () => {
   const workflow = readFileSync(resolve(ROOT, '.github/workflows/sweep-scope.yml'));
   assert.equal(
     createHash('sha256').update(workflow).digest('hex'),
@@ -2860,19 +2858,6 @@ const requiredDocuments = (settings) => FIXED_PRODUCT_DOCUMENTS.filter((path) =>
 test('the fixed product documents exist', () => {
   const missing = requiredDocuments(SETTINGS).filter((path) => !existsSync(resolve(ROOT, path)));
   assert.deepEqual(missing, [], `the shared workflow points at these fixed product documents, which are missing: ${missing.join(', ')}`);
-});
-
-test('ANTI-REGRESSION: a tree that turns the documentation sweep off need not hold the two sweep manuals, and must still hold every other fixed product document', () => {
-  const settings = readSettingsHeader('{"version":1,"seats":{},"docSweep":false}', SETTINGS_PATH);
-  assert.deepEqual(requiredDocuments(settings), [
-    'GLOSSARY.md',
-    'docs/README.md',
-    'docs/CODING-STANDARDS.md',
-    'docs/TESTING-STRATEGY.md',
-    'docs/DESIGN-SYSTEM.md',
-    'docs/ISSUE-TRACKER.md',
-    '.agents/REPOSITORY.md',
-  ]);
 });
 
 // Runs the real prepare script in a fresh repository holding a copy of package.json. The environment drops git's

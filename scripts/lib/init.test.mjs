@@ -58,14 +58,13 @@ function fileSymlinksAvailable() {
 
 const FILE_SYMLINKS = fileSymlinksAvailable();
 
-// Shared path witnesses for the workflow guides, the runtime files, the sweep, executable mode and the starter security link.
+// Shared path witnesses for the workflow guides, the runtime files, executable mode and the starter security link.
 const GUARD_SKILL = '.agents/skills/shared-files/SKILL.md';
 const SHARED_FILES = {
   'docs/AI-WORKFLOW.md': '# The workflow\n\nHow a job runs.\n',
   [EXECUTABLE]: '#!/bin/sh\nexit 0\n',
   'CLAUDE.md': '@AGENTS.md\n',
   '.codex/hooks.json': '{}\n',
-  'scripts/sweep-scope-check.mjs': '// The sweep scope check.\n',
   [GUARD_SKILL]: '# Shared files\n\n## Guard and capability activation\n',
 };
 const CARRIED_FILES = {
@@ -74,10 +73,8 @@ const CARRIED_FILES = {
   'scripts/lib/doc-lint.test.mjs': '// The document lint tests.\n',
   'scripts/lib/lint-config.mjs': 'export default [];\n',
 };
-// The two real manual templates, which init copies whole where the answers turn the sweep on.
-const SWEEP_TEMPLATES = Object.fromEntries(['scripts/lib/init-doc-sweep.md', 'scripts/lib/init-sweep-triage.md'].map((path) => [path, readFileSync(new URL(`../../${path}`, import.meta.url))]));
 // The five real pack templates, which init copies whole for the packs the answers select. Only the tests that select
-// packs write them into the copy, unlisted like the sweep templates.
+// packs write them into the copy, unlisted.
 const PACK_TEMPLATES = Object.fromEntries(['cli-infra', 'ui-web', 'api-data', 'typescript', 'python'].map((name) => [`scripts/lib/init-packs/${name}.md`, readFileSync(new URL(`./init-packs/${name}.md`, import.meta.url))]));
 const SOURCE_MANUAL = `# Workflow\n\n${REGION_START}\nThe shared rules.\n${REGION_END}\n\n## Product\n\nThe workflow itself.\n`;
 const ROOT_MANUAL = '# Workflow\n\nThis repository\'s own text.\n';
@@ -134,7 +131,7 @@ function fixture(t, extraShared = {}, sharedFiles = SHARED_FILES) {
   const env = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config') };
 
   for (const [path, text] of Object.entries({ 'AGENTS.md': SOURCE_MANUAL, ...sharedFiles, ...extraShared, ...laneFiles() })) write(source, sourcePath(path), text);
-  for (const [path, text] of Object.entries({ 'AGENTS.md': ROOT_MANUAL, ...CARRIED_FILES, ...SWEEP_TEMPLATES, 'package.json': SOURCE_PACKAGE })) write(source, path, text);
+  for (const [path, text] of Object.entries({ 'AGENTS.md': ROOT_MANUAL, ...CARRIED_FILES, 'package.json': SOURCE_PACKAGE })) write(source, path, text);
   chmodSync(join(source, sourcePath(EXECUTABLE)), 0o755);
   const listed = [{ path: 'AGENTS.md', region: 'factory-shared' }, ...Object.keys({ ...sharedFiles, ...extraShared }).map((path) => ({ path }))];
   // A committed manifest records the executable file as executable, whatever bit the disk of the machine keeps.
@@ -152,8 +149,9 @@ const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'widgets', proj
 const WEB = { runtimes: ['claude', 'codex'], crossFamilyReview: false, userInterface: true, webInterface: true, designSystem: 'starter' };
 
 // Claude Code alone, no add-on, no user interface and two starter documents, unless `changes` says otherwise.
+/** @type {(changes?: Record<string, unknown>) => Record<string, unknown>} */
 const rawAnswersFor = (changes = {}) => ({
-  version: 1, runtimes: ['claude'], board: BOARD, greptile: false, herdr: false, docsSite: 'off', userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false, ...changes,
+  version: 1, runtimes: ['claude'], board: BOARD, greptile: false, herdr: false, docsSite: 'off', userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', ...changes,
 });
 const answersFor = (changes = {}) => validateAnswers(rawAnswersFor(changes), 'answers');
 
@@ -566,7 +564,6 @@ test('init refuses a copy of the workflow whose bytes differ from its own manife
       && /** @type {Error} */ (err).message.includes('src/.codex/hooks.json (missing)')
       && !/** @type {Error} */ (err).message.includes('CLAUDE.md')
       && !/** @type {Error} */ (err).message.includes(EXECUTABLE)
-      && !/** @type {Error} */ (err).message.includes('scripts/sweep-scope-check.mjs')
       && /nothing was installed/.test(/** @type {Error} */ (err).message),
   );
 });
@@ -693,7 +690,7 @@ test('init refuses a CLAUDE.md that is not the shared one, whether Claude Code i
 test('init writes nothing at a path the answers leave out, and refuses a target that holds something there', (t) => {
   const fx = fixture(t);
   const answers = answersFor();
-  const left = ['.codex/hooks.json', 'scripts/sweep-scope-check.mjs'];
+  const left = ['.codex/hooks.json'];
 
   const written = pathsOf(plan(fx, answers).writes);
   assert.deepEqual(written.filter((path) => path.startsWith('.codex/') || left.includes(path)), []);
@@ -702,9 +699,8 @@ test('init writes nothing at a path the answers leave out, and refuses a target 
   // The shared bytes themselves are refused at a path this install leaves out.
   for (const path of left) write(fx.target, path, SHARED_FILES[path]);
   const { refusals, state } = check(fx, answers);
-  assert.equal(refusals.length, 2, JSON.stringify(refusals));
+  assert.equal(refusals.length, 1, JSON.stringify(refusals));
   assert.ok(refusals[0].startsWith('.codex/hooks.json: ') && /absent/.test(refusals[0]), refusals[0]);
-  assert.ok(refusals[1].startsWith('scripts/sweep-scope-check.mjs: ') && /absent/.test(refusals[1]), refusals[1]);
   assert.deepEqual(pathsOf(state.sharedWrites), ['docs/AI-WORKFLOW.md', EXECUTABLE, 'CLAUDE.md', GUARD_SKILL]);
 });
 
@@ -1089,7 +1085,7 @@ test('init turns the hooks on, leaves a hooks path that is already right, and re
 });
 
 test('preflight refuses a path whose parent folder is a link or a file, and plans no write beneath it', (t) => {
-  const beneath = ['docs/AI-WORKFLOW.md', 'docs/CODING-STANDARDS.md', 'docs/DESIGN-SYSTEM.md', 'docs/ISSUE-TRACKER.md', 'docs/README.md', 'docs/TESTING-STRATEGY.md'];
+  const beneath = ['docs/AI-WORKFLOW.md', 'docs/ARCHITECTURE.md', 'docs/CODING-STANDARDS.md', 'docs/DESIGN-SYSTEM.md', 'docs/DIAGRAMS.md', 'docs/ISSUE-TRACKER.md', 'docs/README.md', 'docs/TESTING-STRATEGY.md', 'docs/TOURS.md'];
   const judge = (fx, what) => {
     const { refusals, state } = check(fx, answersFor());
     assert.deepEqual(refusals.map((refusal) => refusal.slice(0, refusal.indexOf(':'))).sort(), beneath, what);
@@ -1328,7 +1324,7 @@ test('a kept attributes file that is not the one this command writes is named as
 
 test('a kept lint script is reported with the folders that hold the code files this install adds', (t) => {
   // A code file under each runtime's folder: with Claude Code alone the Codex one is not installed, so its folder is
-  // not named, and the sweep's file is left out too. The carried files put scripts/ last.
+  // not named. The carried files put scripts/ last.
   const fx = fixture(t, { '.claude/hooks/guard.mjs': '// A hook.\n', '.codex/hooks/guard.mjs': '// A hook.\n', 'tools/build.ts': '// A tool.\n' });
   const own = `${JSON.stringify({ name: 'widgets', scripts: { lint: 'eslint .' } }, null, 2)}\n`;
   write(fx.target, 'package.json', own);
@@ -1478,16 +1474,15 @@ const RECORD = 'An existing settings file is the record and is never rewritten: 
 
 test('the settings an install writes name the answered runtimes and add-on, and a target whose settings file disagrees with the answers is refused', async (t) => {
   const settingsOf = (changes) => JSON.parse(plan(fixture(t), answersFor(changes)).writes.find(({ path }) => path === SETTINGS).data);
-  assert.deepEqual(settingsOf({}), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, planApproval: false, waitForOwner: 'on-screen' });
-  assert.deepEqual(settingsOf({ runtimes: ['codex'], greptile: true }), { version: 1, runtimes: ['codex'], seats: {}, greptile: true, herdr: false, docSweep: false, planApproval: false, waitForOwner: 'on-screen' });
-  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: true }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, crossFamilyReview: true, planApproval: false, waitForOwner: 'on-screen' });
-  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: false }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, planApproval: false, waitForOwner: 'on-screen' });
-  assert.deepEqual(settingsOf({ docSweep: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: true, planApproval: false, waitForOwner: 'on-screen' });
-  assert.deepEqual(settingsOf({ herdr: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: true, docSweep: false, planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'claude' } });
+  assert.deepEqual(settingsOf({}), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ runtimes: ['codex'], greptile: true }), { version: 1, runtimes: ['codex'], seats: {}, greptile: true, herdr: false, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: true }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, crossFamilyReview: true, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: false }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ herdr: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: true, planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'claude' } });
 
   // A settings file that says what the answers say, in the customer's own layout, is the record and is left as it is.
   const agreeing = fixture(t);
-  const ownLayout = '{"docSweep":false,"greptile":false,"runtimes":["claude"],"seats":{},"version":1}\n';
+  const ownLayout = '{"greptile":false,"runtimes":["claude"],"seats":{},"version":1}\n';
   write(agreeing.target, SETTINGS, ownLayout);
   assert.ok(!pathsOf(await install(agreeing, answersFor({}))).includes(SETTINGS));
   assert.equal(read(agreeing.target, SETTINGS), ownLayout);
@@ -1499,17 +1494,15 @@ test('the settings an install writes name the answered runtimes and add-on, and 
     assert.deepEqual(check(fx, answers).refusals, [`${SETTINGS}: ${sentence}`], what);
     assert.equal(read(fx.target, SETTINGS), text, what);
   };
-  refuses({ runtimes: ['codex'], docSweep: false }, `it names the runtimes codex, and the answers name claude. ${RECORD}`, 'other runtimes');
-  refuses({ runtimes: ['claude'], greptile: true, docSweep: false }, `it turns the Greptile add-on on, and the answers turn it off. ${RECORD}`, 'the add-on turned on');
-  refuses({ runtimes: ['claude'], herdr: true, docSweep: false }, `it turns the Herdr add-on on, and the answers turn it off. ${RECORD}`, 'the Herdr add-on turned on where the answers turn it off');
-  refuses({ runtimes: ['claude'], herdr: false, docSweep: false }, `it turns the Herdr add-on off, and the answers turn it on. ${RECORD}`, 'the Herdr add-on turned off where the answers turn it on', undefined, answersFor({ herdr: true }));
-  refuses({ runtimes: ['claude'] }, `it turns the documentation sweep on, and the answers turn it off. ${RECORD}`, 'the documentation sweep turned on where the answers turn it off');
-  refuses({ runtimes: ['claude'], docSweep: false }, `it turns the documentation sweep off, and the answers turn it on. ${RECORD}`, 'the documentation sweep turned off where the answers turn it on', undefined, answersFor({ docSweep: true }));
+  refuses({ runtimes: ['codex'] }, `it names the runtimes codex, and the answers name claude. ${RECORD}`, 'other runtimes');
+  refuses({ runtimes: ['claude'], greptile: true }, `it turns the Greptile add-on on, and the answers turn it off. ${RECORD}`, 'the add-on turned on');
+  refuses({ runtimes: ['claude'], herdr: true }, `it turns the Herdr add-on on, and the answers turn it off. ${RECORD}`, 'the Herdr add-on turned on where the answers turn it off');
+  refuses({ runtimes: ['claude'], herdr: false }, `it turns the Herdr add-on off, and the answers turn it on. ${RECORD}`, 'the Herdr add-on turned off where the answers turn it on', undefined, answersFor({ herdr: true }));
   const both = ['claude', 'codex'];
-  refuses({ runtimes: both, docSweep: false, crossFamilyReview: true }, `it records the authorization of cross-family review, and the answers do not give it. ${RECORD}`, 'a recorded authorization the answers decline', undefined, answersFor({ runtimes: both, crossFamilyReview: false }));
-  refuses({ runtimes: both, docSweep: false }, `it does not record the authorization of cross-family review, and the answers give it. ${RECORD}`, 'an authorization the answers give and the file does not record', undefined, answersFor({ runtimes: both, crossFamilyReview: true }));
+  refuses({ runtimes: both, crossFamilyReview: true }, `it records the authorization of cross-family review, and the answers do not give it. ${RECORD}`, 'a recorded authorization the answers decline', undefined, answersFor({ runtimes: both, crossFamilyReview: false }));
+  refuses({ runtimes: both }, `it does not record the authorization of cross-family review, and the answers give it. ${RECORD}`, 'an authorization the answers give and the file does not record', undefined, answersFor({ runtimes: both, crossFamilyReview: true }));
   refuses(
-    { runtimes: ['claude'], docSweep: false, seats: { claude: { builder: { model: 'opus' } } } },
+    { runtimes: ['claude'], seats: { claude: { builder: { model: 'opus' } } } },
     'it names seat settings while the repository holds no manifest, so they are settings for seats that are not installed. Take them out and run again; they can be named once the workflow is installed.',
     'seat settings in a target that holds no manifest',
     { '.claude/agents/builder.md': '---\nname: builder\nmodel: sonnet\n---\nBuilds.\n' },
@@ -1518,7 +1511,7 @@ test('the settings an install writes name the answered runtimes and add-on, and 
 
 test('init compares a held settings file only on the settings the answers give, refusing a difference and keeping an agreeing or unasked value', (t) => {
   const both = ['claude', 'codex'];
-  const OWN = { version: 1, seats: {}, greptile: false, herdr: false, docSweep: false };
+  const OWN = { version: 1, seats: {}, greptile: false, herdr: false };
   const COORDINATOR = { runtime: 'claude', model: 'sonnet', effort: 'high' };
   const judged = (held, raw, left = []) => {
     const fx = fixture(t);
@@ -1593,36 +1586,6 @@ test('init refuses a held settings file whose Herdr coordinator runs on a runtim
   assert.deepEqual(judged({ runtimes: ['claude'], herdr: false, coordinator: { runtime: 'codex' } }, true), [`${SETTINGS}: it turns the Herdr add-on off, and the answers turn it on. ${RECORD}`, CODEX_UNINSTALLED], 'a coordinator the answers put to use by turning Herdr on');
 });
 
-test("init plans with a held settings file's own values where the answers leave them out", (t) => {
-  const SWEEP_WORKFLOW = '.github/workflows/sweep-scope.yml';
-  const held = `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`;
-  const planned = (answers) => {
-    const fx = fixture(t, { [SWEEP_WORKFLOW]: 'name: sweep-scope\n' });
-    write(fx.target, SETTINGS, held);
-    const { refusals, state } = check(fx, answers);
-    assert.deepEqual(refusals, []);
-    const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers: state.answers, board: BOARD, state });
-    assert.equal(read(fx.target, SETTINGS), held, 'the held bytes stay as they were');
-    return writes;
-  };
-  const { docSweep, ...omitted } = rawAnswersFor();
-  const writes = planned(validateAnswers(omitted, 'answers'));
-  assert.ok(!pathsOf(writes).includes(SWEEP_WORKFLOW));
-  const baseline = planned(answersFor({ docSweep: false }));
-  assert.deepEqual(pathsOf(writes), pathsOf(baseline));
-  assert.equal(writes.find(({ path }) => path === 'package.json').data, baseline.find(({ path }) => path === 'package.json').data);
-});
-
-test("init writes the sweep's shared files only where the answers turn the sweep on", (t) => {
-  const SWEEP_FILE = 'scripts/sweep-scope-check.mjs';
-  const on = plan(fixture(t), answersFor({ docSweep: true }));
-  assert.ok(pathsOf(on.writes).includes(SWEEP_FILE));
-  assert.deepEqual(JSON.parse(on.writes.find(({ path }) => path === 'package.json').data).dependencies, JSON.parse(SOURCE_PACKAGE).dependencies);
-  const off = plan(fixture(t), answersFor({ docSweep: false }));
-  assert.ok(!pathsOf(off.writes).includes(SWEEP_FILE));
-  assert.equal('dependencies' in JSON.parse(off.writes.find(({ path }) => path === 'package.json').data), false);
-});
-
 test('init writes the docs site files only where the answers turn the docs site on and the workflow only where they turn it online, records docsSite only when it is not off, and refuses a settings file that disagrees', (t) => {
   const SITE_FILE = 'docs-site/build.mjs';
   const SITE_WORKFLOW = '.github/workflows/docs-site-build.yml';
@@ -1675,36 +1638,11 @@ test('an install writes the documentation standard, the three format starters an
   assert.deepEqual(linked, ['ARCHITECTURE.md', 'TOURS.md', 'DIAGRAMS.md', 'DOCUMENTATION-STANDARD.md']);
 });
 
-// new behaviour: the oracle is the owner-approved fix for round-three finding V1. npm ignores lifecycle scripts, `prepare` included, under
-// `ignore-scripts=true`, so `npm ci` alone leaves `core.hooksPath` unset; `npm run prepare` still runs the named script.
-// Mutation: delete `npm run prepare` from either Install step.
-test('ANTI-REGRESSION: the installed sweep and triage manuals arm the git hooks with npm run prepare after npm ci and stop unless core.hooksPath is .githooks, so an ignore-scripts setting cannot leave a push unguarded', () => {
-  // Only the exact commands and setting are pinned; the stop rule's meaning is judged in review (docs/TESTING-STRATEGY.md, section 2).
-  for (const [path, bytes] of Object.entries(SWEEP_TEMPLATES)) {
-    const text = bytes.toString();
-    const start = text.search(/^2\. \*\*Install\.\*\*/m);
-    assert.notEqual(start, -1, `${path} has an Install item`);
-    const item = text.slice(start).split(/^3\. /m)[0];
-    assert.ok(item.includes('`npm ci`'), `${path} names npm ci`);
-    assert.ok(item.includes('`npm run prepare`'), `${path} names npm run prepare`);
-    assert.ok(item.includes('`git config core.hooksPath`'), `${path} checks git config core.hooksPath`);
-    assert.ok(item.includes('`.githooks`'), `${path} expects core.hooksPath to print .githooks`);
-  }
-});
-
-test('something other than a regular file at a documentation sweep page is refused only where the answers turn the sweep on', (t) => {
-  for (const docSweep of [false, true]) {
-    const fx = fixture(t);
-    mkdirSync(join(fx.target, 'docs/ARCHITECTURE.md'), { recursive: true });
-    const { refusals } = check(fx, answersFor({ docSweep }));
-    assert.deepEqual(refusals, docSweep ? ['docs/ARCHITECTURE.md: this command keeps or writes a regular file at this path, and it holds a directory. Move it aside and run again.'] : [], `the sweep turned ${docSweep ? 'on' : 'off'}`);
-  }
-  // A held settings file that turns the sweep off governs where the answers leave the sweep out, which they would turn on.
+test('something other than a regular file at a documentation format page is refused', (t) => {
   const fx = fixture(t);
   mkdirSync(join(fx.target, 'docs/ARCHITECTURE.md'), { recursive: true });
-  write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`);
-  const { docSweep, ...omitted } = rawAnswersFor();
-  assert.deepEqual(check(fx, validateAnswers(omitted, 'answers')).refusals, [], 'the sweep the held file turns off');
+  const { refusals } = check(fx, answersFor());
+  assert.deepEqual(refusals, ['docs/ARCHITECTURE.md: this command keeps or writes a regular file at this path, and it holds a directory. Move it aside and run again.']);
 });
 
 // A fixture whose copy also holds the pack templates.
@@ -1788,19 +1726,6 @@ test('ANTI-REGRESSION: init judges the page of every selected pack and refuses a
     assert.deepEqual(lines.filter((logged) => logged.startsWith('docs/packs/')), [line], what);
     assert.deepEqual(treeDigest(fx.target), before, what);
   }
-});
-
-test("init installs with a held settings file's own values where the answers leave them out", async (t) => {
-  const SWEEP_WORKFLOW = '.github/workflows/sweep-scope.yml';
-  const fx = fixture(t, { [SWEEP_WORKFLOW]: 'name: sweep-scope\n' });
-  const held = `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`;
-  write(fx.target, SETTINGS, held);
-  const { docSweep, ...omitted } = rawAnswersFor();
-  const { code, lines } = await command(fx, validateAnswers(omitted, 'answers'), [projectReply(BOARD.project)]);
-  assert.equal(code, 0, JSON.stringify(lines));
-  assert.equal(existsSync(join(fx.target, SWEEP_WORKFLOW)), false, 'no sweep workflow is written');
-  assert.equal(existsSync(join(fx.target, 'docs/DOC-SWEEP.md')), false, 'no sweep manual is written');
-  assert.equal(read(fx.target, SETTINGS), held, 'the held bytes stay as they were');
 });
 
 test('a target whose checkout does not honour file modes gets the mode of each executable file recorded in its index', async (t) => {
@@ -2925,9 +2850,9 @@ test('a run whose package file became a link after the preflight exits 1 naming 
 
 test('an install ends by listing every optional feature with the state its settings file gives, after its last step', async (t) => {
   const fx = fixture(t, { 'docs-site/build.mjs': '// The docs site build.\n' });
-  write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, docsSite: 'local', planApproval: true, waitForOwner: 'on-screen' })}\n`);
+  write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docsSite: 'local', planApproval: true, waitForOwner: 'on-screen' })}\n`);
   write(fx.target, 'scripts/gates/pre-push-main', '#!/bin/sh\nexit 0\n');
-  const { code, lines } = await command(fx, answersFor({ docsSite: 'local', docSweep: false, directDocs: false }), [projectReply(BOARD.project)]);
+  const { code, lines } = await command(fx, answersFor({ docsSite: 'local', directDocs: false }), [projectReply(BOARD.project)]);
   assert.equal(code, 0, lines.join('\n'));
   const at = lines.indexOf(FEATURES_HEADING);
   assert.ok(at > 0, `the output holds the heading: ${JSON.stringify(lines)}`);
@@ -2937,10 +2862,9 @@ test('an install ends by listing every optional feature with the state its setti
     const match = /^- [^(]+ \(`(\w+)`\): ([^.]+)\./.exec(line);
     return match ? [[match[1], match[2]]] : [];
   }));
-  assert.deepEqual(states, { planApproval: 'on', greptile: 'off', herdr: 'off', docSweep: 'off', docsSite: 'on (local)', crossFamilyReview: 'off', waitForOwner: 'on (on-screen)', autoReviewFallback: 'off', jobHistory: 'off' });
-  assert.equal(list.length, 11, JSON.stringify(list));
-  assert.equal(list.at(-2), GATE_KEPT_LINE);
-  assert.match(list.at(-1), /^Warning: /);
+  assert.deepEqual(states, { planApproval: 'on', greptile: 'off', herdr: 'off', docsSite: 'on (local)', crossFamilyReview: 'off', waitForOwner: 'on (on-screen)', autoReviewFallback: 'off', jobHistory: 'off' });
+  assert.equal(list.length, 9, JSON.stringify(list));
+  assert.equal(list.at(-1), GATE_KEPT_LINE);
 });
 
 test('an install that declines the documentation gate lists it as not installed, and a second run that answers yes adds only the gate and its lane policy and lists the gate installed', async (t) => {
@@ -3203,7 +3127,6 @@ const SETTINGS_LINES = [
   '- supplementalReviewer: runtime antigravity',
   `  ${GEMINI_REVIEW_DISCLOSURE}`,
   '- greptile: off',
-  '- docSweep: on',
   '- herdr: on',
   '- coordinator: runtime claude, model opus, effort medium',
   '- docsSite: off',
@@ -3219,7 +3142,7 @@ const CREATING_BOARD = { owner: BOARD.owner, ownerType: BOARD.ownerType, reposit
 test('runInit shows the settings it will record before it creates a board or writes a file', async (t) => {
   const NUMBER = 12;
   const answers = validateAnswers(rawAnswersFor({
-    runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: true, herdr: true, coordinator: 'claude', docSweep: true,
+    runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: true, herdr: true, coordinator: 'claude',
     waitForOwner: 'on-screen', planApproval: false, board: CREATING_BOARD,
   }), 'answers');
 
@@ -3363,7 +3286,7 @@ test('the next steps follow what was kept: a kept workflow file changes the step
     'Have each runtime trust the hooks.',
     'Create any missing GitHub issue-kind labels named by `KIND_LABELS` in `scripts/lib/board-config.mjs`.',
   ];
-  const FILL = 'Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md.';
+  const FILL = 'Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md.';
   const THEIR_CHECK = 'Mark the pull request ready and look for a check named `test` from your own workflow; if none is reported, add a job named `test` to it before any ruleset requires `test`.';
   const LINT = 'Run `npm run lint`, and if it reports files this install wrote, leave those folders out of what your lint reads.';
   const numbered = (steps) => steps.map((step, at) => `${at + 1}. ${step}`);
@@ -3386,7 +3309,7 @@ test('the next steps follow what was kept: a kept workflow file changes the step
     '5. Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.',
     '6. Have each runtime trust the hooks.',
     '7. Create any missing GitHub issue-kind labels named by `KIND_LABELS` in `scripts/lib/board-config.mjs`.',
-    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md.',
+    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md.',
   ]);
 
   assert.deepEqual(
@@ -3429,7 +3352,7 @@ test('the next steps follow what was kept: a kept workflow file changes the step
   // repository already holds with its own text, is not named as one to fill.
   assert.equal(
     (await stepsOf((fx) => write(fx.target, 'GLOSSARY.md', '# Our words\n'))).at(-1),
-    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md.',
+    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md.',
   );
 });
 
@@ -3448,25 +3371,23 @@ test('the next steps name exactly the starter pages check reports blank after th
     return lines.flatMap((line) => line.match(/^blanks: "([^"]+)" is still a blank starter/)?.[1] ?? []);
   };
 
-  for (const docSweep of [false, true]) {
-    const fx = fixture(t);
-    const { code, lines } = await command(fx, answersFor({ ...INTERFACE, docSweep }), [projectReply(BOARD.project)]);
-    assert.equal(code, 0, JSON.stringify(lines));
-    const expected = docSweep ? [...SEVEN, ...FORMAT_PAGES] : SEVEN;
-    assert.deepEqual(filled(lines), [expected], `the sweep turned ${docSweep ? 'on' : 'off'}`);
-    assert.deepEqual(await blanksOf(fx.target), expected, 'check reports exactly the printed pages');
-    assert.ok(!expected.includes('docs/README.md'));
-  }
+  const fresh = fixture(t);
+  const installed = await command(fresh, answersFor(INTERFACE), [projectReply(BOARD.project)]);
+  assert.equal(installed.code, 0, JSON.stringify(installed.lines));
+  const expected = [...SEVEN, ...FORMAT_PAGES];
+  assert.deepEqual(filled(installed.lines), [expected]);
+  assert.deepEqual(await blanksOf(fresh.target), expected, 'check reports exactly the printed pages');
+  assert.ok(!expected.includes('docs/README.md'));
 
   // A page the repository already holds, still carrying the starter marker, is kept by the install and reads as blank to check too.
   const kept = fixture(t);
   const glossary = `# Our words\n${STARTER_MARKER}\n`;
   write(kept.target, 'GLOSSARY.md', glossary);
-  const run = await command(kept, answersFor({ ...INTERFACE, docSweep: false }), [projectReply(BOARD.project)]);
+  const run = await command(kept, answersFor(INTERFACE), [projectReply(BOARD.project)]);
   assert.equal(run.code, 0, JSON.stringify(run.lines));
   assert.equal(read(kept.target, 'GLOSSARY.md'), glossary, 'the install keeps the page unchanged');
-  assert.deepEqual(filled(run.lines), [SEVEN], 'the fill list names the kept page in its usual position');
-  assert.deepEqual(await blanksOf(kept.target), SEVEN, 'check reports the same pages');
+  assert.deepEqual(filled(run.lines), [expected], 'the fill list names the kept page in its usual position');
+  assert.deepEqual(await blanksOf(kept.target), expected, 'check reports the same pages');
 
   // The step after the rulesets is the auto-merge step.
   const { code, lines } = await command(fixture(t), answersFor(), [projectReply(BOARD.project)]);

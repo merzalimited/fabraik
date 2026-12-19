@@ -1,8 +1,7 @@
 // init-features.mjs — the list of optional features an install closes with.
 //
 // featureSummary({ settings, gate }): the lines that name every optional settings key with its state and
-// the change that turns it on, then the documentation gate's line, which has no key, then the warning where the docs site
-// is on and the documentation sweep is off. `settings` is what readSettingsHeader (runtimes.mjs) returns; `gate` is 'written' where this run wrote the gate, 'kept' where a regular file already held it, else 'absent'.
+// the change that turns it on, then the documentation gate's line, which has no key. `settings` is what readSettingsHeader (runtimes.mjs) returns; `gate` is 'written' where this run wrote the gate, 'kept' where a regular file already held it, else 'absent'.
 //
 // settingsSummary({ text, held, gemini }): the lines that show the settings an install records, before it creates a board or
 // writes a file. `text` is the settings file's text, the held file's or the one the install would write; `held` is whether
@@ -17,8 +16,6 @@ const GATE_PATH = 'scripts/gates/pre-push-main';
 const GATE_STATES = { written: `installed at \`${GATE_PATH}\``, kept: `kept at \`${GATE_PATH}\`; this run did not write it, so its behavior is unverified`, absent: 'not installed' };
 const GATE_TURN_ON = 'Turn on: run the `init` command again with an answers file, from a copy of the workflow whose manifest matches the installed one, such as the release or commit this repository was installed from, as "Add the gate after install" in the distribution\'s `docs/INSTALL-DOC-ROUTE.md` says.';
 const GATE_REVIEW = 'Review its policy before anyone relies on it, as the distribution\'s `docs/INSTALL-DOC-ROUTE.md` says.';
-const DOCS_SITE_SWEEP_CLAUSE = '. Turn the documentation sweep on too, so it keeps the documents in its scope current';
-const WARNING = 'Warning: the docs site is on and the documentation sweep is off, so no sweep keeps the documents in its scope current';
 
 /** @typedef {ReturnType<typeof import('../../src/scripts/lib/runtimes.mjs').readSettingsHeader>} Settings */
 
@@ -39,15 +36,10 @@ const FEATURES = /** @type {Record<string, { name: string, state: (settings: Set
     state: ({ herdr }) => (herdr ? 'on' : 'off'),
     how: () => 'set `"herdr": true`, run a release update with that change uncommitted, then follow the `herdr-setup` skill on each machine',
   },
-  docSweep: {
-    name: 'Documentation sweep',
-    state: ({ docSweep }) => (docSweep ? 'on' : 'off'),
-    how: () => 'set `"docSweep": true`, run a release update with that change uncommitted, then follow "The sweep turned on" in the distribution\'s `docs/INSTALL-UPDATE.md`',
-  },
   docsSite: {
     name: 'Docs site',
     state: ({ docsSite }) => (docsSite === 'off' ? 'off' : `on (${docsSite})`),
-    how: () => `set \`"docsSite": "local"\`, or \`"online"\` to build it on each push to \`main\` as the build output \`docs-site\`, run a release update with that change uncommitted. Then write the site profile, and for \`online\` publish that output with a workflow of your own, as the distribution's \`docs/INSTALL-DOCS-SITE.md\` says${DOCS_SITE_SWEEP_CLAUSE}`,
+    how: () => `set \`"docsSite": "local"\`, or \`"online"\` to build it on each push to \`main\` as the build output \`docs-site\`, run a release update with that change uncommitted. Then write the site profile, and for \`online\` publish that output with a workflow of your own, as the distribution's \`docs/INSTALL-DOCS-SITE.md\` says`,
   },
   crossFamilyReview: {
     name: 'Cross-family review',
@@ -72,8 +64,8 @@ const FEATURES = /** @type {Record<string, { name: string, state: (settings: Set
 });
 
 /**
- * The heading, one line per optional feature in settings-key order, the documentation gate's line and, last, the warning
- * where the docs site is on and the sweep is off. A kept gate's line says to review its policy.
+ * The heading, one line per optional feature in settings-key order and, last, the documentation gate's line. A kept gate's
+ * line says to review its policy.
  * @param {{ settings: Settings, gate: 'written' | 'kept' | 'absent' }} input
  * @returns {string[]}
  */
@@ -83,8 +75,7 @@ export function featureSummary({ settings, gate }) {
     return `- ${name} (\`${key}\`): ${state(settings)}. Turn on: ${how()}.`;
   });
   const gateLine = `- Documentation gate (no settings key): ${GATE_STATES[gate]}. ${gate === 'kept' ? GATE_REVIEW : GATE_TURN_ON}`;
-  const warning = settings.docsSite !== 'off' && !settings.docSweep ? [`${WARNING}. Turn the sweep on as its line above says.`] : [];
-  return [HEADING, ...lines, gateLine, ...warning];
+  return [HEADING, ...lines, gateLine];
 }
 
 const on = (value) => (value ? 'on' : 'off');
@@ -97,7 +88,7 @@ const shown = (object) => Object.entries(object).map(([key, value]) => `${key} $
  * @returns {string[]}
  */
 export function settingsSummary({ text, held, gemini }) {
-  const { settings, runtimes, crossFamilyReview, greptile, docSweep, herdr, docsSite, waitForOwner, coordinator } = readSettingsHeader(text, SETTINGS_PATH);
+  const { settings, runtimes, crossFamilyReview, greptile, herdr, docsSite, waitForOwner, coordinator } = readSettingsHeader(text, SETTINGS_PATH);
   const reviewer = settings.supplementalReviewer;
   const lines = [held ? `Settings in ${SETTINGS_PATH}, which this install keeps as it is and the answers agree with:` : `Settings this install writes to ${SETTINGS_PATH}:`,
     `- runtimes: ${runtimes.join(' and ')}`,
@@ -109,7 +100,7 @@ export function settingsSummary({ text, held, gemini }) {
   } else {
     lines.push(gemini ? "- supplementalReviewer: off. Gemini reviews only where Claude and Codex check each other's work." : '- supplementalReviewer: off');
   }
-  lines.push(`- greptile: ${on(greptile)}`, `- docSweep: ${on(docSweep)}`, `- herdr: ${on(herdr)}`);
+  lines.push(`- greptile: ${on(greptile)}`, `- herdr: ${on(herdr)}`);
   if (herdr) {
     lines.push(coordinator.runtime === 'codex' ? "- coordinator: runtime codex, with Codex's own model and effort" : `- coordinator: ${shown(coordinator)}`);
     if (coordinator.runtime === 'antigravity') lines.push(`  ${COORDINATOR_DISCLOSURE}`);

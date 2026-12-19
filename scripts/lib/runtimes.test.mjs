@@ -9,15 +9,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EFFORT_LEVELS, installs, isGreptilePath, isHerdrPath, leftOutCause, needNotResolveCause, presentRuntimes, readJobChoice, readRuntimes, readSettingsHeader, RUNTIMES, runtimeOf, SEATS, SETTINGS_PATH, sweepOmits, sweepOn, treeSettings } from './runtimes.mjs';
+import { EFFORT_LEVELS, installs, isGreptilePath, isHerdrPath, leftOutCause, needNotResolveCause, presentRuntimes, readJobChoice, readRuntimes, readSettingsHeader, RUNTIMES, runtimeOf, SEATS, SETTINGS_PATH, treeSettings } from './runtimes.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const RECOVERY = 'if a newer copy of the shared workflow admits this, undo the edit, apply the release update that installs that copy, then make the edit again';
-const KEY_LIST = 'version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback and jobHistory';
+const KEY_LIST = 'version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback and jobHistory';
 
 const header = (extra) => readSettingsHeader(JSON.stringify({ version: 1, ...extra }), 'settings.json');
-// Both runtimes, both add-ons and the docs site on and the sweep off: a tree with these settings leaves out the sweep's files and no other.
-const SWEEP_ALONE_OFF = header({ greptile: true, herdr: true, docSweep: false, docsSite: 'online' });
 
 // A scratch tree holding the settings file `text`, or none where it is undefined.
 function tree(t, text) {
@@ -249,9 +247,9 @@ test('ANTI-REGRESSION: waitForOwner is admitted as always, on-screen or when-nee
 
 test('the settings keys are exactly the keys the settings reader admits', async () => {
   const { SETTINGS_KEYS } = await import('./runtimes.mjs');
-  assert.deepEqual(SETTINGS_KEYS, ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docSweep', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory']);
+  assert.deepEqual(SETTINGS_KEYS, ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory']);
   assert.equal(Object.isFrozen(SETTINGS_KEYS), true);
-  const valid = { version: 1, runtimes: ['claude', 'codex'], seats: {}, planApproval: true, greptile: true, herdr: true, deliveryLane: false, docSweep: true, docsSite: 'local', crossFamilyReview: true, waitForOwner: 'always', coordinator: { model: 'opus', effort: 'medium' }, externalReviewUnavailable: '2026-12-01', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' }, autoReviewFallback: true, jobHistory: true };
+  const valid = { version: 1, runtimes: ['claude', 'codex'], seats: {}, planApproval: true, greptile: true, herdr: true, deliveryLane: false, docsSite: 'local', crossFamilyReview: true, waitForOwner: 'always', coordinator: { model: 'opus', effort: 'medium' }, externalReviewUnavailable: '2026-12-01', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' }, autoReviewFallback: true, jobHistory: true };
   for (const key of SETTINGS_KEYS) {
     assert.doesNotThrow(() => readSettingsHeader(JSON.stringify({ version: 1, [key]: valid[key] }), 'settings.json'), key);
   }
@@ -343,41 +341,6 @@ test('a path belongs to the Greptile add-on only under its skill folders and its
   assert.equal(treeSettings(tree(t, '{"version":1,"seats":{},"greptile":true}')).greptile, true);
 });
 
-test('a path belongs to the documentation sweep only where it is one of the six pinned or the documentation standard, the sweep is on unless the settings file holds false, and a tree leaves out the sweep files, the standard and manuals only where it is off', (t) => {
-  const sweepFiles = [
-    '.github/workflows/sweep-scope.yml',
-    'scripts/lib/sweep-scope-corpus.mjs',
-    'scripts/lib/sweep-scope-evaluate.mjs',
-    'scripts/lib/sweep-scope.mjs',
-    'scripts/lib/sweep-scope.test.mjs',
-    'scripts/sweep-scope-check.mjs',
-    'docs/DOCUMENTATION-STANDARD.md',
-  ];
-  const manuals = ['docs/DOC-SWEEP.md', 'docs/SWEEP-TRIAGE.md'];
-  // The comparison is exact: a look-alike is not the sweep's, and no near miss is a path this repository tracks.
-  const nearMisses = [
-    'scripts/lib/sweep-scope-extra.mjs',
-    'scripts/sweep-scope.mjs',
-    '.github/workflows/sweep-scope.yaml',
-    'scripts/lib/sweep-scope.mjs.bak',
-  ];
-  for (const path of sweepFiles) assert.equal(leftOutCause(SWEEP_ALONE_OFF, path) !== null, true, path);
-  for (const path of [...nearMisses, ...manuals, 'AGENTS.md']) assert.equal(leftOutCause(SWEEP_ALONE_OFF, path) !== null, false, path);
-  assert.equal(sweepOn(tree(t, undefined)), true, 'no settings file');
-  assert.equal(sweepOn(tree(t, '{"version":1,"seats":{}}')), true, 'no key');
-  assert.equal(sweepOn(tree(t, '{"version":1,"seats":{},"docSweep":true}')), true);
-  assert.equal(sweepOn(tree(t, '{"version":1,"seats":{},"docSweep":false}')), false);
-
-  for (const path of [...sweepFiles, ...manuals]) {
-    assert.equal(sweepOmits(true, path), false, `on: ${path}`);
-    assert.equal(sweepOmits(false, path), true, `off: ${path}`);
-  }
-  for (const path of [...nearMisses, 'AGENTS.md']) {
-    assert.equal(sweepOmits(true, path), false, `on: ${path}`);
-    assert.equal(sweepOmits(false, path), false, `off: ${path}`);
-  }
-});
-
 test('a path belongs to the docs site under its folder and its build workflow, a tree holds the site only where docsSite is local or online and the workflow only where it is online, and no value means off', () => {
   const siteOff = 'the settings file does not turn the docs site on';
   const notOnline = 'the settings file does not turn the docs site online';
@@ -396,8 +359,8 @@ test('a path belongs to the docs site under its folder and its build workflow, a
     '.github/workflows/sweep-scope.yml',
   ];
   // Every other setting on, so the docs site is the only cause a row can give.
-  const everythingElseOn = { runtimes: ['claude', 'codex'], greptile: true, herdr: true, docSweep: true };
-  /** @type {[string, { runtimes: readonly string[], greptile: boolean, herdr: boolean, docSweep: boolean }, string | null, string | null][]} */
+  const everythingElseOn = { runtimes: ['claude', 'codex'], greptile: true, herdr: true };
+  /** @type {[string, { runtimes: readonly string[], greptile: boolean, herdr: boolean }, string | null, string | null][]} */
   const levels = [
     ['no docsSite value', everythingElseOn, siteOff, siteOff],
     ['no docsSite key', header({ greptile: true, herdr: true }), siteOff, siteOff],
@@ -419,8 +382,7 @@ test('ANTI-REGRESSION: a path a tree must hold nothing at and a path a reference
   const herdrOff = 'the settings file does not turn the Herdr add-on on';
   const herdrSkill = '.agents/skills/herdr-setup/SKILL.md';
   const herdrSkillCopy = '.claude/skills/herdr-setup/SKILL.md';
-  const sweepOff = 'the settings file turns the documentation sweep off';
-  const everythingOn = { greptile: true, docSweep: true };
+  const everythingOn = { greptile: true };
   // [settings, path, why the tree must hold nothing there, why a reference to it need not resolve]
   const table = [
     [{ greptile: false }, '.greptile/config.json', addOnOff, null],
@@ -435,16 +397,11 @@ test('ANTI-REGRESSION: a path a tree must hold nothing at and a path a reference
     [{ herdr: false }, '.agents/skills/herdr-setup-extra/SKILL.md', null, null],
     [{ herdr: false }, '.agents/skills/Herdr-setup/SKILL.md', null, null],
     [{ herdr: false }, '.codex/skills/herdr-setup/SKILL.md', null, null],
-    [{ docSweep: false }, 'docs/DOC-SWEEP.md', null, sweepOff],
-    [{ docSweep: false }, 'docs/SWEEP-TRIAGE.md', null, sweepOff],
-    [{ docSweep: false }, 'scripts/sweep-scope-check.mjs', sweepOff, sweepOff],
     [{ runtimes: ['claude'] }, '.codex/hooks.json', noCodex, noCodex],
     [{ runtimes: ['codex'] }, 'CLAUDE.md', noClaude, noClaude],
     [{}, 'AGENTS.md', null, null],
-    [{ runtimes: ['codex'], docSweep: false }, 'docs/README.md', null, null],
+    [{ runtimes: ['codex'] }, 'docs/README.md', null, null],
     [everythingOn, '.greptile/config.json', null, null],
-    [everythingOn, 'docs/DOC-SWEEP.md', null, null],
-    [everythingOn, 'scripts/sweep-scope-check.mjs', null, null],
     [everythingOn, '.codex/hooks.json', null, null],
     [everythingOn, 'CLAUDE.md', null, null],
     // The runtime comes first: an add-on file of a runtime that is not named is left out for the runtime.
@@ -521,7 +478,7 @@ test("every shared path under a runtime's folder belongs to that runtime, and th
 });
 
 // The manifest is read from disk and the six paths are written out here, so neither comes from the module under test.
-test('the shared paths of the documentation sweep are exactly the pinned six and the documentation standard', () => {
+test('the shared paths of the documentation sweep are exactly the pinned six', () => {
   const entries = JSON.parse(readFileSync(join(ROOT, '.agents/factory-manifest.json'), 'utf8')).entries;
   const pinned = [
     '.github/workflows/sweep-scope.yml',
@@ -532,7 +489,6 @@ test('the shared paths of the documentation sweep are exactly the pinned six and
     'scripts/sweep-scope-check.mjs',
   ];
   assert.deepEqual(entries.map((entry) => entry.path).filter((path) => path.includes('sweep-scope')).sort(), pinned);
-  for (const { path } of entries) assert.equal(leftOutCause(SWEEP_ALONE_OFF, path) !== null, [...pinned, 'docs/DOCUMENTATION-STANDARD.md'].includes(path), path);
   for (const path of pinned) {
     assert.equal(runtimeOf(path), null, path);
     assert.equal(isGreptilePath(path), false, path);

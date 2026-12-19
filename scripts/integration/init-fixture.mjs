@@ -15,7 +15,6 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { arch, release, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { FORMAT_PAGES } from '../lib/init-documents.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from '../lib/board-config.mjs';
 import { gitEnvironment, readManifest, regionText, verifyManifest } from '../../src/scripts/lib/factory-sync.mjs';
 import { CANONICAL, validReleaseTag } from '../lib/fabraik-release.mjs';
@@ -82,12 +81,6 @@ const RETIRED_WORKFLOW_PAGES = [
   'docs-site/src/components/ReferenceTable.js',
 ];
 const LOCAL_SITE_WITNESSES = ['docs-site/build.mjs', 'docs-site/docusaurus.config.mjs', 'docs-site/search.mjs'];
-const SWEEP_WITNESSES = [
-  '.github/workflows/sweep-scope.yml', 'scripts/lib/sweep-scope-corpus.mjs',
-  'scripts/lib/sweep-scope-evaluate.mjs', 'scripts/lib/sweep-scope.mjs',
-  'scripts/lib/sweep-scope.test.mjs', 'scripts/sweep-scope-check.mjs',
-  'docs/DOC-SWEEP.md', 'docs/SWEEP-TRIAGE.md', 'docs/DOCUMENTATION-STANDARD.md', ...FORMAT_PAGES,
-];
 
 /** @param {Omit<import('node:child_process').SpawnSyncOptionsWithStringEncoding, 'encoding'>} [options] */
 export function runSample(sample, command, args, options = {}) {
@@ -314,18 +307,18 @@ else {
   return sandbox;
 }
 
-export function installSample(t, name, { docSweep = false } = {}) {
+export function installSample(t, name) {
   const shape = SAMPLES.find((sample) => sample.name === name);
   assert.ok(shape, `unknown sample: ${name}`);
   const hostile = name === 'existing-manual';
   const { root, target, remote, env, initEnv } = sampleSandbox(t, name, { hostile, replies: sourceRelease() });
   const { docsSite } = shape;
-  const expectedSettings = { version: 1, runtimes: shape.runtimes, seats: {}, greptile: shape.greptile, herdr: shape.herdr, docSweep, ...(docsSite === undefined ? {} : { docsSite }), ...(shape.runtimes.length === 2 ? { crossFamilyReview: true } : {}), planApproval: false, waitForOwner: 'on-screen', ...(shape.herdr ? { coordinator: { runtime: shape.runtimes[0] } } : {}) };
+  const expectedSettings = { version: 1, runtimes: shape.runtimes, seats: {}, greptile: shape.greptile, herdr: shape.herdr, ...(docsSite === undefined ? {} : { docsSite }), ...(shape.runtimes.length === 2 ? { crossFamilyReview: true } : {}), planApproval: false, waitForOwner: 'on-screen', ...(shape.herdr ? { coordinator: { runtime: shape.runtimes[0] } } : {}) };
   const answers = {
     version: 1, runtimes: shape.runtimes, gemini: false, greptile: shape.greptile, herdr: shape.herdr,
     board: BOARD,
     userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
-    docSweep, docsSite: docsSite ?? 'off',
+    docsSite: docsSite ?? 'off',
     ...(expectedSettings.crossFamilyReview === true ? { crossFamilyReview: true } : {}),
   };
   const answersPath = join(root, 'answers.json');
@@ -364,11 +357,6 @@ export function installSample(t, name, { docSweep = false } = {}) {
   }
   if (docsSite === 'local') {
     for (const path of LOCAL_SITE_WITNESSES) assert.ok(existsSync(join(target, path)), path);
-  }
-  for (const path of SWEEP_WITNESSES) assert.equal(existsSync(join(target, path)), docSweep, path);
-  if (docSweep) {
-    const pins = JSON.parse(readFileSync(join(SOURCE, 'package.json'), 'utf8')).dependencies;
-    assert.deepEqual(JSON.parse(readFileSync(join(target, 'package.json'), 'utf8')).dependencies, pins);
   }
   assert.deepEqual(verifyManifest(target), []);
   for (const skill of ['resume', 'cross-review']) {

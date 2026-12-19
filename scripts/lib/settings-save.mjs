@@ -85,7 +85,7 @@ const PRIOR = 'Settings-Prior: ';
 // The pull request body's file, written in the run's reservation.
 const PULL_BODY = 'settings-pull-body.md';
 // The keys an adopter's update installs or removes files for, so its draft needs the update guide's steps before CI passes.
-const STRUCTURAL = ['runtimes', 'herdr', 'greptile', 'docSweep', 'docsSite'];
+const STRUCTURAL = ['runtimes', 'herdr', 'greptile', 'docsSite'];
 const STRUCTURAL_POINTER = 'This draft holds only the settings change. Before CI can pass, follow \'Settings chosen at install\' in Fabraik\'s Update an install guide on this branch, then approve the head that results.';
 // What each key's new effective value does, drawn from the "What it does" column of the settings reference.
 const EFFECTS = Object.freeze({
@@ -97,7 +97,6 @@ const EFFECTS = Object.freeze({
   runtimes: (runtimes) => `installs files for \`${runtimes.join(', ')}\` only`,
   herdr: (on) => `${on ? 'installs' : 'removes'} the Herdr add-on`,
   greptile: (on) => `${on ? 'installs' : 'removes'} the external review add-on`,
-  docSweep: (on) => `${on ? 'keeps' : 'removes'} the documentation sweep's files`,
   docsSite: (level) => `sets the docs site to \`${level}\``,
   crossFamilyReview: (on) => `${on ? 'records' : 'withdraws'} your authorization of cross-family review`,
   deliveryLane: (on) => `Herdr jobs deliver ${on ? 'one at a time' : "through GitHub's native squash merge queue once GitHub confirms that queue on main"}`,

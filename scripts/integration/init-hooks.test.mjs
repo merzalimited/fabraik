@@ -41,7 +41,7 @@ const PNG = Buffer.concat([
 ]);
 
 test('installed Git hooks permit and refuse real commits and local pushes', async (t) => {
-  const sample = installSample(t, 'both-greptile', { docSweep: true });
+  const sample = installSample(t, 'both-greptile');
   const git = runSampleGit.bind(null, sample);
   // One read-only npm-config process per platform preserves the native cache even for direct Node runs.
   const cache = runSample(sample, 'npm', ['config', 'get', 'cache'], { env: process.env });

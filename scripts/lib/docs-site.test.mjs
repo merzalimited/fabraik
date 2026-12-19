@@ -1970,21 +1970,11 @@ test('reference tables list every shipped file, seat setting and settings key fr
     'scripts/local-retro.mjs',
     'scripts/owner-queue.mjs',
   ];
-  const sweep = [
-    '.github/workflows/sweep-scope.yml',
-    'docs/DOCUMENTATION-STANDARD.md',
-    'scripts/lib/sweep-scope-corpus.mjs',
-    'scripts/lib/sweep-scope-evaluate.mjs',
-    'scripts/lib/sweep-scope.mjs',
-    'scripts/lib/sweep-scope.test.mjs',
-    'scripts/sweep-scope-check.mjs',
-  ];
   const siteFile = 'docs-site/build.mjs';
   const siteWorkflow = '.github/workflows/docs-site-build.yml';
   const conditionFor = (file) => {
     if (greptile.includes(file)) return 'Only where the Greptile add-on is on';
     if (herdr.includes(file)) return 'Only where the Herdr add-on is on';
-    if (sweep.includes(file)) return 'Left out where the documentation sweep is off';
     if (file === siteWorkflow) return 'Only where the docs site is online';
     return file.startsWith('docs-site/') ? 'Only where the docs site is local or online' : null;
   };
@@ -2041,7 +2031,7 @@ test('reference tables list every shipped file, seat setting and settings key fr
 
   assert.deepEqual(tables.settingsKeys, {
     path: '.agents/factory-settings.json',
-    keys: ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docSweep', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory'],
+    keys: ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory'],
   });
 });
 

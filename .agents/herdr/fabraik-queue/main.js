@@ -1319,7 +1319,7 @@ const NOT_CONFIRMED = "Save not confirmed: Refresh to see whether main changed b
 // are staged as text: the runtimes as the operand `settings-pull` takes, `claude`, `codex` or `claude,codex`.
 const ADDON_RUNTIMES = ["claude", "codex"];
 const ADDON_GROUP = { id: "addons", name: "Add-ons", note: "Changed by pull request with your sign-off.",
-  keys: ["runtimes", "herdr", "greptile", "docSweep", "docsSite", "crossFamilyReview"] };
+  keys: ["runtimes", "herdr", "greptile", "docsSite", "crossFamilyReview"] };
 const CHOICE_GROUPS = [
   { id: "routes", name: "Review routes", note: "Running jobs read this at their next review.", keys: ["supplementalReviewer", "claudeReviewFallback"] },
   { id: "gates", name: "Owner gates", note: "Running jobs read this at delivery.", keys: ["waitForOwner", "planApproval"] },
@@ -1327,7 +1327,7 @@ const CHOICE_GROUPS = [
 ];
 const CHOICE_LABELS = new Map([["supplementalReviewer", "Supplemental reviewer"], ["claudeReviewFallback", "Claude fallback"],
   ["waitForOwner", "Wait for you"], ["planApproval", "Plan approval"], ["runtimes", "Runtimes"], ["herdr", "Herdr"], ["greptile", "Greptile"],
-  ["docSweep", "Docs sweep"], ["docsSite", "Docs site"], ["crossFamilyReview", "Cross-family review"]]);
+  ["docsSite", "Docs site"], ["crossFamilyReview", "Cross-family review"]]);
 const ON_OFF = new Map([[true, ["On"]], [false, ["Off"]]]);
 // Each offered value of a toggled setting, with its word and its help line.
 const CHOICE_WORDS = {
@@ -1338,7 +1338,6 @@ const CHOICE_WORDS = {
     [false, ["Off", "Builds start without your approval of the plan."]]]),
   herdr: ON_OFF,
   greptile: ON_OFF,
-  docSweep: ON_OFF,
   docsSite: new Map([["off", ["Off"]], ["local", ["Local"]], ["online", ["Online"]]]),
   crossFamilyReview: ON_OFF,
 };
@@ -3985,7 +3984,7 @@ export default class Queue extends View {
         .when(one, (el) => el.child(mutedLine(t, LAST_RUNTIME).text_size(12)))
         .children(ADDON_RUNTIMES.filter((runtime) => keepingSeats(project, runtime).length > 0).map((runtime) =>
           mutedLine(t, `${runtimeName(runtime)} stays on while it has saved seat changes: ${keepingSeats(project, runtime).join(", ")}. Reset each to its default first.`).text_size(12)))),
-      ...["herdr", "greptile", "docSweep", "docsSite", "crossFamilyReview"].map(flag),
+      ...["herdr", "greptile", "docsSite", "crossFamilyReview"].map(flag),
       staged.length === 0 ? mutedLine(t, "Change an add-on to open a pull request.").text_size(12) : div().text_size(12).child(changeText(staged)),
       ...failed,
       h_flex().w_full().flex_wrap().items_center().gap(8)

@@ -349,7 +349,7 @@ function assertFreshCalls(run, release) {
 
 const report = (run) => `exit ${run.status}\n${run.stdout}${run.stderr}`;
 
-test('fabraik init installs from an answers file without a prompt, exits 0, turns the documentation sweep on where the answers leave it out, passes the installed manifest check, and on a second run without --yes refuses with every file as it was', (t) => {
+test('fabraik init installs from an answers file without a prompt, exits 0, passes the installed manifest check, and on a second run without --yes refuses with every file as it was', (t) => {
   const { target, home, run, answersFile, release } = scratch(t);
   const answers = answersFile('answers.json', ANSWERS);
   const homeBefore = treeDigest(home);
@@ -360,8 +360,6 @@ test('fabraik init installs from an answers file without a prompt, exits 0, turn
   assert.match(first.stdout, /^Confirmed by --yes\.$/m);
   assert.match(first.stdout, /^installed: \d+ files written$/m);
   assertInstalledFor(target, ['claude', 'codex']);
-  assert.equal(JSON.parse(readFileSync(join(target, '.agents/factory-settings.json'), 'utf8')).docSweep, true);
-  assert.equal(existsSync(join(target, '.github/workflows/sweep-scope.yml')), true);
   assert.equal(existsSync(join(target, 'docs/packs')), false);
   assert.deepEqual(treeDigest(home), homeBefore);
   // The measurement is of the manual the install leaves, so the file now on disk is what it must give.
@@ -420,7 +418,7 @@ test("fabraik init from an answers file with --yes installs the recommended sett
     assert.equal(installed.status, 0, report(installed));
     return { target: sample.target, settings: JSON.parse(readFileSync(join(sample.target, '.agents/factory-settings.json'), 'utf8')) };
   };
-  const recommended = { version: 1, runtimes: ['codex'], seats: {}, greptile: false, herdr: true, docSweep: true, docsSite: 'local', planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'codex' } };
+  const recommended = { version: 1, runtimes: ['codex'], seats: {}, greptile: false, herdr: true, docsSite: 'local', planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'codex' } };
 
   const codexOnly = install(['codex'], BARE);
   assert.deepEqual(codexOnly.settings, recommended);
@@ -467,7 +465,7 @@ test('fabraik init with only claude and then only codex, from a seeded home, exi
     const { target, home, run, answersFile, release } = scratch(t);
     const homeBefore = treeDigest(home);
 
-    const installed = run('init', '--target', target, '--answers', answersFile('answers.json', { ...bothAnswers, runtimes: [runtime], docSweep: false }), '--yes');
+    const installed = run('init', '--target', target, '--answers', answersFile('answers.json', { ...bothAnswers, runtimes: [runtime] }), '--yes');
     assert.equal(installed.status, 0, `${runtime}: ${report(installed)}`);
     assertInstalledFor(target, [runtime]);
     assertFreshCalls(installed, release);
@@ -746,7 +744,9 @@ test('a tagged copy whose tagged commit cannot be read for a file the install wr
   const { fx, source, run } = inProcessInstall(t);
   const before = treeDigest(fx.target);
   let moved = false;
+  // A selected pack's page is the file read from the tagged commit after the preflight.
   const { code, output } = await run({
+    answers: { ...ANSWERS, packs: ['typescript'] },
     onLog: () => {
       if (!moved) renameSync(join(source, '.git'), join(source, '.git-moved'));
       moved = true;
@@ -780,7 +780,7 @@ test('ANTI-REGRESSION: a public install and check use only public release proofs
     [catalogPage(2)]: { body: JSON.stringify([release.metadata]) },
   };
   const fx = scratch(t, { source, legacy, public: replies });
-  const init = (sample) => sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', { ...ANSWERS, docSweep: false }), '--yes');
+  const init = (sample) => sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', ANSWERS), '--yes');
   const installed = init(fx);
   assert.equal(installed.status, 0, report(installed));
   assertFreshCalls(installed, release);

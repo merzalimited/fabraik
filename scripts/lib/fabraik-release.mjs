@@ -21,7 +21,7 @@ export const MAX_BYTES = 64 * 1024 * 1024;
 const TAG = /^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
-export const REQUIRABLE_SETTINGS = ['runtimes', 'greptile', 'docSweep', 'planApproval'];
+export const REQUIRABLE_SETTINGS = ['runtimes', 'greptile', 'planApproval'];
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const fold = (path) => path.normalize('NFC').toLowerCase();
 const sameKeys = (value, keys) => isRecord(value) && Object.keys(value).sort().join(',') === keys.sort().join(',');
