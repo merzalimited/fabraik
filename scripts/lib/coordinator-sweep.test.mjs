@@ -15,7 +15,8 @@ import { repairWorkflowSnapshot } from './workflow-pin.mjs';
 import { SCRIPTS, COMMAND, OFF_LINUX, settingsText, space, SESSION, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT, keptLabels, keptTerminal, pinGit,
   LANE_CONTRACT, pinnedRoot, pinMark, WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord,
   lockProbeCode, externalLockProbe, wireFixture, DELIVERY_REPO, READY, deliveryWorld, nodeProcessFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER,
-  homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS, codexProcessProof } from './coordinator-fixtures.mjs';
+  homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS, codexProcessProof,
+  CAPTURED_CODEX_0177_WORKING, CAPTURED_CODEX_0177_WORKING_ROW, CAPTURED_CODEX_0177_DONE, CAPTURED_CODEX_0177_DONE_ROW } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
 
 const WAKE_RECEIPT = '- 2026-12-03T10:13:43.514Z | job-cards | `["node","--test","scripts/lib/coordinator.test.mjs"]` | exit 0 | completed=2026-12-03T10:14:51.141Z | elapsedMs=67626.25972 | rerunReason=`null` | temp=empty | tests=unread | scope=root | head=b52a05635c722577f3b88e4786182737b665827f tree=dirty diff=6e4fc0cda26a1197';
@@ -348,7 +349,7 @@ process.stdout.write(require('node:fs').readFileSync(args[0]));`);
   const nativeCommands = observation + `
 const file = ${JSON.stringify(native)};
 const world = JSON.parse(fs.readFileSync(file, 'utf8'));
-const { listings, records, help, behavior } = world;
+const { listings, records, rows = {}, help, behavior } = world;
 const save = () => {
   const temporary = file + '.' + process.pid + '.tmp';
   fs.writeFileSync(temporary, JSON.stringify(world));
@@ -395,7 +396,7 @@ if (tool === 'hc' && verb === 'ls' && args.includes('--json')) {
   const filters = args.filter((_, index) => args[index - 1] === '--label');
   const terminals = Object.values(records).filter(({ state, labels }) => (all || state === 'live') &&
     filters.every((filter) => Object.entries(labels ?? {}).some(([key, value]) => key + '=' + value === filter))
-  ).map(({ address, name, cwd, parent, state, created_ms }) => ({ address, name, cwd, parent, state, created_ms }));
+  ).map(({ address, name, cwd, parent, state, created_ms }) => state === 'live' && rows[address] ? rows[address] : { address, name, cwd, parent, state, created_ms });
   const hidden = all ? Number(behavior.coreIncomplete === 'always' || (final && behavior.coreIncomplete === 'final')
     || (behavior.stopReadback === 'incomplete' && behavior.stopReads === 2))
     : Object.values(records).filter(({ state }) => state === 'finished').length;
@@ -1170,6 +1171,37 @@ test("445 ANTI-REGRESSION: coordinator sweep keeps and reports a merged enrolled
   assert.ok(observed.said.split('\n').includes('sweep record t5: held: the live job has no verified idle or done runtime or restored shell'), observed.said);
   assert.ok(!observed.writes.some((write) => wakeSameArgs(write, ['hc', 'kill', 't5']) || wakeSameArgs(write, ['hc', 'rm', 't5'])), observed.said);
   assert.notDeepEqual(f.targets(5), wakeAbsent);
+});
+
+// existing behaviour: card #443's captured Codex 0.177 working and done records, as Herdr prints them with no foreground. Oracle:
+// the idle-or-done state list and refusal line of coordinator.mjs's live stop check, read from source. Recurring cost: two
+// disposable Home fixtures with real Git and native command doubles, one sweep each, no network.
+test("443 coordinator sweep keeps a merged enrolled Codex job's live working tab and retires its done one as Herdr prints them", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const sweepCaptured = (detail, row) => {
+    const f = wakeSweepFixture(t, { local: [5], enrolled: 'selected', homeLaunch: true, codexJob: true });
+    const preload = codexProcessPreload(f, 4242);
+    assert.equal('foreground' in detail, false);
+    wakeChangeNative(f, (world) => {
+      const t5 = world.records.t5;
+      const fixture = { address: t5.address, name: t5.name, parent: t5.parent, cwd: t5.cwd };
+      world.records.t5 = { ...detail, ...fixture, created_ms: t5.created_ms, keep: t5.keep, argv: preload.argv,
+        labels: { ...t5.labels, 'fabraik.codexhome': preload.codexHome } };
+      world.rows = { t5: { ...row, ...fixture } };
+    });
+    return { f, observed: wakeOutcome(f.effect(['sweep', '--project', 'selected'], COMMAND, preload.env)) };
+  };
+
+  const working = sweepCaptured(CAPTURED_CODEX_0177_WORKING, CAPTURED_CODEX_0177_WORKING_ROW);
+  wakeHeld(working.observed, 't5');
+  assert.ok(working.observed.said.split('\n').includes('sweep record t5: held: the live job has no verified idle or done runtime or restored shell'), working.observed.said);
+  assert.deepEqual(working.observed.writes, [], working.observed.said);
+
+  const done = sweepCaptured(CAPTURED_CODEX_0177_DONE, CAPTURED_CODEX_0177_DONE_ROW);
+  assert.equal(done.observed.result.status, 0, done.observed.said);
+  assert.deepEqual(done.observed.writes, [['hc', 'kill', 't5'], wakeClose('p-t5'), ['hc', 'rm', 't5']], done.observed.said);
+  assert.ok(done.observed.said.split('\n').includes('sweep terminal t5: stopped'), done.observed.said);
+  assert.deepEqual(done.f.targets(5), wakeAbsent);
 });
 
 // new behaviour: card #445's admission also stops a live done tab, and proves the process against the binding's thread and

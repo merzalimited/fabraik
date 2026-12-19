@@ -141,9 +141,11 @@ tree is also exercised. The tests use stand-in release responses, not published 
 | Unrecorded predecessor | Off | Off | None | Linux |
 | Unrecorded predecessor | Online | On | None | No |
 | Recorded predecessor | Local | On | None | No |
-| Recorded predecessor | Off | Off | One enrolled project | Linux |
+| Recorded predecessor | Off | On | One enrolled project, with repository id and board | Linux |
 
 The cases check update and receipt, customer files, index and manual preservation, settings, check, and drift refusal.
+The enrolled-Home case requires the upgraded Home's own sweep and `follow-main` tests on the captured Codex terminal
+records to pass with Herdr on.
 They do not prove a live release or a real adopter migration. The script tests retain the verified guide retirement cases.
 
 For operator replay, copy the recorded Home and representative adopter baselines into isolated repositories. Preserve

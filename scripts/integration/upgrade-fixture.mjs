@@ -14,7 +14,7 @@ import { runCheck } from '../lib/fabraik-check.mjs';
 import { runUpdate } from '../lib/fabraik-update.mjs';
 import { STARTER_MARKER, starterPages } from '../lib/init-documents.mjs';
 import {
-  BOARD, HOSTILE_FILES, MANUAL, assertHostileLint, assertInstalledSuite, attestationReply, releaseReplies, runSample,
+  BOARD, HOSTILE_FILES, MANUAL, assertHostileLint, assertInstalledSuite, attestationReply, childSuiteOutcomes, releaseReplies, runSample,
   runSampleGit, sampleSandbox, snapshot,
 } from './init-fixture.mjs';
 
@@ -34,6 +34,11 @@ const CUSTOMER_NOTICES = {
   'PRIVATE-AGREEMENT.md': 'Adopter agreement.\n',
   '.gitattributes': '* text=auto eol=lf\n',
 };
+// The upgraded home's own sweep and follow-main tests on the captured Codex 0.177 records.
+const HOME_SUITE_TITLES = [
+  '443 a root update holds on a live Codex 0.177 job as Herdr prints it, working or done',
+  '443 coordinator sweep keeps a merged enrolled Codex job\'s live working tab and retires its done one as Herdr prints them',
+];
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function gitIn(cwd, env, args, input) {
@@ -213,7 +218,7 @@ export function installBaseline(t, kase) {
     mkdirSync(clone, { recursive: true });
     runSampleGit(sample, 'init', '--quiet', clone);
     runSampleGit(sample, '-C', clone, 'remote', 'add', 'origin', CUSTOMER_ORIGIN);
-    write(target, '.agents/home-projects.json', JSON.stringify({ projects: [{ name: 'widgets', path: clone, repository: 'octocat/widgets', board: { tracker: 'github', owner: 'octocat', project: 7 }, coordinated: true }] }));
+    write(target, '.agents/home-projects.json', JSON.stringify({ projects: [{ name: 'widgets', path: clone, repository: 'octocat/widgets', repositoryId: 'R_kgDOwidgets', board: { tracker: 'github', owner: 'octocat', project: 17 }, coordinated: true }] }));
   } else {
     write(target, 'AGENTS.md', MANUAL);
     for (const [path, text] of Object.entries(HOSTILE_FILES)) if (path !== '.agents/home-projects.json') write(target, path, text);
@@ -381,6 +386,12 @@ export async function assertReleaseUpgrade(t, kase) {
     const project = await withSampleEnv(sample, () => localHomeProject({ home: target, name: 'widgets' }));
     assert.equal(project.root, realpathSync(sample.clone));
     assert.equal(project.repository, 'octocat/widgets');
+    assert.equal(project.repositoryId, 'R_kgDOwidgets');
+    const gh = (args) => {
+      assert.deepEqual(args, ['api', 'users/octocat', '--jq', '.type']);
+      return 'Organization';
+    };
+    assert.deepEqual(project.readBoard(gh), { owner: 'octocat', ownerType: 'organization', project: 17, repository: 'widgets' });
   }
 
   runSampleGit(sample, 'add', '--all');
@@ -412,5 +423,11 @@ export async function assertReleaseUpgrade(t, kase) {
   assert.equal(git('rev-parse', 'HEAD'), head);
   runSampleGit(sample, 'reset', '--quiet', '--hard', 'HEAD~1');
 
-  if (kase.suite) assertInstalledSuite(t, sample, kase.name);
+  if (kase.suite) {
+    const stdout = assertInstalledSuite(t, sample, kase.name);
+    if (kase.home && stdout !== undefined) {
+      const outcomes = childSuiteOutcomes(stdout, (title) => HOME_SUITE_TITLES.includes(title)).sort((a, b) => a.title.localeCompare(b.title));
+      assert.deepEqual(outcomes, [...HOME_SUITE_TITLES].sort().map((title) => ({ title, result: 'pass' })));
+    }
+  }
 }

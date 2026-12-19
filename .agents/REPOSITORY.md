@@ -20,6 +20,13 @@ the owner's GitHub access can search, excluding both canonical repositories, and
 `zaingulel/fabraik` or `merzalimited/fabraik`. Read each adopter's default-branch manifest, refresh the release in the private inventory for
 every listed repository, and add missing adopters before filing cards. Treat unavailable or truncated search results
 as incomplete.
+
+Before moving the release update cards to `Ready`, run the release as a canary on the owner's live Home with Herdr on: a
+separately approved update job, as [Update the workflow](../docs/INSTALL-UPDATE.md) says, with its drain and activation
+steps. After activation, take one coordinated project with a job through
+[its root update](skills/resume/references/herdr-home.md). Move the cards to `Ready` only once that root update has
+completed; a hold is not a pass, and is cleared as that page says before the canary is run again.
+
 File a release update card in every listed repository using the existing [to-tickets](skills/to-tickets/SKILL.md)
 checks, reusing a matching card. Each adopter's own workflow governs applying it; the named-release procedure is in
 [docs/INSTALL.md](../docs/INSTALL.md#update-to-a-named-release).
@@ -60,7 +67,7 @@ referenced in [the extraction record](../docs/EXTRACTION-RECORD.md) for what the
 |---|---|
 | generated artifacts | The installed copy of each shared file and `.agents/factory-manifest.json`, derived from `src/` as Hard constraints in `AGENTS.md` says and committed with the `src/` change, the manifest recorded by `node scripts/factory-sync.mjs --write`; the suite refuses a difference |
 | visual verification | The documentation rendering pilot uses the native preview at desktop and narrow widths, with changed interactions driven and current screenshots displayed inline, under [AGENTS.md](../AGENTS.md#review-and-visual-verification) and [resume](skills/resume/SKILL.md#6-verify-and-review), including its accessibility review. The Queue panel and its Decisions, Floor, Board and Settings views are driven with [verify-fabraik-queue](skills/verify-fabraik-queue/SKILL.md); the documentation site keeps the native preview above. No browser rule file is installed |
-| fixtures | None beyond the synthetic fixtures its tests build for themselves |
+| fixtures | Synthetic fixtures its tests build for themselves, and Codex terminal records captured from real runs in `scripts/lib/coordinator-fixtures.mjs`, each naming its Herdr and runtime versions, with every free-text value and identifier replaced and every key, missing field and status kept as captured |
 | documentation routines | Active: the documentation sweep, its day-after triage and the weekly retro are each a cloud routine on the owner's account with a weekly schedule: the sweep on Monday, the triage on Tuesday and the retro on Friday, each at 10:07 UTC. The sweep and the triage share the environment `fabraik-doc-sweep`; the retro runs in `fabraik-weekly-retro`. Their manuals are `docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md` and `docs/WEEKLY-RETRO.md` |
 | before ready | None |
 
