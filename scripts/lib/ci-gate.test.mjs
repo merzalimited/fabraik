@@ -2045,6 +2045,15 @@ test('ANTI-REGRESSION: docs_check refuses an older note converted to front matte
   assert.ok(refused.stdout.includes('::error::The release builder refused docs/releases/v0.1.1.md'), `it must name the refused note: ${refused.stdout}`);
 });
 
+// new behaviour: a note converted to front matter whose opener carries a language label is no older prose note, so a refusal of it fails docs_check.
+test('ANTI-REGRESSION: docs_check refuses an older note converted to front matter whose opener carries a language label', (t) => {
+  const { pin, pinNotes, commit, trial } = releaseFixture(t);
+  const labelled = `${goodNotes('v0.1.1').replace('---\n', '--- toml\n')}\n## You must decide\n\n- Old decision.\n`;
+  const refused = trial(commit(pin, { ...pinNotes, 'v0.1.1': labelled }), pin);
+  assert.notEqual(refused.status, 0, `a labelled front-matter opener must fail docs_check: ${refused.stdout}${refused.stderr}`);
+  assert.ok(refused.stdout.includes('::error::The release builder refused docs/releases/v0.1.1.md'), `it must name the refused note: ${refused.stdout}`);
+});
+
 // new behaviour: an older prose note edited to hold a --- rule stays an older prose note, so its refusal is excused.
 test('ANTI-REGRESSION: docs_check excuses an older note edited to hold a --- rule', (t) => {
   const { pin, pinNotes, commit, trial } = releaseFixture(t);
@@ -2054,7 +2063,7 @@ test('ANTI-REGRESSION: docs_check excuses an older note edited to hold a --- rul
   assert.ok(excused.stdout.split('\n').includes('::notice::docs/releases/v0.1.0.md predates the current release-notes format, so it is not trial-built.'), `the excuse must say so: ${excused.stdout}`);
 });
 
-// existing behaviour: the excusal needs both copies in the older format, so a front-matter base never excuses an older tested copy.
+// new behaviour: the excusal needs both copies in the older format, so a front-matter base never excuses an older tested copy.
 test('ANTI-REGRESSION: docs_check refuses a front-matter note edited back to the older prose format', (t) => {
   const { pin, pinNotes, commit, trial } = releaseFixture(t);
   const reverted = trial(commit(pin, { ...pinNotes, 'v0.2.0': legacyNotes('v0.2.0') }), pin);

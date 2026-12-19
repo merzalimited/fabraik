@@ -769,6 +769,23 @@ test('release asset: an attempted front-matter opening is refused as front matte
   }
 });
 
+// new behaviour: an opener carrying a language label is an attempted front-matter opening, refused as front matter, never as the older prose format.
+test('release asset: a front-matter opener carrying a language label is refused as front matter, never as the older prose format', async (t) => {
+  const withHeading = `${NOTES}\n## You must decide\n\n- Old decision.\n`;
+  /** @type {[string, string][]} the case and its notes */
+  const cases = [
+    ['--- yaml', withHeading.replace('---\n', '--- yaml\n')],
+    ['--- toml', withHeading.replace('---\n', '--- toml\n')],
+    ['---json', withHeading.replace('---\n', '---json\n')],
+  ];
+  for (const [name, notes] of cases) {
+    await t.test(name, () => {
+      const revision = withNotes(notes);
+      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: 'malformed release notes docs/releases/v1.0.0.md: the notes open with no front matter' }, notes);
+    });
+  }
+});
+
 // new behaviour: an older prose note may hold a --- line in its body and is still recognised by its opening.
 test('release asset: notes in the older prose format are recognised when their body holds a --- line', () => {
   const older = '# Fabraik v1.0.0\n\nTag: `v1.0.0`\n\nRequired settings: `none`\n\n---\n\n## You must decide\n\n- Keep customer files.\n\n## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n## Changes\n\n- Fixture change.\n';
