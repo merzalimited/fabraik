@@ -1319,6 +1319,7 @@ test("ANTI-REGRESSION: a job's hook sets aside a Chief answer while any audit li
     'its own line in format 2': { line: { format: 2 }, reasons: [schema(2), MISMATCH] },
     'its own line without at': { line: { at: undefined }, reasons: [schema(2), MISMATCH] },
     'its own line with an extra key': { line: { extra: 'extra' }, reasons: [schema(2), MISMATCH] },
+    'its own line with another rationale': { line: { rationale: 'another reason' }, reasons: [MISMATCH] },
     'an earlier line padded past 2048 bytes': { earlier: (fx) => earlierLine(fx).replace('{', `{${' '.repeat(2048)}`), reasons: [schema(2)] },
     'an earlier line whose event is no string': { earlier: (fx) => earlierLine(fx, { event: ['answered'] }), reasons: [schema(2)] },
   };
