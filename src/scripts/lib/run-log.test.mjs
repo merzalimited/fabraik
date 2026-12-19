@@ -2037,7 +2037,8 @@ test('a Vitest-shaped subprocess records only a single run of the selected test'
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   // A stand-in for Vitest's reporter calls: it loads the module its first --reporter= names, hands `onInit` a Vitest
-  // whose config is `config`, then `onTestRunEnd` one module of Vitest-shaped test cases, and exits `exitCode`.
+  // whose config is `config` (none when `config` is null: onInit never runs), then `onTestRunEnd` one module of
+  // Vitest-shaped test cases, and exits `exitCode`.
   const fakeVitest = (config, tests, exitCode) => {
     writeFileSync(join(bin, 'vitest.mjs'), [
       "import { pathToFileURL } from 'node:url';",
@@ -2048,7 +2049,7 @@ test('a Vitest-shaped subprocess records only a single run of the selected test'
       `const cases = ${JSON.stringify(tests)}.map(({ name, mode, state }) => ({ type: 'test', name, fullName: name, module, parent: module, options: { mode },`,
       "  result: () => ({ state, errors: state === 'failed' ? [{ name: 'AssertionError', message: 'expected 3 to be 4' }] : [] }) }));",
       'module.children = { allTests: function* () { yield* cases; }, array: () => cases, [Symbol.iterator]: function* () { yield* cases; } };',
-      `await reporter.onInit({ config: ${JSON.stringify(config)} });`,
+      ...(config === null ? [] : [`await reporter.onInit({ config: ${JSON.stringify(config)} });`]),
       "await reporter.onTestRunEnd([module], [], 'passed');",
       `process.exit(${exitCode});`,
       '',
@@ -2079,9 +2080,9 @@ test('a Vitest-shaped subprocess records only a single run of the selected test'
   assert.equal(testsField(failed.receipt).text, 'unread', failed.receipt);
   assert.ok(failed.stderr.split('\n').some((line) => line.startsWith('run-log: exact test selection failed: ')), failed.stderr);
 
-  // Report replay and watch mode are not one run of the test.
-  /** @type {[string, object][]} */
-  const modes = [['report replay', { watch: false, mergeReports: '.vitest-reports' }], ['watch mode', { watch: true }]];
+  // Report replay, watch mode and a reporter whose onInit never ran are not one run of the test.
+  /** @type {[string, object | null][]} */
+  const modes = [['report replay', { watch: false, mergeReports: '.vitest-reports' }], ['watch mode', { watch: true }], ['a reporter whose onInit never ran', null]];
   for (const [name, config] of modes) {
     fakeVitest(config, [named], 0);
     const r = vitestRun();

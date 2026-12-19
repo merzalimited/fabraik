@@ -2882,6 +2882,15 @@ test('pre-review refuses a Vitest mutation whose receipts did not record a check
   const malformed = runPreReview(fixture, { tests: [newTest(VITEST_A)], mutations: [{ test: VITEST_A, pass: 1, red: 1, restored: 1 }] });
   assert.equal(malformed.status, EXIT_INVALID, `${malformed.lines.join(' / ')} ${malformed.stderr}`);
   assert.ok(malformed.stderr.includes('malformed receipt at line 1'), malformed.stderr);
+
+  // An exit-0 receipt whose summary is the named test's fail is no receipt.
+  const failShapeFixture = vitestFixture('pre-review-vitest-exit0-fail');
+  const failShape = encodeTests({ pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0, notPassed: [['a.test.ts', VITEST_A, 0, 'fail']], exact: ['a.test.ts', VITEST_A, VITEST_A, 0] });
+  mkdirSync(join(failShapeFixture.dir, '.claude', 'worklog'), { recursive: true });
+  writeFileSync(join(failShapeFixture.dir, '.claude', 'worklog', 'job_1203.md'), `${makeReceipt({ label: 'pass', command: VITEST_COMMAND, head: failShapeFixture.head, outcome: 'exit 0', tests: failShape })}\n`);
+  const failShaped = runPreReview(failShapeFixture, { tests: [newTest(VITEST_A)], mutations: [{ test: VITEST_A, pass: 1, red: 1, restored: 1 }] });
+  assert.equal(failShaped.status, EXIT_INVALID, `${failShaped.lines.join(' / ')} ${failShaped.stderr}`);
+  assert.ok(failShaped.stderr.includes('malformed receipt at line 1'), failShaped.stderr);
 });
 
 // new behaviour: an unread red run of a runner run-log cannot read names that runner; Node keeps its text.
