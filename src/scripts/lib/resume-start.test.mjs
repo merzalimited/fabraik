@@ -1501,7 +1501,7 @@ test("home startup puts an enrolled coordinated Codex job at the Home's worktree
     const add = ['-c', 'core.hooksPath=' + join(target, '.git', 'hooks'), '-c', 'hook.reference-transaction.enabled=false',
       'worktree', 'add', '--no-checkout', '--no-track', '-b', 'job/23', '--', target, f.commit];
     const result = f.start('codex', { clone, target, add, homeMain,
-      inputEnv: coordinated ? { FABRAIK_COORDINATED_JOB: '1' } : {} });
+      inputEnv: coordinated ? { FABRAIK_COORDINATED_JOB: '1', npm_config_ignore_scripts: 'true' } : { npm_config_ignore_scripts: 'true' } });
     assert.equal(result.status, 0, result.said);
     assert.equal(result.stderr, '', result.said);
     assert.ok(result.stdout.includes('home startup ready: ' + target + '\n'), result.said);

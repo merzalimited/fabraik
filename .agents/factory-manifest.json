@@ -1817,11 +1817,11 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "b03d3d4103f2f2f9c60447e0c5b65aef8173e103e1e6b64511e35cbaec34662d"
+      "sha256": "b704871fb05f7bf5629a93dcf2a666a4e67f774810da27450f178482a6e7524c"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
-      "sha256": "a2b1e451c6cdfc116cb4e92e229126f497e5fb41a982c0596aa34519ed2ddc9e"
+      "sha256": "b6e3479fff8a5549118d9e9761249a679d54cde0aa02310b367ebfec4f9e0202"
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",

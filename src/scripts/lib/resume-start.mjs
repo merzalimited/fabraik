@@ -359,6 +359,15 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     const commit = fetchHomeCommit(cloneGit);
     step = 'worktree destination';
     checkWorktreeDestination(rootFolder, destination, platform);
+    if (enrolledClone(clone)) {
+      step = 'job environment';
+      const manifest = cloneGit('ls-tree', '--full-tree', '--format=%(objectmode)', commit, '--', 'package.json');
+      requireGitSuccess(manifest);
+      const switches = Object.entries(env).filter(([key, value]) => value !== '' && npmConfigKey(key) === 'ignore-scripts');
+      if (manifest.stdout.trim() !== '' && (switches.length === 0 || switches.some(([, value]) => value !== 'true'))) {
+        return stop(step, `npm_config_ignore_scripts is not true in this job's environment, so npm could run the project's prepare script and set core.hooksPath in ${clone}; add "env": {"npm_config_ignore_scripts": "true"} to the Home's .claude/settings.local.json (Claude Code), or land shell_environment_policy.set = { npm_config_ignore_scripts = "true" } in the Home's .codex/config.toml through a Home pull request (Codex), then start a new session`);
+      }
+    }
     step = 'worktree add';
     requireGitSuccess(cloneGit('-c', `core.hooksPath=${join(target, '.git', 'hooks')}`,
       '-c', 'hook.reference-transaction.enabled=false', 'worktree', 'add', '--no-checkout', '--no-track', '-b', branch,
@@ -520,6 +529,12 @@ const CERTIFICATE_FILES = new Set(['NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_
 function withinPath(root, path) {
   const relation = relative(root, path);
   return relation !== '..' && !relation.startsWith(`..${sep}`) && !isAbsolute(relation);
+}
+
+// npm's own reading of an environment key: only the literal npm_config_ prefix counts, in any case.
+function npmConfigKey(envKey) {
+  if (!/^npm_config_/i.test(envKey)) return undefined;
+  return envKey.slice('npm_config_'.length).replace(/(?!^)_/g, '-').toLowerCase();
 }
 
 async function homeNpmTools({ home, clone, target, platform, env, run }) {
