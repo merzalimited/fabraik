@@ -172,8 +172,8 @@ charter, the rationale it gives, the morning digest and every guarded Class-A ac
   the answer starts `Chief answered a delegated Class-B checkpoint in Fabraik Queue:`. It answers that checkpoint only.
 - A question Chief refuses or whose answer is set aside stays with the owner. Chief does not retry it.
 - **`B extra pass`** is for one more converging pass past the cap of the **Repair stop** in
-  [review-routes.md](review-routes.md#repair-stop). It buys one pass in all for the job, once, and only while no pass
-  has been non-converging. A second is refused with `the job's one extra pass is spent`. It is not counted in the cap
+  [review-routes.md](review-routes.md#repair-stop). It buys one pass in all for the job, once, and only while that rule
+  allows it. A second is refused with `the job's one extra pass is spent`. It is not counted in the cap
   below.
 - A non-converging review spiral is never a Chief checkpoint: the job recommends to the owner, as the **Repair stop**
   says, parking the card or the smallest design that meets the card.

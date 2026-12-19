@@ -180,7 +180,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   verdict and adds no round. Record the review in the pull request body's review line, in the format the Review section
   of [the pull request template](../../../../.github/pull_request_template.md) specifies.
 - **Repair stop.** Before any repair pass, read the **Repair stop** in [review-routes.md](review-routes.md#repair-stop)
-  whole and follow it: a job has two repair passes in all.
+  whole and follow it.
 - **Release update in an adopting repository.** Read [references/release-update.md](release-update.md) whole
   before planning, choosing the tier of, or reviewing a release update in an adopting repository.
 

@@ -197,8 +197,8 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    it, settled as above, and never by committing the manifest alone, which the commit gate refuses while a file the
    commit leaves unchanged disagrees with the fingerprint at HEAD. Every later rebase below is settled the same way.
    Where the rebase stopped on a conflict in any file other than `.agents/factory-manifest.json`, the resolved files are
-   reviewed again at the change's tier before the push, a pass under the **Repair stop** in
-   [review-routes.md](review-routes.md#repair-stop).
+   reviewed again at the change's tier before the push, counted as the **Repair stop** in
+   [review-routes.md](review-routes.md#repair-stop) says.
    Settle convergence under **Receipt reuse** and refresh the saved evidence for this head as
    [Review and push](review-and-push.md#7-push-authorisation-owner-gate-two) says. Use ordinary `git push`. The hook remains
    active, except under a home, where [home-job.md](home-job.md) item 6 has the session run each check itself. For a push containing no main ref, it reuses qualified successful `scope=root` receipts for the current
