@@ -1279,7 +1279,7 @@
     },
     {
       "path": "docs-site/build-facts.mjs",
-      "sha256": "e3f787b70492ff663bdcaadcd0e90be980659a9289f42dc332c7df7e6fdca2cd"
+      "sha256": "9db5b1f106018de64b991be4eca6f2826eecd0798b28245d22d8a1d92e7282e1"
     },
     {
       "path": "docs-site/build-releases.mjs",
@@ -1323,7 +1323,7 @@
     },
     {
       "path": "docs-site/rule-source.mjs",
-      "sha256": "ba3dc00b1ed13390adcc5ae91be5aecc7f42cfc3eea0563a0f80ddf9e889b873"
+      "sha256": "4369b894cbe09745ba425f6dc4aae2e8feb1c280c645f6223e100db8bfe2dc9d"
     },
     {
       "path": "docs-site/search.mjs",

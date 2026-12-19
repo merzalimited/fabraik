@@ -47,7 +47,6 @@ export function repositoryPath(source, sourcePrefix = SITE_SOURCE_PREFIX) {
 
 export const SOURCE_NOTES_PLUGIN = 'fabraik-source-notes';
 
-
 // A Docusaurus plugin (a function, as the configuration lists it) that hands the pages, as its global data, the `sources`
 // of the documents the docs plugin rendered: the original each source line links where the commit holds no installed copy
 // of its page. On a repository other than the canonical one, `workflowPaths` are the manifest's paths, and a rendered page

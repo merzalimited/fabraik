@@ -1,6 +1,6 @@
 // The facts every page shows about the build it came from: the commit, the release it is or includes, and the published
 // releases that have a site. They reach the site build as FABRAIK_DOCS_FACTS. This module imports nothing, so both the
-// site config, which registers the release facts plugin below, and the browser bundle's source banner, release notice,
+// site config, which registers the release facts plugin below, and the browser bundle's release notice,
 // footer and reference pages load it. The site's address and repository come from the profile, through the plugin below.
 // The plugin name under which the site's pages read the facts as global data.
 export const RELEASE_FACTS_PLUGIN = 'fabraik-release-facts';

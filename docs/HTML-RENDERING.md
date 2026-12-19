@@ -44,7 +44,7 @@ again after changing an input. Previews from different worktrees each get their 
 the preview and removes its temporary folder. It takes no arguments and exits with status 2 when given one. Build uses installed packages and local
 files and reads nothing from GitHub. Installation obtains the pinned dependencies from the registry. These commands supply no hosting or remote publication.
 
-The build reads the values that belong to this repository from `.agents/docs-site.json`. They are the site's name and address, and the GitHub repository its source links and release list name. They also include the brand folder with its logo and icons, and the documents it renders. Last come the sidebar and the sidebar groups that open with the agents note. No file under `docs-site/` holds any of
+The build reads the values that belong to this repository from `.agents/docs-site.json`. They are the site's name and address, and the GitHub repository its source links and release list name. They also include the brand folder with its logo and icons, and the documents it renders. Last comes the sidebar. No file under `docs-site/` holds any of
 them, so another repository builds its own site from the same files and its own `.agents/docs-site.json`.
 
 For what a build produces and checks, read [How a build works](DOCS-SITE.md#how-a-build-works).
