@@ -2054,6 +2054,14 @@ test('ANTI-REGRESSION: docs_check excuses an older note edited to hold a --- rul
   assert.ok(excused.stdout.split('\n').includes('::notice::docs/releases/v0.1.0.md predates the current release-notes format, so it is not trial-built.'), `the excuse must say so: ${excused.stdout}`);
 });
 
+// existing behaviour: the excusal needs both copies in the older format, so a front-matter base never excuses an older tested copy.
+test('ANTI-REGRESSION: docs_check refuses a front-matter note edited back to the older prose format', (t) => {
+  const { pin, pinNotes, commit, trial } = releaseFixture(t);
+  const reverted = trial(commit(pin, { ...pinNotes, 'v0.2.0': legacyNotes('v0.2.0') }), pin);
+  assert.notEqual(reverted.status, 0, `a front-matter note edited back to the older prose format must fail docs_check: ${reverted.stdout}${reverted.stderr}`);
+  assert.ok(reverted.stdout.includes('::error::The release builder refused docs/releases/v0.2.0.md'), `it must name the refused note: ${reverted.stdout}`);
+});
+
 function windowsTestFiles() {
   const step = Object.values(workflow.jobs).flatMap((lane) => lane.steps).find((step) => step.name === 'Run the hook tests');
   assert.ok(step.run.startsWith(HOOK_SUITE_PREFIX), 'the Windows step must run node --test through the run logger');
