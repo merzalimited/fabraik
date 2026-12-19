@@ -59,9 +59,9 @@ stale and needs nothing more. Where `waiting-menu` shows that an ask waits, foll
 [herdr-lead.md](herdr-lead.md#coordinator) instead. Otherwise read `hc read <address> --lines 40`, the job's worklog and
 the processes running under the terminal's `pid`, with their age and processor time, twice about a minute apart.
 
-The job's runtime is its foreground process, or, where `hc get` shows no foreground, the terminal's own process when
-that runs the job's runtime. Each sample covers the terminal's own process and every process under it. Take the first
-row that holds:
+Each sample covers the terminal's own process and every process under it. A process is `the job's runtime` only where
+its command runs the job's runtime program, the terminal's own process included where `hc get` shows no foreground;
+every other process is `a child command`. Take the first row that holds:
 
 | Shows | Does |
 |---|---|
@@ -76,19 +76,21 @@ Rising processor time alone proves neither, since a process stuck in a loop uses
 **Asking the owner.** Just before asking, read `hc get <address> --json`, `hc read <address> --lines 40` and
 `waiting-menu` for the job's address, as **A job that needs the owner** in [herdr-lead.md](herdr-lead.md#coordinator)
 gives it. Where the job has left `working`, the screen shows a native prompt or `waiting-menu` prints an ask, follow
-that procedure instead and ask nothing here. The relay is clear only where `waiting-menu` exits 1 ending
+that procedure instead and ask nothing here. Where the screen has advanced since the samples, the job is healthy, as
+its row says, and nothing is asked. The relay is clear only where `waiting-menu` exits 1 ending
 `the relay allows typing into the job` and `ls` of the Herdr home it reads, run the same way, lists that home's
 contents. A clear relay with the hang still shown asks about a hang. Any other result, such as an unreadable or
 unlisted store, more than one waiting ask or an answer in flight, asks about an unknown state.
 
 Ask with the Coordinator's own native question tool, as [Owner questions](herdr-job.md#owner-questions) says. A stuck
 job cannot ask, so the decision is the Coordinator's, and the question reaches the Inbox under **Coordinator**.
-Identify the job by its verified card number and title, repository and terminal address. Name the still process only
-as `the job's runtime` or `a child command`, with its number and age, and only where the samples observed them. State
-progress as `no screen or worklog change for <minutes> minutes`, and a failed read only by the command that failed.
-Quote no process name, screen text or worklog text. For a hang, offer `I will stop it in the job's tab` and
-`Leave it running`. For an unknown state, offer `I will look in the original tab (Recommended)` and `Leave it`. If the
-question is refused, ask it again without the title.
+Identify the job by its verified card number, repository and terminal address. Name the still process only as
+`the job's runtime` or `a child command`, with its number and age, and only where the samples observed them. State
+progress only for each source read, as `no screen change for <minutes> minutes` or
+`no worklog change for <minutes> minutes`, and a failed read only by the command that failed. Quote no card title,
+process name, screen text or worklog text, since the native-question hook keeps a question holding credential-shaped
+text out of the Inbox without refusing it. For a hang, offer `I will stop it in the job's tab` and `Leave it running`.
+For an unknown state, offer `I will look in the original tab (Recommended)` and `Leave it`.
 
 Inspection changes nothing, and neither does the owner's pick: the Coordinator stops, labels and restarts neither the
 job nor a child process, and ending a process is the owner's own act in the job's tab. The watcher sends no second
