@@ -759,17 +759,20 @@ admits only its Home job worktree and placement and witnesses product root with 
 
 Sixty-second, on card #406 the owner approved clearing only the reviewer part of `check` on a primary fallback
 declaration whose cause is `setting-approved`, where before only `quota`, `login`, `service` and `owner-approved`
-cleared it. It clears only at the `code` tier, and only where the policy the judgement reads holds
-`autoReviewFallback: true` with `crossFamilyReview: true` and both runtimes. That policy is the Home's fetched `main`
-for a Home job, as `readJobPolicy` selects it, otherwise the repository's fetched `main`, and the merge parent's for
-the merge report. The line, completing seats, Antigravity model rule, visibility and matching checks are those of the
-earlier entries the fifty-sixth names, plus the fifty-sixth. The judgement checks only the declaration's shape and the
-setting: it cannot tell whether the refusal was a reviewer-charter update. The stand-in verifies the refusal, the pinned
-setting and the diff path list from the record the job gives it. Turning the key on is a Tier 3 settings change. It
-never clears `sign-off` or `show-me-first`, and every other hold still applies. `ANTI-REGRESSION: a setting-approved
-reviewer fallback clears the routine review hold only when the autoReviewFallback option is on` in
+cleared it. It clears only on the native `completed=claude-code unavailable=codex` line, the Claude Code stand-in for a
+refused Codex reviewer, only at the `code` tier, and only where the policy the judgement reads holds
+`autoReviewFallback: true` with `crossFamilyReview: true` and both runtimes. That policy is the repository's fetched
+`main`, and the merge parent's for the merge report. A Home job's stand-in always holds `check`, whatever the Home's or
+its clone's policy says. The line, visibility and matching checks are those of the earlier entries the fifty-sixth
+names, plus the fifty-sixth. The judgement checks only the declaration's shape, direction and the setting: it cannot
+tell whether the refusal was a reviewer-charter update. The stand-in verifies the refusal, the pinned setting and the
+diff path list from the record the job gives it. Turning the key on is a Tier 3 settings change. It never clears
+`sign-off` or `show-me-first`, and every other hold still applies. `ANTI-REGRESSION: a setting-approved reviewer
+fallback clears the routine review hold only when the autoReviewFallback option is on` and `ANTI-REGRESSION: a
+setting-approved fallback clears the review hold only for a Claude Code stand-in for a refused Codex reviewer` in
 `scripts/lib/merge-evidence.test.mjs`, `ANTI-REGRESSION: board waits merges a setting-approved stand-in only where
-fetched main authorizes autoReviewFallback` in `scripts/lib/board-cli.test.mjs`, and `ANTI-REGRESSION: owner queue and
-merge report judge a setting-approved stand-in by the settings they read` and `ANTI-REGRESSION: a Home job's
-setting-approved stand-in is judged by the Home's policy, not its clone's` in `scripts/lib/owner-queue.test.mjs` pin
-these bounds. This grants no other permission.
+fetched main authorizes autoReviewFallback` and `ANTI-REGRESSION: board waits holds a Home job's setting-approved
+stand-in under check even where the Home authorizes autoReviewFallback` in `scripts/lib/board-cli.test.mjs`, and
+`ANTI-REGRESSION: owner queue and merge report judge a setting-approved stand-in by the settings they read` and
+`ANTI-REGRESSION: a Home job's setting-approved stand-in holds check whatever the Home's or the clone's policy says` in
+`scripts/lib/owner-queue.test.mjs` pin these bounds. This grants no other permission.

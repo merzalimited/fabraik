@@ -1150,6 +1150,7 @@ test('ANTI-REGRESSION: a setting-approved reviewer fallback clears the routine r
   const withLine = (line) => edit(CLEAR, REVIEW, `${REVIEW}\n\n${line}`);
   const fallback = withLine(claudeCode);
   const greptileOff = settingApproved(current(SIGN_OFF_REVIEW));
+  const signOffClaudeCode = edit(current(SIGN_OFF_REVIEW), ANTIGRAVITY_FALLBACK, claudeCode);
 
   /** @type {[string, string, string | undefined, object, string[]][]} */
   const rows = [
@@ -1158,6 +1159,7 @@ test('ANTI-REGRESSION: a setting-approved reviewer fallback clears the routine r
     ['option off', fallback, undefined, { autoReviewFallback: false }, ['check']],
     ['option absent', fallback, undefined, {}, ['check']],
     ['sign-off, Greptile off, current head, both copies, option on', greptileOff, greptileOff, { ...opus, ...on }, ['check', 'sign-off']],
+    ['sign-off with the Claude Code line, Greptile off, current head, both copies, option on', signOffClaudeCode, signOffClaudeCode, { ...opus, ...on }, ['check', 'sign-off']],
     ['saved setting-approved, published owner-approved, option on', fallback, edit(fallback, 'cause=setting-approved', 'cause=owner-approved'), on, ['check']],
     ['declaration only in the saved copy, option on', fallback, CLEAR, on, ['check']],
     ['cause setting-approved,quota, option on', edit(fallback, 'cause=setting-approved', 'cause=setting-approved,quota'), undefined, on, ['check']],

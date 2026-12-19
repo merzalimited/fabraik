@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "5563d6bb474340495af73bab85a837d43fde75f4a3a53066cf8957cd053c063f"
+      "sha256": "dd2fabc2d800b51da2aab1660953f3d2df1ac49339a68679df762d22d8c00c36"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -335,7 +335,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
-      "sha256": "5c83a2557a0c2a6a86c59626e74c686bdc0cba118b6eb958232ef841b3ac80f9"
+      "sha256": "0b3434bbdc3a93b69f3d39e55b1a7628f0bada0ccd06fb432a66f05ceb1f0705"
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
@@ -1003,7 +1003,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "5563d6bb474340495af73bab85a837d43fde75f4a3a53066cf8957cd053c063f"
+      "sha256": "dd2fabc2d800b51da2aab1660953f3d2df1ac49339a68679df762d22d8c00c36"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
@@ -1011,7 +1011,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
-      "sha256": "5c83a2557a0c2a6a86c59626e74c686bdc0cba118b6eb958232ef841b3ac80f9"
+      "sha256": "0b3434bbdc3a93b69f3d39e55b1a7628f0bada0ccd06fb432a66f05ceb1f0705"
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
@@ -1403,7 +1403,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "201a26cc655af871c254b1ae3f2fca22bcabbada3e54a0f2d378801ba14fa12e",
+      "sha256": "00610890e9cd9954aa7e943ed98beafdf951c87fb134378e5399df9d9aa2b07d",
       "executable": true
     },
     {
@@ -1453,11 +1453,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "3b600f88213f9c6a24fc718c9ec2cd67025e8cc873f6d859899a94eda013f807"
+      "sha256": "c4df08d326f6f4791764009d2577304fd8703c3ab2e7350afacd99155680aac6"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "4ca28dcce4c86924dc445eb73ff50ee6f1a76e1eb822d86c31096fb5f50332e0"
+      "sha256": "7858daf3a884b038e77df2a1e5e830a94117deb213394b102f6836dec36e36d0"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "84acfdf505f3db7e790a82edef31f57788f0bff6408670e001bd733f6bfee930"
+      "sha256": "f1a73c9c1e4ab72c0ead125e251d03b8fd44360950c0d6413892db6de95a5238"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",

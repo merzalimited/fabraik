@@ -83,8 +83,8 @@ A declaration of how the review ran holds `check` except for a valid
 [Claude Code primary fallback](review-routes.md#claude-code-primary-fallback) or a valid
 [Antigravity Claude fallback](review-routes.md#antigravity-claude-fallback).
 Each of those lines also stands with `cause=owner-approved`, on the same conditions, under the
-[owner-approved primary fallback](review-routes.md#owner-approved-primary-fallback), and with `cause=setting-approved`
-at the `code` tier where the governing policy that route names authorizes it.
+[owner-approved primary fallback](review-routes.md#owner-approved-primary-fallback), and the Claude Code line with
+`cause=setting-approved` at the `code` tier outside a Home job where fetched `main` authorizes it.
 For the Antigravity fallback, validated fetched
 `main` must authorize cross-family review in both runtimes and name the model in `claudeReviewFallback`. For the
 `code` tier, the saved declaration suffices for the review part of `check` before publication. When judging an open pull request, a fallback in either copy

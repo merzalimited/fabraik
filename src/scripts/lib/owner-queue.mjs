@@ -221,7 +221,7 @@ function mergeItem({ number, title, labels }, { comments, body: cardBody }, { wo
   let reviewBody;
   try {
     const claudeReviewFallback = authorizedClaudeReviewFallback(settings.value);
-    const autoReviewFallback = authorizedAutoReviewFallback(settings.value);
+    const autoReviewFallback = !settings.homeJob && authorizedAutoReviewFallback(settings.value);
     reviewBody = assessReviewBody(writeUp, screenshots, undefined, { signOffFallback, claudeReviewFallback, autoReviewFallback });
     if (reviewBody.acceptedSignOffFallback) decodeReviewText(saved, 'the saved write-up');
   } catch (error) {
@@ -481,7 +481,8 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
   const worktrees = attempt(sources, 'worktrees', () => jobWorktrees(run(['worktree', 'list', '--porcelain'])));
   // Fetched main settings are shared by waiting merges of one policy, a home job's its home's and any other this
   // repository's; a failed read, a Home that cannot be read included, is listed once in `sources` and fails only the
-  // merges that read it.
+  // merges that read it. `homeJob` marks a Home's policy, under which no setting-approved stand-in counts: a Home job's
+  // review runner compares the Home's own charter, never the product's.
   const settingsBy = new Map();
   const failedSettings = (error) => {
     const settings = { error: cause(error) };
@@ -500,7 +501,8 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
     let settings = settingsBy.get(home);
     if (settings === undefined) {
       try {
-        settings = { value: home === undefined ? readFetchedSettings({ git: run }) : readJobPolicy({ cwd: worktree, home }) };
+        settings = home === undefined ? { value: readFetchedSettings({ git: run }), homeJob: false }
+          : { value: readJobPolicy({ cwd: worktree, home }), homeJob: true };
       } catch (error) {
         settings = failedSettings(error);
       }
