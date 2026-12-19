@@ -112,7 +112,6 @@
       ]
     }
   ],
-  "agentsNoteGroups": [],
   "releasesWithoutSite": [
     { "tag": "v0.21.0", "reason": "Its own tree cannot build its site: .agents/skills/create-verification-skill/SKILL.md links LICENSE, a file the site does not render, and that tree's site build refuses the broken link." }
   ]

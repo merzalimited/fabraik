@@ -58,58 +58,14 @@ function placedIds(items, releasePages) {
   });
 }
 
-// Compatibility for profiles that still name one of the retired shared documents.
-const retiredIds = new Set([
-  'docs/AI-WORKFLOW',
-  'docs/AI-WORKFLOW-board',
-  'docs/AI-WORKFLOW-enforcement',
-  'docs/AI-WORKFLOW-evidence',
-  'docs/AI-WORKFLOW-job',
-  'docs/AI-WORKFLOW-runtimes',
-  'docs/AI-WORKFLOW-seats',
-  'docs-site/reference/what-ships',
-  'docs-site/reference/seat-models',
-  'docs-site/reference/settings-keys',
-]);
-
-function pruneRetiredItems(items, hasDocument, changedCategories) {
-  const retired = (id) => retiredIds.has(id) && !hasDocument(id);
-  const retiredRoute = (href) => {
-    if (typeof href !== 'string' || !href.startsWith('/')) return false;
-    const route = href.slice(1).split(/[?#]/, 1)[0].replace(/\/$/, '');
-    if (route.startsWith('docs/')) return retired(route);
-    return route.startsWith('reference/') && retired('docs-site/' + route) && !hasDocument(route);
-  };
-  const prune = (list) => list.flatMap((item) => {
-    if (typeof item === 'string') return retired(item) ? [] : [item];
-    if ((item.type === 'doc' || item.type === 'ref') && retired(item.id)) return [];
-    if (item.type === 'link' && retiredRoute(item.href)) return [];
-    if (item.type !== 'category') return [item];
-
-    const { items: children, link, ...category } = item;
-    const kept = prune(children);
-    const retiredLink = link?.type === 'doc' && retired(link.id);
-    if (kept.length === 0 && (retiredLink || (link === undefined && children.length > 0))) return [];
-    if (!retiredLink && kept.length === children.length && kept.every((child, index) => child === children[index])) {
-      return [item];
-    }
-    const changed = { ...(retiredLink ? category : item), items: kept };
-    changedCategories.add(changed);
-    return [changed];
-  });
-  return prune(items);
-}
-
 // Turns the profile's sidebar into the generator's: a `releaseNotes` item becomes its folder's pages, newest release
 // first; an `unplaced` item becomes a collapsed category of its folder's pages no other item places, release pages
 // included, and is left out when none remain. `stems(dirName)` gives the Markdown file names directly under that folder,
 // without their extension.
-export function expandSidebar(items, { stems, hasDocument = (_id) => true }) {
+export function expandSidebar(items, { stems }) {
   const pageIds = (dirName, names) => names.map((name) => `${dirName}/${name}`);
   const releasePages = (item) => pageIds(item.dirName, newestFirst(stems(item.dirName), item.dirName));
-  const changedCategories = new WeakSet();
-  const kept = pruneRetiredItems(items, hasDocument, changedCategories);
-  const placed = placedIds(kept, releasePages);
+  const placed = placedIds(items, releasePages);
   const expand = (list) => list.flatMap((item) => {
     if (item.type === 'releaseNotes') return releasePages(item);
     if (item.type === 'unplaced') {
@@ -117,9 +73,7 @@ export function expandSidebar(items, { stems, hasDocument = (_id) => true }) {
       return pages.length > 0 ? [{ type: 'category', label: item.label, collapsed: true, items: pages }] : [];
     }
     if (item.type !== 'category') return [item];
-    const children = expand(item.items);
-    if (children.length === 0 && item.link === undefined && changedCategories.has(item)) return [];
-    return [{ ...item, items: children }];
+    return [{ ...item, items: expand(item.items) }];
   });
-  return expand(kept);
+  return expand(items);
 }

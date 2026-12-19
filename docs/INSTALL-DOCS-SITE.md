@@ -149,8 +149,7 @@ builder from the Fabraik commit you pin, and keeps the result as the build outpu
      "sidebar": [
        { "type": "category", "label": "Start", "collapsed": false, "items": [{ "type": "doc", "id": "README", "label": "Widgets" }, "handbook/guide"] },
        { "type": "unplaced", "dirName": "handbook", "label": "More pages" }
-     ],
-     "agentsNoteGroups": []
+     ]
    }
    ```
 

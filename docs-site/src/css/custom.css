@@ -1,6 +1,6 @@
 /* Maps the documentation tokens of the design system onto the generator's theme variables and Pagefind's, then
    sets the type scale, the navbar rule, the sidebar active item and the focus outline, caps the prose width, and
-   styles the landing page, the rule-page banner, the release notice, the source line, the search marker's landing
+   styles the landing page, the release notice, the source line, the search marker's landing
    offset, the search trigger, the build footer and the colour swatch and its inline-code hex value. */
 @import '@fontsource-variable/instrument-sans/wght.css';
 @import '@fontsource-variable/instrument-sans/wght-italic.css';
@@ -187,29 +187,6 @@ html.docs-doc-id-README .theme-doc-markdown.markdown h1:first-child {
   font-weight: 600;
 }
 
-.rule-source-banner {
-  background: var(--rule-banner-panel);
-  border-left: 4px solid var(--rule-banner-checkpoint);
-  border-radius: .5rem;
-  color: var(--ifm-font-color-base);
-  font-size: .875rem;
-  margin-bottom: 1.5rem;
-  padding: .75rem 1rem;
-}
-
-.rule-source-banner p {
-  margin: 0;
-}
-
-.rule-source-banner p + p {
-  margin-top: .25rem;
-}
-
-.rule-source-banner a {
-  color: var(--ifm-color-primary);
-}
-
-/* Outlined, not filled, so it reads apart from the rule-source banner that follows it. */
 .release-notice {
   --ifm-link-decoration: underline;
   border: 1px solid var(--rule-banner-checkpoint);
@@ -257,7 +234,6 @@ html.docs-doc-id-README .theme-doc-markdown.markdown h1:first-child {
   margin-bottom: .5rem;
 }
 
-.rule-source-banner code,
 .build-identity code,
 .page-source code {
   background: none;
