@@ -231,7 +231,7 @@ establishes.
 ## What you can adopt
 
 After exit 0 to a different release, update prints what each release it crossed offers: the packs, optional settings
-and standards rules in that release's `You can adopt` notes section. It finds the installed release and the new one in
+and standards rules that release declares as adoptable in its notes. It finds the installed release and the new one in
 the canonical repository's release catalog, in publication order with prereleases included, and loads and verifies
 each release published between them, up to ten. Each release prints under its own tag, in that order:
 
@@ -241,6 +241,8 @@ each release published between them, up to ten. Each release prints under its ow
 | `adopt: <tag>: none` | The release offers nothing |
 | `adopt: <tag>: none (release predates the list)` | The release's asset carries no list; read its notes |
 | `adopt: unavailable ("<cause>"); read the notes of each release in between` | The range could not be proved: a move between repositories, a release missing from the catalog or different from the verified one, a new release published before the installed one, a failed read or load, or more than ten releases between them. The new release's own lines follow, and the update still succeeds |
+
+A release's adoptable entries are in the `fabraikRelease` front matter at the top of its notes file in the repository at its tag, which the documentation site does not show; older releases list them under `You can adopt`.
 
 The catalog supplies the range. A release the catalog leaves out is not listed, so read the notes of each release
 between yours and the new one when the list looks short.
