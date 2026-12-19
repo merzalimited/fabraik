@@ -13,11 +13,9 @@ Claude may invoke this skill, but Step 4 (owner approval) is a HARD gate on ever
 create or update NOTHING on the board until the owner approves. Exceptions, none owned or gated by `/to-tickets`: a
 follow-up card, in `Backlog`, for work an approved job surfaces and genuinely cannot finish, filed under the "Owner
 gates" rule in `AGENTS.md`; a suggested card, its title beginning `Proposed: `, that a Herdr coordinator files unasked
-in `Backlog` through steps a, b and 8; where the documentation routines are active and the settings file does not hold
-`"docSweep": false`, an issue the day-after sweep triage filed under its own manual (`docs/SWEEP-TRIAGE.md`), which the
-`resume` intake cards in `Backlog`; and any further exception `docs/ISSUE-TRACKER.md` records. An exception skips the
+in `Backlog` through steps a, b and 8; and any further exception `docs/ISSUE-TRACKER.md` records. An exception skips the
 step 4 approval gate, not the links rule: an issue created with gh still records blockers and parents as built-in links
-(step 6), never as body text. The sweep triage, which has no gh, carries its manual's `Blocked by:` line instead.
+(step 6), never as body text.
 
 ## Specification entry
 

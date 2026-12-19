@@ -208,11 +208,6 @@ still holds the starter marker, a kept page included. It names `AGENTS.md`, and 
 check does not judge. The command leaves out step 8 where no page holds the marker. A second run that finishes a
 stopped install names the pages that still hold it.
 
-With the documentation sweep on, the list also names the three format pages, and one more step follows the
-auto-merge step. That step says to require the check named `sweep-scope` and create the two routines, as
-[the sweep add-on](INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on) says. The command numbers the steps
-after it one higher. Where the answer is no, the sweep step and the three format pages are absent.
-
 Two steps depend on what init kept. Where init kept your workflow file, it prints this step in place of the one that
 marks the pull request ready:
 
@@ -337,7 +332,7 @@ A repository installed without the gate gets it from a second run of init. That 
 
 1. Take a copy of the workflow whose manifest matches the installed one, such as the release or commit this repository was installed from. Init refuses any other copy.
 2. Write an answers file, as [The questions](INSTALL-INIT-REFERENCE.md#the-questions) describes, with `"directDocs": true`.
-3. Give every other answer as the repository holds it: its tracker, board and documents. Where a document's fixed path holds a pointer page, answer the path that page links, so the gate excludes the document itself. Leave out each settings key you do not mean to change: a key the answers leave out takes the settings file's own value, and init compares the settings file only with the keys the answers give. Where you give one, copy it from the settings file: `runtimes`, `greptile`, `docSweep`, `herdr`, `docsSite`, `waitForOwner`, `planApproval`, `coordinator` (its runtime) or `gemini` (true where the file names the Antigravity reviewer). Where one runtime runs, leave `crossFamilyReview` out of the answers file, which refuses it there. Leave `seats` out: the answers file refuses it.
+3. Give every other answer as the repository holds it: its tracker, board and documents. Where a document's fixed path holds a pointer page, answer the path that page links, so the gate excludes the document itself. Leave out each settings key you do not mean to change: a key the answers leave out takes the settings file's own value, and init compares the settings file only with the keys the answers give. Where you give one, copy it from the settings file: `runtimes`, `greptile`, `herdr`, `docsSite`, `waitForOwner`, `planApproval`, `coordinator` (its runtime) or `gemini` (true where the file names the Antigravity reviewer). Where one runtime runs, leave `crossFamilyReview` out of the answers file, which refuses it there. Leave `seats` out: the answers file refuses it.
 4. Run `init` with `--answers` and that file, as [The command](INSTALL-INIT-REFERENCE.md#the-command) shows. Add `--yes` where there is no terminal to confirm the settings.
 5. Read any refusal in [What it refuses](INSTALL-INIT-REFERENCE.md#what-it-refuses). A carried file unlike this copy's, or a lane policy the engine would refuse, stops the run.
 6. Merge the files the run writes through a pull request.
@@ -350,8 +345,7 @@ The pre-push hook reads the gate from the remote's `main`. So the route works on
 
 A home is the one private repository you run Fabraik from. Its sessions work in your projects. A project a home
 coordinates needs no install of its own: the job runs on the home's workflow and the project's clone carries no Fabraik
-file or git setting. [The sweep-scope check for a zero-copy product](#the-sweep-scope-check-for-a-zero-copy-product)
-says how such a project gets its required `sweep-scope` check. Install the home exactly as sections 1 to 3 and
+file or git setting. Install the home exactly as sections 1 to 3 and
 [After it runs](#after-it-runs) describe, with these differences and additions.
 
 1. In the answers file, set `"directDocs": false`, so every home change goes through a pull request. Where the board's
@@ -409,39 +403,9 @@ verdicts, the exit codes and what to do after a stop.
 
 ### The sweep-scope check for a zero-copy product
 
-A zero-copy product carries no Fabraik file. It gets the required `sweep-scope` check from Fabraik's central workflow
-instead, through an organisation ruleset, so you add no sweep file and no status-check step to the product.
-
-Before you enrol a product, merge its own `docs/DOC-SWEEP.md`, holding the scope table [Scope](DOC-SWEEP.md#scope)
-describes, into its default branch. The check reads that table at each pull request's base, so a sweep pull request
-against a branch without it fails.
-
-To enrol products, an organisation on GitHub Team or Enterprise adds one organisation ruleset:
-
-1. Target the zero-copy products and their default branch, set its enforcement status to Active,
-   and add no bypass actor.
-2. Add the rule "Require workflows to pass before merging".
-3. Name `merzalimited/fabraik` as the source repository, `.github/workflows/sweep-scope-product.yml` as the path and
-   `main` as the ref.
-
-This rule replaces requiring a `sweep-scope` status check. The rule names the source, so a candidate's own workflow
-cannot stand in for it.
-
-The check judges a pull request from a `docs-sweep/` or `docs-triage/` branch against the product's own scope table in
-`docs/DOC-SWEEP.md`, read at the pull request's base. Every other pull request skips the job without a runner, and
-GitHub reports the check as passing. A merge group reports a skipped run, so it does not judge a queued candidate
-again.
-
-These limits apply:
-
-- Change the product's `docs/DOC-SWEEP.md` only through the product's own reviewed pull request. The check does not
-  judge an ordinary branch, so the reviewer of a policy change there is the control.
-- A pull request from a fork with a sweep-prefixed branch fails closed unless its head commit is already on a branch or
-  tag of the product, because the check fetches only the product's own branches and tags.
-- The sweep and triage routines run the full-copy script `scripts/sweep-scope-check.mjs` locally, so a zero-copy
-  product gets the hosted check but cannot run those routines.
-- A product outside a GitHub Team or Enterprise organisation, or in another organisation than the source, has no
-  proven central route.
+Fabraik no longer ships the `sweep-scope` check. Where an organisation ruleset runs
+`.github/workflows/sweep-scope-product.yml` from `merzalimited/fabraik` on its products, remove that rule with the
+owner's sign-off, keep the ruleset's other rules, and read the ruleset back to confirm them.
 
 ### Optional: add a Home Chief
 

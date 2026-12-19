@@ -45,9 +45,8 @@ configuration, not proof of installed or activated runners. This is Fabraik's ow
 named-release update do not provision a customer's runner or copy these templates.
 
 The [sample fixture](../scripts/integration/init-fixture.mjs) invokes the real `init` command into separate temporary
-repositories. All samples use starter standards, no user interface, empty seat overrides and `docSweep:false`. The
-exception is the Git-hook install, which answers `docSweep: true`. It proves the sweep's files, manuals, format pages
-and parser pins in its pushed suite. Both-runtime samples record `crossFamilyReview:true`; single-runtime samples omit
+repositories. All samples use starter standards, no user interface and empty seat overrides. The
+Git-hook install proves the format pages and parser pins in its pushed suite. Both-runtime samples record `crossFamilyReview:true`; single-runtime samples omit
 it.
 
 The [repository samples](../scripts/integration/init-samples.test.mjs) and
@@ -77,7 +76,7 @@ source-only installer or integration tests, or a customer's application suite. I
 `npm run test:installed` command to customer packages. The integration proof repeats from a Fabraik source checkout with
 `npm run test:installed`, which composes the installed layout in a temporary copy and installs its packages there.
 
-A separate fresh `both-greptile` install, with the documentation sweep on, supplies the
+A separate fresh `both-greptile` install supplies the
 [real Git-hook proof](../scripts/integration/init-hooks.test.mjs). It runs `npm install --no-audit --no-fund` so push
 lint actually executes. It refuses a commit with a malformed reviewer and accepts the repaired commit. It first
 refuses a direct push before the gate exists on remote `main`. Native Git object transfer then represents the
@@ -96,7 +95,7 @@ tests](#release-upgrades-from-real-tags). Linux executes seven full installed su
 upgraded ones. macOS executes one, `both-greptile`; [the macOS coverage map](TESTING-STRATEGY.md#macos-installed-coverage)
 names what each omission leaves observed. The dependency-installed hook install runs no suite. Windows executes one full suite: dependency-free
 `existing-manual` through the generated npm command. It also runs the dependency-installed `both-greptile` hook install.
-There, a focused run covers the profile-dependent tests and `sweep-scope.test.mjs`.
+There, a focused run covers the profile-dependent tests.
 
 Windows does not execute full child suites with a runtime absent, in the empty-repository sample, or with Greptile
 enabled without dependencies. Linux retains those contexts. The retained `existing-manual` suite includes the

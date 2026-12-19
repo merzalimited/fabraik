@@ -69,7 +69,7 @@ one.
 A consumer's own committed file naming the seats whose model, effort or turn limit it overrides, and the values. The
 manifest never lists it; the head of `scripts/lib/seat-settings.mjs` gives its path and schema. It may also name the
 runtimes the repository runs. It may turn on the owner's plan approval, the Greptile add-on and the Herdr
-add-on, and set when finished work waits for the owner. It may turn the documentation sweep off. Where both runtimes run, it may record the
+add-on, and set when finished work waits for the owner. Where both runtimes run, it may record the
 owner's standing authorization for cross-family review.
 
 **Greptile add-on**:
@@ -92,9 +92,6 @@ The session that, where the Herdr add-on is on, takes startable `Ready` cards in
 A job question whose every tab is a bounded engineering checkpoint of a listed kind, or the `B extra pass` template
 alone, that the home's Chief may answer with a rationale while the owner has opened a time-boxed Chief delegation
 window. Every other question is Class A and waits for the owner, and a Chief answer is never a gate's yes. The `resume` skill's owner answer reference owns the rules.
-
-**Documentation sweep**:
-The weekly routine that repairs drift in existing documentation pages and reports what it cannot repair; its day-after triage chooses what to act on.
 
 **Decision card**:
 The short message that asks the owner for push authorisation, with its sentences copied from the pull request body. It

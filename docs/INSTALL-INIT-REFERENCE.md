@@ -26,7 +26,6 @@ every result.
 | [Codex compaction configuration](#codex-compaction-configuration) | The two Codex settings init and update merge, and how the merge treats an existing file |
 | [Documentation lint ownership and delivery](#documentation-lint-ownership-and-delivery) | Which lint files are shared, which belong to the project, and how an update treats them |
 | [Board configuration format](#board-configuration-format) | The rules an existing `scripts/lib/board-config.mjs` must meet |
-| [The documentation sweep add-on](#the-documentation-sweep-add-on) | What a yes to the sweep question installs |
 | [What it keeps](#what-it-keeps) | The notice for each kept file |
 | [What it refuses](#what-it-refuses) | Each refusal and its way out |
 | [The closing feature list](#the-closing-feature-list) | Each optional feature's state and how to turn it on, then the gate and any warning |
@@ -333,7 +332,6 @@ in the order shown. The command refuses a key that is not listed.
 | The name of this repository on GitHub | `board.repository` | Yes | 1 to 100 letters, digits, dots, hyphens or underscores, and neither `.` nor `..` | `scripts/lib/board-config.mjs`; it also heads a new `AGENTS.md`, names a new `package.json` and is the title of a created board. Init does not compare it with the git remote |
 | Number of the existing GitHub Project, or `create` | `board.project` (a whole number of 1 or more) or `board.create` (`true`) | Exactly one of them | Init accepts `create` only for a personal account. At the terminal, a yes or no to the question "Create a GitHub Project named ... with the Status and Workstream fields the workflow reads?" follows a `create` reply; no ends the run with nothing written | `scripts/lib/board-config.mjs` holds the project number |
 | Turn on the docs website, which renders this repository's documents as one site you build and open on your machine? | `docsSite` | No | `local` when omitted, `off` or `online`. At the terminal: `yes` for `local`, or `no` for `off`, Enter for `yes`; only an answers file turns it `online` | `docsSite` in `.agents/factory-settings.json`, written only for `local` or `online`; `local` writes the docs site's files under `docs-site/`, and `online` also its build workflow `.github/workflows/docs-site-build.yml`; [Open or publish your docs site](INSTALL-DOCS-SITE.md) gives the steps that follow |
-| Turn on the weekly docs check, the documentation sweep? | `docSweep` | No | Boolean: `true` when omitted, the sweep state a settings file without the key gives, or `false`. At the terminal: `yes` or `no`, Enter for `yes` | `docSweep` in `.agents/factory-settings.json`, always written; `true` writes everything [the documentation sweep add-on](#the-documentation-sweep-add-on) lists |
 | Turn on the Greptile external review add-on? | `greptile` | No | `true` or `false`; `false` when omitted. At the terminal: `yes` or `no`, Enter for `no`. Connect the repository in the Greptile dashboard first | `greptile` in `.agents/factory-settings.json`; init writes the add-on's files only for `true` |
 | Install the default documentation gate? Asked after Greptile | `directDocs` | No | Boolean: `true` when omitted from a version-1 answers file; `false` declines creation. At the terminal: an explicit `yes` or `no`, with no blank default | No settings key; controls creation of the customer-owned gate and lane policy [The documentation route](INSTALL-DOC-ROUTE.md) describes. Init preserves existing files, so declining does not disable an existing gate. A later run answering `true` adds a missing gate, as [Add the gate after install](INSTALL-WORKFLOW.md#add-the-gate-after-install) says. |
 | Does the project have a user interface? | `userInterface` | Yes | `true` or `false` | `docs/DESIGN-SYSTEM.md` is a starter page for `true` and a page recording that there is none for `false`; also the `visual verification` row of the profile |
@@ -398,7 +396,6 @@ Settings this install writes to .agents/factory-settings.json:
 - supplementalReviewer: runtime antigravity
   A review Gemini runs sends the code it reads, the diff, the plan and the card with its comments to Google's Antigravity.
 - greptile: off
-- docSweep: on
 - herdr: on
 - coordinator: runtime claude, model opus, effort medium
 - docsSite: local
@@ -441,7 +438,7 @@ exits 1. A key the file gives overrides the recommendation, and a script whose c
 ## What it writes
 
 The shared files are the entries of `.agents/factory-manifest.json` that the answers install. The answers leave out a
-runtime they do not name, and the Greptile add-on, the Herdr add-on and the documentation sweep without a yes.
+runtime they do not name, and the Greptile add-on, the Herdr add-on without a yes.
 The workflow explanation guides and Fabraik reference pages remain on Fabraik’s own site.
 Init writes each shared file only where its path holds nothing, with the mode the manifest gives it. The manifest and
 `.agents/factory-settings.json` follow. Then come the four files that the installed checks run or import:
@@ -472,9 +469,8 @@ absent, in their rows.
 | `docs/README.md` | The document index | Kept, with a notice. An update retiring the guides may remove the exact stock guide row, as [the recovery procedure](INSTALL-UPDATE.md#change-the-workflow-guide-selection) bounds |
 | `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`, `docs/DESIGN-SYSTEM.md` | A starter page, a page pointing to the document the answer names, or the no-interface page | Kept, with a notice, unless it contradicts the answers; [What it refuses](#what-it-refuses) says which do |
 | `docs/packs/<name>.md` | Written only for each pack the answers select, from the distribution's template for that pack | Customer-owned and never overwritten; a link or a file in the path refuses with nothing written |
-| `docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md` | Written only with the documentation sweep on, from the distribution's templates | Kept, with the manual notice |
-| docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md | Starter pages, written only with the documentation sweep on | Kept, with a notice |
-| `package.json` | Written with the `lint`, `lint:docs`, `prepare`, `test` and `test:scripts` scripts, the Node version, and `eslint`, `@eslint/js` and `globals`, and, with the documentation sweep on, the five parser packages under `dependencies` | Init adds each missing script, version and package and leaves the rest as it is. It adds a missing `@eslint/js` at the version of the kept `eslint`, and keeps a value that differs, with a notice. The sweep's parser packages follow [The documentation sweep add-on](#the-documentation-sweep-add-on) |
+| docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md | Starter pages | Kept, with a notice |
+| `package.json` | Written with the `lint`, `lint:docs`, `prepare`, `test` and `test:scripts` scripts, the Node version, and `eslint`, `@eslint/js` and `globals` | Init adds each missing script, version and package and leaves the rest as it is. It adds a missing `@eslint/js` at the version of the kept `eslint`, and keeps a value that differs, with a notice. |
 | `.github/workflows/tests.yml` | The starter workflow, which reports the check named `test` | Kept, with a notice |
 | `.gitignore` | Written with the ignore block of the workflow | Init adds the block at the end, once |
 | `.gitattributes` | The one line `* text=auto eol=lf` | Kept, with a notice |
@@ -611,40 +607,17 @@ Init preserves those configuration bytes and verifies the actual configured fiel
 changes no existing board fields or items. It refuses arbitrary JavaScript formatting, changed comments, changed line
 endings, legacy exports and executable configurations without executing them.
 
-## The documentation sweep add-on
+## The documentation format pages
 
-Answering yes to the sweep question installs the add-on. It records `"docSweep": true`, or keeps a held settings file
-that already leaves the sweep on by holding no `docSweep` key. An answers file that leaves the key out does the
-same. An answer of no records `"docSweep": false` and installs none of it. Where the target already holds a
-settings file, a key the answers leave out takes the file's own value, so an answers file that leaves `docSweep` out
-keeps a held `"docSweep": false` and installs none of the add-on. A held file is compared only on the keys the answers
-give. Where the sweep is on, init refuses a `package.json` that either parser refusal in [What it refuses](#what-it-refuses) names. Give `"docSweep": false` to install without the sweep.
+Every install writes the documentation format.
 
-- **Shared files.** The six files of the `sweep-scope` check: `.github/workflows/sweep-scope.yml`,
-  `scripts/sweep-scope-check.mjs` and four modules under `scripts/lib/`. Also the
-  [documentation standard](DOCUMENTATION-STANDARD.md), `docs/DOCUMENTATION-STANDARD.md`. A later update keeps them
-  current. Init refuses a file left at one of these paths with the sweep off.
-- **The project's own files.** The two manuals, `docs/DOC-SWEEP.md` and `docs/SWEEP-TRIAGE.md`, written from the distribution's
-  templates. Three starter pages hold the format: docs/ARCHITECTURE.md, docs/TOURS.md and docs/DIAGRAMS.md. Init
-  writes the six matching rows of the document index and the documentation routines row of the profile with them.
-  Init writes the `AGENTS.md` product tail only where the file held no shared section. Where it does, the security
-  review row of that tail also names the two manuals' scope table, landing rule, stop rules and permitted-actions
-  lists. Once written, the manuals and pages belong to the project, and no update touches them.
-- **Parser packages.** Five packages go under `dependencies` of `package.json`: `htmlparser2`,
-  `mdast-util-from-markdown`, `mdast-util-gfm`, `micromark-extension-gfm` and `nunjucks`. The `sweep-scope` workflow
-  installs only `dependencies`. This copy pins the check's four parsers at the versions the check was tested with.
-  The check loads `nunjucks` only for a Content-only Markdown table and version-checks it there, so init keeps a
-  differing `nunjucks`, with a notice. [What it refuses](#what-it-refuses) lists the two parser refusals.
-- **The format pages.** The `fabraik-setup` skill fills the three starter pages from the product sources. Only where
-  the sweep is on and the page exists, `fabraik check` reports one that still holds the starter marker as a blank.
-- **Steps after the install.** Once the install has merged, require the check named `sweep-scope`, as
-  [Branch rulesets](../.agents/skills/shared-files/SKILL.md#branch-rulesets) in the `shared-files` skill says. Create the
-  sweep and its day-after triage as weekly cloud routines on a Claude account, each as its manual says under "Routine
-  configuration". Record the schedule in the documentation routines row of `.agents/REPOSITORY.md`. The command
-  prints this as one of the steps after it runs.
-
-No routine runs until someone creates it. To turn the sweep on or off later, follow
-[Settings chosen at install](INSTALL-UPDATE.md#settings-chosen-at-install).
+- **Shared file.** The [documentation standard](DOCUMENTATION-STANDARD.md), `docs/DOCUMENTATION-STANDARD.md`. A later
+  update keeps it current.
+- **The project's own files.** Three starter pages hold the format: docs/ARCHITECTURE.md, docs/TOURS.md and
+  docs/DIAGRAMS.md. Init writes their rows of the document index with them. Once written, the pages belong to the
+  project, and no update touches them.
+- **Filling the pages.** The `fabraik-setup` skill fills the three starter pages from the product sources.
+  `fabraik check` reports a page that still holds the starter marker as a blank wherever the page exists.
 
 ## What it keeps
 
@@ -658,8 +631,6 @@ Init names each kept file on its own line, `<path>: <notice>`, and does not touc
   - `api-data`: `work on an API, a data store, a migration or a payment flow`
   - `typescript`: `writing or changing TypeScript or JavaScript`
   - `python`: `writing or changing Python`
-- `kept, it is your own manual. The sweep-scope check reads its table headed "| May edit | Never edit |" from the base commit, so keep that table in it.`
-  for a sweep manual the target already holds.
 - A kept custom gate says its behavior is unverified. A declined
   default reports that declining does not disable an existing gate.
 - A held `scripts/lib/docs-route.mjs` (git history) is kept, and its line names the one pull request that replaces the gate with this release's starter gate, keeps `.agents/lane-policy.json` with any path the old gate named added to its `instructionRoots`, and deletes the helper.
@@ -699,7 +670,7 @@ by an answer, only where nothing else refused. So it can appear on the run after
 | This copy is at several release tags | Install from a copy at exactly one release tag |
 | This copy is at a release tag, and init cannot prove it is that release: `gh` is not installed or signed in, or an attestation fails (`release <tag> attestation could not be verified (<cause>)` or `release asset fabraik-release.json of <tag> attestation could not be verified (<cause>)`); the release cannot be read; its manifest names another canonical repository or differs from the one published with that release; or the tag names a commit other than the one the release attests (`the tag names commit <commit>, and the release attests <commit>`). Init also refuses where git cannot read the copy's tag, or a file of the tagged commit (`<path> is not in release commit <commit>, so nothing was installed`) | Install `gh` and run `gh auth login`, or take a fresh copy of that release, and run again; for a failed read, restore access to the canonical releases |
 | The manifest already differs from the one this copy installs, or cannot be read | For an existing install, use [named-release update](INSTALL-UPDATE.md). Restore an unreadable installed manifest from its committed baseline |
-| The settings file differs from an answer the answers give, on `runtimes`, `greptile`, `herdr`, `crossFamilyReview`, `docSweep`, `docsSite`, `gemini` (whether it names the Antigravity reviewer), `coordinator` (its runtime only), `waitForOwner` or `planApproval`, or it names seat settings while no manifest is installed. The message reads `.agents/factory-settings.json: it holds <key> <held value>, and the answers give <given value>.` for the last four. `gemini` is judged with the runtimes and `crossFamilyReview` that govern, the answers' where they give them and the file's where they leave them out. A `coordinator` answer is refused where the file turns Herdr off and the answers leave `herdr` out: `.agents/factory-settings.json: it turns the Herdr add-on off, and the answers give the coordinator "<runtime>", which runs only with Herdr.` A held file whose coordinator runs on a runtime its own `runtimes` leave out, where Herdr is on by the answers or by the file, is refused, Antigravity aside, because the launcher could not start it: `.agents/factory-settings.json: it runs the Herdr coordinator on <runtime>, which its runtimes, <runtimes>, do not include, so the coordinator could not start.` The runtime reads `<runtime> by default` where the file has no `coordinator` key. | It is the record, and init never rewrites it: change it or the answer and run again. A key the answers leave out takes the file's value, and is compared only as this refusal says |
+| The settings file differs from an answer the answers give, on `runtimes`, `greptile`, `herdr`, `crossFamilyReview`, `docsSite`, `gemini` (whether it names the Antigravity reviewer), `coordinator` (its runtime only), `waitForOwner` or `planApproval`, or it names seat settings while no manifest is installed. The message reads `.agents/factory-settings.json: it holds <key> <held value>, and the answers give <given value>.` for the last four. `gemini` is judged with the runtimes and `crossFamilyReview` that govern, the answers' where they give them and the file's where they leave them out. A `coordinator` answer is refused where the file turns Herdr off and the answers leave `herdr` out: `.agents/factory-settings.json: it turns the Herdr add-on off, and the answers give the coordinator "<runtime>", which runs only with Herdr.` A held file whose coordinator runs on a runtime its own `runtimes` leave out, where Herdr is on by the answers or by the file, is refused, Antigravity aside, because the launcher could not start it: `.agents/factory-settings.json: it runs the Herdr coordinator on <runtime>, which its runtimes, <runtimes>, do not include, so the coordinator could not start.` The runtime reads `<runtime> by default` where the file has no `coordinator` key. | It is the record, and init never rewrites it: change it or the answer and run again. A key the answers leave out takes the file's value, and is compared only as this refusal says |
 | `AGENTS.md` already holds a different shared section, or a marker string where it cannot be read as the section | For a different shared section, use [named-release update](INSTALL-UPDATE.md); repair misplaced markers before retrying |
 | `AGENTS.md` holds the shared section and the part after it would fail the installed test (its headings, its Surfaces section or rows, or its security review links) | Init changes nothing in the file; put that part right and run again |
 | Init cannot read the Surfaces or Conventions heading because its line ends with a carriage return or ends the file | Give the heading a line-feed ending and put its table beneath it; installation leaves the customer file unchanged |
@@ -710,8 +681,6 @@ by an answer, only where nothing else refused. So it can appear on the run after
 | `scripts/lib/board-config.mjs` has an unsupported format, invalid profile, mismatched identity/project or a board whose schema does not match | Use the exact supported generated format in [Board configuration format](#board-configuration-format), preserving the intended board semantics. Correct the configuration or identity/schema mismatch the refusal names, or answer with the project number the file holds. Legacy formatting and exports need deliberate normalization before init; init never executes the file or changes the live board to make it pass |
 | A board answer holds a key besides `owner`, `ownerType`, `repository`, `project` and `create` | Use the board's closed schema. A `tracker` of `"github"` is accepted and dropped. A retired `linear`, `jira`, `azure` or `markdown` tracker is refused by name, citing Fabraik's Git tag `archive/multi-tracker-2026-12`. The run exits 2 with nothing written |
 | `package.json` is not valid JSON, or its `prepare` script is neither `git config core.hooksPath .githooks` nor that line followed by ` \|\| true`, or it holds an `eslint` that names a source (such as `npm:eslint@^9.0.0`, `file:../eslint` or `github:eslint/eslint`) and no `@eslint/js` | Make `prepare` one of the two lines and move other work to a script of another name; add `@eslint/js` to `devDependencies` at the version of that `eslint` |
-| With the documentation sweep on, a parser package (`htmlparser2`, `mdast-util-from-markdown`, `mdast-util-gfm`, `micromark-extension-gfm` or `nunjucks`) is under `devDependencies` of `package.json` and not under `dependencies`: the message reads `package.json: "<name>" is under "devDependencies", and the sweep-scope workflow installs only "dependencies" with npm ci --omit=dev, so nothing was written. Move it to "dependencies" and run again.` | Move the package to `dependencies` and run again |
-| With the documentation sweep on, `package.json` holds a value under `dependencies` for `htmlparser2`, `mdast-util-from-markdown`, `mdast-util-gfm` or `micromark-extension-gfm` that differs from the pin of this copy: the message reads `package.json: "<name>" is "<held>", and the sweep-scope check's four parsers are pinned at the versions it was tested with, so nothing was written. Set "<name>" to "<pin>" under "dependencies" and run again.` | Set the package to the pin the message names and run again |
 | `.agents/lane-policy.json` is one the lane engine would refuse | Put it right or move it aside, and run again |
 | A hooks path other than `.githooks` is in effect, set in the repository, the user or the system configuration | Unset it there, or move those hooks into `.githooks`, and run again |
 | The file system does not support hard links | Install on a file system that does, and run again |
@@ -744,17 +713,13 @@ The table gives the wording for a repository whose cards are on GitHub.
 | Plan approval | `planApproval` | add `"planApproval": true` in a commit of its own that reaches `main` |
 | Greptile external review | `greptile` | connect the repository in the Greptile dashboard, then set `"greptile": true` and run a release update with that change uncommitted |
 | Herdr add-on | `herdr` | set `"herdr": true`, run a release update with that change uncommitted, then follow the `herdr-setup` skill on each machine |
-| Documentation sweep | `docSweep` | set `"docSweep": true`, run a release update with that change uncommitted, then follow "The sweep turned on" in the distribution's `docs/INSTALL-UPDATE.md` |
-| Docs site | `docsSite` | set `"docsSite": "local"`, or `"online"` to build it on each push to `main` as the build output `docs-site`, run a release update with that change uncommitted. Then write the site profile, and for `online` publish that output with a workflow of your own, as the distribution's `docs/INSTALL-DOCS-SITE.md` says. Turn the documentation sweep on too, so it keeps the documents in its scope current |
+| Docs site | `docsSite` | set `"docsSite": "local"`, or `"online"` to build it on each push to `main` as the build output `docs-site`, run a release update with that change uncommitted. Then write the site profile, and for `online` publish that output with a workflow of your own, as the distribution's `docs/INSTALL-DOCS-SITE.md` says. |
 | Cross-family review | `crossFamilyReview` | where both runtimes run, as they do when `runtimes` is left out, add `"crossFamilyReview": true` in a commit of its own that reaches `main`; that records your standing authorization for every review the tiers call cross-family to send the code it reads, the diff, the plan and the card with its comments to the other runtime's provider |
 | Merging on evidence | `waitForOwner` | add `"waitForOwner": "when-needed"`, or `"on-screen"` to hold work on screen, in a commit of its own that reaches `main`, as the `resume` skill's merge-on-evidence reference says. Either value also lets a pre-approved run take `Ready` cards; jobs a Herdr coordinator starts ignore it |
 | Job history | `jobHistory` | add `"jobHistory": true` in a commit of its own that reaches `main` |
 | Documentation gate | none | run the `init` command again with an answers file, from a copy of the workflow whose manifest matches the installed one, such as the release or commit this repository was installed from, as [Add the gate after install](INSTALL-WORKFLOW.md#add-the-gate-after-install) says |
 
 The gate's line says installed where this run wrote the gate, kept and unverified where a gate was already there, and not installed otherwise. A kept gate's line says to review its policy before anyone relies on it.
-
-A warning line follows the list when the docs site is on and the sweep is off. It recommends the sweep only where cards
-are on a GitHub Project.
 
 A run that finds the repository already installed exits 3 and prints no list.
 

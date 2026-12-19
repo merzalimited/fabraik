@@ -77,14 +77,14 @@ opens a protected pull request that waits for your approval of that exact change
 protected PR + owner approval" before you choose it. Where a group holds both, "Save to main" takes the first kind and
 the rest stay staged for the pull request. A
 saved tightening of Wait for you, Plan approval or the Claude fallback offers "Undo (opens protected PR)", which opens a
-pull request restoring only what it tightened. Add-ons (Runtimes, Herdr, Greptile, Docs sweep, Docs site and
+pull request restoring only what it tightened. Add-ons (Runtimes, Herdr, Greptile, Docs site and
 Cross-family review) always go by one pull request: "Open pull request" opens an editor, nothing is sent until you
 confirm, a project keeps at least one runtime, and with one runtime cross-family review is off. A runtime cannot be
 turned off while one of its seats has a saved change; reset those seats to their default first. A project's pull
 requests read
 Pending until `main` holds their change, when they read Applied, and each has a "View pull request" button. A pull
 request that merged while Settings was closed is read to Applied when Settings opens again, until Herdr restarts. For
-an adopter's `runtimes`, `herdr`, `greptile`, `docSweep` or `docsSite` change, the receipt of the press that opens the
+an adopter's `runtimes`, `herdr`, `greptile` or `docsSite` change, the receipt of the press that opens the
 pull request says its branch needs more work, since its checks cannot pass until a job follows "Settings chosen at
 install" on it. [The settings reference](INSTALL-SETTINGS-REFERENCE.md#changes-past-tier-2) says which changes save
 directly and which need a pull request. A project whose Fabraik release cannot open settings pull requests shows

@@ -83,14 +83,13 @@ Every rule this file does not hold in full has one home:
 | Every other external review rule where that add-on is on: its metering and allowance, settling threads, rebases and provider unavailability | The add-on's own skill, which [`resume`](.agents/skills/resume/SKILL.md) names under "6. Verify and review" |
 | Routine board updates: the coordinating session's standing authorisation for the board bookkeeping, comments and card filings the workflow prescribes | [`closeout`](.agents/skills/closeout/SKILL.md), "Routine board updates" |
 | Disposable job cleanup: removing without further approval what a session made for its own job, and any file, folder, worktree or branch the workflow made that a session, in a job or not, finds: read before reporting, deleting or leaving one | [`closeout`](.agents/skills/closeout/SKILL.md), "Disposable job cleanup" |
-| Fingerprints, pinning, real files and vendored copies; seat overrides and their limits; runtimes and their files; switching the external review add-on, the Herdr add-on and the documentation sweep; the settings file's other keys; what a repository needs before running the workflow | The [`shared-files`](.agents/skills/shared-files/SKILL.md) skill |
+| Fingerprints, pinning, real files and vendored copies; seat overrides and their limits; runtimes and their files; switching the external review add-on, the Herdr add-on; the settings file's other keys; what a repository needs before running the workflow | The [`shared-files`](.agents/skills/shared-files/SKILL.md) skill |
 | Administrator bypass: who may hold the bypass of the required check on `main`, write deploy keys included | [`shared-files`](.agents/skills/shared-files/SKILL.md), "Administrator bypass" |
 | Guard and capability activation: the git guard and permission allow list a Claude Code session in a job worktree runs under, and activating a card or release that carries a guard with the capability it bounds | [`shared-files`](.agents/skills/shared-files/SKILL.md), "Guard and capability activation" |
 | The tracker and triage vocabulary the vendored skills expect | [docs/ISSUE-TRACKER.md](docs/ISSUE-TRACKER.md) |
 | What to ask the owner and what agents decide when `to-spec` or an interview for it shapes a specification: read before asking anything | [`to-tickets`](.agents/skills/to-tickets/SKILL.md), "Specification entry" |
 | The vendored skills' count, upstream repositories and commits | [shared-files](.agents/skills/shared-files/SKILL.md#vendored-skills-and-libraries) |
-| The documentation sweep and its day-after triage, when the Conventions table marks them active and the settings file does not hold `"docSweep": false` | [docs/DOC-SWEEP.md](docs/DOC-SWEEP.md) and [docs/SWEEP-TRIAGE.md](docs/SWEEP-TRIAGE.md) |
-| Writing or reviewing new human-facing documentation, unless the settings file holds `"docSweep": false` | [docs/DOCUMENTATION-STANDARD.md](docs/DOCUMENTATION-STANDARD.md) |
+| Writing or reviewing new human-facing documentation | [docs/DOCUMENTATION-STANDARD.md](docs/DOCUMENTATION-STANDARD.md) |
 | The weekly retro, in a repository whose `docs/ISSUE-TRACKER.md` records it | [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md) |
 
 ## Owner gates

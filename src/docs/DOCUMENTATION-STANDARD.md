@@ -14,7 +14,7 @@ Where the project has a user interface, presentation follows [the design system]
 
 ## The documentation format
 
-A repository that runs the documentation sweep keeps four kinds of page, each answering one reader's question:
+A repository keeps four kinds of page, each answering one reader's question:
 
 | Page | The reader's question | Purpose |
 |---|---|---|
@@ -23,8 +23,7 @@ A repository that runs the documentation sweep keeps four kinds of page, each an
 | The tours | How do I follow one thing the system does, from start to finish? | Learning |
 | The diagram page | What does the system look like, part by part and step by step? | Explanation, each diagram with its text equivalent |
 
-The scope table in [the sweep's manual](DOC-SWEEP.md) names the paths of these pages where the repository has them.
-The sweep and its day-after triage keep them true and never add a page. Only ordinary planned work adds a page.
+Only ordinary planned work adds a page.
 
 ## One page, one place
 
@@ -147,16 +146,14 @@ Confirm cited paths and anchors, because a document lint does not show that a li
 
 Maintain affected documentation with the change that alters the behavior it explains. Recheck answers, diagrams, their
 text equivalents, screenshots, exact contracts and connected links against the changed source. Respect the owning instruction's edit
-and publication route. When the documentation sweep and its day-after triage write or repair a page, they follow this
-standard. Each stays within the scope and permissions its own manual sets. Write current manuals, and leave history to
-version control.
+and publication route. Write current manuals, and leave history to version control.
 
 A review finishes when three things hold. Each consequential claim has an inspected source or a visible gap. The reader
 can reach the next relevant page. The review records the applicable evidence.
 
 ## The documentation site
 
-This section binds the documentation sweep and its day-after triage in a repository that runs them.
+This section binds a routine that writes or repairs documentation, in a repository that runs one.
 
 The settings file `.agents/factory-settings.json` decides whether the documentation site is on. A missing file
 leaves the site off. A file the settings check refuses, such as one that cannot be parsed, is not one JSON object, or
@@ -183,6 +180,5 @@ until the repository adds the step to that manual by hand.
 
 ## Where to go next
 
-- [The sweep's manual](DOC-SWEEP.md) says which pages the documentation sweep keeps true, and how.
 - [The testing strategy](TESTING-STRATEGY.md) says what evidence a documentation change needs.
 - [The glossary](../GLOSSARY.md) defines the fixed terms a page introduces.

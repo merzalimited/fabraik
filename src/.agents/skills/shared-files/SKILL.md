@@ -1,6 +1,6 @@
 ---
 name: shared-files
-description: "The reference for how shared workflow files are kept, recorded and overridden: fingerprints, canonical recording, seat overrides, the runtimes, the external review add-on, the Herdr add-on and the documentation sweep a repository's settings choose, the settings file's other keys, and what a repository needs before it runs the workflow."
+description: "The reference for how shared workflow files are kept, recorded and overridden: fingerprints, canonical recording, seat overrides, the runtimes, the external review add-on, the Herdr add-on a repository's settings choose, the settings file's other keys, and what a repository needs before it runs the workflow."
 ---
 
 # shared-files
@@ -56,7 +56,7 @@ same verified release into a versioned folder.
 An adopter's copy of a shared file differs from the canonical bytes only in the value of a seat's model, effort or
 turn-limit line that the adopter's own committed seat settings file names. An adopter carries no file
 of a runtime its settings file does not name, of the external review add-on unless that file turns it on, of the Herdr
-add-on unless that file turns it on, or of the documentation sweep's shared files where that file turns it off.
+add-on unless that file turns it on.
 A file at any such path is refused like a changed byte. A shared change reaches adopters when the owner publishes a
 release and each adopter applies it on an update card; an urgent fix is authored in the canonical repository, released,
 and applied on the owner's decision.
@@ -185,22 +185,6 @@ code refuses a settings key it does not know. A repository whose coordinated job
 working native queue adds the key in the same reviewed update pull request, after applying the new files in that
 worktree; otherwise its jobs hold once the update merges.
 
-**How a repository turns the documentation sweep off.** The same settings file may carry `docSweep`, `true` or
-`false`; without it, as with `true`, the sweep is on. Turning it off leaves out the sweep's shared files: the six of
-the `sweep-scope` check, which are its workflow, its command and that command's modules and test, and the
-documentation standard, `docs/DOCUMENTATION-STANDARD.md`; `scripts/lib/runtimes.mjs` names their paths. An
-install and a release update write them unless the sweep is off and keep every entry in the manifest, and where it is
-off the contract test requires each of their paths to hold nothing, refuses anything found there, and no longer
-requires `docs/DOC-SWEEP.md` and `docs/SWEEP-TRIAGE.md`; any other consumer is held to all of them. A repository that
-turns the sweep off runs neither the sweep nor its triage, because nothing there holds a routine's branch to the scope
-table, so a routine's pull request in such a repository is a finding. No instruction treats either routine as active
-there, whatever its Conventions table says: each instruction that reads that table's documentation
-routines row also reads this key. The repository still keeps that row truthful, as its own record of what is
-scheduled. The sweep is chosen at install, by the `docSweep` answer of
-`fabraik init`, which an answers file for a GitHub board may leave out to turn it on, as a settings file without the
-key does, and changed later the same way as the runtimes; the update writes or removes the sweep's shared files to
-match, while the two manuals and the format pages are the repository's own files, which no update writes or removes.
-
 **Workflow guides.** The explanation guides and reference pages belong to Fabraik’s site, while its documentation
 tooling can be installed in a repository. `workflowGuides` is retired: the settings check refuses it and says to remove it. A release update reads a committed value only to verify the release it replaces, refuses a release that lists a retired guide, and removes verified old copies. Before an update removes them, retarget any customer link to a guide, as the destination distribution’s update guide says.
 
@@ -263,9 +247,9 @@ installed ESLint before lint and names both recovery paths. A repository that ru
 other runtime's hook folder out of the `lint` script in its `package.json`; no release update carries those
 project-owned changes. The shared `docLintVerdict` in `scripts/lib/doc-lint-verdict.mjs`, delivered with the shared
 files, accepts a path reference, link or `CLAUDE.md` citation for whose target `needNotResolveCause` in
-`scripts/lib/runtimes.mjs` gives a cause, and reads `CLAUDE.md` only where `leftOutCause` there gives none for it. The same resolution rule covers the sweep's shared files
-and its two manuals where the documentation sweep is off. Older project-owned `scripts/doc-lint.mjs` commands that
-compose the scans themselves must observe those same runtime and sweep rules; calling the shared verdict avoids
+`scripts/lib/runtimes.mjs` gives a cause, and reads `CLAUDE.md` only where `leftOutCause` there gives none for it.
+Older project-owned `scripts/doc-lint.mjs` commands that
+compose the scans themselves must observe those same runtime rules; calling the shared verdict avoids
 reimplementing them. Its `scripts/lib/doc-lint.test.mjs` command fixture must copy all modules the command imports,
 including `scripts/lib/runtimes.mjs` and, when the command calls the shared verdict, `scripts/lib/doc-lint-verdict.mjs`.
 The shared documents still name both runtimes, and the shared tests use the verdict's resolution rules.
@@ -314,15 +298,7 @@ echo '{
 }' | gh api --method POST "repos/{owner}/{repo}/rulesets" --input -
 ```
 
-Each command prints the ruleset GitHub created, with its `id`. Where the documentation sweep is on, the required checks
-also hold `{ "context": "sweep-scope", "integration_id": 15368 }` after the `test` entry. Add it only once the workflow
-on `main` reports `sweep-scope`, since until then no pull request can pass it. Remove it when the sweep is turned off.
-Either way, first read that ruleset with `gh api "repos/{owner}/{repo}/rulesets/{{RULESET_ID}}"`, `{{RULESET_ID}}` being
-its `id`, and keep what it prints. Send back its name, target, enforcement, conditions, bypass list and rules exactly as
-that read shows them, with only the `sweep-scope` entry added or removed, through
-`gh api --method PUT "repos/{owner}/{repo}/rulesets/{{RULESET_ID}}" --input -` in place of the first command's POST: a
-field left out of what you send may be lost. Read the ruleset again afterwards; its name, target, enforcement,
-conditions, bypass list and rules must match the earlier read except for that entry.
+Each command prints the ruleset GitHub created, with its `id`.
 
 To confirm both, list them with `gh api "repos/{owner}/{repo}/rulesets"`, then read each with
 `gh api "repos/{owner}/{repo}/rulesets/{{RULESET_ID}}"`. Its target, enforcement, conditions, bypass list and rules must

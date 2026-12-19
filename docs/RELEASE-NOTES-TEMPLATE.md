@@ -7,7 +7,7 @@ description: The template you copy to write a release's fixed notes record.
 Copy this template to `docs/releases/{{TAG}}.md` and fill every field from observed facts. In the Publication field,
 replace `{{CANONICAL_REPOSITORY}}` with the repository that publishes the tag. In the front matter,
 `requiredSettings` is a JSON list: `[]` means an update asks for no setting; otherwise name the required settings
-from `runtimes`, `greptile`, `docSweep` and `planApproval`, each once.
+from `runtimes`, `greptile` and `planApproval`, each once.
 
 The release build reads only the `fabraikRelease` front matter; the body below it is ordinary Markdown, so it may use numbered lists, fenced code blocks, links and HTML comments. Write the front matter exactly as `JSON.stringify(value, null, 2)` prints it: two-space indentation, each list entry on its own line and no key twice; the build refuses any other spelling. It holds only `fabraikRelease`, which holds exactly `decisions`, `requiredSettings` and `adoptable`. Keep the body a short changelog of about 30 to 50 lines.
 
