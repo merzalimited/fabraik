@@ -18159,6 +18159,45 @@ test("ANTI-REGRESSION: the delegation audit's refusal names no key or text of a 
   assert.equal(Object.keys(outcomes).length, process.platform === 'linux' ? 6 : 4, 'every case ran');
 });
 
+// Expectations from card #464's third repair plan, G1, which comes from its second security re-check: the queue refuses a
+// damaged delegation record with a fixed reason that holds no key name or text of the record, so a credential in it reaches
+// no output.
+// new behaviour
+test("ANTI-REGRESSION: the delegation record's refusal names no key or text of a damaged record, so a credential in it reaches no output", {
+  skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
+}, (t) => {
+  /** @type {Record<string, { damage: (record: { chief: Record<string, unknown> }) => string, reason: string }>} */
+  const cases = {
+    'an extra top-level key naming a credential': { damage: (record) => JSON.stringify({ ...record, [SYNTHETIC_CREDENTIAL]: 'pasted by mistake' }),
+      reason: 'it holds a key it may not' },
+    'an extra chief key naming a credential': { damage: (record) => JSON.stringify({ ...record, chief: { ...record.chief, [SYNTHETIC_CREDENTIAL]: 'pasted by mistake' } }),
+      reason: 'its chief holds a key it may not' },
+    'text that is not JSON and holds a credential': { damage: () => `${SYNTHETIC_CREDENTIAL} pasted by mistake`, reason: 'it is not JSON' },
+  };
+  /** @type {Record<string, Record<string, string>>} */
+  const outcomes = {};
+  for (const [name, { damage, reason }] of Object.entries(cases)) {
+    const { home, state } = temporaryHome(t);
+    const { run } = codexAnswerCommand(t, home);
+    const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
+    assert.equal(opened.status, 0, opened.stderr);
+    const recordFile = join(state, 'delegation.json');
+    writeFileSync(recordFile, damage(JSON.parse(readFileSync(recordFile, 'utf8'))));
+    writeAsk(home, 't1', 1, { fields: { questions: [PLAN] } });
+    const expected = `queue: the Chief delegation record cannot be read: ${reason}; delegation is off\n`;
+    outcomes[name] = {};
+    for (const args of [['delegate', 'status'], ['delegate', 'check', 't1']]) {
+      const result = run(...args);
+      const part = credentialPart(`${result.stdout}${result.stderr}`);
+      outcomes[name][args[1]] = part !== undefined ? `the credential's ${part} in ${result.stdout}${result.stderr}`
+        : result.status === 1 && result.stdout === '' && result.stderr === expected ? 'refused with the fixed reason'
+          : `exit ${result.status}: ${result.stdout}${result.stderr}`;
+    }
+  }
+  assert.deepEqual(outcomes, Object.fromEntries(Object.keys(cases).map((name) => [name, { status: 'refused with the fixed reason', check: 'refused with the fixed reason' }])),
+    'status and check refuse a damaged delegation record by a fixed reason alone, repeating none of its keys or text');
+});
+
 // new behaviour
 test('ANTI-REGRESSION: forwarding, the relay and a job\'s hook refuse a Chief answer while the audit holds no opening line for the open window', async (t) => {
   const refused = 'refused: the Chief delegation audit holds no opening line for this window';
@@ -18209,47 +18248,59 @@ test('ANTI-REGRESSION: forwarding reads the audit for the decision cap under the
   }, `forwarding waits on the lock and prints nothing while it is held; held stderr: ${held.stderr}`);
 });
 
-// Expectations from card #464's second repair plan, F3, which comes from its security re-check: once forwarding holds the
-// queue lock it reads the delegation record again, so a window closed while it waited forwards nothing.
+// Expectations from card #464's second repair plan, F3, widened by its third repair plan, G2, which come from its security
+// re-checks: once forwarding holds the queue lock it reads the delegation record again, so a window closed, expired or
+// replaced by a damaged record while it waited forwards nothing.
 // new behaviour
-test('ANTI-REGRESSION: forwarding rechecks the delegation window once it holds the queue lock, so a window closed while it waited forwards nothing', {
+test('ANTI-REGRESSION: forwarding rechecks the delegation window once it holds the queue lock, so a window closed, expired or damaged while it waited forwards nothing', {
   skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
 }, async (t) => {
-  const { home, state } = temporaryHome(t);
-  const { run, env } = codexAnswerCommand(t, home);
-  const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
-  assert.equal(opened.status, 0, opened.stderr);
-  writeAsk(home, 't1', 1, { fields: { questions: [PLAN] } });
-  // Chief's terminal record becomes a named pipe, so the stand-in hc, which forwarding runs only after its unlocked window
-  // check, waits until this test feeds it; once fed, forwarding has read the window open.
-  const chiefFile = join(home, 'chief-terminal.json');
-  rmSync(chiefFile);
-  assert.equal(spawnSync('mkfifo', [chiefFile]).status, 0, 'the named pipe is made');
-  // Another writer holds the queue's write lock, freshly taken, from before forwarding starts until the window is closed.
-  const lock = join(state, 'write.lock');
-  mkdirSync(lock);
-  const closed = (child) => new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.on('close', (status) => resolve({ status, stdout, stderr }));
-  });
-  const check = closed(childProcess.spawn(process.execPath, [QUEUE, 'delegate', 'check', 't1', '--home', home], { env }));
-  const feeder = childProcess.spawn(process.execPath, ['-e', 'require("node:fs").writeFileSync(process.argv[1], process.argv[2])', chiefFile,
-    JSON.stringify(CHIEF_TERMINAL)]);
-  const fed = closed(feeder);
-  const first = await Promise.race([fed.then(() => 'fed'), check.then(() => 'checked')]);
-  if (first === 'checked') feeder.kill();
-  else {
-    const record = JSON.parse(readFileSync(join(state, 'delegation.json'), 'utf8'));
-    writeFileSync(join(state, 'delegation.json'), JSON.stringify({ ...record, state: 'off', closedAt: Date.now() }));
+  const expiredUntil = Date.now() - HOUR_MS;
+  /** @type {Record<string, { change: (record: Record<string, unknown>) => Record<string, unknown>, stderr: string }>} */
+  const cases = {
+    'turned off': { change: (record) => ({ ...record, state: 'off', closedAt: Date.now() }), stderr: 'queue: delegation is off\n' },
+    'expired': { change: (record) => ({ ...record, until: expiredUntil }),
+      stderr: `queue: the delegation window expired at ${new Date(expiredUntil).toISOString()}\n` },
+    'replaced by a damaged record': { change: (record) => ({ ...record, [SYNTHETIC_CREDENTIAL]: 'pasted by mistake' }),
+      stderr: 'queue: the Chief delegation record cannot be read: it holds a key it may not; delegation is off\n' },
+  };
+  for (const [name, { change, stderr }] of Object.entries(cases)) {
+    const { home, state } = temporaryHome(t);
+    const { run, env } = codexAnswerCommand(t, home);
+    const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
+    assert.equal(opened.status, 0, opened.stderr);
+    writeAsk(home, 't1', 1, { fields: { questions: [PLAN] } });
+    // Chief's terminal record becomes a named pipe, so the stand-in hc, which forwarding runs only after its unlocked window
+    // check, waits until this test feeds it; once fed, forwarding has read the window open.
+    const chiefFile = join(home, 'chief-terminal.json');
+    rmSync(chiefFile);
+    assert.equal(spawnSync('mkfifo', [chiefFile]).status, 0, 'the named pipe is made');
+    // Another writer holds the queue's write lock, freshly taken, from before forwarding starts until the record is changed.
+    const lock = join(state, 'write.lock');
+    mkdirSync(lock);
+    const closed = (child) => new Promise((resolve) => {
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk) => { stdout += chunk; });
+      child.stderr.on('data', (chunk) => { stderr += chunk; });
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+    const check = closed(childProcess.spawn(process.execPath, [QUEUE, 'delegate', 'check', 't1', '--home', home], { env }));
+    const feeder = childProcess.spawn(process.execPath, ['-e', 'require("node:fs").writeFileSync(process.argv[1], process.argv[2])', chiefFile,
+      JSON.stringify(CHIEF_TERMINAL)]);
+    const fed = closed(feeder);
+    const first = await Promise.race([fed.then(() => 'fed'), check.then(() => 'checked')]);
+    if (first === 'checked') feeder.kill();
+    else {
+      const record = JSON.parse(readFileSync(join(state, 'delegation.json'), 'utf8'));
+      writeFileSync(join(state, 'delegation.json'), JSON.stringify(change(record)));
+    }
+    rmSync(lock, { recursive: true });
+    const checked = await check;
+    assert.equal(first, 'fed', `${name}: forwarding read Chief's terminal before it waited on the lock; it ended with: ${JSON.stringify(checked)}`);
+    assert.equal(credentialPart(`${checked.stdout}${checked.stderr}`), undefined, `${name}: no part of the credential reaches an output`);
+    assert.deepEqual(checked, { status: 1, stdout: '', stderr }, `a window ${name} while forwarding waited on the lock forwards nothing`);
   }
-  rmSync(lock, { recursive: true });
-  const checked = await check;
-  assert.equal(first, 'fed', `forwarding read Chief's terminal before it waited on the lock; it ended with: ${JSON.stringify(checked)}`);
-  assert.deepEqual(checked, { status: 1, stdout: '', stderr: 'queue: delegation is off\n' },
-    'a window closed while forwarding waited on the lock forwards nothing');
 });
 
 // new behaviour

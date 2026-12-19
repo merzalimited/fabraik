@@ -1405,6 +1405,59 @@ test("ANTI-REGRESSION: a job's hook refuses a damaged audit line without copying
     "the hook refuses a damaged audit line by its number alone, and neither its rejection nor the Inbox repeats the line's text");
 });
 
+// Expectations from card #464's third repair plan, G1, which comes from its second security re-check: a damaged delegation
+// record is refused by a fixed reason alone, so none of its key names or text reaches `rejected.json` or the Queue Inbox.
+// new behaviour
+test("ANTI-REGRESSION: a job's hook refuses under a damaged delegation record without copying its key or text into the rejection or the Queue Inbox", async (t) => {
+  const picks = [[PLAN, 'Park the card']];
+  const terminals = JSON.stringify([{ address: TERMINAL, report: { state: 'blocked', app: 'claude-code' } }]);
+  /** @type {Record<string, { damage: (record: { chief: Record<string, unknown> }) => string, reason: string }>} */
+  const cases = {
+    'an extra top-level key naming a credential': { damage: (record) => JSON.stringify({ ...record, [SYNTHETIC_CREDENTIAL]: 'pasted by mistake' }),
+      reason: 'it holds a key it may not' },
+    'an extra chief key naming a credential': { damage: (record) => JSON.stringify({ ...record, chief: { ...record.chief, [SYNTHETIC_CREDENTIAL]: 'pasted by mistake' } }),
+      reason: 'its chief holds a key it may not' },
+    'text that is not JSON and holds a credential': { damage: () => `${SYNTHETIC_CREDENTIAL} pasted by mistake`, reason: 'it is not JSON' },
+  };
+  const leaks = (text) => {
+    const part = credentialPart(text);
+    return part === undefined ? 'no part of the credential' : `the credential's ${part} in ${text}`;
+  };
+  /** @type {Record<string, Record<string, string>>} */
+  const outcomes = {};
+  for (const [name, { damage, reason }] of Object.entries(cases)) {
+    const fx = menuFixture(t);
+    openChiefWindow(fx);
+    const recordFile = join(fx.home, 'fabraik-queue', 'delegation.json');
+    const fixed = `the Chief delegation record cannot be read: ${reason}; delegation is off`;
+    /** @type {{ status: number | null, stdout: string, stderr: string }} */
+    let inbox = { status: null, stdout: '', stderr: 'the Queue Inbox was never read' };
+    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: picks.map(([q]) => q) }), (ask) => [
+      () => {
+        writeFileSync(recordFile, damage(JSON.parse(readFileSync(recordFile, 'utf8'))));
+        chiefPicks(fx, ask.id, picks);
+      },
+      () => (existsSync(fx.file(ask.id, 'answer.json')) ? AGAIN : undefined),
+      () => {
+        inbox = spawnSync(process.execPath, [QUEUE, 'menus', terminals, '--home', fx.home], { encoding: 'utf8' });
+      },
+      tabEnds(fx, ask),
+    ]);
+    const why = setAsideWhy(fx, waited.id);
+    const item = inbox.status === 0 ? JSON.parse(inbox.stdout).items.find((entry) => entry.askId === waited.id) : undefined;
+    outcomes[name] = {
+      hook: waited.result === undefined && !existsSync(fx.file(waited.id, 'taken.json')) && why === fixed
+        ? 'set aside with the fixed reason, the ask waits' : `result ${JSON.stringify(waited.result)}, set aside: ${why}`,
+      rejection: existsSync(fx.file(waited.id, 'rejected.json')) ? leaks(readFileSync(fx.file(waited.id, 'rejected.json'), 'utf8')) : 'none written',
+      inbox: item?.cause === `the job's hook set it aside: ${why}` ? leaks(`${inbox.stdout}${inbox.stderr}`)
+        : `the Inbox does not show why: exit ${inbox.status}: ${inbox.stdout}${inbox.stderr}`,
+    };
+  }
+  const expected = { hook: 'set aside with the fixed reason, the ask waits', rejection: 'no part of the credential', inbox: 'no part of the credential' };
+  assert.deepEqual(outcomes, Object.fromEntries(Object.keys(cases).map((name) => [name, expected])),
+    "the hook refuses a damaged delegation record by a fixed reason alone, and neither its rejection nor the Inbox repeats the record's keys or text");
+});
+
 // existing behaviour
 test("a Coordinator's held question that carries a card and checkout is set aside, never taken, when Chief answers it", async (t) => {
   const fx = codexMenuFixture(t, 'coordinator');
