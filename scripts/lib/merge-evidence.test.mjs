@@ -1143,10 +1143,8 @@ test('ANTI-REGRESSION: an owner-approved reviewer fallback clears only the routi
 test('ANTI-REGRESSION: a setting-approved reviewer fallback clears the routine review hold only when the autoReviewFallback option is on', (t) => {
   const { current, held } = antigravityReviewFolder(t);
   const codexEvidence = 'Codex reported its usage limit on dispatch; fetched main pre-approves this stand-in.';
-  const claudeEvidence = 'Claude Code reported its usage limit on dispatch; fetched main pre-approves this stand-in.';
   const settingApproved = (line) => edit(line, 'cause=quota', 'cause=setting-approved');
   const claudeCode = settingApproved(edit(CLAUDE_CODE_FALLBACK, CLAUDE_CODE_FALLBACK_EVIDENCE, codexEvidence));
-  const antigravity = settingApproved(edit(ANTIGRAVITY_FALLBACK, ANTIGRAVITY_EVIDENCE, claudeEvidence));
   const opus = antigravitySettings(false);
   const on = { autoReviewFallback: true };
   const withLine = (line) => edit(CLEAR, REVIEW, `${REVIEW}\n\n${line}`);
@@ -1157,7 +1155,6 @@ test('ANTI-REGRESSION: a setting-approved reviewer fallback clears the routine r
   const rows = [
     ['native code-tier line, saved only, option on', fallback, undefined, on, []],
     ['matching saved and published, option on', fallback, fallback, on, []],
-    ['Antigravity line with its model named, option on', withLine(antigravity), undefined, { ...opus, ...on }, []],
     ['option off', fallback, undefined, { autoReviewFallback: false }, ['check']],
     ['option absent', fallback, undefined, {}, ['check']],
     ['sign-off, Greptile off, current head, both copies, option on', greptileOff, greptileOff, { ...opus, ...on }, ['check', 'sign-off']],
@@ -1166,6 +1163,29 @@ test('ANTI-REGRESSION: a setting-approved reviewer fallback clears the routine r
     ['cause setting-approved,quota, option on', edit(fallback, 'cause=setting-approved', 'cause=setting-approved,quota'), undefined, on, ['check']],
     ['empty evidence, option on', edit(fallback, `evidence=${codexEvidence}`, 'evidence='), undefined, on, ['check']],
     ['card marked show-me-first, option on', fallback, undefined, { ...on, marked: true }, ['show-me-first']],
+  ];
+  assert.deepEqual(rows.map(([label, saved, published, options]) => ({ label, held: held(saved, published, options) })),
+    rows.map(([label, , , , expected]) => ({ label, held: expected })));
+});
+
+// new behaviour: card #406 review repair RF2
+// oracle: owner-approved-fallback.md step 1, the standing approval covers only a Claude Code stand-in for a refused Codex reviewer.
+test('ANTI-REGRESSION: a setting-approved fallback clears the review hold only for a Claude Code stand-in for a refused Codex reviewer', (t) => {
+  const { held } = antigravityReviewFolder(t);
+  const codexEvidence = 'Codex refused its reviewer charter before launch; fetched main pre-approves this stand-in.';
+  const claudeEvidence = 'Claude Code refused its reviewer charter before launch; fetched main pre-approves this stand-in.';
+  const settingApproved = (line) => edit(line, 'cause=quota', 'cause=setting-approved');
+  const claudeCode = settingApproved(edit(CLAUDE_CODE_FALLBACK, CLAUDE_CODE_FALLBACK_EVIDENCE, codexEvidence));
+  const codex = settingApproved(`Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=${claudeEvidence}`);
+  const antigravity = settingApproved(edit(ANTIGRAVITY_FALLBACK, ANTIGRAVITY_EVIDENCE, claudeEvidence));
+  const on = { autoReviewFallback: true };
+  const withLine = (line) => edit(CLEAR, REVIEW, `${REVIEW}\n\n${line}`);
+
+  /** @type {[string, string, string | undefined, object, string[]][]} */
+  const rows = [
+    ['Claude Code for Codex, code tier, option on', withLine(claudeCode), undefined, on, []],
+    ['Codex for Claude Code, code tier, option on', withLine(codex), undefined, on, ['check']],
+    ['Antigravity with its admitted model, code tier, option on', withLine(antigravity), undefined, { ...antigravitySettings(false), ...on }, ['check']],
   ];
   assert.deepEqual(rows.map(([label, saved, published, options]) => ({ label, held: held(saved, published, options) })),
     rows.map(([label, , , , expected]) => ({ label, held: expected })));

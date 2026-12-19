@@ -851,6 +851,38 @@ test('ANTI-REGRESSION: board waits merges a setting-approved stand-in only where
   assert.deepEqual(observed, rows.map(([label, , stdout]) => ({ label, status: 0, stdout, stderr: '', boardOnly: true })));
 });
 
+// new behaviour: card #406 review repair RF1: a Home job's runner compares the Home's own charter against itself
+// (review-pair.mjs:854), so the standing approval never applies to a Home job and its setting-approved stand-in holds
+// check even where the Home's fetched main authorizes autoReviewFallback. The Home and its clone at projects/enrolled
+// follow owner-queue.test.mjs's homeJobQueue; card 7's job worktree sits at the Home's worktrees/enrolled/job-7, its
+// write-up in the Home worklog.
+test("ANTI-REGRESSION: board waits holds a Home job's setting-approved stand-in under check even where the Home authorizes autoReviewFallback", () => {
+  const settingApproved = 'Primary review fallback: completed=claude-code unavailable=codex cause=setting-approved evidence=Codex reported its usage limit on dispatch; fetched main pre-approves this stand-in.';
+  const home = newIntakeFolder();
+  const repository = (path, text) => {
+    waitsGit(home, 'init', '-q', '-b', 'main', path);
+    mkdirSync(join(path, '.agents'));
+    writeFileSync(join(path, '.agents', 'factory-settings.json'), text);
+    waitsGit(path, 'add', '.agents/factory-settings.json');
+    waitsGit(path, 'commit', '-q', '-m', 'settings');
+    waitsGit(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  };
+  repository(home, settings(undefined, undefined, { runtimes: ['claude', 'codex'], crossFamilyReview: true, autoReviewFallback: true }));
+  const clone = join(home, 'projects', 'enrolled');
+  repository(clone, waitSettings('when-needed'));
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  const worktree = join(home, 'worktrees', 'enrolled', 'job-7');
+  waitsGit(clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  const head = waitsGit(worktree, 'rev-parse', 'HEAD');
+  const review = join(home, '.claude', 'worklog', 'enrolled', `job_7-review-${head}`);
+  mkdirSync(review, { recursive: true });
+  writeFileSync(join(review, 'body.md'), writeUp(head, [WAIT_REVIEW, settingApproved]));
+
+  const { calls, ...run } = runWaits(['--waits', '7', '--herdr'], worktree, waitsBoard([7, []]));
+  assert.deepEqual({ ...run, boardOnly: readsBoardOnly(calls) }, { status: 0, stdout: 'waits 7: check\n', stderr: '', boardOnly: true });
+});
+
 // new behaviour: a pull request's settings file differing from fetched main's by a Tier 3, Tier 4, untiered or unknown
 // change holds under `settings` on every route, judged by fetched main's own `runtimes.mjs`, until the commit status
 // fabraik/owner-settings at HEAD approves the policy: the SHA-256 of the repository, main's settings blob id and main's
