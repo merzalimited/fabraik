@@ -87,9 +87,9 @@ Ask with the Coordinator's own native question tool, as [Owner questions](herdr-
 job cannot ask, so the decision is the Coordinator's, and the question reaches the Inbox under **Coordinator**.
 Identify the job by its verified card number, repository and terminal address. Name the still process only as
 `the job's runtime` or `a child command`, with its number and age, and only where the samples observed them. State
-progress only for a source read successfully in both samples and again before asking, as
-`no screen change for <minutes> minutes` or `no worklog change for <minutes> minutes`, and name any other source only
-by the command that failed. Quote no card title,
+progress only for a source read successfully and unchanged in both samples and again before asking, as
+`no screen change for <minutes> minutes` or `no worklog change for <minutes> minutes`, and a failed read only by the
+command that failed. Quote no card title,
 process name, screen text or worklog text, since the native-question hook keeps a question holding credential-shaped
 text out of the Inbox without refusing it. For a hang, offer `I will stop it in the job's tab` and `Leave it running`.
 For an unknown state, offer `I will look in the original tab (Recommended)` and `Leave it`.
