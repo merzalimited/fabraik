@@ -150,6 +150,12 @@ export function authorizedClaudeReviewFallback(settings) {
     ? settings.claudeReviewFallback : undefined;
 }
 
+// A setting-approved stand-in counts only where cross-family review is authorized and the policy pre-approves it.
+/** @param {ReturnType<typeof readSettingsHeader>} [settings] */
+export function authorizedAutoReviewFallback(settings) {
+  return settings?.crossFamilyReview === true && settings.runtimes.length === RUNTIMES.length && settings.autoReviewFallback === true;
+}
+
 // Fetched main's wait level, one of WAIT_LEVELS: always where the file or the key is absent.
 export const readWaitLevel = (options) => readFetchedSettings(options).waitForOwner;
 
@@ -473,8 +479,10 @@ export function withHolds(reasons, { level, onScreen, marked, settingsHeld = fal
 const COUNT = String.raw`(0|[1-9]\d*)`;
 const REVIEW_LINE = new RegExp(`^Review: tier=(document|code|sign-off) rounds=${COUNT} raised=${COUNT} fixed=${COUNT} dismissed=${COUNT} deferred=${COUNT}`
   + `(?: greptile_rounds=${COUNT} greptile_raised=${COUNT} greptile_true=${COUNT})?$`);
-// `owner-approved` is the job's own claim that the owner approved the stand-in; the reviewer verifies it, as it does an outage.
-const FALLBACK_CAUSE = '(?:quota|login|service|owner-approved)';
+// `owner-approved` is the job's own claim that the owner approved the stand-in, and `setting-approved` its claim that the
+// governing policy pre-approves it; the reviewer verifies either, as it does an outage. The classifier admits
+// `setting-approved` only at the code tier where its caller says that policy authorizes autoReviewFallback.
+const FALLBACK_CAUSE = '(quota|login|service|owner-approved|setting-approved)';
 const FALLBACK_LINE = new RegExp(String.raw`^Primary review fallback: completed=(?:codex unavailable=claude-code|claude-code unavailable=codex) cause=${FALLBACK_CAUSE} evidence=([\s\S]*)$`, 'u');
 const ANTIGRAVITY_FALLBACK_LINE = new RegExp(String.raw`^Primary review fallback: completed=antigravity model=(\S+) unavailable=claude-code cause=${FALLBACK_CAUSE} evidence=([\s\S]*)$`, 'u');
 const GREPTILE_OWNER_SKIP = 'Greptile review: skipped by owner';
@@ -593,14 +601,14 @@ const detailsBalancedBefore = (text, name, line) => {
 
 /** @typedef {{ model: string } | null} ClaudeReviewFallback */
 
-// The evidence of a fallback declaration and whether Antigravity completed it. An Antigravity line counts only where
-// its model is admitted and matches the authorized fallback.
+// The cause and evidence of a fallback declaration and whether Antigravity completed it. An Antigravity line counts only
+// where its model is admitted and matches the authorized fallback.
 /** @param {ClaudeReviewFallback} [claudeReviewFallback] */
 const fallbackEvidence = (line, claudeReviewFallback) => {
   const native = FALLBACK_LINE.exec(line);
-  if (native) return { evidence: native[1], antigravity: false };
-  const [, model, evidence] = ANTIGRAVITY_FALLBACK_LINE.exec(line) ?? [];
-  return CLAUDE_FALLBACK_MODELS.includes(model) && model === claudeReviewFallback?.model ? { evidence, antigravity: true } : undefined;
+  if (native) return { cause: native[1], evidence: native[2], antigravity: false };
+  const [, model, cause, evidence] = ANTIGRAVITY_FALLBACK_LINE.exec(line) ?? [];
+  return CLAUDE_FALLBACK_MODELS.includes(model) && model === claudeReviewFallback?.model ? { cause, evidence, antigravity: true } : undefined;
 };
 
 // The Review section's single review line and its fields, which are null where it has none, several or a malformed one.
@@ -1006,9 +1014,10 @@ export function deferralCovered(body, source, approval) {
 }
 
 // Carry the validated fallback declarations for comparison between the saved and published bodies.
+// `autoReviewFallback` is whether the governing policy authorizes a code-tier `setting-approved` stand-in.
 // `deferralLifted` is whether the owner's approval covers the write-up's deferred findings, the one cause it lifts.
-/** @param {boolean} [greptile] @param {ClaudeReviewFallback} [claudeReviewFallback] @param {boolean} [deferralLifted] */
-const reviewSettled = (text, source, greptile, claudeReviewFallback, deferralLifted = false) => {
+/** @param {boolean} [greptile] @param {ClaudeReviewFallback} [claudeReviewFallback] @param {boolean} [autoReviewFallback] @param {boolean} [deferralLifted] */
+const reviewSettled = (text, source, greptile, claudeReviewFallback, autoReviewFallback, deferralLifted = false) => {
   const lines = sectionLines(text, 'Review', source) ?? [];
   const { reviewLine, fields } = reviewFields(lines);
   if (!fields) return { settled: false };
@@ -1032,7 +1041,8 @@ const reviewSettled = (text, source, greptile, claudeReviewFallback, deferralLif
   // The nested counts already require zero add-on findings when there are zero add-on rounds.
   const [fallback, greptileSkip] = declarations;
   const addOnFields = fields[7] !== undefined;
-  const declared = markers === 1 ? fallbackEvidence(fallback, claudeReviewFallback) : undefined;
+  const parsed = markers === 1 ? fallbackEvidence(fallback, claudeReviewFallback) : undefined;
+  const declared = parsed?.cause !== 'setting-approved' || (autoReviewFallback === true && fields[1] === 'code') ? parsed : undefined;
   const eligible = onRounds === 0n && (signOff
     ? greptile === true && addOnFields && declarations.length === 2
         && greptileMarkers.length === 1 && greptileSkip === GREPTILE_OWNER_SKIP
@@ -1071,9 +1081,9 @@ const reviewedCommit = (text, source) => {
 // Mask comments to keep their contents from joining pieces of a declaration into a line the reader never saw.
 const literalEvidence = (body) => withoutFences(body.replace(HTML_COMMENT, (comment) => comment.replace(/[^\r\n]/g, ' ')));
 
-const signOffFallbackVisible = (body, text, source, review, greptile, claudeReviewFallback) => {
+const signOffFallbackVisible = (body, text, source, review, greptile, claudeReviewFallback, autoReviewFallback) => {
   const literal = literalEvidence(body);
-  const { reviewLine, fallback, greptileSkip } = reviewSettled(literal, source, greptile, claudeReviewFallback);
+  const { reviewLine, fallback, greptileSkip } = reviewSettled(literal, source, greptile, claudeReviewFallback, autoReviewFallback);
   const headLine = reviewedCommitLine(literal, source);
   return reviewLine === review.reviewLine && fallback !== undefined && fallback === review.fallback
     && greptileSkip === review.greptileSkip && headLine !== undefined && headLine === reviewedCommitLine(text, source)
@@ -1147,13 +1157,14 @@ export function waitReasons(body, screenshots, source = SAVED_WRITE_UP) {
 /** @typedef {{ greptile: boolean, head?: string }} SignOffFallback */
 
 // A fallback without a known delivery head is a historical candidate whose delivery eligibility is unproven.
-// `claudeReviewFallback` is the eligible setting from validated repository settings.
+// `claudeReviewFallback` is the eligible setting from validated repository settings, and `autoReviewFallback` whether
+// they authorize a setting-approved stand-in, as authorizedAutoReviewFallback reads them.
 // `deferralApproval` is the owner's approval deferralApprovalFor read for the head, which lifts only the deferral cause.
 /** @typedef {{ signOffFallback?: SignOffFallback, head?: string, beforeReady?: boolean, claudeReviewFallback?: ClaudeReviewFallback,
- *   deferralApproval?: { count: bigint, fingerprint: string } | null }} ReviewAssessment */
+ *   autoReviewFallback?: boolean, deferralApproval?: { count: bigint, fingerprint: string } | null }} ReviewAssessment */
 /** @param {ReviewAssessment} options */
 export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, options = {}) {
-  const { signOffFallback, head, beforeReady, claudeReviewFallback, deferralApproval } = options;
+  const { signOffFallback, head, beforeReady, claudeReviewFallback, autoReviewFallback, deferralApproval } = options;
   if (hasUnclosedHtmlComment(body)) throw new Error(`${source} has an unclosed HTML comment`);
   const text = readable(body);
   const failed = lineValues(text, 'Failed', source);
@@ -1168,12 +1179,12 @@ export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, opt
   const current = signOffFallback?.head !== undefined && reviewed === signOffFallback.head;
   const greptile = current || historical ? signOffFallback?.greptile : undefined;
   const deferralLifted = deferralApproval !== undefined && deferralCovered(body, source, deferralApproval);
-  let review = reviewSettled(text, source, greptile, claudeReviewFallback, deferralLifted);
+  let review = reviewSettled(text, source, greptile, claudeReviewFallback, autoReviewFallback, deferralLifted);
   if (review.acceptedSignOffFallback
-    && !signOffFallbackVisible(body, text, source, review, greptile, claudeReviewFallback)) review = { settled: false };
+    && !signOffFallbackVisible(body, text, source, review, greptile, claudeReviewFallback, autoReviewFallback)) review = { settled: false };
   // Mask comments so pieces of a code-tier declaration cannot join into fallback evidence.
   if (!review.acceptedSignOffFallback && review.fallback !== undefined
-    && reviewSettled(literalEvidence(body), source, greptile, claudeReviewFallback, deferralLifted).fallback !== review.fallback) {
+    && reviewSettled(literalEvidence(body), source, greptile, claudeReviewFallback, autoReviewFallback, deferralLifted).fallback !== review.fallback) {
     review = { settled: false };
   }
   const { settled, reviewLine, fallback, greptileSkip, acceptedSignOffFallback } = review;
@@ -1277,15 +1288,15 @@ export function savedIdentity(card, cwd, head, git) {
 // settings change past Tier 2 reads the owner's settings approval there on every route; otherwise no status is read. It
 // throws for a folder with no readable write-up, a head other than HEAD, a published body it cannot fetch, a write-up or
 // published body the assessor cannot read, a settings change it cannot judge, or an approval reply it cannot trust.
-/** @typedef {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: ClaudeReviewFallback, herdr?: boolean }} WaitEvidenceOptions */
+/** @typedef {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: ClaudeReviewFallback, autoReviewFallback?: boolean, herdr?: boolean }} WaitEvidenceOptions */
 
 /** @type {(card, cwd, runners: { git, exec? }, pull, options: WaitEvidenceOptions) =>
  * { reasons: string[], onScreen: boolean, settingsHeld: boolean, readyStatus?: 'pending' | 'passed' }} */
-export function reviewHolds(card, cwd, { git, exec }, pull, { beforeReady, beforeMerge, greptile, claudeReviewFallback, herdr }) {
+export function reviewHolds(card, cwd, { git, exec }, pull, { beforeReady, beforeMerge, greptile, claudeReviewFallback, autoReviewFallback, herdr }) {
   const head = git(['rev-parse', 'HEAD']).trim();
   if (pull && pull.headRefOid !== head) throw new Error(`pull request #${pull.number} head ${pull.headRefOid} does not match the checked HEAD ${head}`);
   const signOffFallback = greptile === undefined ? undefined : { greptile, head };
-  const assessment = { signOffFallback, head, beforeReady, claudeReviewFallback };
+  const assessment = { signOffFallback, head, beforeReady, claudeReviewFallback, autoReviewFallback };
   let origin;
   const repository = () => (origin ??= originRepository({ git, exec }));
   const deferral = herdr ? () => deferralApprovalFor(head, card, beforeMerge ?? pull?.number, { git, exec, repository: repository() }) : undefined;

@@ -75,7 +75,7 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { authorizedClaudeReviewFallback, defaultRunner, reviewHolds, withHolds } from './lib/merge-evidence.mjs';
+import { authorizedAutoReviewFallback, authorizedClaudeReviewFallback, defaultRunner, reviewHolds, withHolds } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { failureReport, ghArgvPrefix, ghExec, ghStart, retryBudget, settledRead } from './lib/gh-exec.mjs';
 import { BOARD_OWNER, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, PICKABLE_STATUSES } from './lib/board-config.mjs';
@@ -153,12 +153,13 @@ async function waitsLine(card, { herdr, beforeReady, beforeMerge }, boardReads, 
   const settings = readJobPolicy({ cwd: checkout });
   const { waitForOwner: level, greptile } = settings;
   const claudeReviewFallback = authorizedClaudeReviewFallback(settings);
+  const autoReviewFallback = authorizedAutoReviewFallback(settings);
   const exec = (args) => {
     const [command, ...prefix] = ghArgvPrefix();
     const run = defaultRunner(command === 'gh' ? ghExecutable() : command, 'gh.exe', { cwd: checkout, strictUtf8: true });
     return run([...prefix, ...args]);
   };
-  const assessment = reviewHolds(card, checkout, { git, exec }, undefined, { beforeReady, beforeMerge, greptile, claudeReviewFallback, herdr });
+  const assessment = reviewHolds(card, checkout, { git, exec }, undefined, { beforeReady, beforeMerge, greptile, claudeReviewFallback, autoReviewFallback, herdr });
   const { items } = await readItems(boardReads);
   const marked = markerOf(card, items.map(normalizeItem));
   const reasons = withHolds(assessment.reasons, { level, marked, herdr, onScreen: assessment.onScreen, settingsHeld: assessment.settingsHeld });

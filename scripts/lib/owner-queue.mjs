@@ -66,7 +66,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { assessReviewBody, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -221,7 +221,8 @@ function mergeItem({ number, title, labels }, { comments, body: cardBody }, { wo
   let reviewBody;
   try {
     const claudeReviewFallback = authorizedClaudeReviewFallback(settings.value);
-    reviewBody = assessReviewBody(writeUp, screenshots, undefined, { signOffFallback, claudeReviewFallback });
+    const autoReviewFallback = authorizedAutoReviewFallback(settings.value);
+    reviewBody = assessReviewBody(writeUp, screenshots, undefined, { signOffFallback, claudeReviewFallback, autoReviewFallback });
     if (reviewBody.acceptedSignOffFallback) decodeReviewText(saved, 'the saved write-up');
   } catch (error) {
     return missing(cause(error), REOPEN);
@@ -1192,7 +1193,8 @@ function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, reposito
     const settings = settingsAtFirstParent(run, sha);
     const { waitForOwner: level, greptile } = settings;
     const claudeReviewFallback = authorizedClaudeReviewFallback(settings);
-    const { reasons, unprovenSignOffFallback } = assessReviewBody(pull.body, alts, `pull request #${pull.number}`, { signOffFallback: { greptile }, claudeReviewFallback });
+    const autoReviewFallback = authorizedAutoReviewFallback(settings);
+    const { reasons, unprovenSignOffFallback } = assessReviewBody(pull.body, alts, `pull request #${pull.number}`, { signOffFallback: { greptile }, claudeReviewFallback, autoReviewFallback });
     const atMerge = labelsAtMerge(read.card.number, labelNames(read.card.number, read.issue), merged, { executor, repository });
     const marked = showFirstAmong(read.card.number, atMerge);
     const holds = withHolds(reasons, { level, onScreen: !noScreen, marked });

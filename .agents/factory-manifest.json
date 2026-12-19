@@ -1395,7 +1395,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "d63f12ccbf51f88eb12f13ac63d61822936a796a072b0a1836f1d918252d85d3",
+      "sha256": "201a26cc655af871c254b1ae3f2fca22bcabbada3e54a0f2d378801ba14fa12e",
       "executable": true
     },
     {
@@ -1445,7 +1445,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "25227362e65f441ad20582543f590105bb608a2b640f1a353f2b918f8f8376f8"
+      "sha256": "c95fb36a92c512be06651a3dd80903d6a8e2722dbbcea956d08086c7355d1108"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "2aed6516c8531cbc712115afcab728a5f7fc1013384de137c647f8e4874e3197"
+      "sha256": "84acfdf505f3db7e790a82edef31f57788f0bff6408670e001bd733f6bfee930"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
