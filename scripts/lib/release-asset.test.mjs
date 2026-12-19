@@ -734,6 +734,7 @@ test('release asset: refuses notes whose front matter is missing, malformed or n
     ]],
     ['invalid required settings', 'requiredSettings must list distinct names from runtimes, greptile, planApproval', [
       holding({ ...release, requiredSettings: ['colour'] }),
+      holding({ ...release, requiredSettings: ['docSweep'] }),
       holding({ ...release, requiredSettings: ['greptile', 'greptile'] }),
       holding({ ...release, requiredSettings: 'greptile' }),
     ]],

@@ -323,6 +323,7 @@ present, save any text you want to keep elsewhere, then delete them, their rows 
 the `security review` row of your `AGENTS.md`, and remove every other reference to them or to the removed files;
 `npm run lint:docs` names any left. Complete or delete any of docs/ARCHITECTURE.md, docs/TOURS.md and
 docs/DIAGRAMS.md that still holds its starter marker, since `fabraik check` now reports one wherever it exists.
+For a page you delete, also delete its row in `docs/README.md` and every other link to it; `npm run lint:docs` names any left.
 Record the documentation routines row of `.agents/REPOSITORY.md` with only the routines still scheduled. On each
 machine whose Herdr queue panel reads the repository, install the panel from this release before the update, as
 [Install the queue panel](INSTALL-QUEUE-PANEL.md) says; an older panel refuses the updated repository's settings.

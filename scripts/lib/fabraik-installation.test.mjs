@@ -160,6 +160,7 @@ test('release input is verified before release-derived target-entry access', asy
     (p) => { p.files[0].base64 = '/w=='; p.manifest.entries[0].sha256 = hash(Buffer.from([255])); },
     (p) => { p.renderer = 2; },
     (p) => { p.requiredSettings = ['unknown']; },
+    (p) => { p.requiredSettings = ['docSweep']; },
     (p) => { p.decisions = ['']; },
   ];
   for (const change of changes) await assert.rejects(loadRelease({ tag: TAG, exec: transport(releaseFixture(change)).exec }));
@@ -176,6 +177,9 @@ test('release input is verified before release-derived target-entry access', asy
     const fixture = releaseFixture(); change(fixture);
     await assert.rejects(loadRelease({ tag: TAG, exec: transport(fixture).exec }));
   }
+  // The retired docSweep is outside REQUIRABLE_SETTINGS, so a release that requires it is refused whole.
+  const retired = releaseFixture((p) => { p.requiredSettings = ['docSweep']; });
+  await assert.rejects(loadRelease({ tag: TAG, exec: transport(retired).exec }), /invalid release tag, decisions or required settings; use a newer Fabraik distribution/);
   await assert.rejects(loadRelease({ tag: '../bad', exec: () => assert.fail('invalid tag reached gh') }));
   const { runCheck } = await import('./fabraik-check.mjs');
   const { runUpdate } = await import('./fabraik-update.mjs');
@@ -340,6 +344,8 @@ test('check judges a documentation format page wherever the page exists', async 
   const { target, put, fixture } = installation(t);
   for (const path of ['docs/ARCHITECTURE.md', 'docs/TOURS.md']) put(path, '# Completed customer document\n');
   put('docs/DIAGRAMS.md', `# Diagrams\n${STARTER_MARKER}\n`);
+  // The retired docSweep false no longer turns the format-page judgment off.
+  put('.agents/factory-settings.json', '{"version":1,"docSweep":false,"seats":{}}');
   const run = async () => {
     const lines = [];
     const status = await runCheck({ target, exec: checkTransport(fixture, [[fixture.metadata]]), log: (line) => lines.push(line) });

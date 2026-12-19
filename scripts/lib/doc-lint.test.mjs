@@ -613,7 +613,8 @@ test('documentation verdict preserves runtime resolution and omitted manual read
 test('documentation verdict reports a sweep path the tree does not hold', () => {
   const contents = {
     ...SCAN_SET_SEEDS,
-    '.agents/factory-settings.json': '{"version":1,"seats":{}}\n',
+    // The retired docSweep false no longer excuses a sweep path.
+    '.agents/factory-settings.json': '{"version":1,"docSweep":false,"seats":{}}\n',
     'docs/cite.md': 'The sweep runs by `docs/DOC-SWEEP.md` and [triage](SWEEP-TRIAGE.md), checked by `scripts/sweep-scope-check.mjs`.\n',
   };
   assert.deepEqual(fixtureVerdict(contents).errors, [

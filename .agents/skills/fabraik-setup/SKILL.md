@@ -115,8 +115,9 @@ The follow-up run starts here. Read all the starter paths, including completed p
 - `docs/TESTING-STRATEGY.md`
 - `docs/DESIGN-SYSTEM.md`
 
-Also read `docs/DOCUMENTATION-STANDARD.md`, docs/ARCHITECTURE.md, docs/TOURS.md and docs/DIAGRAMS.md; each of those
-pages that holds the starter marker is a starter document of this setup.
+Also read `docs/DOCUMENTATION-STANDARD.md`, and each of docs/ARCHITECTURE.md, docs/TOURS.md and docs/DIAGRAMS.md that
+is present; an absent format page is not missing, and each format page that holds the starter marker is a starter
+document of this setup.
 
 Identify each marked starter, partially completed section, existing customer sentence and pointer authority.
 `docs/packs/<name>.md` pages are not starters: read them and edit none unless the owner explicitly confirms an exact

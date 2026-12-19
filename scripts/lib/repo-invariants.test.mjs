@@ -207,6 +207,38 @@ test('ANTI-REGRESSION: the adopter manifest excludes Fabraik guides and referenc
   assert.deepEqual(fabraikOnly.filter((file) => paths.has(file)), [], 'Fabraik-only files still ship to adopters');
 });
 
+// new behaviour: card #504 retires the documentation sweep.
+test('ANTI-REGRESSION: the retired documentation sweep ships nowhere and no tracked file holds it', () => {
+  const retired = [
+    '.agents/skills/resume/references/sweep-intake.md',
+    '.claude/skills/resume/references/sweep-intake.md',
+    '.github/workflows/sweep-scope-product.yml',
+    '.github/workflows/sweep-scope.yml',
+    'docs/DOC-SWEEP.md',
+    'docs/SWEEP-TRIAGE.md',
+    'scripts/lib/init-doc-sweep.md',
+    'scripts/lib/init-sweep-triage.md',
+    'scripts/lib/sweep-scope-corpus.mjs',
+    'scripts/lib/sweep-scope-evaluate.mjs',
+    'scripts/lib/sweep-scope-live.test.mjs',
+    'scripts/lib/sweep-scope-workflow.test.mjs',
+    'scripts/lib/sweep-scope.mjs',
+    'scripts/lib/sweep-scope.test.mjs',
+    'scripts/sweep-scope-check.mjs',
+    'src/.agents/skills/resume/references/sweep-intake.md',
+    'src/.github/workflows/sweep-scope.yml',
+    'src/scripts/lib/sweep-scope-corpus.mjs',
+    'src/scripts/lib/sweep-scope-evaluate.mjs',
+    'src/scripts/lib/sweep-scope.mjs',
+    'src/scripts/lib/sweep-scope.test.mjs',
+    'src/scripts/sweep-scope-check.mjs',
+  ];
+  const manifested = new Set(entries.map((entry) => entry.path));
+  const tracked = new Set(git(['-c', 'core.quotePath=false', 'ls-files']));
+  assert.deepEqual(retired.filter((path) => manifested.has(path)), [], 'retired sweep files are still manifest entries');
+  assert.deepEqual(retired.filter((path) => tracked.has(path)), [], 'retired sweep files are still tracked');
+});
+
 // src/ is the authored source of every shared file, so it is judged as a tree that installs every entry, the text the contract test judges this repository's root by.
 test('source files: every source matches its manifest entry', () => {
   assert.ok(sources.length > 0, 'the manifest lists no source — the check would prove nothing');
