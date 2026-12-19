@@ -76,8 +76,8 @@ exactly these fields, each required except `adoptable`, which format 2 requires 
 | `tag` | String | The exact requested release tag |
 | `renderer` | Number | `1`, the running distribution's seat-rendering contract |
 | `decisions` | Array of strings | An array of nonblank strings, shown before setup questions |
-| `requiredSettings` | Array of strings | An array of distinct names from `runtimes`, `greptile`, `docSweep`, `planApproval`; the notes' `Required settings` line supplies it |
-| `adoptable` | Array of strings | Format 2 only: this release's own `You can adopt` bullets, each continuation line joined after one space, empty where the section says `none`; the reader checks only that each is a nonblank string |
+| `requiredSettings` | Array of strings | An array of distinct names from `runtimes`, `greptile`, `docSweep`, `planApproval`; the notes' front matter supplies it |
+| `adoptable` | Array of strings | Format 2 only: this release's own adoptable entries, which the notes' front matter supplies, empty where the release adds none; the reader checks only that each is a nonblank string |
 | `manifest` | Object | Exactly `{ "canonical": ..., "entries": [...] }`, with the requested supported repository identity |
 | `files` | Array of objects | Exactly one `{ "path": ..., "base64": ... }` per manifest entry; base64 must be canonical and decode to bytes with the entry's fingerprint |
 
@@ -147,16 +147,25 @@ adopter can adopt. The [v0.1.0 notes](releases/v0.1.0.md) distinguish prepared c
 adoption evidence.
 
 A change to the notes alone takes one primary cross-family review pass at the `code` tier, as [the repository
-profile](../.agents/REPOSITORY.md#architecture-seams) records. Its dispatch asks the reviewer to check the bullets under
-`You must decide` against their sources. It asks the reviewer to check `You can adopt` against what the tag ships,
-comparing the reviewed head with the previous release's tag: each pack, optional setting and standards rule the release
-adds or strengthens has one entry, and `none` stands only where the release adds none of them. Each entry starts with
-its kind and name, says when it applies in a sentence starting `Applies where` and why it helps in a sentence starting
-`Helps by`, and ends with two links. Its `Held in` link uses the tag's address and reaches the named file and heading,
-checked against the reviewed head because the tag does not exist yet; its `Apply it through` link reaches an existing
-route that applies it. The build refuses notes with no `You can adopt` section or more than one, a line in it that is
-neither a bullet, its continuation nor `none`, a blank bullet, a section with neither a bullet nor a sole `none`, and
-`none` beside a bullet or another `none`; what each bullet says stays with this review. The build reads the notes line by line, not as rendered Markdown: a line equal to a section heading opens that section and a line starting `Required settings:` is the declaration, wherever either sits. It refuses a line whose first non-space characters are three or more backticks or tildes, or that holds `<!--`, and names the first such line; any other layout that could hide or imitate a section, such as an HTML block or a quoted example, stays with this review. It also asks for the compatibility, migration and permissions claims and for any sentence that
+profile](../.agents/REPOSITORY.md#architecture-seams) records. Its dispatch asks the reviewer to check each decision in the notes' front matter against its sources. It asks the reviewer to check the `adoptable` entries against what the tag ships, comparing the reviewed head with the previous release's tag: each pack, optional setting and standards rule the release adds or strengthens has one entry, and an empty list stands only where the release adds none of them. Each entry starts with its kind and name, says when it applies in a sentence starting `Applies where` and why it helps in a sentence starting `Helps by`, and ends with two links. Its `Held in` link uses the tag's address and reaches the named file and heading, checked against the reviewed head because the tag does not exist yet; its `Apply it through` link reaches an existing route that applies it. What each entry says stays with this review.
+
+The build reads only the front matter: the lines between a first line `---` and the next line `---`, which must be canonical JSON. The body below it is ordinary Markdown and is not read. The first of these rules the notes break gives the refusal's cause, in this order:
+
+1. The notes are in the older prose format: line 1 is not `---`, their first nonblank line, trimmed, does not begin with `---` unless it begins with `----`, a Markdown rule the docs site does not read as front matter, and a line is exactly `## You must decide`.
+2. The notes open with no front matter: line 1 is not `---` in any other case.
+3. The front matter has no closing `---` line.
+4. The front matter is not JSON, and the cause carries the parser's message.
+5. The front matter is not canonical JSON: its text differs from `JSON.stringify(value, null, 2)` of what it parses to, which also refuses a repeated key.
+6. The front matter holds no `fabraikRelease` object.
+7. The front matter holds a key besides `fabraikRelease`.
+8. `fabraikRelease` does not hold exactly `decisions`, `requiredSettings` and `adoptable`.
+9. `decisions` is not a list of at least one nonblank string.
+10. `requiredSettings` does not list distinct names from `runtimes`, `greptile`, `docSweep`, `planApproval`.
+11. `adoptable` is not a list of nonblank strings, empty where the release adds none.
+
+Notes in the older prose format keep their metadata in their published assets; a trial build of an edited note reads such a note only to recognise that format, and builds no asset from it.
+
+The review asks for the compatibility, migration and permissions claims and for any sentence that
 contradicts the rule it summarizes. The `Migration` bullet states only what this release adds to or changes in an
 update from the previous release and gives the bare URL of [the update guide](INSTALL-UPDATE.md) or the earlier
 release's notes for the rest, so the reviewer checks the delta, never a restated recipe. Findings settle under the **Finding bar**,
@@ -182,7 +191,7 @@ Neither route approves publication: the release itself still needs the owner's y
 2. In the notes' Evidence, mark hosted certification as pending. Say it is the run titled `Hosted Windows check of
    <release commit>`, where the release commit is the commit the release's tag names.
 3. Before the final review, reconcile in one batch the commits merged to `main` since the baseline. Add each to the
-   notes, and review any changed compatibility, migration, permissions, decision or `You can adopt` claim. Then collect
+   notes, and review any changed compatibility, migration, permissions claim and any decision or adoptable entry in the notes' front matter. Then collect
    every wording repair the review asks for and push them together, so the notes converge on one final head.
 4. Mark the pull request ready and merge it. If `main` moves before the merge, add its new commits to the notes the
    same way when you update the branch. The merge commit is the release commit.
@@ -242,9 +251,8 @@ request; never edit the asset or the release by hand to make a comparison pass.
    mode differs from the manifest's, a source that is absent and a source or copy that is not a regular file refuse it
    with a line naming that one path. An absent copy is not refused: the asset takes the file from its source. Its printed line
    gives the file, the commit, the size, the digest, the decision count, the adoptable count and the required
-   settings. The decision count must equal the bullets under the notes' `You must decide`, the adoptable
-   count the bullets under `You can adopt`, `0` where it says `none`, and the settings must equal the notes' `Required
-   settings` line. Fix a refusal through a pull request.
+   settings. The decision count must equal the entries of `decisions` in the notes' front matter, the adoptable
+   count the entries of `adoptable`, and the settings must equal its `requiredSettings`. Fix a refusal through a pull request.
 3. Get the owner's yes naming the exact release commit, tag and asset digest. Publishing is the owner's action.
 4. Create the draft. `gh release create <tag> <file> --repo zaingulel/fabraik --draft --target <release commit> --title
    "Fabraik <tag>" --notes-file <body>`. Add `--prerelease` where the notes' `Release intent` says so. The body
