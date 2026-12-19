@@ -431,7 +431,7 @@
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
-      "sha256": "e21758d86e9a2e398fae97fcfc529c0015ebdbf3868094f28b2b6fb6313941a8"
+      "sha256": "45a419049bdb9098036ffb5c88bf3efbe4cf24ebda079d007750b52053f4fdfb"
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
@@ -1107,7 +1107,7 @@
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
-      "sha256": "e21758d86e9a2e398fae97fcfc529c0015ebdbf3868094f28b2b6fb6313941a8"
+      "sha256": "45a419049bdb9098036ffb5c88bf3efbe4cf24ebda079d007750b52053f4fdfb"
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
@@ -1445,11 +1445,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "cfe282cca09db390a24d8cbdd9268a1efb983ad2fbf5e0591d9fc37bafb576bc"
+      "sha256": "e6076695377aea65c36bc7310f1e3c20fb7c348fbd82caa76a40815c159d69b4"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "b4d8fbdc87b404c714f3cf8f9912d3cd83572991bcd36cc94e5827cd640a1a15"
+      "sha256": "464e3176e49cb1a5b31f85e1ff6f28d898e4dcb5e4a020702025ce0fb9c68e0e"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1845,7 +1845,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "3b4caee49696ee86882f6438e4e175f504c3c2661f2a2e6ed73defd7e91b9070"
+      "sha256": "de3ea8550b0f9d1a309291de30ca03da29ab6eaac50c81ff373e185cebab73a9"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -1857,7 +1857,7 @@
     },
     {
       "path": "scripts/lib/run-receipt.mjs",
-      "sha256": "aaef4b5f071897f49116ca68bb6c0a9602a9ec7f0cd764b67138bedf30e4fbf6"
+      "sha256": "79f1fa16a13fce5d922a6210ed0ed93a7f19e04f643037ca44e9e5704a8ac720"
     },
     {
       "path": "scripts/lib/runtimes.mjs",
@@ -1987,7 +1987,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "ec2e58942371a1991f6bc7b65eccef20047bf2d88cb49a7950500572d3a664bc"
+      "sha256": "fbb9ec98ee4b302f671c0a677f3dd0c7a18654f5a2a6b8f6e98084bc43d1b6c0"
     },
     {
       "path": "scripts/settings.mjs",

@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CODEX_NATIVE_CAVEAT,
@@ -23,6 +23,7 @@ import {
 import { assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
 import { longRealpath } from './factory-sync.mjs';
 import { LIGHT_MODELS } from './light-shadow.mjs';
+import { main as runLog } from '../run-log.mjs';
 import { buildReviewDispatch } from './review-pair.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../job-evidence.mjs', import.meta.url));
@@ -2769,6 +2770,143 @@ test('pre-review: a nested declared test recorded by its leaf name is left to th
   assert.equal(result.status, EXIT_OK, label);
   assert.deepEqual(fieldLines(result).filter((line) => line.startsWith('mutations[0].red.tests:')), ['mutations[0].red.tests: not machine-checked'], label);
   assert.equal(result.lines.at(-1), 'pre-review: ready', label);
+});
+
+// Fixtures for a Vitest mutation: run-log's `main` writes each receipt in a `makeGitFixture` repository, with real Git and
+// a Vitest child that writes the planted report where run-log's RUN_LOG_VITEST_REPORT names.
+const VITEST_A = 'adds two numbers';
+const VITEST_B = 'subtracts two numbers';
+const VITEST_COMMAND = ['npx', 'vitest', 'run', 'a.test.ts', '--reporter=default'];
+const RUN_LOG_ENV = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'RUN_LOG_RERUN_REASON' && key !== 'RUN_LOG_TEMP'));
+/** @param {string} file @param {string} title */
+const vitestPassing = (file, title) => ({ pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [], executed: [[file, title, title, 'pass', 1, [], 0]] });
+/** @param {string} file @param {string} title */
+const vitestFailing = (file, title) => ({ pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0, notPassed: [[file, title, 0, 'fail', 'ERR_ASSERTION', 'expected 3 to be 4']], executed: [[file, title, title, 'fail', 1, [], 0]] });
+
+/** @param {string} name */
+function vitestFixture(name) {
+  const fixture = makeGitFixture(name, { mainFiles: { 'a.test.ts': '' } });
+  return { ...fixture, evidence: join(scratch, `${name}-evidence.json`), file: join(fixture.dir, 'a.test.ts') };
+}
+
+/** @param {{ dir: string }} fixture @param {string} label @param {string} title @param {object} report @param {number} status */
+function vitestReceipt(fixture, label, title, report, status) {
+  const spawn = (file, args, options) => {
+    if (file === 'git') return spawnSync(file, args, options);
+    writeFileSync(options.env.RUN_LOG_VITEST_REPORT, `${JSON.stringify(report)}\n`);
+    return { status };
+  };
+  runLog(['--exact-test', title, label, '--', ...VITEST_COMMAND], { spawnSync: spawn, cwd: fixture.dir, env: RUN_LOG_ENV, platform: 'linux', output: { log: () => {}, error: () => {} } });
+}
+
+// The red receipt runs with the branch file changed; the restored one with it put back.
+/** @param {{ dir: string }} fixture @param {() => void} red */
+function mutated(fixture, red) {
+  writeFileSync(join(fixture.dir, 'scripts', 'lib', 'feature.mjs'), 'export const value = 2;\n');
+  red();
+  writeFileSync(join(fixture.dir, 'scripts', 'lib', 'feature.mjs'), 'export const value = 1;\n');
+}
+
+// The worklog line of each labelled receipt, 0 for none: a reasons line may sit between receipts.
+/** @param {{ dir: string }} fixture */
+function vitestTriplet(fixture, test = VITEST_A) {
+  const log = join(fixture.dir, '.claude', 'worklog', 'job_1203.md');
+  const lines = existsSync(log) ? readFileSync(log, 'utf8').split('\n') : [];
+  const at = (label) => lines.findIndex((line) => line.startsWith('- ') && line.includes(` | ${label} | `)) + 1;
+  return { test, pass: at('pass'), red: at('red'), restored: at('restored') };
+}
+
+// new behaviour: three real run-log receipts of one Vitest test prove its mutation as Node receipts do.
+test('pre-review proves a mutation from three run-log receipts of a Vitest command', () => {
+  const fixture = vitestFixture('pre-review-vitest-proven');
+  vitestReceipt(fixture, 'pass', VITEST_A, vitestPassing(fixture.file, VITEST_A), 0);
+  mutated(fixture, () => vitestReceipt(fixture, 'red', VITEST_A, vitestFailing(fixture.file, VITEST_A), 1));
+  vitestReceipt(fixture, 'restored', VITEST_A, vitestPassing(fixture.file, VITEST_A), 0);
+  const mutation = vitestTriplet(fixture);
+  const result = runPreReview(fixture, { tests: [newTest(VITEST_A)], mutations: [mutation] });
+  const label = `${result.lines.join(' / ')} ${result.stderr}`;
+  assert.equal(result.status, EXIT_OK, label);
+  assert.deepEqual(fieldLines(result), [], label);
+  assert.ok(result.lines.includes(`mutation "${VITEST_A}": proven (pass line ${mutation.pass}, red line ${mutation.red}, restored line ${mutation.restored})`), label);
+  assert.equal(result.lines.at(-1), 'pre-review: ready', label);
+});
+
+// new behaviour: a Vitest triplet whose receipts lack a checked `exact`, or select different tests, is not proven.
+test('pre-review refuses a Vitest mutation whose receipts did not record a checked selection', () => {
+  const unread = 'the Vitest run did not record a checked exact selection (unread)';
+  /** @param {string} name @param {(fixture: ReturnType<typeof vitestFixture>) => void} record @param {string} test @param {string[]} expected */
+  const refused = (name, record, test, expected) => {
+    const fixture = vitestFixture(name);
+    record(fixture);
+    const result = runPreReview(fixture, { tests: [newTest(test)], mutations: [vitestTriplet(fixture, test)] });
+    const label = `${name}: ${result.lines.join(' / ')} ${result.stderr}`;
+    assert.equal(result.status, EXIT_OWED, label);
+    for (const line of expected) assert.ok(result.lines.includes(line), `${line}\n${label}`);
+    assert.ok(!result.lines.some((line) => line.startsWith('mutation ')), label);
+  };
+
+  // The red run also ran another test, so run-log recorded its outcomes unread.
+  refused('pre-review-vitest-over-selected', (fixture) => {
+    vitestReceipt(fixture, 'pass', VITEST_A, vitestPassing(fixture.file, VITEST_A), 0);
+    mutated(fixture, () => vitestReceipt(fixture, 'red', VITEST_A, {
+      pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0,
+      notPassed: [[fixture.file, VITEST_A, 0, 'fail', 'ERR_ASSERTION', 'expected 3 to be 4']],
+      executed: [[fixture.file, VITEST_A, VITEST_A, 'fail', 1, [], 0], [fixture.file, VITEST_B, VITEST_B, 'pass', 2, [], 0]],
+    }, 1));
+    vitestReceipt(fixture, 'restored', VITEST_A, vitestPassing(fixture.file, VITEST_A), 0);
+  }, VITEST_A, [`mutations[0].red.tests: ${unread}`]);
+
+  // A pass receipt of the same command that recorded no outcomes.
+  refused('pre-review-vitest-unread-pass', (fixture) => {
+    mkdirSync(join(fixture.dir, '.claude', 'worklog'), { recursive: true });
+    writeFileSync(join(fixture.dir, '.claude', 'worklog', 'job_1203.md'), `${makeReceipt({ label: 'pass', command: VITEST_COMMAND, head: fixture.head })}\n`);
+    mutated(fixture, () => vitestReceipt(fixture, 'red', VITEST_A, vitestFailing(fixture.file, VITEST_A), 1));
+    vitestReceipt(fixture, 'restored', VITEST_A, vitestPassing(fixture.file, VITEST_A), 0);
+  }, VITEST_A, [`mutations[0].pass.tests: ${unread}`]);
+
+  // The same command, but pass and restored ran A while red ran B; the declaration names B.
+  refused('pre-review-vitest-other-test', (fixture) => {
+    vitestReceipt(fixture, 'pass', VITEST_A, vitestPassing(fixture.file, VITEST_A), 0);
+    mutated(fixture, () => vitestReceipt(fixture, 'red', VITEST_B, vitestFailing(fixture.file, VITEST_B), 1));
+    vitestReceipt(fixture, 'restored', VITEST_A, vitestPassing(fixture.file, VITEST_A), 0);
+  }, VITEST_B, [
+    `mutations[0].red.tests: the Vitest run selected "${VITEST_B}" in a.test.ts, not the pass run's`,
+    `mutations[0].selection: the Vitest runs selected "${VITEST_A}" in a.test.ts, not the declared test "${VITEST_B}"`,
+  ]);
+
+  // A persisted receipt whose summary records two passes beside an `exact` naming one test is no receipt.
+  const fixture = vitestFixture('pre-review-vitest-contradicted');
+  const contradicted = encodeTests({ pass: 2, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [], exact: ['a.test.ts', VITEST_A, VITEST_A, 0] });
+  mkdirSync(join(fixture.dir, '.claude', 'worklog'), { recursive: true });
+  writeFileSync(join(fixture.dir, '.claude', 'worklog', 'job_1203.md'), `${makeReceipt({ label: 'pass', command: VITEST_COMMAND, head: fixture.head, tests: contradicted })}\n`);
+  const malformed = runPreReview(fixture, { tests: [newTest(VITEST_A)], mutations: [{ test: VITEST_A, pass: 1, red: 1, restored: 1 }] });
+  assert.equal(malformed.status, EXIT_INVALID, `${malformed.lines.join(' / ')} ${malformed.stderr}`);
+  assert.ok(malformed.stderr.includes('malformed receipt at line 1'), malformed.stderr);
+
+  // An exit-0 receipt whose summary is the named test's fail is no receipt.
+  const failShapeFixture = vitestFixture('pre-review-vitest-exit0-fail');
+  const failShape = encodeTests({ pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0, notPassed: [['a.test.ts', VITEST_A, 0, 'fail']], exact: ['a.test.ts', VITEST_A, VITEST_A, 0] });
+  mkdirSync(join(failShapeFixture.dir, '.claude', 'worklog'), { recursive: true });
+  writeFileSync(join(failShapeFixture.dir, '.claude', 'worklog', 'job_1203.md'), `${makeReceipt({ label: 'pass', command: VITEST_COMMAND, head: failShapeFixture.head, outcome: 'exit 0', tests: failShape })}\n`);
+  const failShaped = runPreReview(failShapeFixture, { tests: [newTest(VITEST_A)], mutations: [{ test: VITEST_A, pass: 1, red: 1, restored: 1 }] });
+  assert.equal(failShaped.status, EXIT_INVALID, `${failShaped.lines.join(' / ')} ${failShaped.stderr}`);
+  assert.ok(failShaped.stderr.includes('malformed receipt at line 1'), failShaped.stderr);
+});
+
+// new behaviour: an unread red run of a runner run-log cannot read names that runner; Node keeps its text.
+test('pre-review names the runner of an unread red run it cannot read', () => {
+  /** @type {[string, string[], string][]} */
+  const cases = [
+    ['cargo', ['cargo', 'test', 'foo_works'], 'mutations[0].red.tests: the red run did not record its test outcomes (unread): run-log reads none from cargo'],
+    ['absolute node', [resolve('bin', 'node'), '--test', 'scripts/lib/x.test.mjs'], 'mutations[0].red.tests: the red run did not record its test outcomes (unread)'],
+  ];
+  cases.forEach(([name, command, expected], index) => {
+    const fixture = preReviewFixture(`pre-review-unread-runner-${index}`, { pass: { command }, red: { command, tests: 'unread' }, restored: { command } });
+    const result = runPreReview(fixture, { tests: [newTest()], mutations: [triplet()] });
+    const label = `${name}: ${result.lines.join(' / ')} ${result.stderr}`;
+    assert.equal(result.status, EXIT_OWED, label);
+    assert.ok(result.lines.includes(expected), label);
+  });
 });
 
 // new behaviour
