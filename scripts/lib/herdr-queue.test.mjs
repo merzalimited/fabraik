@@ -16,7 +16,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { COLLECTOR_FORMAT, main as queueMain, rank, refresh, waitingMenu as waitingMenuIn } from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import * as queueModule from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { ownerMenu } from './owner-menu.mjs';
@@ -17925,6 +17925,256 @@ test("ANTI-REGRESSION: Chief's ordinary decisions are capped at 10 per job per w
       `the owner answers ${at.terminal}/${at.id}`);
     assert.deepEqual(JSON.parse(readFileSync(join(at.folder, 'answer.json'), 'utf8')), ownerRecord);
   }
+});
+
+// Expectations from card #464's first repair plan, R1 to R7, which come from its criteria and its first review's findings:
+// the option shape, the rationale, the approval line, the audit schema, the opening line, the lock and the digest's quoting.
+
+// What `delegate check` did for `terminal`: `forwarded` where it printed the ask `askId`, `refused: <why>` where it failed
+// and printed nothing, or what it printed.
+const forwardedOrRefused = (checked, askId) => {
+  if (checked.status === 0 && checked.stderr === '' && JSON.parse(checked.stdout).askId === askId) return 'forwarded';
+  if (checked.status === 1 && checked.stdout === '' && checked.stderr.startsWith('queue: ')) return `refused: ${checked.stderr.slice('queue: '.length).trimEnd()}`;
+  return `exit ${checked.status}: ${checked.stdout}${checked.stderr}`;
+};
+// What the relay did with Chief's answer `record` to the ask `at`: `relayed` where it published it, `refused: <why>` where it
+// threw and wrote no answer and no audit line, or what it wrote.
+const relayedOrRefused = (at, record) => {
+  const audit = chiefAuditText(at.state);
+  let outcome = 'relayed';
+  try {
+    relay({ home: at.home, terminal: at.terminal, askId: at.id, record });
+  } catch (error) {
+    outcome = `refused: ${/** @type {Error} */ (error).message.replace(`${at.terminal}/${at.id}: `, '')}`;
+  }
+  const written = existsSync(join(at.folder, 'answer.json')) || chiefAuditText(at.state) !== audit;
+  return outcome === 'relayed' || !written ? outcome : `${outcome}; an answer or an audit line was written`;
+};
+// What the job's hook did with Chief's answer, as hookOnChief resolves it: `taken` where it took `expected`, `refused: <why>`
+// where it set the answer aside and the ask waits, or what it did.
+const takenOrRefused = ({ result, taken, setAside }, expected) => {
+  if (taken && isDeepStrictEqual(result, expected)) return 'taken';
+  if (result === undefined && !taken && typeof setAside === 'string') return `refused: ${setAside}`;
+  return `result ${JSON.stringify(result)}, taken ${taken}, set aside: ${setAside}`;
+};
+
+// new behaviour
+test('ANTI-REGRESSION: an ask whose option description is not a string or whose choices repeat a label stays waiting for the owner at forwarding, relay and hook', async (t) => {
+  const NOT_DISTINCT = "Chief answers only a Class-B checkpoint, and a tab's choices are not distinct labels with text descriptions";
+  /** @type {Record<string, [{ question: string, header: string, multiSelect: boolean, options: { label: string, description: string | null }[] }, string]>} */
+  const cases = {
+    'a description of null': [{ ...PLAN, options: [{ label: 'Option A', description: null }, PLAN.options[1]] }, 'Option B'],
+    'a repeated label': [{ ...PLAN, options: [{ label: 'Keep it', description: 'Keep it as planned' },
+      { label: 'Keep it', description: 'Keep it and add a focused test' }] }, 'Keep it'],
+  };
+  const refused = Object.fromEntries(Object.keys(cases).map((name) => [name, `refused: ${NOT_DISTINCT}`]));
+  /** @type {Record<string, string>} */
+  const forwarding = {};
+  /** @type {Record<string, string>} */
+  const relayed = {};
+  /** @type {Record<string, string>} */
+  const hooked = {};
+
+  if (process.platform === 'linux') {
+    const { home, state } = temporaryHome(t);
+    const { run } = codexAnswerCommand(t, home);
+    assert.equal(run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString()).status, 0, 'the window opens');
+    for (const [index, [name, [question]]] of Object.entries(cases).entries()) {
+      const terminalName = `t${10 + index}`;
+      const id = writeAsk(home, terminalName, 1, { fields: { questions: [question] } });
+      const audit = chiefAuditText(state);
+      const outcome = forwardedOrRefused(run('delegate', 'check', terminalName), id);
+      forwarding[name] = chiefAuditText(state) === audit ? outcome : `${outcome}; an audit line was written`;
+    }
+  } else {
+    t.diagnostic('Chief delegation proves its process through Linux /proc, so the forwarding step is not run here');
+  }
+  for (const [name, [question, label]] of Object.entries(cases)) {
+    const at = chiefAsk(chiefHome(t), 't1', 1, { questions: [question] });
+    relayed[name] = relayedOrRefused(at, chiefRecord(at.id, chooseEach([[question, label]])));
+    hooked[name] = takenOrRefused(await hookOnChief(chiefHookHome(t), { tool_name: 'AskUserQuestion', tool_input: { questions: [question] } },
+      (ask) => ({ record: chiefRecord(ask.id, chooseEach([[question, label]])) })), chiefAllowEach([[question, label]]));
+  }
+  assert.deepEqual({ forwarding, relay: relayed, hook: hooked }, { forwarding: process.platform === 'linux' ? refused : {}, relay: refused, hook: refused },
+    'forwarding, the relay and the hook each keep the ask the owner\'s, naming why');
+});
+
+// new behaviour
+test('a Chief rationale of only whitespace is refused at the relay and the hook and the ask stays with the owner', async (t) => {
+  const BAD_RATIONALE = "Chief's rationale must be 1 to 300 printable characters with no credential";
+  const cases = { 'one space': ' ', 'three spaces': '   ' };
+  const pick = choose(PLAN, 'Option A');
+  const refused = Object.fromEntries(Object.keys(cases).map((name) => [name, `refused: ${BAD_RATIONALE}`]));
+  /** @type {Record<string, string>} */
+  const relayed = {};
+  /** @type {Record<string, string>} */
+  const hooked = {};
+  const asks = {};
+  for (const [name, rationale] of Object.entries(cases)) {
+    const at = chiefAsk(chiefHome(t), 't1', 1, { questions: [PLAN] });
+    relayed[name] = relayedOrRefused(at, chiefRecord(at.id, { ...pick, rationale }));
+    asks[name] = at;
+    hooked[name] = takenOrRefused(await hookOnChief(chiefHookHome(t), { tool_name: 'AskUserQuestion', tool_input: { questions: [PLAN] } },
+      (ask) => ({ record: chiefRecord(ask.id, { ...pick, rationale }) })), chiefAllow(PLAN, 'Option A'));
+  }
+  assert.deepEqual({ relay: relayed, hook: hooked }, { relay: refused, hook: refused }, 'the relay and the hook refuse a blank rationale');
+  for (const [name, at] of Object.entries(asks)) {
+    const ownerRecord = { format: 1, askId: at.id, by: 'panel', ...choose(PLAN, 'Option B') };
+    assert.doesNotThrow(() => relay({ home: at.home, askId: at.id, record: ownerRecord, caller: 't9' }), `${name}: the owner still answers the ask`);
+    assert.deepEqual(JSON.parse(readFileSync(join(at.folder, 'answer.json'), 'utf8')), ownerRecord, `${name}: the owner's answer is the one published`);
+  }
+});
+
+// new behaviour
+test("a checkpoint question that only mentions Approval covers is Chief's to answer, and one ending on an approval line stays the owner's", async (t) => {
+  const APPROVAL_OR_VERSION = 'Chief answers only a Class-B checkpoint, and it carries an approval line or a version';
+  const labels = ['Match the code', 'Match the plan'];
+  const mention = chiefQuestion('B doc align', labels, 'Should we update the Approval covers example?');
+  const approval = chiefQuestion('B doc align', labels, `${mention.question} Approval covers card 7, https://github.com/o/r/pull/9, commit ${'a'.repeat(40)} and review ${'b'.repeat(64)}.`);
+  const cases = { 'a mention of Approval covers': mention, 'a question ending on an approval line': approval };
+  /** @type {Record<string, Record<string, string>>} */
+  const outcomes = { forwarding: {}, relay: {}, hook: {} };
+
+  if (process.platform === 'linux') {
+    const { home } = temporaryHome(t);
+    const { run } = codexAnswerCommand(t, home);
+    assert.equal(run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString()).status, 0, 'the window opens');
+    for (const [index, [name, question]] of Object.entries(cases).entries()) {
+      const terminalName = `t${10 + index}`;
+      const id = writeAsk(home, terminalName, 1, { fields: { questions: [question] } });
+      outcomes.forwarding[name] = forwardedOrRefused(run('delegate', 'check', terminalName), id);
+    }
+  } else {
+    t.diagnostic('Chief delegation proves its process through Linux /proc, so the forwarding step is not run here');
+  }
+  for (const [name, question] of Object.entries(cases)) {
+    const at = chiefAsk(chiefHome(t), 't1', 1, { questions: [question] });
+    outcomes.relay[name] = relayedOrRefused(at, chiefRecord(at.id, choose(question, 'Match the plan')));
+    outcomes.hook[name] = takenOrRefused(await hookOnChief(chiefHookHome(t), { tool_name: 'AskUserQuestion', tool_input: { questions: [question] } },
+      (ask) => ({ record: chiefRecord(ask.id, choose(question, 'Match the plan')) })), chiefAllow(question, 'Match the plan'));
+  }
+  const owners = `refused: ${APPROVAL_OR_VERSION}`;
+  assert.deepEqual(outcomes, {
+    forwarding: process.platform === 'linux' ? { 'a mention of Approval covers': 'forwarded', 'a question ending on an approval line': owners } : {},
+    relay: { 'a mention of Approval covers': 'relayed', 'a question ending on an approval line': owners },
+    hook: { 'a mention of Approval covers': 'taken', 'a question ending on an approval line': owners },
+  }, 'only a question ending on an approval line stays the owner\'s');
+});
+
+// new behaviour
+test('the delegation audit refuses a line whose event is not a string or whose decision text holds a control character', (t) => {
+  const keep = chiefQuestion('B test list', ['Keep\nboth', 'Drop the slow one']);
+  // An otherwise valid `answered` line in `window` for Chief's pick `label` of `q` on another ask of the job; `fields` override it.
+  const answeredLine = (window, q, label, fields = {}) => {
+    const id = 'e'.repeat(32);
+    const record = chiefRecord(id, choose(q, label), window);
+    return { event: 'answered', window, at: Date.now(), askId: id, terminal: 't2', repository: A, worktree: '/jobs/job-857', card: '857',
+      decisions: chiefDecisions({ toolName: 'AskUserQuestion', questions: [q] }, record), rationale: record.rationale,
+      answer: sha256(`${JSON.stringify(record)}\n`), ...fields };
+  };
+  // Each bad line, and what the refusal says after naming its line.
+  /** @type {Record<string, [(window: string) => object, RegExp]>} */
+  const cases = {
+    'an event that is no string': [(window) => answeredLine(window, PLAN, 'Option A', { event: ['answered'] }), /^it is no audit event$/],
+    'a choice and label holding a line break': [(window) => answeredLine(window, keep, 'Keep\nboth'), /^.+$/],
+  };
+  /** @type {Record<string, string>} */
+  const outcomes = {};
+  // What a queue command did: refused naming the audit's second line, with `why` after it, and printed nothing; or what it did.
+  const refusedOn = (result, why) => {
+    const prefix = 'queue: the Chief delegation audit cannot be read: line 2: ';
+    return result.status === 1 && result.stdout === '' && result.stderr.startsWith(prefix) && why.test(result.stderr.slice(prefix.length).trimEnd())
+      ? 'refused, naming the line' : `exit ${result.status}: ${result.stdout}${result.stderr}`;
+  };
+  for (const [name, [line, why]] of Object.entries(cases)) {
+    const { home, state } = chiefHome(t);
+    appendChiefAudit(state, line(CHIEF_WINDOW));
+    outcomes[`digest: ${name}`] = refusedOn(spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', '--home', home], { encoding: 'utf8' }), why);
+    if (process.platform !== 'linux') continue;
+    const forwarding = temporaryHome(t);
+    const { run } = codexAnswerCommand(t, forwarding.home);
+    const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
+    assert.equal(opened.status, 0, opened.stderr);
+    appendChiefAudit(forwarding.state, line(JSON.parse(opened.stdout).window));
+    writeAsk(forwarding.home, 't1', 1, { fields: { questions: [PLAN] } });
+    outcomes[`check: ${name}`] = refusedOn(run('delegate', 'check', 't1'), why);
+  }
+  if (process.platform !== 'linux') t.diagnostic('Chief delegation proves its process through Linux /proc, so the forwarding step is not run here');
+  assert.deepEqual(outcomes, Object.fromEntries(Object.keys(outcomes).map((name) => [name, 'refused, naming the line'])),
+    'the digest and forwarding refuse the audit, naming its bad line');
+  assert.equal(Object.keys(outcomes).length, process.platform === 'linux' ? 4 : 2, 'every case ran');
+});
+
+// new behaviour
+test('ANTI-REGRESSION: forwarding, the relay and a job\'s hook refuse a Chief answer while the audit holds no opening line for the open window', async (t) => {
+  const refused = 'refused: the Chief delegation audit holds no opening line for this window';
+  /** @type {Record<string, string>} */
+  const outcomes = {};
+  if (process.platform === 'linux') {
+    const { home, state } = temporaryHome(t);
+    const { run } = codexAnswerCommand(t, home);
+    assert.equal(run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString()).status, 0, 'the window opens');
+    rmSync(chiefAuditFile(state));
+    const id = writeAsk(home, 't1', 1, { fields: { questions: [PLAN] } });
+    outcomes.forwarding = forwardedOrRefused(run('delegate', 'check', 't1'), id);
+  } else {
+    t.diagnostic('Chief delegation proves its process through Linux /proc, so the forwarding step is not run here');
+  }
+  const at = chiefAsk(chiefHome(t), 't1', 1, { questions: [PLAN] });
+  rmSync(chiefAuditFile(at.state));
+  outcomes.relay = relayedOrRefused(at, chiefRecord(at.id, choose(PLAN, 'Option A')));
+  outcomes['relay audit'] = existsSync(chiefAuditFile(at.state)) ? 'written' : 'none';
+  // The hook's audit holds only the answer's own `answered` line.
+  const hook = chiefHookHome(t);
+  outcomes.hook = takenOrRefused(await hookOnChief(hook, { tool_name: 'AskUserQuestion', tool_input: { questions: [PLAN] } }, (ask) => {
+    rmSync(chiefAuditFile(hook.state));
+    return { record: chiefRecord(ask.id, choose(PLAN, 'Option A')) };
+  }), chiefAllow(PLAN, 'Option A'));
+  assert.deepEqual(outcomes, { ...(process.platform === 'linux' && { forwarding: refused }), relay: refused, 'relay audit': 'none', hook: refused },
+    'nothing answers for Chief in a window the audit never opened');
+});
+
+// new behaviour
+test('ANTI-REGRESSION: forwarding reads the audit for the decision cap under the queue lock', {
+  skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
+}, (t) => {
+  const { home, state } = temporaryHome(t);
+  const { run } = codexAnswerCommand(t, home);
+  const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
+  assert.equal(opened.status, 0, opened.stderr);
+  const id = writeAsk(home, 't1', 1, { fields: { questions: [PLAN] } });
+  // Another writer holds the queue's write lock, freshly taken.
+  const lock = join(state, 'write.lock');
+  mkdirSync(lock);
+  const held = run('delegate', 'check', 't1');
+  rmSync(lock, { recursive: true });
+  const free = run('delegate', 'check', 't1');
+  assert.deepEqual({ held: { status: held.status, stdout: held.stdout }, free: { status: free.status, stdout: free.stdout, stderr: free.stderr } }, {
+    held: { status: 1, stdout: '' },
+    free: { status: 0, stderr: '', stdout: `${JSON.stringify({ window: JSON.parse(opened.stdout).window, chief: 't3', terminal: 't1', askId: id, card: '857', checkpoint: 'B plan' })}\n` },
+  }, `forwarding waits on the lock and prints nothing while it is held; held stderr: ${held.stderr}`);
+});
+
+// new behaviour
+test('the delegation digest quotes each choice, so one choice holding a tab separator reads as one choice', (t) => {
+  const { home, state } = temporaryHome(t);
+  const W = 'e7'.repeat(16);
+  const at = Date.UTC(2026, 11, 15, 22, 0, 0);
+  const iso = (ms) => new Date(ms).toISOString();
+  const choice = 'Keep the plan; B test list: add fixtures';
+  const plan = chiefQuestion('B plan', [choice, 'Option B']);
+  appendChiefAudit(state, { event: 'opened', window: W, chief: CHIEF, openedAt: at, until: at + HOUR_MS });
+  const id = askIdOf(1);
+  const record = chiefRecord(id, choose(plan, choice), W);
+  const bytes = `${JSON.stringify(record)}\n`;
+  writeAsk(home, 't1', 1, { fields: { questions: [plan] }, files: { answer: bytes, taken: TAKEN } });
+  appendChiefAudit(state, { event: 'answered', window: W, at: at + 60_000, askId: id, terminal: 't1', repository: A, worktree: '/jobs/job-857',
+    card: '857', decisions: chiefDecisions({ toolName: 'AskUserQuestion', questions: [plan] }, record), rationale: record.rationale, answer: sha256(bytes) });
+  const digest = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', W, '--home', home], { encoding: 'utf8' });
+  assert.deepEqual({ status: digest.status, stdout: digest.stdout, stderr: digest.stderr }, { status: 0, stderr: '', stdout: [
+    `Chief delegation window ${W} from ${iso(at)} to ${iso(at + HOUR_MS)}: 1 recorded answer attempt`,
+    `${iso(at + 60_000)} ${A} card #857 B plan: "Keep the plan; B test list: add fixtures" (taken, delivery unconfirmed)`,
+  ].join('\n') + '\n' });
 });
 
 // new behaviour

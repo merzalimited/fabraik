@@ -1298,6 +1298,54 @@ test("ANTI-REGRESSION: a job's hook sets aside a Chief answer that would take it
   }, "the hook takes Chief's answer only within the job's cap");
 });
 
+// Expectations from card #464's first repair plan, R4, which comes from its criteria and its first review's findings: the
+// hook holds every audit line to the schema the queue's `readAudit` applies and compares its own line whole.
+// new behaviour
+test("ANTI-REGRESSION: a job's hook sets aside a Chief answer while any audit line breaks the audit schema or its own line differs from the stored one", async (t) => {
+  const testList = chiefQuestion('B test list', ['Keep both', 'Drop the slow one', 'Merge them']);
+  const picks = [[PLAN, 'Park the card'], [testList, 'Drop the slow one']];
+  const questions = picks.map(([q]) => q);
+  const MISMATCH = "Chief's answer does not match its audit line";
+  // The schema refusal naming the audit's line `n`: the window's opening is line 1.
+  const schema = (n) => new RegExp(`^the Chief delegation audit cannot be read: line ${n}: `);
+  // An earlier answer of the same job to another ask, as the relay writes it; `fields` override the line.
+  const earlierLine = (fx, fields = {}) => chiefLine(fx, { terminal: 't2', repository: fx.main, worktree: fx.worktree, card: CARD, id: 'e'.repeat(32) },
+    chiefDecisions([[PLAN, 'Remove as proposed']]), 'an earlier answer\n', fields);
+  // Each case: an earlier line written before the answer's own, the override of the answer's own line, and the reasons
+  // the hook may give.
+  /** @type {Record<string, { earlier?: (fx: ReturnType<typeof menuFixture>) => string, line?: Record<string, unknown>, reasons: (string | RegExp)[] }>} */
+  const cases = {
+    'an earlier line of the job with no decisions': { earlier: (fx) => earlierLine(fx, { decisions: [] }), reasons: [schema(2)] },
+    'its own line in format 2': { line: { format: 2 }, reasons: [schema(2), MISMATCH] },
+    'its own line without at': { line: { at: undefined }, reasons: [schema(2), MISMATCH] },
+    'its own line with an extra key': { line: { extra: 'extra' }, reasons: [schema(2), MISMATCH] },
+    'an earlier line padded past 2048 bytes': { earlier: (fx) => earlierLine(fx).replace('{', `{${' '.repeat(2048)}`), reasons: [schema(2)] },
+    'an earlier line whose event is no string': { earlier: (fx) => earlierLine(fx, { event: ['answered'] }), reasons: [schema(2)] },
+  };
+  const SET_ASIDE = 'set aside for its own reason, the ask waits';
+  /** @type {Record<string, string>} */
+  const outcomes = {};
+  for (const [name, { earlier, line = {}, reasons }] of Object.entries(cases)) {
+    const fx = menuFixture(t);
+    openChiefWindow(fx);
+    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions }), (ask) => [
+      () => {
+        if (earlier) appendFileSync(chiefAuditFile(fx), earlier(fx));
+        chiefPicks(fx, ask.id, picks, { line });
+      },
+      () => (existsSync(fx.file(ask.id, 'answer.json')) ? AGAIN : undefined), tabEnds(fx, ask),
+    ]);
+    const taken = existsSync(fx.file(waited.id, 'taken.json'));
+    const why = setAsideWhy(fx, waited.id);
+    const expected = reasons.some((reason) => (typeof reason === 'string' ? why === reason : reason.test(why)));
+    if (taken && JSON.stringify(waited.result) === JSON.stringify(chiefAllowedEach(picks))) outcomes[name] = 'taken';
+    else outcomes[name] = waited.result === undefined && !taken && expected ? SET_ASIDE
+      : `result ${JSON.stringify(waited.result)}, taken ${taken}, set aside: ${why}`;
+  }
+  assert.deepEqual(outcomes, Object.fromEntries(Object.keys(cases).map((name) => [name, SET_ASIDE])),
+    "the hook takes Chief's answer only from an audit that keeps its schema and holds its own line whole");
+});
+
 // existing behaviour
 test("a Coordinator's held question that carries a card and checkout is set aside, never taken, when Chief answers it", async (t) => {
   const fx = codexMenuFixture(t, 'coordinator');
