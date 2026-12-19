@@ -164,16 +164,19 @@ test('herdr: true or false is admitted, no key means off, and any other value or
   assert.equal(treeSettings(tree(t, '{"version":1,"seats":{},"herdr":true}')).herdr, true);
 });
 
-test('docSweep: true or false is admitted, no key means on, and any other value or top-level key is still refused by name', () => {
-  assert.equal(header({}).docSweep, true);
-  assert.equal(header({ docSweep: true }).docSweep, true);
-  assert.equal(header({ docSweep: false }).docSweep, false);
-  assert.deepEqual(header({ docSweep: false, runtimes: ['codex'] }).runtimes, ['codex']);
+// new behaviour: card #504's criterion 3 and the owner's D1 answer are the oracle; a retired key fails no adopter's
+// check, the standard ships to every install, and the refusal by name stays for anything else.
+test('a retired docSweep key set to true or false is accepted and ignored, and any other value or unknown top-level key is still refused by name', () => {
+  for (const docSweep of [true, false]) {
+    assert.equal(Object.hasOwn(header({ docSweep }), 'docSweep'), false, `docSweep ${docSweep}`);
+    assert.deepEqual(header({ docSweep, runtimes: ['codex'] }).runtimes, ['codex'], `docSweep ${docSweep}`);
+  }
+  assert.equal(leftOutCause(header({ docSweep: false }), 'docs/DOCUMENTATION-STANDARD.md'), null);
   for (const [value, found] of [['false', '"false"'], [1, '1'], [0, '0'], [null, 'null'], [[], '[]'], [{}, '{}']]) {
     assert.throws(() => header({ docSweep: value }), { message: `settings.json: docSweep: must be true or false; found ${found}` });
   }
   for (const key of ['DocSweep', 'doc_sweep', 'docsweep', 'sweep']) {
-    assert.throws(() => header({ [key]: true }), { message: `settings.json: file: holds a key besides ${KEY_LIST}; found "${key}"; ${RECOVERY}` });
+    assert.throws(() => header({ [key]: true }), (error) => error instanceof Error && error.message.startsWith('settings.json: file: holds a key besides ') && error.message.endsWith(`; found "${key}"; ${RECOVERY}`));
   }
 });
 

@@ -11,7 +11,6 @@ import { delimiter, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { askAnswers, askAtTerminal, parseAnswers, validateAnswers, validateBoard } from './init-answers.mjs';
 import { starterSettings } from './init-project-files.mjs';
-import { readSettingsHeader } from './runtimes.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 
 
@@ -863,13 +862,11 @@ test("askAtTerminal ends as the marker read's own error, with no unhandled rejec
   assert.deepEqual(unhandled, []);
 });
 
-test('parseAnswers reads docSweep as an optional boolean that, left out on a GitHub board, is the sweep state a settings file without the key reads', () => {
-  const omitted = parseAnswers(file({ docSweep: undefined }), LABEL).docSweep;
-  assert.equal(omitted, readSettingsHeader('{"version":1}', LABEL).docSweep);
-  assert.equal(omitted, true);
-  assert.equal(parseAnswers(file({ docSweep: true }), LABEL).docSweep, true);
-  assert.equal(parseAnswers(file({ docSweep: false }), LABEL).docSweep, false);
-  assert.throws(() => parseAnswers(file({ docSweep: 'yes' }), LABEL), /answers\.json: docSweep: must be true or false; found "yes"/);
+// new behaviour: card #504 retires the sweep, so init asks nothing about it and an answers file naming it is refused.
+test('parseAnswers refuses a docSweep answer as a key it does not know', () => {
+  for (const docSweep of [true, false]) {
+    assert.throws(() => parseAnswers(file({ docSweep }), LABEL), /answers\.json: file: holds a key besides .*; found "docSweep"/, `docSweep ${docSweep}`);
+  }
 });
 
 test('parseAnswers reads herdr as an optional boolean that is true when omitted, and refuses any other value', () => {

@@ -1657,7 +1657,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "a8baef7b73dd52899574068e0dec355a91fd08b34389d65bacdd0169fa9b0c11"
+      "sha256": "5314cb00cf32a2ec6b5f8cfa3586cdc36530f79e5cb67d9ee059dfab2fbd5953"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1865,7 +1865,7 @@
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "ca8afbb92c17de633bf61d1436b8f74beac78f3f772d594a8e08a964b2839676"
+      "sha256": "50173bc7365e6238dee46f524293538a0e34eb25dbcb28a981a51188108a9d8f"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",

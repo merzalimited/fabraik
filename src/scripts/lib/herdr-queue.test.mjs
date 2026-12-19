@@ -2134,7 +2134,7 @@ test("queue settings-read passes each project's choices and values, keeps an old
   const document = JSON.parse(stubState({ cap: 3 }));
   const PANEL_SETTINGS = {
     waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-sonnet-5-5-high' },
-    supplementalReviewer: null, greptile: true, herdr: false, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+    supplementalReviewer: null, greptile: true, herdr: false, docsSite: 'local', crossFamilyReview: true,
   };
   const PRIVATE = 'PRIVATE-NOTE-4821';
   const CHOICES = [
@@ -2147,9 +2147,11 @@ test("queue settings-read passes each project's choices and values, keeps an old
   ];
   const withProject = (change) => JSON.stringify({ ...document, project: { ...document.project, ...change } });
   const full = (change = {}) => withProject({ settings: { ...PANEL_SETTINGS, coordinator: 'claude', jobHistory: PRIVATE }, choices: CHOICES, ...change });
-  const [good, older] = ['good', 'older'].map((name) => join(base, name));
+  const [good, older, sweeping] = ['good', 'older', 'sweeping'].map((name) => join(base, name));
   installSettingsReader(good, record, [{ command: 'state', stdout: full() }]);
   installSettingsReader(older, record, [{ command: 'state', stdout: stubState({ cap: 3 }) }]);
+  // A reader from a release before the sweep's retirement still prints its retired docSweep setting.
+  installSettingsReader(sweeping, record, [{ command: 'state', stdout: full({ settings: { ...PANEL_SETTINGS, docSweep: true, coordinator: 'claude', jobHistory: PRIVATE } }) }]);
   const bad = (entry) => ({ choices: [{ ...CHOICES[0], ...entry }] });
   const malformed = {
     choicesString: { choices: 'x' },
@@ -2167,13 +2169,16 @@ test("queue settings-read passes each project's choices and values, keeps an old
     installSettingsReader(folder, record, [{ command: 'state', stdout: full(change) }]);
     return [name, folder];
   });
-  const { home } = releasedHome(t, [good, older, ...folders.map(([, folder]) => folder)]);
+  const { home } = releasedHome(t, [good, older, sweeping, ...folders.map(([, folder]) => folder)]);
 
   const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
   assert.equal(read.status, 0, read.stderr);
   assert.ok(!read.stdout.includes(PRIVATE), 'a setting outside the panel keys is never printed');
   const projects = JSON.parse(read.stdout).projects;
   const byRepository = (repository) => projects.find((project) => project.repository === repository);
+  const retired = byRepository(sweeping);
+  assert.deepEqual({ problem: retired.problem, values: retired.values, choices: retired.choices }, { problem: undefined, values: { ...PANEL_SETTINGS, runtimes: ['claude', 'codex'] }, choices: CHOICES },
+    "an older reader's retired docSweep is dropped and every other setting kept");
   const shown = byRepository(good);
   assert.deepEqual({ choices: shown.choices, values: shown.values, settings: shown.settings, seats: shown.seats },
     { choices: CHOICES, values: { ...PANEL_SETTINGS, runtimes: ['claude', 'codex'] }, settings: undefined, seats: stubSeats(60) });

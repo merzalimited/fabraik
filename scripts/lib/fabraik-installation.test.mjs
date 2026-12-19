@@ -3307,6 +3307,24 @@ test('update refuses a committed docSweep that is not true or false, and a sweep
   assert.equal(await refusal(sweepRetirement(t, '{"version":1,"seats":{},"docSweep":false}', [STANDARD_PATH, ...SWEEP_FILES.slice(1)])), `update: refused (".github/workflows/sweep-scope.yml: old omission differs from committed settings baseline; restore that baseline and keep new required answers and runtimes, greptile, herdr, docSweep or docsSite changes uncommitted, then retry"); ${written}`);
 });
 
+// new behaviour: card #504's criterion 3 and the next release's path list are the oracle; a docSweep false install held
+// neither the sweep files nor the standard, and the retiring release ships the standard to every install.
+test('update from a release that shipped the documentation sweep to one that retires it, under docSweep false, writes the documentation standard, keeps the settings file, passes check, and a same-tag retry is a verified no-op', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const settings = '{"version":1,"seats":{},"docSweep":false}';
+  const f = sweepRetirement(t, settings, [STANDARD_PATH, ...SWEEP_FILES]);
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: f.exec, log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.equal(readFileSync(join(f.target, STANDARD_PATH), 'utf8'), '# Next documentation standard\n');
+  for (const path of SWEEP_FILES) assert.equal(lstatSync(join(f.target, path), { throwIfNoEntry: false }), undefined, path);
+  assert.equal(readFileSync(join(f.target, SETTINGS_PATH), 'utf8'), settings);
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.equal(seen.status, 0, seen.output);
+  commitFixture(f.target); const before = snapshot(f.target); const noop = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: f.exec, log: (line) => noop.push(line) }), 3, noop.join('\n'));
+  assert.match(noop.join('\n'), /verified no-op/); assert.deepEqual(snapshot(f.target), before);
+});
+
 test('update refuses a release that lists a retired workflow guide and migrates an opted-out guide baseline', async (t) => {
   const { runUpdate } = await import('./fabraik-update.mjs');
   const extra = {

@@ -31,7 +31,6 @@ import { STARTER_MARKER, manualTail, noInterfacePage, starterProfile } from './i
 import { buildTrackedSet, checkPathRefs, extractPathRefs, pathExists } from './doc-lint.mjs';
 import { profileShapeProblem } from './repository-shape.mjs';
 import { ATTRIBUTES_LINE, BROWSER_RULES, STARTER_WORKFLOW, starterBoardConfig, starterBrowserRule, starterIgnore } from './init-project-files.mjs';
-import { parseContentOnlyMarkdown, parseMayEdit } from './sweep-scope.mjs';
 
 /** @typedef {ReturnType<typeof fixture>} Fixture */
 /** @typedef {Error & { incomplete?: boolean, restored?: boolean }} InstallError */
@@ -1654,63 +1653,26 @@ test('init writes the docs site files only where the answers turn the docs site 
   }
 });
 
-test('an install with the sweep on writes the two manuals from the templates and the three format starters and names them in the index and the next steps, and an install with it off writes none', async (t) => {
-  const MANUALS = { 'docs/DOC-SWEEP.md': 'scripts/lib/init-doc-sweep.md', 'docs/SWEEP-TRIAGE.md': 'scripts/lib/init-sweep-triage.md' };
+// new behaviour: the owner's D1 answer and the retiring release's path list are the oracle; every install gets the
+// standard and the three format starters with their index rows, and no sweep manual or sweep-scope file.
+test('an install writes the documentation standard, the three format starters and their index rows, and no sweep manual', async (t) => {
+  const STANDARD = 'docs/DOCUMENTATION-STANDARD.md';
   const FORMAT_PAGES = ['docs/ARCHITECTURE.md', 'docs/TOURS.md', 'docs/DIAGRAMS.md'];
-  const INDEXED = ['ARCHITECTURE.md', 'TOURS.md', 'DIAGRAMS.md', 'DOCUMENTATION-STANDARD.md', 'DOC-SWEEP.md', 'SWEEP-TRIAGE.md'];
-  const SWEEP_STEP = 'Require the check named `sweep-scope` beside `test`, then create the documentation sweep and its day-after triage as weekly cloud routines on your Claude account, each as its manual says under "Routine configuration", and record their schedule in the documentation routines row of `.agents/REPOSITORY.md`.';
-  const FILL = 'Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md';
-  const numbered = (steps) => steps.map((step, at) => `${at + 1}. ${step}`);
-  const STEPS = (sweep) => numbered([
-    'Run `npm install` and commit `package-lock.json`, which the `tests` workflow needs.',
-    'Commit the install on a branch without `.github/workflows/tests.yml` and push it, then commit that workflow alone and push again, and open the pull request: a repository that has never run a workflow can miss one that first arrives in a push of more than 300 files, the pre-push hook refuses a push that creates `main`, and direct pushes require a qualifying gate already on remote `main`.',
-    'Mark the pull request ready and see the `tests` workflow report the check named `test`.',
-    'Only then set up the two branch rulesets and require `test`, as the `shared-files` skill says under "What a repository needs".',
-    'Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.',
-    ...(sweep ? [SWEEP_STEP] : []),
-    'Have each runtime trust the hooks.',
-    'Create any missing GitHub issue-kind labels named by `KIND_LABELS` in `scripts/lib/board-config.mjs`.',
-    sweep ? `${FILL}, ${FORMAT_PAGES.join(', ')}.` : `${FILL}.`,
-  ]);
-  const indexLinks = (target) => INDEXED.filter((name) => read(target, 'docs/README.md').includes(`](${name})`));
-  // Every line logged after the count of files written.
-  const installWith = async (fx, docSweep) => {
-    const { code, lines } = await command(fx, answersFor({ docSweep }), [projectReply(BOARD.project)]);
-    assert.equal(code, 0, JSON.stringify(lines));
-    return closingSteps(lines);
-  };
+  const SWEEP_FILES = ['.github/workflows/sweep-scope.yml', 'scripts/lib/sweep-scope-corpus.mjs', 'scripts/lib/sweep-scope-evaluate.mjs', 'scripts/lib/sweep-scope.mjs', 'scripts/lib/sweep-scope.test.mjs', 'scripts/sweep-scope-check.mjs'];
+  // The retiring release lists the standard and none of the sweep's six files.
+  const shared = { ...Object.fromEntries(Object.entries(SHARED_FILES).filter(([path]) => !SWEEP_FILES.includes(path))), [STANDARD]: '# Documentation standard\n' };
+  const raw = rawAnswersFor();
+  delete raw.docSweep;
+  const fx = fixture(t, {}, shared);
+  const { code, lines } = await command(fx, validateAnswers(raw, 'answers'), [projectReply(BOARD.project)]);
+  assert.equal(code, 0, JSON.stringify(lines));
 
-  const on = fixture(t);
-  assert.deepEqual(await installWith(on, true), STEPS(true));
-  for (const [path, template] of Object.entries(MANUALS)) {
-    assert.ok(readFileSync(join(on.target, path)).equals(SWEEP_TEMPLATES[template]), `${path} holds the bytes of ${template}`);
-  }
-  const manual = read(on.target, 'docs/DOC-SWEEP.md');
-  const mayEdit = parseMayEdit(manual);
-  assert.deepEqual(mayEdit, ['GLOSSARY.md', 'docs/README.md', 'docs/ARCHITECTURE.md', 'docs/TOURS.md', 'docs/DIAGRAMS.md']);
-  assert.deepEqual(parseContentOnlyMarkdown(manual, mayEdit), []);
-  const scopeTable = manual.match(/^\| May edit \| Never edit \|\n(?:\|.*\|\n)+/m)?.[0];
-  assert.ok(scopeTable, 'the installed sweep manual has a scope table');
-  assert.match(manual, /A page that still holds the\s+line \x60<!-- fabraik-starter:blank -->\x60 is left whole/);
-  assert.doesNotMatch(scopeTable, /docs\/AI-WORKFLOW/);
-  for (const path of FORMAT_PAGES) assert.ok(read(on.target, path).split('\n').includes(STARTER_MARKER), `${path} is a starter`);
-  assert.deepEqual(indexLinks(on.target), INDEXED);
-
-  const off = fixture(t);
-  assert.deepEqual(await installWith(off, false), STEPS(false));
-  for (const path of [...Object.keys(MANUALS), ...FORMAT_PAGES]) assert.equal(existsSync(join(off.target, path)), false, `${path} is not written`);
-  assert.deepEqual(indexLinks(off.target), []);
-
-  // A file the repository already holds at one of these paths is kept, the manual with the table the check reads named.
-  const held = fixture(t);
-  write(held.target, 'docs/DOC-SWEEP.md', '# Our sweep\n');
-  write(held.target, 'docs/TOURS.md', '# Our tours\n');
-  const { writes, kept } = plan(held, answersFor({ docSweep: true }));
-  assert.ok(!pathsOf(writes).includes('docs/DOC-SWEEP.md') && !pathsOf(writes).includes('docs/TOURS.md'));
-  assert.deepEqual(kept.filter((line) => line.startsWith('docs/DOC-SWEEP.md') || line.startsWith('docs/TOURS.md')), [
-    'docs/DOC-SWEEP.md: kept, it is your own manual. The sweep-scope check reads its table headed "| May edit | Never edit |" from the base commit, so keep that table in it.',
-    'docs/TOURS.md: kept, it is your own file.',
-  ]);
+  assert.equal(read(fx.target, STANDARD), '# Documentation standard\n');
+  for (const path of FORMAT_PAGES) assert.ok(read(fx.target, path).split('\n').includes(STARTER_MARKER), `${path} is a starter`);
+  for (const path of ['docs/DOC-SWEEP.md', 'docs/SWEEP-TRIAGE.md', ...SWEEP_FILES]) assert.equal(existsSync(join(fx.target, path)), false, `${path} is not written`);
+  const index = read(fx.target, 'docs/README.md');
+  const linked = ['ARCHITECTURE.md', 'TOURS.md', 'DIAGRAMS.md', 'DOCUMENTATION-STANDARD.md', 'DOC-SWEEP.md', 'SWEEP-TRIAGE.md'].filter((name) => index.includes(`](${name})`));
+  assert.deepEqual(linked, ['ARCHITECTURE.md', 'TOURS.md', 'DIAGRAMS.md', 'DOCUMENTATION-STANDARD.md']);
 });
 
 // new behaviour: the oracle is the owner-approved fix for round-three finding V1. npm ignores lifecycle scripts, `prepare` included, under
