@@ -3321,29 +3321,45 @@ test('check before the update judges a docSweep false installation of a release 
   assert.ok(seen.output.split('\n').includes('drift: healthy; no action needed'), seen.output);
 });
 
-// new behaviour: card #504 review finding SR1; the update's predecessor omission is the oracle.
-test('check before the update reports a documentation sweep file present under docSweep false as drift', async (t) => {
-  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":false}', [STANDARD_PATH, ...SWEEP_FILES.slice(1)]);
+// new behaviour: card #504 owner answer 8; the bytes the installed release shipped are the oracle.
+test('check before the update accepts a documentation sweep file the installed release shipped whether present unchanged or absent, and reports an edited one as drift', async (t) => {
+  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":false}', [STANDARD_PATH, ...SWEEP_FILES.slice(2)]);
+  f.put(SWEEP_FILES[1], '# edited\n');
   const seen = await checkedDrift(f.target, f.exec);
-  assert.deepEqual(seen.drift, ['.github/workflows/sweep-scope.yml'], seen.output);
+  assert.deepEqual(seen.drift, [SWEEP_FILES[1]], seen.output);
+  assert.ok(seen.output.split('\n').some((line) => line.startsWith(`drift: ${JSON.stringify(SWEEP_FILES[1])} differs (`)), seen.output);
 });
 
-// new behaviour: card #504 review finding a3-1; the update's committed-settings predecessor omission is the oracle.
-test('check before the update takes the documentation sweep omission from the committed settings when the working settings file says docSweep false', async (t) => {
-  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":true}');
-  f.put(SETTINGS_PATH, '{"version":1,"seats":{},"docSweep":false}');
-  const seen = await checkedDrift(f.target, f.exec);
-  assert.deepEqual(seen.drift, [], seen.output);
-  assert.ok(seen.output.split('\n').includes('drift: healthy; no action needed'), seen.output);
-});
-
-// new behaviour: card #504 review finding a3-1; the update's committed-settings predecessor omission is the oracle.
-test('check before the update takes the documentation sweep omission from the committed settings when the working settings file says docSweep true', async (t) => {
-  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":false}', [STANDARD_PATH, ...SWEEP_FILES]);
+// new behaviour: card #504 review finding a4-1; check reads no settings for the documentation sweep.
+test('check before the update judges the documentation sweep files without reading the settings, so committed settings the update would refuse give no removal advice', async (t) => {
+  const f = sweepRetirement(t, '{"version":2,"seats":{},"docSweep":false}');
   f.put(SETTINGS_PATH, '{"version":1,"seats":{},"docSweep":true}');
   const seen = await checkedDrift(f.target, f.exec);
   assert.deepEqual(seen.drift, [], seen.output);
   assert.ok(seen.output.split('\n').includes('drift: healthy; no action needed'), seen.output);
+});
+
+// new behaviour: card #504 review finding a4-3; the fallback judges the sweep paths as the trusted path does.
+test('check without a trusted baseline accepts documentation sweep files absent from an installation of a release that shipped the sweep', async (t) => {
+  const { runCheck } = await import('./fabraik-check.mjs');
+  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":true}', [STANDARD_PATH, ...SWEEP_FILES]);
+  const manifest = JSON.parse(readFileSync(join(f.target, MANIFEST_PATH), 'utf8'));
+  delete manifest.release;
+  f.put(MANIFEST_PATH, JSON.stringify(manifest));
+  const lines = [];
+  assert.equal(await runCheck({ target: f.target, exec: () => assert.fail('missing baseline reached GitHub'), log: (line) => lines.push(line) }), 4, lines.join('\n'));
+  assert.ok(lines.includes('drift: local manifest-relative observations only, 0 differences; this does not verify release bytes'), lines.join('\n'));
+});
+
+// existing behaviour: the retiring release's path list is the oracle; it ships the standard to every install and no witness.
+test('check after the update that retired the documentation sweep reports a missing documentation standard as drift', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":true}');
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: f.exec, log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  rmSync(join(f.target, STANDARD_PATH));
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.deepEqual(seen.drift, [STANDARD_PATH], seen.output);
 });
 
 test('update refuses a release that lists a retired workflow guide and migrates an opted-out guide baseline', async (t) => {
