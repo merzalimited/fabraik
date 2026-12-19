@@ -3307,6 +3307,21 @@ test('update from a release that shipped the documentation sweep to one that ret
   assert.match(noop.join('\n'), /verified no-op/); assert.deepEqual(snapshot(f.target), before);
 });
 
+// new behaviour: card #504 review finding SR1; the update's predecessor omission is the oracle.
+test('check before the update judges a docSweep false installation of a release that shipped the documentation sweep as free of drift', async (t) => {
+  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":false}', [STANDARD_PATH, ...SWEEP_FILES]);
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.deepEqual(seen.drift, [], seen.output);
+  assert.ok(seen.output.split('\n').includes('drift: healthy; no action needed'), seen.output);
+});
+
+// new behaviour: card #504 review finding SR1; the update's predecessor omission is the oracle.
+test('check before the update reports a documentation sweep file present under docSweep false as drift', async (t) => {
+  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":false}', [STANDARD_PATH, ...SWEEP_FILES.slice(1)]);
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.deepEqual(seen.drift, ['.github/workflows/sweep-scope.yml'], seen.output);
+});
+
 test('update refuses a release that lists a retired workflow guide and migrates an opted-out guide baseline', async (t) => {
   const { runUpdate } = await import('./fabraik-update.mjs');
   const extra = {
