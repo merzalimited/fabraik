@@ -1,8 +1,117 @@
-// run-receipt.mjs — what a run-log receipt line is: the parser and the outcome-summary check it shares with the
-// run-log reporter, kept apart so the merge checks read a receipt without loading the run logger.
+// run-receipt.mjs — what a run-log receipt line is: the parser, the outcome-summary check it shares with the run-log
+// reporters, which commands run-log reads outcomes from, and the Vitest reporter run-log names by this file's path, kept
+// apart so the merge checks read a receipt without loading the run logger.
+
+import { writeFileSync } from 'node:fs';
+import { basename, win32 } from 'node:path';
 
 export const OUTCOME_COUNTS = ['pass', 'skip', 'todo', 'cancelled', 'fail', 'nested'];
 export const ROW_OUTCOMES = ['skip', 'todo', 'cancelled', 'fail', 'unloaded'];
+export const MAX_REPORT_BYTES = 1048576;
+
+// Whether `argv` starts Node: named `node`, `node.exe` on Windows, or this Node's own path.
+export function nodeRunner(argv, platform = process.platform) {
+  const nodeName = platform === 'win32' ? /^node(\.exe)?$/i.test(win32.basename(argv[0])) : basename(argv[0]) === 'node';
+  return nodeName || argv[0] === process.execPath;
+}
+
+// `{ file }` for the one Vitest form run-log reads outcomes from: `npx vitest run` (`npx` in any case) or `vitest run`,
+// the test file as the next word, and a nonblank `--reporter=<v>` or `--reporter <v>` before the first `--`, since a
+// reporter given on the command line replaces the configured ones; else null. It reads those fixed positions only.
+export function vitestRun(argv) {
+  const at = /^npx$/i.test(argv[0]) ? 1 : 0;
+  const file = argv[at + 2];
+  if (argv[at] !== 'vitest' || argv[at + 1] !== 'run' || !file?.trim() || file.startsWith('-')) return null;
+  const end = argv.indexOf('--', at + 3);
+  const words = argv.slice(at + 3, end === -1 ? argv.length : end);
+  const reporter = words.some((word, index) => word.startsWith('--reporter=') ? word.slice('--reporter='.length).trim() !== '' :
+    word === '--reporter' && words[index + 1]?.trim());
+  return reporter ? { file } : null;
+}
+
+// The runner a command's unread outcomes are named after: the program, or the one `npx` runs, so any Vitest command
+// reads `vitest`.
+export function unreadRunner(argv) {
+  return basename((/^npx$/i.test(argv[0]) && argv[1]) || argv[0]);
+}
+
+const VITEST_OUTCOMES = { passed: 'pass', failed: 'fail', skipped: 'skip', pending: 'cancelled' };
+
+// A not-passed row's code and first message line, as the node --test reporter writes them.
+function reasonOf(error) {
+  const text = typeof error?.message === 'string' ? error.message.split(/\r?\n/)[0] : '';
+  return [typeof error?.code === 'string' ? error.code : '', text.length > 160 ? `${text.slice(0, 160)}...` : text];
+}
+
+// The node --test report shape for the tests Vitest started (mode `run` or `only`, read at collection, so a test that
+// skipped itself counts and one a filter skipped does not). Each `executed` row is `[file, name, fullName, outcome, id,
+// insideIds, nesting]`, fullName joining its suites' names and its own with single spaces, insideIds always empty, and
+// nesting its count of suite ancestors, which a passing row has no other place to carry. A module whose own errors()
+// are not empty is an `unloaded` row. Throws on anything it cannot read.
+function vitestReport(testModules) {
+  const summary = { pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: /** @type {unknown[][]} */ ([]), executed: /** @type {unknown[][]} */ ([]) };
+  let id = 0;
+  for (const module of testModules) {
+    const file = module.moduleId;
+    if (typeof file !== 'string') throw new Error('unreadable module');
+    const [moduleError] = module.errors();
+    if (moduleError) {
+      summary.fail += 1;
+      summary.notPassed.push([file, file, 0, 'unloaded', ...reasonOf(moduleError)]);
+    }
+    for (const test of module.children.allTests()) {
+      if (test.options.mode !== 'run' && test.options.mode !== 'only') continue;
+      const names = [test.name];
+      for (let parent = test.parent; parent.type === 'suite'; parent = parent.parent) names.unshift(parent.name);
+      if (!names.every((name) => typeof name === 'string')) throw new Error('unreadable name');
+      const result = test.result();
+      const outcome = VITEST_OUTCOMES[result.state];
+      if (!outcome) throw new Error('unreadable state');
+      const nesting = names.length - 1;
+      id += 1;
+      if (nesting > 0) summary.nested += 1;
+      summary[outcome] += 1;
+      if (outcome !== 'pass') summary.notPassed.push([file, test.name, nesting, outcome, ...reasonOf(result.errors?.[0])]);
+      summary.executed.push([file, test.name, names.join(' '), outcome, id, [], nesting]);
+    }
+  }
+  return summary;
+}
+
+// The Vitest reporter run-log names, by this file's absolute path, to a Vitest run under --exact-test. It writes one JSON
+// line, new and exclusive, to the path RUN_LOG_VITEST_REPORT names: the report vitestReport builds, or `{"broken":true}`
+// when onInit never ran, the run replays reports (`mergeReports`) or watches (`watch`), as neither is one run of the
+// test, or anything cannot be read or would pass MAX_REPORT_BYTES. It never throws or prints, so the run keeps its own
+// output and exit result.
+export default class VitestOutcomes {
+  /** @type {boolean | undefined} whether onInit saw a single run */
+  #singleRun;
+
+  onInit(vitest) {
+    try {
+      this.#singleRun = !vitest.config.mergeReports && !vitest.config.watch;
+    } catch {
+      this.#singleRun = false;
+    }
+  }
+
+  onTestRunEnd(testModules) {
+    let line = '{"broken":true}';
+    try {
+      if (this.#singleRun) {
+        const report = JSON.stringify(vitestReport(testModules));
+        if (Buffer.byteLength(report) < MAX_REPORT_BYTES) line = report;
+      }
+    } catch {
+      // An unreadable run reports broken.
+    }
+    try {
+      writeFileSync(process.env.RUN_LOG_VITEST_REPORT ?? '', `${line}\n`, { flag: 'wx' });
+    } catch {
+      // An unwritable report reads as unread; the run keeps its own result.
+    }
+  }
+}
 
 // Why an outcome summary is not one the reporter could have written, or null when it is: shared by the report, whose
 // rows add the code and message (`columns` 6), and the receipt field (`columns` 4).
@@ -24,12 +133,25 @@ export function outcomeSummaryProblem(summary, columns) {
   return null;
 }
 
+// Whether outcomes ending with `exact` are exactly the pass of that one test, or its fail when `exitZero` is false.
+function exactOutcomes({ exact, ...summary }, exitZero) {
+  if (!Array.isArray(exact) || exact.length !== 4 || !exact.slice(0, 3).every((value) => typeof value === 'string') ||
+      !Number.isSafeInteger(exact[3]) || exact[3] < 0) return false;
+  const [file, name, , nesting] = exact;
+  const counts = { pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: nesting > 0 ? 1 : 0 };
+  const recorded = JSON.stringify(summary);
+  return recorded === JSON.stringify({ ...counts, pass: 1, notPassed: [] }) ||
+    (!exitZero && recorded === JSON.stringify({ ...counts, fail: 1, notPassed: [[file, name, nesting, 'fail']] }));
+}
+
 const UNKNOWN_SCOPE_TRAILER_RE = / \| scope=unknown \| (?=head=\S+ tree=\S+ diff=\S+$)/;
 
 // A receipt line's decoded fields, or null when it is not a whole valid receipt of this writer. The command is decoded
 // from the writer's final fixed fields, so permitted label delimiters cannot supply it; the label is what lies before them.
 // `tests` is null for a receipt without the field, `"unread"`, or the decoded outcomes. A timed-out receipt must carry
 // `tests=unread`: the logger reads no outcomes from a command it ended, so any other form was not written by it.
+// Only a vitestRun command's outcomes may end with `exact`, `[file, name, fullName, nesting]`, and they must then be the
+// pass or, unless the exit was 0, the fail of that one test.
 export function parseReceipt(line) {
   const receipt = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| (.*) \| `([^`]*)` \| (exit -?\d+|spawn failed \([^)]*\)|killed by [A-Z0-9]+|timed out after [1-9]\d{0,5}s) \| completed=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) \| elapsedMs=([0-9]+(?:\.[0-9]+)?(?:e[+-]?\d+)?) \| rerunReason=`([^`]*)` \| (?:temp=[A-Za-z0-9_-]+ \| )?(?:tests=(unread|`[A-Za-z0-9\-_.!~*'()":,[\]%]*`) \| )?scope=root \| head=(\S+) tree=(\S+) diff=(\S+)$/.exec(line);
   if (!receipt) return null;
@@ -43,7 +165,9 @@ export function parseReceipt(line) {
     if (tests?.startsWith('`')) {
       if (Buffer.byteLength(tests) > 8192) return null;
       tests = JSON.parse(decodeURIComponent(tests.slice(1, -1)));
-      if (outcomeSummaryProblem(tests, 4)) return null;
+      if (tests !== null && typeof tests === 'object' && Object.keys(tests).at(-1) === 'exact') {
+        if (!vitestRun(command) || !exactOutcomes(tests, receipt[3] === 'exit 0')) return null;
+      } else if (outcomeSummaryProblem(tests, 4)) return null;
     }
     return { label: receipt[1], command, outcome: receipt[3], completed: receipt[4], tests, head: receipt[8], tree: receipt[9], diff: receipt[10] };
   } catch {

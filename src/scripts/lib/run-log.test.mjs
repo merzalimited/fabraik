@@ -1947,7 +1947,7 @@ test("run-log --exact-test records a Vitest run's named test through its own rep
   // `vitest run` with the reporter's value as its own word; the test named by its suite and its name.
   const failDir = freshDir(t, 'run-log-vitest-');
   writeFileSync(join(failDir, 'a.test.ts'), '');
-  const failed = vitestLogRun(failDir, ['--exact-test', `math ${VITEST_TITLE}`, 'vitest', '--', 'vitest', 'run', 'a.test.ts', '--reporter', 'default'], {
+  const failed = vitestLogRun(failDir, ['--exact-test', `math ${VITEST_TITLE}`, 'outcomes', '--', 'vitest', 'run', 'a.test.ts', '--reporter', 'default'], {
     report: { pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 1, notPassed: [[join(failDir, 'a.test.ts'), VITEST_TITLE, 1, 'fail', 'ERR_ASSERTION', 'expected 3 to be 4']], executed: [vitestRow(join(failDir, 'a.test.ts'), VITEST_TITLE, `math ${VITEST_TITLE}`, 'fail')] },
     result: { status: 1 },
   });
@@ -1996,7 +1996,7 @@ test('run-log --exact-test records a Vitest selection it cannot trust as unread'
     const dir = freshDir(t, 'run-log-vitest-');
     writeFileSync(join(dir, 'a.test.ts'), '');
     writeFileSync(join(dir, 'b.test.ts'), '');
-    const r = vitestLogRun(dir, ['--exact-test', VITEST_TITLE, 'vitest', '--', 'npx', 'vitest', 'run', 'a.test.ts', '--reporter=default', ...trailing], {
+    const r = vitestLogRun(dir, ['--exact-test', VITEST_TITLE, 'outcomes', '--', 'npx', 'vitest', 'run', 'a.test.ts', '--reporter=default', ...trailing], {
       report: report(join(dir, 'a.test.ts'), join(dir, 'b.test.ts')),
     });
     assert.equal(r.exitCode, 1, `${name}: ${r.stderr}`);

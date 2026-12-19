@@ -21,11 +21,18 @@
 // Each leading `--exact-test <title>` names one test of a plain `node --test` command (below) to run by its name or
 // its full name, its ancestors' names and its own joined by single spaces. The recorded command gets
 // `--test-name-pattern=^(?:<title>|...)$` right after `--test`, each title's regular-expression characters escaped. A
-// missing, blank, repeated or unprintable title, or a command that would not get the outcome reporter, is refused with
-// exit 2 before anything runs, as is an `--exact-test` word after them and before the label's end. A named test covers
-// the subtests it runs. After the run, a title matching no executed test or more than one, two titles naming one test,
-// a matched test that was skipped or todo, an executed test no title names and that ran inside no named test, or unread
-// outcomes is named on one stderr line, and a command that exited 0 exits 1 instead, which the receipt then reads.
+// missing, blank, repeated or unprintable title, or a Node command that would not get the outcome reporter, is refused
+// with exit 2 before anything runs, as is an `--exact-test` word after them and before the label's end. A named test
+// covers the subtests it runs. After the run, a title matching no executed test or more than one, two titles naming one
+// test, a matched test that was skipped or todo, an executed test no title names and that ran inside no named test, or
+// unread outcomes is named on one stderr line, and a command that exited 0 exits 1 instead, which the receipt then reads.
+// A single `--exact-test` also reads a Vitest run of the form run-receipt.mjs's vitestRun accepts: `npx vitest run` or
+// `vitest run`, the test file next and a reporter named with `--reporter` before any `--`. The command runs with
+// `--reporter=<run-receipt.mjs's absolute path>` added straight after `run`, recorded as written, and that reporter writes
+// its report where RUN_LOG_VITEST_REPORT names. Beyond the checks above, the report must show exactly one executed test,
+// inside no other, passed or failed, from the file the command named by physical path, with outcomes that record only
+// that test; otherwise the selection fails as above and `tests=` reads `unread`. Any other command under `--exact-test`
+// is refused with exit 2, naming its runner. Without `--exact-test` a Vitest command runs as written, its outcomes unread.
 //
 // The log lives at .claude/worklog/<branch>.md (gitignored, machine-local), and a home job's, which home-project.mjs's
 // admittedHomeJob finds, at its home's .claude/worklog/<project>/<branch>.md; a worktree at a home job's position that
@@ -75,7 +82,8 @@
 // A plain `node --test` command (Node named `node`, `node.exe` on Windows, or this Node's own path, then `--test`, and no
 // reporter of its own on the command line or in NODE_OPTIONS) also gets this module as a second reporter, writing one
 // outcome report into the run folder. After the run, `tests=` before scope records `unread`, or a backticked JSON object
-// of the totals and each test that did not pass as `[file, name, nesting, outcome]`, percent-encoded with no backslash,
+// of the totals and each test that did not pass as `[file, name, nesting, outcome]`, a read Vitest run's ending with
+// `exact`, `[file, name, fullName, nesting]` of its one test, percent-encoded with no backslash,
 // whitespace or brace so no handoff scan can match inside it and a paste cannot decode it. An injected run whose report
 // fails a read or consistency check, or that ended without an exit code, reads `unread` with one stderr line; its exit
 // result is unchanged, except under `--exact-test`, whose rule is above. Each failure's code and first message line go
@@ -90,9 +98,11 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { longRealpath } from './lib/factory-sync.mjs';
 import { admittedHomeJob } from './lib/home-project.mjs';
 import { endTree, processesUsing, runFolderPrefix, stopProcesses } from './lib/run-folder.mjs';
-import { OUTCOME_COUNTS, outcomeSummaryProblem, parseReceipt } from './lib/run-receipt.mjs';
+import { MAX_REPORT_BYTES, OUTCOME_COUNTS, nodeRunner, outcomeSummaryProblem, parseReceipt, unreadRunner, vitestRun } from './lib/run-receipt.mjs';
 
 export { parseReceipt };
 
@@ -184,8 +194,9 @@ function containedHomeWorklog(homeJob) {
   return /** @type {import('node:fs').Stats} */ (identity);
 }
 
-const MAX_REPORT_BYTES = 1048576;
 const REPORT_NAME = 'run-log-tests.json';
+// The reporter a Vitest run under --exact-test gets: run-receipt.mjs's default export, beside this script.
+const VITEST_REPORTER = fileURLToPath(new URL('./lib/run-receipt.mjs', import.meta.url));
 
 // The `node --test` reporter run-log injects: sums test:pass and test:fail events into one JSON line, `{"broken":true}`
 // for an event it cannot read or a report that would pass MAX_REPORT_BYTES. It writes that line itself, new and
@@ -509,17 +520,24 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
     return { finished: { exitCode: 2 } };
   }
   let command = rest.slice(separator + 1);
-  const nodeName = platform === 'win32' ? /^node(\.exe)?$/i.test(win32.basename(command[0])) : basename(command[0]) === 'node';
-  const nodeTest = (nodeName || command[0] === process.execPath) && command[1] === '--test' &&
-    !choosesOwnReporting(command, env.NODE_OPTIONS ?? '');
-  if (exactTitles.length) {
-    // Without the injected reporter no executed test can be counted, so the selection could never be checked.
+  const node = nodeRunner(command, platform);
+  const nodeTest = node && command[1] === '--test' && !choosesOwnReporting(command, env.NODE_OPTIONS ?? '');
+  /** @type {{ file: string } | null} */
+  let vitest = null;
+  // Without the injected reporter no executed test can be counted, so the selection could never be checked.
+  if (exactTitles.length && node) {
     if (!nodeTest) {
       output.error('run-log: --exact-test needs a plain node --test command that does not choose its own reporter or isolation');
       return { finished: { exitCode: 2 } };
     }
     const escaped = exactTitles.map((title) => title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     command = [command[0], '--test', `--test-name-pattern=^(?:${escaped.join('|')})$`, ...command.slice(2)];
+  } else if (exactTitles.length) {
+    vitest = exactTitles.length === 1 ? vitestRun(command) : null;
+    if (!vitest) {
+      output.error(`run-log: --exact-test cannot count the tests of ${unreadRunner(command)}: it reads a plain node --test command, or npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --`);
+      return { finished: { exitCode: 2 } };
+    }
   }
   const rerunReason = env.RUN_LOG_RERUN_REASON ?? null;
   if (rerunReason !== null && !rerunReason.trim()) {
@@ -566,17 +584,21 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
     abandon({ folder });
     return { finished: { exitCode: 128 + constants.signals[interrupt], signal: interrupt } };
   }
-  const commandEnv = folder ? runFolderEnv(env, folder, tempMode === 'strict') : env;
+  const commandEnv = folder ? { ...runFolderEnv(env, folder, tempMode === 'strict'), ...(vitest ? { RUN_LOG_VITEST_REPORT: join(folder, REPORT_NAME) } : {}) } : env;
   let reportFolder;
-  if (folder && nodeTest) {
+  if (folder && (nodeTest || vitest)) {
     // Distinct 64-bit Windows file IDs can round to the same Number.
     const { dev, ino } = lstatSync(folder, { bigint: true });
     reportFolder = { path: folder, dev, ino };
-    fileArgs.unshift('--test-reporter=spec', '--test-reporter-destination=stdout',
-      `--test-reporter=${import.meta.url}?report=${encodeURIComponent(join(folder, REPORT_NAME))}${exactTitles.length ? '&exact=1' : ''}`,
-      '--test-reporter-destination=stdout');
+    // fileArgs ends with the command after its first word, so this is straight after `run`.
+    if (vitest) fileArgs.splice(fileArgs.length - command.length + command.indexOf('run') + 1, 0, `--reporter=${VITEST_REPORTER}`);
+    else {
+      fileArgs.unshift('--test-reporter=spec', '--test-reporter-destination=stdout',
+        `--test-reporter=${import.meta.url}?report=${encodeURIComponent(join(folder, REPORT_NAME))}${exactTitles.length ? '&exact=1' : ''}`,
+        '--test-reporter-destination=stdout');
+    }
   }
-  return { run, env, cwd, root, platform, now, hrtime, output, label, command, exactTitles, timeoutSeconds, rerunReason, tempMode, logFile, homeJob, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
+  return { run, env, cwd, root, platform, now, hrtime, output, label, command, exactTitles, vitest, timeoutSeconds, rerunReason, tempMode, logFile, homeJob, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
 }
 
 // Removes the run folder `prepare` made, if any; writes nothing.
@@ -623,9 +645,10 @@ function readReport({ path: folder, dev, ino }) {
 // Percent-encoded JSON with `" , : [ ]` kept readable: no backslash, whitespace or brace to scan or decode on paste.
 const encodeTestsField = (summary) => encodeURIComponent(JSON.stringify(summary)).replace(/%(22|2C|3A|5B|5D)/g, (sequence) => decodeURIComponent(sequence));
 
-// The `tests=` value and the reasons to write for a read report, with the `executed` rows of an exact report taken off
-// the outcomes and their files written as notPassed files are; or `{ cause }` when the outcomes stay unread.
-function recordedOutcomes(read, result, cwd, exact) {
+// The `tests=` value, the outcomes it encodes and the reasons to write for a read report, with the `executed` rows of an
+// exact report taken off the outcomes and their files written as notPassed files are; or `{ cause }` when the outcomes
+// stay unread. A Vitest report's rows also end with their nesting.
+function recordedOutcomes(read, result, cwd, exact, vitest) {
   if (result.error || result.status === null) return { cause: 'the command ended without an exit code' };
   if (read.cause) return read;
   let summary;
@@ -638,7 +661,8 @@ function recordedOutcomes(read, result, cwd, exact) {
   let executed;
   if (exact && summary !== null && typeof summary === 'object' && !Array.isArray(summary)) {
     ({ executed, ...summary } = summary);
-    if (!Array.isArray(executed) || !executed.every((row) => Array.isArray(row) && row.length === 6 &&
+    if (!Array.isArray(executed) || !executed.every((row) => Array.isArray(row) &&
+        (row.length === 6 || (vitest && row.length === 7 && Number.isSafeInteger(row[6]) && row[6] >= 0)) &&
         row.slice(0, 3).every((value) => typeof value === 'string') && ['pass', 'skip', 'todo', 'cancelled', 'fail'].includes(row[3]) &&
         Number.isSafeInteger(row[4]) && Array.isArray(row[5]) && row[5].every(Number.isSafeInteger))) {
       return { cause: 'an executed test row has the wrong shape' };
@@ -648,10 +672,11 @@ function recordedOutcomes(read, result, cwd, exact) {
   if (problem) return { cause: problem };
   const written = (file) => relative(cwd, resolve(cwd, file)).split(sep).join('/');
   const notPassed = summary.notPassed.map(([file, name, nesting, outcome]) => [written(file), outcome === 'unloaded' ? written(file) : name, nesting, outcome]);
-  const field = `\`${encodeTestsField({ ...Object.fromEntries(OUTCOME_COUNTS.map((key) => [key, summary[key]])), notPassed })}\``;
+  const recorded = { ...Object.fromEntries(OUTCOME_COUNTS.map((key) => [key, summary[key]])), notPassed };
+  const field = `\`${encodeTestsField(recorded)}\``;
   const counts = Object.fromEntries(OUTCOME_COUNTS.filter((key) => key !== 'nested').map((key) => [key, summary[key]]));
   if (Buffer.byteLength(field) > 8192) return { cause: 'the recorded outcomes are over 8192 bytes', counts };
-  return { field, counts, reasons: notPassed.length ? summary.notPassed.map((row) => row.slice(4)) : null,
+  return { field, recorded, counts, reasons: notPassed.length ? summary.notPassed.map((row) => row.slice(4)) : null,
     executed: executed?.map(([file, ...row]) => [written(file), ...row]) };
 }
 
@@ -680,6 +705,33 @@ function exactSelectionProblems(titles, executed) {
     if (!named.has(row) && !inside.some((id) => matchedIds.has(`${file}\0${id}`))) problems.push(`"${fullName}" in ${file} ran but no title names it`);
   }
   return problems;
+}
+
+// A Vitest run's `tests=` value, its outcomes ending with `exact`, `[file, name, fullName, nesting]`, once its report shows
+// one test, top level, passed or failed, from the file the command named, and nothing else; else the problems that leave
+// its outcomes unread. A skip or todo is exactSelectionProblems' to name.
+function vitestOutcomes({ executed, recorded }, file, cwd) {
+  if (!executed) return { problems: [] };
+  if (executed.length !== 1) return { problems: [`${executed.length} tests ran, not one`] };
+  const [[rowFile, name, fullName, outcome, , insideIds, rowNesting]] = executed;
+  const problems = [];
+  if (insideIds.length) problems.push(`"${fullName}" ran inside another test`);
+  if (outcome === 'cancelled') problems.push(`"${fullName}" was cancelled`);
+  const nesting = rowNesting ?? recorded.notPassed[0]?.[2] ?? 0;
+  const failed = outcome === 'fail';
+  const implied = { ...Object.fromEntries(OUTCOME_COUNTS.map((key) => [key, 0])), pass: failed ? 0 : 1, fail: failed ? 1 : 0,
+    nested: nesting > 0 ? 1 : 0, notPassed: failed ? [[rowFile, name, nesting, 'fail']] : [] };
+  if (JSON.stringify(recorded) !== JSON.stringify(implied)) problems.push(`the outcomes are not those of "${fullName}" alone`);
+  let sameFile = false;
+  try {
+    sameFile = longRealpath(resolve(cwd, rowFile)) === longRealpath(resolve(cwd, file));
+  } catch {
+    // A file that cannot be resolved is not shown to be the named one.
+  }
+  if (!sameFile) problems.push(`"${fullName}" ran from ${rowFile}, not ${file}`);
+  if (problems.length) return { problems };
+  const field = `\`${encodeTestsField({ ...recorded, exact: [rowFile, name, fullName, nesting] })}\``;
+  return Buffer.byteLength(field) > 8192 ? { problems: ['the recorded outcomes are over 8192 bytes'] } : { problems, field };
 }
 
 // Appends `text` to the log, writing every byte, only into a single-link regular log inside the checkout's own real worklog
@@ -772,7 +824,7 @@ async function launchBounded(prepared) {
 // Clears the command's run folder and appends its receipt; returns `{ exitCode, signal, check, completed }`, the
 // content-free summary the job history records and the instant the receipt gives for its end.
 function record(prepared, result, started, startedTick) {
-  const { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, timeoutSeconds, rerunReason, tempMode, logFile, homeJob, scope, before, folder, reportFolder, unavailable, commandEnv } = prepared;
+  const { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, vitest, timeoutSeconds, rerunReason, tempMode, logFile, homeJob, scope, before, folder, reportFolder, unavailable, commandEnv } = prepared;
   const elapsedMs = Number(hrtime() - startedTick) / 1e6;
   const completed = now().toISOString();
   const read = reportFolder && readReport(reportFolder);
@@ -813,9 +865,15 @@ function record(prepared, result, started, startedTick) {
     }
   }
   const exact = exactTitles.length > 0;
-  const outcomes = read ? recordedOutcomes(read, result, cwd, exact) : {};
+  let outcomes = read ? recordedOutcomes(read, result, cwd, exact, Boolean(vitest)) : {};
   if (outcomes.cause) output.error(`run-log: test outcomes unread: ${outcomes.cause}`);
   const selectionProblems = exact ? exactSelectionProblems(exactTitles, outcomes.executed) : [];
+  if (vitest) {
+    const selected = vitestOutcomes(outcomes, vitest.file, cwd);
+    selectionProblems.push(...selected.problems);
+    // A Vitest selection it cannot trust records no outcomes.
+    outcomes = selectionProblems.length ? {} : { ...outcomes, field: selected.field };
+  }
   if (selectionProblems.length) {
     output.error(`run-log: exact test selection failed: ${selectionProblems.join('; ')}`);
     // As with a kept temporary folder, the receipt records the failure run-log returns.
