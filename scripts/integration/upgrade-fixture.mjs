@@ -79,7 +79,7 @@ function missingMirrors(scratch, commit, entries) {
 
 // Pin one synthetic release tree without changing the caller's HEAD, worktree or index; files win over mirrors.
 function releaseCommit(scratch, tag, sourceCommit, files, mirrors = '') {
-  const notes = `# ${tag}\n\nRequired settings: \`none\`\n\n## You must decide\n\n- Review the tree under test.\n\n## You can adopt\n\nnone\n`;
+  const notes = `---\n{\n  "fabraikRelease": {\n    "requiredSettings": [],\n    "decisions": [\n      "Review the tree under test."\n    ],\n    "adoptable": []\n  }\n}\n---\n\n# ${tag}\n`;
   const index = { ...scratch.env, GIT_INDEX_FILE: join(scratch.root, `index-${tag}`) };
   gitIn(scratch.path, index, ['read-tree', sourceCommit]);
   gitIn(scratch.path, index, ['update-index', '-z', '--index-info'], mirrors);

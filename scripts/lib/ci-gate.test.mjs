@@ -1907,12 +1907,18 @@ const RELEASE_MANIFEST = `${JSON.stringify({ canonical: 'zaingulel/fabraik', ent
 ] }, null, 2)}\n`;
 const RELEASE_SHARED = `<!-- factory-shared:start -->\n${RELEASE_REGION}<!-- factory-shared:end -->\n`;
 /** @param {string} tag */
-const goodNotes = (tag) => `# Fabraik ${tag}\n\nRequired settings: \`none\`\n\n## You must decide\n\n- Keep customer files.\n\n## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n## Changes\n\n- Fixture change.\n`;
-// The two older formats the builder refuses: no Required settings line, and no You can adopt section.
+const goodNotes = (tag) => `---\n{\n  "fabraikRelease": {\n    "requiredSettings": [],\n    "decisions": [\n      "Keep customer files."\n    ],\n    "adoptable": [\n      "Pack: fixture. Applies where tests run."\n    ]\n  }\n}\n---\n\n# Fabraik ${tag}\n\n## Changes\n\n- Fixture change.\n`;
+// Canonical front matter the builder refuses, for it holds no adoptable list.
 /** @param {string} tag */
-const notesWithoutSettings = (tag) => goodNotes(tag).replace('Required settings: `none`\n\n', '');
+const malformedNotes = (tag) => `---\n{\n  "fabraikRelease": {\n    "requiredSettings": [],\n    "decisions": [\n      "Keep customer files."\n    ]\n  }\n}\n---\n\n# Fabraik ${tag}\n\n## Changes\n\n- Fixture change.\n`;
+// The older prose format the builder refuses, and two published variants of it: no Required settings line, and no You
+// can adopt section.
 /** @param {string} tag */
-const notesWithoutAdopt = (tag) => goodNotes(tag).replace('## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n', '');
+const legacyNotes = (tag) => `# Fabraik ${tag}\n\nRequired settings: \`none\`\n\n## You must decide\n\n- Keep customer files.\n\n## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n## Changes\n\n- Fixture change.\n`;
+/** @param {string} tag */
+const notesWithoutSettings = (tag) => legacyNotes(tag).replace('Required settings: `none`\n\n', '');
+/** @param {string} tag */
+const notesWithoutAdopt = (tag) => legacyNotes(tag).replace('## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n', '');
 
 function releaseFixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-gate-notes-'));
@@ -1994,13 +2000,13 @@ test('ANTI-REGRESSION: docs_check trial-builds each release note the change adds
   assert.equal(deleted.status, 0, `a deleted note owes no build: ${deleted.stdout}${deleted.stderr}`);
   assert.doesNotMatch(`${deleted.stdout}${deleted.stderr}`, /^release asset: /m, 'a deleted note must not be built');
 
-  const malformedFirst = onPin({ 'v1.0.1': notesWithoutAdopt('v1.0.1') });
+  const malformedFirst = onPin({ 'v1.0.1': malformedNotes('v1.0.1') });
   const good = onPin({ 'v1.0.1': goodNotes('v1.0.1') });
   /** @type {[string, string, string][]} the case, the tested commit and NOTES_BASE */
   const refusals = [
-    ['a malformed note in the first of two groups', commit(malformedFirst, { ...pinNotes, 'v1.0.1': notesWithoutAdopt('v1.0.1'), 'v1.0.2': goodNotes('v1.0.2') }), pin],
+    ['a malformed note in the first of two groups', commit(malformedFirst, { ...pinNotes, 'v1.0.1': malformedNotes('v1.0.1'), 'v1.0.2': goodNotes('v1.0.2') }), pin],
     ['an added malformed note', malformedFirst, pin],
-    ['a good note edited into a malformed one', onPin({ 'v0.2.0': notesWithoutAdopt('v0.2.0') }), pin],
+    ['a good note edited into a malformed one', onPin({ 'v0.2.0': malformedNotes('v0.2.0') }), pin],
     ['an older note edited under a manifest that is not JSON', onPin({ 'v0.1.0': `${pinNotes['v0.1.0']}- Edited.\n` }, 'not json\n'), pin],
     ['a note whose name is not a release tag', onPin({ draft: goodNotes('v9.9.9') }), pin],
     ['an empty NOTES_BASE', good, ''],
@@ -2009,6 +2015,24 @@ test('ANTI-REGRESSION: docs_check trial-builds each release note the change adds
   for (const [label, tested, notesBase] of refusals) {
     const refused = trial(tested, notesBase);
     assert.notEqual(refused.status, 0, `${label} must fail docs_check: ${refused.stdout}${refused.stderr}`);
+  }
+});
+
+// new behaviour: the excusal holds only for a note in the older prose format at both revisions, so a note converted to
+// front matter that the builder refuses fails, even where its body still holds the older decisions heading.
+test('ANTI-REGRESSION: docs_check refuses a note edited out of the older format that does not build', async (t) => {
+  const { pin, pinNotes, commit, trial } = releaseFixture(t);
+  /** @type {[string, string][]} the case and the edited v0.1.1 note */
+  const edits = [
+    ['canonical front matter with no adoptable list', malformedNotes('v0.1.1')],
+    ['front matter opened by a blank line above an older decisions section', `\n${goodNotes('v0.1.1')}\n## You must decide\n\n- Old decision.\n`],
+  ];
+  for (const [label, notes] of edits) {
+    await t.test(label, () => {
+      const refused = trial(commit(pin, { ...pinNotes, 'v0.1.1': notes }), pin);
+      assert.notEqual(refused.status, 0, `${label} must fail docs_check: ${refused.stdout}${refused.stderr}`);
+      assert.ok(refused.stdout.includes('::error::The release builder refused docs/releases/v0.1.1.md'), `${label} must name the refused note: ${refused.stdout}`);
+    });
   }
 });
 

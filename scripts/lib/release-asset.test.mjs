@@ -57,7 +57,10 @@ const MANIFEST = { canonical: 'zaingulel/fabraik', entries: [
 ] };
 const SHARED = `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n`;
 const ADOPT = 'Pack: fixture. Applies where tests run.';
-const NOTES = '# Fabraik v1.0.0\n\nTag: `v1.0.0`\n\nRequired settings: `none`\n\n## You must decide\n\n- Keep customer files.\n\n## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n## Changes\n\n- Fixture change.\n';
+const BODY = '\n# Fabraik v1.0.0\n\n## Changes\n\n- Fixture change.\n';
+const NOTES = `---\n{\n  "fabraikRelease": {\n    "requiredSettings": [],\n    "decisions": [\n      "Keep customer files."\n    ],\n    "adoptable": [\n      "Pack: fixture. Applies where tests run."\n    ]\n  }\n}\n---\n${BODY}`;
+/** Notes whose front matter, the lines between the two --- lines, is text. @param {string} text */
+const fronted = (text) => `---\n${text}\n---\n${BODY}`;
 
 let synthetic = '';
 let minimal = '';
@@ -600,53 +603,55 @@ test('release asset: loadRelease refuses asset metadata outside the size bound',
   }
 });
 
-test('release asset: required settings are read from the notes declaration', () => {
+// new behaviour: the release build reads its metadata from the notes' fabraikRelease front matter.
+test("release asset: the asset carries the front matter's decisions, required settings and adoptable entries", () => {
   // greptile is a key the settings reader defaults, yet a release may still require it.
-  const revision = withNotes(NOTES.replace('Required settings: `none`', 'Required settings: `greptile, docSweep`'));
-  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision });
-  assert.deepEqual(built.requiredSettings, ['greptile', 'docSweep']);
-});
-
-test('release asset: the asset bytes carry the joined decisions and declared settings', () => {
-  const notes = NOTES
-    .replace('Required settings: `none`', 'Required settings: `greptile, docSweep`')
-    .replace('- Keep customer files.\n', '- Keep customer\n  files.\n- Read the changes.\n');
-  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(notes) });
-  assert.deepEqual(built.decisions, ['Keep customer files.', 'Read the changes.']);
-  const payload = JSON.parse(built.bytes.toString('utf8'));
-  assert.deepEqual(payload.decisions, built.decisions);
-  assert.deepEqual(payload.requiredSettings, ['greptile', 'docSweep']);
-});
-
-test('release asset: the asset carries the You can adopt bullets joined as decisions are, and none as an empty list', () => {
-  const section = `- ${ADOPT}\n`;
-  const bullets = NOTES.replace(section, '- Pack: one. Applies where\n  tests run.\n- Setting: two.\n');
-  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(bullets) });
-  const expected = ['Pack: one. Applies where tests run.', 'Setting: two.'];
-  assert.deepEqual(built.adoptable, expected);
-  assert.deepEqual(JSON.parse(built.bytes.toString('utf8')).adoptable, expected);
-  const none = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(NOTES.replace(section, 'none\n')) });
-  assert.deepEqual(none.adoptable, []);
-  assert.deepEqual(JSON.parse(none.bytes.toString('utf8')).adoptable, []);
-});
-
-test('release asset: refuses a missing or malformed You can adopt section', async (t) => {
-  const bullet = `- ${ADOPT}\n`;
-  const cases = {
-    'section removed': [NOTES.replace(`## You can adopt\n\n${bullet}\n`, ''), 'no ## You can adopt section'],
-    'section given twice': [`${NOTES}\n## You can adopt\n\nnone\n`, 'more than one ## You can adopt section'],
-    'bullet without its dash': [NOTES.replace(bullet, `${ADOPT}\n`), `line ${JSON.stringify(ADOPT)} in the You can adopt section is neither a bullet nor its continuation`],
-    'blank bullet': [NOTES.replace(bullet, `- \n${bullet}`), 'a You can adopt bullet is blank'],
-    'bullet removed': [NOTES.replace(bullet, ''), 'the You can adopt section has no bullet'],
-    'none after a bullet': [NOTES.replace(bullet, `${bullet}none\n`), "none must be the You can adopt section's only line"],
-    'none twice': [NOTES.replace(bullet, 'none\n\nnone\n'), "none must be the You can adopt section's only line"],
-  };
-  for (const [name, [notes, cause]] of Object.entries(cases)) {
-    await t.test(name, () => {
-      const revision = withNotes(notes);
-      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: `malformed release notes docs/releases/v1.0.0.md: ${cause}` });
-    });
+  const release = { requiredSettings: ['greptile', 'docSweep'], decisions: ['Keep customer files.', 'Read the changes.'] };
+  /** @type {[string[], string[]][]} the adoptable entries written and those the asset must carry */
+  const cases = [
+    [['Pack: one. Applies where tests run.', 'Setting: two.'], ['Pack: one. Applies where tests run.', 'Setting: two.']],
+    [[], []],
+  ];
+  for (const [adoptable, expected] of cases) {
+    const notes = fronted(JSON.stringify({ fabraikRelease: { ...release, adoptable } }, null, 2));
+    const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(notes) });
+    for (const carried of [built, JSON.parse(built.bytes.toString('utf8'))]) {
+      assert.deepEqual(carried.requiredSettings, ['greptile', 'docSweep']);
+      assert.deepEqual(carried.decisions, ['Keep customer files.', 'Read the changes.']);
+      assert.deepEqual(carried.adoptable, expected);
+    }
   }
+});
+
+// new behaviour: below the front matter the notes are ordinary Markdown, which the build does not read.
+test('release asset: the notes body may hold numbered lists, fenced code blocks, links and HTML comments, and is not read', () => {
+  const body = [
+    '',
+    '1. Run the update.',
+    '2. Read [the update guide](../INSTALL-UPDATE.md).',
+    '',
+    '```sh',
+    'npm test',
+    '```',
+    '',
+    '<!-- note -->',
+    '',
+    'Required settings: `greptile`',
+    '',
+    '## You must decide',
+    '',
+    '- Body decision.',
+    '',
+    '## You can adopt',
+    '',
+    'none',
+    '',
+  ].join('\n');
+  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(`${NOTES}${body}`) });
+  assert.equal(built.bytes.toString('utf8'), expectedMinimalAsset(MANIFEST));
+  assert.deepEqual(built.decisions, ['Keep customer files.']);
+  assert.deepEqual(built.requiredSettings, []);
+  assert.deepEqual(built.adoptable, [ADOPT]);
 });
 
 test('ANTI-REGRESSION: release file: reads format 1 as before and format 2 only with a list of nonblank strings', () => {
@@ -671,24 +676,6 @@ test('ANTI-REGRESSION: release file: reads format 1 as before and format 2 only 
   }
 });
 
-test('release asset: refuses a missing or invalid required settings declaration', async (t) => {
-  const line = 'Required settings: `none`';
-  const cases = {
-    missing: NOTES.replace(`${line}\n\n`, ''),
-    repeated: NOTES.replace(line, `${line}\n${line}`),
-    'unknown name': NOTES.replace(line, 'Required settings: `colour`'),
-    'after ## Changes': `${NOTES.replace(`${line}\n\n`, '')}\n${line}\n`,
-    'name given twice': NOTES.replace(line, 'Required settings: `greptile, greptile`'),
-    'value not backtick-quoted': NOTES.replace(line, 'Required settings: greptile'),
-  };
-  for (const [name, notes] of Object.entries(cases)) {
-    await t.test(name, () => {
-      const revision = withNotes(notes);
-      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: /^invalid required settings declaration in docs\/releases\/v1\.0\.0\.md: / });
-    });
-  }
-});
-
 test('release asset: refuses malformed release notes', async (t) => {
   const refused = /^malformed release notes docs\/releases\/v1\.0\.0\.md: /;
   await t.test('notes absent', () => {
@@ -699,20 +686,6 @@ test('release asset: refuses malformed release notes', async (t) => {
     ]));
     assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: /^malformed release notes docs\/releases\/v1\.0\.0\.md: .*is absent at / });
   });
-  const cases = {
-    'section absent': NOTES.replace('## You must decide\n\n- Keep customer files.\n\n', ''),
-    '#review between two bullets': NOTES.replace('- Keep customer files.\n', '- Keep customer files.\n#review\n- Read the changes.\n'),
-    'section with no bullet': NOTES.replace('- Keep customer files.\n', ''),
-    'two decision sections': `${NOTES}\n## You must decide\n\n- Read the changes.\n`,
-    'blank bullet': NOTES.replace('- Keep customer files.\n', '- \n- Keep customer files.\n'),
-    'none as the only decision': NOTES.replace('- Keep customer files.\n', 'none\n'),
-  };
-  for (const [name, notes] of Object.entries(cases)) {
-    await t.test(name, () => {
-      const revision = withNotes(notes);
-      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: refused });
-    });
-  }
   await t.test('byte 0xE9 inside a bullet, which is not UTF-8', () => {
     const [head, tail] = NOTES.split('customer');
     const revision = withNotes(Buffer.concat([Buffer.from(head), Buffer.from([0xe9]), Buffer.from(tail)]));
@@ -720,21 +693,61 @@ test('release asset: refuses malformed release notes', async (t) => {
   });
 });
 
-test('release asset: refuses release notes holding a code fence or an HTML comment, naming its line', async (t) => {
-  /** @type {Record<string, [string, number]>} */
-  const cases = {
-    'a backtick fence under Changes': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n```sh\nnpm test\n```\n'), 19],
-    'a tilde fence': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n~~~\nnpm test\n~~~\n'), 19],
-    'an indented fence inside a list item': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n  ```sh\n  npm test\n  ```\n'), 19],
-    'an HTML comment': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n<!-- note -->\n'), 19],
-    'a line opening with three backticks': [NOTES.replace('- Fixture change.\n', '- Fixture change.\n\n```npm test``` runs it.\n'), 19],
-    'the You can adopt section only inside a fenced example': [`${NOTES.replace(`## You can adopt\n\n- ${ADOPT}\n\n`, '')}\n\`\`\`markdown\n## You can adopt\n\nnone\n\n## Example\n\`\`\`\n`, 15],
-    'the Required settings line only inside a fenced example': [NOTES.replace('Required settings: `none`', '```\nRequired settings: `none`\n```'), 5],
-  };
-  for (const [name, [notes, line]] of Object.entries(cases)) {
+// new behaviour: each refusal names the first rule the notes break, in the builder rule's order.
+test('release asset: refuses notes whose front matter is missing, malformed or not canonical', async (t) => {
+  const release = { requiredSettings: [], decisions: ['Keep customer files.'], adoptable: [ADOPT] };
+  const canonical = JSON.stringify({ fabraikRelease: release }, null, 2);
+  /** @param {Record<string, unknown>} fields */
+  const holding = (fields) => fronted(JSON.stringify({ fabraikRelease: fields }, null, 2));
+  const trailingComma = canonical.replace('    ]\n  }\n}', '    ],\n  }\n}');
+  let parseMessage = '';
+  try {
+    JSON.parse(trailingComma);
+  } catch (error) {
+    parseMessage = /** @type {Error} */ (error).message;
+  }
+  assert.notEqual(parseMessage, '', 'the trailing-comma front matter must not parse');
+  /** @type {[string, string, string[]][]} the case, its cause and its notes */
+  const cases = [
+    ['older prose format', 'the notes are in the older prose format', [
+      '# Fabraik v1.0.0\n\nTag: `v1.0.0`\n\nRequired settings: `none`\n\n## You must decide\n\n- Keep customer files.\n\n## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n## Changes\n\n- Fixture change.\n',
+    ]],
+    ['no front matter', 'the notes open with no front matter', [
+      BODY.slice(1),
+      `\n${NOTES}\n## You must decide\n\n- Old decision.\n`,
+    ]],
+    ['no closing line', 'the front matter has no closing --- line', [`---\n${canonical}\n${BODY}`]],
+    ['not JSON', `the front matter is not JSON (${parseMessage})`, [fronted(trailingComma)]],
+    ['not canonical', 'the front matter is not canonical JSON (two-space indentation, no repeated key)', [
+      fronted(canonical.replace('    "adoptable"', '    "decisions": [\n      "Read the changes."\n    ],\n    "adoptable"')),
+      fronted(canonical.replaceAll('  ', '\t')),
+    ]],
+    ['no fabraikRelease object', 'the front matter holds no fabraikRelease object', [fronted(JSON.stringify([{ fabraikRelease: release }], null, 2))]],
+    ['other keys', 'fabraikRelease must hold exactly decisions, requiredSettings and adoptable', [
+      holding({ requiredSettings: [], decisions: ['Keep customer files.'] }),
+      holding({ ...release, notes: [] }),
+    ]],
+    ['invalid decisions', 'decisions must be a list of at least one nonblank string', [
+      holding({ ...release, decisions: [] }),
+      holding({ ...release, decisions: ['  '] }),
+      holding({ ...release, decisions: [1] }),
+    ]],
+    ['invalid required settings', 'requiredSettings must list distinct names from runtimes, greptile, docSweep, planApproval', [
+      holding({ ...release, requiredSettings: ['colour'] }),
+      holding({ ...release, requiredSettings: ['greptile', 'greptile'] }),
+      holding({ ...release, requiredSettings: 'greptile' }),
+    ]],
+    ['invalid adoptable entries', 'adoptable must be a list of nonblank strings, empty where the release adds none', [
+      holding({ ...release, adoptable: ['  '] }),
+      holding({ ...release, adoptable: 'none' }),
+    ]],
+  ];
+  for (const [name, cause, inputs] of cases) {
     await t.test(name, () => {
-      const revision = withNotes(notes);
-      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: `malformed release notes docs/releases/v1.0.0.md: line ${line} holds a code fence or an HTML comment, which release notes may not contain` });
+      for (const notes of inputs) {
+        const revision = withNotes(notes);
+        assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: `malformed release notes docs/releases/v1.0.0.md: ${cause}` }, notes);
+      }
     });
   }
 });
