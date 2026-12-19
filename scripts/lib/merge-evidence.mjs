@@ -15,7 +15,7 @@ import { longRealpath } from './factory-sync.mjs';
 import { jobWorklogDir } from './home-project.mjs';
 import { ghExecutable, gitExecutable } from './posix-shell.mjs';
 import { parseReceipt } from './run-receipt.mjs';
-import { CLAUDE_FALLBACK_MODELS, readSettingsHeader, RUNTIMES, SETTINGS_PATH } from './runtimes.mjs';
+import { CLAUDE_FALLBACK_MODELS, readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
 
 // The saved write-up in a job's review folder: its screenshot files, the HTML comments taken out before it is read,
 // and whether its Evidence says there is no visual change.
@@ -143,17 +143,18 @@ export function readFetchedSettings({ git, herdr = false }) {
   return { ...header, oid };
 }
 
-// A configured model is eligible as review evidence only with cross-family review authorized.
+// A configured model is eligible as review evidence only with cross-family review authorized. The settings reader admits
+// crossFamilyReview only beside both runtimes, so that flag alone stands for both.
 /** @param {ReturnType<typeof readSettingsHeader>} [settings] */
 export function authorizedClaudeReviewFallback(settings) {
-  return settings?.crossFamilyReview === true && settings.runtimes.length === RUNTIMES.length
-    ? settings.claudeReviewFallback : undefined;
+  return settings?.crossFamilyReview === true ? settings.claudeReviewFallback : undefined;
 }
 
-// A setting-approved stand-in counts only where cross-family review is authorized and the policy pre-approves it.
+// A setting-approved stand-in counts only where cross-family review is authorized and the policy pre-approves it. As above,
+// the reader admits crossFamilyReview only beside both runtimes.
 /** @param {ReturnType<typeof readSettingsHeader>} [settings] */
 export function authorizedAutoReviewFallback(settings) {
-  return settings?.crossFamilyReview === true && settings.runtimes.length === RUNTIMES.length && settings.autoReviewFallback === true;
+  return settings?.crossFamilyReview === true && settings.autoReviewFallback === true;
 }
 
 // Fetched main's wait level, one of WAIT_LEVELS: always where the file or the key is absent.
