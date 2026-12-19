@@ -41,6 +41,8 @@ const COORDINATOR_MODULE = join(ROOT, 'scripts', 'lib', 'coordinator.mjs');
 const ROSTER_MODULE = join(ROOT, 'scripts', 'lib', 'herdr-roster.mjs');
 const withoutClaude = !presentRuntimes(ROOT).includes('claude') && 'the settings file names no claude runtime';
 const withoutCoordinator = !existsSync(COORDINATOR_MODULE) && 'the Herdr Coordinator module is absent';
+// The Queue Inbox leg reads the queue module, which only a project with the Herdr add-on installs.
+const withoutQueue = !existsSync(QUEUE) && 'the Herdr queue module is absent';
 
 const CARD = '857';
 const TERMINAL = 't7';
@@ -1386,7 +1388,7 @@ test("ANTI-REGRESSION: a job's hook refuses a damaged audit line without copying
       },
       () => (existsSync(fx.file(ask.id, 'answer.json')) ? AGAIN : undefined),
       () => {
-        inbox = spawnSync(process.execPath, [QUEUE, 'menus', terminals, '--home', fx.home], { encoding: 'utf8' });
+        if (!withoutQueue) inbox = spawnSync(process.execPath, [QUEUE, 'menus', terminals, '--home', fx.home], { encoding: 'utf8' });
       },
       tabEnds(fx, ask),
     ]);
@@ -1396,11 +1398,11 @@ test("ANTI-REGRESSION: a job's hook refuses a damaged audit line without copying
       hook: waited.result === undefined && !existsSync(fx.file(waited.id, 'taken.json')) && why.startsWith(prefix)
         ? 'set aside naming line 2, the ask waits' : `result ${JSON.stringify(waited.result)}, set aside: ${why}`,
       rejection: existsSync(fx.file(waited.id, 'rejected.json')) ? leaks(readFileSync(fx.file(waited.id, 'rejected.json'), 'utf8')) : 'none written',
-      inbox: item?.cause === `the job's hook set it aside: ${why}` ? leaks(`${inbox.stdout}${inbox.stderr}`)
-        : `the Inbox does not show why: exit ${inbox.status}: ${inbox.stdout}${inbox.stderr}`,
+      ...(withoutQueue ? {} : { inbox: item?.cause === `the job's hook set it aside: ${why}` ? leaks(`${inbox.stdout}${inbox.stderr}`)
+        : `the Inbox does not show why: exit ${inbox.status}: ${inbox.stdout}${inbox.stderr}` }),
     };
   }
-  const expected = { hook: 'set aside naming line 2, the ask waits', rejection: 'no part of the credential', inbox: 'no part of the credential' };
+  const expected = { hook: 'set aside naming line 2, the ask waits', rejection: 'no part of the credential', ...(withoutQueue ? {} : { inbox: 'no part of the credential' }) };
   assert.deepEqual(outcomes, Object.fromEntries(Object.keys(cases).map((name) => [name, expected])),
     "the hook refuses a damaged audit line by its number alone, and neither its rejection nor the Inbox repeats the line's text");
 });
@@ -1439,7 +1441,7 @@ test("ANTI-REGRESSION: a job's hook refuses under a damaged delegation record wi
       },
       () => (existsSync(fx.file(ask.id, 'answer.json')) ? AGAIN : undefined),
       () => {
-        inbox = spawnSync(process.execPath, [QUEUE, 'menus', terminals, '--home', fx.home], { encoding: 'utf8' });
+        if (!withoutQueue) inbox = spawnSync(process.execPath, [QUEUE, 'menus', terminals, '--home', fx.home], { encoding: 'utf8' });
       },
       tabEnds(fx, ask),
     ]);
@@ -1449,11 +1451,11 @@ test("ANTI-REGRESSION: a job's hook refuses under a damaged delegation record wi
       hook: waited.result === undefined && !existsSync(fx.file(waited.id, 'taken.json')) && why === fixed
         ? 'set aside with the fixed reason, the ask waits' : `result ${JSON.stringify(waited.result)}, set aside: ${why}`,
       rejection: existsSync(fx.file(waited.id, 'rejected.json')) ? leaks(readFileSync(fx.file(waited.id, 'rejected.json'), 'utf8')) : 'none written',
-      inbox: item?.cause === `the job's hook set it aside: ${why}` ? leaks(`${inbox.stdout}${inbox.stderr}`)
-        : `the Inbox does not show why: exit ${inbox.status}: ${inbox.stdout}${inbox.stderr}`,
+      ...(withoutQueue ? {} : { inbox: item?.cause === `the job's hook set it aside: ${why}` ? leaks(`${inbox.stdout}${inbox.stderr}`)
+        : `the Inbox does not show why: exit ${inbox.status}: ${inbox.stdout}${inbox.stderr}` }),
     };
   }
-  const expected = { hook: 'set aside with the fixed reason, the ask waits', rejection: 'no part of the credential', inbox: 'no part of the credential' };
+  const expected = { hook: 'set aside with the fixed reason, the ask waits', rejection: 'no part of the credential', ...(withoutQueue ? {} : { inbox: 'no part of the credential' }) };
   assert.deepEqual(outcomes, Object.fromEntries(Object.keys(cases).map((name) => [name, expected])),
     "the hook refuses a damaged delegation record by a fixed reason alone, and neither its rejection nor the Inbox repeats the record's keys or text");
 });
