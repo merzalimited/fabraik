@@ -2236,6 +2236,23 @@ test('settings pull states when an unavailable external review ends and when the
   });
 });
 
+// new behaviour: card #406: the effect line of autoReviewFallback, from its row of the settings reference.
+test('settings pull says an automatic review stand-in runs without asking only where cross-family review is on', () => {
+  withSaveRemote({ canonical: true }, ({ pull, assertNothingLeft }) => {
+    const opened = ({ result, calls }) => {
+      assert.equal(result.status, 0, output(result));
+      const created = prCalls(calls, 'create');
+      assert.equal(created.length, 1, JSON.stringify(calls));
+      return { printed: result.stdout.split('\n'), body: String(created[0].body).split('\n') };
+    };
+    const on = opened(pull({ number: 7 }, 'autoReviewFallback=true'));
+    const line = '  where cross-family review is on for both runtimes, a routine code-tier review whose Codex reviewer refuses a changed reviewer charter uses a Claude Code stand-in without asking you';
+    assert.ok(on.printed.includes(line), `not printed: ${on.printed.join('\n')}`);
+    assert.ok(on.body.includes(line), `not in the body: ${on.body.join('\n')}`);
+    assertNothingLeft('after the pulls');
+  });
+});
+
 // Card #105 S1, the commands the Queue panel runs. The pair `--project=<name> --clone=<path>`, the printed commands, the
 // JSON documents and the `gh pr list` call are written out by hand from the plan's "Contracts"; which changes are held
 // from "Changes past Tier 2" in docs/INSTALL-SETTINGS-REFERENCE.md.

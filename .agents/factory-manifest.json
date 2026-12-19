@@ -335,7 +335,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
-      "sha256": "0b3434bbdc3a93b69f3d39e55b1a7628f0bada0ccd06fb432a66f05ceb1f0705"
+      "sha256": "123bf7ef723450b54955104a8c272585b7ee80d577897f22e6790ceb8f11fb7a"
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
@@ -423,7 +423,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "23a7d808c94b6acf39987187eb3317d01dfe98318511d5a3516235701f59d141"
+      "sha256": "62000decbb473859ecfeb4da77540cccad06c749658182102100adfc8d851a3a"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -1011,7 +1011,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
-      "sha256": "0b3434bbdc3a93b69f3d39e55b1a7628f0bada0ccd06fb432a66f05ceb1f0705"
+      "sha256": "123bf7ef723450b54955104a8c272585b7ee80d577897f22e6790ceb8f11fb7a"
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
@@ -1099,7 +1099,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "23a7d808c94b6acf39987187eb3317d01dfe98318511d5a3516235701f59d141"
+      "sha256": "62000decbb473859ecfeb4da77540cccad06c749658182102100adfc8d851a3a"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -1881,7 +1881,7 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "046f2eec0f3e4247433ffaa91f94c0b3562291577a40d6bf83bddf21e2f55c0d"
+      "sha256": "011e784d8dd45b27c3585cf8da302bf50316536204cebe2e3ec83323746c1fd1"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
