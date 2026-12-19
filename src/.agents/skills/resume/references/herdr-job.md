@@ -151,7 +151,7 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
   Retry only after resolving the old entry and its cause and settling fresh review, a pass under the **Repair stop**
   in [review-routes.md](review-routes.md#repair-stop), and checks. Queue commands do not resubmit. A refused submit
   ends the attempt: hold and report.
-- **Withdraw before a planned hold.** When the owner marks a queued card, or tells you to, first verify and withdraw its
+- **Withdraw before a planned hold.** When the owner marks a queued card, or tells you to, and before any edit to a queued pull request's body, first verify and withdraw its
   recorded entry with `node scripts/merge-watch.mjs --queue-withdraw <number> <old-head> <entry-id>`. Wait for
   exit 0 confirming the exact withdrawal and an open, unqueued pull request. If a late marker or moved head is
   detected, hold closeout and verify and withdraw the same recorded entry if it is still queued. Use the old
@@ -224,7 +224,7 @@ direct route covers neither, since each approval is a status on a pushed commit.
    renew the review as step 1 of the merge route says. On `queue`, rebase only where GitHub reports a conflict. Push
    the draft with its final body and screenshots, before judging: the verdict on a deferral reads the pushed head. Publish as **Final rebase** in
    [Deliver](deliver.md#delivery) says, without its opening verdict recheck, which cannot read an unpushed head.
-2. Confirm the deferral is the only cause of `check`, or that the verdict names `settings`. Ask that one question. Do
+2. Confirm the deferral, with any `Failed:` or `Untested:` line it discloses, is the only cause of `check`, or that the verdict names `settings`. Ask that one question. Do
    not mark the card or move it to `Awaiting push`, where a restart would pass it by.
 3. On the approving answer, judge again with `node scripts/board.mjs --waits <card> --herdr`, or, with a declared
    check, the [Ready verdict](merge-on-evidence.md#before-ready) with `--before-ready --herdr`, since the bare verdict
@@ -233,12 +233,12 @@ direct route covers neither, since each approval is a status on a pushed commit.
    final rebase, push it, update the body and judge again. Where that holds because the change is not identical, or a
    settings approval no longer fits, release the reservation and return to step 1.
 4. With a declared check, record its result under `## Evidence` and require `--herdr --before-merge <number>` before
-   submitting. Leave every byte from `## Review` down unchanged.
+   submitting. Leave every byte from `## Review` down, and each disclosed `Failed:` or `Untested:` line, unchanged.
 5. Where the phase's verdict still holds after the answer, or after a restart, read
    `gh api repos/{owner}/{repo}/commits/<head>/status` for the commit the question named, under a home with the
    project's `<repository>` in place of `{owner}/{repo}`. Where the approval, `fabraik/owner-deferral` or
    `fabraik/owner-settings`, is absent, the pick was not recorded: say so and ask again, naming the Queue panel and the
-   Coordinator. Repair any other cause as usual.
+   Coordinator. Where it is present but the body's disclosed lines or findings changed since, ask the question again for the current body. Repair any other cause as usual.
 6. On another option, do that, and close any follow-up card that no longer applies.
 
 A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 of the merge route on the repaired head with no question until the **Repair stop** asks one, its review there a pass under it, except that a job whose deferral or settings approval no longer covers the repaired head returns to step 1 of **A deferral or a settings change**. A job never clears

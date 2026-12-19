@@ -291,7 +291,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "c0f064b05883778d61fe5946dab492bb1f34e4570a7090460f6095be576b6465"
+      "sha256": "27b3af16e1bdde5d4ca28aa5142d2c61130446dd32635000bdd983c48446eed8"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -327,11 +327,11 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "dd2fabc2d800b51da2aab1660953f3d2df1ac49339a68679df762d22d8c00c36"
+      "sha256": "94a889b3006cd061240e81fee29cd9476f449635fe6a92c996ff405a37e9a70a"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "8f705b0a3b5c2dcc5d16799f076642431fa42f05944ede7a03d6f94ae3e73855"
+      "sha256": "a1251e33e523d35b63244d76341ffae96c749671d1be1914d602c466a34999d6"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -967,7 +967,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "c0f064b05883778d61fe5946dab492bb1f34e4570a7090460f6095be576b6465"
+      "sha256": "27b3af16e1bdde5d4ca28aa5142d2c61130446dd32635000bdd983c48446eed8"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -1003,11 +1003,11 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "dd2fabc2d800b51da2aab1660953f3d2df1ac49339a68679df762d22d8c00c36"
+      "sha256": "94a889b3006cd061240e81fee29cd9476f449635fe6a92c996ff405a37e9a70a"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "8f705b0a3b5c2dcc5d16799f076642431fa42f05944ede7a03d6f94ae3e73855"
+      "sha256": "a1251e33e523d35b63244d76341ffae96c749671d1be1914d602c466a34999d6"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1250,7 +1250,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "06d8de1b5702365c1efab6affb17468792971b5786c1f0b9a17795362b797883"
+      "sha256": "00d12c34e2c71a070274f47017bb645fcd3a3326f06682233c93052e27b0cb73"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",
@@ -1453,11 +1453,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "c4df08d326f6f4791764009d2577304fd8703c3ab2e7350afacd99155680aac6"
+      "sha256": "f2705cd7bbc4d9ba31cb6d2b576fd6128010fa6c0c18cf07ca4dff6fd6ae266e"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "7858daf3a884b038e77df2a1e5e830a94117deb213394b102f6836dec36e36d0"
+      "sha256": "b2f657617133d7da6d71e1f2fbf9f3d8292b7b579b9c272f20f379f38f01d66d"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "2bc8f364a5c7478d367e73bc0ed0c59764059b5b61bc38e24ea68f30b9d6947e"
+      "sha256": "a4ed6b47e7856bd82291563b8d7a575e64238a77644efd5f5b03e033b5d529bd"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

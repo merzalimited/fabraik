@@ -493,24 +493,33 @@ const INVISIBLE_EVIDENCE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const PLAIN_EVIDENCE_START = /^\p{White_Space}*(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}]/u;
 const DETAILS_TAG = /<(\/)details[ \t\n\f\r]*>|<details(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi;
 
-// The write-up with its fenced code blocks taken out, line by line; an unclosed fence runs to the end.
-const withoutFences = (text) => {
+// The indices of `lines` outside fenced code blocks; an unclosed fence runs to the end.
+const unfencedIndices = (lines) => {
   let fence;
-  return text.split(/\r?\n/).filter((line) => {
+  return lines.flatMap((line, at) => {
     if (fence === undefined) {
       fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-      return fence === undefined;
+      return fence === undefined ? [at] : [];
     }
     const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
     if (close?.[0] === fence[0] && /** @type {string} */ (close).length >= fence.length) fence = undefined;
-    return false;
-  }).join('\n');
+    return [];
+  });
+};
+
+// The write-up with its fenced code blocks taken out, line by line.
+const withoutFences = (text) => {
+  const lines = text.split(/\r?\n/);
+  return unfencedIndices(lines).map((at) => lines[at]).join('\n');
 };
 
 const hasUnclosedHtmlComment = (body) => body.replace(HTML_COMMENT, '').includes('<!--');
 
 // Remove comments and fenced examples before assessing review declarations.
 export const readable = (body) => withoutFences(body.replace(HTML_COMMENT, ''));
+
+// The body with each HTML comment blanked to spaces of its length, line breaks kept, so its lines keep their places.
+const maskedComments = (body) => body.replace(HTML_COMMENT, (comment) => comment.replace(/[^\r\n]/g, ' '));
 
 // An unclosed comment can hide a receipt. Otherwise check each readable line, trimmed at its end.
 export const hasPublishedReceipt = (body) => !hasUnclosedHtmlComment(body)
@@ -637,10 +646,43 @@ export const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
 const DEFERRAL_DESCRIPTION = /^Owner approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings) at review ([0-9a-f]{64})$/;
 const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
 
-// The lowercase hex SHA-256 of the write-up from its one `## Review` line through its end, line endings read as line
-// feeds, so any change to a finding, disposition, count or later text changes it; the template keeps Review last and
-// the Decision card in Evidence. It throws unless that line is the Review heading the readers use. It also throws where a
-// line above that line holds `]:`, since a link or footnote defined there would change what Review shows.
+const DISCLOSED_LINE = /^(Failed|Untested):[ \t]*(.*?)[ \t]*$/;
+// The label and value of each line among `lines` that discloses a Failed or Untested result: `none`, with an optional
+// final full stop, discloses nothing, nor does the `Untested: run-before-merge` sentinel; a blank value does.
+const disclosures = (lines) => lines.flatMap((line, at) => {
+  const [, label, value] = DISCLOSED_LINE.exec(line) ?? [];
+  return label === undefined || isNone(value) || (label === 'Untested' && value === 'run-before-merge')
+    ? [] : [{ at, label, value }];
+});
+
+// The write-up's raw Failed and Untested lines that disclose a result, in body order, read outside fenced blocks with
+// HTML comments masked so the lines keep their places. It throws, naming the write-up as `source`, where a comment
+// changes such a line or the comment-free reading the assessor uses would give other lines, or where that reading
+// finds a line after a line break other than a line feed, since an approval binds to the lines the owner was shown.
+// A write-up with no Failed or Untested line discloses nothing.
+export const disclosedLines = (body, source) => {
+  const raw = body.split(/\r?\n/);
+  const masked = maskedComments(body).split(/\r?\n/);
+  const kept = unfencedIndices(masked);
+  const selected = disclosures(kept.map((at) => masked[at]));
+  const differs = (read) => read.length !== selected.length
+    || read.some(({ label, value }, at) => label !== selected[at].label || value !== selected[at].value);
+  const text = readable(body);
+  if (selected.some(({ at }) => masked[kept[at]] !== raw[kept[at]]) || differs(disclosures(text.split('\n')))) {
+    throw new Error(`${source} has a Failed or Untested line an HTML comment changes, which an approval cannot cover`);
+  }
+  if (differs(disclosures(text.split(/[\n\r\u2028\u2029]/)))) {
+    throw new Error(`${source} has a Failed or Untested line after a line break other than a line feed, which an approval cannot cover`);
+  }
+  return selected.map(({ at }) => raw[kept[at]]);
+};
+
+// The lowercase hex SHA-256 of the write-up's disclosed Failed and Untested lines, each followed by a line feed, and
+// then the write-up from its one `## Review` line through its end, line endings read as line feeds, so any change to a
+// disclosed line, a finding, disposition, count or later text changes it; a write-up disclosing nothing hashes its
+// Review suffix alone. The template keeps Review last and the Decision card in Evidence. It throws unless that line is
+// the Review heading the readers use, where a line above it holds `]:`, since a link or footnote defined there would
+// change what Review shows, and where an HTML comment changes a disclosed line.
 export const reviewFingerprint = (body, source) => {
   const lines = body.split(/\r?\n/);
   const start = lines.indexOf('## Review');
@@ -652,7 +694,7 @@ export const reviewFingerprint = (body, source) => {
   if (lines.slice(0, start).some((line) => line.includes(']:'))) {
     throw new Error(`${source} holds \`]:\` above its ## Review line, as a link or footnote definition does, which an approval cannot cover`);
   }
-  return createHash('sha256').update(lines.slice(start).join('\n')).digest('hex');
+  return createHash('sha256').update([...disclosedLines(body, source), ...lines.slice(start)].join('\n')).digest('hex');
 };
 
 // The fields `description` matches of the owner's approval of context `context` at `head`, with the status's
@@ -1083,7 +1125,7 @@ const reviewedCommit = (text, source) => {
 };
 
 // Mask comments to keep their contents from joining pieces of a declaration into a line the reader never saw.
-const literalEvidence = (body) => withoutFences(body.replace(HTML_COMMENT, (comment) => comment.replace(/[^\r\n]/g, ' ')));
+const literalEvidence = (body) => withoutFences(maskedComments(body));
 
 const signOffFallbackVisible = (body, text, source, review, greptile, claudeReviewFallback) => {
   const literal = literalEvidence(body);
@@ -1102,6 +1144,9 @@ const reviewLapse = (source, reviewed, head) => {
 };
 // A line reading `none`, with an optional final full stop, is clear; any other value is not.
 const isNone = (value) => /^none\.?$/i.test(value);
+// A value with no letter, number, punctuation or symbol shows nothing, so it is blank, Unicode spaces and format
+// characters included.
+const blankValue = (value) => !/[\p{L}\p{N}\p{P}\p{S}]/u.test(value);
 const SAVED_WRITE_UP = 'the saved write-up';
 
 const RUN_BEFORE_MERGE_LABEL = /^[ \t>*`_-]*Run-before-merge[ \t]*:/im;
@@ -1163,7 +1208,8 @@ export function waitReasons(body, screenshots, source = SAVED_WRITE_UP) {
 // A fallback without a known delivery head is a historical candidate whose delivery eligibility is unproven.
 // `claudeReviewFallback` is the eligible setting from validated repository settings, and `autoReviewFallback` whether
 // they authorize a setting-approved stand-in, as authorizedAutoReviewFallback reads them; a Home job's caller passes false.
-// `deferralApproval` is the owner's approval deferralApprovalFor read for the head, which lifts only the deferral cause.
+// `deferralApproval` is the owner's approval deferralApprovalFor read for the head, which lifts only the deferral cause
+// and the disclosed Failed and Untested lines its fingerprint covers.
 /** @typedef {{ signOffFallback?: SignOffFallback, head?: string, beforeReady?: boolean, claudeReviewFallback?: ClaudeReviewFallback,
  *   autoReviewFallback?: boolean, deferralApproval?: { count: bigint, fingerprint: string } | null }} ReviewAssessment */
 /** @param {ReviewAssessment} options */
@@ -1195,7 +1241,11 @@ export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, opt
   const onScreen = !saysNoVisualChange(text);
   const held = new Set();
   const pendingForReady = beforeReady && postReady?.status === 'pending' && untested.every((value) => value === 'run-before-merge');
-  if (!failed.every(isNone) || (!untested.every(isNone) && !pendingForReady) || !settled || !hasPublishedReceipt(text)
+  // A covering approval clears a disclosed line its fingerprint holds, never a blank value or the sentinel, which the
+  // fingerprint leaves out so the pending-to-passed rewrite keeps the approved digest.
+  const clearsFailed = (value) => isNone(value) || (deferralLifted && !blankValue(value));
+  const clearsUntested = (value) => isNone(value) || (deferralLifted && !blankValue(value) && value !== 'run-before-merge');
+  if (!failed.every(clearsFailed) || (!untested.every(clearsUntested) && !pendingForReady) || !settled || !hasPublishedReceipt(text)
     || (postReady !== undefined && postReady?.status !== 'passed' && !pendingForReady)) held.add('check');
   if (screenshots.length === 0 && onScreen) held.add('screenshot');
   if (notDone.join('\n').trim() !== 'Nothing') held.add('beyond-card');
@@ -1524,7 +1574,8 @@ function readPinnedPull(number, origin, exec) {
 // The guard keeps a run session's publish in its own checkout and origin and its push on its own branch, and refuses a
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
 // push also need the head its review named, its merge of owner-deferred findings the owner's approval at HEAD or carried
-// to it (deferralApprovalFor), and its
+// to it (deferralApprovalFor) of that review and its disclosed Failed and Untested lines, its merge no disclosed line
+// without such an approval and no Untested line reading run-before-merge, and its
 // ready and merge of a settings change past Tier 2 the owner's approval at HEAD (pullSettingsRefusal judges every other
 // session's). `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
 // `repository`, the owner/name a home ready or merge names, gh acts on that repository and `cwd`'s origin must be it.
@@ -1676,14 +1727,31 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
         ?? reviewLapse(publishedSource, reviewedCommit(published, publishedSource), localHead);
       if (lapse) return refuse(lapse);
       if (!hasPublishedReceipt(published)) return refuse(`publishes nothing: ${publishedSource} carries no run-log receipt`);
-      // A merge of owner-deferred findings needs the owner's approval of the exact review each body carries, at HEAD or
-      // carried to it for the identical change in this pull request; a
-      // merge deferring nothing reads no status.
+      // A merge of owner-deferred findings needs both bodies' Failed and Untested lines and the owner's approval of the
+      // exact review and disclosed lines each body carries, at HEAD or carried to it for the identical change in this
+      // pull request, and no merge passes where every body leaves a Failed or Untested line blank; a blank in one body
+      // alone fails the approval, which both bodies must match. A merge deferring nothing reads no status, so a disclosed
+      // line there has no approval to clear it; and the run-before-merge sentinel never merges, approved or not.
       const bodies = [[SAVED_WRITE_UP, saved], [publishedSource, publishedText]];
-      if (kind === 'merge' && bodies.some(([source, body]) => deferredFindings(readable(body), source) > 0n)) {
-        const approval = deferralApprovalFor(localHead, card, number, { git: runners.git, exec: runners.exec, repository: origin });
-        if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
-          return refuse("merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD");
+      if (kind === 'merge') {
+        if (bodies.some(([source, body]) => deferredFindings(readable(body), source) > 0n)) {
+          try {
+            for (const [source, body] of bodies) ['Failed', 'Untested'].forEach((label) => lineValues(readable(body), label, source));
+          } catch {
+            return refuse('merges nothing while a body deferring a finding lacks its Failed or Untested line');
+          }
+          if (bodies.every(([source, body]) => ['Failed', 'Untested'].some((label) => lineValues(readable(body), label, source).some(blankValue)))) {
+            return refuse('merges nothing while a body deferring a finding leaves its Failed or Untested line blank');
+          }
+          const approval = deferralApprovalFor(localHead, card, number, { git: runners.git, exec: runners.exec, repository: origin });
+          if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
+            return refuse("merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD");
+          }
+        } else if (bodies.some(([source, body]) => disclosedLines(body, source).length > 0)) {
+          return refuse("merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD");
+        }
+        if (bodies.some(([, body]) => /^Untested:[ \t]*run-before-merge[ \t]*$/m.test(readable(body)))) {
+          return refuse('merges nothing while an Untested line still reads run-before-merge');
         }
       }
       // HEAD's settings change past Tier 2 needs the owner's approval at HEAD of fetched main's policy; the merge is
