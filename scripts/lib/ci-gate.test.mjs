@@ -2063,6 +2063,15 @@ test('ANTI-REGRESSION: docs_check excuses an older note edited to hold a --- rul
   assert.ok(excused.stdout.split('\n').includes('::notice::docs/releases/v0.1.0.md predates the current release-notes format, so it is not trial-built.'), `the excuse must say so: ${excused.stdout}`);
 });
 
+// new behaviour: an older prose note edited to open with a rule of four or more hyphens stays an older prose note, so its refusal is excused.
+test('ANTI-REGRESSION: docs_check excuses an older note edited to open with a rule of four or more hyphens', (t) => {
+  const { pin, pinNotes, commit, trial } = releaseFixture(t);
+  const ruled = `----\n\n${pinNotes['v0.1.0']}`;
+  const excused = trial(commit(pin, { ...pinNotes, 'v0.1.0': ruled }), pin);
+  assert.equal(excused.status, 0, `an older note opening with a rule must be excused: ${excused.stdout}${excused.stderr}`);
+  assert.ok(excused.stdout.split('\n').includes('::notice::docs/releases/v0.1.0.md predates the current release-notes format, so it is not trial-built.'), `the excuse must say so: ${excused.stdout}`);
+});
+
 // new behaviour: the excusal needs both copies in the older format, so a front-matter base never excuses an older tested copy.
 test('ANTI-REGRESSION: docs_check refuses a front-matter note edited back to the older prose format', (t) => {
   const { pin, pinNotes, commit, trial } = releaseFixture(t);

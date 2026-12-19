@@ -793,6 +793,17 @@ test('release asset: notes in the older prose format are recognised when their b
   assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: 'malformed release notes docs/releases/v1.0.0.md: the notes are in the older prose format' });
 });
 
+// new behaviour: an older prose note opening with a rule of four or more hyphens is no front matter to the docs site, so it is still recognised.
+test('release asset: notes in the older prose format are recognised when they open with a rule of four or more hyphens', async (t) => {
+  const older = '# Fabraik v1.0.0\n\nTag: `v1.0.0`\n\nRequired settings: `none`\n\n---\n\n## You must decide\n\n- Keep customer files.\n\n## You can adopt\n\n- Pack: fixture. Applies where tests run.\n\n## Changes\n\n- Fixture change.\n';
+  for (const opener of ['----', '-----', '  ----']) {
+    await t.test(`opener ${JSON.stringify(opener)}`, () => {
+      const revision = withNotes(`${opener}\n\n${older}`);
+      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: 'malformed release notes docs/releases/v1.0.0.md: the notes are in the older prose format' });
+    });
+  }
+});
+
 // new behaviour: the front matter holds only fabraikRelease.
 test('release asset: refuses front matter holding a key besides fabraikRelease', async (t) => {
   const fabraikRelease = { requiredSettings: [], decisions: ['Keep customer files.'], adoptable: [ADOPT] };
