@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "bc50f06b7c09553a264261b1954a43a7cc40612571e750ec23c4af3dfc66ddbe"
+      "sha256": "c24260d1058645ce25b95cfb76352034fbd45da51f48c5d3947d17b3efd0f284"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -1007,7 +1007,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "bc50f06b7c09553a264261b1954a43a7cc40612571e750ec23c4af3dfc66ddbe"
+      "sha256": "c24260d1058645ce25b95cfb76352034fbd45da51f48c5d3947d17b3efd0f284"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",

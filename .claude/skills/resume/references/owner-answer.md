@@ -130,11 +130,10 @@ settings change, answers a Class-A question or pushes anything, and every other 
 
 **The two classes.**
 
-- **Class A** is strictly human-only and never delegated: spending money or paid resources, loosening any
-  guard/hook/permission rule, changing GitHub repository settings/rulesets/secrets, writing to external repositories or
-  accounts, publishing releases or npm packages, destructive actions on unnamed targets, and removing `show-me-first` or
-  deferring unresolved security findings. A Class-A question stays untouched in the Queue until the owner confirms it
-  directly.
+- **Class A** is strictly human-only and never delegated: guards, hooks, permissions, rulesets, settings and secrets;
+  money; external accounts, external repositories and real user data outside the job worktree; releases and deploys;
+  destructive actions on unnamed targets; releasing `show-me-first`; `owner-directed` direction; and every deferral. A
+  Class-A question stays untouched in the Queue until the owner confirms it directly.
 - **Class B** is delegable to Chief only while a window is open: approving at most one extra bounded review/repair check
   on converging work, and resolving internal engineering checkpoints strictly within the card's approved outcome,
   scope and reversibility, such as a plan, a repair, a test list, a documentation alignment or a scope choice.
@@ -166,8 +165,7 @@ charter, the rationale it gives, the morning digest and every guarded Class-A ac
 **The job's rules.** A job that asks a Class-B checkpoint, or acts on an answer marked as Chief's, follows these.
 
 - Ask only a checkpoint of a listed kind, or the exact `B extra pass` template alone, and put everything else in an
-  ordinary question to the owner. A question that is about money, an external account or repository, a release or
-  deploy, a guard or setting, or direction the owner gives is the owner's whatever header it carries.
+  ordinary question to the owner. A Class-A question is the owner's whatever header it carries.
 - A Chief answer never authorises a Class-A action. The job takes the answer for its one checkpoint and, where the action
   needs the owner, asks the owner.
 - Record each Chief answer in the worklog: each tab's header and choice, Chief's rationale and the `askId`.
@@ -217,7 +215,8 @@ closes and another opens is a new pair: it is forwarded once in each window, nev
 **The digest.** `delegate digest` prints the newest window and `delegate digest <window>` the named one. Its header is
 `Chief delegation window <id> from <iso> to <iso>[, closed at <iso>]: <n> recorded answer attempt(s)`, with `attempt`
 plural unless `<n>` is 1, or `…: no recorded answer attempts`. Each attempt then has one line, `<at> <repository> card
-#<N> <header>: <choice>[; <header>: <choice>…] (<delivery>)`, one `header: choice` for each tab, where `<delivery>` is one of:
+#<N> <header>: "<choice>"[; <header>: "<choice>"…] (<delivery>)`, one `header: "choice"` for each tab with the choice
+as a JSON string, so a choice that holds `; ` reads as one choice, where `<delivery>` is one of:
 
 - `delivered`: the folder's `answer.json` still hashes to the audited answer and `end.json` is the runtime's own
   receipt, `{"reason":"delivered","via":"panel"}` for a Claude Code ask or `{"reason":"sent-to-codex","via":"chief"}`
@@ -236,13 +235,8 @@ Chief process that opened the window. It reads the ask with `waiting-menu <termi
 status`, then runs
 `node .agents/herdr/fabraik-queue/queue.mjs answer-menu <terminal> <askId> --answer '<json>' --home <dir>` with one
 entry keyed by the native `id` Codex gives, the `q<n>` id the Antigravity hook prints in `waiting-menu`, or Claude
-Code's exact question text, as printed:
-
-```json
-{"format":1,"askId":"<askId>","by":"chief","window":"<window>","answers":{"<id or question text>":{"choices":["<label>"]}}}
-```
-
-The answer carries a `rationale`, 1 to 300 printable characters with no credential, saying why Chief chose as it did:
+Code's exact question text, as printed. The answer carries a `rationale`, 1 to 300 printable characters with no
+credential and not blank, saying why Chief chose as it did:
 
 ```json
 {"format":1,"askId":"<askId>","by":"chief","window":"<window>","answers":{"<id or question text>":{"choices":["<label>"]}},"rationale":"<why>"}
@@ -250,9 +244,11 @@ The answer carries a `rationale`, 1 to 300 printable characters with no credenti
 
 An ask with several tabs takes one entry for each. The relay refuses a Chief answer for any ask that is not eligible as
 above, one with no rationale or a bad one (`Chief's answer gives no rationale`, `Chief's rationale must be 1 to 300
-printable characters with no credential`), a closed, expired or other window, a caller that is not the window's Chief
-terminal and process, a second attempt on the same ask in the window, whether the first was withdrawn or uncertain, a
-second `B extra pass` for the same job, a job past the cap, any `panel` or `coordinator` answer sent from Chief's
+printable characters with no credential`), a tab whose choices are not distinct labels with text descriptions
+(`a tab's choices are not distinct labels with text descriptions`), an audit with no opening line for the open window
+(`the Chief delegation audit holds no opening line for this window`), a closed, expired or other window, a caller
+that is not the window's Chief terminal and process, a second attempt on the same ask in the window, whether the
+first was withdrawn or uncertain, a second `B extra pass` for the same job, a job past the cap, any `panel` or `coordinator` answer sent from Chief's
 terminal, and a decision record over 2048 bytes (`its decision record is over 2048 bytes`). A refused ask stays with the
 owner, and Chief does not retry it.
 

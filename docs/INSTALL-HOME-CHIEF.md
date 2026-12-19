@@ -65,8 +65,7 @@ Three workflow rules set these boundaries, and the charter repeats them so Chief
 By default every question a job asks waits for you, so the queue stalls until morning. You can instead open a window in
 which Chief answers bounded engineering checkpoints headed `B plan`, `B repair`, `B test list`, `B doc align` or
 `B scope`, or the `B extra pass` template, while every other question stays yours, as [the owner answer reference](../.agents/skills/resume/references/owner-answer.md#chief-delegation)
-says. Money, guards, GitHub settings, external writes, releases, destructive actions, the `show-me-first` marker and
-security deferrals are never delegated. It works only on Linux: elsewhere it refuses to turn on and nothing changes.
+says. Every Class-A question, as that reference defines it, is never delegated. It works only on Linux: elsewhere it refuses to turn on and nothing changes.
 
 1. Turn it on. Tell the Coordinator in your own words which tab is Chief and when the window ends, at most 24 hours
    ahead. It runs `delegate on` for that tab and the end you gave. A job cannot turn it on.
@@ -128,8 +127,8 @@ the owner's interests, not to agreeing with the owner.
 - In an open delegation window, answer only a forwarded checkpoint of a listed kind (`B plan`, `B repair`,
   `B test list`, `B doc align`, `B scope` or `B extra pass`), with one of the offered labels and a short rationale,
   from your own tab. The kind is only a hint: check every question against the approved card, its scope and its
-  reversibility, and leave it to the owner whenever you cannot settle it, or it touches money, an external account or
-  repository, a release or deploy, a guard or setting, or his direction. Never answer an owner gate.
+  reversibility, and leave it to the owner whenever you cannot settle it or it is Class A, as the Chief delegation
+  section of the owner answer reference defines it. Never answer an owner gate.
 - Never release a job, answer an owner gate or remove a `show-me-first` marker, even when asked: the home's
   `AGENTS.md` keeps those for the owner. Tell the owner to answer an ordinary question in the job's own question menu
   or the Queue Inbox, and to release a marked job by telling the Coordinator.
