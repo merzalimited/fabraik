@@ -2054,7 +2054,7 @@ test('ANTI-REGRESSION: docs_check refuses an older note converted to front matte
   assert.ok(refused.stdout.includes('::error::The release builder refused docs/releases/v0.1.1.md'), `it must name the refused note: ${refused.stdout}`);
 });
 
-// new behaviour: an older prose note edited to hold a --- rule stays an older prose note, so its refusal is excused.
+// existing behaviour: an older prose note edited to hold a --- rule stays an older prose note, so its refusal is excused.
 test('ANTI-REGRESSION: docs_check excuses an older note edited to hold a --- rule', (t) => {
   const { pin, pinNotes, commit, trial } = releaseFixture(t);
   const ruled = pinNotes['v0.1.0'].replace('## You must decide', '\n---\n\n## You must decide');
@@ -2063,7 +2063,7 @@ test('ANTI-REGRESSION: docs_check excuses an older note edited to hold a --- rul
   assert.ok(excused.stdout.split('\n').includes('::notice::docs/releases/v0.1.0.md predates the current release-notes format, so it is not trial-built.'), `the excuse must say so: ${excused.stdout}`);
 });
 
-// new behaviour: an older prose note edited to open with a rule of four or more hyphens stays an older prose note, so its refusal is excused.
+// existing behaviour: an older prose note edited to open with a rule of four or more hyphens stays an older prose note, so its refusal is excused.
 test('ANTI-REGRESSION: docs_check excuses an older note edited to open with a rule of four or more hyphens', (t) => {
   const { pin, pinNotes, commit, trial } = releaseFixture(t);
   const ruled = `----\n\n${pinNotes['v0.1.0']}`;
