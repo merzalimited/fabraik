@@ -1518,8 +1518,11 @@ function productRoot(t, documents, files) {
   return dir;
 }
 
+const noSitePackages = !existsSync(path.join(root, 'docs-site/node_modules/@docusaurus/core/package.json'))
+  && 'the site packages are not installed here (npm ci --ignore-scripts --prefix docs-site)';
+
 // new behaviour: a product site whose own root holds the Fabraik manifest publishes its own documentation only, so a profile selecting a file that manifest lists is refused.
-test('ANTI-REGRESSION: a product site refuses a profile that selects a file its own Fabraik manifest lists', async (t) => {
+test('ANTI-REGRESSION: a product site refuses a profile that selects a file its own Fabraik manifest lists', { skip: noSitePackages }, async (t) => {
   const installed = [MANIFEST_FILE, '.agents/skills/wayfinder/SKILL.md'];
   const previous = process.env.FABRAIK_DOCS_PRODUCT_ROOT;
   t.after(() => {
