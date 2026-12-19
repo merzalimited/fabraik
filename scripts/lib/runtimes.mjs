@@ -226,7 +226,7 @@ export function checkContained(root, path) {
 }
 
 // The top-level keys of the settings file, in the order its reader names them.
-export const SETTINGS_KEYS = Object.freeze(['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docSweep', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'jobHistory']);
+export const SETTINGS_KEYS = Object.freeze(['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docSweep', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory']);
 
 // The levels of `waitForOwner`, strictest first: at always every finished card waits for the owner's yes; at on-screen
 // a Ready card merges on its evidence unless a wait reason holds or its work is on screen; at when-needed it merges on
@@ -306,7 +306,7 @@ export function readSettingsHeader(text, label, { admitUnknownKeys = false } = {
     if (key === 'preApprovedRun') throw new Error(`${label}: preApprovedRun is retired: remove it; waitForOwner sets when finished work waits for you`);
     if (key === 'productManager') throw new Error(`${label}: productManager is retired with the product manager run: remove it; a pre-approved run builds from Ready`);
     if (key === 'workflowGuides') throw new Error(`${label}: workflowGuides is retired with the workflow guides: remove it; fabraik update reads a committed value only to verify the release it replaces`);
-    if (!admitUnknownKeys && !SETTINGS_KEYS.includes(key)) throw refusal(label, 'file', 'holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback and jobHistory', key, true);
+    if (!admitUnknownKeys && !SETTINGS_KEYS.includes(key)) throw refusal(label, 'file', 'holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback and jobHistory', key, true);
   }
   if (settings.planApproval !== undefined && typeof settings.planApproval !== 'boolean') throw refusal(label, 'planApproval', 'must be true or false', settings.planApproval);
   if (settings.greptile !== undefined && typeof settings.greptile !== 'boolean') throw refusal(label, 'greptile', 'must be true or false', settings.greptile);
@@ -314,6 +314,7 @@ export function readSettingsHeader(text, label, { admitUnknownKeys = false } = {
   if (settings.deliveryLane !== undefined && typeof settings.deliveryLane !== 'boolean') throw refusal(label, 'deliveryLane', 'must be true or false', settings.deliveryLane);
   if (settings.docSweep !== undefined && typeof settings.docSweep !== 'boolean') throw refusal(label, 'docSweep', 'must be true or false', settings.docSweep);
   if (settings.jobHistory !== undefined && typeof settings.jobHistory !== 'boolean') throw refusal(label, 'jobHistory', 'must be true or false', settings.jobHistory);
+  if (settings.autoReviewFallback !== undefined && typeof settings.autoReviewFallback !== 'boolean') throw refusal(label, 'autoReviewFallback', 'must be true or false', settings.autoReviewFallback);
   if (settings.docsSite !== undefined && !DOCS_SITE_LEVELS.includes(settings.docsSite)) throw refusal(label, 'docsSite', 'must be off, local or online', settings.docsSite);
   if (settings.waitForOwner !== undefined && !WAIT_LEVELS.includes(settings.waitForOwner)) throw refusal(label, 'waitForOwner', `must be ${WAIT_LEVELS.join(' or ')}`, settings.waitForOwner);
   if (settings.crossFamilyReview !== undefined && settings.crossFamilyReview !== true) throw refusal(label, 'crossFamilyReview', 'must be true, or left out to record no authorization', settings.crossFamilyReview);
@@ -323,7 +324,7 @@ export function readSettingsHeader(text, label, { admitUnknownKeys = false } = {
   const claudeReviewFallback = readClaudeReviewFallbackSetting(settings.claudeReviewFallback, label);
   const runtimes = readRuntimes(settings.runtimes, label);
   if (settings.crossFamilyReview === true && runtimes.length < RUNTIMES.length) throw refusal(label, 'crossFamilyReview', 'is refused where runtimes names one runtime', settings.crossFamilyReview);
-  return { settings, runtimes, greptile: settings.greptile === true, herdr: settings.herdr === true, deliveryLane: settings.deliveryLane ?? DELIVERY_LANE_DEFAULT, docSweep: settings.docSweep ?? DOC_SWEEP_DEFAULT, docsSite: settings.docsSite ?? 'off', crossFamilyReview: settings.crossFamilyReview === true, waitForOwner: settings.waitForOwner ?? DEFAULT_WAIT_LEVEL, coordinator, supplementalReviewer, claudeReviewFallback, jobHistory: settings.jobHistory === true };
+  return { settings, runtimes, greptile: settings.greptile === true, herdr: settings.herdr === true, deliveryLane: settings.deliveryLane ?? DELIVERY_LANE_DEFAULT, docSweep: settings.docSweep ?? DOC_SWEEP_DEFAULT, docsSite: settings.docsSite ?? 'off', crossFamilyReview: settings.crossFamilyReview === true, waitForOwner: settings.waitForOwner ?? DEFAULT_WAIT_LEVEL, coordinator, supplementalReviewer, claudeReviewFallback, autoReviewFallback: settings.autoReviewFallback === true, jobHistory: settings.jobHistory === true };
 }
 
 // Whether an `externalReviewUnavailable` value is allowed: left out, true, or a real calendar date written YYYY-MM-DD.
@@ -388,6 +389,7 @@ export function effectiveSettings(header) {
     waitForOwner: header.waitForOwner,
     planApproval: header.settings.planApproval === true,
     claudeReviewFallback: header.claudeReviewFallback,
+    autoReviewFallback: header.autoReviewFallback,
     supplementalReviewer: header.supplementalReviewer,
     greptile: header.greptile,
     herdr: header.herdr,
@@ -412,6 +414,7 @@ export function judge(key, from, to) {
     case 'waitForOwner': return WAIT_LEVELS.indexOf(to) < WAIT_LEVELS.indexOf(from) ? change(2, 'tighten') : change(3, 'loosen');
     case 'planApproval': return to ? change(2, 'tighten') : change(3, 'loosen');
     case 'claudeReviewFallback': return to === null ? change(2, 'tighten') : change(3, from === null ? 'loosen' : 'change');
+    case 'autoReviewFallback': return to ? change(3, 'loosen') : change(2, 'tighten');
     case 'supplementalReviewer': return change(2);
     default: return change(4);
   }

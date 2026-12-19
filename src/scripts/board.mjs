@@ -75,11 +75,11 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { authorizedClaudeReviewFallback, defaultRunner, reviewHolds, withHolds } from './lib/merge-evidence.mjs';
+import { authorizedAutoReviewFallback, authorizedClaudeReviewFallback, defaultRunner, reviewHolds, withHolds } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { failureReport, ghArgvPrefix, ghExec, ghStart, retryBudget, settledRead } from './lib/gh-exec.mjs';
 import { BOARD_OWNER, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, PICKABLE_STATUSES } from './lib/board-config.mjs';
-import { localHomeProject, readJobPolicy, registeredWorktree, workingHome } from './lib/home-project.mjs';
+import { admittedHomeJob, localHomeProject, readJobPolicy, registeredWorktree, workingHome } from './lib/home-project.mjs';
 import {
   BOARD_HELP,
   CONFIGURED_KINDS,
@@ -147,18 +147,21 @@ function listedProject(name) {
   return localHomeProject({ home: workingHome(), name, enrolledOnly: false });
 }
 
-// Read the evidence once before consulting the card's marker, so a marker adds a hold without a second snapshot.
+// Read the evidence once before consulting the card's marker, so a marker adds a hold without a second snapshot. A Home
+// job never takes a setting-approved stand-in: its review runner compares the Home's own charter, never the product's.
 async function waitsLine(card, { herdr, beforeReady, beforeMerge }, boardReads, checkout) {
   const git = defaultRunner(gitExecutable(), 'git.exe', { cwd: checkout });
-  const settings = readJobPolicy({ cwd: checkout });
+  const home = admittedHomeJob(checkout)?.home;
+  const settings = readJobPolicy({ cwd: checkout, home });
   const { waitForOwner: level, greptile } = settings;
   const claudeReviewFallback = authorizedClaudeReviewFallback(settings);
+  const autoReviewFallback = home === undefined && authorizedAutoReviewFallback(settings);
   const exec = (args) => {
     const [command, ...prefix] = ghArgvPrefix();
     const run = defaultRunner(command === 'gh' ? ghExecutable() : command, 'gh.exe', { cwd: checkout, strictUtf8: true });
     return run([...prefix, ...args]);
   };
-  const assessment = reviewHolds(card, checkout, { git, exec }, undefined, { beforeReady, beforeMerge, greptile, claudeReviewFallback, herdr });
+  const assessment = reviewHolds(card, checkout, { git, exec }, undefined, { beforeReady, beforeMerge, greptile, claudeReviewFallback, autoReviewFallback, herdr });
   const { items } = await readItems(boardReads);
   const marked = markerOf(card, items.map(normalizeItem));
   const reasons = withHolds(assessment.reasons, { level, marked, herdr, onScreen: assessment.onScreen, settingsHeld: assessment.settingsHeld });

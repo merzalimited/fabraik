@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as checkAgents from './check-agents.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { settingsChangeTiers } from './runtimes.mjs';
 import { SETTING_NAMES } from './seat-settings.mjs';
 import { readSettingsState, SETTINGS_SCHEMA } from './settings-state.mjs';
 
@@ -84,6 +85,7 @@ const DEFAULT_SETTINGS = {
   waitForOwner: 'always',
   planApproval: false,
   claudeReviewFallback: null,
+  autoReviewFallback: false,
   supplementalReviewer: null,
   greptile: false,
   herdr: false,
@@ -635,7 +637,7 @@ test('settings state: a change to a key with no tier is classified untiered', as
   await refusedChange(
     {},
     projectChange('foo', 1),
-    `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback and jobHistory; found "foo"; ${RECOVERY}`,
+    `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback and jobHistory; found "foo"; ${RECOVERY}`,
   );
   await refusedChange(
     {},
@@ -701,7 +703,7 @@ const refusedNaming = (settings, proposed, name, options) => assert.rejects(asyn
   return true;
 });
 
-const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback and jobHistory; found "foo"; ${RECOVERY}`;
+const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback and jobHistory; found "foo"; ${RECOVERY}`;
 
 /** @type {[string, object, object, string][]} */
 const REMOVALS = [
@@ -779,4 +781,11 @@ test('settings state: the snapshot never fetches an object the clone does not ho
     { message: `settings state unavailable: ${SETTINGS} cannot be read at fetched main ${git(clone, 'rev-parse', 'refs/remotes/origin/main').trim()}` },
   );
   assert.equal(objects(), before, 'taking the snapshot fetched an object');
+});
+
+// new behaviour: card #406: turning autoReviewFallback on loosens the review fallback, turning it off tightens it.
+test('settings state: turning autoReviewFallback on is tier 3 and off is tier 2', () => {
+  const settingsText = (extra) => JSON.stringify({ version: 1, ...extra });
+  assert.deepEqual(settingsChangeTiers(settingsText({}), settingsText({ autoReviewFallback: true })), [{ key: 'autoReviewFallback', tier: 3, direction: 'loosen' }]);
+  assert.deepEqual(settingsChangeTiers(settingsText({ autoReviewFallback: true }), settingsText({ autoReviewFallback: false })), [{ key: 'autoReviewFallback', tier: 2, direction: 'tighten' }]);
 });

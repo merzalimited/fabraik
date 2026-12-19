@@ -59,6 +59,11 @@ const FEATURES = /** @type {Record<string, { name: string, state: (settings: Set
     state: ({ waitForOwner }) => (waitForOwner === 'always' ? 'off (always)' : `on (${waitForOwner})`),
     how: () => 'add `"waitForOwner": "when-needed"`, or `"on-screen"` to hold work on screen, in a commit of its own that reaches `main`, as the `resume` skill\'s merge-on-evidence reference says. Either value also lets a pre-approved run take `Ready` cards; jobs a Herdr coordinator starts ignore it',
   },
+  autoReviewFallback: {
+    name: 'Automatic review stand-in',
+    state: ({ settings }) => (settings.autoReviewFallback === true ? 'on' : 'off'),
+    how: () => 'where `crossFamilyReview` is on, add `"autoReviewFallback": true` in a commit of its own that reaches `main`; a routine code-tier review outside a Home job whose Codex reviewer refuses a changed reviewer charter then uses a stand-in without asking you',
+  },
   jobHistory: {
     name: 'Job history',
     state: ({ settings }) => (settings.jobHistory === true ? 'on' : 'off'),

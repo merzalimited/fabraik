@@ -52,6 +52,7 @@ passes over it, and the pull request's own required check judges it.
 | `coordinator` | An object of the optional keys `runtime` (`claude`, `codex` or `antigravity`), `model` (a model name) and `effort` (`low`, `medium`, `high`, `xhigh` or `max`) | Claude Code, `opus`, `medium` | Sets the runtime of the Herdr coordinator's session. Where `runtime` is `claude` or `antigravity`, `model` and `effort` set its model and effort; an Antigravity coordinator defaults to `gemini-4-neon-high` at `medium`, and the jobs it starts run Claude Code at `opus` and `medium`, or Codex where Claude Code is not installed; a Codex coordinator ignores both |
 | `externalReviewUnavailable` | `true`, or a re-check date written `"YYYY-MM-DD"` | Off | Records the external review as unavailable for every job, so none reads the allowance or asks about it, until the key is removed or the date arrives. The session reads it from one fetched `main` commit; the `greptile` skill owns its rules |
 | `supplementalReviewer` | An object with `runtime` (`"antigravity"`) and optional `model` (a model name, defaulting to `"gemini-4-neon-high"`) | Off (uses the repository's existing supplemental seat) | Routes the supplemental review pass to Antigravity (`agy`) on both cross-family routes when `agy` is available on the machine; falls back to the repository's configured supplemental seat and records the fallback when `agy` is unavailable |
+| `autoReviewFallback` | `true` or `false` | Off unless the file holds `"autoReviewFallback": true` | Read on this repository's fetched `main` only; a Home job never takes it. Where it holds with `crossFamilyReview` and both runtimes, a Claude-built `code`-tier job takes a confirmed Codex reviewer-charter refusal's Claude Code stand-in without asking and declares `cause=setting-approved`; every other non-outage refusal, a Home job and the `sign-off` tier still ask the owner, and an evidenced quota, login or service outage keeps its own fallback route. Turning it on is past Tier 2, and an update changes no byte for it |
 | `claudeReviewFallback` | An object with `runtime` (`"antigravity"`) and `model` (one of `claude-opus-5-5-low`, `claude-opus-5-5-medium`, `claude-opus-5-5-high`, `claude-sonnet-5-5-low`, `claude-sonnet-5-5-medium`, `claude-sonnet-5-5-high`) | Off (no Claude review fallback) | Read on fetched `main`; names the Antigravity Claude model the Claude review seats fall back to on Codex-built jobs |
 
 `preApprovedRun` is retired: the settings check refuses a file that holds it, naming the key, so remove it.
@@ -78,7 +79,7 @@ only the fresh review and the published body show that it is true. A Herdr job i
 
 ## Changes past Tier 2
 
-A settings change that tightens `waitForOwner`, turns `planApproval` on, removes `claudeReviewFallback`, changes
+A settings change that tightens `waitForOwner`, turns `planApproval` on, turns `autoReviewFallback` off, removes `claudeReviewFallback`, changes
 `supplementalReviewer` or changes a seat override in `seats` is Tier 2, and `main` takes it directly. Every other change, a loosening, an add-on, an untiered
 key or an unknown key included, is past Tier 2 and reaches `main` only through a pull request that carries the owner's
 approval of that exact change. A direct push of it is refused. For a key the settings file knows, `node scripts/settings.mjs pull` opens that pull request.

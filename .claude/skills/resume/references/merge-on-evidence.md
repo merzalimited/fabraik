@@ -82,8 +82,9 @@ A declaration of how the review ran holds `check` except for a valid
 [Codex primary fallback](review-routes.md#codex-primary-fallback), a valid
 [Claude Code primary fallback](review-routes.md#claude-code-primary-fallback) or a valid
 [Antigravity Claude fallback](review-routes.md#antigravity-claude-fallback).
-Each of those lines also stands with `cause=owner-approved`, on the same conditions, where the owner approved the
-stand-in under the [owner-approved primary fallback](review-routes.md#owner-approved-primary-fallback).
+Each of those lines also stands with `cause=owner-approved`, on the same conditions, under the
+[owner-approved primary fallback](review-routes.md#owner-approved-primary-fallback), and the Claude Code line with
+`cause=setting-approved` at the `code` tier outside a Home job where fetched `main` authorizes it.
 For the Antigravity fallback, validated fetched
 `main` must authorize cross-family review in both runtimes and name the model in `claudeReviewFallback`. For the
 `code` tier, the saved declaration suffices for the review part of `check` before publication. When judging an open pull request, a fallback in either copy
@@ -173,10 +174,10 @@ auto-merge is armed is not judged again either.
 
 If either the saved write-up or published body declares the Antigravity Claude fallback or the [Claude Code primary
 fallback](review-routes.md#claude-code-primary-fallback), or any [owner-approved primary
-fallback](review-routes.md#owner-approved-primary-fallback), require the same literal declaration in both copies.
+fallback](review-routes.md#owner-approved-primary-fallback), `setting-approved` included, require the same literal declaration in both copies.
 Each copy must meet the [check contract](#7-push-authorisation-merging-on-evidence) for the
 head being delivered. Re-read both copies and repeat this check before Ready, before ordinary merge submission
-(including an auto-merge request), and during the Codex Herdr revalidation.
+(including an auto-merge request), and during the Codex Herdr revalidation. For `setting-approved`, also re-read the governing policy at each of those points.
 
 ## Run before merge
 

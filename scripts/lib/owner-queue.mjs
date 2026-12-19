@@ -66,7 +66,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { assessReviewBody, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -221,7 +221,8 @@ function mergeItem({ number, title, labels }, { comments, body: cardBody }, { wo
   let reviewBody;
   try {
     const claudeReviewFallback = authorizedClaudeReviewFallback(settings.value);
-    reviewBody = assessReviewBody(writeUp, screenshots, undefined, { signOffFallback, claudeReviewFallback });
+    const autoReviewFallback = !settings.homeJob && authorizedAutoReviewFallback(settings.value);
+    reviewBody = assessReviewBody(writeUp, screenshots, undefined, { signOffFallback, claudeReviewFallback, autoReviewFallback });
     if (reviewBody.acceptedSignOffFallback) decodeReviewText(saved, 'the saved write-up');
   } catch (error) {
     return missing(cause(error), REOPEN);
@@ -480,7 +481,8 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
   const worktrees = attempt(sources, 'worktrees', () => jobWorktrees(run(['worktree', 'list', '--porcelain'])));
   // Fetched main settings are shared by waiting merges of one policy, a home job's its home's and any other this
   // repository's; a failed read, a Home that cannot be read included, is listed once in `sources` and fails only the
-  // merges that read it.
+  // merges that read it. `homeJob` marks a Home's policy, under which no setting-approved stand-in counts: a Home job's
+  // review runner compares the Home's own charter, never the product's.
   const settingsBy = new Map();
   const failedSettings = (error) => {
     const settings = { error: cause(error) };
@@ -499,7 +501,8 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
     let settings = settingsBy.get(home);
     if (settings === undefined) {
       try {
-        settings = { value: home === undefined ? readFetchedSettings({ git: run }) : readJobPolicy({ cwd: worktree, home }) };
+        settings = home === undefined ? { value: readFetchedSettings({ git: run }), homeJob: false }
+          : { value: readJobPolicy({ cwd: worktree, home }), homeJob: true };
       } catch (error) {
         settings = failedSettings(error);
       }
@@ -1192,7 +1195,8 @@ function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, reposito
     const settings = settingsAtFirstParent(run, sha);
     const { waitForOwner: level, greptile } = settings;
     const claudeReviewFallback = authorizedClaudeReviewFallback(settings);
-    const { reasons, unprovenSignOffFallback } = assessReviewBody(pull.body, alts, `pull request #${pull.number}`, { signOffFallback: { greptile }, claudeReviewFallback });
+    const autoReviewFallback = authorizedAutoReviewFallback(settings);
+    const { reasons, unprovenSignOffFallback } = assessReviewBody(pull.body, alts, `pull request #${pull.number}`, { signOffFallback: { greptile }, claudeReviewFallback, autoReviewFallback });
     const atMerge = labelsAtMerge(read.card.number, labelNames(read.card.number, read.issue), merged, { executor, repository });
     const marked = showFirstAmong(read.card.number, atMerge);
     const holds = withHolds(reasons, { level, onScreen: !noScreen, marked });

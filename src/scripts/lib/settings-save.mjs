@@ -92,6 +92,7 @@ const EFFECTS = Object.freeze({
   waitForOwner: () => 'sets when finished work waits for you',
   planApproval: (on) => (on ? 'each plan waits for your approval before building' : 'plans no longer wait for your approval'),
   claudeReviewFallback: (fallback) => (fallback === null ? 'no Claude review fallback' : `Claude review seats on Codex-built jobs fall back to Antigravity \`${fallback.model}\``),
+  autoReviewFallback: (on) => (on ? 'where cross-family review is on for both runtimes, a routine code-tier review outside a Home job whose Codex reviewer refuses a changed reviewer charter uses a Claude Code stand-in without asking you' : 'a routine review whose Codex reviewer refuses a changed reviewer charter asks you before a stand-in runs'),
   supplementalReviewer: (reviewer) => (reviewer === null ? 'the supplemental review uses the repository\'s existing supplemental seat' : `the supplemental review runs on Antigravity \`${reviewer.model}\` where available`),
   runtimes: (runtimes) => `installs files for \`${runtimes.join(', ')}\` only`,
   herdr: (on) => `${on ? 'installs' : 'removes'} the Herdr add-on`,
