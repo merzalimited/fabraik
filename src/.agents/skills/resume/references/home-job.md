@@ -46,7 +46,15 @@ have checked them.
    `node scripts/resume-start.mjs --home-job <project> <N> <claude|codex>`
 
    The command repeats preflight, fetches the project's main commit, verifies the new worktree before checkout,
-   and installs dependencies with lifecycle scripts disabled. Startup trusts the clone's configured checkout
+   and installs dependencies with lifecycle scripts disabled. Every Home session runs with
+   `npm_config_ignore_scripts=true`, which the owner sets once per machine: for Claude Code as
+   `"env": {"npm_config_ignore_scripts": "true"}` in the Home's untracked `settings.local.json` file in its `.claude`
+   folder, and for Codex as `shell_environment_policy.set = { npm_config_ignore_scripts = "true" }` in the Home's
+   tracked `config.toml` file in its `.codex` folder, landed through a Home pull request, never edited in place in the Home root. Every command a session or its builders
+   run, scratch scripts and project tests included, inherits it, so npm never lets the project's `prepare` script set
+   `core.hooksPath` in the clone's shared Git configuration. Startup refuses an enrolled job without it; setting it on
+   the startup command line alone protects nothing later, and a session started before it was added restarts before it
+   installs. Startup trusts the clone's configured checkout
    filters, which can run during restore. On Claude Code the worktree is at the home's
    `worktrees/<project>/<job>`. Work by path and keep the session at the home root. In the main session, before any
    edit, run exactly `git -C <worktree> rev-parse HEAD` as its own command; the guard records the cleanup witness from
@@ -72,12 +80,13 @@ have checked them.
    the project's `.npmrc`, where any of those settings can name a program of the project's choosing. The full
    shell path avoids npm resolving a bare name through the project's `node_modules/.bin`.
 
-   Where a dependency installed from the registry needs its build step, run `npm rebuild <dependency>` for that
-   dependency alone, and only where no workspace or other package of the project has the same name, since npm
-   rebuilds every installed package of that name. Where one does, rebuild nothing and say which build step did
-   not run. Never rebuild one of the project's workspaces or a dependency installed from a local folder, tarball
-   or link, since its scripts are the project's own code. Use no other install form and run no install script
-   with `npm run`.
+   Where a dependency installed from the registry needs its build step, run
+   `npm rebuild <dependency> --ignore-scripts=false` for that dependency alone; an npm version that requires approval
+   of each package's install scripts also needs that dependency approved, and only where no workspace or other
+   package of the project has the same name, since npm rebuilds every installed package of that name. Where one
+   does, rebuild nothing and say which build step did not run. Never rebuild one of the project's workspaces or a
+   dependency installed from a local folder, tarball or link, since its scripts are the project's own code. Use no
+   other install form and run no install script with `npm run`.
 4a. **Claim and delivery.** Any project the list names serves the board scripts, marked coordinated or not; only the
    Herdr coordinator needs `"coordinated": true`. For an unlisted repository, stop for the owner after item 1's
    home-root reads. Preflight, intake, claim, full startup and board writes require a listed project. The project's
