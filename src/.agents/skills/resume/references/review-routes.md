@@ -365,11 +365,11 @@ a test does not discriminate a protected invariant: at any round, that finding i
 unsettled, and the owner's answer buys one named pass or parks the card. A Herdr job puts a deferral to him only as the
 one deferral question [A Herdr job](owner-answer.md#a-herdr-job) gives. Where the job is converging, its passes' true
 findings do not mostly land on additions the card's acceptance criteria do not name, and every remaining finding is one
-the session settles itself with no pass or one he may defer, that question replaces both the named-pass question and
-the unsettled choice above: the job settles each no-pass finding, runs the checks, files each follow-up card and pushes
-the draft pull request with its final body, then asks it at the final commit, as **A deferral or a settings change** in
-[the merge route](herdr-job.md#the-merge-route) says, which also says when it asks again. Any other remaining finding,
-one that needs his design judgment included, still goes to him at once as above, with no edit for it before his
-answer. Findings are never ignored: **Repair** settles
+he may defer and none needs his design judgment, that question replaces both the named-pass question and the unsettled
+choice above: the job settles each finding it can settle itself with no pass, runs the checks, files each follow-up
+card and pushes the draft pull request with its final body, then asks it at the final commit, as **A deferral or a
+settings change** in [the merge route](herdr-job.md#the-merge-route) says, which also says when it asks again. A
+remaining finding he may not defer, or one that needs his design judgment, still goes to him at once as above, with no
+edit for it before his answer. Findings are never ignored: **Repair** settles
 an upstream finding at any round, and a known limit of an accident-catcher, as the first standing security guarantee in
 `AGENTS.md` defines it, by its dismissal at any round, never by a repair.
