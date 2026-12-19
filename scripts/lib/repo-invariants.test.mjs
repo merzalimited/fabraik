@@ -169,7 +169,7 @@ const { entries, seatDefaults } = readManifest(process.cwd());
 const sources = entries.filter((entry) => !entry.path.startsWith('.claude/skills/'));
 
 test('ANTI-REGRESSION: the adopter manifest excludes Fabraik guides and references', () => {
-  const retired = [
+  const fabraikOnly = [
     'docs/AI-WORKFLOW.md',
     'docs/AI-WORKFLOW-board.md',
     'docs/AI-WORKFLOW-enforcement.md',
@@ -182,6 +182,20 @@ test('ANTI-REGRESSION: the adopter manifest excludes Fabraik guides and referenc
     'docs-site/reference/settings-keys.mdx',
     'docs-site/reference/what-ships.mdx',
     'docs-site/src/components/ReferenceTable.js',
+    'workflow/AI-WORKFLOW.md',
+    'workflow/AI-WORKFLOW-board.md',
+    'workflow/AI-WORKFLOW-enforcement.md',
+    'workflow/AI-WORKFLOW-evidence.md',
+    'workflow/AI-WORKFLOW-job.md',
+    'workflow/AI-WORKFLOW-runtimes.md',
+    'workflow/AI-WORKFLOW-seats.md',
+    'docs-site/docusaurus.config.js',
+    'docs-site/fabraik-reference-pages.mjs',
+    'docs-site/fabraik-reference/what-ships.mdx',
+    'docs-site/fabraik-reference/seat-models.mdx',
+    'docs-site/fabraik-reference/settings-keys.mdx',
+    'docs-site/src/components/FabraikReferenceTable.js',
+    'docs-site/src/css/fabraik-reference.css',
   ];
   const shared = [
     '.github/workflows/docs-site-build.yml',
@@ -192,7 +206,7 @@ test('ANTI-REGRESSION: the adopter manifest excludes Fabraik guides and referenc
   ];
   const paths = new Set(entries.map((entry) => entry.path));
   assert.deepEqual(shared.filter((file) => !paths.has(file)), [], 'shared build, search and sweep files are missing');
-  assert.deepEqual(retired.filter((file) => paths.has(file)), [], 'Fabraik-only files still ship to adopters');
+  assert.deepEqual(fabraikOnly.filter((file) => paths.has(file)), [], 'Fabraik-only files still ship to adopters');
 });
 
 // src/ is the authored source of every shared file, so it is judged as a tree that installs every entry, the text the contract test judges this repository's root by.
