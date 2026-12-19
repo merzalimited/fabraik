@@ -704,10 +704,10 @@ note its base also refuses for the older format`, `ANTI-REGRESSION: docs_check r
 format that does not build`, `ANTI-REGRESSION: docs_check refuses an older note converted to front matter whose ---
 lines carry trailing spaces`, `ANTI-REGRESSION: docs_check refuses an older note converted to front matter whose
 opener carries a language label`, `ANTI-REGRESSION: docs_check refuses a front-matter note edited back to the older
-prose format`, `ANTI-REGRESSION: docs_check excuses an older note edited to hold a --- rule` and
-`ANTI-REGRESSION: the required test check passes the notes route only when docs_check succeeded and every shard was
-skipped` in `scripts/lib/ci-gate.test.mjs` pin it. This grants no
-other skipped check.
+prose format`, `ANTI-REGRESSION: docs_check excuses an older note edited to hold a --- rule`, `ANTI-REGRESSION:
+docs_check excuses an older note edited to open with a rule of four or more hyphens` and `ANTI-REGRESSION: the
+required test check passes the notes route only when docs_check succeeded and every shard was skipped` in
+`scripts/lib/ci-gate.test.mjs` pin it. This grants no other skipped check.
 
 Sixtieth, card 437: in a Codex Herdr job a Home launched for an enrolled project, a tool call that Codex reports as
 running in a child thread passes the binding guard's launch proof where its session is the bound root thread, proven

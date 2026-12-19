@@ -151,7 +151,7 @@ profile](../.agents/REPOSITORY.md#architecture-seams) records. Its dispatch asks
 
 The build reads only the front matter: the lines between a first line `---` and the next line `---`, which must be canonical JSON. The body below it is ordinary Markdown and is not read. The first of these rules the notes break gives the refusal's cause, in this order:
 
-1. The notes are in the older prose format: line 1 is not `---`, their first nonblank line, trimmed, does not begin with `---`, and a line is exactly `## You must decide`.
+1. The notes are in the older prose format: line 1 is not `---`, their first nonblank line, trimmed, does not begin with `---` unless it begins with `----`, a Markdown rule the docs site does not read as front matter, and a line is exactly `## You must decide`.
 2. The notes open with no front matter: line 1 is not `---` in any other case.
 3. The front matter has no closing `---` line.
 4. The front matter is not JSON, and the cause carries the parser's message.
