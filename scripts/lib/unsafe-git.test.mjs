@@ -690,7 +690,7 @@ test('a hidden spelling is no longer parsed, and the plain form of the same rule
     ['the GIT_CONFIG_KEY carrier', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push origin HEAD', 'git -c core.hooksPath=/dev/null push origin HEAD', REASON_HOOKS_PATH],
     ['the GIT_CONFIG_PARAMETERS carrier', `GIT_CONFIG_PARAMETERS="'core.hooksPath=/dev/null'" git push origin HEAD`, 'git -c core.hooksPath=/dev/null push origin HEAD', REASON_HOOKS_PATH],
     ['a quoted command word elsewhere in a config command', 'git config --unset user.name core.hooksPath && git commit -m "merge"', 'git config --unset core.hooksPath', REASON_HOOKS_PATH_CONFIG],
-    ['an odd blank elsewhere in a config command', 'git config --unset user.name core.hooksPath; echo done', 'git config --unset core.hooksPath', REASON_HOOKS_PATH_CONFIG],
+    ['an odd blank elsewhere in a config command', 'git config --unset user.name core.hooksPath; echo\u00a0done', 'git config --unset core.hooksPath', REASON_HOOKS_PATH_CONFIG],
     ['a word under the job worktrees folder that is not plain', 'git worktree add .claude/worktrees/$NAME -b job/1', 'git worktree add .claude/worktrees/../x -b job/1', REASON_WORKTREE_ESCAPE],
     ['a wrapped push', 'time git push origin job/7', 'git push origin job/7', CODEX_HERDR_UNAVAILABLE, unbound],
     ['the marker behind an env prefix', 'env gh issue edit 7 --remove-label show-me-first', 'gh issue edit 7 --remove-label show-me-first', NEVER, unbound],
@@ -2625,6 +2625,8 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
       edit(disclosing, D[0], 'Failed:'), edit(disclosing, D[0], 'Failed:'), approvedOver('Failed:', D[1]), 'blank', false],
     ['g8: both bodies deferring with a blank Untested line under an approval covering it', PINNED_MERGE, pinnedMerge,
       edit(disclosing, D[1], 'Untested:'), edit(disclosing, D[1], 'Untested:'), approvedOver(D[0], 'Untested:'), 'blank', false],
+    ['g9: both bodies deferring with a Failed line holding only a no-break space under an approval covering it', PINNED_MERGE, pinnedMerge,
+      edit(disclosing, D[0], 'Failed: \u00a0'), edit(disclosing, D[0], 'Failed: \u00a0'), approvedOver('Failed: \u00a0', D[1]), 'blank', false],
   ]);
   const verdict = (reason) => {
     if (reason === '') return 'admitted';
