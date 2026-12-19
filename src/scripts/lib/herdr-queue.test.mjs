@@ -17772,6 +17772,161 @@ test('ANTI-REGRESSION: a Chief answer is audited before it is published and buys
   assert.deepEqual(Object.keys(lostLines[1]).sort(), ['askId', 'at', 'event', 'format', 'window']);
 });
 
+// Expectations from card #464's criterion 5, its owner decisions and its plan's Lifecycle and cap list: one attempt per ask per
+// window, and at most 10 ordinary decisions per job, keyed by its main checkout and card, in a window, counted per question
+// on its unwithdrawn `answered` lines, legacy or not, an uncertain delivery counted and an extra pass of either shape left out.
+// new behaviour
+test("ANTI-REGRESSION: Chief's ordinary decisions are capped at 10 per job per window at forwarding and relay, counted per question by repository and card, one attempt per ask, a withdrawal excluded, an uncertain delivery counted, extra passes of both shapes left out, and a new window starting at zero", (t) => {
+  const testList = chiefQuestion('B test list', ['Keep both', 'Drop the slow one']);
+  const docAlign = chiefQuestion('B doc align', ['Match the code', 'Match the plan']);
+  const OTHER_WINDOW = 'e7'.repeat(16);
+  // The job's checkout by two spellings, its folder and a link to it, from which git names one main checkout.
+  const root = realpathSync(temporaryFolder(t, 'herdr-chief-cap-'));
+  const worktree = repositoryWithJobs(join(root, 'main'), ['857'])['857'];
+  const link = join(root, 'link-857');
+  symlinkSync(worktree, link, 'junction');
+  const mainCheckout = (cwd) => dirname(approvalGit(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
+  const job = { repository: mainCheckout(worktree), card: '857' };
+  assert.equal(mainCheckout(link), job.repository, "git names the job's main checkout alike from its link");
+  const legacy = (checkpoint, label) => ({ decisions: undefined, rationale: undefined, checkpoint, label });
+  const firstOptions = (questions) => chooseEach(questions.map((q) => [q, q.options[0].label]));
+
+  let earlierAsks = 0;
+  // Appends to the audit in `state` the `answered` line of Chief's pick of each tab's first option for an earlier ask of
+  // `questions` from the job's checkout, as the relay writes it, and its withdrawal where `withdrawn`; `fields` override the
+  // line. Resolves to the answer's bytes.
+  /** @type {(state: string, questions: object[], options?: { window?: string, withdrawn?: boolean, askId?: string, [field: string]: unknown }) => string} */
+  const earlier = (state, questions, { window = CHIEF_WINDOW, withdrawn = false, askId = '', ...fields } = {}) => {
+    earlierAsks += 1;
+    const id = askId || earlierAsks.toString(16).padStart(2, '0').repeat(16);
+    const record = chiefRecord(id, firstOptions(questions), window);
+    const bytes = `${JSON.stringify(record)}\n`;
+    appendChiefAudit(state, { event: 'answered', window, at: Date.now(), askId: id, terminal: 't2', worktree, ...job,
+      decisions: chiefDecisions({ toolName: 'AskUserQuestion', questions }, record), rationale: record.rationale, answer: sha256(bytes), ...fields });
+    if (withdrawn) appendChiefAudit(state, { event: 'withdrawn', window, askId: id, at: Date.now() });
+    return bytes;
+  };
+  // Ask `n` of `terminal` in the home `at`, of `questions`, asked through the link.
+  const asked = (at, terminal, n, questions) => chiefAsk(at, terminal, n, { questions, worktree: link, ...job });
+  // What the relay did with Chief's pick of each tab's first option for the ask `at`.
+  const attempt = (at) => {
+    const audit = chiefAuditText(at.state);
+    const { questions } = JSON.parse(readFileSync(join(at.folder, 'ask.json'), 'utf8'));
+    let refused;
+    try {
+      relay({ home: at.home, terminal: at.terminal, askId: at.id, record: chiefRecord(at.id, firstOptions(questions)) });
+    } catch (error) {
+      refused = /** @type {Error} */ (error).message;
+    }
+    const written = existsSync(join(at.folder, 'answer.json')) || chiefAuditText(at.state) !== audit;
+    if (refused === undefined) return 'relayed';
+    return refused.startsWith(`${at.terminal}/${at.id}: `) && !written ? 'refused, nothing written' : `${refused}; written: ${written}`;
+  };
+  /** @type {Record<string, string>} */
+  const outcomes = {};
+  const refusedAsks = [];
+
+  // Nine of the job's decisions in the window count: a legacy line, three tabs asked through the link, two tabs whose
+  // delivery is unconfirmed and three single tabs. The rest count none: a withdrawn answer, an extra pass of each shape,
+  // and answers for another card, another main checkout or in another window.
+  const capped = chiefHome(t);
+  earlier(capped.state, [SIMPLIFY], legacy('B simplify', 'Remove as proposed'));
+  earlier(capped.state, [PLAN, testList, docAlign], { worktree: link });
+  const unconfirmed = earlier(capped.state, [PLAN, testList], { askId: askIdOf(1) });
+  writeAsk(capped.home, 't2', 1, { fields: { questions: [PLAN, testList], worktree, ...job }, files: { answer: unconfirmed, taken: TAKEN } });
+  for (let n = 0; n < 3; n += 1) earlier(capped.state, [PLAN]);
+  earlier(capped.state, [PLAN, testList], { withdrawn: true });
+  earlier(capped.state, [EXTRA_PASS], legacy('B extra pass', 'Run one more pass'));
+  earlier(capped.state, [EXTRA_PASS]);
+  earlier(capped.state, [PLAN, testList, docAlign], { card: '858' });
+  earlier(capped.state, [PLAN, testList, docAlign], { repository: A });
+  earlier(capped.state, [PLAN, testList, docAlign], { window: OTHER_WINDOW });
+  const twoTabs = asked(capped, 't11', 11, [PLAN, testList]);
+  outcomes['two tabs past the cap'] = attempt(twoTabs);
+  outcomes['the tenth decision'] = attempt(asked(capped, 't12', 12, [PLAN]));
+  const eleventh = asked(capped, 't13', 13, [PLAN]);
+  outcomes['the eleventh decision'] = attempt(eleventh);
+  refusedAsks.push(twoTabs, eleventh);
+
+  // A second attempt on an ask in the same window is refused, whether the first was withdrawn or its delivery is uncertain.
+  /** @type {Record<string, { window?: string, withdrawn?: boolean }>} */
+  const firstAttempts = {
+    'a second attempt after a withdrawn one': { withdrawn: true },
+    'a second attempt after an uncertain one': {},
+    'an attempt after one in another window': { window: OTHER_WINDOW },
+  };
+  for (const [name, first] of Object.entries(firstAttempts)) {
+    const at = asked(chiefHome(t), 't1', 1, [PLAN]);
+    earlier(at.state, [PLAN], { askId: at.id, terminal: at.terminal, worktree: link, ...first });
+    outcomes[name] = attempt(at);
+    if (first.window === undefined) refusedAsks.push(at);
+  }
+
+  // The job's ten decisions in an earlier window leave a new window's count at zero.
+  const renewed = chiefHome(t);
+  for (let n = 0; n < 10; n += 1) earlier(renewed.state, [PLAN], { window: OTHER_WINDOW });
+  outcomes['three tabs in a new window'] = attempt(asked(renewed, 't1', 1, [PLAN, testList, docAlign]));
+
+  // Forwarding keeps the same count.
+  if (process.platform === 'linux') {
+    const forwarding = temporaryHome(t);
+    const { run } = codexAnswerCommand(t, forwarding.home);
+    const until = new Date(Date.now() + 8 * HOUR_MS).toISOString();
+    const open = () => {
+      const opened = run('delegate', 'on', 't3', until);
+      assert.equal(opened.status, 0, opened.stderr);
+      return JSON.parse(opened.stdout).window;
+    };
+    const forwarded = (terminal) => {
+      const checked = run('delegate', 'check', terminal);
+      if (checked.status === 0) return 'forwarded';
+      return checked.status === 1 && checked.stdout === '' && checked.stderr.startsWith('queue: ') ? 'refused' : `exit ${checked.status}: ${checked.stderr}`;
+    };
+    const window = open();
+    for (let n = 0; n < 9; n += 1) earlier(forwarding.state, [PLAN], { window });
+    writeAsk(forwarding.home, 't1', 21, { fields: { questions: [PLAN], worktree: link, ...job } });
+    writeAsk(forwarding.home, 't2', 22, { fields: { questions: [PLAN, testList], worktree: link, ...job } });
+    writeAsk(forwarding.home, 't4', 24, { fields: { questions: [PLAN], worktree: link, ...job, card: '858' } });
+    outcomes['forwarding the tenth decision'] = forwarded('t1');
+    outcomes['forwarding two tabs past the cap'] = forwarded('t2');
+    earlier(forwarding.state, [PLAN], { window });
+    outcomes['forwarding the eleventh decision'] = forwarded('t1');
+    outcomes["forwarding another card's decision"] = forwarded('t4');
+    assert.equal(run('delegate', 'off').status, 0, 'the window closes');
+    open();
+    outcomes['forwarding in a new window'] = forwarded('t1');
+  } else {
+    t.diagnostic('Chief delegation proves its process through Linux /proc, so the forwarding step is not run here');
+  }
+
+  const REFUSED = 'refused, nothing written';
+  assert.deepEqual(outcomes, {
+    'two tabs past the cap': REFUSED,
+    'the tenth decision': 'relayed',
+    'the eleventh decision': REFUSED,
+    'a second attempt after a withdrawn one': REFUSED,
+    'a second attempt after an uncertain one': REFUSED,
+    'an attempt after one in another window': 'relayed',
+    'three tabs in a new window': 'relayed',
+    ...(process.platform === 'linux' && {
+      'forwarding the tenth decision': 'forwarded',
+      'forwarding two tabs past the cap': 'refused',
+      'forwarding the eleventh decision': 'refused',
+      "forwarding another card's decision": 'forwarded',
+      'forwarding in a new window': 'forwarded',
+    }),
+  }, 'Chief answers within the cap and once per ask in a window');
+
+  // Each refused ask stays the owner's to answer.
+  for (const at of refusedAsks) {
+    const { questions } = JSON.parse(readFileSync(join(at.folder, 'ask.json'), 'utf8'));
+    const ownerRecord = { format: 1, askId: at.id, by: 'panel', ...firstOptions(questions) };
+    assert.doesNotThrow(() => relay({ home: at.home, terminal: at.terminal, askId: at.id, record: ownerRecord, caller: 't9' }),
+      `the owner answers ${at.terminal}/${at.id}`);
+    assert.deepEqual(JSON.parse(readFileSync(join(at.folder, 'answer.json'), 'utf8')), ownerRecord);
+  }
+});
+
 // new behaviour
 test("ANTI-REGRESSION: turning delegation off between the relay's unlocked checks and its lock leaves the ask unanswered", (t) => {
   const at = chiefAsk(chiefHome(t), 't1', 1, { questions: [PLAN] });

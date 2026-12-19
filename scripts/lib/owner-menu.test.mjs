@@ -1250,6 +1250,54 @@ test("ANTI-REGRESSION: a job's hook takes Chief's multi-tab answer only where it
   }
 });
 
+// Expectations from card #464's criterion 5 and its plan's Lifecycle and cap list: the job's hook keeps the relay's cap of 10
+// ordinary decisions per job, keyed by its main checkout and card, in a window, counted per question on its unwithdrawn
+// `answered` lines, an extra pass of either shape left out.
+// new behaviour
+test("ANTI-REGRESSION: a job's hook sets aside a Chief answer that would take its job past 10 decisions in the window", async (t) => {
+  const testList = chiefQuestion('B test list', ['Keep both', 'Drop the slow one']);
+  /** @type {Record<string, { earlier: number, picks: [ReturnType<typeof chiefQuestion>, string][] }>} */
+  const cases = {
+    'the tenth decision': { earlier: 9, picks: [[PLAN, 'Park the card']] },
+    'the eleventh decision': { earlier: 10, picks: [[PLAN, 'Park the card']] },
+    'two tabs past the cap': { earlier: 9, picks: [[PLAN, 'Park the card'], [testList, 'Keep both']] },
+  };
+  /** @type {Record<string, string>} */
+  const outcomes = {};
+  for (const [name, { earlier, picks }] of Object.entries(cases)) {
+    const fx = menuFixture(t);
+    openChiefWindow(fx);
+    // The job's `earlier` decisions in the window, one tab each, the first asked through another spelling of its checkout;
+    // then lines that count none: a withdrawn answer, an extra pass of each shape and another card's answer.
+    const job = { terminal: 't2', repository: fx.main, worktree: fx.worktree, card: CARD };
+    const line = (n, picked, fields = {}) => {
+      const id = n.toString(16).padStart(2, '0').repeat(16);
+      appendFileSync(chiefAuditFile(fx), chiefLine(fx, { ...job, id }, chiefDecisions(picked), `earlier answer ${n}\n`, fields));
+      return id;
+    };
+    for (let n = 1; n <= earlier; n += 1) line(n, [[PLAN, 'Remove as proposed']], n === 1 ? { worktree: join(fx.worktree, 'link') } : {});
+    const withdrawn = line(20, [[PLAN, 'Remove as proposed']]);
+    appendFileSync(chiefAuditFile(fx), `${JSON.stringify({ format: 1, event: 'withdrawn', window: CHIEF_WINDOW, askId: withdrawn, at: START })}\n`);
+    line(21, [[EXTRA_PASS, 'Run one more pass']]);
+    line(22, [[EXTRA_PASS, 'Run one more pass']], { decisions: undefined, rationale: undefined, checkpoint: 'B extra pass', label: 'Run one more pass' });
+    line(23, [[PLAN, 'Remove as proposed']], { card: '858' });
+
+    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: picks.map(([q]) => q) }), (ask) => [
+      () => chiefPicks(fx, ask.id, picks), () => (existsSync(fx.file(ask.id, 'answer.json')) ? AGAIN : undefined), tabEnds(fx, ask),
+    ]);
+    const taken = existsSync(fx.file(waited.id, 'taken.json'));
+    const setAside = existsSync(fx.file(waited.id, 'rejected.json'));
+    outcomes[name] = taken && JSON.stringify(waited.result) === JSON.stringify(chiefAllowedEach(picks)) ? 'taken'
+      : waited.result === undefined && !taken && setAside ? 'set aside, the ask waits'
+        : `result ${JSON.stringify(waited.result)}, taken ${taken}, set aside: ${setAsideWhy(fx, waited.id)}`;
+  }
+  assert.deepEqual(outcomes, {
+    'the tenth decision': 'taken',
+    'the eleventh decision': 'set aside, the ask waits',
+    'two tabs past the cap': 'set aside, the ask waits',
+  }, "the hook takes Chief's answer only within the job's cap");
+});
+
 // existing behaviour
 test("a Coordinator's held question that carries a card and checkout is set aside, never taken, when Chief answers it", async (t) => {
   const fx = codexMenuFixture(t, 'coordinator');
