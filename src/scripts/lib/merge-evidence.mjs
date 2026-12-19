@@ -1144,6 +1144,9 @@ const reviewLapse = (source, reviewed, head) => {
 };
 // A line reading `none`, with an optional final full stop, is clear; any other value is not.
 const isNone = (value) => /^none\.?$/i.test(value);
+// A value with no letter, number, punctuation or symbol shows nothing, so it is blank, Unicode spaces and format
+// characters included.
+const blankValue = (value) => !/[\p{L}\p{N}\p{P}\p{S}]/u.test(value);
 const SAVED_WRITE_UP = 'the saved write-up';
 
 const RUN_BEFORE_MERGE_LABEL = /^[ \t>*`_-]*Run-before-merge[ \t]*:/im;
@@ -1240,8 +1243,8 @@ export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, opt
   const pendingForReady = beforeReady && postReady?.status === 'pending' && untested.every((value) => value === 'run-before-merge');
   // A covering approval clears a disclosed line its fingerprint holds, never a blank value or the sentinel, which the
   // fingerprint leaves out so the pending-to-passed rewrite keeps the approved digest.
-  const clearsFailed = (value) => isNone(value) || (deferralLifted && value !== '');
-  const clearsUntested = (value) => isNone(value) || (deferralLifted && value !== '' && value !== 'run-before-merge');
+  const clearsFailed = (value) => isNone(value) || (deferralLifted && !blankValue(value));
+  const clearsUntested = (value) => isNone(value) || (deferralLifted && !blankValue(value) && value !== 'run-before-merge');
   if (!failed.every(clearsFailed) || (!untested.every(clearsUntested) && !pendingForReady) || !settled || !hasPublishedReceipt(text)
     || (postReady !== undefined && postReady?.status !== 'passed' && !pendingForReady)) held.add('check');
   if (screenshots.length === 0 && onScreen) held.add('screenshot');
@@ -1737,7 +1740,7 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
           } catch {
             return refuse('merges nothing while a body deferring a finding lacks its Failed or Untested line');
           }
-          if (bodies.every(([source, body]) => ['Failed', 'Untested'].some((label) => lineValues(readable(body), label, source).includes('')))) {
+          if (bodies.every(([source, body]) => ['Failed', 'Untested'].some((label) => lineValues(readable(body), label, source).some(blankValue)))) {
             return refuse('merges nothing while a body deferring a finding leaves its Failed or Untested line blank');
           }
           const approval = deferralApprovalFor(localHead, card, number, { git: runners.git, exec: runners.exec, repository: origin });

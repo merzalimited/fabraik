@@ -1453,11 +1453,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "6c066ccf06f0da3be09388a3c831dce04ec3c9367f8f19f8cb8a6c00c302ff38"
+      "sha256": "f2705cd7bbc4d9ba31cb6d2b576fd6128010fa6c0c18cf07ca4dff6fd6ae266e"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "06afb257539537dc6cab51004cb9b73ee52422137778f1a80bd5824f495a89bb"
+      "sha256": "b2f657617133d7da6d71e1f2fbf9f3d8292b7b579b9c272f20f379f38f01d66d"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "6039dd13e798b29a514c4cf1106d6d82af659c98a8959a17b78efb65ad69d24b"
+      "sha256": "a4ed6b47e7856bd82291563b8d7a575e64238a77644efd5f5b03e033b5d529bd"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
