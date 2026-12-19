@@ -7,7 +7,7 @@ import { validReleaseTag } from './releases.mjs';
 import { sourceOnlyOriginals } from './rule-source.mjs';
 
 export const PROFILE_PATH = '.agents/docs-site.json';
-const PRODUCT_PROFILE_PATH = 'docs-site.json';
+export const PRODUCT_PROFILE_PATH = 'docs-site.json';
 
 const PRODUCT_KEYS = ['title', 'url', 'repository', 'brand', 'documents', 'sidebar'];
 const ICON_RELS = ['icon', 'apple-touch-icon'];
@@ -291,6 +291,13 @@ export function readSiteProfile(root, { product = false } = {}) {
 export function readSourceOnlyOriginals(root, { canonical, paths, repository }) {
   if (canonical !== repository) return {};
   return sourceOnlyOriginals(paths, committedFiles(root));
+}
+
+/** The text of the Fabraik manifest a product root holds, read only where it resolves to a file inside the root; null where it holds none. */
+export function readProductManifest(root) {
+  // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, the root the containment check resolves under
+  const manifest = resolveInside(realpathSync(root), '.agents/factory-manifest.json', isFile);
+  return manifest === null ? null : readFileSync(manifest, 'utf8');
 }
 
 /** The repository path of every file in the commit checked out at `root`. */

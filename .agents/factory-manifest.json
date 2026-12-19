@@ -1291,7 +1291,7 @@
     },
     {
       "path": "docs-site/docusaurus.config.mjs",
-      "sha256": "4b274a7b24e8769d1ef6e22063380c96a1001eafc8d5a64d67dad028e3a22f83"
+      "sha256": "3c0a6a9d90fc4d577d196fd96278d993f484cd54f7b2f9ea8c773e01abdcc3e1"
     },
     {
       "path": "docs-site/open.mjs",
@@ -1323,7 +1323,7 @@
     },
     {
       "path": "docs-site/rule-source.mjs",
-      "sha256": "4369b894cbe09745ba425f6dc4aae2e8feb1c280c645f6223e100db8bfe2dc9d"
+      "sha256": "0f673c21a20a99dd2575c81247ea9c77ae818200921d407d25501a05e3aded18"
     },
     {
       "path": "docs-site/search.mjs",
@@ -1343,7 +1343,7 @@
     },
     {
       "path": "docs-site/site-profile.mjs",
-      "sha256": "113c81e0eaff121308f3077a8cc4e09b3fb1c2d78a5f7c72628c33ded584bfb5"
+      "sha256": "ddcb322d39eccd08bb7245dfa8cea91b66550428375afb4455dda5f034f130db"
     },
     {
       "path": "docs-site/src/components/ReleaseNotice.js",

@@ -7,24 +7,26 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { displayFacts, parseFacts, releaseFactsPlugin } from './build-facts.mjs';
 import { sharedFilesFrom, sourceNotesPlugin } from './rule-source.mjs';
-import { brandHref, checkProductDocuments, committedFiles, readSiteProfile, readSourceOnlyOriginals, siteSource, withProductDriveAlias } from './site-profile.mjs';
+import { PRODUCT_PROFILE_PATH, PROFILE_PATH, brandHref, checkProductDocuments, committedFiles, readProductManifest, readSiteProfile, readSourceOnlyOriginals, siteSource, withProductDriveAlias } from './site-profile.mjs';
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
 const { root: repositoryRoot, product, external } = siteSource(siteDir);
 const profile = readSiteProfile(repositoryRoot, { product });
 
-// The source-only originals of the shared files and, on a repository other than the canonical one, the manifest's
-// paths, which its site must not render.
-function workflowSources() {
-  const manifestText = readFileSync(new URL('../.agents/factory-manifest.json', import.meta.url), 'utf8');
+// The source-only originals of the shared files (the workflow route only) and, on a repository other than the canonical
+// one, the manifest's paths, which its site must not render. A product root holds a manifest only if it installs the
+// workflow, and one with none has nothing to refuse.
+function manifestFields() {
+  const manifestText = product ? readProductManifest(repositoryRoot) : readFileSync(new URL('../.agents/factory-manifest.json', import.meta.url), 'utf8');
+  if (manifestText === null) return { sources: {}, workflowPaths: [] };
   const { canonical, paths } = sharedFilesFrom(manifestText);
   return {
-    sources: readSourceOnlyOriginals(repositoryRoot, { canonical, paths, repository: profile.repository }),
+    sources: product ? {} : readSourceOnlyOriginals(repositoryRoot, { canonical, paths, repository: profile.repository }),
     workflowPaths: canonical === profile.repository ? [] : paths,
   };
 }
 
-const sourceFields = product ? { sources: {}, workflowPaths: [] } : workflowSources();
+const sourceFields = manifestFields();
 
 // A target is local when the generator's own test (parseLocalURLPath) says so. Its username and password checks add
 // nothing, since the URL standard refuses credentials without a host; one that does not parse is checked too.
@@ -263,7 +265,7 @@ export default {
   // The footer and source links read the build's release facts from FABRAIK_DOCS_FACTS.
   plugins: [
     [releaseFactsPlugin, { repository: profile.repository }],
-    sourceNotesPlugin(sourceFields, sourcePrefix),
+    sourceNotesPlugin(sourceFields, sourcePrefix, product ? PRODUCT_PROFILE_PATH : PROFILE_PATH),
     // A returned alias would be merged after '@site' and never reached, so the configuration's own alias is replaced.
     ...(external ? [() => ({
       name: 'product-drive-alias',

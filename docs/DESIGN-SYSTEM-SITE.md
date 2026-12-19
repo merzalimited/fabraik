@@ -49,9 +49,6 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   hand and reads the release notes from their folder. Its groups are Start here, The workflow guide, Install and update,
   Reference and Release notes.
   - Start here and The workflow guide start expanded; the other groups start collapsed.
-  - Where a site lists vendored skills, each takes its folder's name: one item for a lone `SKILL.md`, or a category
-    linked to it that holds the skill's other pages. Previous and Next also name a vendored skill's `SKILL.md` by its
-    folder, through a label the site adds at build time. A vendored file is never edited and may open without a heading.
   - Release notes lists the stable notes from `v0.20.0` onward, newest version first from `docs/releases` with no edit
     to the sidebar.
   - Reference lists the three reference pages in the Reference menu's order.

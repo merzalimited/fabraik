@@ -338,20 +338,18 @@ async function clientWorkflowFields(target) {
 }
 
 // A repository build from the install guide's starting profile, which keeps the release pages out and so sends no
-// workflow page; `profile` and `manifest` replace what the test varies, `extraFiles` add to the tree.
-function buildStartingSample(t, { profile, manifest = MANIFEST, extraFiles = {} }) {
+// workflow page.
+function buildStartingSample(t) {
   const { sample, target } = sampleRepository(t, {
-    '.agents/docs-site.json': `${JSON.stringify({ ...startingProfile(), documents: ['README.md', 'handbook/*.md'], ...profile }, null, 2)}\n`,
-    '.agents/factory-manifest.json': manifestText(manifest),
+    '.agents/docs-site.json': `${JSON.stringify({ ...startingProfile(), documents: ['README.md', 'handbook/*.md'] }, null, 2)}\n`,
     'handbook/guide.md': STANDALONE_GUIDE,
     '.agents/upstream/acme/zephyr-vendored/SKILL.md': SKILL,
-    ...extraFiles,
   });
   const build = runSample(sample, 'npm', ['run', 'docs:build']);
   assert.equal(build.status, 0, build.diagnostic);
   const out = path.join(target, 'docs-site/build');
   const outputFiles = siteOutputFiles(out);
-  return { target, out, outputFiles, searched: searchedBytes(out, outputFiles, pagefindFragments(out)) };
+  return { target, outputFiles, searched: searchedBytes(out, outputFiles, pagefindFragments(out)) };
 }
 
 test('a sample repository builds its own site with its own pages, links and search', { skip: noSitePackages }, (t) => {
@@ -444,7 +442,7 @@ test('a sample repository builds its own site with its own pages, links and sear
 
 test('ANTI-REGRESSION: a repository build whose profile lists only product documents publishes no workflow metadata', { skip: noSitePackages }, async (t) => {
   // Mutation: send the manifest's paths to the browser beside the sources the source notes plugin sets and this goes red.
-  const { target, outputFiles, searched } = buildStartingSample(t, { profile: {} });
+  const { target, outputFiles, searched } = buildStartingSample(t);
   assert.ok(outputFiles.includes('handbook/guide/index.html'), 'the product guide is rendered');
   const workflowStrings = [CANONICAL, ...MANIFEST.entries.map((entry) => entry.path), 'zephyr-vendored'];
   assert.deepEqual(namesIn(searched, workflowStrings), []);

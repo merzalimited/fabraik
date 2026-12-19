@@ -52,7 +52,7 @@ export const SOURCE_NOTES_PLUGIN = 'fabraik-source-notes';
 // of its page. On a repository other than the canonical one, `workflowPaths` are the manifest's paths, and a rendered page
 // among them fails the build, because only the canonical repository's site publishes the files the workflow installs.
 // The full maps stay in this closure, because the generator serialises the whole site configuration.
-export function sourceNotesPlugin({ sources, workflowPaths }, sourcePrefix) {
+export function sourceNotesPlugin({ sources, workflowPaths }, sourcePrefix, profilePath) {
   return () => ({
     name: SOURCE_NOTES_PLUGIN,
     async allContentLoaded({ allContent, actions: { setGlobalData } }) {
@@ -60,7 +60,7 @@ export function sourceNotesPlugin({ sources, workflowPaths }, sourcePrefix) {
       const docPaths = loadedVersions.flatMap((version) => version.docs.map((doc) => repositoryPath(doc.source, sourcePrefix)));
       const installed = docPaths.filter((docPath) => workflowPaths.includes(docPath));
       if (installed.length > 0) {
-        throw new Error(`.agents/docs-site.json documents selects files the Fabraik workflow installs, which only Fabraik's own site publishes: ${installed.join(', ')}; list only your own documentation`);
+        throw new Error(`${profilePath} documents selects files the Fabraik workflow installs, which only Fabraik's own site publishes: ${installed.join(', ')}; list only your own documentation`);
       }
       const moved = docPaths.filter((docPath) => Object.hasOwn(sources, docPath));
       setGlobalData({ sources: Object.fromEntries(moved.map((docPath) => [docPath, sources[docPath]])) });

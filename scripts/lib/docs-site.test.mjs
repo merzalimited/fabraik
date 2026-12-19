@@ -2429,6 +2429,3 @@ test('docs open stops before serving when the build fails, refuses an argument o
   assert.equal(scripts['docs:build'], 'node build.mjs');
   assert.equal(scripts['docs:open'], 'node open.mjs');
 });
-
-// new behaviour: the site renders the pull request template and every skill as written, with Docusaurus's own default
-// underscore excludes, no markdown preprocessor and no title the site gives the template.
