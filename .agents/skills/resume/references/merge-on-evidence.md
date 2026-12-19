@@ -39,7 +39,7 @@ other two from the level and from the card.
 
 | Reason | Holds when |
 |---|---|
-| `check` | the saved write-up shows a `Failed:` line other than `none`, an `Untested:` line other than `none`, no single valid and settled review line, or a review declaration that fails the check contract. When judging an open pull request, the published body can also hold `check`. A required check that fails or never reports also blocks the merge on GitHub. A declared check holds under [Run before merge](#run-before-merge) |
+| `check` | the saved write-up shows a `Failed:` or `Untested:` line other than `none` no approval below covers, no single valid and settled review line, or a review declaration that fails the check contract. When judging an open pull request, the published body can also hold `check`. A required check that fails or never reports also blocks the merge on GitHub. A declared check holds under [Run before merge](#run-before-merge) |
 | `screenshot` | the saved write-up shows neither "no visual change" nor a `screenshot-<n>` file in the review folder; at a run session's ready and merge, also a screenshot whose image the pull request body does not carry, as [visual.md](visual.md) says under **Attaching screenshots** |
 | `beyond-card` | the saved write-up shows a `## Not done` section other than exactly `Nothing`, which block 3, "What a yes accepts", shows |
 | `sign-off` | the saved write-up shows a review line whose tier is `sign-off` |
@@ -72,8 +72,8 @@ merge report and the queue say where only a merge's route decides: a Herdr job m
 with no leading zeros. It is settled when `raised` equals `fixed` plus `dismissed` plus `deferred` and `deferred` is 0,
 so a true finding left unfixed waits, except an upstream finding as **Repair** under "6. Verify and review" defines
 it, which no count includes; the add-on's counts must also nest as the template says, or the work waits.
-A Herdr job's verdict lifts the `deferred` hold alone, and only where the owner's approval covers that review:
-the `fabraik/owner-deferral` status on HEAD, or one carried to it, names the same deferred count and the fingerprint of the body from its one `## Review` line through its end. An approval carries from an earlier head only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
+A Herdr job's verdict lifts the `deferred` hold, and each disclosed `Failed:` or `Untested:` line's, only where the owner's approval covers them:
+the `fabraik/owner-deferral` status on HEAD, or one carried to it, names the same deferred count and the review fingerprint [A Herdr job](owner-answer.md#a-herdr-job) defines. An approval carries from an earlier head only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
 `--before-merge` and the guard require it of both the saved write-up and the published body, so a
 changed, added or dropped finding holds `check` again. Every other `check` cause holds as before.
 [The merge route](herdr-job.md#the-merge-route) gives the delivery sequence.
@@ -110,7 +110,7 @@ reads `unread` when the report cannot establish both matching saved proof and th
 
 `Untested:` names only the checks that will not have run when the pull request
 merges: a check the repository's testing strategy records the required `test` check as running is left out, and any
-other check not run is named there and holds the work. A write-up missing its `Failed:` line, its `Untested:` line, an
+other check not run is named there and holds the work under `check`. A write-up missing its `Failed:` line, its `Untested:` line, an
 `Undo:` line reading `easy` or `hard`, or its `## Not done` section, or one giving `## Review` or `## Not done` twice,
 is unreadable, never clear.
 
