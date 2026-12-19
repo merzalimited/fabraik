@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as coordinator from './coordinator.mjs';
@@ -1576,6 +1576,61 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
     }
   }
   assert.deepEqual(failed, []);
+});
+
+// existing behaviour: card #434. An enrolled project's `prepare` script may run `git config core.hooksPath`, which in a
+// linked worktree writes the clone's shared Git configuration and then fails the Home job preflight and the project sweep.
+// With npm install scripts off, a real `npm ci` in the job's worktree leaves that setting unset, so both then pass; the same
+// `npm ci` without it, in a throwaway repository, sets it. Oracle: npm's documented `ignore-scripts` behaviour, Git's shared
+// linked-worktree configuration and card #434 criteria 1 and 2. Recurring cost: two offline dependency-free npm runs on one
+// disposable Home fixture with real Git and native command doubles, one preflight, one sweep, no network.
+test('ANTI-REGRESSION: npm ci with install scripts off in an enrolled Home job worktree leaves the clone\'s hooks path unset, and the home job preflight and sweep --project then pass', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const name = 'selected';
+  const f = wakeSweepFixture(t, { local: [card], enrolled: name, homeLaunch: true, finished: true });
+  const scratch = dirname(f.launchRoot);
+  const project = JSON.stringify({ name: 'p', version: '1.0.0', scripts: { prepare: 'git config core.hooksPath .githooks || true' } });
+  const lockfile = JSON.stringify({ name: 'p', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'p', version: '1.0.0' } } });
+  const childTmp = join(scratch, 'child-tmp');
+  mkdirSync(childTmp);
+  const nodeFolder = dirname(realpathSync.native(process.execPath));
+  const npmCli = join(nodeFolder, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  assert.ok(existsSync(npmCli), 'the fixture requires npm from the running Node distribution');
+  const gitFolder = dirname(spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim());
+  // Each child's environment is built here, so the runner's own npm_config_ignore_scripts never reaches it.
+  const baseEnv = { PATH: [nodeFolder, gitFolder, '/usr/bin', '/bin'].join(':'), HOME: join(scratch, 'home'), TMPDIR: childTmp,
+    GIT_CONFIG_GLOBAL: join(scratch, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1', npm_config_offline: 'true',
+    npm_config_userconfig: join(scratch, 'npm-user-config'), npm_config_globalconfig: join(scratch, 'npm-global-config') };
+  const npmCi = (folder, env) => {
+    writeFileSync(join(folder, 'package.json'), project);
+    writeFileSync(join(folder, 'npm-shrinkwrap.json'), lockfile);
+    const done = spawnSync(process.execPath, [npmCli, 'ci'], { cwd: folder, env, encoding: 'utf8' });
+    assert.equal(done.status, 0, done.stdout + done.stderr);
+  };
+  const hooksPath = (folder) => f.git(folder, 'config', '--get', 'core.hooksPath');
+
+  // Control: without the setting, the same install in a linked worktree sets the shared hooks path of its own repository.
+  const control = join(scratch, 'control');
+  const controlJob = join(scratch, 'control-job');
+  mkdirSync(control);
+  f.git(control, 'init', '-q', '-b', 'main');
+  f.git(control, 'commit', '--allow-empty', '-qm', 'control');
+  f.git(control, 'worktree', 'add', '-q', '--detach', controlJob);
+  npmCi(controlJob, baseEnv);
+  assert.equal(hooksPath(control), '.githooks');
+
+  // The job's package files stay out of the clone's status as ignored files.
+  writeFileSync(join(f.root, '.git', 'info', 'exclude'), '/package.json\n/npm-shrinkwrap.json\n/node_modules/\n');
+  npmCi(f.checkout(card), { ...baseEnv, npm_config_ignore_scripts: 'true' });
+  assert.throws(() => hooksPath(f.root), { status: 1 });
+
+  const preflight = spawnSync(process.execPath, [join(SCRIPTS, 'resume-start.mjs'), '--home-job', name, String(card), 'claude', '--preflight-only'],
+    { cwd: f.launchRoot, env: baseEnv, encoding: 'utf8' });
+  assert.equal(preflight.status, 0, preflight.stdout + preflight.stderr);
+  const swept = wakeOutcome(f.effect(['sweep', '--project', name]));
+  assert.equal(swept.result.status, 0, swept.said);
+  assert.deepEqual(f.targets(card), wakeAbsent, swept.said);
 });
 
 // new behaviour: card #89's cleanup of an enrolled Codex job launched at its Home. The Home's project sweep reads the job's

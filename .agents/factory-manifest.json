@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "0f879b22e4d3dfbcdf01ee771f3aac30713ee09c1d15df5a21fb19b2ff39ce70"
+      "sha256": "fffbe434d9d30728fa5afb73beae8dc910456bf797246082c888dc3025cda6aa"
     },
     {
       "path": ".agents/skills/resume/references/light-code.md",
@@ -975,7 +975,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "0f879b22e4d3dfbcdf01ee771f3aac30713ee09c1d15df5a21fb19b2ff39ce70"
+      "sha256": "fffbe434d9d30728fa5afb73beae8dc910456bf797246082c888dc3025cda6aa"
     },
     {
       "path": ".claude/skills/resume/references/light-code.md",
@@ -1581,7 +1581,7 @@
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
-      "sha256": "561cffd3a65660ec7ec6b0b37f6d3c9669d2d61783c635d0554958df0d746f2a"
+      "sha256": "174c9bb82a53e378c551e409b763ce0015c554205e9bc71500b6edb950efb202"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
@@ -1817,11 +1817,11 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "b03d3d4103f2f2f9c60447e0c5b65aef8173e103e1e6b64511e35cbaec34662d"
+      "sha256": "0eccd6e988f71bd28166f17e0c60731df337d457cfb942a1cc901394abcfba70"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
-      "sha256": "6ba3182794cef2d1177885ca6d41a192395b5b78bb274167f98dbe2743c33caa"
+      "sha256": "5cbc2e90b47011e9d5bda8972c7ec7512beef6b827a66b7a27086793bfc454af"
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",
@@ -1829,7 +1829,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "8da966d3b29ed29d9029e25a82badd6d2cbe728108f2f5a0b7e66fa60afa9d0f"
+      "sha256": "33f741ea89a11d550c2a517870ce722c06acf01a94051b44131808a5695f6ae1"
     },
     {
       "path": "scripts/lib/review-result.mjs",

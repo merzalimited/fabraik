@@ -2541,14 +2541,14 @@ process.env.FAKE_HERDR_LIVE = JSON.stringify({
 const trustedHook = (sourcePath, command) => ({ source: 'project', sourcePath, eventName: 'preToolUse', matcher: null,
   handlerType: 'command', async: false, command, enabled: true, trustStatus: 'trusted' });
 // hooks/list reports the launch profile as the effective configuration, plus the reads a case injects.
-const effectiveHookList = ({ cwd, hook, extraReads = [], inheritedSet = {}, onList = () => {} }) => async (_program, flags) => {
+const effectiveHookList = ({ cwd, hook, extraReads = [], inheritedSet = {}, inherit = 'none', onList = () => {} }) => async (_program, flags) => {
   onList();
   const profile = 'fabraik_direct_review';
   const { permissions } = parse(flags.find((flag) => flag.startsWith('permissions.' + profile + '=')));
   const filesystem = { glob_scan_max_depth: null, ...permissions[profile].filesystem };
   for (const path of extraReads) filesystem[path] = 'read';
   return {
-    config: { shell_environment_policy: { inherit: 'none', set: inheritedSet },
+    config: { shell_environment_policy: { inherit, set: inheritedSet },
       default_permissions: profile, permissions: { [profile]: {
       description: null, extends: null, workspace_roots: null, filesystem,
       network: { enabled: false, proxy_url: null }, credentials: null,
@@ -2823,10 +2823,17 @@ const cases = [
   { entrypoint: 'absent' }, { entrypoint: 'stale' }, { extraRead: true }, { staleAdapter: true },
   { inheritedSet: { FAKE_REVIEW_ONLY_CREDENTIAL: ${JSON.stringify(credentialValue)} } }, { executableHook: false },
   { missingFailurePolicy: true }, { editedCharter: true }, { nestedSqlite: true }, { nativeRead: true },
-  { sharedHome: true }, { missingReceipt: true }, { renamedSupplemental: true }, { unknownSeat: true }, { mispairedSeat: true },
+  { sharedHome: true },
+  { inheritedSet: { npm_config_ignore_scripts: 'true' } },
+  { inheritedSet: { npm_config_ignore_scripts: 'true', PATH: '/tmp' } },
+  { inheritedSet: { npm_config_ignore_scripts: 'false' } },
+  { inheritedSet: { npm_config_ignore_scripts: true } },
+  { inheritedSet: { NPM_CONFIG_IGNORE_SCRIPTS: 'true' } },
+  { inheritedSet: { npm_config_ignore_scripts: 'true' }, inherit: 'all' },
+  { missingReceipt: true }, { renamedSupplemental: true }, { unknownSeat: true }, { mispairedSeat: true },
 ];
 for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, entrypoint, extraRead, staleAdapter,
-  inheritedSet = {}, executableHook = true, missingFailurePolicy, editedCharter, nestedSqlite, nativeRead, sharedHome, renamedSupplemental, unknownSeat, mispairedSeat } of cases) {
+  inheritedSet = {}, inherit, executableHook = true, missingFailurePolicy, editedCharter, nestedSqlite, nativeRead, sharedHome, renamedSupplemental, unknownSeat, mispairedSeat } of cases) {
   if (missingReceipt) rmSync(receiptPath);
   if (entrypoint === 'absent') rmSync(integrationEntrypoint);
   if (entrypoint === 'stale') {
@@ -2871,7 +2878,7 @@ for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, e
     const prepared = await prepareDirectReviewer({ ...input, seat, dir: renamedSupplemental ? 'supplemental' : mispairedSeat ? 'light' : 'primary',
       requested: { ...input.requested, ...settings } }, {
       readBinding: async () => binding,
-      listHooks: effectiveHookList({ cwd, hook: { ...hook, ...hookChanges }, inheritedSet, onList: () => hookLists++,
+      listHooks: effectiveHookList({ cwd, hook: { ...hook, ...hookChanges }, inheritedSet, inherit, onList: () => hookLists++,
         extraReads: [...(extraRead ? [foreignReadable] : []), ...(nativeRead ? [codexHome] : [])] }),
       listMcp(_program, flags) {
         inventories.push([...flags]);
@@ -2927,7 +2934,9 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
   const { outcomes, pair } = JSON.parse(result.stdout);
   const [accepted, disabled, untrusted, enabledConnector, wrongModel, wrongEffort, absentEntrypoint, staleEntrypoint,
     extraPermission, staleAdapter, inheritedEnvironment, failedProbe, missingFailurePolicy, editedCharter, nestedSqlite,
-    nativePermission, sharedHome, missingReceipt, renamedSupplemental, unknownSeat, mispairedSeat] = outcomes;
+    nativePermission, sharedHome,
+    npmIgnoreScripts, npmBesideOther, npmFalse, npmBoolean, npmUppercase, npmInheritAll,
+    missingReceipt, renamedSupplemental, unknownSeat, mispairedSeat] = outcomes;
   assert.equal(accepted.cause, null, `Trusted enabled hook with disabled connectors was refused: ${accepted.cause}`);
   assert.equal(accepted.admitted, true);
   const disableArgument = 'mcp_servers={"fixture-connector"={enabled=false}}';
@@ -2957,6 +2966,16 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
     assert.equal(inheritedEnvironment.admitted, false, 'an effective shell policy with a set value must refuse before launch');
     assert.match(inheritedEnvironment.cause ?? '', /\beffective\b.*\bshell\b.*\bpolicy\b/i);
     assert.deepEqual(inheritedEnvironment.hookProbes, []);
+  });
+  // new behaviour
+  await t.test('434 ANTI-REGRESSION: the direct reviewer admits an effective shell policy whose only set is npm_config_ignore_scripts = "true", and refuses any other set', () => {
+    assert.equal(npmIgnoreScripts.cause, null);
+    assert.equal(npmIgnoreScripts.admitted, true);
+    for (const refused of [npmBesideOther, npmFalse, npmBoolean, npmUppercase, npmInheritAll]) {
+      assert.equal(refused.admitted, false);
+      assert.match(refused.cause ?? '', /\beffective\b.*\bshell\b.*\bpolicy\b/i);
+      assert.deepEqual(refused.hookProbes, []);
+    }
   });
   await t.test('requires an executable hook after verifying the profile and hook trust', () => {
     assert.equal(failedProbe.admitted, false, 'a trusted but non-executable hook must refuse before launch');
