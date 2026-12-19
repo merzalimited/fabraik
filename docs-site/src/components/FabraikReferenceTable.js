@@ -4,7 +4,7 @@ import { RELEASE_FACTS_PLUGIN, displayFacts } from '../../build-facts.mjs';
 
 const h = React.createElement;
 
-// A file's link to its source at the build, as the rule-source banner links one. `sources` is the page's map from an
+// A file's link to its source at the build, as each page's source line links one. `sources` is the page's map from an
 // installed path to the original the link must reach instead.
 export function SourceLink({ path, sources }) {
   const originals = displayFacts(/** @type {import('../../build-facts.mjs').ReleaseFacts} */ (usePluginData(RELEASE_FACTS_PLUGIN))).sources;

@@ -49,9 +49,6 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   hand and reads the release notes from their folder. Its groups are Start here, The workflow guide, Install and update,
   Reference and Release notes.
   - Start here and The workflow guide start expanded; the other groups start collapsed.
-  - Where a site lists vendored skills, each takes its folder's name: one item for a lone `SKILL.md`, or a category
-    linked to it that holds the skill's other pages. Previous and Next also name a vendored skill's `SKILL.md` by its
-    folder, through a label the site adds at build time. A vendored file is never edited and may open without a heading.
   - Release notes lists the stable notes from `v0.20.0` onward, newest version first from `docs/releases` with no edit
     to the sidebar.
   - Reference lists the three reference pages in the Reference menu's order.
@@ -107,21 +104,9 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   `docs/brand/favicon.svg`. The head tags and the logo use five of its files: `favicon.svg`, `favicon-light-32.png`,
   `icon-180.png`, `logo-on-light.svg` and `logo-on-dark.svg`. The site config test checks that each of these names a
   file in `docs/brand/`. The folder owns the artwork and its rules.
-- On a site whose profile names `agentsNoteGroups`, one rule-source banner opens every page of those groups, before its
-  title and after the release notice a main build shows, and no other page. Fabraik's profile names none, so none of
-  its pages shows the banner. The docs site test fails when the banner would open a page outside those groups or miss
-  one inside them. It names the paths agents read the page from, each followed by
-  its runtime in parentheses where there are two, and the original to edit. Each path links to its file on GitHub as
-  it was at the build. On a release site that is the release tag, and otherwise the build's commit. The banner has no
-  label and no icon. It uses:
-  - `panel` background, a `checkpoint-rule` left rule in `checkpoint`, and `radius`;
-  - `ink` text at `text-small`, with paths in `font-code`;
-  - `space-3` vertical and `space-4` horizontal padding, `space-6` bottom margin, and its two paragraphs `space-1`
-    apart;
-  - the `link` colour for links, which show the site-wide focus outline.
-- Every other document page ends with one source line after its text and before Previous and Next: "This page’s source
-  file is {path}." A vendored skill page, whose banner links no file, shows that line too. The path is in `font-code` at
-  the line's size and links to its file on GitHub at the banner's release tag or commit. It uses:
+- Every document page ends with one source line after its text and before Previous and Next: "This page’s source file
+  is {path}." The path is in `font-code` at the line's size and links to its file on GitHub as it was at the build: on
+  a release site that is the release tag, and otherwise the build's commit. It uses:
   - `muted` text at `text-small`, with no background, rule, label or icon;
   - `space-8` above it and no margin below;
   - an underlined link in `link`, which shows the site-wide focus outline;
@@ -160,7 +145,7 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   release that has its own documentation site." It links "The Releases menu" to the Releases disclosure. Otherwise it
   reads "No release has its own documentation site yet." Search leaves the notice out of its index. The notice has no
   label, icon or bold text. It uses:
-  - a `border` outline in `checkpoint`, `radius` and no fill, so it reads apart from the rule-source banner;
+  - a `border` outline in `checkpoint`, `radius` and no fill;
   - `ink` text at `text-small` with the body line height;
   - `space-3` vertical and `space-4` horizontal padding, and a `space-4` bottom margin;
   - underlined links in `link`, which show the site-wide focus outline.
@@ -190,7 +175,7 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   - The current site's entry uses `aria-current="true"`, bold ink and panel background.
   - Links show the site-wide focus outline.
 - Each reference page is a document page in the layout above. It opens with a sentence naming its defining file,
-  linked at the same release tag or commit the banner uses, then shows one table under each h2 section: one per runtime
+  linked at the build's release tag or commit, then shows one table under each h2 section: one per runtime
   on What ships and Seat models, and Keys on Settings keys. Header cells use `panel` background and carry
   `scope="col"`, and each table takes keyboard focus like a markdown table.
 - The landing page is the README, styled on the site only through the `docs-doc-id-README` class the generator sets

@@ -1,5 +1,5 @@
 // The one reader of a repository's documentation-site profile: the site's name and address, its brand files, the documents
-// it renders and its sidebar. Workflow profiles also name the groups whose pages carry notes for agents.
+// it renders and its sidebar.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -7,10 +7,9 @@ import { validReleaseTag } from './releases.mjs';
 import { sourceOnlyOriginals } from './rule-source.mjs';
 
 export const PROFILE_PATH = '.agents/docs-site.json';
-const PRODUCT_PROFILE_PATH = 'docs-site.json';
+export const PRODUCT_PROFILE_PATH = 'docs-site.json';
 
 const PRODUCT_KEYS = ['title', 'url', 'repository', 'brand', 'documents', 'sidebar'];
-const WORKFLOW_KEYS = [...PRODUCT_KEYS, 'agentsNoteGroups'];
 const ICON_RELS = ['icon', 'apple-touch-icon'];
 
 function isProductSite(siteDir) {
@@ -170,7 +169,8 @@ function checkReleasesWithoutSite(refuse, entries) {
 }
 
 /**
- * Parses a site profile; a workflow profile may also hold `releasesWithoutSite`, a list of `{ tag, reason }`.
+ * Parses a site profile; a workflow profile may also hold `releasesWithoutSite`, a list of `{ tag, reason }`, and a
+ * retired key only absent or empty, so a profile written before its retirement still builds.
  */
 export function parseSiteProfile(text, { product = false } = {}) {
   const refuse = profileRefusal(product ? PRODUCT_PROFILE_PATH : PROFILE_PATH);
@@ -181,7 +181,7 @@ export function parseSiteProfile(text, { product = false } = {}) {
     refuse('file', `is not JSON: ${/** @type {Error} */ (error).message}`);
   }
   if (!isObject(profile)) refuse('file', 'is not one JSON object');
-  checkKeys(refuse, profile, 'file', product ? PRODUCT_KEYS : WORKFLOW_KEYS, product ? [] : ['releasesWithoutSite']);
+  checkKeys(refuse, profile, 'file', PRODUCT_KEYS, product ? [] : ['releasesWithoutSite', 'agentsNoteGroups']);
   if (!isText(profile.title)) refuse('title', 'is not a non-empty string');
   checkUrl(refuse, profile.url);
   checkRepository(refuse, profile.repository);
@@ -191,10 +191,9 @@ export function parseSiteProfile(text, { product = false } = {}) {
   walkSidebar(refuse, profile.sidebar, 'sidebar', (item, at) => checkSidebarItem(refuse, item, at));
   if (product) return profile;
   if (profile.releasesWithoutSite !== undefined) checkReleasesWithoutSite(refuse, profile.releasesWithoutSite);
-  const topLabels = profile.sidebar.filter((item) => isObject(item) && item.type === 'category').map((item) => item.label);
-  checkDistinctList(refuse, profile.agentsNoteGroups, 'agentsNoteGroups', (group, field) => {
-    if (!topLabels.includes(group)) refuse(field, 'is not the label of a top-level category of the sidebar');
-  });
+  if (profile.agentsNoteGroups !== undefined && !(Array.isArray(profile.agentsNoteGroups) && profile.agentsNoteGroups.length === 0)) {
+    refuse('agentsNoteGroups', 'is retired: the site renders only your own documentation and no page carries a note for agents; remove the key');
+  }
   return profile;
 }
 
@@ -292,6 +291,13 @@ export function readSiteProfile(root, { product = false } = {}) {
 export function readSourceOnlyOriginals(root, { canonical, paths, repository }) {
   if (canonical !== repository) return {};
   return sourceOnlyOriginals(paths, committedFiles(root));
+}
+
+/** The text of the Fabraik manifest a product root holds, read only where it resolves to a file inside the root; null where it holds none. */
+export function readProductManifest(root) {
+  // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, the root the containment check resolves under
+  const manifest = resolveInside(realpathSync(root), '.agents/factory-manifest.json', isFile);
+  return manifest === null ? null : readFileSync(manifest, 'utf8');
 }
 
 /** The repository path of every file in the commit checked out at `root`. */

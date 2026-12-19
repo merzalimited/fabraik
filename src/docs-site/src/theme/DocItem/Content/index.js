@@ -16,7 +16,8 @@ export default function ContentWrapper(props) {
   const { metadata } = useDoc();
   const { siteConfig } = useDocusaurusContext();
   const originals = displayFacts(/** @type {import('../../../../build-facts.mjs').ReleaseFacts} */ (usePluginData(RELEASE_FACTS_PLUGIN))).sources;
-  const [banner, content, sourceLine] = sourceNoteElements(React, { docPath: repositoryPath(metadata.source, /** @type {string} */ (siteConfig.customFields?.sourcePrefix)), fields: usePluginData(SOURCE_NOTES_PLUGIN), originals, content: h(Content, props) });
+  const { sources } = /** @type {{ sources: Record<string, string> }} */ (usePluginData(SOURCE_NOTES_PLUGIN));
+  const [content, sourceLine] = sourceNoteElements(React, { docPath: repositoryPath(metadata.source, /** @type {string} */ (siteConfig.customFields?.sourcePrefix)), sources, originals, content: h(Content, props) });
   return h(
     React.Fragment,
     null,
@@ -25,7 +26,6 @@ export default function ContentWrapper(props) {
       'div',
       { 'data-pagefind-body': '' },
       h('span', { id: 'pageTop', className: 'search-section-start', 'data-pagefind-title': metadata.title }),
-      banner,
       content,
     ),
     sourceLine,

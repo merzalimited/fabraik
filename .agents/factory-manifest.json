@@ -427,7 +427,7 @@
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
-      "sha256": "de24dbb8f8c4ba258a0ffca439a57e9f71ded8e6ef518c4657000e2075192f72"
+      "sha256": "3f383951535572d356c8801e85b8ed9ce63a67935c8abd971f434e713013ee67"
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
@@ -1103,7 +1103,7 @@
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
-      "sha256": "de24dbb8f8c4ba258a0ffca439a57e9f71ded8e6ef518c4657000e2075192f72"
+      "sha256": "3f383951535572d356c8801e85b8ed9ce63a67935c8abd971f434e713013ee67"
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
@@ -1279,7 +1279,7 @@
     },
     {
       "path": "docs-site/build-facts.mjs",
-      "sha256": "e3f787b70492ff663bdcaadcd0e90be980659a9289f42dc332c7df7e6fdca2cd"
+      "sha256": "9db5b1f106018de64b991be4eca6f2826eecd0798b28245d22d8a1d92e7282e1"
     },
     {
       "path": "docs-site/build-releases.mjs",
@@ -1291,7 +1291,7 @@
     },
     {
       "path": "docs-site/docusaurus.config.mjs",
-      "sha256": "370865bdc7cee0398c1021732923fa897110b1e247542ac2a1e957010632fdfe"
+      "sha256": "3c0a6a9d90fc4d577d196fd96278d993f484cd54f7b2f9ea8c773e01abdcc3e1"
     },
     {
       "path": "docs-site/open.mjs",
@@ -1323,7 +1323,7 @@
     },
     {
       "path": "docs-site/rule-source.mjs",
-      "sha256": "357d81d52ea6d71dc18f56682526b45f02078caacb7b8ef2c9053f08c72fd5dc"
+      "sha256": "0f673c21a20a99dd2575c81247ea9c77ae818200921d407d25501a05e3aded18"
     },
     {
       "path": "docs-site/search.mjs",
@@ -1335,15 +1335,15 @@
     },
     {
       "path": "docs-site/sidebar-places.mjs",
-      "sha256": "7e9edfbf7339f340e115020b5b217093622fb355d812e6ba5b5cc14aacf3c1f5"
+      "sha256": "04b3e8a28a44fd8b917778c48fab12f625f147302c4763dc4384514f7ef04b83"
     },
     {
       "path": "docs-site/sidebars.mjs",
-      "sha256": "156c566b58bafbef0afddb79b76e93c693984b4c70c259c9070722b85f1e20e5"
+      "sha256": "56311eeb1f4ac19ea9bc53f661e9655450c6233ddeda5f46e7b59e871d93c022"
     },
     {
       "path": "docs-site/site-profile.mjs",
-      "sha256": "a7016d4985e4218884a6d46dd6a84b0fb4770e10554c0c9b8865d76b424095bc"
+      "sha256": "ddcb322d39eccd08bb7245dfa8cea91b66550428375afb4455dda5f034f130db"
     },
     {
       "path": "docs-site/src/components/ReleaseNotice.js",
@@ -1351,11 +1351,11 @@
     },
     {
       "path": "docs-site/src/css/custom.css",
-      "sha256": "318531d9e9de78a9f37fa1e0a9256343bd5dab9d60f4bba6afadf2c5e2c730c6"
+      "sha256": "32f2b0b2d5d4fa6e7245646ee975685609eaecdbc54e62e11066caac29208722"
     },
     {
       "path": "docs-site/src/theme/DocItem/Content/index.js",
-      "sha256": "6ce7892f0f7e3643e89d71b5b798ec92a3fc96bd7cb1516733b30111aa096223"
+      "sha256": "5733c63e8909d6831fd58d6aa795566c841e52b220d0541e62c5bcaea166cb9d"
     },
     {
       "path": "docs-site/src/theme/Footer/index.js",

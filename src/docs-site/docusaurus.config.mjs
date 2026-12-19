@@ -1,49 +1,32 @@
 // Renders the repository's own documents in place: one docs instance rooted at the repository, or at the product root
 // siteSource names, so relative links between folders resolve natively, and every broken link, Markdown link or anchor
 // fails the build.
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { displayFacts, parseFacts, releaseFactsPlugin } from './build-facts.mjs';
-import { agentsNotePlaces, sharedFilesFrom, sourceNotesPlugin } from './rule-source.mjs';
-import { brandHref, checkProductDocuments, committedFiles, readSiteProfile, readSourceOnlyOriginals, siteSource, withProductDriveAlias } from './site-profile.mjs';
-import sidebars from './sidebars.mjs';
+import { sharedFilesFrom, sourceNotesPlugin } from './rule-source.mjs';
+import { PRODUCT_PROFILE_PATH, PROFILE_PATH, brandHref, checkProductDocuments, committedFiles, readProductManifest, readSiteProfile, readSourceOnlyOriginals, siteSource, withProductDriveAlias } from './site-profile.mjs';
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
 const { root: repositoryRoot, product, external } = siteSource(siteDir);
 const profile = readSiteProfile(repositoryRoot, { product });
 
-function workflowFields() {
-  // Docusaurus loads this config synchronously, and the standalone package has no workflow settings reader.
-  const { treeSettings } = /** @type {typeof import('../scripts/lib/runtimes.mjs')} */ (createRequire(import.meta.url)('../scripts/lib/runtimes.mjs'));
-  const manifestText = readFileSync(new URL('../.agents/factory-manifest.json', import.meta.url), 'utf8');
-  const { canonical, paths: sharedPaths } = sharedFilesFrom(manifestText);
-  const upstream = new URL('../.agents/upstream/', import.meta.url);
-  // Skill folders under any upstream repository folder are vendored: replaced whole, never edited.
-  const vendoredSkills = readdirSync(upstream, { withFileTypes: true })
-    .filter((repository) => repository.isDirectory())
-    .flatMap((repository) => readdirSync(new URL(`${repository.name}/`, upstream), { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
-  const { runtimes } = treeSettings(repositoryRoot);
+// The source-only originals of the shared files (the workflow route only) and, on a repository other than the canonical
+// one, the manifest's paths, which its site must not render. A product root holds a manifest only if it installs the
+// workflow, and one with none has nothing to refuse.
+function manifestFields() {
+  const manifestText = product ? readProductManifest(repositoryRoot) : readFileSync(new URL('../.agents/factory-manifest.json', import.meta.url), 'utf8');
+  if (manifestText === null) return { sources: {}, workflowPaths: [] };
+  const { canonical, paths } = sharedFilesFrom(manifestText);
   return {
-    sharedPaths,
-    vendoredSkills,
-    runtimes,
-    installed: canonical !== profile.repository,
-    sharedFrom: canonical === profile.repository ? null : canonical,
-    agentsNotePlaces: agentsNotePlaces(sidebars.documents, profile.agentsNoteGroups),
-    sources: readSourceOnlyOriginals(repositoryRoot, { canonical, paths: sharedPaths, repository: profile.repository }),
+    sources: product ? {} : readSourceOnlyOriginals(repositoryRoot, { canonical, paths, repository: profile.repository }),
+    workflowPaths: canonical === profile.repository ? [] : paths,
   };
 }
 
-const sourceFields = product
-  ? { sharedPaths: [], vendoredSkills: [], runtimes: [], installed: false, sharedFrom: null, agentsNotePlaces: { ids: [], folders: [] }, sources: {} }
-  : workflowFields();
-// Each vendored skill's SKILL.md, by absolute path, to its folder name, which Previous and Next show as the sidebar does:
-// a vendored SKILL.md may open without a heading, and the generator would then title it "SKILL".
-const vendoredSkillPages = new Map(sourceFields.vendoredSkills.map((name) => [path.join(repositoryRoot, '.agents/skills', name, 'SKILL.md'), name]));
+const sourceFields = manifestFields();
 
 // A target is local when the generator's own test (parseLocalURLPath) says so. Its username and password checks add
 // nothing, since the URL standard refuses credentials without a host; one that does not parse is checked too.
@@ -158,25 +141,6 @@ function refuseNonYamlFrontMatter(file, text) {
   }
 }
 
-// Names each skill by its folder, since many skill pages share the title "SKILL": a folder holding only SKILL.md is
-// one item, and a folder with more pages is a category linked to SKILL.md. Other folders keep the default items. A
-// folder the default generator already linked (its README, index or folder-named page) or one without SKILL.md throws.
-async function sidebarItemsGenerator({ defaultSidebarItemsGenerator, ...args }) {
-  const items = await defaultSidebarItemsGenerator(args);
-  if (product || args.item.dirName !== '.agents/skills') return items;
-  return items.map((category) => {
-    const skill = category.items.find((item) => item.type === 'doc' && item.id.endsWith('/SKILL'));
-    if (!skill) throw new Error(`The skill folder "${category.label}" has no SKILL.md; add it.`);
-    if (category.link) {
-      throw new Error(`The skill folder "${category.label}" already links to a page, which this sidebar would replace; rename that page.`);
-    }
-    const label = skill.id.split('/').at(-2);
-    const pages = category.items.filter((item) => item !== skill);
-    if (pages.length === 0) return { type: 'doc', id: skill.id, label };
-    return { ...category, label, link: { type: 'doc', id: skill.id }, items: pages };
-  });
-}
-
 // The code colours are prism-react-renderer 2.4.1's vsLight and oceanicNext, written here so the workflow config loads
 // without site packages. Two values differ, to keep 4.5:1: vsLight's attr-name red is #ee0000, not rgb(255, 0, 0), and oceanicNext's
 // namespace opacity of 0.7 is removed.
@@ -226,7 +190,6 @@ const codeDark = {
  *     exclude: string[],
  *     beforeDefaultRemarkPlugins: Array<() => (tree: object, file: { path: string }) => void>,
  *     remarkPlugins: unknown,
- *     sidebarItemsGenerator: (args: { item: { type: string, dirName: string }, defaultSidebarItemsGenerator: (args: { item: { dirName: string } }) => Promise<unknown[]> }) => Promise<unknown[]>,
  *   } & Record<string, unknown>,
  *   pages: boolean,
  *   theme: { customCss: string },
@@ -241,7 +204,6 @@ const docsPreset = [
       path: external ? repositoryRoot : '..',
       routeBasePath: '/',
       sidebarPath: './sidebars.mjs',
-      sidebarItemsGenerator,
       beforeDefaultRemarkPlugins: product ? [refuseLoaderMarks] : [refuseLoaderMarks, linkUnrenderedToGitHub],
       remarkPlugins: [colorSwatches],
       include: profile.documents,
@@ -266,7 +228,7 @@ export default {
   title: profile.title,
   url: profile.url,
   baseUrl: '/',
-  // Read by the content wrapper in src/theme/DocItem/Content: the mode places the workflow release notice, and sourcePrefix, the start Docusaurus gives every rendered document's source, is stripped to get its repository path. The source notes plugin gives the browser only the workflow fields the agents notes on rendered pages use.
+  // Read by the content wrapper in src/theme/DocItem/Content: the mode places the workflow release notice, and sourcePrefix, the start Docusaurus gives every rendered document's source, is stripped to get its repository path. The source notes plugin gives the browser only the source-only originals of the rendered pages.
   customFields: {
     mode: product ? 'product' : 'workflow',
     sourcePrefix,
@@ -288,8 +250,7 @@ export default {
     mermaid: true,
     hooks: { onBrokenMarkdownLinks: 'throw' },
     // A document's own front matter can switch its page to MDX (`mdx.format`) or name a file the build loads (`image`),
-    // and documents reach main without review, so the site keeps only the two keys it uses and sets a vendored skill's
-    // pagination label itself.
+    // and documents reach main without review, so the site keeps only the two keys it uses.
     parseFrontMatter: async (params) => {
       refuseNonYamlFrontMatter(params.filePath, params.fileContent);
       const result = await params.defaultParseFrontMatter(params);
@@ -297,8 +258,6 @@ export default {
       const frontMatter = {};
       if (typeof title === 'string') frontMatter.title = title;
       if (typeof description === 'string') frontMatter.description = description;
-      const skill = vendoredSkillPages.get(path.resolve(params.filePath));
-      if (skill !== undefined) frontMatter.pagination_label = skill;
       return { ...result, frontMatter };
     },
   },
@@ -306,7 +265,7 @@ export default {
   // The footer and source links read the build's release facts from FABRAIK_DOCS_FACTS.
   plugins: [
     [releaseFactsPlugin, { repository: profile.repository }],
-    sourceNotesPlugin(sourceFields, sourcePrefix),
+    sourceNotesPlugin(sourceFields, sourcePrefix, product ? PRODUCT_PROFILE_PATH : PROFILE_PATH),
     // A returned alias would be merged after '@site' and never reached, so the configuration's own alias is replaced.
     ...(external ? [() => ({
       name: 'product-drive-alias',

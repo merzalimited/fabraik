@@ -5,7 +5,9 @@ description: Open your docs site on your computer, or build it on each push to m
 # Open or publish your docs site
 
 Open your repository's docs site on your computer, or build it on each push to `main` and publish it on a host you
-choose. For a standalone product site, follow [Set up a standalone site](#set-up-a-standalone-site).
+choose. The site builds and publishes only your own product documentation: Fabraik’s guides and reference pages
+appear only on Fabraik’s own site, and a build refuses to publish the skills, charters and other files the Fabraik
+workflow installs in your repository. For a standalone product site, follow [Set up a standalone site](#set-up-a-standalone-site).
 To build on each push without committing a builder, follow
 [Build on push with the central workflow](#build-on-push-with-the-central-workflow). With the Fabraik workflow, your
 settings file's `docsSite` key chooses the mode. `local` installs the site.
@@ -149,16 +151,14 @@ builder from the Fabraik commit you pin, and keeps the result as the build outpu
      "sidebar": [
        { "type": "category", "label": "Start", "collapsed": false, "items": [{ "type": "doc", "id": "README", "label": "Widgets" }, "handbook/guide"] },
        { "type": "unplaced", "dirName": "handbook", "label": "More pages" }
-     ],
-     "agentsNoteGroups": []
+     ]
    }
    ```
 
    Replace each value with your repository's own, and keep every key. Before you build, create the files the profile
    names: `README.md` and `handbook/guide.md`, which the Start group lists, and the brand folder `handbook/brand`,
-   holding the logo and icon file `mark 1.svg`. The profile selects your product Markdown. Fabraik’s guides and
-   reference pages belong to Fabraik’s own site. A legacy profile remains unchanged; missing retired navigation targets
-   are omitted, while a customer-authored page at an old address can still render.
+   holding the logo and icon file `mark 1.svg`. The profile selects your product Markdown. List only
+   your product’s own pages in `documents`.
 
    The build links a repository file that `documents` leaves out to its copy on GitHub at the build's commit or release tag, and stops at a link to a file that does not exist there. [The site profile](DOCS-SITE.md#the-site-profile) says what each key holds and what the
    build refuses.
