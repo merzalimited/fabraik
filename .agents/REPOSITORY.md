@@ -21,11 +21,11 @@ the owner's GitHub access can search, excluding both canonical repositories, and
 every listed repository, and add missing adopters before filing cards. Treat unavailable or truncated search results
 as incomplete.
 
-Before filing those cards, run the release as a canary on the owner's live Home with Herdr on: a separately approved
-update job, as [Update the workflow](../docs/INSTALL-UPDATE.md) says, with its drain and activation steps. After
-activation, take one coordinated project with a job through
-[its root update](skills/resume/references/herdr-home.md). File the cards only once that root update has completed;
-a hold is not a pass, and is cleared as that page says before the canary is run again.
+Before moving the release update cards to `Ready`, run the release as a canary on the owner's live Home with Herdr on: a
+separately approved update job, as [Update the workflow](../docs/INSTALL-UPDATE.md) says, with its drain and activation
+steps. After activation, take one coordinated project with a job through
+[its root update](skills/resume/references/herdr-home.md). Move the cards to `Ready` only once that root update has
+completed; a hold is not a pass, and is cleared as that page says before the canary is run again.
 
 File a release update card in every listed repository using the existing [to-tickets](skills/to-tickets/SKILL.md)
 checks, reusing a matching card. Each adopter's own workflow governs applying it; the named-release procedure is in

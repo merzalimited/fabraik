@@ -218,7 +218,7 @@ export function installBaseline(t, kase) {
     mkdirSync(clone, { recursive: true });
     runSampleGit(sample, 'init', '--quiet', clone);
     runSampleGit(sample, '-C', clone, 'remote', 'add', 'origin', CUSTOMER_ORIGIN);
-    write(target, '.agents/home-projects.json', JSON.stringify({ projects: [{ name: 'widgets', path: clone, repository: 'octocat/widgets', repositoryId: 'R_kgDOwidgets', board: { tracker: 'github', owner: 'octocat', project: 7 }, coordinated: true }] }));
+    write(target, '.agents/home-projects.json', JSON.stringify({ projects: [{ name: 'widgets', path: clone, repository: 'octocat/widgets', repositoryId: 'R_kgDOwidgets', board: { tracker: 'github', owner: 'octocat', project: 17 }, coordinated: true }] }));
   } else {
     write(target, 'AGENTS.md', MANUAL);
     for (const [path, text] of Object.entries(HOSTILE_FILES)) if (path !== '.agents/home-projects.json') write(target, path, text);
@@ -391,7 +391,7 @@ export async function assertReleaseUpgrade(t, kase) {
       assert.deepEqual(args, ['api', 'users/octocat', '--jq', '.type']);
       return 'Organization';
     };
-    assert.deepEqual(project.readBoard(gh), { owner: 'octocat', ownerType: 'organization', project: 7, repository: 'widgets' });
+    assert.deepEqual(project.readBoard(gh), { owner: 'octocat', ownerType: 'organization', project: 17, repository: 'widgets' });
   }
 
   runSampleGit(sample, 'add', '--all');
