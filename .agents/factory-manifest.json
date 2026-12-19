@@ -1821,7 +1821,7 @@
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
-      "sha256": "314ed02a16dae48e656c13842eff9a10f15eba7a35522733c6198082b6dd80bc"
+      "sha256": "5cbc2e90b47011e9d5bda8972c7ec7512beef6b827a66b7a27086793bfc454af"
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",

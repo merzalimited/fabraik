@@ -806,7 +806,7 @@ function observeHomeStartup(spec) {
       };
       const read = preflightGitRead(args, [spec.home, spec.clone, spec.target])
         || (folder === spec.clone && same(command, ['rev-parse', '--verify', spec.commit + '^{commit}']))
-        || (folder === spec.clone && same(command, ['ls-tree', '--full-tree', '--format=%(objectmode)', spec.commit, '--', 'package.json']))
+        || (folder === spec.clone && same(command, ['ls-tree', '-r', '--full-tree', '--name-only', '-z', spec.commit]))
         || (folder === spec.target && [
           ['symbolic-ref', '--quiet', 'HEAD'], ['rev-parse', '--verify', 'HEAD^{commit}'], ['ls-tree', '-r', '-z', 'HEAD'],
         ].some((expected) => same(command, expected)));
@@ -1542,6 +1542,39 @@ test('ANTI-REGRESSION: home startup refuses an enrolled job whose environment le
     assert.ok(result.stderr.includes(message), name + '\n' + result.said);
     assert.equal(existsSync(target), false, name + ': worktree exists\n' + result.said);
   }
+  const ready = start({ npm_config_ignore_scripts: 'true' });
+  assert.equal(ready.status, 0, ready.said);
+  assert.equal(ready.stderr, '', ready.said);
+  assert.ok(ready.stdout.includes('home startup ready: ' + target + '\n'), ready.said);
+  assert.deepEqual(ready.calls.filter(({ kind }) => kind === 'blocked'), [], ready.said);
+});
+
+test('ANTI-REGRESSION: home startup refuses an enrolled job whose only package.json is in a subfolder, and starts it with install scripts off', (t) => { // new behaviour
+  const f = fullHomeFixture(t, { 'frontend/package.json': manifest('fixture-frontend') });
+  const clone = join(f.home, 'projects', 'example');
+  mkdirSync(dirname(clone));
+  renameSync(f.checkout, clone);
+  writeFileSync(join(f.home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{
+    name: 'example', path: clone, repository: 'example/workflow', repositoryId: 'R_example',
+    board: { tracker: 'github', owner: 'example', project: 2 }, coordinated: true,
+  }] }));
+  writeFileSync(join(f.home, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"runtimes":["claude","codex"]}\n');
+  f.git(f.home, 'add', '--', '.agents/factory-settings.json');
+  f.git(f.home, ...COMMIT, '-m', 'home settings');
+  f.git(f.home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const homeMain = f.git(f.home, 'rev-parse', 'refs/remotes/origin/main').trim();
+  const target = join(f.home, 'worktrees', 'example', 'job-23');
+  const add = ['-c', 'core.hooksPath=' + join(target, '.git', 'hooks'), '-c', 'hook.reference-transaction.enabled=false',
+    'worktree', 'add', '--no-checkout', '--no-track', '-b', 'job/23', '--', target, f.commit];
+  const start = (inputEnv) => f.start('codex', { clone, target, add, homeMain, inputEnv: { FABRAIK_COORDINATED_JOB: '1', ...inputEnv } });
+  const message = "npm_config_ignore_scripts is not true in this job's environment, so npm could run the project's prepare script and set core.hooksPath in "
+    + clone + `; add "env": {"npm_config_ignore_scripts": "true"} to the Home's .claude/settings.local.json (Claude Code), or land `
+    + `shell_environment_policy.set = { npm_config_ignore_scripts = "true" } in the Home's .codex/config.toml through a Home pull request (Codex), then start a new session`;
+  const refused = start({});
+  assert.notEqual(refused.status, 0, refused.said);
+  assert.match(refused.stderr, /stopped at [^\n]*job environment/, refused.said);
+  assert.ok(refused.stderr.includes(message), refused.said);
+  assert.equal(existsSync(target), false, 'worktree exists\n' + refused.said);
   const ready = start({ npm_config_ignore_scripts: 'true' });
   assert.equal(ready.status, 0, ready.said);
   assert.equal(ready.stderr, '', ready.said);
