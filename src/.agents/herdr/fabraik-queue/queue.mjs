@@ -33,7 +33,9 @@
 //                                                close the Chief delegation window, or print whether one is open
 //   node queue.mjs delegate check <terminal> --home <dir>
 //                                                print the open window and the Class-B ask waiting in `<terminal>` for the
-//                                                Coordinator to forward to Chief, once the window's Chief is proved
+//                                                Coordinator to forward to Chief, once the window's Chief is proved and
+//                                                where, under the write lock, the audit holds the window's opening and its
+//                                                job's decisions stay within the window's cap
 //   node queue.mjs delegate digest [<window>] --home <dir>
 //                                                print the newest Chief delegation window, or `<window>`, with each Chief
 //                                                answer it audited and what the runtime's own receipt proves of its delivery
@@ -151,9 +153,9 @@
 //
 // One write lock, the directory `<home>/fabraik-queue/write.lock`, serialises the writes of refresh, clear-digest, report and
 // delegate: a refresh holds it from the end of the collectors through writing the cache and pruning the shots and kept
-// reports, `clear-digest` and `delegate on` and `off` for their whole run, and `answer-menu` while it audits and publishes
-// a Chief answer. A job's owner-menu hook takes the same lock to take a Chief answer, so turning delegation off and that
-// take are ordered.
+// reports, `clear-digest` and `delegate on` and `off` for their whole run, `delegate check` while it reads the audit, and
+// `answer-menu` while it audits and publishes a Chief answer. A job's owner-menu hook takes the same lock to take a Chief
+// answer, so turning delegation off and that take are ordered.
 // A lock held for under a minute is waited for up to 2 s, then the command fails writing nothing; an older one is left
 // by a crashed command and is removed.
 //
@@ -163,11 +165,14 @@
 // off before it appends `closed`, so no window is ever on without its audit line. Linux only: the window binds to the
 // Chief process through /proc, so elsewhere `on` refuses and delegation stays off.
 //
-// `answer-menu` relays a Chief answer, `"by": "chief"` with the open window's id, only to one fixed Class-B checkpoint
-// (`CHIEF_CHECKPOINTS`) and only from inside the window's own Chief process. Under the write lock it rechecks the window
-// and Chief, refuses a job's second extra pass, appends the `answered` line holding the SHA-256 of the exact answer bytes,
-// and only then links `answer.json`, appending `withdrawn` where that link fails. It never relays an owner or Coordinator
-// answer from Chief's terminal.
+// `answer-menu` relays a Chief answer, `"by": "chief"` with the open window's id and Chief's rationale, only to a Class-B
+// checkpoint (`checkpointQuestions`) and only from inside the window's own Chief process. Under the write lock it rechecks
+// the window and Chief, refuses while the audit holds no `opened` line for the window, refuses a second attempt on an ask
+// in the window, a job's second extra pass and an ask that would take its job past CHIEF_DECISION_CAP ordinary decisions
+// in the window, appends the `answered` line holding every
+// tab's decision, the rationale and the SHA-256 of the exact answer bytes, refusing a line over 2 KiB, and only then
+// links `answer.json`, appending `withdrawn` where that link fails. It never relays an owner or Coordinator answer from
+// Chief's terminal.
 //
 // An answer that picks `Merge and defer these findings` or `Approve this settings change` first records the owner's approval
 // through the checkout's own writer, `approve-deferral` or `approve-settings`, and only then answers the job; a failed write
@@ -2368,7 +2373,7 @@ function menuAnswerWords(ask, record) {
   if (!['panel', 'coordinator', 'chief'].includes(record.by)) throw new Error('the answer names no panel, coordinator or Chief');
   if (record.by === 'chief' && !(isString(record.window) && MENU_ASK_ID.test(record.window))) throw new Error("Chief's answer names no delegation window");
   if (ask.kind === 'question') {
-    menuOnlyKeys(record, ['format', 'askId', 'by', 'answers', ...(record.by === 'chief' ? ['window'] : [])], 'the answer');
+    menuOnlyKeys(record, ['format', 'askId', 'by', 'answers', ...(record.by === 'chief' ? ['window', 'rationale'] : [])], 'the answer');
     if (!isObject(record.answers)) throw new Error('the answer holds no answers record');
     const keys = ask.questions.map((q) => menuQuestionKey(ask, q));
     menuOnlyKeys(record.answers, keys, 'the answers record');
@@ -2882,13 +2887,25 @@ const CHIEF_PROCESS_GONE = 'the Chief process that opened the window is no longe
 const CHIEF_TERMINAL_CHANGED = "Chief's terminal is not the one the window was opened with";
 const EXTRA_PASS = 'B extra pass';
 const EXTRA_PASS_SPENT = "the job's one extra pass is spent";
-// The Class-B checkpoints Chief may answer, each a header and its exact choices. Mirrors CHIEF_CHECKPOINTS in
-// scripts/lib/owner-menu.mjs, which takes the answer by the same table; queue.mjs is standalone.
-const CHIEF_CHECKPOINTS = {
+// The ordinary decisions Chief may make for one job, its main checkout and card, in one window; an extra pass is not one.
+// Mirrored in scripts/lib/owner-menu.mjs.
+const CHIEF_DECISION_CAP = 10;
+const PAST_CAP = `it would take its job past ${CHIEF_DECISION_CAP} Chief decisions in this window`;
+// The fixed checkpoints of audit lines written before decision records, each a header and its exact choices; the
+// `B extra pass` row is still the template an extra pass must match.
+const LEGACY_CHECKPOINTS = {
   [EXTRA_PASS]: ['Run one more pass', 'Park the card'],
   'B simplify': ['Remove as proposed', 'Park the card'],
   'B trade-off': ['Option A', 'Option B'],
 };
+// The checkpoint kinds each tab of an ordinary Class-B checkpoint is headed with, and the options only the owner picks,
+// refused to Chief on any tab. Mirror CHIEF_KINDS and OWNER_ONLY_LABELS in scripts/lib/owner-menu.mjs, which takes the
+// answer by the same verdict; queue.mjs is standalone.
+const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
+const OWNER_ONLY_LABELS = ['Yes, deliver', ...Object.keys(APPROVAL_LABELS), 'I removed the marker'];
+const RATIONALE_MAX = 300;
+const NO_RATIONALE = "Chief's answer gives no rationale";
+const BAD_RATIONALE = `Chief's rationale must be 1 to ${RATIONALE_MAX} printable characters with no credential`;
 // C0, DEL, C1 and the bidirectional controls, which could make a checkpoint read differently from its bytes.
 // eslint-disable-next-line no-control-regex -- matching control characters is this pattern's purpose
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
@@ -2901,6 +2918,21 @@ const isTerminalName = (value) => isString(value) && MENU_TERMINAL.test(value);
 const isCardNumber = (value) => isString(value) && POSITIVE_WHOLE.test(value);
 // A repository or worktree path Chief's checkpoint may name: 1 to 200 printable ASCII characters holding no credential.
 const isCheckpointPlace = (value) => isString(value) && /^[\x20-\x7e]{1,200}$/.test(value) && redact(value) === value;
+// Chief's rationale: 1 to 300 printable characters, not all blank, holding no credential.
+const isRationale = (value) => isString(value) && value.trim() !== '' && [...value].length <= RATIONALE_MAX
+  && !CONTROL_CHARACTER.test(value) && redact(value) === value;
+// A checkpoint's text as an audit line records it: free of control characters and credentials.
+const isDecisionText = (value) => isString(value) && !CONTROL_CHARACTER.test(value) && redact(value) === value;
+// One tab's decision an `answered` line records: its header, its options with any descriptions, and the label chosen.
+const isDecision = (decision) => isObject(decision) && Object.keys(decision).every((key) => ['header', 'options', 'choice'].includes(key))
+  && isDecisionText(decision.header) && Array.isArray(decision.options) && decision.options.every((option) => isObject(option)
+    && Object.keys(option).every((key) => ['label', 'description'].includes(key)) && isDecisionText(option.label)
+    && (option.description === undefined || isDecisionText(option.description)))
+  && decision.options.some((option) => option.label === decision.choice);
+const isDecisionRecord = (value) => Array.isArray(value) && value.length > 0 && value.every(isDecision);
+const spendsExtraPass = (decisions) => decisions.some((decision) => decision.header === EXTRA_PASS);
+// How many of `decisions`, or of an ask's questions, are ordinary: every one but an extra pass.
+const ordinaryDecisions = (decisions) => decisions.filter((decision) => decision.header !== EXTRA_PASS).length;
 const CHIEF_FIELDS = {
   address: isTerminalName,
   createdMs: Number.isSafeInteger,
@@ -2971,16 +3003,24 @@ function delegationPaths(home) {
 }
 
 // The delegation record: undefined where none was ever written, or throws why it cannot be read, which reads as off.
+// A refusal names only a field this code defines, never a key or text of the record, which may hold a credential.
 function readDelegation(path) {
   try {
     const stats = lstatSync(path, { throwIfNoEntry: false });
     if (stats === undefined) return undefined;
-    const record = JSON.parse(readMenuFile(path, DELEGATION_RECORD_MAX, singleLinkMenuStats(path, stats)));
+    const text = readMenuFile(path, DELEGATION_RECORD_MAX, singleLinkMenuStats(path, stats));
+    let record;
+    try {
+      record = JSON.parse(text);
+    } catch {
+      throw new Error('it is not JSON');
+    }
     if (!isObject(record)) throw new Error('it is not a JSON object');
-    menuOnlyKeys(record, record.state === 'off' ? [...DELEGATION_KEYS, 'closedAt'] : DELEGATION_KEYS, 'it');
+    const keys = record.state === 'off' ? [...DELEGATION_KEYS, 'closedAt'] : DELEGATION_KEYS;
+    if (Object.keys(record).some((key) => !keys.includes(key))) throw new Error('it holds a key it may not');
     const { chief } = record;
     if (!isObject(chief)) throw new Error('its chief is missing or invalid');
-    menuOnlyKeys(chief, CHIEF_KEYS, 'its chief');
+    if (Object.keys(chief).some((key) => !CHIEF_KEYS.includes(key))) throw new Error('its chief holds a key it may not');
     const valid = {
       format: record.format === 1,
       window: isWindowId(record.window),
@@ -3009,7 +3049,7 @@ function delegationStatus(record) {
 // empty one, so a link swapped in between never takes the line. Runs under the write lock in a folder proved real;
 // `beforeOpen` runs between the check and the open.
 function appendAudit(path, entry, beforeOpen = () => {}) {
-  const line = `${JSON.stringify({ format: 1, ...entry })}\n`;
+  const line = auditLine(entry);
   const bytes = Buffer.byteLength(line);
   if (bytes > AUDIT_LINE_MAX) throw new Error(`the audit line is over ${AUDIT_LINE_MAX} bytes`);
   const seen = lstatSync(path, { throwIfNoEntry: false });
@@ -3033,20 +3073,30 @@ function appendAudit(path, entry, beforeOpen = () => {}) {
   }
 }
 
-// Each audit line's fields after `format` and `event`, by event, with their checks.
+// The audit line `entry` makes, as appendAudit writes it.
+const auditLine = (entry) => `${JSON.stringify({ format: 1, ...entry })}\n`;
+
+// Each audit line's fields after `format` and `event`, by event, with their checks. An `answered` line holds its decision
+// record; one written before decision records holds its legacy checkpoint and label instead (LEGACY_ANSWERED).
+const ANSWERED_SUBJECT = {
+  window: isWindowId, at: Number.isSafeInteger, askId: isWindowId, terminal: isTerminalName, repository: isCheckpointPlace,
+  worktree: isCheckpointPlace, card: isCardNumber,
+};
+const isAnswerHash = (value) => isString(value) && SHA256_HEX.test(value);
 const AUDIT_EVENTS = {
   opened: { window: isWindowId, chief: isChief, openedAt: Number.isSafeInteger, until: Number.isSafeInteger },
   closed: { window: isWindowId, at: Number.isSafeInteger },
-  answered: {
-    window: isWindowId, at: Number.isSafeInteger, askId: isWindowId, terminal: isTerminalName, repository: isCheckpointPlace,
-    worktree: isCheckpointPlace, card: isCardNumber, checkpoint: (value) => isString(value) && Object.hasOwn(CHIEF_CHECKPOINTS, value),
-    label: isString, answer: (value) => isString(value) && SHA256_HEX.test(value),
-  },
+  answered: { ...ANSWERED_SUBJECT, decisions: isDecisionRecord, rationale: isRationale, answer: isAnswerHash },
   withdrawn: { window: isWindowId, askId: isWindowId, at: Number.isSafeInteger },
+};
+const LEGACY_ANSWERED = {
+  ...ANSWERED_SUBJECT, checkpoint: (value) => isString(value) && Object.hasOwn(LEGACY_CHECKPOINTS, value), label: isString, answer: isAnswerHash,
 };
 
 // The audit's lines, none where it was never written, or throws why it cannot be read: a link, oversize, an unfinished last
-// line or a line that is not one of AUDIT_EVENTS whole.
+// line or a line that is not one of AUDIT_EVENTS whole; a refusal names the line's number and a field the code defines, never
+// the line's own text, a key or a parser message. A legacy `answered` line reads as one decision, its checkpoint
+// and label as the header and choice.
 function readAudit(path) {
   const unread = (cause) => new Error(`the Chief delegation audit cannot be read: ${cause}`);
   const stats = lstatSync(path, { throwIfNoEntry: false });
@@ -3062,14 +3112,22 @@ function readAudit(path) {
   return lines.map((entry, index) => {
     try {
       if (Buffer.byteLength(entry) + 1 > AUDIT_LINE_MAX) throw new Error(`it is over ${AUDIT_LINE_MAX} bytes`);
-      const line = JSON.parse(entry);
-      if (!isObject(line) || line.format !== 1 || !Object.hasOwn(AUDIT_EVENTS, line.event)) throw new Error('it is no audit event');
-      const fields = AUDIT_EVENTS[line.event];
-      menuOnlyKeys(line, ['format', 'event', ...Object.keys(fields)], 'it');
+      let line;
+      try {
+        line = JSON.parse(entry);
+      } catch {
+        throw new Error('it is not JSON');
+      }
+      if (!isObject(line) || line.format !== 1 || !isString(line.event) || !Object.hasOwn(AUDIT_EVENTS, line.event)) throw new Error('it is no audit event');
+      const legacy = line.event === 'answered' && !Object.hasOwn(line, 'decisions');
+      const fields = legacy ? LEGACY_ANSWERED : AUDIT_EVENTS[line.event];
+      if (Object.keys(line).some((key) => key !== 'format' && key !== 'event' && !Object.hasOwn(fields, key))) throw new Error('it holds a key it may not');
       const wrong = Object.keys(fields).find((field) => !fields[field](line[field]));
       if (wrong !== undefined) throw new Error(`its ${wrong} is missing or invalid`);
-      if (line.event === 'answered' && !CHIEF_CHECKPOINTS[line.checkpoint].includes(line.label)) throw new Error('its label is not one of its checkpoint');
-      return line;
+      if (!legacy) return line;
+      if (!LEGACY_CHECKPOINTS[line.checkpoint].includes(line.label)) throw new Error('its label is not one of its checkpoint');
+      const { checkpoint, label, ...subject } = line;
+      return { ...subject, decisions: [{ header: checkpoint, choice: label }] };
     } catch (error) {
       throw unread(`line ${index + 1}: ${/** @type {NodeJS.ErrnoException} */ (error).message}`);
     }
@@ -3077,39 +3135,65 @@ function readAudit(path) {
 }
 
 const classA = (why) => new Error(`Chief answers only a Class-B checkpoint, and ${why}`);
+// A question that ends on an approval line: APPROVAL_LINE after a space or as the whole text. Mirrored by
+// ENDS_ON_APPROVAL_LINE in scripts/lib/owner-menu.mjs.
+const ENDS_ON_APPROVAL_LINE = new RegExp(`(?:^| )${APPROVAL_LINE.source.slice(1)}`);
+const NO_OPENING = 'the Chief delegation audit holds no opening line for this window';
+// Throws NO_OPENING unless `lines`, as readAudit reads them, hold the `opened` line of `window`.
+function requireOpening(lines, window) {
+  if (!lines.some((line) => line.event === 'opened' && line.window === window)) throw new Error(NO_OPENING);
+}
 
-// The one question of `ask` where it is a Class-B checkpoint, or throws why the ask is Class A and stays the owner's: a job's
-// one single-choice question whose header and exact choices are a CHIEF_CHECKPOINTS row, its text free of credentials and
-// control characters, its card and checkout read and plain.
-function checkpointQuestion(ask) {
+// The questions of `ask` where it is a Class-B checkpoint, or throws why the ask is Class A and stays the owner's: a job's
+// question whose every tab is single-choice with distinct labels and string descriptions where it has them, its text free of
+// credentials and control characters, and either headed with a CHIEF_KINDS kind with 2 to 4 options or, alone, the exact
+// `B extra pass` template; no tab offers an OWNER_ONLY_LABELS option or ends on an approval line, the ask carries no version,
+// and its card and checkout are read and plain. Mirrored by `chiefCheckpoint` in scripts/lib/owner-menu.mjs, so forwarding,
+// the relay and the job's hook give one verdict.
+function checkpointQuestions(ask) {
   if (ask.kind !== 'question' || ask.role === 'coordinator') throw classA('this is no job question');
-  if (!Array.isArray(ask.questions) || ask.questions.length !== 1 || ask.questions[0].multiSelect !== false) {
-    throw classA('this ask is not one single-choice question');
+  const { questions } = ask;
+  if (!Array.isArray(questions) || questions.length === 0 || questions.some((q) => q.multiSelect !== false)) {
+    throw classA('a tab of this ask is not single-choice');
   }
-  const [q] = ask.questions;
-  const labels = Object.hasOwn(CHIEF_CHECKPOINTS, q.header) ? CHIEF_CHECKPOINTS[q.header] : undefined;
-  if (labels === undefined || JSON.stringify(q.options.map((option) => option.label)) !== JSON.stringify(labels)) {
-    throw classA('its header and choices match no checkpoint template');
+  const labels = (q) => q.options.map((option) => option.label);
+  if (questions.some((q) => q.options.some((option) => option.description !== undefined && !isString(option.description))
+      || new Set(labels(q)).size !== q.options.length)) {
+    throw classA("a tab's choices are not distinct labels with text descriptions");
   }
-  const texts = [q.question, q.header, ...q.options.flatMap((option) => [option.label, option.description ?? ''])];
+  const texts = questions.flatMap((q) => [q.question, q.header,
+    ...q.options.flatMap((option) => [option.label, ...(option.description === undefined ? [] : [option.description])])]);
   if (texts.some((value) => !isString(value) || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
     throw classA('its text holds a credential or a control character');
   }
-  if (!isCardNumber(ask.card) || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree)
-      || ask.repositoryUnread !== undefined || ask.versionUnread !== undefined) {
+  const extraPass = questions.length === 1 && questions[0].header === EXTRA_PASS && isDeepStrictEqual(labels(questions[0]), LEGACY_CHECKPOINTS[EXTRA_PASS]);
+  if (!extraPass && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
+    throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask the extra-pass template alone');
+  }
+  if (questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
+  // The control-character check leaves each question one line, so its last line is the question itself.
+  if (questions.some((q) => ENDS_ON_APPROVAL_LINE.test(q.question)) || ask.version !== undefined || ask.versionUnread !== undefined) {
+    throw classA('it carries an approval line or a version');
+  }
+  if (!isCardNumber(ask.card) || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree) || ask.repositoryUnread !== undefined) {
     throw classA('its card or checkout is unread or not plain');
   }
-  return q;
+  return questions;
 }
 
-// The Class-B checkpoint `record` answers for `ask`, `{ checkpoint, label }`, or throws why not: the ask's checkpointQuestion
-// answered by one of its choices and no text. Mirrors `chiefCheckpoint` in scripts/lib/owner-menu.mjs, so the relay and the
-// job's hook give one verdict.
+// The decision record of Chief's answer `record` to `ask`, `{ decisions, rationale }`, or throws why not: each tab of the
+// ask's checkpointQuestions answered by one of its choices and no text, as its header, its options with any descriptions
+// and the choice, and the answer's rationale. Mirrors `chiefCheckpoint` in scripts/lib/owner-menu.mjs.
 function chiefCheckpoint(ask, record) {
-  const q = checkpointQuestion(ask);
-  const entry = record.answers[menuQuestionKey(ask, q)];
-  if (Object.keys(entry).join() !== 'choices' || entry.choices.length !== 1) throw classA('Chief may pick only one of its choices');
-  return { checkpoint: q.header, label: entry.choices[0] };
+  const decisions = checkpointQuestions(ask).map((q) => {
+    const entry = record.answers[menuQuestionKey(ask, q)];
+    if (Object.keys(entry).join() !== 'choices' || entry.choices.length !== 1) throw classA('Chief may pick only one of its choices');
+    const options = q.options.map(({ label, description }) => ({ label, ...(description !== undefined && { description }) }));
+    return { header: q.header, options, choice: entry.choices[0] };
+  });
+  if (!Object.hasOwn(record, 'rationale')) throw new Error(NO_RATIONALE);
+  if (!isRationale(record.rationale)) throw new Error(BAD_RATIONALE);
+  return { decisions, rationale: record.rationale };
 }
 
 // The window `current` where it is on, unexpired at `now()` and the one `record` names, or throws why not.
@@ -3152,18 +3236,31 @@ function proveChiefCaller(chief, caller, readTerminal, processOf) {
   if (processOf(chief.pid)?.start !== chief.start || !descendsFrom(process.pid, chief.pid, processOf)) throw new Error(CHIEF_PROCESS_GONE);
 }
 
-// Whether `lines` hold another ask's extra pass for `ask`'s job, keyed by its repository, worktree and card, that was not
-// withdrawn.
+// Whether the `answered` line `line` of `lines`, as readAudit reads them, was withdrawn.
+const withdrawnIn = (lines, line) => lines.some((other) => other.event === 'withdrawn' && other.window === line.window && other.askId === line.askId);
+
+// Whether `lines`, as readAudit reads them, hold another ask's extra pass for `ask`'s job, keyed by its repository, worktree
+// and card, that was not withdrawn.
 function extraPassSpent(lines, ask) {
-  const withdrawn = (line) => lines.some((other) => other.event === 'withdrawn' && other.window === line.window && other.askId === line.askId);
-  return lines.some((line) => line.event === 'answered' && line.checkpoint === EXTRA_PASS && line.askId !== ask.id
-    && line.repository === ask.repository && line.worktree === ask.worktree && line.card === ask.card && !withdrawn(line));
+  return lines.some((line) => line.event === 'answered' && spendsExtraPass(line.decisions) && line.askId !== ask.id
+    && line.repository === ask.repository && line.worktree === ask.worktree && line.card === ask.card && !withdrawnIn(lines, line));
 }
 
-// Relays Chief's answer `record` to the waiting `ask` in `folder`: outside the lock its class, window and caller are checked,
-// then under the write lock the window and caller again and the extra-pass cap, its `answered` line is appended and only
-// then `answer.json` linked. A failed link appends `withdrawn`. The seams `beforeLock`, `beforeAppend` and `beforeLink` run
-// at those steps.
+// Throws PAST_CAP where the `ordinary` decisions of an ask from `ask`'s job would take it past CHIEF_DECISION_CAP in
+// `window`: its decisions there are counted per question on the unwithdrawn `answered` lines of `lines`, as readAudit reads
+// them, for its repository, the main checkout every spelling of its worktree shares, and its card. A delivery that is not
+// confirmed still counts.
+function requireWithinCap(lines, window, ask, ordinary) {
+  const spent = lines.filter((line) => line.event === 'answered' && line.window === window && line.repository === ask.repository
+    && line.card === ask.card && !withdrawnIn(lines, line)).reduce((sum, line) => sum + ordinaryDecisions(line.decisions), 0);
+  if (spent + ordinary > CHIEF_DECISION_CAP) throw new Error(PAST_CAP);
+}
+
+// Relays Chief's answer `record` to the waiting `ask` in `folder`: outside the lock its class, rationale, window and caller
+// are checked, then under the write lock the window and caller again, that the audit holds the window's `opened` line,
+// that the ask has no `answered` line in the window, withdrawn or not, so a failed attempt leaves it the owner's, the extra-pass cap and the decision cap; its `answered`
+// line, refused over AUDIT_LINE_MAX, is appended and only then `answer.json` linked. A failed link appends `withdrawn`.
+// The seams `beforeLock`, `beforeAppend` and `beforeLink` run at those steps.
 function relayChief({ home, folder, ask, record, caller, readTerminal, processOf, now, seams }) {
   const { beforeLock = () => {}, beforeAppend = () => {}, beforeLink = () => {} } = seams;
   const verdict = chiefCheckpoint(ask, record);
@@ -3173,13 +3270,21 @@ function relayChief({ home, folder, ask, record, caller, readTerminal, processOf
   requireRealFolder(paths.folder);
   withWriteLock(paths.lock, () => {
     proveChiefCaller(openWindow(readDelegation(paths.delegation), record, now).chief, caller, readTerminal, processOf);
-    if (verdict.checkpoint === EXTRA_PASS && extraPassSpent(readAudit(paths.audit), ask)) throw new Error(EXTRA_PASS_SPENT);
+    const lines = readAudit(paths.audit);
+    requireOpening(lines, record.window);
+    if (lines.some((line) => line.event === 'answered' && line.window === record.window && line.askId === ask.id)) {
+      throw new Error("Chief has already attempted this ask in this window, so it stays the owner's");
+    }
+    if (spendsExtraPass(verdict.decisions) && extraPassSpent(lines, ask)) throw new Error(EXTRA_PASS_SPENT);
+    requireWithinCap(lines, record.window, ask, ordinaryDecisions(verdict.decisions));
     const bytes = `${JSON.stringify(record)}\n`;
+    const answered = { event: 'answered', window: record.window, at: now(), askId: ask.id, terminal: ask.terminal,
+      repository: ask.repository, worktree: ask.worktree, card: ask.card, ...verdict, answer: sha256(bytes) };
+    if (Buffer.byteLength(auditLine(answered)) > AUDIT_LINE_MAX) throw new Error(`its decision record is over ${AUDIT_LINE_MAX} bytes`);
     const staged = join(folder, `answer.json.${randomUUID()}.tmp`);
     writeFileSync(staged, bytes, { flag: 'wx' });
     try {
-      appendAudit(paths.audit, { event: 'answered', window: record.window, at: now(), askId: ask.id, terminal: ask.terminal,
-        repository: ask.repository, worktree: ask.worktree, card: ask.card, ...verdict, answer: sha256(bytes) }, beforeAppend);
+      appendAudit(paths.audit, answered, beforeAppend);
       beforeLink();
       try {
         linkSync(staged, join(folder, 'answer.json'));
@@ -3257,16 +3362,26 @@ export function delegateOff({ home }) {
 }
 
 // What the Coordinator forwards to Chief: the open window and the Class-B ask waiting in `terminal`, printed only where the
-// window's Chief terminal is still the live one, its process still the recorded one and below that terminal's own; it throws
-// why not, so a Class-A ask, a closed window or a replaced Chief forwards nothing.
+// window's Chief terminal is still the live one, its process still the recorded one and below that terminal's own, and,
+// under the write lock, the audit holds the window's `opened` line and the ask's ordinary decisions stay within its job's
+// cap in the window, as the audit reads, the window read again once the lock is held; it throws why not, so a Class-A ask, a closed window, a replaced Chief, a window the
+// audit never opened, a job at its cap or a lock held past its wait forwards nothing.
 function delegateCheck({ home, terminal }) {
   if (process.platform !== 'linux') throw new Error(NEEDS_LINUX);
-  const current = readDelegation(delegationPaths(home).delegation);
+  const paths = delegationPaths(home);
+  const current = readDelegation(paths.delegation);
   const { window, chief } = openWindow(current, { window: current?.window }, Date.now);
   const chiefTerminal = liveChiefTerminal(chief, hcTerminal);
   if (readProcess(chief.pid)?.start !== chief.start || !descendsFrom(chief.pid, chiefTerminal.pid)) throw new Error(CHIEF_PROCESS_GONE);
   const ask = waitingAsk(home, terminal, JSON.parse(waitingMenuJson({ home, terminal })).askId);
-  const checkpoint = checkpointQuestion(ask).header;
+  const questions = checkpointQuestions(ask);
+  withWriteLock(paths.lock, () => {
+    openWindow(readDelegation(paths.delegation), { window }, Date.now);
+    const lines = readAudit(paths.audit);
+    requireOpening(lines, window);
+    requireWithinCap(lines, window, ask, ordinaryDecisions(questions));
+  });
+  const checkpoint = questions.map((q) => q.header).join(', ');
   return JSON.stringify({ window, chief: chief.address, terminal, askId: ask.id, card: ask.card, checkpoint });
 }
 
@@ -3296,8 +3411,10 @@ function chiefDelivery(home, line, withdrawn) {
   }
 }
 
-// The morning digest of the Chief delegation window `window`, or the newest one in the audit: its header and one line per
-// Chief answer in audit order. The audit is read whole first, so an invalid line prints nothing.
+// The morning digest of the Chief delegation window `window`, or the newest one in the audit: its header counting the
+// recorded answer attempts and one line per attempt in audit order, each tab's header and its choice as a JSON string, as
+// `header: "choice"`, joined by `; `, so a choice holding the separator still reads as one. The audit is
+// read whole first, so an invalid line prints nothing.
 function delegateDigest({ home, window }) {
   const paths = delegationPaths(home);
   const lines = readAudit(paths.audit);
@@ -3308,12 +3425,13 @@ function delegateDigest({ home, window }) {
   const record = own.some((line) => line.event === 'closed') ? undefined : readDelegation(paths.delegation);
   const closedAt = own.find((line) => line.event === 'closed')?.at ?? (record?.window === opened.window && record.state === 'off' ? record.closedAt : undefined);
   const answers = own.filter((line) => line.event === 'answered');
-  const count = answers.length === 0 ? 'no delegated decisions' : `${answers.length} delegated decision${answers.length === 1 ? '' : 's'}`;
+  const count = answers.length === 0 ? 'no recorded answer attempts' : `${answers.length} recorded answer attempt${answers.length === 1 ? '' : 's'}`;
   const header = `Chief delegation window ${opened.window} from ${isoTime(opened.openedAt)} to ${isoTime(opened.until)}`
     + `${closedAt === undefined ? '' : `, closed at ${isoTime(closedAt)}`}: ${count}`;
   return [header, ...answers.map((line) => {
     const withdrawn = own.some((other) => other.event === 'withdrawn' && other.askId === line.askId);
-    return `${isoTime(line.at)} ${line.repository} card #${line.card} ${line.checkpoint}: ${line.label} (${chiefDelivery(home, line, withdrawn)})`;
+    const decided = line.decisions.map((decision) => `${decision.header}: ${JSON.stringify(decision.choice)}`).join('; ');
+    return `${isoTime(line.at)} ${line.repository} card #${line.card} ${decided} (${chiefDelivery(home, line, withdrawn)})`;
   })].join('\n');
 }
 

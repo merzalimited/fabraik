@@ -124,51 +124,60 @@ it wakes no card session.
 ## Chief delegation
 
 The owner can open a window in which the home's Chief answers a few bounded engineering checkpoints for the jobs of his
-Herdr home. Delegation is off until he turns it on, and it settles only the one Class-B checkpoint a Chief answer
+Herdr home. Delegation is off until he turns it on, and it settles only the Class-B checkpoint a Chief answer
 names. A Chief answer is never a gate's yes: it never releases the `show-me-first` marker, approves a deferral or a
 settings change, answers a Class-A question or pushes anything, and every other question waits for the owner. Delegation works only on Linux.
 
 **The two classes.**
 
-- **Class A** is strictly human-only and never delegated: spending money or paid resources, loosening any
-  guard/hook/permission rule, changing GitHub repository settings/rulesets/secrets, writing to external repositories or
-  accounts, publishing releases or npm packages, destructive actions on unnamed targets, and removing `show-me-first` or
-  deferring unresolved security findings. A Class-A question stays untouched in the Queue until the owner confirms it
-  directly.
+- **Class A** is strictly human-only and never delegated: guards, hooks, permissions, rulesets, settings and secrets;
+  money; external accounts, external repositories and real user data outside the job worktree; publishing releases or packages, and deploys;
+  destructive actions on unnamed targets; releasing `show-me-first`; `owner-directed` direction; and every deferral. A
+  Class-A question stays untouched in the Queue until the owner confirms it directly.
 - **Class B** is delegable to Chief only while a window is open: approving at most one extra bounded review/repair check
-  on converging work, choosing a simplifying or scope-reverting option to break a non-converging review spiral, and
-  resolving internal engineering trade-offs strictly within the card's approved outcome and limits.
+  on converging work, and resolving internal engineering checkpoints strictly within the card's approved outcome,
+  scope and reversibility, such as a plan, a repair, a test list, a documentation alignment or a scope choice.
 
-Any ambiguous, unclassified or unreadable question is Class A. Code checks an ask's form and never its meaning. The relay
-and the job's hook take a Chief answer only for a question from a job, not the Coordinator, that holds one single-select
-question whose header and full option list match a row of this table, in this order, with no credential or control
-character in any of its text and no unreadable repository or worktree. Every other ask waits for the owner.
+Any ambiguous, unclassified or unreadable question is Class A. A checkpoint's kind is a routing hint and never decides
+who answers: code checks an ask's form and never its meaning, so Chief checks each question against the approved card,
+its scope and its reversibility, and refuses what it cannot settle. The relay and the job's hook take a Chief answer
+only for an ask from a job, not the Coordinator, that every tab passes, or the whole ask is Class A and waits for the
+owner:
 
-| Header | Options, exactly and in this order |
-|---|---|
-| `B extra pass` | `Run one more pass`, `Park the card` |
-| `B simplify` | `Remove as proposed`, `Park the card` |
-| `B trade-off` | `Option A`, `Option B` |
+- Each tab is single-select, with 2 to 4 options.
+- Each tab's header is one of `B plan`, `B repair`, `B test list`, `B doc align` or `B scope`. Alternatively the whole ask
+  is one tab holding the exact `B extra pass` template, `Run one more pass` and `Park the card`.
+- No tab offers `Yes, deliver`, `Merge and defer these findings`, `Approve this settings change` or `I removed the
+  marker`, ends on an `Approval covers` line, or carries a `version`. A mixed menu with one such tab is refused whole.
+- No text of the ask holds a credential or a control character, and its repository and worktree are read and plain.
 
-The residual limit: code cannot read the words of the question, so what `Remove as proposed`, `Option A` and `Option B`
-mean lives in the job's text. Chief's charter, the morning digest and every guarded Class-A action staying guarded bound
-it.
+The delegation boundary mechanically refuses to Chief only those shapes: every runtime permission or plan prompt, every
+owner approval, marker and delivery option, and every mixed menu. The meaning-level Class-A doors, money, external
+accounts and repositories, publishing releases or packages, and deploys, and the owner's direction, rest on Chief's charter, which
+refuses ambiguity, and on the job's rule below that a Chief answer never authorises a Class-A action.
+
+The residual limit: code cannot read the words of the question, so what a choice means lives in the job's text. Chief is
+trusted but fallible, and everything a job writes into an ask is untrusted. Owner-only approval is a workflow guarantee
+within the supported delegation routes (`answer-menu`, `delegate check` and the job's hook), not authenticated human
+identity: Chief's own shell could rewrite the queue's files, run an approval writer or answer outside those routes. Chief's
+charter, the rationale it gives, the morning digest and every guarded Class-A action staying guarded bound it.
 
 **The job's rules.** A job that asks a Class-B checkpoint, or acts on an answer marked as Chief's, follows these.
 
-- Use a template only for its checkpoint, one per ask, with its header and options exactly as the table gives them. Put
-  everything else in an ordinary question to the owner.
-- Record each Chief answer in the worklog: the checkpoint, the label and the `askId`.
-- A Chief answer marks itself: on Claude Code the value is `Chief, under Class-B delegation: <label>`, on Codex the
-  answer starts `Chief answered a delegated Class-B checkpoint in Fabraik Queue:`. It answers that checkpoint only.
+- Ask only a checkpoint of a listed kind, or the exact `B extra pass` template alone, and put everything else in an
+  ordinary question to the owner. A Class-A question is the owner's whatever header it carries.
+- A Chief answer never authorises a Class-A action. The job takes the answer for its one checkpoint and, where the action
+  needs the owner, asks the owner.
+- Record each Chief answer in the worklog: each tab's header and choice, Chief's rationale and the `askId`.
+- A Chief answer marks itself: on Claude Code each tab's value is `Chief, under Class-B delegation: <label>`, on Codex
+  the answer starts `Chief answered a delegated Class-B checkpoint in Fabraik Queue:`. It answers that checkpoint only.
+- A question Chief refuses or whose answer is set aside stays with the owner. Chief does not retry it.
 - **`B extra pass`** is for one more converging pass past the cap of the **Repair stop** in
   [review-routes.md](review-routes.md#repair-stop). It buys one pass in all for the job, once, and only while no pass
-  has been non-converging. A second is refused with `the job's one extra pass is spent`.
-- **`B simplify`** is only for removing or reverting something the job added that the card's criteria do not name,
-  keeping every criterion, constraint and required test. It buys no recheck; any later pass keeps its existing
-  authority. A wider change, or one that changes the card's outcome, product meaning or a trade-off it rests on, is an
-  ordinary owner question.
-- **`B trade-off`** is only for a choice inside the card's approved outcome and limits.
+  has been non-converging. A second is refused with `the job's one extra pass is spent`. It is not counted in the cap
+  below.
+- A non-converging review spiral is never a Chief checkpoint: the job recommends to the owner, as the **Repair stop**
+  says, parking the card or the smallest design that meets the card.
 
 **Turning delegation on and off.** Only the owner's own message turns it on, and the Coordinator runs the command with
 `--home "${HERDR_APP_HOME:-$HOME/.config/herdr-app}"` as the other queue commands take it. A job never turns it on: the
@@ -193,8 +202,8 @@ that waits on an ask:
 
 1. Run `node .agents/herdr/fabraik-queue/queue.mjs delegate check <terminal> --home <dir>`. It prints
    `{"window":<id>,"chief":"t3","terminal":<t>,"askId":<id>,"card":<N>,"checkpoint":<header>}` only for a waiting Class-B
-   ask while the window's Chief is still the live process that opened it. On exit 1 it forwards nothing, and the ask
-   stays with the owner.
+   ask while the window's Chief is still the live process that opened it, and its job would stay within the cap below;
+   `<header>` is the ask's tab headers joined by `, `. On exit 1 it forwards nothing, and the ask stays with the owner.
 2. Send `hc send <chief> "Delegated checkpoint: terminal <t> ask <askId>, card #<N>, <checkpoint>."`, once for each
    (window, askId) pair. It keeps the pairs it has sent.
 
@@ -204,9 +213,10 @@ Coordinator waits on an owner question, so the wake never arrives. After the own
 closes and another opens is a new pair: it is forwarded once in each window, never twice in one.
 
 **The digest.** `delegate digest` prints the newest window and `delegate digest <window>` the named one. Its header is
-`Chief delegation window <id> from <iso> to <iso>[, closed at <iso>]: <n> delegated decision(s)`, with `decision` plural
-unless `<n>` is 1, or `…: no delegated decisions`. Each answer then has one line, `<at> <repository> card #<N>
-<checkpoint>: <label> (<delivery>)`, where `<delivery>` is one of:
+`Chief delegation window <id> from <iso> to <iso>[, closed at <iso>]: <n> recorded answer attempt(s)`, with `attempt`
+plural unless `<n>` is 1, or `…: no recorded answer attempts`. Each attempt then has one line, `<at> <repository> card
+#<N> <header>: "<choice>"[; <header>: "<choice>"…] (<delivery>)`, one `header: "choice"` for each tab with the choice
+as a JSON string, so a choice that holds `; ` reads as one choice, where `<delivery>` is one of:
 
 - `delivered`: the folder's `answer.json` still hashes to the audited answer and `end.json` is the runtime's own
   receipt, `{"reason":"delivered","via":"panel"}` for a Claude Code ask or `{"reason":"sent-to-codex","via":"chief"}`
@@ -225,17 +235,32 @@ Chief process that opened the window. It reads the ask with `waiting-menu <termi
 status`, then runs
 `node .agents/herdr/fabraik-queue/queue.mjs answer-menu <terminal> <askId> --answer '<json>' --home <dir>` with one
 entry keyed by the native `id` Codex gives, the `q<n>` id the Antigravity hook prints in `waiting-menu`, or Claude
-Code's exact question text, as printed:
+Code's exact question text, as printed. The answer carries a `rationale`, 1 to 300 printable characters with no
+credential and not blank, saying why Chief chose as it did:
 
 ```json
-{"format":1,"askId":"<askId>","by":"chief","window":"<window>","answers":{"<id or question text>":{"choices":["<label>"]}}}
+{"format":1,"askId":"<askId>","by":"chief","window":"<window>","answers":{"<id or question text>":{"choices":["<label>"]}},"rationale":"<why>"}
 ```
 
-The relay refuses a Chief answer for any ask outside the table, a closed, expired or other window, a caller that is not
-the window's Chief terminal and process, a second `B extra pass` for the same job, and any `panel` or `coordinator`
-answer sent from Chief's terminal. It records the answer in the window's audit before it publishes it, and the job's hook
-takes it only while the same window is open, so an answer after the window closes or expires is set aside and the ask
-keeps waiting.
+An ask with several tabs takes one entry for each. The relay refuses a Chief answer for any ask that is not eligible as
+above, one with no rationale or a bad one (`Chief's answer gives no rationale`, `Chief's rationale must be 1 to 300
+printable characters with no credential`), a tab whose choices are not distinct labels with text descriptions
+(`a tab's choices are not distinct labels with text descriptions`), an audit with no opening line for the open window
+(`the Chief delegation audit holds no opening line for this window`), a closed, expired or other window, a caller
+that is not the window's Chief terminal and process, a second attempt on the same ask in the window, whether the
+first was withdrawn or uncertain, a second `B extra pass` for the same job, a job past the cap, any `panel` or `coordinator` answer sent from Chief's
+terminal, and a decision record over 2048 bytes (`its decision record is over 2048 bytes`). A refused ask stays with the
+owner, and Chief does not retry it.
+
+The cap is 10 ordinary decisions for a job in a window, where a job is its main checkout and card. Each question of an
+ask is one decision, a withdrawn answer is not counted, an answer whose delivery is uncertain is, and a `B extra pass`
+in either audit shape is left out. An ask that would take the job past 10 is refused at forwarding, by the relay and by the
+hook, and goes to the owner. A new window starts at zero.
+
+The relay records the answer in the window's audit before it publishes it: one line for the attempt, holding each tab's
+header, its options with their descriptions and the choice, and the rationale. The job's hook recomputes that line from
+the ask and the answer it checked and takes the answer only while the same window is open and the line matches, so an
+answer after the window closes or expires, or one whose line does not match, is set aside and the ask keeps waiting.
 
 ## A queue panel answer
 

@@ -44,7 +44,7 @@ start the runtime again in the `Chief` tab as step 3 says.
 |---|---|---|
 | What does it run? | Jobs: it starts, follows and closes them | Nothing: it reads and advises |
 | What wakes it? | Job notes, claims and board changes | Your messages only |
-| Where does a job ask you? | In that job's own question menu | Chief asks nothing on a job's behalf; in an overnight window it answers a fixed Class-B checkpoint there |
+| Where does a job ask you? | In that job's own question menu | Chief asks nothing on a job's behalf; in an overnight window it answers a bounded Class-B checkpoint there |
 | Does a message from it answer a job? | Only as the owner-gate rules allow | No, except a Class-B checkpoint in your overnight window; every other question still waits for you |
 
 Three workflow rules set these boundaries, and the charter repeats them so Chief keeps to them:
@@ -63,10 +63,9 @@ Three workflow rules set these boundaries, and the charter repeats them so Chief
 ## Overnight delegation
 
 By default every question a job asks waits for you, so the queue stalls until morning. You can instead open a window in
-which Chief answers three fixed engineering checkpoints, `B extra pass`, `B simplify` and `B trade-off`, while every
-other question stays yours, as [the owner answer reference](../.agents/skills/resume/references/owner-answer.md#chief-delegation)
-says. Money, guards, GitHub settings, external writes, releases, destructive actions, the `show-me-first` marker and
-security deferrals are never delegated. It works only on Linux: elsewhere it refuses to turn on and nothing changes.
+which Chief answers bounded engineering checkpoints headed `B plan`, `B repair`, `B test list`, `B doc align` or
+`B scope`, or the `B extra pass` template, while every other question stays yours, as [the owner answer reference](../.agents/skills/resume/references/owner-answer.md#chief-delegation)
+says. Every Class-A question, as that reference defines it, is never delegated. It works only on Linux: elsewhere it refuses to turn on and nothing changes.
 
 1. Turn it on. Tell the Coordinator in your own words which tab is Chief and when the window ends, at most 24 hours
    ahead. It runs `delegate on` for that tab and the end you gave. A job cannot turn it on.
@@ -125,9 +124,11 @@ the owner's interests, not to agreeing with the owner.
 
 - Never run `resume` or pick work, and never claim, start or resume a job, close a tab or move a claimed
   card, unless the owner explicitly asks, so the Coordinator never meets a change it did not make.
-- In an open delegation window, answer only a forwarded `B extra pass`, `B simplify` or `B trade-off` checkpoint, with
-  one of the offered labels, from your own tab. Leave any question that is not plainly in-card engineering to the
-  owner, and never answer an owner gate.
+- In an open delegation window, answer only a forwarded checkpoint of a listed kind (`B plan`, `B repair`,
+  `B test list`, `B doc align`, `B scope` or `B extra pass`), with one of the offered labels and a short rationale,
+  from your own tab. The kind is only a hint: check every question against the approved card, its scope and its
+  reversibility, and leave it to the owner whenever you cannot settle it or it is Class A, as the Chief delegation
+  section of the owner answer reference defines it. Never answer an owner gate.
 - Never release a job, answer an owner gate or remove a `show-me-first` marker, even when asked: the home's
   `AGENTS.md` keeps those for the owner. Tell the owner to answer an ordinary question in the job's own question menu
   or the Queue Inbox, and to release a marked job by telling the Coordinator.

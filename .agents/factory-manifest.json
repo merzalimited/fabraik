@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "df76fd1af8865d3535173b055e48a97644d25747d25706985044ee79625ab309"
+      "sha256": "b9f98f34b49ac5f874872c7d636aebb06992e7e3bbe50e7d11ce5e030a954340"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "9df1b38b1a3616a20c050ea6358868515f02b3ca595d1abea5ba3c62b1fa096e"
+      "sha256": "8f705b0a3b5c2dcc5d16799f076642431fa42f05944ede7a03d6f94ae3e73855"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -387,7 +387,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "8a3f896a71d8bebc0a39a81456fecac0190c14aae46fdb7c93b6bd2c42b7757d"
+      "sha256": "5bf51ceed452563b135fd8bde62ee17c28a55174223bbcd99cab85e6fab89346"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -1007,7 +1007,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "9df1b38b1a3616a20c050ea6358868515f02b3ca595d1abea5ba3c62b1fa096e"
+      "sha256": "8f705b0a3b5c2dcc5d16799f076642431fa42f05944ede7a03d6f94ae3e73855"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1063,7 +1063,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "8a3f896a71d8bebc0a39a81456fecac0190c14aae46fdb7c93b6bd2c42b7757d"
+      "sha256": "5bf51ceed452563b135fd8bde62ee17c28a55174223bbcd99cab85e6fab89346"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",
@@ -1657,7 +1657,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "632bfdf71442f9f62b4842fe5a2d7a6543c57fab8779fece48b497d2c836c8cd"
+      "sha256": "a8baef7b73dd52899574068e0dec355a91fd08b34389d65bacdd0169fa9b0c11"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1765,11 +1765,11 @@
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
-      "sha256": "e1eaf18252d17f6ab99c8d828d8144638bf3bcf69f145f69fc4f4966d079754b"
+      "sha256": "8c390acc57363a0141fc933350fb05ba07967027de349cabd3bb16fb6a75a85b"
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "867161eab7813f0bde8c4fd1a2e9d4dff976c11ee9da44a9ab0db248b3f93925"
+      "sha256": "167d5a1d7648e03cf211e48115cf321c4a796c13bbf1a3b7a21b57c0c7e02186"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
