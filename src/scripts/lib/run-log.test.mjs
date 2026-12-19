@@ -1925,9 +1925,9 @@ function vitestLogRun(dir, args, { report, result = { status: 0 } } = {}) {
   return { ...r, calls: fake.calls, receipt };
 }
 
-// A Vitest report row as run-log's reporter writes one: [file, name, fullName, outcome, id, insideIds].
-/** @param {string} file @param {string} name @param {string} fullName @param {string} outcome @param {number} [id] @param {number[]} [insideIds] */
-const vitestRow = (file, name, fullName, outcome, id = 1, insideIds = []) => [file, name, fullName, outcome, id, insideIds];
+// A Vitest report row as run-log's reporter writes one: [file, name, fullName, outcome, id, insideIds, nesting].
+/** @param {string} file @param {string} name @param {string} fullName @param {string} outcome @param {number} [id] @param {number[]} [insideIds] @param {number} [nesting] */
+const vitestRow = (file, name, fullName, outcome, id = 1, insideIds = [], nesting = 0) => [file, name, fullName, outcome, id, insideIds, nesting];
 
 // new behaviour: a Vitest run under --exact-test gets run-log's reporter and records its one named test with `exact`.
 test("run-log --exact-test records a Vitest run's named test through its own reporter", (t) => {
@@ -1948,7 +1948,7 @@ test("run-log --exact-test records a Vitest run's named test through its own rep
   const failDir = freshDir(t, 'run-log-vitest-');
   writeFileSync(join(failDir, 'a.test.ts'), '');
   const failed = vitestLogRun(failDir, ['--exact-test', `math ${VITEST_TITLE}`, 'outcomes', '--', 'vitest', 'run', 'a.test.ts', '--reporter', 'default'], {
-    report: { pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 1, notPassed: [[join(failDir, 'a.test.ts'), VITEST_TITLE, 1, 'fail', 'ERR_ASSERTION', 'expected 3 to be 4']], executed: [vitestRow(join(failDir, 'a.test.ts'), VITEST_TITLE, `math ${VITEST_TITLE}`, 'fail')] },
+    report: { pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 1, notPassed: [[join(failDir, 'a.test.ts'), VITEST_TITLE, 1, 'fail', 'ERR_ASSERTION', 'expected 3 to be 4']], executed: [vitestRow(join(failDir, 'a.test.ts'), VITEST_TITLE, `math ${VITEST_TITLE}`, 'fail', 1, [], 1)] },
     result: { status: 1 },
   });
   assert.equal(failed.exitCode, 1, failed.stderr);
@@ -1990,6 +1990,8 @@ test('run-log --exact-test records a Vitest selection it cannot trust as unread'
     ['the one named row inside another test', (a) => ({ ...counts, pass: 1, notPassed: [], executed: [vitestRow(a, VITEST_TITLE, VITEST_TITLE, 'pass', 2, [1])] })],
     ['the row from a file after -- rather than the named one', (a, b) => ({ ...counts, pass: 1, notPassed: [], executed: [vitestRow(b, VITEST_TITLE, VITEST_TITLE, 'pass')] }), ['--', 'b.test.ts']],
     ['a summary that contradicts the row', (a) => ({ ...counts, pass: 2, notPassed: [], executed: [vitestRow(a, VITEST_TITLE, VITEST_TITLE, 'pass')] })],
+    ['a row without its nesting', (a) => ({ ...counts, pass: 1, notPassed: [], executed: [vitestRow(a, VITEST_TITLE, VITEST_TITLE, 'pass').slice(0, 6)] })],
+    ['the named test failed while the command exited 0', (a) => ({ ...counts, fail: 1, notPassed: [[a, VITEST_TITLE, 0, 'fail', 'ERR_ASSERTION', 'expected 3 to be 4']], executed: [vitestRow(a, VITEST_TITLE, VITEST_TITLE, 'fail')] })],
     ['an unloaded module', (a, b) => ({ ...counts, pass: 1, fail: 1, notPassed: [[b, b, 0, 'unloaded', '', 'Cannot find module']], executed: [vitestRow(a, VITEST_TITLE, VITEST_TITLE, 'pass')] })],
   ];
   for (const [name, report, trailing = []] of cases) {
@@ -2016,9 +2018,13 @@ test('run-log --exact-test names a runner whose tests it cannot count', (t) => {
     ['the reporter after --', ['--exact-test', VITEST_TITLE, 'vitest', '--', 'npx', 'vitest', 'run', 'a.test.ts', '--', '--reporter=default'], 'vitest'],
     ['an option where the file should be', ['--exact-test', VITEST_TITLE, 'vitest', '--', 'npx', 'vitest', 'run', '--reporter=default', 'a.test.ts'], 'vitest'],
     ['two titles', ['--exact-test', VITEST_TITLE, '--exact-test', 'subtracts', 'vitest', '--', 'npx', 'vitest', 'run', 'a.test.ts', '--reporter=default'], 'vitest'],
+    ['a folder where the file should be', ['--exact-test', VITEST_TITLE, 'vitest', '--', 'npx', 'vitest', 'run', 'tests', '--reporter=default'], 'vitest'],
+    ['an option as the reporter', ['--exact-test', VITEST_TITLE, 'vitest', '--', 'npx', 'vitest', 'run', 'a.test.ts', '--reporter', '--watch'], 'vitest'],
   ];
   for (const [name, args, runner] of cases) {
     const dir = freshDir(t, 'run-log-vitest-');
+    writeFileSync(join(dir, 'a.test.ts'), '');
+    mkdirSync(join(dir, 'tests'));
     const fake = fakeSpawn();
     const r = runMain(dir, args, { spawnSync: fake.spawnSync });
     assert.equal(r.exitCode, 2, `${name}: ${r.stderr}`);
@@ -2046,7 +2052,7 @@ test('a Vitest-shaped subprocess records only a single run of the selected test'
       'const { default: Reporter } = await import(pathToFileURL(reporterPath).href);',
       'const reporter = new Reporter();',
       `const module = { type: 'module', moduleId: ${JSON.stringify(join(dir, 'a.test.ts'))}, errors: () => [], state: () => 'completed' };`,
-      `const cases = ${JSON.stringify(tests)}.map(({ name, mode, state }) => ({ type: 'test', name, fullName: name, module, parent: module, options: { mode },`,
+      `const cases = ${JSON.stringify(tests)}.map(({ name, mode, state, suite }) => ({ type: 'test', name, fullName: suite ? suite + ' ' + name : name, module, parent: suite ? { type: 'suite', name: suite, parent: module } : module, options: { mode },`,
       "  result: () => ({ state, errors: state === 'failed' ? [{ name: 'AssertionError', message: 'expected 3 to be 4' }] : [] }) }));",
       'module.children = { allTests: function* () { yield* cases; }, array: () => cases, [Symbol.iterator]: function* () { yield* cases; } };',
       ...(config === null ? [] : [`await reporter.onInit({ config: ${JSON.stringify(config)} });`]),
@@ -2067,11 +2073,11 @@ test('a Vitest-shaped subprocess records only a single run of the selected test'
   };
   const named = { name: VITEST_TITLE, mode: 'run', state: 'passed' };
 
-  // A decoy that never started (mode skip) is not a run.
-  fakeVitest({ watch: false }, [named, { name: 'subtracts', mode: 'skip', state: 'skipped' }], 0);
+  // A decoy that never started (mode skip) is not a run; the named test sits inside a suite, so it is named by both.
+  fakeVitest({ watch: false }, [{ ...named, suite: 'math' }, { name: 'subtracts', mode: 'skip', state: 'skipped' }], 0);
   const passed = vitestRun();
   assert.equal(passed.status, 0, `${passed.stdout}${passed.stderr}`);
-  assert.equal(`\`${testsField(passed.receipt).text}\``, encoded({ pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [], exact: ['a.test.ts', VITEST_TITLE, VITEST_TITLE, 0] }), passed.receipt);
+  assert.equal(`\`${testsField(passed.receipt).text}\``, encoded({ pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 1, notPassed: [], exact: ['a.test.ts', VITEST_TITLE, `math ${VITEST_TITLE}`, 1] }), passed.receipt);
 
   // A second test that started and then skipped itself is a run, so the selection is not one test.
   fakeVitest({ watch: false }, [{ ...named, state: 'failed' }, { name: 'subtracts', mode: 'run', state: 'skipped' }], 1);

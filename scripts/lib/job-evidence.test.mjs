@@ -2779,9 +2779,9 @@ const VITEST_B = 'subtracts two numbers';
 const VITEST_COMMAND = ['npx', 'vitest', 'run', 'a.test.ts', '--reporter=default'];
 const RUN_LOG_ENV = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'RUN_LOG_RERUN_REASON' && key !== 'RUN_LOG_TEMP'));
 /** @param {string} file @param {string} title */
-const vitestPassing = (file, title) => ({ pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [], executed: [[file, title, title, 'pass', 1, []]] });
+const vitestPassing = (file, title) => ({ pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [], executed: [[file, title, title, 'pass', 1, [], 0]] });
 /** @param {string} file @param {string} title */
-const vitestFailing = (file, title) => ({ pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0, notPassed: [[file, title, 0, 'fail', 'ERR_ASSERTION', 'expected 3 to be 4']], executed: [[file, title, title, 'fail', 1, []]] });
+const vitestFailing = (file, title) => ({ pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0, notPassed: [[file, title, 0, 'fail', 'ERR_ASSERTION', 'expected 3 to be 4']], executed: [[file, title, title, 'fail', 1, [], 0]] });
 
 /** @param {string} name */
 function vitestFixture(name) {
@@ -2851,7 +2851,7 @@ test('pre-review refuses a Vitest mutation whose receipts did not record a check
     mutated(fixture, () => vitestReceipt(fixture, 'red', VITEST_A, {
       pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0,
       notPassed: [[fixture.file, VITEST_A, 0, 'fail', 'ERR_ASSERTION', 'expected 3 to be 4']],
-      executed: [[fixture.file, VITEST_A, VITEST_A, 'fail', 1, []], [fixture.file, VITEST_B, VITEST_B, 'pass', 2, []]],
+      executed: [[fixture.file, VITEST_A, VITEST_A, 'fail', 1, [], 0], [fixture.file, VITEST_B, VITEST_B, 'pass', 2, [], 0]],
     }, 1));
     vitestReceipt(fixture, 'restored', VITEST_A, vitestPassing(fixture.file, VITEST_A), 0);
   }, VITEST_A, [`mutations[0].red.tests: ${unread}`]);
