@@ -933,6 +933,10 @@ test("ANTI-REGRESSION: an owner's deferral approval clears disclosed Failed and 
     const blank = edit(A, D[0], 'Failed:');
     assert.deepEqual(held(blank, approvedOver(['Failed:', D[1], REVIEWED])), ['check']);
   });
+  await t.test('Blank: an approved blank Untested line', () => {
+    const blank = edit(A, D[1], 'Untested:');
+    assert.deepEqual(held(blank, approvedOver([D[0], 'Untested:', REVIEWED])), ['check']);
+  });
 
   // new behaviour: a disclosed line an HTML comment changes cannot be approved, even where another body line reads as the
   // masked one does.
