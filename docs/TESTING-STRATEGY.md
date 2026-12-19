@@ -397,7 +397,8 @@ non-GitHub tracker. Each omitted profile keeps its acceptance checks and emits `
 | `claude-only`, `codex-only` | skip predicates and import resolution with a runtime absent | Linux full suites; macOS keeps repeated-init and manifest acceptance and the shared-path scan (all platforms) |
 | `empty` | docs site `local`, read by the shared-path scan in `workflow-contract.test.mjs` | Linux full suite; macOS keeps the local-site file and manifest checks, review-pair usage, stock-row retirement and isolation |
 | `existing-manual` | full suite in a hostile checkout | Linux and Windows full suites; macOS keeps hostile lint, CRLF drift check and corrupt-settings refusal |
-| `upgrade-oldest-off`, `upgrade-predecessor-home` | upgraded tree's suite (Herdr off, a file subset of `both-greptile`) | Linux full suites; macOS keeps every update, receipt, settings and drift-refusal acceptance |
+| `upgrade-oldest-off` | upgraded tree's suite (Herdr off, a file subset of `both-greptile`) | Linux full suites; macOS keeps every update, receipt, settings and drift-refusal acceptance |
+| `upgrade-predecessor-home` | upgraded enrolled Home's suite with Herdr on, its captured-record sweep and `follow-main` tests required to pass | Linux full suite; macOS keeps every update, receipt, settings and drift-refusal acceptance |
 | Honesty | silent omission | every omission emits `full child suite omitted on macOS`, pinned by `installed suite selection preserves required platform execution` in `scripts/lib/ci-gate.test.mjs` |
 | Cap lock and 929 | cap lock needs Herdr; 929 needs Codex | unchanged, in macOS `both-greptile` |
 
