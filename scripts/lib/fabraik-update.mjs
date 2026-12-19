@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util';
 import { activate, capture, parseRows } from './activation.mjs';
 import { MANIFEST_PATH, gitEnvironment, honoursFileModes, isGithubRepository, parseManifest, regionText, renderSeat, replaceRegion } from '../../src/scripts/lib/factory-sync.mjs';
-import { CANONICAL, listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
+import { CANONICAL, listReleases, loadRelease, quote, releaseOmitsSweep, requireReleaseRepository, SWEEP_OMISSIONS, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
 import { MANUAL_LIMIT } from '../../src/scripts/lib/repository-shape.mjs';
 import { checkContained, DOCS_SITE_WORKFLOW, isRecord, leftOutCause, readSettingsFile, SETTINGS_PATH } from '../../src/scripts/lib/runtimes.mjs';
 import { blankFencedBlocks } from './doc-lint.mjs';
@@ -107,17 +107,14 @@ function settingsValue(held) {
   const { seats: overrides, ...values } = parseSettings(text, SETTINGS_PATH);
   return { ...values, overrides, raw: text === undefined ? undefined : JSON.parse(text) };
 }
-// The documentation sweep's six files and the documentation standard, which a release that shipped the sweep left out
-// of a tree whose settings held docSweep false; that release's manifest lists SWEEP_WITNESS.
-const SWEEP_OMISSIONS = ['.github/workflows/sweep-scope.yml', 'scripts/lib/sweep-scope-corpus.mjs', 'scripts/lib/sweep-scope-evaluate.mjs', 'scripts/lib/sweep-scope.mjs', 'scripts/lib/sweep-scope.test.mjs', 'scripts/sweep-scope-check.mjs', 'docs/DOCUMENTATION-STANDARD.md'];
-const SWEEP_WITNESS = 'scripts/sweep-scope-check.mjs';
 // The committed settings alone may still hold the retired workflowGuides key: it proves which guides the release being
 // replaced left out. The working copy goes through settingsValue, which refuses the key. The retired docSweep key,
-// which every reader ignores, is read here alone, to prove which paths the verified `previous` release left out.
+// which every reader ignores, is read through releaseOmitsSweep alone, to prove which paths the verified `previous`
+// release left out.
 function committedSettingsValue(held, previous) {
   let raw;
   try { raw = held && JSON.parse(held.data.toString('utf8')); } catch { /* settingsValue gives the invalid-JSON refusal */ }
-  const sweepOmitted = isRecord(raw) && raw.docSweep === false && previous.manifest.entries.some(({ path }) => path === SWEEP_WITNESS);
+  const sweepOmitted = releaseOmitsSweep(raw, previous.manifest);
   if (!isRecord(raw) || !Object.hasOwn(raw, 'workflowGuides')) return { ...settingsValue(held), guidesOmitted: false, sweepOmitted };
   const { workflowGuides, ...rest } = raw;
   if (typeof workflowGuides !== 'boolean') throw new Error(`${SETTINGS_PATH}: committed workflowGuides: must be true or false; found ${JSON.stringify(workflowGuides)}`);
@@ -125,8 +122,8 @@ function committedSettingsValue(held, previous) {
   return { ...values, overrides, raw: rest, guidesOmitted: workflowGuides === false, sweepOmitted };
 }
 // The settings leftOutCause (runtimes.mjs) reads to choose a tree's shared files, except the retired docSweep, which
-// committedSettingsValue reads alone for the predecessor omission; an update applies a change to these, HEAD's values
-// proving the installed files and the working file's values choosing the new ones.
+// releaseOmitsSweep (fabraik-release.mjs) reads alone for the predecessor omission; an update applies a change to these,
+// HEAD's values proving the installed files and the working file's values choosing the new ones.
 const SELECTION_KEYS = ['runtimes', 'greptile', 'herdr', 'docSweep', 'docsSite'];
 // Paths an older release left out under a rule the current omission rules no longer name. Where the requested release
 // no longer lists one, that rule left it out under the committed settings and it is absent, the update counts it as

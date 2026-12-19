@@ -4,7 +4,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, gitEnvironment, parseManifest, regionText, renderSeat, settingsWithSeats, verifyManifest } from '../../src/scripts/lib/factory-sync.mjs';
-import { listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
+import { listReleases, loadRelease, quote, releaseOmitsSweep, requireReleaseRepository, SWEEP_OMISSIONS, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
 import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, gitRunFailure, lockProblem, parseLock, verifyCache } from './home-release.mjs';
 import { STARTER_MARKER, starterPages } from './init-documents.mjs';
 import { sameDirectory, sameEntries } from './init.mjs';
@@ -41,6 +41,18 @@ export async function trustedRelease({ local, from, exec }) {
   return previous;
 }
 
+// The manifest verifyManifest judges, and a finding for each present path, where the release `manifest` records left
+// the documentation sweep out under the settings in `settingsText`, as an update reads that omission; settings text
+// that does not parse is left to the settings reader's refusal.
+function sweepJudgement(target, manifest, settingsText) {
+  let settings;
+  try { settings = settingsText === undefined ? undefined : JSON.parse(settingsText); } catch { /* the settings reader refuses it */ }
+  if (!releaseOmitsSweep(settings, manifest)) return { manifest, findings: [] };
+  const findings = SWEEP_OMISSIONS.filter((path) => lstatSync(join(target, path), { throwIfNoEntry: false }) !== undefined)
+    .map((path) => `${quote(path)} expected absent, because the installed release left the documentation sweep out under docSweep false; remove it`);
+  return { manifest: { ...manifest, entries: manifest.entries.filter(({ path }) => !SWEEP_OMISSIONS.includes(path)) }, findings };
+}
+
 function trustedDrift(target, local, previous) {
   const findings = [];
   const entriesEqual = sameEntries(local.entries, previous.manifest.entries);
@@ -49,8 +61,9 @@ function trustedDrift(target, local, previous) {
   const defaults = trustedSeatDefaults(settingsText, previous);
   if (!isDeepStrictEqual(local.seatDefaults, defaults)) findings.push('local seatDefaults differs from trusted rendering witnesses; run node scripts/factory-sync.mjs --render and check again');
   for (const entry of previous.manifest.entries) checkContained(target, entry.path);
-  for (const { path, actual } of verifyManifest(target, { ...previous.manifest, seatDefaults: defaults }, settingsText)) findings.push(`${quote(path)} differs (${quote(actual)}); review and restore its expected shared bytes, or render seat settings`);
-  return findings;
+  const judged = sweepJudgement(target, previous.manifest, settingsText);
+  for (const { path, actual } of verifyManifest(target, { ...judged.manifest, seatDefaults: defaults }, settingsText)) findings.push(`${quote(path)} differs (${quote(actual)}); review and restore its expected shared bytes, or render seat settings`);
+  return [...findings, ...judged.findings];
 }
 
 // A Home holds a lock and a cache, no vendor tree: both are judged against the attested release, and nothing else is.
@@ -178,9 +191,12 @@ export async function runCheck({ target, from, exec, log, env = {}, platform = p
       log(`drift: release-relative state unavailable (${quote(baselineProblem)}); supply or restore the trusted baseline and check again`);
       if (local) {
         for (const entry of local.entries) checkContained(root, entry.path);
-        const differences = verifyManifest(root, local);
-        log(`drift: local manifest-relative observations only, ${differences.length} differences; this does not verify release bytes`);
+        const settingsText = readSettingsFile(root);
+        const judged = sweepJudgement(root, local, settingsText);
+        const differences = verifyManifest(root, judged.manifest, settingsText);
+        log(`drift: local manifest-relative observations only, ${differences.length + judged.findings.length} differences; this does not verify release bytes`);
         for (const { path, actual } of differences) log(`drift: local observation ${quote(path)} ${quote(actual)}; restore or review against the installed release`);
+        for (const finding of judged.findings) log(`drift: local observation ${finding}`);
       }
     }
   } catch (error) { unavailable = true; log(`drift: unavailable (${quote(/** @type {Error} */ (error).message)}); restore accessible regular shared files and validated settings, then check again`); }

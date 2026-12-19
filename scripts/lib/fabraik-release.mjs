@@ -22,6 +22,13 @@ const TAG = /^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 export const REQUIRABLE_SETTINGS = ['runtimes', 'greptile', 'planApproval'];
+// The documentation sweep's six files and the documentation standard, which a release that shipped the sweep left out
+// of a tree whose settings held docSweep false; that release's manifest lists SWEEP_WITNESS.
+export const SWEEP_OMISSIONS = ['.github/workflows/sweep-scope.yml', 'scripts/lib/sweep-scope-corpus.mjs', 'scripts/lib/sweep-scope-evaluate.mjs', 'scripts/lib/sweep-scope.mjs', 'scripts/lib/sweep-scope.test.mjs', 'scripts/sweep-scope-check.mjs', 'docs/DOCUMENTATION-STANDARD.md'];
+const SWEEP_WITNESS = 'scripts/sweep-scope-check.mjs';
+// Whether the release `manifest` records left SWEEP_OMISSIONS out of a tree whose parsed settings are `settings`. The
+// retired docSweep key, which every settings reader ignores, is read here alone.
+export const releaseOmitsSweep = (settings, manifest) => isRecord(settings) && settings.docSweep === false && manifest.entries.some(({ path }) => path === SWEEP_WITNESS);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const fold = (path) => path.normalize('NFC').toLowerCase();
 const sameKeys = (value, keys) => isRecord(value) && Object.keys(value).sort().join(',') === keys.sort().join(',');
