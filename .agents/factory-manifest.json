@@ -1581,7 +1581,7 @@
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
-      "sha256": "42063f2e45d1d81d3b7bf4640290a2aaadf88e667ed0c3e2a933ff2da867384a"
+      "sha256": "174c9bb82a53e378c551e409b763ce0015c554205e9bc71500b6edb950efb202"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
@@ -1821,7 +1821,7 @@
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
-      "sha256": "b6e3479fff8a5549118d9e9761249a679d54cde0aa02310b367ebfec4f9e0202"
+      "sha256": "314ed02a16dae48e656c13842eff9a10f15eba7a35522733c6198082b6dd80bc"
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",

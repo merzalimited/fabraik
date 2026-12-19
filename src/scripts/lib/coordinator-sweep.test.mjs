@@ -1604,7 +1604,7 @@ test('ANTI-REGRESSION: npm ci with install scripts off in an enrolled Home job w
     npm_config_userconfig: join(scratch, 'npm-user-config'), npm_config_globalconfig: join(scratch, 'npm-global-config') };
   const npmCi = (folder, env) => {
     writeFileSync(join(folder, 'package.json'), project);
-    writeFileSync(join(folder, 'package-lock.json'), lockfile);
+    writeFileSync(join(folder, 'npm-shrinkwrap.json'), lockfile);
     const done = spawnSync(process.execPath, [npmCli, 'ci'], { cwd: folder, env, encoding: 'utf8' });
     assert.equal(done.status, 0, done.stdout + done.stderr);
   };
@@ -1621,7 +1621,7 @@ test('ANTI-REGRESSION: npm ci with install scripts off in an enrolled Home job w
   assert.equal(hooksPath(control), '.githooks');
 
   // The job's package files stay out of the clone's status as ignored files.
-  writeFileSync(join(f.root, '.git', 'info', 'exclude'), '/package.json\n/package-lock.json\n/node_modules/\n');
+  writeFileSync(join(f.root, '.git', 'info', 'exclude'), '/package.json\n/npm-shrinkwrap.json\n/node_modules/\n');
   npmCi(f.checkout(card), { ...baseEnv, npm_config_ignore_scripts: 'true' });
   assert.throws(() => hooksPath(f.root), { status: 1 });
 
