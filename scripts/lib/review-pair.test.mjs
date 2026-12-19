@@ -2823,7 +2823,13 @@ const cases = [
   { entrypoint: 'absent' }, { entrypoint: 'stale' }, { extraRead: true }, { staleAdapter: true },
   { inheritedSet: { FAKE_REVIEW_ONLY_CREDENTIAL: ${JSON.stringify(credentialValue)} } }, { executableHook: false },
   { missingFailurePolicy: true }, { editedCharter: true }, { nestedSqlite: true }, { nativeRead: true },
-  { sharedHome: true }, { missingReceipt: true }, { renamedSupplemental: true }, { unknownSeat: true }, { mispairedSeat: true },
+  { sharedHome: true },
+  { inheritedSet: { npm_config_ignore_scripts: 'true' } },
+  { inheritedSet: { npm_config_ignore_scripts: 'true', PATH: '/tmp' } },
+  { inheritedSet: { npm_config_ignore_scripts: 'false' } },
+  { inheritedSet: { npm_config_ignore_scripts: true } },
+  { inheritedSet: { NPM_CONFIG_IGNORE_SCRIPTS: 'true' } },
+  { missingReceipt: true }, { renamedSupplemental: true }, { unknownSeat: true }, { mispairedSeat: true },
 ];
 for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, entrypoint, extraRead, staleAdapter,
   inheritedSet = {}, executableHook = true, missingFailurePolicy, editedCharter, nestedSqlite, nativeRead, sharedHome, renamedSupplemental, unknownSeat, mispairedSeat } of cases) {
@@ -2927,7 +2933,9 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
   const { outcomes, pair } = JSON.parse(result.stdout);
   const [accepted, disabled, untrusted, enabledConnector, wrongModel, wrongEffort, absentEntrypoint, staleEntrypoint,
     extraPermission, staleAdapter, inheritedEnvironment, failedProbe, missingFailurePolicy, editedCharter, nestedSqlite,
-    nativePermission, sharedHome, missingReceipt, renamedSupplemental, unknownSeat, mispairedSeat] = outcomes;
+    nativePermission, sharedHome,
+    npmIgnoreScripts, npmBesideOther, npmFalse, npmBoolean, npmUppercase,
+    missingReceipt, renamedSupplemental, unknownSeat, mispairedSeat] = outcomes;
   assert.equal(accepted.cause, null, `Trusted enabled hook with disabled connectors was refused: ${accepted.cause}`);
   assert.equal(accepted.admitted, true);
   const disableArgument = 'mcp_servers={"fixture-connector"={enabled=false}}';
@@ -2957,6 +2965,16 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
     assert.equal(inheritedEnvironment.admitted, false, 'an effective shell policy with a set value must refuse before launch');
     assert.match(inheritedEnvironment.cause ?? '', /\beffective\b.*\bshell\b.*\bpolicy\b/i);
     assert.deepEqual(inheritedEnvironment.hookProbes, []);
+  });
+  // new behaviour
+  await t.test('434 ANTI-REGRESSION: the direct reviewer admits an effective shell policy whose only set is npm_config_ignore_scripts = "true", and refuses any other set', () => {
+    assert.equal(npmIgnoreScripts.cause, null);
+    assert.equal(npmIgnoreScripts.admitted, true);
+    for (const refused of [npmBesideOther, npmFalse, npmBoolean, npmUppercase]) {
+      assert.equal(refused.admitted, false);
+      assert.match(refused.cause ?? '', /\beffective\b.*\bshell\b.*\bpolicy\b/i);
+      assert.deepEqual(refused.hookProbes, []);
+    }
   });
   await t.test('requires an executable hook after verifying the profile and hook trust', () => {
     assert.equal(failedProbe.admitted, false, 'a trusted but non-executable hook must refuse before launch');
