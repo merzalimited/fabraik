@@ -18,7 +18,11 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   `Threat boundary` the actors it trusts, the adversaries it guards against and the authority each slice holds;
   commonly the owner's signed-in account and machine are trusted, and an untrusted product repository, accidental
   misconfiguration and an agent's own plain tool calls are the adversaries. Input validation and security findings are
-  judged within it, and no boundary narrows a standing security guarantee in `AGENTS.md`.
+  judged within it, and no boundary narrows a standing security guarantee in `AGENTS.md`. Ordinary diagnostics
+  displayed only to the operator on the trusted machine, such as local file paths, local configuration values and raw
+  tool error output known to hold no credential, are outside the secret-leak boundary and need no redaction. Output
+  that may hold a credential stays withheld, and a copy that leaves that terminal, to GitHub, a review provider or
+  elsewhere, follows its destination's rules.
 - **Destructive automation.** New destructive automation, code that removes files, branches, worktrees, processes or
   records, whether it selects them or a caller names them, beyond what it created in the same run, always needs a card
   of its own and is never added to another card's plan or build, since it can remove what no review scoped it to. Its
