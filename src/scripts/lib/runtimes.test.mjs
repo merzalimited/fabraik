@@ -619,3 +619,11 @@ test('1293 claudeReviewFallback is opt-in, names an admitted Antigravity Claude 
     assert.throws(() => header({ claudeReviewFallback: bad }), /claudeReviewFallback/, JSON.stringify(bad));
   }
 });
+
+// new behaviour: card #406: autoReviewFallback is a plain boolean, off when absent.
+test('autoReviewFallback admits true and false and refuses any other value', () => {
+  assert.equal(header({ autoReviewFallback: true }).autoReviewFallback, true);
+  assert.equal(header({ autoReviewFallback: false }).autoReviewFallback, false);
+  assert.equal(header({}).autoReviewFallback, false);
+  assert.throws(() => header({ autoReviewFallback: 'yes' }), { message: 'settings.json: autoReviewFallback: must be true or false; found "yes"' });
+});
