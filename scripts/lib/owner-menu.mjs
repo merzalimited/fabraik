@@ -28,8 +28,9 @@
 //
 // A Chief answer, `"by": "chief"` with its delegation window's id and rationale, is taken only for a Class-B checkpoint
 // (chiefCheckpoint) and only under the queue's write lock, while the window is open, the audit holds its one `answered` line
-// with the SHA-256 of its exact bytes and the decision record this hook computes from the ask and answer, within 2 KiB, and
-// the job has not spent its one extra pass. Any other Chief answer is set aside.
+// with the SHA-256 of its exact bytes and the decision record this hook computes from the ask and answer, within 2 KiB, the
+// job has not spent its one extra pass, and its ordinary decisions in the window stay within CHIEF_DECISION_CAP. Any other
+// Chief answer is set aside.
 //
 // Seams: `env` (the marks and HERDR_APP_HOME), `git(args)` (git in the checkout, returning stdout), `hc(args)` and
 // `herdrApp(args)` (resolving `{ code, stdout, stderr }`), `now()` (milliseconds), `sleep(ms)` and `duringTake()`, run under
@@ -92,6 +93,9 @@ const EXTRA_PASS_LABELS = ['Run one more pass', 'Park the card'];
 const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
 const OWNER_ONLY_LABELS = [APPROVE_LABEL, DEFER_LABEL, SETTINGS_LABEL, 'I removed the marker'];
 const RATIONALE_MAX = 300;
+// The ordinary decisions Chief may make for one job, its main checkout and card, in one window, an extra pass not one of
+// them; CHIEF_DECISION_CAP in .agents/herdr/fabraik-queue/queue.mjs.
+const CHIEF_DECISION_CAP = 10;
 // The queue's limit on one audit line, AUDIT_LINE_MAX in .agents/herdr/fabraik-queue/queue.mjs.
 const AUDIT_LINE_MAX = 2 * 1024;
 // C0, DEL, C1 and the bidirectional controls, which could make a checkpoint read differently from its bytes.
@@ -815,7 +819,8 @@ function windowRecord(text) {
 // Takes Chief's answer `record`, whose exact bytes are `bytes`, for `ask` in `folder` of the ask store `store`, under the
 // queue's write lock: the window must be on, unexpired at `now()` and the record's own, the audit must hold one unwithdrawn
 // `answered` line for it with the SHA-256 of `bytes`, the ask must be a Class-B checkpoint whose decision record and rationale,
-// subject and line size match that line as this hook computes them, and an extra pass the job's first.
+// subject and line size match that line as this hook computes them, an extra pass the job's first, and the job's ordinary
+// decisions in the window within CHIEF_DECISION_CAP.
 // It then runs `duringTake` and writes `taken.json`. Returns false, taking nothing, where the lock stays busy, and throws why
 // the answer is set aside.
 function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = () => {} }) {
@@ -853,6 +858,13 @@ function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = 
     if (spendsExtraPass(own.decisions) && lines.some((other) => other.event === 'answered'
         && (other.checkpoint === EXTRA_PASS || spendsExtraPass(other.decisions)) && other.askId !== ask.id && other.repository === ask.repository
         && other.worktree === ask.worktree && other.card === ask.card && !withdrawn(other))) throw new Error(EXTRA_PASS_SPENT);
+    // The decision cap, mirroring `requireWithinCap` in .agents/herdr/fabraik-queue/queue.mjs: the job's unwithdrawn lines in
+    // the window, its own matched line among them, counted per question, a legacy line as one, an extra pass as none.
+    const ordinary = (line) => (Array.isArray(line.decisions) ? line.decisions : [{ header: line.checkpoint }])
+      .filter((decision) => !isRecord(decision) || decision.header !== EXTRA_PASS).length;
+    const spent = lines.filter((other) => other.event === 'answered' && other.window === record.window && other.repository === ask.repository
+      && other.card === ask.card && !withdrawn(other)).reduce((sum, other) => sum + ordinary(other), 0);
+    if (spent > CHIEF_DECISION_CAP) throw new Error(`it would take its job past ${CHIEF_DECISION_CAP} Chief decisions in this window`);
     duringTake();
     writeAtomic(join(folder, 'taken.json'), `${JSON.stringify({ takenAt: now() })}\n`);
     return true;
