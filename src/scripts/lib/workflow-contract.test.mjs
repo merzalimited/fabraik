@@ -3225,6 +3225,9 @@ const ADOPTER_PATHS = {
   'scripts/doc-lint.mjs': 'the doc lint command every adopter runs',
   'scripts/lib/doc-lint.mjs': 'the doc lint core the shared citation and link scans run beside',
   'scripts/lib/doc-lint.test.mjs': 'the doc lint core\'s own test, which every adopter carries with the doc lint',
+  'docs/ARCHITECTURE.md': 'a documentation format page every install writes as a starter',
+  'docs/TOURS.md': 'a documentation format page every install writes as a starter',
+  'docs/DIAGRAMS.md': 'a documentation format page every install writes as a starter',
   '.codex/rules/playwright.rules':
     'the Codex rule that prompts before a browser run, which a repository with a web interface that runs Codex supplies',
   '.codex/config.toml':
