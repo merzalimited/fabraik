@@ -27,7 +27,7 @@
 // test, a matched test that was skipped or todo, an executed test no title names and that ran inside no named test, or
 // unread outcomes is named on one stderr line, and a command that exited 0 exits 1 instead, which the receipt then reads.
 // A single `--exact-test` also reads a Vitest run of the form run-receipt.mjs's vitestRun accepts: `npx vitest run` or
-// `vitest run`, the test file next and a reporter named with `--reporter` before any `--`. The command runs with
+// `vitest run`, a regular test file next and a reporter named with `--reporter` before any `--`. The command runs with
 // `--reporter=<run-receipt.mjs's absolute path>` added straight after `run`, recorded as written, and that reporter writes
 // its report where RUN_LOG_VITEST_REPORT names. Beyond the checks above, the report must show exactly one executed test,
 // inside no other, passed or failed, from the file the command named by physical path, with outcomes that record only
@@ -167,6 +167,15 @@ function renderState(before, after) {
 }
 
 export const worklogFileName = (branch) => `${branch.replace(/[^A-Za-z0-9._-]+/g, '_')}.md`;
+
+// Whether `path`, links followed, is a regular file; a path that cannot be read is not.
+function isRegularFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
 
 // The log file of the checkout at `cwd`, its top level `root`, and `homeJob`, the home job it is, else null; a home whose
 // project list or settings cannot be read, or that does not admit a worktree at its job position, throws.
@@ -534,7 +543,7 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
     command = [command[0], '--test', `--test-name-pattern=^(?:${escaped.join('|')})$`, ...command.slice(2)];
   } else if (exactTitles.length) {
     vitest = exactTitles.length === 1 ? vitestRun(command) : null;
-    if (!vitest) {
+    if (!vitest || !isRegularFile(resolve(cwd, vitest.file))) {
       output.error(`run-log: --exact-test cannot count the tests of ${unreadRunner(command)}: it reads a plain node --test command, or npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --`);
       return { finished: { exitCode: 2 } };
     }
@@ -647,7 +656,7 @@ const encodeTestsField = (summary) => encodeURIComponent(JSON.stringify(summary)
 
 // The `tests=` value, the outcomes it encodes and the reasons to write for a read report, with the `executed` rows of an
 // exact report taken off the outcomes and their files written as notPassed files are; or `{ cause }` when the outcomes
-// stay unread. A Vitest report's rows also end with their nesting.
+// stay unread. An executed row is six columns for node --test and seven for Vitest, which ends it with the test's nesting.
 function recordedOutcomes(read, result, cwd, exact, vitest) {
   if (result.error || result.status === null) return { cause: 'the command ended without an exit code' };
   if (read.cause) return read;
@@ -662,7 +671,7 @@ function recordedOutcomes(read, result, cwd, exact, vitest) {
   if (exact && summary !== null && typeof summary === 'object' && !Array.isArray(summary)) {
     ({ executed, ...summary } = summary);
     if (!Array.isArray(executed) || !executed.every((row) => Array.isArray(row) &&
-        (row.length === 6 || (vitest && row.length === 7 && Number.isSafeInteger(row[6]) && row[6] >= 0)) &&
+        (vitest ? row.length === 7 && Number.isSafeInteger(row[6]) && row[6] >= 0 : row.length === 6) &&
         row.slice(0, 3).every((value) => typeof value === 'string') && ['pass', 'skip', 'todo', 'cancelled', 'fail'].includes(row[3]) &&
         Number.isSafeInteger(row[4]) && Array.isArray(row[5]) && row[5].every(Number.isSafeInteger))) {
       return { cause: 'an executed test row has the wrong shape' };
@@ -709,16 +718,17 @@ function exactSelectionProblems(titles, executed) {
 
 // A Vitest run's `tests=` value, its outcomes ending with `exact`, `[file, name, fullName, nesting]`, once its report shows
 // one test, top level, passed or failed, from the file the command named, and nothing else; else the problems that leave
-// its outcomes unread. A skip or todo is exactSelectionProblems' to name.
-function vitestOutcomes({ executed, recorded }, file, cwd) {
+// its outcomes unread. A skip or todo is exactSelectionProblems' to name. A failed test under a command that exited 0
+// is a problem too, since an exit-0 receipt carries only the pass shape.
+function vitestOutcomes({ executed, recorded }, file, cwd, exitedZero) {
   if (!executed) return { problems: [] };
   if (executed.length !== 1) return { problems: [`${executed.length} tests ran, not one`] };
-  const [[rowFile, name, fullName, outcome, , insideIds, rowNesting]] = executed;
+  const [[rowFile, name, fullName, outcome, , insideIds, nesting]] = executed;
   const problems = [];
   if (insideIds.length) problems.push(`"${fullName}" ran inside another test`);
   if (outcome === 'cancelled') problems.push(`"${fullName}" was cancelled`);
-  const nesting = rowNesting ?? recorded.notPassed[0]?.[2] ?? 0;
   const failed = outcome === 'fail';
+  if (failed && exitedZero) problems.push(`"${fullName}" failed but the command exited 0`);
   const implied = { ...Object.fromEntries(OUTCOME_COUNTS.map((key) => [key, 0])), pass: failed ? 0 : 1, fail: failed ? 1 : 0,
     nested: nesting > 0 ? 1 : 0, notPassed: failed ? [[rowFile, name, nesting, 'fail']] : [] };
   if (JSON.stringify(recorded) !== JSON.stringify(implied)) problems.push(`the outcomes are not those of "${fullName}" alone`);
@@ -869,7 +879,7 @@ function record(prepared, result, started, startedTick) {
   if (outcomes.cause) output.error(`run-log: test outcomes unread: ${outcomes.cause}`);
   const selectionProblems = exact ? exactSelectionProblems(exactTitles, outcomes.executed) : [];
   if (vitest) {
-    const selected = vitestOutcomes(outcomes, vitest.file, cwd);
+    const selected = vitestOutcomes(outcomes, vitest.file, cwd, outcome === 'exit 0');
     selectionProblems.push(...selected.problems);
     // A Vitest selection it cannot trust records no outcomes.
     outcomes = selectionProblems.length ? {} : { ...outcomes, field: selected.field };

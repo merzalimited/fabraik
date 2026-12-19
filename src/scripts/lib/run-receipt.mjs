@@ -16,8 +16,9 @@ export function nodeRunner(argv, platform = process.platform) {
 }
 
 // `{ file }` for the one Vitest form run-log reads outcomes from: `npx vitest run` (`npx` in any case) or `vitest run`,
-// the test file as the next word, and a nonblank `--reporter=<v>` or `--reporter <v>` before the first `--`, since a
-// reporter given on the command line replaces the configured ones; else null. It reads those fixed positions only.
+// the test file as the next word, and a nonblank `--reporter=<v>` or `--reporter <v>` (the value not another option)
+// before the first `--`, since a reporter given on the command line replaces the configured ones; else null. It reads
+// those fixed positions only.
 export function vitestRun(argv) {
   const at = /^npx$/i.test(argv[0]) ? 1 : 0;
   const file = argv[at + 2];
@@ -25,7 +26,7 @@ export function vitestRun(argv) {
   const end = argv.indexOf('--', at + 3);
   const words = argv.slice(at + 3, end === -1 ? argv.length : end);
   const reporter = words.some((word, index) => word.startsWith('--reporter=') ? word.slice('--reporter='.length).trim() !== '' :
-    word === '--reporter' && words[index + 1]?.trim());
+    word === '--reporter' && words[index + 1]?.trim() && !words[index + 1].startsWith('-'));
   return reporter ? { file } : null;
 }
 
