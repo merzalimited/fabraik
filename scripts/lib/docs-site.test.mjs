@@ -1236,10 +1236,11 @@ async function canonicalConfig(base = root) {
 }
 
 // What the browser receives: the global data the source notes plugin sets for the site's rendered pages.
-async function builtSourceFields(base = root) {
+// `productRoot` is the tree a product site renders, whose include patterns are relative to it.
+async function builtSourceFields(base = root, productRoot = base) {
   const { SOURCE_NOTES_PLUGIN } = await import('../../docs-site/rule-source.mjs');
   const config = await canonicalConfig(base);
-  const { rendered } = await siteRenderedSet(base);
+  const { rendered } = await siteRenderedSet(base, productRoot);
   const plugins = /** @type {unknown[]} */ (config.plugins)
     .filter((plugin) => typeof plugin === 'function')
     .map((plugin) => /** @type {(context: { siteDir: string }) => { name: string, allContentLoaded: (args: unknown) => Promise<void> }} */ (plugin)({ siteDir: path.join(base, 'docs-site') }))
@@ -1259,10 +1260,10 @@ async function builtSourceFields(base = root) {
 // The documents the site renders: its include globs less its exclude globs, from the site's own config.
 // matchesGlob's `**` skips dot folders, so the three vendored underscore templates stay in; they have no edit path.
 // globSync returns platform separators; the rule source and the globs speak forward slashes.
-async function siteRenderedSet(base = root) {
+async function siteRenderedSet(base = root, productRoot = base) {
   const config = await canonicalConfig(base);
   const { include, exclude } = config.presets[0][1].docs;
-  const rendered = globSync(include, { cwd: base })
+  const rendered = globSync(include, { cwd: productRoot })
     .map((file) => file.split(path.sep).join('/'))
     .filter((file) => !exclude.some((pattern) => path.matchesGlob(file, pattern)));
   return { config, rendered };
@@ -1492,6 +1493,49 @@ test('ANTI-REGRESSION: an installed site refuses a profile that selects a file t
   });
   const own = siteClone(t, { repository: 'octocat/widgets', profile: { documents: ['docs/INSTALL-DOC-ROUTE.md'], sidebar: [] } });
   assert.deepStrictEqual(await builtSourceFields(own), { sources: {} });
+});
+
+// A product's Git worktree root: its profile, brand files, a page and `files` copied from this repository, committed.
+function productRoot(t, documents, files) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fabraik-product-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = {
+    ...gitEnvironment(), GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Site fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Site fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+  };
+  mkdirSync(path.join(dir, 'docs/brand'), { recursive: true });
+  for (const file of BRAND_FILES) writeFileSync(path.join(dir, 'docs/brand', file), 'x');
+  writeFileSync(path.join(dir, 'docs/usage.md'), '# Usage\n');
+  writeFileSync(path.join(dir, 'docs-site.json'), JSON.stringify({ ...SITE_PROFILE, repository: WIDGETS.repository, documents, sidebar: [] }));
+  for (const file of files) {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    copyFileSync(path.join(root, file), path.join(dir, file));
+  }
+  runSampleGit({ target: dir, env }, 'init', '--quiet');
+  runSampleGit({ target: dir, env }, 'add', '--force', '--', '.');
+  runSampleGit({ target: dir, env }, 'commit', '--quiet', '-m', 'fixture');
+  return dir;
+}
+
+// new behaviour: a product site whose own root holds the Fabraik manifest publishes its own documentation only, so a profile selecting a file that manifest lists is refused.
+test('ANTI-REGRESSION: a product site refuses a profile that selects a file its own Fabraik manifest lists', async (t) => {
+  const installed = [MANIFEST_FILE, '.agents/skills/wayfinder/SKILL.md'];
+  const previous = process.env.FABRAIK_DOCS_PRODUCT_ROOT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.FABRAIK_DOCS_PRODUCT_ROOT;
+    else process.env.FABRAIK_DOCS_PRODUCT_ROOT = previous;
+  });
+  const productFields = (product) => {
+    process.env.FABRAIK_DOCS_PRODUCT_ROOT = product;
+    const site = siteClone(t);
+    symlinkSync(path.join(root, 'docs-site/node_modules'), path.join(site, 'docs-site/node_modules'));
+    return builtSourceFields(site, product);
+  };
+  await assert.rejects(productFields(productRoot(t, ['.agents/skills/wayfinder/SKILL.md', 'docs/usage.md'], installed)), {
+    message: "docs-site.json documents selects files the Fabraik workflow installs, which only Fabraik's own site publishes: .agents/skills/wayfinder/SKILL.md; list only your own documentation",
+  });
+  assert.deepStrictEqual(await productFields(productRoot(t, ['docs/usage.md'], installed)), { sources: {} });
 });
 
 // new behaviour: a sidebar target that names no document reaches the docs plugin as written, so Docusaurus refuses it.
