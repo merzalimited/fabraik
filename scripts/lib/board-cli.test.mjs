@@ -771,15 +771,22 @@ test('213 board --waits --herdr merges a card whose only hold is an owner-approv
   assert.ok(readsBoardOnly(calls), `no deferred finding reads only the board: ${JSON.stringify(calls)}`);
 });
 
+// The clear write-up reviewed at `head`, its review line replaced by the `review` lines.
+const writeUp = (head, review) => WAIT_CLEAR
+  .replace('Untested: none', `Untested: none\nReviewed commit: ${head}`)
+  .replace(WAIT_REVIEW, review.join('\n'));
+// A when-needed settings file with the Greptile mode, the Claude review fallback and any `route` keys given.
+/** @param {boolean} [greptile] @param {{ runtime: string, model: string }} [claudeReviewFallback] */
+const settings = (greptile = undefined, claudeReviewFallback = undefined, route = {}) => JSON.stringify({
+  version: 1, waitForOwner: 'when-needed', greptile, claudeReviewFallback, ...route,
+});
+
 // new behaviour: an unmarked Herdr job can deliver current sign-off fallback with Greptile off.
 test('ANTI-REGRESSION: board waits accepts current saved sign-off fallback for pull request delivery', () => {
   const signOffReview = WAIT_REVIEW.replace('tier=code', 'tier=sign-off');
   const fallback = 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
   const antigravity = 'Primary review fallback: completed=antigravity model=claude-opus-5-5-high unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
   const ownerApproved = 'Primary review fallback: completed=claude-code unavailable=codex cause=owner-approved evidence=Codex refused its own hook files before launch; the owner approved this stand-in.';
-  const writeUp = (head, review) => WAIT_CLEAR
-    .replace('Untested: none', `Untested: none\nReviewed commit: ${head}`)
-    .replace(WAIT_REVIEW, review.join('\n'));
   const enabled = (head) => writeUp(head, [
     signOffReview + ' greptile_rounds=0 greptile_raised=0 greptile_true=0',
     fallback,
@@ -794,10 +801,6 @@ test('ANTI-REGRESSION: board waits accepts current saved sign-off fallback for p
   const opus = { runtime: 'antigravity', model: 'claude-opus-5-5-high' };
   const dualRuntime = { runtimes: ['claude', 'codex'] };
   const authorized = { ...dualRuntime, crossFamilyReview: true };
-  /** @param {boolean} [greptile] @param {typeof opus} [claudeReviewFallback] */
-  const settings = (greptile = undefined, claudeReviewFallback = undefined, route = {}) => JSON.stringify({
-    version: 1, waitForOwner: 'when-needed', greptile, claudeReviewFallback, ...route,
-  });
   const board = waitsBoard([7, []]);
   /** @type {[string, Parameters<typeof waitsRepository>[0], string][]} */
   const rows = [
@@ -814,6 +817,32 @@ test('ANTI-REGRESSION: board waits accepts current saved sign-off fallback for p
     ['authorized Antigravity fallback after one primary and one external round', { settings: settings(true, opus, authorized), writeUp: completedExternal }, 'merges 7\n'],
     ['owner-approved fallback, Greptile disabled', { settings: settings(false), writeUp: approvedDisabled }, 'merges 7\n'],
     ['fallback with an unknown owner cause, Greptile disabled', { settings: settings(false), writeUp: unknownCauseDisabled }, 'waits 7: check\n'],
+  ];
+  const observed = rows.map(([label, repository]) => {
+    const { calls, ...run } = runWaits(['--waits', '7', '--herdr'], waitsRepository(repository), board);
+    return { label, ...run, boardOnly: readsBoardOnly(calls) };
+  });
+  assert.deepEqual(observed, rows.map(([label, , stdout]) => ({ label, status: 0, stdout, stderr: '', boardOnly: true })));
+});
+
+// new behaviour: card #406: the board's merge verdict reads autoReviewFallback from fetched main, and only with
+// cross-family review authorized on both runtimes does it let a code-tier setting-approved stand-in merge.
+test('ANTI-REGRESSION: board waits merges a setting-approved stand-in only where fetched main authorizes autoReviewFallback', () => {
+  const settingApproved = 'Primary review fallback: completed=claude-code unavailable=codex cause=setting-approved evidence=Codex reported its usage limit on dispatch; fetched main pre-approves this stand-in.';
+  const code = (head) => writeUp(head, [WAIT_REVIEW, settingApproved]);
+  const signOff = (head) => writeUp(head, [WAIT_REVIEW.replace('tier=code', 'tier=sign-off'), settingApproved]);
+  const authorized = { runtimes: ['claude', 'codex'], crossFamilyReview: true };
+  const on = { autoReviewFallback: true };
+  const board = waitsBoard([7, []]);
+  /** @type {[string, Parameters<typeof waitsRepository>[0], string][]} */
+  const rows = [
+    ['authorized on both runtimes with cross-family review', { settings: settings(undefined, undefined, { ...authorized, ...on }), writeUp: code }, 'merges 7\n'],
+    ['the setting absent', { settings: settings(undefined, undefined, authorized), writeUp: code }, 'waits 7: check\n'],
+    ['the setting false', { settings: settings(undefined, undefined, { ...authorized, autoReviewFallback: false }), writeUp: code }, 'waits 7: check\n'],
+    ['crossFamilyReview omitted', { settings: settings(undefined, undefined, { runtimes: ['claude', 'codex'], ...on }), writeUp: code }, 'waits 7: check\n'],
+    // The reader refuses crossFamilyReview beside one runtime, so this row leaves it out.
+    ['a Claude-only repository', { settings: settings(undefined, undefined, { runtimes: ['claude'], ...on }), writeUp: code }, 'waits 7: check\n'],
+    ['authorized, sign-off tier with Greptile off', { settings: settings(false, undefined, { ...authorized, ...on }), writeUp: signOff }, 'waits 7: check\n'],
   ];
   const observed = rows.map(([label, repository]) => {
     const { calls, ...run } = runWaits(['--waits', '7', '--herdr'], waitsRepository(repository), board);

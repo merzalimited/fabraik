@@ -1449,6 +1449,9 @@ const SIGN_OFF_FALLBACK = 'Primary review fallback: completed=codex unavailable=
 const SIGN_OFF_FALLBACK_REVIEW = [SIGN_OFF_ADD_ON_REVIEW, SIGN_OFF_FALLBACK, 'Greptile review: skipped by owner'].join('\n');
 const SIGN_OFF_DISABLED_REVIEW = [SIGN_OFF_REVIEW, SIGN_OFF_FALLBACK].join('\n');
 const SIGN_OFF_ANTIGRAVITY_REVIEW = [SIGN_OFF_REVIEW, SIGN_OFF_FALLBACK.replace('completed=codex', 'completed=antigravity model=claude-opus-5-5-high')].join('\n');
+const SETTING_APPROVED_REVIEW = [SIGN_OFF_REVIEW.replace('tier=sign-off', 'tier=code'),
+  'Primary review fallback: completed=claude-code unavailable=codex cause=setting-approved evidence=Codex reported its usage limit on dispatch; fetched main pre-approves this stand-in.'].join('\n');
+const AUTO_REVIEW_FALLBACK = { runtimes: ['claude', 'codex'], crossFamilyReview: true, autoReviewFallback: true };
 const CLAUDE_REVIEW_FALLBACK = { runtime: 'antigravity', model: 'claude-opus-5-5-high' };
 /** @param {boolean} greptile @param {typeof CLAUDE_REVIEW_FALLBACK} [claudeReviewFallback] */
 const greptileSettings = (greptile, claudeReviewFallback = undefined) => JSON.stringify({
@@ -1672,22 +1675,23 @@ test('ANTI-REGRESSION: a merge item whose settings change past Tier 2 is unappro
 // A Home that waits only when needed and its coordinated clone at projects/enrolled, whose queue this is, that waits for
 // every card, with card 7's job worktree at the Home's worktrees/enrolled/job-7 and its clear write-up in the Home worklog.
 // `read` collects the clone's queue from a board holding card 7, Awaiting push, and the cards and details it is given.
-function homeJobQueue(t) {
+// `homeSettings` and `cloneSettings` add their keys to the Home's and the clone's settings files.
+function homeJobQueue(t, homeSettings = {}, cloneSettings = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-home-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  // A repository whose fetched main sets `waitForOwner` to `level`.
-  const repository = (path, level) => {
+  // A repository whose fetched main sets `waitForOwner` to `level` and holds the keys of `extra`.
+  const repository = (path, level, extra) => {
     realGit(base, 'init', '-q', '-b', 'main', path);
     mkdirSync(join(path, '.agents'));
-    writeFileSync(join(path, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner: level }));
+    writeFileSync(join(path, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner: level, ...extra }));
     realGit(path, 'add', '.agents/factory-settings.json');
     realGit(path, 'commit', '-q', '-m', 'settings');
     realGit(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   };
   const home = join(base, 'home');
-  repository(home, 'when-needed');
+  repository(home, 'when-needed', homeSettings);
   const clone = join(home, 'projects', 'enrolled');
-  repository(clone, 'always');
+  repository(clone, 'always', cloneSettings);
   writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
     repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
   // Card 7's job worktree at the Home's worktrees/enrolled/job-7, its clear write-up saved in the Home worklog.
@@ -1722,6 +1726,24 @@ test("ANTI-REGRESSION: a Home job's queue item takes the Home's wait level, not 
   assert.equal(merge.missing, undefined, JSON.stringify(merge));
   assert.equal(merge.reason, undefined, 'the Home waits only when needed, so a clear write-up holds nothing');
   assert.equal(merge.head, head);
+});
+
+// new behaviour: card #406: a Home job's setting-approved stand-in is judged by autoReviewFallback on the Home's fetched
+// main, the policy readJobPolicy selects for it, never by the clone's own.
+test("ANTI-REGRESSION: a Home job's setting-approved stand-in is judged by the Home's policy, not its clone's", async (t) => {
+  const rows = /** @type {[string, object, object, { category: string, reason: string | undefined, missing: undefined }][]} */ ([
+    ['the Home authorized, the clone not', AUTO_REVIEW_FALLBACK, {}, { category: 'merge', reason: undefined, missing: undefined }],
+    ['the clone authorized, the Home not', {}, AUTO_REVIEW_FALLBACK, { category: 'merge', reason: 'check', missing: undefined }],
+  ]);
+  const observed = [];
+  for (const [label, homeSettings, cloneSettings] of rows) {
+    const { home, head, read } = homeJobQueue(t, homeSettings, cloneSettings);
+    writeFileSync(join(home, '.claude', 'worklog', 'enrolled', `job_7-review-${head}`, 'body.md'), writeUp('Card 7 ships from the Home.',
+      `No visual change.\n\nReviewed commit: ${head}`, proofOf({ review: SETTING_APPROVED_REVIEW })));
+    const merge = shown((await read()).items).find((item) => item.card === 7);
+    observed.push({ label, category: merge?.category, reason: merge?.reason, missing: merge?.missing });
+  }
+  assert.deepEqual(observed, rows.map(([label, , , expected]) => ({ label, ...expected })));
 });
 
 // new behaviour: card #250's review repair R11. A Home job whose coordinated entry keeps its repositoryId but records a
@@ -3907,6 +3929,33 @@ test('ANTI-REGRESSION: merge report leaves unprovable sign-off fallback unread',
     assert.deepEqual(fetched, [], label);
   }
   assert.deepEqual(observed, rows.map(([label, , expected]) => ({ label, ...expected })));
+});
+
+// new behaviour: card #406: the queue judges a setting-approved stand-in by fetched main's autoReviewFallback, and the
+// merge report by the setting at the merge's first parent, never by current main.
+test('ANTI-REGRESSION: owner queue and merge report judge a setting-approved stand-in by the settings they read', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-28T18:12:42.000Z') });
+  const authorized = JSON.stringify({ ...JSON.parse(greptileSettings(false)), ...AUTO_REVIEW_FALLBACK });
+  const unauthorized = greptileSettings(false);
+  const queueItem = async (settingText) => {
+    const model = actModel();
+    model.settingText = settingText;
+    model.files[join(reviewFolder(8, H8), 'body.md')] = writeUp('Card 8 reads once.',
+      `No visual change.\n\nReviewed commit: ${H8}`, proofOf({ review: SETTING_APPROVED_REVIEW }));
+    const item = shown((await collectModel(model)).document.items).find((each) => each.card === 8 && each.category === 'merge');
+    return { reason: item?.reason, missing: item?.missing };
+  };
+  const body = pullBody({ decision: headingCard(), evidence: ['No visual change.', `Reviewed commit: ${H8}`] })
+    .replace('Review: tier=code rounds=1 raised=0 fixed=0 dismissed=0 deferred=0', SETTING_APPROVED_REVIEW);
+  const report = async (parentText, fetchedText) => outcomeFields((await reporting({ nodes: associated(body), git: mergeGit({ parentText, fetchedText }) })).document);
+
+  const rows = [
+    ['queue item, fetched main authorized', await queueItem(authorized), { reason: undefined, missing: undefined }],
+    ['queue item, autoReviewFallback absent', await queueItem(unauthorized), { reason: 'check', missing: undefined }],
+    ['merge report, authorized at the merge parent only', await report(authorized, unauthorized), { outcome: 'nothing', level: 'when-needed' }],
+    ['merge report, authorized on current main only', await report(unauthorized, authorized), { outcome: 'disagrees', level: 'when-needed', holds: ['check'] }],
+  ];
+  assert.deepEqual(rows.map(([label, observed]) => ({ label, observed })), rows.map(([label, , expected]) => ({ label, observed: expected })));
 });
 
 test('a waiting record posted after the newest claim and before the pull request opened is the merge\'s waiting record', async () => {

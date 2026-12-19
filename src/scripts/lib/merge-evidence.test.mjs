@@ -14,7 +14,7 @@ import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner
 import * as homeProject from './home-project.mjs';
 import { settingsChangeTiers } from './runtimes.mjs';
 
-/** @param {number} card @param {string} cwd @param {{ git, exec? }} runners @param {object | undefined} pull @param {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: import('./merge-evidence.mjs').ClaudeReviewFallback, level: string, marked: boolean, herdr?: boolean }} options */
+/** @param {number} card @param {string} cwd @param {{ git, exec? }} runners @param {object | undefined} pull @param {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: import('./merge-evidence.mjs').ClaudeReviewFallback, autoReviewFallback?: boolean, level: string, marked: boolean, herdr?: boolean }} options */
 function heldReasons(card, cwd, runners, pull, options) {
   const { reasons, onScreen } = reviewHolds(card, cwd, runners, pull, options);
   return withHolds(reasons, { ...options, onScreen });
@@ -1133,6 +1133,39 @@ test('ANTI-REGRESSION: an owner-approved reviewer fallback clears only the routi
     ['document tier', edit(fallback, 'tier=code', 'tier=document'), undefined, {}, ['check']],
     ['a failed check', edit(fallback, 'Failed: none', 'Failed: lint, cause unknown'), undefined, {}, ['check']],
     ['card marked show-me-first', fallback, undefined, { marked: true }, ['show-me-first']],
+  ];
+  assert.deepEqual(rows.map(([label, saved, published, options]) => ({ label, held: held(saved, published, options) })),
+    rows.map(([label, , , , expected]) => ({ label, held: expected })));
+});
+
+// new behaviour: card #406: the setting-approved cause clears the reviewer part of check only at the code tier, only with
+// the derived autoReviewFallback option on, and only where both copies carry the same line.
+test('ANTI-REGRESSION: a setting-approved reviewer fallback clears the routine review hold only when the autoReviewFallback option is on', (t) => {
+  const { current, held } = antigravityReviewFolder(t);
+  const codexEvidence = 'Codex reported its usage limit on dispatch; fetched main pre-approves this stand-in.';
+  const claudeEvidence = 'Claude Code reported its usage limit on dispatch; fetched main pre-approves this stand-in.';
+  const settingApproved = (line) => edit(line, 'cause=quota', 'cause=setting-approved');
+  const claudeCode = settingApproved(edit(CLAUDE_CODE_FALLBACK, CLAUDE_CODE_FALLBACK_EVIDENCE, codexEvidence));
+  const antigravity = settingApproved(edit(ANTIGRAVITY_FALLBACK, ANTIGRAVITY_EVIDENCE, claudeEvidence));
+  const opus = antigravitySettings(false);
+  const on = { autoReviewFallback: true };
+  const withLine = (line) => edit(CLEAR, REVIEW, `${REVIEW}\n\n${line}`);
+  const fallback = withLine(claudeCode);
+  const greptileOff = settingApproved(current(SIGN_OFF_REVIEW));
+
+  /** @type {[string, string, string | undefined, object, string[]][]} */
+  const rows = [
+    ['native code-tier line, saved only, option on', fallback, undefined, on, []],
+    ['matching saved and published, option on', fallback, fallback, on, []],
+    ['Antigravity line with its model named, option on', withLine(antigravity), undefined, { ...opus, ...on }, []],
+    ['option off', fallback, undefined, { autoReviewFallback: false }, ['check']],
+    ['option absent', fallback, undefined, {}, ['check']],
+    ['sign-off, Greptile off, current head, both copies, option on', greptileOff, greptileOff, { ...opus, ...on }, ['check', 'sign-off']],
+    ['saved setting-approved, published owner-approved, option on', fallback, edit(fallback, 'cause=setting-approved', 'cause=owner-approved'), on, ['check']],
+    ['declaration only in the saved copy, option on', fallback, CLEAR, on, ['check']],
+    ['cause setting-approved,quota, option on', edit(fallback, 'cause=setting-approved', 'cause=setting-approved,quota'), undefined, on, ['check']],
+    ['empty evidence, option on', edit(fallback, `evidence=${codexEvidence}`, 'evidence='), undefined, on, ['check']],
+    ['card marked show-me-first, option on', fallback, undefined, { ...on, marked: true }, ['show-me-first']],
   ];
   assert.deepEqual(rows.map(([label, saved, published, options]) => ({ label, held: held(saved, published, options) })),
     rows.map(([label, , , , expected]) => ({ label, held: expected })));
