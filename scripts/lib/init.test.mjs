@@ -238,8 +238,6 @@ const OLD_HELPER = [
   '  \'docs/TESTING-STRATEGY.md\',',
   '  \'docs/DESIGN-SYSTEM.md\',',
   '  \'docs/ISSUE-TRACKER.md\',',
-  '  \'docs/DOC-SWEEP.md\',',
-  '  \'docs/SWEEP-TRIAGE.md\',',
   '  \'docs/LOCAL-CI.md\',',
   '  \'docs/packs/cli-infra.md\',',
   '  \'docs/packs/ui-web.md\',',

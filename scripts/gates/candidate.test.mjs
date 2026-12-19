@@ -42,7 +42,6 @@ const POINTERS = [
   '.githooks/pre-commit',
   '.githooks/pre-merge-commit',
   '.githooks/.gitattributes',
-  '.github/workflows/sweep-scope.yml',
 ];
 
 const hash = (data) => createHash('sha256').update(data).digest('hex');

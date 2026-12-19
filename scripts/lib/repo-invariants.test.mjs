@@ -199,13 +199,11 @@ test('ANTI-REGRESSION: the adopter manifest excludes Fabraik guides and referenc
   ];
   const shared = [
     '.github/workflows/docs-site-build.yml',
-    '.github/workflows/sweep-scope.yml',
     'docs-site/build.mjs',
     'docs-site/search.mjs',
-    'scripts/sweep-scope-check.mjs',
   ];
   const paths = new Set(entries.map((entry) => entry.path));
-  assert.deepEqual(shared.filter((file) => !paths.has(file)), [], 'shared build, search and sweep files are missing');
+  assert.deepEqual(shared.filter((file) => !paths.has(file)), [], 'shared build and search files are missing');
   assert.deepEqual(fabraikOnly.filter((file) => paths.has(file)), [], 'Fabraik-only files still ship to adopters');
 });
 

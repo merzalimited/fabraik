@@ -54,8 +54,6 @@ const FABRAIK_LIST = [
   'docs/DESIGN-SYSTEM-HERDR.md',
   'docs/DESIGN-SYSTEM-VIEWS.md',
   'docs/ISSUE-TRACKER.md',
-  'docs/DOC-SWEEP.md',
-  'docs/SWEEP-TRIAGE.md',
   'docs/LOCAL-CI.md',
   'docs/DOCS-CREDENTIAL.md',
 ];
@@ -66,8 +64,6 @@ const INIT_LIST = [
   'docs/TESTING-STRATEGY.md',
   'docs/DESIGN-SYSTEM.md',
   'docs/ISSUE-TRACKER.md',
-  'docs/DOC-SWEEP.md',
-  'docs/SWEEP-TRIAGE.md',
   'docs/LOCAL-CI.md',
   'docs/packs/cli-infra.md',
   'docs/packs/ui-web.md',
@@ -126,7 +122,7 @@ test("ANTI-REGRESSION lane: every page the retired hand lists named is an instru
     assert.ok(fabraik.has(fold(path)), `Fabraik's tree reaches ${path}, which the retired hand list refused`);
   }
 
-  const answers = { userInterface: true, docSweep: true, packs: PACK_NAMES };
+  const answers = { userInterface: true, packs: PACK_NAMES };
   const files = new Map([
     ['AGENTS.md', regionText(readFileSync(new URL('../../src/AGENTS.md', import.meta.url), 'utf8'), 'AGENTS.md')],
     ['docs/README.md', starterIndex(answers)],

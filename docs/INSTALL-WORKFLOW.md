@@ -404,7 +404,7 @@ verdicts, the exit codes and what to do after a stop.
 ### The sweep-scope check for a zero-copy product
 
 Fabraik no longer ships the `sweep-scope` check. Where an organisation ruleset runs
-`.github/workflows/sweep-scope-product.yml` from `merzalimited/fabraik` on its products, remove that rule with the
+.github/workflows/sweep-scope-product.yml from `merzalimited/fabraik` on its products, remove that rule with the
 owner's sign-off, keep the ruleset's other rules, and read the ruleset back to confirm them.
 
 ### Optional: add a Home Chief

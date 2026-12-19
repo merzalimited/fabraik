@@ -402,10 +402,6 @@
       "sha256": "0f6d196c3a494293206c282b2d98b95982cef24c38148e1ed23d7ef5c3c516d2"
     },
     {
-      "path": ".agents/skills/resume/references/sweep-intake.md",
-      "sha256": "d1e3c4d2a89e4a1b0097deb3bf7d159d978df497eb2e78024916c18788a2c32f"
-    },
-    {
       "path": ".agents/skills/resume/references/tester.md",
       "sha256": "705f925cedf9c3337a165a1dfeed1e8a770969e0f23ec4bb72960343f5f6911c"
     },
@@ -1078,10 +1074,6 @@
       "sha256": "0f6d196c3a494293206c282b2d98b95982cef24c38148e1ed23d7ef5c3c516d2"
     },
     {
-      "path": ".claude/skills/resume/references/sweep-intake.md",
-      "sha256": "d1e3c4d2a89e4a1b0097deb3bf7d159d978df497eb2e78024916c18788a2c32f"
-    },
-    {
       "path": ".claude/skills/resume/references/tester.md",
       "sha256": "705f925cedf9c3337a165a1dfeed1e8a770969e0f23ec4bb72960343f5f6911c"
     },
@@ -1255,10 +1247,6 @@
     {
       "path": ".github/workflows/docs-site-build.yml",
       "sha256": "ea355b72bbc9c915f50100f21b095355fc70d0d9d3940f41f14e77bdf1bc9c75"
-    },
-    {
-      "path": ".github/workflows/sweep-scope.yml",
-      "sha256": "50f9ea144cce4e31f5644c6edb4c2bc447ed7c6e29f0f7c27a93b0548c2c2411"
     },
     {
       "path": ".greptile/config.json",
@@ -1609,7 +1597,7 @@
     },
     {
       "path": "scripts/lib/doc-lint-links.test.mjs",
-      "sha256": "aee4163f3f5eef1a42a830cd42f193514d9286c50966a2d4b781dc17e281d10d"
+      "sha256": "32cd168490707e0c6f64948d5946433a8f67db08d3706ba0c92009112bf955f6"
     },
     {
       "path": "scripts/lib/doc-lint-verdict.mjs",
@@ -1865,7 +1853,7 @@
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "98064c721f071839cfe7a330b1a170a1224f42af00bb31062b775fb9e001ac0d"
+      "sha256": "df484e00ebd1a1448e996ebd766a8dc3d7a17b45459dd186b380ec82048a63d2"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
@@ -1894,22 +1882,6 @@
     {
       "path": "scripts/lib/settings.test.mjs",
       "sha256": "e65a21c476d1f26867dc03541ae4dd1617d84f5a7ca275e9183e242be34f61c6"
-    },
-    {
-      "path": "scripts/lib/sweep-scope-corpus.mjs",
-      "sha256": "b57cd2ac0dd12babb05a3c19f12bdb1d6192640c834bb01d460607af14b67424"
-    },
-    {
-      "path": "scripts/lib/sweep-scope-evaluate.mjs",
-      "sha256": "6d954b2189560086574982e4ec5c71df92295772b0790b307510067e515bfa30"
-    },
-    {
-      "path": "scripts/lib/sweep-scope.mjs",
-      "sha256": "c5fad6d409b412762eed74728e33e04b5b7bb7c1b169ea524360c95ee4b3fd4b"
-    },
-    {
-      "path": "scripts/lib/sweep-scope.test.mjs",
-      "sha256": "0eedba18c8fdcf2e3949f54fad217f02021b62b45d5fdce60464a4aaf9f7eb86"
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",
@@ -1945,7 +1917,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "891c18d5cf159f022005d8461f1d9d42984ba0bd64b8188dd416b10ca10598c9"
+      "sha256": "390d84234da7e61f03e05b301ab9e7b38a6bed346500173178aaca8da9ba8add"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
@@ -1992,10 +1964,6 @@
     {
       "path": "scripts/settings.mjs",
       "sha256": "5e0f9b4515254d5c7340cb85a10ce42e2d2a0174eddb2101731cfbfa0d751106"
-    },
-    {
-      "path": "scripts/sweep-scope-check.mjs",
-      "sha256": "c1e596e337db557e6628a2849635e82a562d894866c96fdf08716e10ffea4d26"
     },
     {
       "path": "scripts/verify-issue-publish.mjs",

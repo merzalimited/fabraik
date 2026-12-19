@@ -2313,17 +2313,6 @@ test('ANTI-REGRESSION: a native pre-approved job publishes only its bound worktr
   });
 });
 
-// Pins the independently reviewed workflow, including its job-level branch condition.
-// Recurring cost: one file read and hash; update only after configuration review.
-test('ANTI-REGRESSION: the sweep scope workflow retains its reviewed job gate and execution configuration', () => {
-  const workflow = readFileSync(resolve(ROOT, '.github/workflows/sweep-scope.yml'));
-  assert.equal(
-    createHash('sha256').update(workflow).digest('hex'),
-    '50f9ea144cce4e31f5644c6edb4c2bc447ed7c6e29f0f7c27a93b0548c2c2411',
-    'the sweep workflow changed: independently review its configuration before updating this fixed oracle',
-  );
-});
-
 // Independent oracle for the resume parallel-slices reference's named-worktree route: Git runs its commands verbatim. Recurring cost: one
 // disposable repository and about fifteen Git subprocesses. Remove if builders no longer run parallel slices.
 test("the resume skill's parallel-slice commands run while the job branch is checked out", () => {
@@ -2849,8 +2838,6 @@ const FIXED_PRODUCT_DOCUMENTS = [
   'docs/TESTING-STRATEGY.md',
   'docs/DESIGN-SYSTEM.md',
   'docs/ISSUE-TRACKER.md',
-  'docs/DOC-SWEEP.md',
-  'docs/SWEEP-TRIAGE.md',
   '.agents/REPOSITORY.md',
 ];
 const requiredDocuments = (settings) => FIXED_PRODUCT_DOCUMENTS.filter((path) => needNotResolveCause(settings, path) === null);

@@ -1,22 +1,13 @@
 # actionlint 1.7.12 does not know two keys GitHub accepts: concurrency `queue`, which both copies of the
 # documentation build workflow use to queue pending runs instead of replacing them, and workflow-level
-# `cache-mode`, which both copies of the sweep-scope workflow, the central sweep-scope workflow and the release
-# candidate workflow use to deny their token any Actions cache, and the test and Home release proof workflows use so
-# no job restores or saves one, as does the central product documentation build workflow. It also does not know the
-# `job.workflow_repository` and `job.workflow_sha` context properties, which the central sweep-scope and product
-# documentation build workflows read to check out Fabraik's own pinned commit.
+# `cache-mode`, which the release candidate workflow uses to deny its token any Actions cache, and the test and Home
+# release proof workflows use so no job restores or saves one, as does the central product documentation build
+# workflow. It also does not know the `job.workflow_repository` and `job.workflow_sha` context properties, which the
+# central product documentation build workflow reads to check out Fabraik's own pinned commit.
 paths:
   '**/docs-site-build.yml':
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
-  '**/sweep-scope.yml':
-    ignore:
-      - 'unexpected key "cache-mode" for "workflow" section'
-  '**/sweep-scope-product.yml':
-    ignore:
-      - 'unexpected key "cache-mode" for "workflow" section'
-      - 'property "workflow_repository" is not defined'
-      - 'property "workflow_sha" is not defined'
   '**/release-candidate-windows.yml':
     ignore:
       - 'unexpected key "cache-mode" for "workflow" section'

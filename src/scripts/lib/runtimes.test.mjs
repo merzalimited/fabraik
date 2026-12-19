@@ -59,7 +59,6 @@ test('a path belongs to the runtime whose folder or file it is, and to every ins
     ['.agents/templates/builder-handoff.md', null],
     ['.agents/upstream/example/LICENSE', null],
     ['.githooks/pre-commit', null],
-    ['.github/workflows/sweep-scope.yml', null],
     ['.greptile/config.json', null],
     ['docs/README.md', null],
     ['scripts/factory-sync.mjs', null],
@@ -356,7 +355,6 @@ test('a path belongs to the docs site under its folder and its build workflow, a
     'scripts/docs-site/build.mjs',
     '.github/workflows/docs-site-build.yaml',
     '.github/workflows/docs-deploy.yml',
-    '.github/workflows/sweep-scope.yml',
   ];
   // Every other setting on, so the docs site is the only cause a row can give.
   const everythingElseOn = { runtimes: ['claude', 'codex'], greptile: true, herdr: true };
@@ -475,24 +473,6 @@ test("every shared path under a runtime's folder belongs to that runtime, and th
     [['AGENTS.md', null]],
     'a region entry holds text for every install',
   );
-});
-
-// The manifest is read from disk and the six paths are written out here, so neither comes from the module under test.
-test('the shared paths of the documentation sweep are exactly the pinned six', () => {
-  const entries = JSON.parse(readFileSync(join(ROOT, '.agents/factory-manifest.json'), 'utf8')).entries;
-  const pinned = [
-    '.github/workflows/sweep-scope.yml',
-    'scripts/lib/sweep-scope-corpus.mjs',
-    'scripts/lib/sweep-scope-evaluate.mjs',
-    'scripts/lib/sweep-scope.mjs',
-    'scripts/lib/sweep-scope.test.mjs',
-    'scripts/sweep-scope-check.mjs',
-  ];
-  assert.deepEqual(entries.map((entry) => entry.path).filter((path) => path.includes('sweep-scope')).sort(), pinned);
-  for (const path of pinned) {
-    assert.equal(runtimeOf(path), null, path);
-    assert.equal(isGreptilePath(path), false, path);
-  }
 });
 
 // The scan reads only the manifest entries this tree installs: the manifest lists every release file, so an entry the

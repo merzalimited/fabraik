@@ -25,7 +25,6 @@ const POINTERS = new Set([
   '.githooks/pre-commit',
   '.githooks/pre-merge-commit',
   '.githooks/.gitattributes',
-  '.github/workflows/sweep-scope.yml',
 ]);
 const INSTALL = ['ci', '--ignore-scripts', '--prefer-offline'];
 const SITE_COMMANDS = new Set(['docs:build', 'docs:preview', 'lint:site']);

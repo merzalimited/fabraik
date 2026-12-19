@@ -318,7 +318,7 @@ merged, then delete it in a commit of its own if you like. The update removes th
 let any running one finish, and merge or close every open pull request from a `docs-sweep/` or `docs-triage/`
 branch. Then, where a ruleset requires `sweep-scope`, remove that entry and only it, with the owner's sign-off, as
 [Remove the sweep-scope requirement](#remove-the-sweep-scope-requirement) says, before the update's pull request
-merges or enters a merge queue. In the update's pull request, where `docs/DOC-SWEEP.md` or `docs/SWEEP-TRIAGE.md` is
+merges or enters a merge queue. In the update's pull request, where docs/DOC-SWEEP.md or docs/SWEEP-TRIAGE.md is
 present, save any text you want to keep elsewhere, then delete them, their rows in `docs/README.md` and their names in
 the `security review` row of your `AGENTS.md`, and remove every other reference to them or to the removed files;
 `npm run lint:docs` names any left. Complete or delete any of docs/ARCHITECTURE.md, docs/TOURS.md and

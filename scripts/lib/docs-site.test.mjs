@@ -1892,7 +1892,7 @@ test('the release notes template has one title and keeps the note it copies in a
 });
 
 test('every Operations manual and the edited records end with a list of links', async () => {
-  const operations = ['docs/HTML-RENDERING', 'docs/DOCS-CREDENTIAL', 'docs/DOCS-SITE', 'docs/LOCAL-CI', '.githooks/README', 'docs/DOC-SWEEP', 'docs/SWEEP-TRIAGE', 'docs/WEEKLY-RETRO'];
+  const operations = ['docs/HTML-RENDERING', 'docs/DOCS-CREDENTIAL', 'docs/DOCS-SITE', 'docs/LOCAL-CI', '.githooks/README', 'docs/WEEKLY-RETRO'];
   const pages = [...operations, 'docs/EXTRACTION-RECORD', 'docs/RELEASE-NOTES-TEMPLATE'].map((id) => `${id}.md`);
   const unended = pages.filter((file) => {
     const last = markdownTree(file).children.at(-1);
@@ -2132,7 +2132,6 @@ const INSTALL_ANCHOR_PAIRS = [
   ['documentation-lint-ownership-and-delivery', 'INSTALL-INIT-REFERENCE.md#documentation-lint-ownership-and-delivery'],
   ['the-default-documentation-route', 'INSTALL-DOC-ROUTE.md'],
   ['github-permission-and-local-limits', 'INSTALL-DOC-ROUTE.md#github-permission-and-local-limits'],
-  ['the-documentation-sweep-add-on', 'INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on'],
   ['what-it-keeps', 'INSTALL-INIT-REFERENCE.md#what-it-keeps'],
   ['what-it-refuses', 'INSTALL-INIT-REFERENCE.md#what-it-refuses'],
   ['exit-codes', 'INSTALL-INIT-REFERENCE.md#exit-codes'],
