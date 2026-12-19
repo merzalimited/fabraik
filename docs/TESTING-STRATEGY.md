@@ -74,6 +74,37 @@ match. It never pins wording or step order, which prove that a sentence exists a
 The one exception is a privacy or security disclosure sentence: its exact wording is the promise made to the
 user, so its named anti-regression test keeps pinning it.
 
+### Captured runtime records
+
+`CAPTURED_RECORDS` in `scripts/lib/coordinator-fixtures.mjs` holds Herdr terminal records captured from real runs, each
+stamped with the Herdr version, runtime and runtime version it came from, with its `hc ls` row where that was captured.
+It holds Codex 0.177.4 records on Herdr 0.1.23, working, idle and done, each with no foreground as Herdr printed it, and
+Claude Code 2.1.328 records on Herdr 0.1.21, done and blocked at a question menu. The root-update table in
+`scripts/lib/coordinator.test.mjs` runs on every Codex entry and the sweep table in
+`scripts/lib/coordinator-sweep.test.mjs` on every entry; an entry whose runtime and status a table holds no expected
+outcome for fails it. The Antigravity Coordinator's record is not captured, so its classification is tested on a record
+the tests build.
+
+`CAPTURED_HOOK_RECORDS` holds checkout witness records that Claude Code 2.1.347 and Codex 0.177.4 runs wrote through
+Fabraik's hooks and a version 2 Codex binding a Codex 0.177.4 run wrote, each stamped with the runtime version read from
+the version field of that run's own session log and assigned to the sweep table row that reads it; a record with no
+assigned row fails the table. The table writes each through `capturedShape`, which keeps the record's own schema version
+and runtime, takes every other value from the fixture, and fails when the captured keys and the fixture's differ. The
+Codex question record holds no session id, so no real one is stamped with its runtime version, and the place-count tests
+run on a question record the test builds.
+
+A record is sanitized before any of it is staged. Schema field names are kept; data used as an object key, such as a
+terminal address keying a map or a question id keying answers, is an identifier and is replaced like any other. Every
+free-text value, identifier and capture time, such as a name, title, message, path, prompt, session, thread or terminal
+id, process id, creation or status time, run start, repository name or id, inode identity, commit or label value, is
+replaced with a fixture value: one captured value gets one fixture value wherever it repeats, distinct values stay
+distinct, and nulls and the order of times are kept. Every key, missing field, status, flag value and program name is
+kept. To add a runtime version's records, capture `hc get <address> --json` and the terminal's `hc ls --json` row from
+a real run of that version, or copy a hook record from its store and read only the version field of the session log
+its session id names, sanitize it, append it with its stamp and, for a hook record, a table row that holds no hook
+record of its kind, add an expected outcome for any runtime and status a table lacks, and record the shared copies and
+manifest as for any shared file.
+
 ## 3. Evidence classes stay distinct
 
 Functional green never substitutes for structural, lint, generated-artifact, documentation, accessibility,

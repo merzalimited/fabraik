@@ -656,11 +656,11 @@ export function writeCoordinatedList(home, names, enrolled = false) {
 export const NO_TERMINALS = JSON.stringify({ hidden_finished: 0, machines: [], terminals: [] });
 
 // Herdr 0.1.23, Codex 0.177.4: identity values replaced; keys, missing foreground and status as captured.
-export const CAPTURED_CODEX_0177_WORKING = {
+const CAPTURED_CODEX_0177_WORKING = {
   address: 't5',
   argv: ['codex'],
   cols: 200,
-  created_ms: 1795089982439,
+  created_ms: 1795000000000,
   cwd: '/fixture/home',
   die_with_parent: true,
   exit_code: null,
@@ -680,12 +680,12 @@ export const CAPTURED_CODEX_0177_WORKING = {
   signal: null,
   state: 'live',
   status: { app: 'codex', state: 'working' },
-  status_ms: 1795089982439,
+  status_ms: 1795000000000,
   template: null,
   title: 'fixture-title',
   turn: 0,
 };
-export const CAPTURED_CODEX_0177_WORKING_ROW = {
+const CAPTURED_CODEX_0177_WORKING_ROW = {
   address: 't5',
   agent: 'codex',
   cwd: '/fixture/home',
@@ -696,11 +696,11 @@ export const CAPTURED_CODEX_0177_WORKING_ROW = {
   turn: 0,
   where: 'fixture-where',
 };
-export const CAPTURED_CODEX_0177_DONE = {
+const CAPTURED_CODEX_0177_DONE = {
   address: 't5',
   argv: ['codex'],
   cols: 200,
-  created_ms: 1795089982439,
+  created_ms: 1795000000000,
   cwd: '/fixture/home',
   die_with_parent: true,
   exit_code: null,
@@ -720,12 +720,12 @@ export const CAPTURED_CODEX_0177_DONE = {
   signal: null,
   state: 'live',
   status: { app: 'codex', state: 'done' },
-  status_ms: 1795089982439,
+  status_ms: 1795000000000,
   template: null,
   title: 'fixture-title',
   turn: 1,
 };
-export const CAPTURED_CODEX_0177_DONE_ROW = {
+const CAPTURED_CODEX_0177_DONE_ROW = {
   address: 't5',
   agent: 'codex',
   cwd: '/fixture/home',
@@ -736,6 +736,172 @@ export const CAPTURED_CODEX_0177_DONE_ROW = {
   turn: 1,
   where: 'fixture-where',
 };
+
+// The idle record carries its own capture times: its status time is later than its creation time.
+export const CAPTURED_CODEX_0177_IDLE = {
+  address: 't5',
+  argv: ['codex'],
+  cols: 200,
+  created_ms: 1795000000000,
+  cwd: '/fixture/home',
+  die_with_parent: true,
+  exit_code: null,
+  finished_ms: null,
+  identity: 'fixture-identity',
+  keep: false,
+  labels: {},
+  name: 'fixture-job',
+  notify: false,
+  parent: 't99',
+  pid: 4242,
+  reason: null,
+  reported: true,
+  rm: false,
+  rows: 120,
+  screen: 'exact',
+  signal: null,
+  state: 'live',
+  status: { app: 'codex', state: 'idle' },
+  status_ms: 1795000001000,
+  template: null,
+  title: 'fixture',
+  turn: 0,
+};
+
+// Herdr 0.1.21, Claude Code 2.1.328: identity values replaced; keys, foreground and status as captured.
+const CAPTURED_CLAUDE_2_1_328_DONE = {
+  address: 't5',
+  argv: ['claude', '--model', 'haiku', '--session-id', 'fixture-session-done', 'fixture-prompt'],
+  cols: 200,
+  created_ms: 1795000000000,
+  cwd: '/fixture/home',
+  die_with_parent: false,
+  exit_code: null,
+  finished_ms: null,
+  foreground: { argv: ['/fixture/claude-bin/claude', '--model', 'haiku', '--session-id', 'fixture-session-done', 'fixture-prompt'], cwd: '/fixture/home', name: 'claude', pid: 4243 },
+  identity: 'fixture-identity',
+  keep: true,
+  labels: { 'fabraik.card': 'fixture-card', 'fabraik.role': 'job', 'fabraik.runstart': '2026-01-01T00:00:00Z', 'fabraik.session': 'fixture-session-done', 'herdr.space': 'fixture-space', 'herdr.tab': 'fixture-tab' },
+  name: 'fixture-job',
+  notify: true,
+  parent: 't99',
+  pid: 4243,
+  reason: null,
+  reported: true,
+  rm: false,
+  rows: 120,
+  screen: 'exact',
+  signal: null,
+  state: 'live',
+  status: { app: 'claude-code', state: 'done' },
+  status_ms: 1795000004000,
+  template: null,
+  title: 'fixture-title',
+  turn: 1,
+};
+const CAPTURED_CLAUDE_2_1_328_DONE_ROW = {
+  address: 't5',
+  agent: 'claude-code',
+  cwd: '/fixture/home',
+  name: 'fixture-job',
+  parent: 't99',
+  state: 'live',
+  status: 'done',
+  turn: 1,
+};
+const CAPTURED_CLAUDE_2_1_328_BLOCKED = {
+  address: 't5',
+  argv: ['claude', '--model', 'haiku', '--session-id', 'fixture-session-blocked', 'fixture-prompt'],
+  cols: 200,
+  created_ms: 1795000000000,
+  cwd: '/fixture/home',
+  die_with_parent: false,
+  exit_code: null,
+  finished_ms: null,
+  foreground: { argv: ['/fixture/claude-bin/claude', '--model', 'haiku', '--session-id', 'fixture-session-blocked', 'fixture-prompt'], cwd: '/fixture/home', name: 'claude', pid: 4243 },
+  identity: 'fixture-identity',
+  keep: true,
+  labels: { 'fabraik.role': 'fixture-role', 'herdr.space': 'fixture-space', 'herdr.tab': 'fixture-tab', where: 'fixture-where' },
+  name: 'fixture-job',
+  notify: true,
+  parent: 't99',
+  pid: 4243,
+  reason: null,
+  reported: true,
+  rm: false,
+  rows: 120,
+  screen: 'exact',
+  signal: null,
+  state: 'live',
+  status: { app: 'claude-code', kind: 'question', msg: 'fixture-message', state: 'blocked' },
+  status_ms: 1795000003000,
+  template: null,
+  title: 'fixture-title',
+  turn: 1,
+};
+const CAPTURED_CLAUDE_2_1_328_BLOCKED_ROW = {
+  address: 't5',
+  agent: 'claude-code',
+  cwd: '/fixture/home',
+  name: 'fixture-job',
+  parent: 't99',
+  state: 'live',
+  status: 'blocked',
+  turn: 1,
+  where: 'fixture-where',
+};
+
+/** @typedef {Record<string, unknown> & { status: { state: string, app?: string }, foreground?: { name: string, pid: number } | null }} CapturedDetail */
+// Herdr terminal records captured from real runs, each stamped with the Herdr version, runtime and runtime version it came
+// from: `detail` is the `hc get --json` record and `row` its `hc ls --json` row, undefined where the row was not captured.
+// Sanitized as docs/TESTING-STRATEGY.md "Captured runtime records" says.
+/** @type {{ herdr: string, runtime: 'claude' | 'codex', version: string, detail: CapturedDetail, row?: Record<string, unknown> }[]} */
+export const CAPTURED_RECORDS = [
+  { herdr: '0.1.23', runtime: 'codex', version: '0.177.4', detail: CAPTURED_CODEX_0177_WORKING, row: CAPTURED_CODEX_0177_WORKING_ROW },
+  { herdr: '0.1.23', runtime: 'codex', version: '0.177.4', detail: CAPTURED_CODEX_0177_IDLE },
+  { herdr: '0.1.23', runtime: 'codex', version: '0.177.4', detail: CAPTURED_CODEX_0177_DONE, row: CAPTURED_CODEX_0177_DONE_ROW },
+  { herdr: '0.1.21', runtime: 'claude', version: '2.1.328', detail: CAPTURED_CLAUDE_2_1_328_DONE, row: CAPTURED_CLAUDE_2_1_328_DONE_ROW },
+  { herdr: '0.1.21', runtime: 'claude', version: '2.1.328', detail: CAPTURED_CLAUDE_2_1_328_BLOCKED, row: CAPTURED_CLAUDE_2_1_328_BLOCKED_ROW },
+];
+export const capturedName = ({ herdr, runtime, version, detail }) => `Herdr ${herdr}, ${runtime} ${version}, ${detail.status.state}`;
+
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// The record a reader sees for a captured hook record: the captured keys in captured order, each `kept` key with its captured
+// value and every other key with the fixture's value, recursing into plain objects present in both. A key present in only one
+// of the two, or an object on one side only, throws, so the captured key set is the real writer's and the fixture's must
+// equal it.
+export function capturedShape(captured, fixture, kept, path = '') {
+  const shaped = {};
+  for (const key of Object.keys(captured)) {
+    const at = `${path}${key}`;
+    if (!(key in fixture)) throw new Error(`captured record key ${at} has no fixture value`);
+    if (!kept.includes(key) && isPlainObject(captured[key]) !== isPlainObject(fixture[key])) throw new Error(`captured record key ${at} is an object on one side only`);
+    shaped[key] = kept.includes(key) ? captured[key]
+      : isPlainObject(captured[key]) && isPlainObject(fixture[key]) ? capturedShape(captured[key], fixture[key], kept, `${at}.`) : fixture[key];
+  }
+  for (const key of Object.keys(fixture)) {
+    if (!(key in captured)) throw new Error(`fixture key ${path}${key} is not in the captured record`);
+  }
+  return shaped;
+}
+
+// The schema version the binding reader selects its schema by and the runtime the witness reader selects session validation by.
+// Every other field is cross-checked against the fixture's paths, process, terminal or checkout identities, so it is overlaid.
+export const CAPTURED_KEPT = ['version', 'runtime'];
+
+const CAPTURED_CLAUDE_WITNESS = { version: 1, root: '/fixture/project-2', origin: 'fixture/project-2', card: 7, terminalAddress: 't7', terminalCreatedMs: 1795000020000, parentAddress: 't99', launchFolder: '/fixture/home', runStart: '2026-01-01T02:00:00Z', runtime: 'claude', sessionId: 'fixture-session-witness', worktree: { path: '/fixture/jobs/7', dev: '1', ino: '13', birthtimeNs: '1795000020000000000' }, gitAdmin: { path: '/fixture/admin/7', dev: '1', ino: '14', birthtimeNs: '1795000020000000000' } };
+const CAPTURED_CODEX_WITNESS = { version: 1, root: '/fixture/project', origin: 'fixture/project', card: 5, terminalAddress: 't5', terminalCreatedMs: 1795000000000, parentAddress: 't99', launchFolder: '/fixture/home', runStart: '2026-01-01T00:00:00Z', runtime: 'codex', sessionId: 'fixture-thread-witness', worktree: { path: '/fixture/jobs/5', dev: '1', ino: '11', birthtimeNs: '1795000000000000002' }, gitAdmin: { path: '/fixture/admin/5', dev: '1', ino: '12', birthtimeNs: '1795000000000000001' } };
+const CAPTURED_CODEX_BINDING_V2 = { version: 2, root: '/fixture/home', repositoryId: 'R_fixture', card: 6, runStart: '2026-01-01T00:00:31Z', terminalAddress: 't6', terminalCreatedMs: 1795000031000, parentAddress: 't99', threadId: 'fixture-thread-binding', projectRoot: '/fixture/project', spaceId: 'spfixture', tabId: 'tbfixture', workflow: '1111111111111111111111111111111111111111' };
+
+// Records Fabraik's own hooks wrote on real runs, each stamped with the runtime and runtime version that ran the hook,
+// read from the version field of that run's own session log, and assigned to the sweep table row that reads it.
+export const CAPTURED_HOOK_RECORDS = [
+  { kind: 'witness', runtime: 'codex', version: '0.177.4', row: 'codex working', record: CAPTURED_CODEX_WITNESS },
+  { kind: 'binding', runtime: 'codex', version: '0.177.4', row: 'codex working', record: CAPTURED_CODEX_BINDING_V2 },
+  { kind: 'witness', runtime: 'claude', version: '2.1.347', row: 'claude done', record: CAPTURED_CLAUDE_WITNESS },
+];
+export const hookName = ({ kind, runtime, version }) => `${kind} from ${runtime} ${version}`;
 
 // A stand-in for the native Codex process proof: it records each call's record address, thread and Codex home, and throws once
 // it has passed `passes` calls.

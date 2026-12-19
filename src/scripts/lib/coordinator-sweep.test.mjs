@@ -16,7 +16,9 @@ import { SCRIPTS, COMMAND, OFF_LINUX, settingsText, space, SESSION, KEPT_SESSION
   LANE_CONTRACT, pinnedRoot, pinMark, WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord,
   lockProbeCode, externalLockProbe, wireFixture, DELIVERY_REPO, READY, deliveryWorld, nodeProcessFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER,
   homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS, codexProcessProof,
-  CAPTURED_CODEX_0177_WORKING, CAPTURED_CODEX_0177_WORKING_ROW, CAPTURED_CODEX_0177_DONE, CAPTURED_CODEX_0177_DONE_ROW } from './coordinator-fixtures.mjs';
+  CAPTURED_RECORDS, capturedName, CAPTURED_CODEX_0177_IDLE,
+  CAPTURED_HOOK_RECORDS, CAPTURED_KEPT, capturedShape, hookName } from './coordinator-fixtures.mjs';
+import { interpretTerminal } from './board-claim.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
 
 const WAKE_RECEIPT = '- 2026-12-03T10:13:43.514Z | job-cards | `["node","--test","scripts/lib/coordinator.test.mjs"]` | exit 0 | completed=2026-12-03T10:14:51.141Z | elapsedMs=67626.25972 | rerunReason=`null` | temp=empty | tests=unread | scope=root | head=b52a05635c722577f3b88e4786182737b665827f tree=dirty diff=6e4fc0cda26a1197';
@@ -50,7 +52,7 @@ function wakeIdentity(path) {
 // names the clone, its space, tab and the workflow label's commit.
 function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', foreground = 'claude', cascade = false,
   enrolled = '', addressPrefix = 't', lastTab = local[0] === 9, finished = false, codexJob = false, survivor = /** @type {number | undefined} */ (undefined), merges = /** @type {number[]} */ ([]),
-  homeLaunch = false, cloneFolder = '' } = {}) {
+  homeLaunch = false, cloneFolder = '', captured = /** @type {{ binding?: Record<string, unknown>, witness?: Record<string, unknown> } | undefined} */ (undefined) } = {}) {
   const { root: launchRoot, realGit, git, fake, calls, run } = wireFixture(t, {
     listing: () => ({ spaces: [] }), projects: enrolled ? [enrolled] : [], enrolled: homeLaunch, privateCommands: true,
   });
@@ -217,14 +219,16 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
       if (isCodex(card)) {
         const delivery = join(state, 'fabraik-lead', 'codex-delivery');
         mkdirSync(delivery, { mode: 0o700 });
-        const binding = homeLaunch ? { ...identity, version: 2, root: launchFolder, repositoryId: `R_${enrolled}`, threadId: SESSION,
+        const fixtureBinding = homeLaunch ? { ...identity, version: 2, root: launchFolder, repositoryId: `R_${enrolled}`, threadId: SESSION,
           projectRoot: root, spaceId, tabId: tabOf(card), workflow: labels['fabraik.workflow'] } : { ...identity, repositoryId: 'R_1', threadId: SESSION };
+        const binding = captured?.binding ? capturedShape(captured.binding, fixtureBinding, CAPTURED_KEPT) : fixtureBinding;
         const key = wakeHash(`${launchFolder}\0${address}`);
         writeFileSync(join(delivery, `bind-${key}.json`), `${JSON.stringify(binding)}\n`, { mode: 0o600 });
       }
-      const witness = { ...identity, origin: repository, launchFolder, runtime: isCodex(card) ? 'codex' : 'claude',
+      const fixtureWitness = { ...identity, origin: repository, launchFolder, runtime: isCodex(card) ? 'codex' : 'claude',
         sessionId: isCodex(card) ? SESSION : KEPT_SESSION,
         worktree: wakeIdentity(checkout(card)), gitAdmin: wakeIdentity(admins.get(card)) };
+      const witness = captured?.witness ? capturedShape(captured.witness, fixtureWitness, CAPTURED_KEPT) : fixtureWitness;
       writeFileSync(bytes(card).witness, `${JSON.stringify(witness)}\n`, { mode: 0o600 });
     }
     return [address, record];
@@ -1098,59 +1102,6 @@ test('445 ANTI-REGRESSION: coordinator sweep keeps and reports a merged enrolled
   assert.ok(!observed.writes.some((write) => wakeSameArgs(write, ['hc', 'kill', 't5'])), observed.said);
 });
 
-// Herdr 0.1.23, Codex 0.177.4: identity values replaced; keys, missing foreground and status as captured.
-const CAPTURED_CODEX_0177_IDLE = {
-  address: 't5',
-  argv: ['codex'],
-  cols: 200,
-  created_ms: 1795089982439,
-  cwd: '/fixture/home',
-  die_with_parent: true,
-  exit_code: null,
-  finished_ms: null,
-  identity: 'ghostty 1.3.2-dev',
-  keep: false,
-  labels: {},
-  name: 'fixture-job',
-  notify: false,
-  parent: 't99',
-  pid: 4242,
-  reason: null,
-  reported: true,
-  rm: false,
-  rows: 120,
-  screen: 'exact',
-  signal: null,
-  state: 'live',
-  status: { app: 'codex', state: 'idle' },
-  status_ms: 1795089983520,
-  template: null,
-  title: 'fixture',
-  turn: 0,
-};
-
-// new behaviour: card #445's admission retires a verified merged Codex job's live tab that Herdr shows with no foreground on
-// its process proof. Oracle: the card's acceptance criterion 1 and the stop lines of herdr-cleanup.mjs. Recurring cost: one
-// disposable Home fixture with real Git and native command doubles, one sweep with one preload file, no network.
-test("445 ANTI-REGRESSION: coordinator sweep retires a merged enrolled Codex job's live idle tab that Herdr shows with no foreground on its proven process", (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const f = wakeSweepFixture(t, { local: [5], enrolled: 'selected', homeLaunch: true, codexJob: true });
-  const preload = codexProcessPreload(f, 4242);
-  assert.equal('foreground' in CAPTURED_CODEX_0177_IDLE, false);
-  wakeChangeNative(f, (world) => {
-    const t5 = world.records.t5;
-    world.records.t5 = { ...CAPTURED_CODEX_0177_IDLE, address: t5.address, name: t5.name, parent: t5.parent, cwd: t5.cwd, created_ms: t5.created_ms,
-      keep: t5.keep, argv: preload.argv, labels: { ...t5.labels, 'fabraik.codexhome': preload.codexHome } };
-  });
-  assert.equal(f.readNative().records.t5.status.state, 'idle');
-
-  const observed = wakeOutcome(f.effect(['sweep', '--project', 'selected'], COMMAND, preload.env));
-  assert.equal(observed.result.status, 0, observed.said);
-  assert.deepEqual(observed.writes, [['hc', 'kill', 't5'], wakeClose('p-t5'), ['hc', 'rm', 't5']], observed.said);
-  assert.ok(observed.said.split('\n').includes('sweep terminal t5: stopped'), observed.said);
-  assert.deepEqual(f.targets(5), wakeAbsent);
-});
-
 // existing behaviour: card #445 keeps a merged Codex job's live idle tab that Herdr shows with no foreground when the real
 // process proof does not hold, here because the binding thread's writer lock is absent.
 // Oracle: the card's acceptance criterion 2 and the refusal line at herdr-cleanup.mjs's live stop check. Recurring cost: one
@@ -1173,35 +1124,68 @@ test("445 ANTI-REGRESSION: coordinator sweep keeps and reports a merged enrolled
   assert.notDeepEqual(f.targets(5), wakeAbsent);
 });
 
-// existing behaviour: card #443's captured Codex 0.177 working and done records, as Herdr prints them with no foreground. Oracle:
-// the idle-or-done state list and refusal line of coordinator.mjs's live stop check, read from source. Recurring cost: two
-// disposable Home fixtures with real Git and native command doubles, one sweep each, no network.
+// existing behaviour: on every captured record the sweep keeps a merged job's live tab whose runtime is not idle or done and retires its
+// idle or done one, and a captured Claude Code record reads as running on its runtime name alone, and each captured hook record,
+// under its own schema version and runtime, reaches the sweep's readers on its assigned row. Oracle: cards #445 and #466 acceptance criteria, the #854 evidence's foreground field and status, and the refusal line of coordinator.mjs's live stop check.
+// Recurring cost: one disposable Home fixture with real Git and native command doubles and one sweep per captured record, no network.
 test("443 coordinator sweep keeps a merged enrolled Codex job's live working tab and retires its done one as Herdr prints them", (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const sweepCaptured = (detail, row) => {
-    const f = wakeSweepFixture(t, { local: [5], enrolled: 'selected', homeLaunch: true, codexJob: true });
-    const preload = codexProcessPreload(f, 4242);
-    assert.equal('foreground' in detail, false);
+  const CAPTURED_SWEEP = { 'codex working': 'held', 'codex idle': 'stopped', 'codex done': 'stopped', 'claude done': 'stopped', 'claude blocked': 'held' };
+  const sweepCaptured = (entry) => {
+    const key = `${entry.runtime} ${entry.detail.status.state}`;
+    const hooks = CAPTURED_HOOK_RECORDS.filter((hook) => hook.row === key);
+    const name = [capturedName(entry), ...hooks.map(hookName)].join(', ');
+    const codex = entry.runtime === 'codex';
+    const captured = Object.fromEntries(hooks.map((hook) => [hook.kind, hook.record]));
+    const f = wakeSweepFixture(t, { local: [5], enrolled: 'selected', homeLaunch: true, captured, ...(codex ? { codexJob: true } : {}) });
+    const preload = codex ? codexProcessPreload(f, 4242) : undefined;
+    if (codex) assert.equal('foreground' in entry.detail, false, name);
     wakeChangeNative(f, (world) => {
       const t5 = world.records.t5;
       const fixture = { address: t5.address, name: t5.name, parent: t5.parent, cwd: t5.cwd };
-      world.records.t5 = { ...detail, ...fixture, created_ms: t5.created_ms, keep: t5.keep, argv: preload.argv,
-        labels: { ...t5.labels, 'fabraik.codexhome': preload.codexHome } };
-      world.rows = { t5: { ...row, ...fixture } };
+      if (preload) {
+        world.records.t5 = { ...entry.detail, ...fixture, created_ms: t5.created_ms, keep: t5.keep, argv: preload.argv,
+          labels: { ...t5.labels, 'fabraik.codexhome': preload.codexHome } };
+      } else {
+        const captured = entry.detail.foreground;
+        assert.ok(captured && typeof captured === 'object', name);
+        world.records.t5 = { ...entry.detail, ...fixture, created_ms: t5.created_ms, keep: t5.keep, pid: t5.pid, argv: t5.argv, labels: t5.labels,
+          foreground: { ...t5.foreground, name: captured.name } };
+      }
+      if (entry.row) world.rows = { t5: { ...entry.row, ...fixture } };
     });
-    return { f, observed: wakeOutcome(f.effect(['sweep', '--project', 'selected'], COMMAND, preload.env)) };
+    assert.equal(f.readNative().records.t5.status.state, entry.detail.status.state, name);
+    return { f, name, observed: wakeOutcome(f.effect(['sweep', '--project', 'selected'], COMMAND, preload?.env)) };
   };
 
-  const working = sweepCaptured(CAPTURED_CODEX_0177_WORKING, CAPTURED_CODEX_0177_WORKING_ROW);
-  wakeHeld(working.observed, 't5');
-  assert.ok(working.observed.said.split('\n').includes('sweep record t5: held: the live job has no verified idle or done runtime or restored shell'), working.observed.said);
-  assert.deepEqual(working.observed.writes, [], working.observed.said);
-
-  const done = sweepCaptured(CAPTURED_CODEX_0177_DONE, CAPTURED_CODEX_0177_DONE_ROW);
-  assert.equal(done.observed.result.status, 0, done.observed.said);
-  assert.deepEqual(done.observed.writes, [['hc', 'kill', 't5'], wakeClose('p-t5'), ['hc', 'rm', 't5']], done.observed.said);
-  assert.ok(done.observed.said.split('\n').includes('sweep terminal t5: stopped'), done.observed.said);
-  assert.deepEqual(done.f.targets(5), wakeAbsent);
+  const rows = new Set(CAPTURED_RECORDS.map((entry) => `${entry.runtime} ${entry.detail.status.state}`));
+  const assigned = new Set();
+  for (const hook of CAPTURED_HOOK_RECORDS) {
+    const name = hookName(hook);
+    const slot = `${hook.row} ${hook.kind}`;
+    assert.ok(rows.has(hook.row) && hook.row.startsWith(`${hook.runtime} `), `${name}: no captured ${hook.runtime} row ${hook.row}`);
+    assert.ok(hook.kind === 'witness' || (hook.kind === 'binding' && hook.runtime === 'codex'), `${name}: the sweep fixture writes no ${hook.runtime} ${hook.kind}`);
+    assert.ok(!assigned.has(slot), `${name}: row ${hook.row} already has a ${hook.kind}`);
+    assigned.add(slot);
+  }
+  for (const entry of CAPTURED_RECORDS.filter((captured) => captured.runtime === 'claude')) {
+    assert.deepEqual(interpretTerminal(entry.detail, true), { running: true, status: entry.detail.status.state, labels: entry.detail.labels }, capturedName(entry));
+  }
+  for (const entry of CAPTURED_RECORDS) {
+    const { f, observed, name } = sweepCaptured(entry);
+    const expected = CAPTURED_SWEEP[`${entry.runtime} ${entry.detail.status.state}`];
+    assert.ok(expected, `${name}: no expected sweep outcome`);
+    if (expected === 'held') {
+      assert.ok(observed.said.split('\n').includes('sweep record t5: held: the live job has no verified idle or done runtime or restored shell'), `${name}: ${observed.said}`);
+      assert.deepEqual(observed.writes, [], `${name}: ${observed.said}`);
+      wakeHeld(observed, 't5');
+    } else {
+      assert.equal(observed.result.status, 0, `${name}: ${observed.said}`);
+      assert.deepEqual(observed.writes, [['hc', 'kill', 't5'], wakeClose('p-t5'), ['hc', 'rm', 't5']], `${name}: ${observed.said}`);
+      assert.ok(observed.said.split('\n').includes('sweep terminal t5: stopped'), `${name}: ${observed.said}`);
+      assert.deepEqual(f.targets(5), wakeAbsent, name);
+    }
+  }
 });
 
 // new behaviour: card #445's admission also stops a live done tab, and proves the process against the binding's thread and
