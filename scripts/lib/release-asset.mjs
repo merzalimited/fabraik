@@ -10,11 +10,6 @@ import { parseReleaseAsset, requireReleaseRepository, validReleaseTag, REQUIRABL
 import { readBlobs } from '../../src/scripts/lib/workflow-pin.mjs';
 
 const COMMIT = /^[0-9a-f]{40}$/;
-const DECISIONS_HEADING = '## You must decide';
-const DECLARATION = /^Required settings: `(.*)`$/;
-const HEADING = /^#{1,6}(?: |$)/;
-// The section readers read lines, not Markdown; refusing fence and comment lines catches the common ways an example could stand for a section or the Required settings line, and the release-notes review owns the rest.
-const FENCE_OR_COMMENT = /^\s*(`{3,}|~{3,})|<!--/;
 // The per-object bound; readBlobs reads any one blob whole, so sizes are checked first.
 const MAX_OBJECT = 64 * 1024 * 1024;
 
@@ -84,54 +79,40 @@ function groupsOf(root, revision, wanted) {
   return groupedBySize(wanted, sizes);
 }
 
-// The bullets of the one section under heading, which ends at the next heading line or the end of the notes: blank lines
-// are skipped, `- ` opens a bullet and a line indented two spaces continues the open bullet; where accepted, one `none`
-// line stands for no bullet and must be the section's only line; any other line refuses.
-/** @param {string} notes @param {string} heading @param {string} name @param {(cause: string) => Error} refuse @param {boolean} [acceptsNone] */
-function bulletsOf(notes, heading, name, refuse, acceptsNone = false) {
+// The release metadata from the notes' front matter: the lines between a first line `---` and the next line `---`, which
+// must be canonical JSON, the spelling JSON.parse and the docs site's YAML reader read alike; the body below is not read.
+// The first rule the notes break names the refusal.
+/** @param {string} notes @param {(cause: string) => Error} refuse @returns {{ decisions: string[], requiredSettings: string[], adoptable: string[] }} */
+function metadataOf(notes, refuse) {
   const lines = notes.split('\n');
-  const sections = lines.flatMap((line, index) => (line === heading ? [index] : []));
-  if (sections.length === 0) throw refuse(`no ${heading} section`);
-  if (sections.length > 1) throw refuse(`more than one ${heading} section`);
-  /** @type {string[]} */
-  const bullets = [];
-  let nones = 0;
-  for (const line of lines.slice(sections[0] + 1)) {
-    if (HEADING.test(line)) break;
-    if (line.trim() === '') continue;
-    if (acceptsNone && line === 'none') {
-      nones += 1;
-      continue;
-    }
-    if (line.startsWith('- ')) bullets.push(line.slice(2));
-    else if (line.startsWith('  ') && bullets.length > 0) bullets.push(`${bullets.pop()} ${line.trimStart()}`);
-    else throw refuse(`line ${JSON.stringify(line)} in the ${name} section is neither a bullet nor its continuation`);
-    if (bullets.at(-1)?.trim() === '') throw refuse(`a ${name} bullet is blank`);
+  if (lines[0] !== '---') {
+    if (!lines.includes('---') && lines.includes('## You must decide')) throw refuse('the notes are in the older prose format');
+    throw refuse('the notes open with no front matter');
   }
-  if (nones > 1 || (nones === 1 && bullets.length > 0)) throw refuse(`none must be the ${name} section's only line`);
-  if (nones === 0 && bullets.length === 0) throw refuse(`the ${name} section has no bullet`);
-  return bullets;
-}
-
-// The one `Required settings:` line, which must precede the first `## ` heading: `none`, or distinct requirable names
-// joined by a comma and a space, kept in written order.
-/** @param {string} notes @param {string} path */
-function requiredSettingsOf(notes, path) {
-  const refuse = (/** @type {string} */ cause) => new Error(`invalid required settings declaration in ${path}: ${cause}`);
-  const lines = notes.split('\n');
-  const declarations = lines.flatMap((line, index) => (line.startsWith('Required settings:') ? [index] : []));
-  if (declarations.length === 0) throw refuse('no Required settings line');
-  if (declarations.length > 1) throw refuse('more than one Required settings line');
-  const heading = lines.findIndex((line) => line.startsWith('## '));
-  if (heading !== -1 && heading < declarations[0]) throw refuse('the Required settings line follows a ## heading');
-  const declared = DECLARATION.exec(lines[declarations[0]])?.[1];
-  if (declared === undefined) throw refuse('the value is not one backtick-quoted list');
-  if (declared === 'none') return [];
-  const names = declared.split(', ');
-  const unknown = names.find((name) => !REQUIRABLE_SETTINGS.includes(name));
-  if (unknown !== undefined) throw refuse(`unknown setting ${JSON.stringify(unknown)}`);
-  if (new Set(names).size !== names.length) throw refuse('a setting is named twice');
-  return names;
+  const closing = lines.indexOf('---', 1);
+  if (closing === -1) throw refuse('the front matter has no closing --- line');
+  const text = lines.slice(1, closing).join('\n');
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw refuse(`the front matter is not JSON (${/** @type {Error} */ (error).message})`);
+  }
+  if (JSON.stringify(parsed, null, 2) !== text) throw refuse('the front matter is not canonical JSON (two-space indentation, no repeated key)');
+  /** @param {unknown} value */
+  const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+  const release = isObject(parsed) ? parsed.fabraikRelease : undefined;
+  if (!isObject(release)) throw refuse('the front matter holds no fabraikRelease object');
+  if (Object.keys(release).sort().join() !== 'adoptable,decisions,requiredSettings') throw refuse('fabraikRelease must hold exactly decisions, requiredSettings and adoptable');
+  const { decisions, requiredSettings, adoptable } = release;
+  /** @param {unknown} list */
+  const nonblankStrings = (list) => Array.isArray(list) && list.every((entry) => typeof entry === 'string' && entry.trim() !== '');
+  if (!nonblankStrings(decisions) || decisions.length === 0) throw refuse('decisions must be a list of at least one nonblank string');
+  if (!Array.isArray(requiredSettings) || !requiredSettings.every((name) => REQUIRABLE_SETTINGS.includes(name)) || new Set(requiredSettings).size !== requiredSettings.length) {
+    throw refuse(`requiredSettings must list distinct names from ${REQUIRABLE_SETTINGS.join(', ')}`);
+  }
+  if (!nonblankStrings(adoptable)) throw refuse('adoptable must be a list of nonblank strings, empty where the release adds none');
+  return { decisions, requiredSettings, adoptable };
 }
 
 /**
@@ -204,11 +185,7 @@ export function buildReleaseAsset({ root, tag, revision }) {
   } catch (error) {
     throw malformed(/** @type {Error} */ (error).message);
   }
-  const fenceIndex = notes.split('\n').findIndex((line) => FENCE_OR_COMMENT.test(line));
-  if (fenceIndex !== -1) throw malformed(`line ${fenceIndex + 1} holds a code fence or an HTML comment, which release notes may not contain`);
-  const decisions = bulletsOf(notes, DECISIONS_HEADING, 'decision', malformed);
-  const requiredSettings = requiredSettingsOf(notes, notesPath);
-  const adoptable = bulletsOf(notes, '## You can adopt', 'You can adopt', malformed, true);
+  const { decisions, requiredSettings, adoptable } = metadataOf(notes, malformed);
 
   const bytes = Buffer.from(`${JSON.stringify({ format: 2, tag, renderer: 1, decisions, requiredSettings, adoptable, manifest: { canonical, entries }, files }, null, 2)}\n`);
   parseReleaseAsset(bytes, tag, canonical);

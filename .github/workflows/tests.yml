@@ -469,7 +469,7 @@ jobs:
       - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - run: npm run tree:lint:docs
       # A note the builder refuses fails the job unless its copies at NOTES_BASE and at the tested commit are both
-      # in an older notes format, which the builder refuses as malformed notes or for a missing Required settings line.
+      # in an older notes format, which the builder refuses as the older prose format.
       # Paths are read NUL-separated and passed only as quoted arguments.
       - name: Trial-build each release note the change adds or edits
         if: needs.reach.outputs.suites == 'notes'
@@ -491,7 +491,7 @@ jobs:
           older() {
             local refusal
             refusal=$(cat "$1")
-            [[ "$refusal" == "release asset: refused: malformed release notes $2: "* || "$refusal" == "release asset: refused: invalid required settings declaration in $2: no Required settings line"* ]]
+            [[ "$refusal" == "release asset: refused: malformed release notes $2: the notes are in the older prose format; nothing was written" ]]
           }
           n=0
           while IFS= read -r -d '' path; do
