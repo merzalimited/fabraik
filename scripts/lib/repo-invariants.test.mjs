@@ -483,9 +483,8 @@ test('ANTI-REGRESSION: the cloud build discloses that its session acts on GitHub
 // Mutation: delete or reword the disclosure paragraph in the authored reference or the site manual and this goes red.
 test('ANTI-REGRESSION: the docs site reference discloses which workflow metadata a published build sends the browser', () => {
   const sentences = [
-    'The build sends the browser only the workflow metadata that the agents notes on the pages it renders use: the shared file paths those pages are read from, the runtimes a noted skill or seat page names, the names of the vendored skills among the noted pages, and the canonical repository name only where a note says to change an installed shared file there.',
-    'A build whose rendered notes use none of them, such as one whose profile leaves `agentsNoteGroups` empty, sends none of the shared file paths, vendored skill names, runtimes or canonical repository name.',
-    "Page titles, navigation and each page's source line still name the pages it renders, including a vendored skill page's Previous and Next labels.",
+    "The source notes plugin sends the browser only the `src/` original each rendered page's source line links, for pages whose installed copy the canonical repository's commit lacks; on any other repository it sends none.",
+    "Page titles, navigation and each page's source line still name the pages it renders, and the release facts name the profile's repository; Fabraik's own site also publishes reference pages that list its shared files by runtime.",
   ];
   for (const file of ['src/.agents/skills/shared-files/references/docs-site.md', 'docs/DOCS-SITE.md']) {
     const text = readFileSync(file, 'utf8').replace(/\s+/g, ' ');

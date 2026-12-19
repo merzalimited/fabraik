@@ -1649,6 +1649,50 @@ test('page source links name src/ only for a source-only canonical build', async
   }
 });
 
+// new behaviour: the browser receives only the src/ originals of the pages the site renders, never a workflow field or a
+// source for a page it does not render.
+test('ANTI-REGRESSION: the source notes plugin sends the browser only the source-only originals of the pages it renders', async (t) => {
+  const clone = siteClone(t, {
+    sourceOnly: ['.agents/skills/wayfinder/SKILL.md', '.githooks/README.md', 'scripts/lib/runtimes.mjs'],
+    profile: { documents: ['.agents/skills/wayfinder/SKILL.md', '.githooks/README.md', 'docs/INSTALL-DOC-ROUTE.md'], sidebar: [] },
+  });
+  assert.deepStrictEqual(await builtSourceFields(clone), {
+    sources: {
+      '.agents/skills/wayfinder/SKILL.md': 'src/.agents/skills/wayfinder/SKILL.md',
+      '.githooks/README.md': 'src/.githooks/README.md',
+    },
+  });
+});
+
+// new behaviour: the retired key is accepted only absent or empty, so an adopter's recorded profile keeps building.
+test('a workflow profile may leave out agentsNoteGroups or hold it empty, and any other value is refused as retired', async () => {
+  const { parseSiteProfile } = await import('../../docs-site/site-profile.mjs');
+  const { agentsNoteGroups: _retired, ...without } = SITE_PROFILE;
+  for (const profile of [without, { ...without, agentsNoteGroups: [] }]) {
+    assert.doesNotThrow(() => parseSiteProfile(JSON.stringify(profile)));
+  }
+  for (const value of [['Start here'], null, 'Start', {}]) {
+    assert.throws(() => parseSiteProfile(JSON.stringify({ ...without, agentsNoteGroups: value })), /agentsNoteGroups is retired/, JSON.stringify(value));
+  }
+});
+
+// new behaviour: an adopter's site publishes its own documentation only, so a profile selecting a file its own manifest lists is refused.
+test('ANTI-REGRESSION: an installed site refuses a profile that selects a file the workflow installs', async (t) => {
+  const refused = siteClone(t, { repository: 'octocat/widgets', profile: { documents: ['.agents/skills/wayfinder/SKILL.md', 'docs/INSTALL-DOC-ROUTE.md'], sidebar: [] } });
+  await assert.rejects(builtSourceFields(refused), {
+    message: ".agents/docs-site.json documents selects files the Fabraik workflow installs, which only Fabraik's own site publishes: .agents/skills/wayfinder/SKILL.md; list only your own documentation",
+  });
+  const own = siteClone(t, { repository: 'octocat/widgets', profile: { documents: ['docs/INSTALL-DOC-ROUTE.md'], sidebar: [] } });
+  assert.deepStrictEqual(await builtSourceFields(own), { sources: {} });
+});
+
+// new behaviour: a sidebar target that names no document reaches the docs plugin as written, so Docusaurus refuses it.
+test('a stale sidebar target reaches the docs plugin unpruned', async (t) => {
+  const clone = siteClone(t, { profile: { documents: ['docs/INSTALL-DOC-ROUTE.md'], sidebar: ['docs/INSTALL-DOC-ROUTE', 'docs/AI-WORKFLOW'] } });
+  const { default: sidebars } = await siteModule('sidebars.mjs', clone);
+  assert.deepStrictEqual(sidebars.documents, ['docs/INSTALL-DOC-ROUTE', 'docs/AI-WORKFLOW']);
+});
+
 // new behaviour: a reference table's source link reaches the original its page's `sources` map names, and the installed
 // path itself where the map names none. The component runs for real; only the two packages the site alone installs are
 // stood in for.
