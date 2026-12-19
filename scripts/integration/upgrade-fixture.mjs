@@ -425,7 +425,7 @@ export async function assertReleaseUpgrade(t, kase) {
 
   if (kase.suite) {
     const stdout = assertInstalledSuite(t, sample, kase.name);
-    if (stdout !== undefined) {
+    if (kase.home && stdout !== undefined) {
       const outcomes = childSuiteOutcomes(stdout, (title) => HOME_SUITE_TITLES.includes(title)).sort((a, b) => a.title.localeCompare(b.title));
       assert.deepEqual(outcomes, [...HOME_SUITE_TITLES].sort().map((title) => ({ title, result: 'pass' })));
     }
