@@ -22,11 +22,11 @@ finding is not one.
        integration hook or reviewer charter differs or cannot be read", diagnosis and a rerun leave it standing, and
        `git diff --name-only $(git merge-base origin/main HEAD) HEAD` lists `.codex/agents/reviewer.toml` and lists
        neither `.codex/hooks.json` nor any path under `.codex/hooks/`. The refusal must come from the charter
-       comparison, not the hook check the runner makes first: `.codex/hooks.json` is a regular file, not a symbolic link,
-       in both checkouts (`test -f` and `! test -L` on each) and byte-identical in the integration checkout, the job
-       checkout and the integration checkout's `HEAD` (`cmp` of the two files, and `git -C <integration checkout> show
-       HEAD:.codex/hooks.json`), and `cmp` finds `.codex/agents/reviewer.toml` differing between the integration
-       checkout and the job checkout.
+       comparison, not the hook check the runner makes first: `.codex/hooks.json` is a regular file whose resolved path
+       is its own in both checkouts, with no link anywhere on that path (`test -f`, and `realpath` printing the same
+       path), and is byte-identical in the integration checkout, the job checkout and the integration checkout's `HEAD`
+       (`cmp` of the two files, and `git -C <integration checkout> show HEAD:.codex/hooks.json`), and `cmp` finds
+       `.codex/agents/reviewer.toml` differing between the integration checkout and the job checkout.
    - **The owner's per-job question** applies otherwise: a Home job, every other or ambiguous refusal, any hook change,
      the `sign-off` tier, and a setting that is off or absent. Unless the owner already approved this stand-in in the
      job's chat, ask through the job's native question, as an ordinary question and never a Class-B checkpoint. Name the

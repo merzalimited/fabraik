@@ -2246,7 +2246,7 @@ test('settings pull says an automatic review stand-in runs without asking only w
       return { printed: result.stdout.split('\n'), body: String(created[0].body).split('\n') };
     };
     const on = opened(pull({ number: 7 }, 'autoReviewFallback=true'));
-    const line = '  where cross-family review is on for both runtimes, a routine code-tier review whose Codex reviewer refuses a changed reviewer charter uses a Claude Code stand-in without asking you';
+    const line = '  where cross-family review is on for both runtimes, a routine code-tier review outside a Home job whose Codex reviewer refuses a changed reviewer charter uses a Claude Code stand-in without asking you';
     assert.ok(on.printed.includes(line), `not printed: ${on.printed.join('\n')}`);
     assert.ok(on.body.includes(line), `not in the body: ${on.body.join('\n')}`);
     assertNothingLeft('after the pulls');

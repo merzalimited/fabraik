@@ -62,7 +62,7 @@ const FEATURES = /** @type {Record<string, { name: string, state: (settings: Set
   autoReviewFallback: {
     name: 'Automatic review stand-in',
     state: ({ settings }) => (settings.autoReviewFallback === true ? 'on' : 'off'),
-    how: () => 'where `crossFamilyReview` is on, add `"autoReviewFallback": true` in a commit of its own that reaches `main`; a routine code-tier review whose Codex reviewer refuses a changed reviewer charter then uses a stand-in without asking you',
+    how: () => 'where `crossFamilyReview` is on, add `"autoReviewFallback": true` in a commit of its own that reaches `main`; a routine code-tier review outside a Home job whose Codex reviewer refuses a changed reviewer charter then uses a stand-in without asking you',
   },
   jobHistory: {
     name: 'Job history',
