@@ -43,10 +43,19 @@ document is the one authority for the fail-loud invocation rule.
    test that supports one coherent claim, where `<title>` is the test's own name or its suite names and its name joined
    by spaces. A named test covers the `t.test()` subtests it runs, so name the parent test to run them. Run-log escapes
    each title and exits non-zero when a named test matched nothing, matched more than once, or was skipped or marked
-   todo, when two titles named the same test, or when an unnamed test ran. Select another runner's tests with its native exact
-   selector and check the selection yourself: zero, missing, skipped, or unintended tests make the evidence incomplete
-   and fail verification. Report each intended test's actual result. Whether a `strict-tdd` red run that selected
-   unintended tests still shows its red came first is a question for the chronology audit in `resume`, never a discrimination proof. Keep individual
+   todo, when two titles named the same test, or when an unnamed test ran. Select one Vitest test with `node
+   scripts/run-log.mjs --exact-test "<title>" <label> -- npx vitest run <file> -t "<pattern>" --reporter=<reporter>`:
+   one title, the test file straight after `run`, and the reporter the project uses named before any `--`, because a
+   reporter given on the command line replaces the configured ones. Run-log adds its own silent reporter and records the
+   test's outcome only when exactly that one test ran from that file, outside watch mode and report replay; otherwise
+   the receipt reads `tests=unread` and an otherwise successful exit becomes exit 1. A command outside that form under
+   `--exact-test` is refused before it starts, with exit 2, no receipt, and a message naming the runner. A Vitest
+   command without `--exact-test` runs as written and records `tests=unread`. Pre-review accepts a Vitest mutation only
+   when all three receipts recorded the same test as the declared one. Select any other runner's tests with its native
+   exact selector and check the selection yourself: zero, missing, skipped, or unintended tests make the evidence
+   incomplete and fail verification. Report each intended test's actual result. Whether a `strict-tdd` red run that
+   selected unintended tests still shows its red came first is a question for the chronology audit in `resume`, never a
+   discrimination proof. Keep individual
    diagnostic runs where needed. Grouped evidence follows the per-claim red-then-green cycle in `strict-tdd`: use
    the smallest focused set of cases needed to expose one coherent claim, which may contain related material
    behaviours or cases, as the `tdd` skill defines. Invoke fail-loud scripts directly: their own exit status is
