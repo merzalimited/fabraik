@@ -1577,11 +1577,11 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "8000a773221739d7ccc11015827b2bbf00f1d95e324f16085efcbfeb4bf0bf16"
+      "sha256": "c21dbe42a6fba44b599fbf489545c1508f2135aa90c08942f56d5bbcfca4ab34"
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
-      "sha256": "6655c9a8e2f661c3556df2637bad8fa75e3eb24e23ee0bfe7ceeb6801fb4dce1"
+      "sha256": "561cffd3a65660ec7ec6b0b37f6d3c9669d2d61783c635d0554958df0d746f2a"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
