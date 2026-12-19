@@ -125,8 +125,6 @@ An adopter's settings file decides which listed files it carries:
 - **Runtimes.** A runtime the file does not name has no installed files.
 - **Add-ons.** An install writes the external review add-on's files and the Herdr add-on's files only where the file
   turns each add-on on.
-- **The documentation sweep.** Where the file turns the sweep off, an install leaves out the sweep check's six files
-  and the documentation standard.
 - **Workflow guides.** `workflowGuides` is retired, and the settings check refuses it. Current installs leave the guides on Fabraik’s own site.
 - **Seat values.** A seat setting the file names replaces the default value, and nothing else in the seat file.
 

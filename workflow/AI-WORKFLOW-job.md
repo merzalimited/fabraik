@@ -201,8 +201,7 @@ needs local verification, the review and the owner's yes. Its commit message car
 receipts, except for the checks [the testing strategy](../docs/TESTING-STRATEGY.md) leaves to the push hook.
 
 [`AGENTS.md`](../AGENTS.md#publication-and-machinery) owns both routes under "Publication and machinery", and
-[the delivery reference](../.agents/skills/resume/references/deliver.md) owns the sequence. Where the documentation
-sweep runs, its own landing rule in `docs/DOC-SWEEP.md` and `docs/SWEEP-TRIAGE.md` lets it merge its own pull requests.
+[the delivery reference](../.agents/skills/resume/references/deliver.md) owns the sequence.
 
 A merge on `main` in the canonical repository does not change any adopting repository. Each adopter keeps its copy
 until it applies a release update, as [`AGENTS.md`](../AGENTS.md#shared-workflow-adoption) says under "Shared workflow

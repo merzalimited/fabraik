@@ -179,13 +179,8 @@ result once the session marks the draft ready. A change pushed straight to `main
 checks. The testing strategy records which suites the hosted check runs, on which platforms, and which run only
 locally.
 
-Where the documentation sweep is on, a second check, `sweep-scope`, guards the sweep's and its triage's branches. Those
-routines land their own pull requests, and no person reads them first. So the check runs from `main`, never from the
-pull request it judges, and holds those branches to the scope table both routines answer to. On any other branch it
-reports as passing. The head of `scripts/sweep-scope-check.mjs` and `docs/DOC-SWEEP.md` own what it refuses.
-
 On the [native merge queue](../.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue),
-hosted runners test GitHub's synthetic merge-group commit and `sweep-scope` reports an intentional skip.
+hosted runners test GitHub's synthetic merge-group commit.
 
 ### Review as evidence
 
@@ -214,8 +209,6 @@ format is right, never that a review took place.
 - [The coding standards](../docs/CODING-STANDARDS.md): what a test or tool may cost.
 - [`AGENTS.md`](../AGENTS.md#coding-standards-and-the-executed-test-bar) under "Coding standards and the executed test
   bar": which document owns which part of the evidence bar.
-- The head of `scripts/sweep-scope-check.mjs` and `docs/DOC-SWEEP.md`: what the `sweep-scope` check refuses, where the
-  sweep is on.
 
 ## Failure modes
 
@@ -242,8 +235,6 @@ pull request says so, and the related part of the claim stays unproved.
 - `docs/CODING-STANDARDS.md`: the test economics standard.
 - `scripts/run-log.mjs`: the logger every check runs through.
 - `.github/pull_request_template.md`: where the session records the claims, the evidence and any carried receipts.
-- `.github/workflows/sweep-scope.yml` and `scripts/sweep-scope-check.mjs`: the scope check for sweep and triage
-  branches, where the sweep is on.
 
 ## Where to go next
 

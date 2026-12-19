@@ -18,7 +18,7 @@ scope. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-vi
   "Saving to main", saved and failed forms and Retry.
 - `settings.routes`: Review routes, the supplemental reviewer and the Claude fallback with its Model and Effort.
 - `settings.gates`: Owner gates, Wait for you and Plan approval, with the direct save, its Undo and the held choice.
-- `settings.addons`: Add-ons, its six facts and the editor that opens one pull request.
+- `settings.addons`: Add-ons, its five facts and the editor that opens one pull request.
 - `settings.pulls`: a project's settings pull request lines, from Pending to Applied.
 - `settings.keys`: Esc and the Tab trap, which still work after a press that disables or removes its own control, the
   keyboard Edit and Collapse hand to each other, and the scrolling of each focused control into view.
