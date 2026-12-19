@@ -131,7 +131,7 @@ settings change, answers a Class-A question or pushes anything, and every other 
 **The two classes.**
 
 - **Class A** is strictly human-only and never delegated: guards, hooks, permissions, rulesets, settings and secrets;
-  money; external accounts, external repositories and real user data outside the job worktree; releases and deploys;
+  money; external accounts, external repositories and real user data outside the job worktree; releases, packages and deploys;
   destructive actions on unnamed targets; releasing `show-me-first`; `owner-directed` direction; and every deferral. A
   Class-A question stays untouched in the Queue until the owner confirms it directly.
 - **Class B** is delegable to Chief only while a window is open: approving at most one extra bounded review/repair check
@@ -153,8 +153,8 @@ owner:
 
 The delegation boundary mechanically refuses to Chief only those shapes: every runtime permission or plan prompt, every
 owner approval, marker and delivery option, and every mixed menu. The meaning-level Class-A doors, money, external
-accounts and repositories, releases and deploys, and the owner's direction, rest on Chief's charter, which refuses
-ambiguity, and on the job's rule below that a Chief answer never authorises a Class-A action.
+accounts and repositories, releases, packages and deploys, and the owner's direction, rest on Chief's charter, which
+refuses ambiguity, and on the job's rule below that a Chief answer never authorises a Class-A action.
 
 The residual limit: code cannot read the words of the question, so what a choice means lives in the job's text. Chief is
 trusted but fallible, and everything a job writes into an ask is untrusted. Owner-only approval is a workflow guarantee

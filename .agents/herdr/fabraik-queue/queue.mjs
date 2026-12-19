@@ -3086,7 +3086,8 @@ const LEGACY_ANSWERED = {
 };
 
 // The audit's lines, none where it was never written, or throws why it cannot be read: a link, oversize, an unfinished last
-// line or a line that is not one of AUDIT_EVENTS whole. A legacy `answered` line reads as one decision, its checkpoint
+// line or a line that is not one of AUDIT_EVENTS whole; a refusal names the line's number and a field the code defines, never
+// the line's own text, a key or a parser message. A legacy `answered` line reads as one decision, its checkpoint
 // and label as the header and choice.
 function readAudit(path) {
   const unread = (cause) => new Error(`the Chief delegation audit cannot be read: ${cause}`);
@@ -3103,11 +3104,16 @@ function readAudit(path) {
   return lines.map((entry, index) => {
     try {
       if (Buffer.byteLength(entry) + 1 > AUDIT_LINE_MAX) throw new Error(`it is over ${AUDIT_LINE_MAX} bytes`);
-      const line = JSON.parse(entry);
+      let line;
+      try {
+        line = JSON.parse(entry);
+      } catch {
+        throw new Error('it is not JSON');
+      }
       if (!isObject(line) || line.format !== 1 || !isString(line.event) || !Object.hasOwn(AUDIT_EVENTS, line.event)) throw new Error('it is no audit event');
       const legacy = line.event === 'answered' && !Object.hasOwn(line, 'decisions');
       const fields = legacy ? LEGACY_ANSWERED : AUDIT_EVENTS[line.event];
-      menuOnlyKeys(line, ['format', 'event', ...Object.keys(fields)], 'it');
+      if (Object.keys(line).some((key) => key !== 'format' && key !== 'event' && !Object.hasOwn(fields, key))) throw new Error('it holds a key it may not');
       const wrong = Object.keys(fields).find((field) => !fields[field](line[field]));
       if (wrong !== undefined) throw new Error(`its ${wrong} is missing or invalid`);
       if (!legacy) return line;
@@ -3350,7 +3356,7 @@ export function delegateOff({ home }) {
 // What the Coordinator forwards to Chief: the open window and the Class-B ask waiting in `terminal`, printed only where the
 // window's Chief terminal is still the live one, its process still the recorded one and below that terminal's own, and,
 // under the write lock, the audit holds the window's `opened` line and the ask's ordinary decisions stay within its job's
-// cap in the window, as the audit reads; it throws why not, so a Class-A ask, a closed window, a replaced Chief, a window the
+// cap in the window, as the audit reads, the window read again once the lock is held; it throws why not, so a Class-A ask, a closed window, a replaced Chief, a window the
 // audit never opened, a job at its cap or a lock held past its wait forwards nothing.
 function delegateCheck({ home, terminal }) {
   if (process.platform !== 'linux') throw new Error(NEEDS_LINUX);
@@ -3362,6 +3368,7 @@ function delegateCheck({ home, terminal }) {
   const ask = waitingAsk(home, terminal, JSON.parse(waitingMenuJson({ home, terminal })).askId);
   const questions = checkpointQuestions(ask);
   withWriteLock(paths.lock, () => {
+    openWindow(readDelegation(paths.delegation), { window }, Date.now);
     const lines = readAudit(paths.audit);
     requireOpening(lines, window);
     requireWithinCap(lines, window, ask, ordinaryDecisions(questions));

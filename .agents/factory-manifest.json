@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "7660129edb3b2fe26746ff905950b06d6d623929e0dfcaa5c1418a50bad19887"
+      "sha256": "246eebe33cdd1bfecbc1c9c1d23a4ab57841359a68a09a2512e2b37e9d7361ad"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "c24260d1058645ce25b95cfb76352034fbd45da51f48c5d3947d17b3efd0f284"
+      "sha256": "1d624010f592b182bf4f85c65c3d7f94f2050c46f43b5079af1d478e94367bbc"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -1007,7 +1007,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "c24260d1058645ce25b95cfb76352034fbd45da51f48c5d3947d17b3efd0f284"
+      "sha256": "1d624010f592b182bf4f85c65c3d7f94f2050c46f43b5079af1d478e94367bbc"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
-      "sha256": "73cac2e159a4f708643ac88df8d2b45d5400b38d7d0e612af16ec3235735fcd8"
+      "sha256": "90ea8704c59779271a6a64e6c9b7ef3c226b79c9c0ba41986987472252dc273f"
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",

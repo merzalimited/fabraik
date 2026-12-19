@@ -837,7 +837,8 @@ const LEGACY_ANSWERED = {
 };
 
 // The lines of the audit `text`, or throws why it cannot be read: an unfinished last line or a line that is not one of
-// AUDIT_EVENTS whole, within AUDIT_LINE_MAX. A legacy `answered` line reads as one decision, its checkpoint and label as
+// AUDIT_EVENTS whole, within AUDIT_LINE_MAX; a refusal names the line's number and a field the code defines, never the line's
+// own text, a key or a parser message. A legacy `answered` line reads as one decision, its checkpoint and label as
 // the header and choice. Mirrors `readAudit` in .agents/herdr/fabraik-queue/queue.mjs.
 function auditLines(text) {
   const unread = (cause) => new Error(`the Chief delegation audit cannot be read: ${cause}`);
@@ -846,13 +847,18 @@ function auditLines(text) {
   return lines.map((entry, index) => {
     try {
       if (Buffer.byteLength(entry) + 1 > AUDIT_LINE_MAX) throw new Error(`it is over ${AUDIT_LINE_MAX} bytes`);
-      const line = JSON.parse(entry);
+      let line;
+      try {
+        line = JSON.parse(entry);
+      } catch {
+        throw new Error('it is not JSON');
+      }
       if (!isRecord(line) || line.format !== 1 || typeof line.event !== 'string' || !Object.hasOwn(AUDIT_EVENTS, line.event)) {
         throw new Error('it is no audit event');
       }
       const legacy = line.event === 'answered' && !Object.hasOwn(line, 'decisions');
       const fields = legacy ? LEGACY_ANSWERED : AUDIT_EVENTS[line.event];
-      onlyKeys(line, ['format', 'event', ...Object.keys(fields)], 'it');
+      if (Object.keys(line).some((key) => key !== 'format' && key !== 'event' && !Object.hasOwn(fields, key))) throw new Error('it holds a key it may not');
       const wrong = Object.keys(fields).find((field) => !fields[field](line[field]));
       if (wrong !== undefined) throw new Error(`its ${wrong} is missing or invalid`);
       if (!legacy) return line;
