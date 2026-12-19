@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "a7036c05b319098cd23dbd8b27e3c17eb799ab1c562c1708abb4c2f12eef0f46"
+      "sha256": "5563d6bb474340495af73bab85a837d43fde75f4a3a53066cf8957cd053c063f"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -379,11 +379,11 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "8e31cea869e86225446dfe18decd1a84afd975f4e6e7c91483d25442ec2f88d2"
+      "sha256": "b2ef0a705f7ae524625386c02325148638bf158f9402ead7ed366f8011b6c80d"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "8a73434f723881d0a6fba309fe58a5b88c50a744ebefef7b1b085ba83b3e2190"
+      "sha256": "28514d30978c5b0440dafd10ad8a7349c633dc0440f9c5e0fc2ad3d6f4d5f723"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -419,7 +419,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "8872a9a8f3c4c8998a2f753f8b8c8a5abf824aaee566c0080f873e8855dfd73b"
+      "sha256": "23a7d808c94b6acf39987187eb3317d01dfe98318511d5a3516235701f59d141"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "a7036c05b319098cd23dbd8b27e3c17eb799ab1c562c1708abb4c2f12eef0f46"
+      "sha256": "5563d6bb474340495af73bab85a837d43fde75f4a3a53066cf8957cd053c063f"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
@@ -1051,11 +1051,11 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "8e31cea869e86225446dfe18decd1a84afd975f4e6e7c91483d25442ec2f88d2"
+      "sha256": "b2ef0a705f7ae524625386c02325148638bf158f9402ead7ed366f8011b6c80d"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "8a73434f723881d0a6fba309fe58a5b88c50a744ebefef7b1b085ba83b3e2190"
+      "sha256": "28514d30978c5b0440dafd10ad8a7349c633dc0440f9c5e0fc2ad3d6f4d5f723"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",
@@ -1091,7 +1091,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "8872a9a8f3c4c8998a2f753f8b8c8a5abf824aaee566c0080f873e8855dfd73b"
+      "sha256": "23a7d808c94b6acf39987187eb3317d01dfe98318511d5a3516235701f59d141"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",

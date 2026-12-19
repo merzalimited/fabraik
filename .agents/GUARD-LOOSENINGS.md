@@ -756,3 +756,20 @@ The residual risk he accepted has three parts:
 `460 ANTI-REGRESSION: a home Codex caller whose identity proof failed meets the restricted floor: its reads run, and its publish, claim, startup, branch mutations and owner-only commands are refused` in `scripts/lib/unsafe-git.test.mjs`, and `460 ANTI-REGRESSION: in an installed Home Codex job, a stamped read-only seat carrying the job's inherited terminal ID and stale run marks runs a read, while its push, claim, commit and marker clearing are refused` and `ANTI-REGRESSION: an enrolled Codex job's guarded Bash
 admits only its Home job worktree and placement and witnesses product root with Home launch folder` in
 `scripts/lib/workflow-contract.test.mjs`, pin it. This grants no other command.
+
+Sixty-second, on card #406 the owner approved clearing only the reviewer part of `check` on a primary fallback
+declaration whose cause is `setting-approved`, where before only `quota`, `login`, `service` and `owner-approved`
+cleared it. It clears only at the `code` tier, and only where the policy the judgement reads holds
+`autoReviewFallback: true` with `crossFamilyReview: true` and both runtimes. That policy is the Home's fetched `main`
+for a Home job, as `readJobPolicy` selects it, otherwise the repository's fetched `main`, and the merge parent's for
+the merge report. The line, completing seats, Antigravity model rule, visibility and matching checks are those of the
+earlier entries the fifty-sixth names, plus the fifty-sixth. The judgement checks only the declaration's shape and the
+setting: it cannot tell whether the refusal was a reviewer-charter update. The stand-in verifies the refusal, the pinned
+setting and the diff path list from the record the job gives it. Turning the key on is a Tier 3 settings change. It
+never clears `sign-off` or `show-me-first`, and every other hold still applies. `ANTI-REGRESSION: a setting-approved
+reviewer fallback clears the routine review hold only when the autoReviewFallback option is on` in
+`scripts/lib/merge-evidence.test.mjs`, `ANTI-REGRESSION: board waits merges a setting-approved stand-in only where
+fetched main authorizes autoReviewFallback` in `scripts/lib/board-cli.test.mjs`, and `ANTI-REGRESSION: owner queue and
+merge report judge a setting-approved stand-in by the settings they read` and `ANTI-REGRESSION: a Home job's
+setting-approved stand-in is judged by the Home's policy, not its clone's` in `scripts/lib/owner-queue.test.mjs` pin
+these bounds. This grants no other permission.
