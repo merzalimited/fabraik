@@ -334,6 +334,10 @@
       "sha256": "9df1b38b1a3616a20c050ea6358868515f02b3ca595d1abea5ba3c62b1fa096e"
     },
     {
+      "path": ".agents/skills/resume/references/owner-approved-fallback.md",
+      "sha256": "5c83a2557a0c2a6a86c59626e74c686bdc0cba118b6eb958232ef841b3ac80f9"
+    },
+    {
       "path": ".agents/skills/resume/references/parallel-slices.md",
       "sha256": "49e78d094dc31a8a8aa3f5cc01dc3a292484082b78d530500630d54145c7f4cd"
     },
@@ -1004,6 +1008,10 @@
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
       "sha256": "9df1b38b1a3616a20c050ea6358868515f02b3ca595d1abea5ba3c62b1fa096e"
+    },
+    {
+      "path": ".claude/skills/resume/references/owner-approved-fallback.md",
+      "sha256": "5c83a2557a0c2a6a86c59626e74c686bdc0cba118b6eb958232ef841b3ac80f9"
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
