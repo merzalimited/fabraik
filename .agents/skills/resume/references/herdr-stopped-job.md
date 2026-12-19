@@ -76,8 +76,9 @@ Rising processor time alone proves neither, since a process stuck in a loop uses
 **Asking the owner.** Just before asking, read `hc get <address> --json`, `hc read <address> --lines 40` and
 `waiting-menu` for the job's address, as **A job that needs the owner** in [herdr-lead.md](herdr-lead.md#coordinator)
 gives it. Where the job has left `working`, the screen shows a native prompt or `waiting-menu` prints an ask, follow
-that procedure instead and ask nothing here. Where the screen has advanced since the samples, the job is healthy, as
-its row says, and nothing is asked. The relay is clear only where `waiting-menu` exits 1 ending
+that procedure instead and ask nothing here. Read the job's worklog again too, and sort the job again by the table
+with these reads; where its first row that holds is healthy, nothing is asked. The relay is clear only where
+`waiting-menu` exits 1 ending
 `the relay allows typing into the job` and `ls` of the Herdr home it reads, run the same way, lists that home's
 contents. A clear relay with the hang still shown asks about a hang. Any other result, such as an unreadable or
 unlisted store, more than one waiting ask or an answer in flight, asks about an unknown state.
@@ -86,8 +87,9 @@ Ask with the Coordinator's own native question tool, as [Owner questions](herdr-
 job cannot ask, so the decision is the Coordinator's, and the question reaches the Inbox under **Coordinator**.
 Identify the job by its verified card number, repository and terminal address. Name the still process only as
 `the job's runtime` or `a child command`, with its number and age, and only where the samples observed them. State
-progress only for each source read, as `no screen change for <minutes> minutes` or
-`no worklog change for <minutes> minutes`, and a failed read only by the command that failed. Quote no card title,
+progress only for a source read successfully in both samples and again before asking, as
+`no screen change for <minutes> minutes` or `no worklog change for <minutes> minutes`, and name any other source only
+by the command that failed. Quote no card title,
 process name, screen text or worklog text, since the native-question hook keeps a question holding credential-shaped
 text out of the Inbox without refusing it. For a hang, offer `I will stop it in the job's tab` and `Leave it running`.
 For an unknown state, offer `I will look in the original tab (Recommended)` and `Leave it`.
