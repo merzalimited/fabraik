@@ -4,12 +4,12 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, gitEnvironment, parseManifest, regionText, renderSeat, settingsWithSeats, verifyManifest } from '../../src/scripts/lib/factory-sync.mjs';
-import { listReleases, loadRelease, quote, releaseOmitsSweep, requireReleaseRepository, SWEEP_OMISSIONS, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
-import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, gitRunFailure, lockProblem, parseLock, unbornHead, verifyCache } from './home-release.mjs';
+import { listReleases, loadRelease, quote, releaseShippedSweep, requireReleaseRepository, SWEEP_OMISSIONS, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
+import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, gitRunFailure, lockProblem, parseLock, verifyCache } from './home-release.mjs';
 import { STARTER_MARKER, starterPages } from './init-documents.mjs';
 import { sameDirectory, sameEntries } from './init.mjs';
 import { MANUAL_LIMIT } from '../../src/scripts/lib/repository-shape.mjs';
-import { SETTINGS_PATH, checkContained, kindOf, readSettingsFile } from '../../src/scripts/lib/runtimes.mjs';
+import { checkContained, kindOf, readSettingsFile } from '../../src/scripts/lib/runtimes.mjs';
 
 export function readRegular(target, path) {
   checkContained(target, path);
@@ -41,41 +41,15 @@ export async function trustedRelease({ local, from, exec }) {
   return previous;
 }
 
-// The settings text committed at HEAD, or undefined where HEAD is unborn or holds no settings entry.
-function committedSettingsText(root, gitEnv) {
-  /** @param {string[]} args */
-  const git = (args) => spawnSync('git', ['-C', root, ...args], { env: gitEnv });
-  const failure = (run) => new Error(`Git could not read ${SETTINGS_PATH} committed at HEAD (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.toString().trim().split('\n')[0] || `exit ${run.status}`)})`);
-  const head = git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
-  if (head.status === 1 && head.error === undefined) {
-    if (unbornHead(git)) return undefined;
-    throw new Error('HEAD does not resolve to a commit');
-  }
-  if (head.status !== 0) throw failure(head);
-  const entry = git(['--literal-pathspecs', 'ls-tree', '-z', head.stdout.toString().trim(), '--', SETTINGS_PATH]);
-  if (entry.status !== 0) throw failure(entry);
-  const listed = entry.stdout.toString();
-  if (listed === '') return undefined;
-  const [mode, kind, oid] = listed.slice(0, listed.indexOf('\t')).split(' ');
-  if (!['100644', '100755'].includes(mode) || kind !== 'blob') throw new Error(`${SETTINGS_PATH}: HEAD is not a regular-file blob; restore the committed settings and check again`);
-  const blob = git(['cat-file', 'blob', oid]);
-  if (blob.status !== 0) throw failure(blob);
-  return blob.stdout.toString('utf8');
+// The manifest verifyManifest judges: where `manifest` lists the sweep witness, each SWEEP_OMISSIONS path absent from
+// `target` is dropped, so that release's omission is no drift, while a present one is judged as any shipped file.
+function sweepJudgement(target, manifest) {
+  if (!releaseShippedSweep(manifest)) return manifest;
+  const absent = (path) => SWEEP_OMISSIONS.includes(path) && lstatSync(join(target, path), { throwIfNoEntry: false }) === undefined;
+  return { ...manifest, entries: manifest.entries.filter(({ path }) => !absent(path)) };
 }
 
-// The manifest verifyManifest judges, and a finding for each present path, where the release `manifest` records left
-// the documentation sweep out under the committed settings in `committedText`, as an update reads that omission from
-// the settings committed at HEAD; settings text that does not parse is left to the settings reader's refusal.
-function sweepJudgement(target, manifest, committedText) {
-  let settings;
-  try { settings = committedText === undefined ? undefined : JSON.parse(committedText); } catch { /* the settings reader refuses it */ }
-  if (!releaseOmitsSweep(settings, manifest)) return { manifest, findings: [] };
-  const findings = SWEEP_OMISSIONS.filter((path) => lstatSync(join(target, path), { throwIfNoEntry: false }) !== undefined)
-    .map((path) => `${quote(path)} expected absent, because the installed release left the documentation sweep out under docSweep false; remove it`);
-  return { manifest: { ...manifest, entries: manifest.entries.filter(({ path }) => !SWEEP_OMISSIONS.includes(path)) }, findings };
-}
-
-function trustedDrift(target, local, previous, gitEnv) {
+function trustedDrift(target, local, previous) {
   const findings = [];
   const entriesEqual = sameEntries(local.entries, previous.manifest.entries);
   if (!entriesEqual) findings.push('local manifest differs from the trusted release; restore the manifest from that release');
@@ -83,9 +57,8 @@ function trustedDrift(target, local, previous, gitEnv) {
   const defaults = trustedSeatDefaults(settingsText, previous);
   if (!isDeepStrictEqual(local.seatDefaults, defaults)) findings.push('local seatDefaults differs from trusted rendering witnesses; run node scripts/factory-sync.mjs --render and check again');
   for (const entry of previous.manifest.entries) checkContained(target, entry.path);
-  const judged = sweepJudgement(target, previous.manifest, committedSettingsText(target, gitEnv));
-  for (const { path, actual } of verifyManifest(target, { ...judged.manifest, seatDefaults: defaults }, settingsText)) findings.push(`${quote(path)} differs (${quote(actual)}); review and restore its expected shared bytes, or render seat settings`);
-  return [...findings, ...judged.findings];
+  for (const { path, actual } of verifyManifest(target, { ...sweepJudgement(target, previous.manifest), seatDefaults: defaults }, settingsText)) findings.push(`${quote(path)} differs (${quote(actual)}); review and restore its expected shared bytes, or render seat settings`);
+  return findings;
 }
 
 // A Home holds a lock and a cache, no vendor tree: both are judged against the attested release, and nothing else is.
@@ -207,18 +180,16 @@ export async function runCheck({ target, from, exec, log, env = {}, platform = p
   }
   report('blanks', blanks);
   try {
-    if (previous && local) report('drift', trustedDrift(root, local, previous, gitEnv));
+    if (previous && local) report('drift', trustedDrift(root, local, previous));
     else {
       unavailable = true;
       log(`drift: release-relative state unavailable (${quote(baselineProblem)}); supply or restore the trusted baseline and check again`);
       if (local) {
         for (const entry of local.entries) checkContained(root, entry.path);
         const settingsText = readSettingsFile(root);
-        const judged = sweepJudgement(root, local, committedSettingsText(root, gitEnv));
-        const differences = verifyManifest(root, judged.manifest, settingsText);
-        log(`drift: local manifest-relative observations only, ${differences.length + judged.findings.length} differences; this does not verify release bytes`);
+        const differences = verifyManifest(root, sweepJudgement(root, local), settingsText);
+        log(`drift: local manifest-relative observations only, ${differences.length} differences; this does not verify release bytes`);
         for (const { path, actual } of differences) log(`drift: local observation ${quote(path)} ${quote(actual)}; restore or review against the installed release`);
-        for (const finding of judged.findings) log(`drift: local observation ${finding}`);
       }
     }
   } catch (error) { unavailable = true; log(`drift: unavailable (${quote(/** @type {Error} */ (error).message)}); restore accessible regular shared files and validated settings, then check again`); }
