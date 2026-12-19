@@ -696,12 +696,15 @@ main and the tested commit with every kind prose, and every path over the engine
 a stable release note, `docs/releases/v<major>.<minor>.<patch>.md`, in that case, with no subfolder and no prerelease suffix.
 `docs_check` then runs the documentation lint and the
 release builder on each note added or edited over that same range, excusing only a note whose copies at the range's base
-and at the tested commit the builder both refuses as the older prose format: no front matter, no `---` line and a `## You must decide` heading; any other refusal, and an unreadable base or diff, fails it. The workflow file itself still
+and at the tested commit the builder both refuses as the older prose format: line 1 and its first nonblank line are not `---`, and it holds a `## You must decide` heading; any other refusal, and an unreadable base or diff, fails it. The workflow file itself still
 comes from the candidate, so a change to it is held by the sign-off review. Every other change keeps the rules it had.
 `ANTI-REGRESSION: the lane step reports notes only for a release-notes verdict on main whose every changed path is a
 Markdown note`, `ANTI-REGRESSION: docs_check trial-builds each release note the change adds or edits and excuses only a
-note its base also refuses for the older format` and `ANTI-REGRESSION: the required test check passes the notes route
-only when docs_check succeeded and every shard was skipped` in `scripts/lib/ci-gate.test.mjs` pin it. This grants no
+note its base also refuses for the older format`, `ANTI-REGRESSION: docs_check refuses a note edited out of the older
+format that does not build`, `ANTI-REGRESSION: docs_check refuses an older note converted to front matter whose ---
+lines carry trailing spaces`, `ANTI-REGRESSION: docs_check excuses an older note edited to hold a --- rule` and
+`ANTI-REGRESSION: the required test check passes the notes route only when docs_check succeeded and every shard was
+skipped` in `scripts/lib/ci-gate.test.mjs` pin it. This grants no
 other skipped check.
 
 Sixtieth, card 437: in a Codex Herdr job a Home launched for an enrolled project, a tool call that Codex reports as

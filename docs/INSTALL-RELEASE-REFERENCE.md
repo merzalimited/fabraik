@@ -151,16 +151,17 @@ profile](../.agents/REPOSITORY.md#architecture-seams) records. Its dispatch asks
 
 The build reads only the front matter: the lines between a first line `---` and the next line `---`, which must be canonical JSON. The body below it is ordinary Markdown and is not read. The first of these rules the notes break gives the refusal's cause, in this order:
 
-1. The notes are in the older prose format: line 1 is not `---`, no line is exactly `---` and a line is exactly `## You must decide`.
+1. The notes are in the older prose format: line 1 is not `---`, their first nonblank line, trimmed, is not `---`, and a line is exactly `## You must decide`.
 2. The notes open with no front matter: line 1 is not `---` in any other case.
 3. The front matter has no closing `---` line.
 4. The front matter is not JSON, and the cause carries the parser's message.
 5. The front matter is not canonical JSON: its text differs from `JSON.stringify(value, null, 2)` of what it parses to, which also refuses a repeated key.
 6. The front matter holds no `fabraikRelease` object.
-7. `fabraikRelease` does not hold exactly `decisions`, `requiredSettings` and `adoptable`.
-8. `decisions` is not a list of at least one nonblank string.
-9. `requiredSettings` does not list distinct names from `runtimes`, `greptile`, `docSweep`, `planApproval`.
-10. `adoptable` is not a list of nonblank strings, empty where the release adds none.
+7. The front matter holds a key besides `fabraikRelease`.
+8. `fabraikRelease` does not hold exactly `decisions`, `requiredSettings` and `adoptable`.
+9. `decisions` is not a list of at least one nonblank string.
+10. `requiredSettings` does not list distinct names from `runtimes`, `greptile`, `docSweep`, `planApproval`.
+11. `adoptable` is not a list of nonblank strings, empty where the release adds none.
 
 Notes in the older prose format keep their metadata in their published assets; a trial build of an edited note reads such a note only to recognise that format, and builds no asset from it.
 
