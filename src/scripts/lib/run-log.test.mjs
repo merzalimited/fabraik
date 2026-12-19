@@ -1843,16 +1843,18 @@ test('run-log --exact-test fails loud when a named test is missing, skipped or m
 });
 
 test('run-log --exact-test refuses a command whose tests it cannot count', (t) => {
-  for (const [name, args] of [
-    ['a command that is not node --test', ['--exact-test', 'twice', 'exact', '--', 'npm', 'test']],
-    ['a node --test run that picks its own reporter', ['--exact-test', 'twice', 'exact', '--', 'node', '--test', '--test-reporter=tap', 'a.test.mjs']],
-    ['a missing title', ['--exact-test', '--', 'node', '--test', 'a.test.mjs']],
-    ['a blank title', ['--exact-test', ' ', 'exact', '--', 'node', '--test', 'a.test.mjs']],
-  ]) {
+  for (const [name, args, refusal] of /** @type {[string, string[], RegExp][]} */ ([
+    ['a command that is not node --test', ['--exact-test', 'twice', 'exact', '--', 'npm', 'test'], /^run-log: --exact-test /],
+    ['a node --test run that picks its own reporter', ['--exact-test', 'twice', 'exact', '--', 'node', '--test', '--test-reporter=tap', 'a.test.mjs'], /^run-log: --exact-test needs a plain node --test command that does not choose its own reporter or isolation\n$/],
+    ['a missing title', ['--exact-test', '--', 'node', '--test', 'a.test.mjs'], /^run-log: --exact-test needs a title\n$/],
+    ['a blank title', ['--exact-test', ' ', 'exact', '--', 'node', '--test', 'a.test.mjs'], /^run-log: --exact-test title must be nonblank\n$/],
+  ])) {
     const dir = freshDir(t, 'run-log-exact-');
     const fake = fakeSpawn();
     const r = runMain(dir, args, { spawnSync: fake.spawnSync });
     assert.equal(r.exitCode, 2, `${name}: ${r.stderr}`);
+    // existing behaviour: the refusal text names the rule each row breaks.
+    assert.match(r.stderr, refusal, name);
     assert.deepEqual(started(fake.calls), [], `${name} must start no command`);
     assert.equal(existsSync(join(dir, '.claude')), false, `${name} must write no receipt`);
   }
