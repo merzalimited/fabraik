@@ -946,6 +946,20 @@ test("ANTI-REGRESSION: an owner's deferral approval clears disclosed Failed and 
     assert.throws(() => reviewFingerprint(commented, SAVED),
       { message: 'the saved write-up has a Failed or Untested line an HTML comment changes, which an approval cannot cover' });
   });
+
+  // new behaviour: a Failed or Untested line only the assessor sees, after a Unicode line separator or a lone carriage
+  // return on a non-disclosing Evidence line, cannot be approved; a harmless one after such a separator changes nothing.
+  const hidden = (separator, line) => edit(A, 'Passed: focused tests and lint.', `Passed: focused tests and lint.${separator}${line}`);
+  const UNCOVERED = { message: 'the saved write-up has a Failed or Untested line after a line break other than a line feed, which an approval cannot cover' };
+  await t.test('Separator: a Failed line after a Unicode line separator', () => {
+    assert.throws(() => reviewFingerprint(hidden('\u2028', 'Failed: hidden'), SAVED), UNCOVERED);
+  });
+  await t.test('Separator: an Untested line after a lone carriage return', () => {
+    assert.throws(() => reviewFingerprint(hidden('\r', 'Untested: hidden'), SAVED), UNCOVERED);
+  });
+  await t.test('Separator: a Failed none line after a Unicode line separator', () => {
+    assert.equal(reviewFingerprint(hidden('\u2028', 'Failed: none'), SAVED), reviewFingerprint(A, SAVED));
+  });
 });
 
 test('ANTI-REGRESSION: evidenced Codex fallback clears only the routine review hold', (t) => {

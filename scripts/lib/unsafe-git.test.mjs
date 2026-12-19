@@ -2568,6 +2568,7 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
   const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
   const SENTINEL = `${PRE_APPROVED}merges nothing while an Untested line still reads run-before-merge`;
   const LABELS = `${PRE_APPROVED}merges nothing while a body deferring a finding lacks its Failed or Untested line`;
+  const BLANK = `${PRE_APPROVED}merges nothing while a body deferring a finding leaves its Failed or Untested line blank`;
   const UNREADABLE = `the commit status of ${HEAD_COMMIT} is unreadable`;
   const deferredSection = (finding) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '',
     '<details>', '<summary>Review findings</summary>', '', finding, '', '</details>', ''].join('\n');
@@ -2620,6 +2621,10 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
     ['g5: both approved bodies reading Untested run-before-merge with no record', PINNED_MERGE, pinnedMerge,
       edit(deferred, 'Untested: none', 'Untested: run-before-merge'), edit(deferred, 'Untested: none', 'Untested: run-before-merge'), noneApproved, 'sentinel', true],
     ['g6: a published body deferring a finding without its Untested line', PINNED_MERGE, pinnedMerge, deferred, edit(deferred, 'Untested: none\n', ''), noneApproved, 'labels', false],
+    ['g7: both bodies deferring with a blank Failed line under an approval covering it', PINNED_MERGE, pinnedMerge,
+      edit(disclosing, D[0], 'Failed:'), edit(disclosing, D[0], 'Failed:'), approvedOver('Failed:', D[1]), 'blank', false],
+    ['g8: both bodies deferring with a blank Untested line under an approval covering it', PINNED_MERGE, pinnedMerge,
+      edit(disclosing, D[1], 'Untested:'), edit(disclosing, D[1], 'Untested:'), approvedOver(D[0], 'Untested:'), 'blank', false],
   ]);
   const verdict = (reason) => {
     if (reason === '') return 'admitted';
@@ -2627,6 +2632,7 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
     if (reason === DISCLOSED) return 'disclosed';
     if (reason === SENTINEL) return 'sentinel';
     if (reason === LABELS) return 'labels';
+    if (reason === BLANK) return 'blank';
     return reason.startsWith(PRE_APPROVED) && reason.includes(UNREADABLE) ? 'unreadable' : reason;
   };
   const actual = {};
