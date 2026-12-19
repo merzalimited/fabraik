@@ -17600,7 +17600,7 @@ test('a Chief answer without a rationale, or whose decision record with option d
 
 // existing behaviour
 test('the delegation audit reads legacy checkpoint lines for the digest and the extra pass', async (t) => {
-  // The digest prints a legacy `{ checkpoint, label }` line and a decision-record line alike, as `header: choice` per tab.
+  // The digest prints a legacy `{ checkpoint, label }` line and a decision-record line alike, as `header: "choice"` per tab, the choice a JSON string.
   const { home, state } = temporaryHome(t);
   const W = 'e7'.repeat(16);
   const at = Date.UTC(2026, 11, 15, 22, 0, 0);
@@ -17622,8 +17622,8 @@ test('the delegation audit reads legacy checkpoint lines for the digest and the 
   const digest = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', W, '--home', home], { encoding: 'utf8' });
   assert.deepEqual({ status: digest.status, stdout: digest.stdout, stderr: digest.stderr }, { status: 0, stderr: '', stdout: [
     `Chief delegation window ${W} from ${iso(at)} to ${iso(at + HOUR_MS)}: 2 recorded answer attempts`,
-    `${iso(at + 60_000)} ${A} card #857 B simplify: Remove as proposed (taken, delivery unconfirmed)`,
-    `${iso(at + 120_000)} ${A} card #857 B plan: Option A; B test list: Keep both (taken, delivery unconfirmed)`,
+    `${iso(at + 60_000)} ${A} card #857 B simplify: "Remove as proposed" (taken, delivery unconfirmed)`,
+    `${iso(at + 120_000)} ${A} card #857 B plan: "Option A"; B test list: "Keep both" (taken, delivery unconfirmed)`,
   ].join('\n') + '\n' });
 
   // A legacy `B extra pass` line for the job spends its one extra pass at the relay and the hook; a legacy ordinary line does not.
@@ -18977,7 +18977,7 @@ test("the morning digest reports each window's Chief answers with their runtime 
   writeFileSync(join(askFolder(home, 't1', waiting), 'end.json'), JSON.stringify(DELIVERED));
   audited(W2, 410, waiting, EXTRA_PASS, 'Run one more pass', lateBytes);
 
-  const line = (n, checkpoint, label, delivery) => `${iso(minute(n))} ${A} card #857 ${checkpoint}: ${label} (${delivery})`;
+  const line = (n, checkpoint, label, delivery) => `${iso(minute(n))} ${A} card #857 ${checkpoint}: ${JSON.stringify(label)} (${delivery})`;
   const printed = (result, lines) => {
     assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
     assert.equal(result.stderr, '');
@@ -19189,7 +19189,7 @@ test('review repair: P6 the morning digest reads a Codex ask as the Inbox does a
   writeFileSync(join(askFolder(home, 't1', empty), 'ask.json'), '{}\n');
 
   const result = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', W, '--home', home], { encoding: 'utf8' });
-  const line = (n, delivery) => `${iso(at + n * 60_000)} ${A} card #857 B simplify: Remove as proposed (${delivery})`;
+  const line = (n, delivery) => `${iso(at + n * 60_000)} ${A} card #857 B simplify: "Remove as proposed" (${delivery})`;
   assert.deepEqual({ status: result.status, stdout: result.stdout, stderr: result.stderr }, { status: 0, stderr: '', stdout: [
     `Chief delegation window ${W} from ${iso(at)} to ${iso(at + HOUR_MS)}: 3 recorded answer attempts`,
     line(1, 'delivered'),

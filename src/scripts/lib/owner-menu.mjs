@@ -27,10 +27,11 @@
 // JSON value per question, and never an approval, so its own review stays in charge.
 //
 // A Chief answer, `"by": "chief"` with its delegation window's id and rationale, is taken only for a Class-B checkpoint
-// (chiefCheckpoint) and only under the queue's write lock, while the window is open, the audit holds its one `answered` line
-// with the SHA-256 of its exact bytes and the decision record this hook computes from the ask and answer, within 2 KiB, the
-// job has not spent its one extra pass, and its ordinary decisions in the window stay within CHIEF_DECISION_CAP. Any other
-// Chief answer is set aside.
+// (chiefCheckpoint) and only under the queue's write lock, while the window is open and the audit, every line of it keeping
+// the queue's audit schema, holds the window's `opened` line and the answer's one `answered` line, equal whole to the line
+// this hook computes from the ask and answer with the SHA-256 of its exact bytes, within 2 KiB, the job has not spent its
+// one extra pass, and its ordinary decisions in the window stay within CHIEF_DECISION_CAP. Any other Chief answer is set
+// aside.
 //
 // Seams: `env` (the marks and HERDR_APP_HOME), `git(args)` (git in the checkout, returning stdout), `hc(args)` and
 // `herdrApp(args)` (resolving `{ code, stdout, stderr }`), `now()` (milliseconds), `sleep(ms)` and `duringTake()`, run under
@@ -86,10 +87,15 @@ const HELD_PREFIXES = {
 const CHIEF_PREFIX = 'Chief, under Class-B delegation: ';
 const EXTRA_PASS = 'B extra pass';
 const EXTRA_PASS_SPENT = "the job's one extra pass is spent";
-// The exact choices of the `B extra pass` template, the checkpoint kinds each tab of an ordinary Class-B checkpoint is
-// headed with, and the options only the owner picks, refused to Chief on any tab. Mirror LEGACY_CHECKPOINTS' extra-pass row,
+// The fixed checkpoints of audit lines written before decision records, each a header and its exact choices, the
+// `B extra pass` row still the template an extra pass must match; the checkpoint kinds each tab of an ordinary Class-B
+// checkpoint is headed with; and the options only the owner picks, refused to Chief on any tab. Mirror LEGACY_CHECKPOINTS,
 // CHIEF_KINDS and OWNER_ONLY_LABELS in .agents/herdr/fabraik-queue/queue.mjs, which relays the answer by the same verdict.
-const EXTRA_PASS_LABELS = ['Run one more pass', 'Park the card'];
+const LEGACY_CHECKPOINTS = {
+  [EXTRA_PASS]: ['Run one more pass', 'Park the card'],
+  'B simplify': ['Remove as proposed', 'Park the card'],
+  'B trade-off': ['Option A', 'Option B'],
+};
 const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
 const OWNER_ONLY_LABELS = [APPROVE_LABEL, DEFER_LABEL, SETTINGS_LABEL, 'I removed the marker'];
 const RATIONALE_MAX = 300;
@@ -732,14 +738,19 @@ function decide(ask, toolInput, text) {
 // A repository or worktree path Chief's checkpoint may name: 1 to 200 printable ASCII characters holding no credential.
 const isCheckpointPlace = (value) => typeof value === 'string' && /^[\x20-\x7e]{1,200}$/.test(value) && redact(value) === value;
 
-// Chief's rationale: 1 to 300 printable characters holding no credential.
-const isRationale = (value) => typeof value === 'string' && [...value].length >= 1 && [...value].length <= RATIONALE_MAX
+// Chief's rationale: 1 to 300 printable characters, not all blank, holding no credential.
+const isRationale = (value) => typeof value === 'string' && value.trim() !== '' && [...value].length <= RATIONALE_MAX
   && !CONTROL_CHARACTER.test(value) && redact(value) === value;
-const spendsExtraPass = (decisions) => Array.isArray(decisions) && decisions.some((decision) => isRecord(decision) && decision.header === EXTRA_PASS);
+const spendsExtraPass = (decisions) => decisions.some((decision) => decision.header === EXTRA_PASS);
+// How many of `decisions` are ordinary: every one but an extra pass.
+const ordinaryDecisions = (decisions) => decisions.filter((decision) => decision.header !== EXTRA_PASS).length;
+// A question that ends on an approval line, which only the owner answers. Mirrors ENDS_ON_APPROVAL_LINE, built from
+// APPROVAL_LINE, in .agents/herdr/fabraik-queue/queue.mjs.
+const ENDS_ON_APPROVAL_LINE = /(?:^| )Approval covers card ([1-9]\d*), (https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
 
 // The decision record Chief's answer `record` gives `ask`, `{ decisions, rationale }`, or throws why the ask is Class A and
-// stays the owner's, or why the answer is refused: a job's question whose every tab is single-choice, its text free of
-// credentials and control characters, and either headed with a CHIEF_KINDS kind with 2 to 4 options or, alone, the exact
+// stays the owner's, or why the answer is refused: a job's question whose every tab is single-choice with distinct labels and
+// string descriptions where it has them, its text free of credentials and control characters, and either headed with a CHIEF_KINDS kind with 2 to 4 options or, alone, the exact
 // `B extra pass` template; no tab offers an OWNER_ONLY_LABELS option or ends on an approval line, the ask carries no version,
 // its card and checkout are read and plain; each tab answered by one of its choices and no text, recorded as its header,
 // its options with any descriptions and the choice; and the answer's rationale. Mirrors `checkpointQuestions` and
@@ -751,18 +762,23 @@ function chiefCheckpoint(ask, record) {
   if (!Array.isArray(questions) || questions.length === 0 || questions.some((q) => q.multiSelect !== false)) {
     throw classA('a tab of this ask is not single-choice');
   }
-  const texts = questions.flatMap((q) => [q.question, q.header, ...q.options.flatMap((option) => [option.label, option.description ?? ''])]);
+  const labels = (q) => q.options.map((option) => option.label);
+  if (questions.some((q) => q.options.some((option) => option.description !== undefined && typeof option.description !== 'string')
+      || new Set(labels(q)).size !== q.options.length)) {
+    throw classA("a tab's choices are not distinct labels with text descriptions");
+  }
+  const texts = questions.flatMap((q) => [q.question, q.header,
+    ...q.options.flatMap((option) => [option.label, ...(option.description === undefined ? [] : [option.description])])]);
   if (texts.some((value) => typeof value !== 'string' || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
     throw classA('its text holds a credential or a control character');
   }
-  const labels = (q) => q.options.map((option) => option.label);
-  const extraPass = questions.length === 1 && questions[0].header === EXTRA_PASS && isDeepStrictEqual(labels(questions[0]), EXTRA_PASS_LABELS);
+  const extraPass = questions.length === 1 && questions[0].header === EXTRA_PASS && isDeepStrictEqual(labels(questions[0]), LEGACY_CHECKPOINTS[EXTRA_PASS]);
   if (!extraPass && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
     throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask the extra-pass template alone');
   }
   if (questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
   // The control-character check leaves each question one line, so its last line is the question itself.
-  if (questions.some((q) => q.question.includes('Approval covers')) || ask.version !== undefined || ask.versionUnread !== undefined) {
+  if (questions.some((q) => ENDS_ON_APPROVAL_LINE.test(q.question)) || ask.version !== undefined || ask.versionUnread !== undefined) {
     throw classA('it carries an approval line or a version');
   }
   if (!CARD_NUMBER.test(ask.card ?? '') || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree) || ask.repositoryUnread !== undefined) {
@@ -788,6 +804,66 @@ const CHIEF_FIELDS = {
   pid: (value) => Number.isSafeInteger(value) && value > 0,
   start: (value) => typeof value === 'string' && CARD_NUMBER.test(value),
 };
+
+// The audit line schema `readAudit` in .agents/herdr/fabraik-queue/queue.mjs applies, mirrored so the hook takes only from
+// an audit the queue reads: each line's fields after `format` and `event`, by event, with their checks. An `answered` line
+// holds its decision record; one written before decision records holds its legacy checkpoint and label instead.
+const isWindowId = (value) => typeof value === 'string' && ASK_ID.test(value);
+const isChief = (chief) => isRecord(chief) && Object.keys(chief).every((key) => Object.hasOwn(CHIEF_FIELDS, key))
+  && Object.entries(CHIEF_FIELDS).every(([key, check]) => check(chief[key]));
+const isAnswerHash = (value) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+// A checkpoint's text as an audit line records it: free of control characters and credentials.
+const isDecisionText = (value) => typeof value === 'string' && !CONTROL_CHARACTER.test(value) && redact(value) === value;
+// One tab's decision an `answered` line records: its header, its options with any descriptions, and the label chosen.
+const isDecision = (decision) => isRecord(decision) && Object.keys(decision).every((key) => ['header', 'options', 'choice'].includes(key))
+  && isDecisionText(decision.header) && Array.isArray(decision.options) && decision.options.every((option) => isRecord(option)
+    && Object.keys(option).every((key) => ['label', 'description'].includes(key)) && isDecisionText(option.label)
+    && (option.description === undefined || isDecisionText(option.description)))
+  && decision.options.some((option) => option.label === decision.choice);
+const ANSWERED_SUBJECT = {
+  window: isWindowId, at: Number.isSafeInteger, askId: isWindowId, terminal: (value) => typeof value === 'string' && TERMINAL_NAME.test(value),
+  repository: isCheckpointPlace, worktree: isCheckpointPlace, card: (value) => typeof value === 'string' && CARD_NUMBER.test(value),
+};
+const AUDIT_EVENTS = {
+  opened: { window: isWindowId, chief: isChief, openedAt: Number.isSafeInteger, until: Number.isSafeInteger },
+  closed: { window: isWindowId, at: Number.isSafeInteger },
+  answered: { ...ANSWERED_SUBJECT, decisions: (value) => Array.isArray(value) && value.length > 0 && value.every(isDecision),
+    rationale: isRationale, answer: isAnswerHash },
+  withdrawn: { window: isWindowId, askId: isWindowId, at: Number.isSafeInteger },
+};
+const LEGACY_ANSWERED = {
+  ...ANSWERED_SUBJECT, checkpoint: (value) => typeof value === 'string' && Object.hasOwn(LEGACY_CHECKPOINTS, value),
+  label: (value) => typeof value === 'string', answer: isAnswerHash,
+};
+
+// The lines of the audit `text`, or throws why it cannot be read: an unfinished last line or a line that is not one of
+// AUDIT_EVENTS whole, within AUDIT_LINE_MAX. A legacy `answered` line reads as one decision, its checkpoint and label as
+// the header and choice. Mirrors `readAudit` in .agents/herdr/fabraik-queue/queue.mjs.
+function auditLines(text) {
+  const unread = (cause) => new Error(`the Chief delegation audit cannot be read: ${cause}`);
+  const lines = text.split('\n');
+  if (lines.pop() !== '') throw unread(`line ${lines.length + 1}: it is unfinished`);
+  return lines.map((entry, index) => {
+    try {
+      if (Buffer.byteLength(entry) + 1 > AUDIT_LINE_MAX) throw new Error(`it is over ${AUDIT_LINE_MAX} bytes`);
+      const line = JSON.parse(entry);
+      if (!isRecord(line) || line.format !== 1 || typeof line.event !== 'string' || !Object.hasOwn(AUDIT_EVENTS, line.event)) {
+        throw new Error('it is no audit event');
+      }
+      const legacy = line.event === 'answered' && !Object.hasOwn(line, 'decisions');
+      const fields = legacy ? LEGACY_ANSWERED : AUDIT_EVENTS[line.event];
+      onlyKeys(line, ['format', 'event', ...Object.keys(fields)], 'it');
+      const wrong = Object.keys(fields).find((field) => !fields[field](line[field]));
+      if (wrong !== undefined) throw new Error(`its ${wrong} is missing or invalid`);
+      if (!legacy) return line;
+      if (!LEGACY_CHECKPOINTS[line.checkpoint].includes(line.label)) throw new Error('its label is not one of its checkpoint');
+      const { checkpoint, label, ...subject } = line;
+      return { ...subject, decisions: [{ header: checkpoint, choice: label }] };
+    } catch (error) {
+      throw unread(`line ${index + 1}: ${/** @type {Error} */ (error).message}`);
+    }
+  });
+}
 
 // The window record `text` holds, or throws why it cannot be read, which reads as off. Mirrors `readDelegation` in
 // .agents/herdr/fabraik-queue/queue.mjs, so the hook takes only under a record the relay reads.
@@ -817,10 +893,11 @@ function windowRecord(text) {
 }
 
 // Takes Chief's answer `record`, whose exact bytes are `bytes`, for `ask` in `folder` of the ask store `store`, under the
-// queue's write lock: the window must be on, unexpired at `now()` and the record's own, the audit must hold one unwithdrawn
-// `answered` line for it with the SHA-256 of `bytes`, the ask must be a Class-B checkpoint whose decision record and rationale,
-// subject and line size match that line as this hook computes them, an extra pass the job's first, and the job's ordinary
-// decisions in the window within CHIEF_DECISION_CAP.
+// queue's write lock: the window must be on, unexpired at `now()` and the record's own, the ask a Class-B checkpoint whose
+// line, as this hook computes it, is within AUDIT_LINE_MAX, every audit line must keep the audit schema, the audit must hold
+// the window's `opened` line and one unwithdrawn `answered` line for the answer with the SHA-256 of `bytes`, equal whole to
+// the line this hook computes, an extra pass must be the job's first, and the job's ordinary decisions in the window within
+// CHIEF_DECISION_CAP.
 // It then runs `duringTake` and writes `taken.json`. Returns false, taking nothing, where the lock stays busy, and throws why
 // the answer is set aside.
 function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = () => {} }) {
@@ -837,33 +914,30 @@ function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = 
     if (window.state !== 'on') throw new Error('delegation is off');
     if (now() >= window.until) throw new Error('the delegation window has expired');
     if (window.window !== record.window) throw new Error('the answer names another delegation window than the open one');
-    // An unfinished last line is refused, mirroring `readAudit` in .agents/herdr/fabraik-queue/queue.mjs.
-    const audit = read('delegation-audit.jsonl', AUDIT_MAX, 'audit').split('\n');
-    if (audit.pop() !== '') throw new Error(`the Chief delegation audit cannot be read: line ${audit.length + 1}: it is unfinished`);
-    const lines = audit.map((line) => JSON.parse(line));
-    if (!lines.every(isRecord)) throw new Error('the Chief delegation audit holds a line that is no record');
+    // The hook's own line for the checked ask and answer, held to the relay's limit as the relay writes it, at this time.
+    const own = { format: 1, event: 'answered', window: record.window, at: now(), askId: ask.id, terminal: ask.terminal,
+      repository: ask.repository, worktree: ask.worktree, card: ask.card, ...chiefCheckpoint(ask, record), answer: sha256(bytes) };
+    if (Buffer.byteLength(`${JSON.stringify(own)}\n`) > AUDIT_LINE_MAX) throw new Error(`its decision record is over ${AUDIT_LINE_MAX} bytes`);
+    const lines = auditLines(read('delegation-audit.jsonl', AUDIT_MAX, 'audit'));
+    if (!lines.some((line) => line.event === 'opened' && line.window === record.window)) {
+      throw new Error('the Chief delegation audit holds no opening line for this window');
+    }
     const withdrawn = (line) => lines.some((other) => other.event === 'withdrawn' && other.window === line.window && other.askId === line.askId);
     const answered = lines.filter((line) => line.event === 'answered' && line.window === record.window && line.askId === ask.id);
     const [line] = answered;
-    if (answered.length !== 1 || line.answer !== sha256(bytes) || withdrawn(line)) {
+    if (answered.length !== 1 || line.answer !== own.answer || withdrawn(line)) {
       throw new Error("Chief's answer has no one unwithdrawn audit line holding its hash");
     }
-    // The hook's own line for the checked ask and answer, held to the relay's limit and matched field by field.
-    const own = { terminal: ask.terminal, repository: ask.repository, worktree: ask.worktree, card: ask.card, ...chiefCheckpoint(ask, record) };
-    const ownLine = `${JSON.stringify({ format: 1, event: 'answered', window: record.window, at: line.at, askId: ask.id, ...own, answer: line.answer })}\n`;
-    if (Buffer.byteLength(ownLine) > AUDIT_LINE_MAX) throw new Error(`its decision record is over ${AUDIT_LINE_MAX} bytes`);
-    if (Object.keys(own).some((key) => !isDeepStrictEqual(line[key], own[key]))) throw new Error("Chief's answer does not match its audit line");
-    // The extra-pass cap, mirroring `extraPassSpent` in .agents/herdr/fabraik-queue/queue.mjs: a legacy line names its
-    // checkpoint, a decision record its tabs' headers.
-    if (spendsExtraPass(own.decisions) && lines.some((other) => other.event === 'answered'
-        && (other.checkpoint === EXTRA_PASS || spendsExtraPass(other.decisions)) && other.askId !== ask.id && other.repository === ask.repository
-        && other.worktree === ask.worktree && other.card === ask.card && !withdrawn(other))) throw new Error(EXTRA_PASS_SPENT);
+    // The stored line is matched whole, at the time it records.
+    if (!isDeepStrictEqual(line, { ...own, at: line.at })) throw new Error("Chief's answer does not match its audit line");
+    // The extra-pass cap, mirroring `extraPassSpent` in .agents/herdr/fabraik-queue/queue.mjs.
+    if (spendsExtraPass(own.decisions) && lines.some((other) => other.event === 'answered' && spendsExtraPass(other.decisions)
+        && other.askId !== ask.id && other.repository === ask.repository && other.worktree === ask.worktree && other.card === ask.card
+        && !withdrawn(other))) throw new Error(EXTRA_PASS_SPENT);
     // The decision cap, mirroring `requireWithinCap` in .agents/herdr/fabraik-queue/queue.mjs: the job's unwithdrawn lines in
     // the window, its own matched line among them, counted per question, a legacy line as one, an extra pass as none.
-    const ordinary = (line) => (Array.isArray(line.decisions) ? line.decisions : [{ header: line.checkpoint }])
-      .filter((decision) => !isRecord(decision) || decision.header !== EXTRA_PASS).length;
     const spent = lines.filter((other) => other.event === 'answered' && other.window === record.window && other.repository === ask.repository
-      && other.card === ask.card && !withdrawn(other)).reduce((sum, other) => sum + ordinary(other), 0);
+      && other.card === ask.card && !withdrawn(other)).reduce((sum, other) => sum + ordinaryDecisions(other.decisions), 0);
     if (spent > CHIEF_DECISION_CAP) throw new Error(`it would take its job past ${CHIEF_DECISION_CAP} Chief decisions in this window`);
     duringTake();
     writeAtomic(join(folder, 'taken.json'), `${JSON.stringify({ takenAt: now() })}\n`);

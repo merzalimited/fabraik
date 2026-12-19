@@ -1113,7 +1113,7 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
     () => {
       const earlier = { ...withdrawn.json(ask.id, 'ask.json'), id: 'e'.repeat(32) };
       appendFileSync(chiefAuditFile(withdrawn), chiefLine(withdrawn, earlier, chiefDecisions([[EXTRA_PASS, 'Run one more pass']]), 'an earlier answer'));
-      appendFileSync(chiefAuditFile(withdrawn), `${JSON.stringify({ format: 1, event: 'withdrawn', window: CHIEF_WINDOW, askId: earlier.id })}\n`);
+      appendFileSync(chiefAuditFile(withdrawn), `${JSON.stringify({ format: 1, event: 'withdrawn', window: CHIEF_WINDOW, askId: earlier.id, at: START })}\n`);
       chiefAnswer(withdrawn, ask.id, EXTRA_PASS, 'Run one more pass');
     }, tabEnds(withdrawn, ask),
   ]);
