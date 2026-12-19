@@ -13,6 +13,10 @@ To build, publish or recover the site, follow [Build and publish the docs site](
 The shared site also builds standalone product documentation without the Fabraik workflow.
 [Set up a standalone site](INSTALL-DOCS-SITE.md#set-up-a-standalone-site) gives the steps.
 
+On an adopter's repository the shared site builds and publishes only that repository's own product documentation,
+and refuses a profile that selects a file the manifest lists; only Fabraik's own site publishes Fabraik's guides,
+reference pages, skills and charters.
+
 ## Source ownership
 
 | Home | Responsibility |
@@ -35,7 +39,7 @@ The shared site also builds standalone product documentation without the Fabraik
 | [The MDX components wrapper](../docs-site/src/theme/MDXComponents.js) | Makes every markdown table keyboard-focusable, so one that scrolls inside its column can be scrolled from the keyboard. |
 | [docs-site/package.json](../docs-site/package.json) and its lockfile | Pinned generator dependencies, the self-hosted text font package, overrides, the `build` and `serve` scripts and the browser targets the client build needs. |
 | [docs/brand/](BRAND.md) | The folder this repository's profile names as `brand.folder`: the logo and icon files the site serves at its root, and the rules for using them. |
-| [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) and [DESIGN-SYSTEM-SITE.md](DESIGN-SYSTEM-SITE.md) | The tokens, their mapping onto the generator theme and Pagefind, and the navbar, logo, icon, banner, release notice, source line, search, footer, reference table, sidebar, prose-width, type scale, focus outline, code-theme, diagram and landing page patterns. |
+| [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) and [DESIGN-SYSTEM-SITE.md](DESIGN-SYSTEM-SITE.md) | The tokens, their mapping onto the generator theme and Pagefind, and the navbar, logo, icon, release notice, source line, search, footer, reference table, sidebar, prose-width, type scale, focus outline, code-theme, diagram and landing page patterns. |
 
 [The design system](DESIGN-SYSTEM-SITE.md#component-patterns) owns the appearance and component patterns.
 

@@ -40,6 +40,15 @@ constants in `scripts/lib/doc-lint.mjs` (document lint policy), `package.json` (
 `.github/workflows/tests.yml` (required check), the tail of `AGENTS.md`, this file, and the documents `docs/README.md`
 indexes.
 
+Fabraik's own site is the shared docs-site utility plus files only this repository holds:
+`docs-site/docusaurus.config.js`, `docs-site/fabraik-reference-pages.mjs`, `docs-site/fabraik-reference/`,
+`docs-site/src/components/FabraikReferenceTable.js`, `docs-site/src/css/fabraik-reference.css` and the guides in
+`workflow/`. For an adopter, the shared files under `src/docs-site/` build and publish only that repository's own
+product documentation, refuse any file the manifest lists, and carry no mode that publishes Fabraik's guides,
+reference pages, skills, charters or workflow rules; Fabraik-specific site behaviour belongs in the local files above.
+The test `ANTI-REGRESSION: the adopter manifest excludes Fabraik guides and references` in
+`scripts/lib/repo-invariants.test.mjs` keeps those local files out of the manifest.
+
 The optional gates under `scripts/gates/` are a seam a consumer may fill. This repository fills
 `scripts/gates/pre-commit` with `scripts/lib/factory-commit.mjs`, and `scripts/gates/pre-push-main` with
 the starter gate over the shared `node scripts/lane.mjs gate`, both outside the manifest; `.agents/lane-policy.json`

@@ -185,6 +185,12 @@ absences an adopter's copy may carry are in [shared-files](.agents/skills/shared
 
 Fabraik is the shared workflow itself: the skills, seats, hooks, guards, board tools and documents the manifest lists.
 
+Adopters receive the shared docs-site utility only to build and publish their own product documentation. The
+installed workflow still gives an adopter the skills, charters and rules it runs, but the utility never publishes
+them, nor Fabraik's guides or reference pages, on an adopter's site: a build whose profile names a repository other
+than the manifest's canonical one refuses to render any file the manifest lists. Only Fabraik's own site publishes
+Fabraik's guides, reference pages and workflow files.
+
 Authors and reviewers of Fabraik-local documentation read the documentation standard and its local addition,
 [.agents/DOCUMENTATION.md](.agents/DOCUMENTATION.md); the shared topic pages keep their own format.
 
