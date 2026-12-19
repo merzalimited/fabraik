@@ -13,7 +13,7 @@ import { EFFORT_LEVELS, installs, isGreptilePath, isHerdrPath, leftOutCause, nee
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const RECOVERY = 'if a newer copy of the shared workflow admits this, undo the edit, apply the release update that installs that copy, then make the edit again';
-const KEY_LIST = 'version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback and jobHistory';
+const KEY_LIST = 'version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback and jobHistory';
 
 const header = (extra) => readSettingsHeader(JSON.stringify({ version: 1, ...extra }), 'settings.json');
 // Both runtimes, both add-ons and the docs site on and the sweep off: a tree with these settings leaves out the sweep's files and no other.
@@ -246,9 +246,9 @@ test('ANTI-REGRESSION: waitForOwner is admitted as always, on-screen or when-nee
 
 test('the settings keys are exactly the keys the settings reader admits', async () => {
   const { SETTINGS_KEYS } = await import('./runtimes.mjs');
-  assert.deepEqual(SETTINGS_KEYS, ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docSweep', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'jobHistory']);
+  assert.deepEqual(SETTINGS_KEYS, ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docSweep', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory']);
   assert.equal(Object.isFrozen(SETTINGS_KEYS), true);
-  const valid = { version: 1, runtimes: ['claude', 'codex'], seats: {}, planApproval: true, greptile: true, herdr: true, deliveryLane: false, docSweep: true, docsSite: 'local', crossFamilyReview: true, waitForOwner: 'always', coordinator: { model: 'opus', effort: 'medium' }, externalReviewUnavailable: '2026-12-01', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' }, jobHistory: true };
+  const valid = { version: 1, runtimes: ['claude', 'codex'], seats: {}, planApproval: true, greptile: true, herdr: true, deliveryLane: false, docSweep: true, docsSite: 'local', crossFamilyReview: true, waitForOwner: 'always', coordinator: { model: 'opus', effort: 'medium' }, externalReviewUnavailable: '2026-12-01', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' }, autoReviewFallback: true, jobHistory: true };
   for (const key of SETTINGS_KEYS) {
     assert.doesNotThrow(() => readSettingsHeader(JSON.stringify({ version: 1, [key]: valid[key] }), 'settings.json'), key);
   }

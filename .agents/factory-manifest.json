@@ -1853,11 +1853,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "14e6c6206ac040676c35751462e9f0c621d618ba50ffeff171f59867dfb9b987"
+      "sha256": "8078e0b6e1a3dbfab62dfa71315145ee26e7385890a4f3adf542ca3bba1bf3a2"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "b00be8b25764baef77c0f93f3c8ab57085d8a06c74dbb40867b3f88b5da59b30"
+      "sha256": "ca8afbb92c17de633bf61d1436b8f74beac78f3f772d594a8e08a964b2839676"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
@@ -1865,7 +1865,7 @@
     },
     {
       "path": "scripts/lib/seat-settings.test.mjs",
-      "sha256": "cb9430eceb9e95662af1f1a91f3d74746800447f2d771be3ce36774aba6594a5"
+      "sha256": "e852742df99cbcce98028832d3f371b0527ebbf1033ec3bb5d58dce055335e1d"
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
@@ -1873,7 +1873,7 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "36c24ec021505c1a9cb8bbbe7ecc365ad3607c3733dcf161e5b8ad9731a29868"
+      "sha256": "046f2eec0f3e4247433ffaa91f94c0b3562291577a40d6bf83bddf21e2f55c0d"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
@@ -1881,7 +1881,7 @@
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "ade2b5263222b44cd26d110b66f420b85521a6b82b18495c59febaaf41922e5c"
+      "sha256": "df39b81ef1504a53dcadb8b795e1abbb529516fbfe012690aea3b73fb7ad7782"
     },
     {
       "path": "scripts/lib/settings.test.mjs",
