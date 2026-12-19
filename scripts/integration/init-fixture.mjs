@@ -498,4 +498,5 @@ export function assertInstalledSuite(t, sample, name, platform = process.platfor
   reportChildSuiteTimings(t, `installed child suite ${name}`, suite.stdout);
   const wanted = (title) => title.startsWith('cap lock: ') || LANE_TITLES.has(title);
   childSuiteOutcomes(suite.stdout, wanted).forEach(({ title, result }) => t.diagnostic(`installed child suite ${name} outcome: ${result} ${title}`));
+  return suite.stdout;
 }

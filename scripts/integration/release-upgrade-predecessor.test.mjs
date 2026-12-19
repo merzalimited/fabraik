@@ -17,6 +17,6 @@ test('release upgrade: immediate predecessor, documentation site local, Herdr on
   await assertReleaseUpgrade(t, { name: 'upgrade-predecessor-local', releases: predecessor(), herdr: true, docsSite: 'local', home: false, suite: false, notices: true });
 });
 
-test('release upgrade: immediate predecessor, enrolled home, documentation site off, Herdr off', async (t) => {
-  await assertReleaseUpgrade(t, { name: 'upgrade-predecessor-home', releases: predecessor(), herdr: false, home: true, suite: true });
+test('release upgrade: immediate predecessor, enrolled home, documentation site off, Herdr on', async (t) => {
+  await assertReleaseUpgrade(t, { name: 'upgrade-predecessor-home', releases: predecessor(), herdr: true, home: true, suite: true });
 });
