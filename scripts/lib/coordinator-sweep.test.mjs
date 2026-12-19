@@ -1158,8 +1158,15 @@ test("443 coordinator sweep keeps a merged enrolled Codex job's live working tab
     return { f, name, observed: wakeOutcome(f.effect(['sweep', '--project', 'selected'], COMMAND, preload?.env)) };
   };
 
+  const rows = new Set(CAPTURED_RECORDS.map((entry) => `${entry.runtime} ${entry.detail.status.state}`));
+  const assigned = new Set();
   for (const hook of CAPTURED_HOOK_RECORDS) {
-    assert.ok(CAPTURED_SWEEP[hook.row] && hook.row.startsWith(`${hook.runtime} `), `${hookName(hook)}: no sweep row assigned`);
+    const name = hookName(hook);
+    const slot = `${hook.row} ${hook.kind}`;
+    assert.ok(rows.has(hook.row) && hook.row.startsWith(`${hook.runtime} `), `${name}: no captured ${hook.runtime} row ${hook.row}`);
+    assert.ok(hook.kind === 'witness' || (hook.kind === 'binding' && hook.runtime === 'codex'), `${name}: the sweep fixture writes no ${hook.runtime} ${hook.kind}`);
+    assert.ok(!assigned.has(slot), `${name}: row ${hook.row} already has a ${hook.kind}`);
+    assigned.add(slot);
   }
   for (const entry of CAPTURED_RECORDS.filter((captured) => captured.runtime === 'claude')) {
     assert.deepEqual(interpretTerminal(entry.detail, true), { running: true, status: entry.detail.status.state, labels: entry.detail.labels }, capturedName(entry));

@@ -869,12 +869,14 @@ const isPlainObject = (value) => value !== null && typeof value === 'object' && 
 
 // The record a reader sees for a captured hook record: the captured keys in captured order, each `kept` key with its captured
 // value and every other key with the fixture's value, recursing into plain objects present in both. A key present in only one
-// of the two throws, so the captured key set is the real writer's and the fixture's must equal it.
+// of the two, or an object on one side only, throws, so the captured key set is the real writer's and the fixture's must
+// equal it.
 export function capturedShape(captured, fixture, kept, path = '') {
   const shaped = {};
   for (const key of Object.keys(captured)) {
     const at = `${path}${key}`;
     if (!(key in fixture)) throw new Error(`captured record key ${at} has no fixture value`);
+    if (!kept.includes(key) && isPlainObject(captured[key]) !== isPlainObject(fixture[key])) throw new Error(`captured record key ${at} is an object on one side only`);
     shaped[key] = kept.includes(key) ? captured[key]
       : isPlainObject(captured[key]) && isPlainObject(fixture[key]) ? capturedShape(captured[key], fixture[key], kept, `${at}.`) : fixture[key];
   }

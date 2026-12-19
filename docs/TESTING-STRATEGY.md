@@ -99,10 +99,11 @@ free-text value, identifier and capture time, such as a name, title, message, pa
 id, process id, creation or status time, run start, repository name or id, inode identity, commit or label value, is
 replaced with a fixture value: one captured value gets one fixture value wherever it repeats, distinct values stay
 distinct, and nulls and the order of times are kept. Every key, missing field, status, flag value and program name is
-kept. To add a runtime version's records, capture `hc get <address> --json` and the terminal's `hc ls --json` row from a
-real run of that version, or copy a hook record from its store and read only the version field of the session log its
-session id names, sanitize it, append it with its stamp and, for a hook record, its table row, add an expected outcome
-for any runtime and status a table lacks, and record the shared copies and manifest as for any shared file.
+kept. To add a runtime version's records, capture `hc get <address> --json` and the terminal's `hc ls --json` row from
+a real run of that version, or copy a hook record from its store and read only the version field of the session log
+its session id names, sanitize it, append it with its stamp and, for a hook record, a table row that holds no hook
+record of its kind, add an expected outcome for any runtime and status a table lacks, and record the shared copies and
+manifest as for any shared file.
 
 ## 3. Evidence classes stay distinct
 
