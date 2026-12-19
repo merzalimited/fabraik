@@ -3259,6 +3259,54 @@ test('update adds and removes the docs site files as docsSite moves from off to 
   }
 });
 
+const SWEEP_FILES = ['.github/workflows/sweep-scope.yml', 'scripts/lib/sweep-scope-corpus.mjs', 'scripts/lib/sweep-scope-evaluate.mjs', 'scripts/lib/sweep-scope.mjs', 'scripts/lib/sweep-scope.test.mjs', 'scripts/sweep-scope-check.mjs'];
+const STANDARD_PATH = 'docs/DOCUMENTATION-STANDARD.md';
+/**
+ * A committed installation of a release that shipped the documentation sweep, updating to one that retires it. `settings` is the
+ * committed settings file's text; `omitted` names previous-release paths the tree does not hold.
+ * @param {import('node:test').TestContext} t @param {string} settings @param {string[]} [omitted]
+ */
+function sweepRetirement(t, settings, omitted = []) {
+  const base = installation(t);
+  const previous = versionFixture(TAG, { 'AGENTS.md': REGION, ...Object.fromEntries(SWEEP_FILES.map((path) => [path, `// ${path} fixture\n`])), [STANDARD_PATH]: '# Previous documentation standard\n' });
+  const next = versionFixture(NEXT_TAG, { 'AGENTS.md': REGION, [STANDARD_PATH]: '# Next documentation standard\n' });
+  rmSync(join(base.target, '.githooks'), { recursive: true });
+  for (const { path, base64 } of previous.payload.files) if (path !== 'AGENTS.md' && !omitted.includes(path)) base.put(path, Buffer.from(base64, 'base64'));
+  base.put(SETTINGS_PATH, settings);
+  base.put(MANIFEST_PATH, JSON.stringify({ ...previous.payload.manifest, release: { tag: TAG, id: 10, assetId: 100, digest: previous.metadata.assets[0].digest } }));
+  commitFixture(base.target);
+  return { ...base, next, exec: fixtureExec(updateReplies(previous, next)) };
+}
+
+// existing behaviour: the next release's path list is the oracle; an update removes what it no longer lists.
+test('update from a release that shipped the documentation sweep to one that retires it, under docSweep true, removes the six sweep files, keeps the settings file and passes check', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const settings = '{"version":1,"seats":{},"docSweep":true}';
+  const f = sweepRetirement(t, settings);
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: f.exec, log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  for (const path of SWEEP_FILES) assert.equal(lstatSync(join(f.target, path), { throwIfNoEntry: false }), undefined, path);
+  assert.equal(readFileSync(join(f.target, STANDARD_PATH), 'utf8'), '# Next documentation standard\n');
+  assert.equal(readFileSync(join(f.target, SETTINGS_PATH), 'utf8'), settings);
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.equal(seen.status, 0, seen.output);
+});
+
+// existing behaviour: both refusals are the base code's own, observed and frozen.
+test('update refuses a committed docSweep that is not true or false, and a sweep file present where the committed settings left the sweep out, each with zero writes', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const refusal = async (f) => {
+    const before = snapshot(f.target); const lines = [];
+    assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: f.exec, log: (line) => lines.push(line) }), 1, lines.join('\n'));
+    assert.deepEqual(snapshot(f.target), before);
+    return lines.at(-1);
+  };
+  const written = 'nothing was written to the installed workflow; restore the baseline or GitHub read access and retry';
+  assert.equal(await refusal(sweepRetirement(t, '{"version":1,"seats":{},"docSweep":"no"}')), `update: refused (".agents/factory-settings.json: docSweep: must be true or false; found \\"no\\""); ${written}`);
+  // Only the workflow, the first of the six, is present.
+  assert.equal(await refusal(sweepRetirement(t, '{"version":1,"seats":{},"docSweep":false}', [STANDARD_PATH, ...SWEEP_FILES.slice(1)])), `update: refused (".github/workflows/sweep-scope.yml: old omission differs from committed settings baseline; restore that baseline and keep new required answers and runtimes, greptile, herdr, docSweep or docsSite changes uncommitted, then retry"); ${written}`);
+});
+
 test('update refuses a release that lists a retired workflow guide and migrates an opted-out guide baseline', async (t) => {
   const { runUpdate } = await import('./fabraik-update.mjs');
   const extra = {
