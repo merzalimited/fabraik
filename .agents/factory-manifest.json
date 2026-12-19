@@ -327,11 +327,11 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "c136abd8f63f48df91ac3b43526c377a7bc41231a829d2d0be34b4f7d334771b"
+      "sha256": "94a889b3006cd061240e81fee29cd9476f449635fe6a92c996ff405a37e9a70a"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "e7e640e6a1704572b6ad14081073a6f964a35056e5359ce6b58ca3b3f3f89e60"
+      "sha256": "a1251e33e523d35b63244d76341ffae96c749671d1be1914d602c466a34999d6"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -1003,11 +1003,11 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "c136abd8f63f48df91ac3b43526c377a7bc41231a829d2d0be34b4f7d334771b"
+      "sha256": "94a889b3006cd061240e81fee29cd9476f449635fe6a92c996ff405a37e9a70a"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "e7e640e6a1704572b6ad14081073a6f964a35056e5359ce6b58ca3b3f3f89e60"
+      "sha256": "a1251e33e523d35b63244d76341ffae96c749671d1be1914d602c466a34999d6"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1453,11 +1453,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "28aea5109c7f76aff38ce02faa10b5ec07ccb90b998dc7fc01fd94fa1b618575"
+      "sha256": "6c066ccf06f0da3be09388a3c831dce04ec3c9367f8f19f8cb8a6c00c302ff38"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "4adbb104095aace2d13adc4fe693d90d192ad8564da454d8f1fbbd4a3d3d3d7e"
+      "sha256": "06afb257539537dc6cab51004cb9b73ee52422137778f1a80bd5824f495a89bb"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "9385cf9be2d129dc839aa458b1ac1b5318622e5bf3ba6243a1fad8fad81c2382"
+      "sha256": "6039dd13e798b29a514c4cf1106d6d82af659c98a8959a17b78efb65ad69d24b"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

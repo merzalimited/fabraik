@@ -110,7 +110,7 @@ reads `unread` when the report cannot establish both matching saved proof and th
 
 `Untested:` names only the checks that will not have run when the pull request
 merges: a check the repository's testing strategy records the required `test` check as running is left out, and any
-other check not run is named there and holds the work under `check`. A write-up missing its `Failed:` line, its `Untested:` line, an
+other check not run is named there; its `check` hold is as above. A write-up missing its `Failed:` line, its `Untested:` line, an
 `Undo:` line reading `easy` or `hard`, or its `## Not done` section, or one giving `## Review` or `## Not done` twice,
 is unreadable, never clear.
 

@@ -657,17 +657,22 @@ const disclosures = (lines) => lines.flatMap((line, at) => {
 
 // The write-up's raw Failed and Untested lines that disclose a result, in body order, read outside fenced blocks with
 // HTML comments masked so the lines keep their places. It throws, naming the write-up as `source`, where a comment
-// changes such a line or the comment-free reading the assessor uses would give other lines, since an approval binds
-// to the lines the owner was shown. A write-up with no Failed or Untested line discloses nothing.
+// changes such a line or the comment-free reading the assessor uses would give other lines, or where that reading
+// finds a line after a line break other than a line feed, since an approval binds to the lines the owner was shown.
+// A write-up with no Failed or Untested line discloses nothing.
 export const disclosedLines = (body, source) => {
   const raw = body.split(/\r?\n/);
   const masked = maskedComments(body).split(/\r?\n/);
   const kept = unfencedIndices(masked);
   const selected = disclosures(kept.map((at) => masked[at]));
-  const read = disclosures(readable(body).split('\n'));
-  if (selected.some(({ at }) => masked[kept[at]] !== raw[kept[at]]) || read.length !== selected.length
-    || read.some(({ label, value }, at) => label !== selected[at].label || value !== selected[at].value)) {
+  const differs = (read) => read.length !== selected.length
+    || read.some(({ label, value }, at) => label !== selected[at].label || value !== selected[at].value);
+  const text = readable(body);
+  if (selected.some(({ at }) => masked[kept[at]] !== raw[kept[at]]) || differs(disclosures(text.split('\n')))) {
     throw new Error(`${source} has a Failed or Untested line an HTML comment changes, which an approval cannot cover`);
+  }
+  if (differs(disclosures(text.split(/[\n\r\u2028\u2029]/)))) {
+    throw new Error(`${source} has a Failed or Untested line after a line break other than a line feed, which an approval cannot cover`);
   }
   return selected.map(({ at }) => raw[kept[at]]);
 };
@@ -1721,8 +1726,9 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
       if (!hasPublishedReceipt(published)) return refuse(`publishes nothing: ${publishedSource} carries no run-log receipt`);
       // A merge of owner-deferred findings needs both bodies' Failed and Untested lines and the owner's approval of the
       // exact review and disclosed lines each body carries, at HEAD or carried to it for the identical change in this
-      // pull request. A merge deferring nothing reads no status, so a disclosed line there has no approval to clear it;
-      // and the run-before-merge sentinel never merges, approved or not.
+      // pull request, and no merge passes where every body leaves a Failed or Untested line blank; a blank in one body
+      // alone fails the approval, which both bodies must match. A merge deferring nothing reads no status, so a disclosed
+      // line there has no approval to clear it; and the run-before-merge sentinel never merges, approved or not.
       const bodies = [[SAVED_WRITE_UP, saved], [publishedSource, publishedText]];
       if (kind === 'merge') {
         if (bodies.some(([source, body]) => deferredFindings(readable(body), source) > 0n)) {
@@ -1730,6 +1736,9 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
             for (const [source, body] of bodies) ['Failed', 'Untested'].forEach((label) => lineValues(readable(body), label, source));
           } catch {
             return refuse('merges nothing while a body deferring a finding lacks its Failed or Untested line');
+          }
+          if (bodies.every(([source, body]) => ['Failed', 'Untested'].some((label) => lineValues(readable(body), label, source).includes('')))) {
+            return refuse('merges nothing while a body deferring a finding leaves its Failed or Untested line blank');
           }
           const approval = deferralApprovalFor(localHead, card, number, { git: runners.git, exec: runners.exec, repository: origin });
           if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {

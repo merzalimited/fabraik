@@ -71,7 +71,7 @@ the head.
   the Coordinator. An answer in this tab cannot record your approval.`
 - **The deferral approval.** The review value is the fingerprint the job prints from its saved write-up with
   `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reviewFingerprint} from './scripts/lib/merge-evidence.mjs'; console.log(reviewFingerprint(readFileSync(process.argv[1], 'utf8'), 'body.md'))" <body.md>`:
-  the lowercase 64 hex SHA-256 of those copied lines, followed by the body from its one `## Review` line through its end, joined by line feeds; a body disclosing nothing keeps the digest of its Review alone, and a blank line or one an HTML comment changes cannot be approved. Nothing checks that the question copied every disclosed line, so a question leaving one out is a review finding. The owner's pick in the Queue panel, or the coordinator's relay of his own message as
+  the lowercase 64 hex SHA-256 of those copied lines, followed by the body from its one `## Review` line through its end, joined by line feeds; a body disclosing nothing keeps the digest of its Review alone, a blank line is never cleared, and a line an HTML comment changes or that follows a line break other than a line feed cannot be approved. Nothing checks that the question copied every disclosed line, so a question leaving one out is a review finding. The owner's pick in the Queue panel, or the coordinator's relay of his own message as
   [herdr-lead.md](herdr-lead.md) says under **A job that needs the owner**, records the approval and then answers the
   job. By hand the coordinator runs
   `node scripts/owner-queue.mjs approve-deferral --card=<card> --pull=<url> --head=<head> --review=<fingerprint>` with
