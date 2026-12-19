@@ -1009,8 +1009,9 @@ test('1126 Codex returns the queue answer to the exact native question', async (
 
 // --- Chief delegation: the job's hook ---
 //
-// Expectations from card #368's plan, slice 2, decisions 1, 2, 5, 6 and 7: the Chief answer record, the audit line the
-// relay writes before publishing it, the value and receipt each runtime receives and the extra-pass cap.
+// Expectations from card #368's plan, slice 2, decisions 1, 2, 5, 6 and 7, and from card #464's plan, its Eligibility
+// and Record lists: the Chief answer record with its rationale, the audit line the relay writes before publishing it with
+// every tab's decision, the value and receipt each runtime receives and the extra-pass cap.
 
 const CHIEF_WINDOW = 'c4'.repeat(16);
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
@@ -1018,10 +1019,14 @@ const chiefQuestion = (header, labels, question = `${header}: which way does the
   question, header, multiSelect: false, options: labels.map((label) => ({ label, description: `The job goes with ${label}` })),
 });
 const EXTRA_PASS = chiefQuestion('B extra pass', ['Run one more pass', 'Park the card']);
-const SIMPLIFY = chiefQuestion('B simplify', ['Remove as proposed', 'Park the card']);
+// An ordinary checkpoint of a listed kind.
+const PLAN = chiefQuestion('B plan', ['Remove as proposed', 'Park the card']);
+const CHIEF_RATIONALE = 'The approved plan already settles this choice.';
 const chiefAuditFile = (fx) => join(fx.home, 'fabraik-queue', 'delegation-audit.jsonl');
-const chiefAllowed = (q, label) => decided({ behavior: 'allow',
-  updatedInput: { questions: [q], answers: { [q.question]: `Chief, under Class-B delegation: ${label}` } } });
+// The decision the hook returns for Chief's pick of each `[question, label]` of `picks`, one per tab.
+const chiefAllowedEach = (picks) => decided({ behavior: 'allow', updatedInput: { questions: picks.map(([q]) => q),
+  answers: Object.fromEntries(picks.map(([q, label]) => [q.question, `Chief, under Class-B delegation: ${label}`])) } });
+const chiefAllowed = (q, label) => chiefAllowedEach([[q, label]]);
 // Why the hook set the answer to ask `id` aside, for a failure message.
 const setAsideWhy = (fx, id) => (id && existsSync(fx.file(id, 'rejected.json')) ? fx.json(id, 'rejected.json').reason : 'nothing was set aside');
 // A step in which the job's tab answers ask `ask`.
@@ -1037,20 +1042,29 @@ function openChiefWindow(fx, fields = {}) {
   appendFileSync(chiefAuditFile(fx), `${JSON.stringify({ format: 1, event: 'opened', window: record.window, chief: record.chief, openedAt: record.openedAt, until: record.until })}\n`);
 }
 
-// The `answered` line the relay writes for Chief's pick `label` of `q` for the ask `ask` and the answer bytes `bytes`; `line`
-// overrides it.
-const chiefLine = (fx, ask, q, label, bytes, line = {}) => `${JSON.stringify({ format: 1, event: 'answered', window: CHIEF_WINDOW,
-  at: fx.state.clock, askId: ask.id, terminal: ask.terminal, repository: ask.repository, worktree: ask.worktree, card: ask.card,
-  checkpoint: q.header, label, answer: sha256(bytes), ...line })}\n`;
+// The decision record of Chief's pick of each `[question, label]` of `picks`: each tab's header, its options with their
+// descriptions, and Chief's choice.
+const chiefDecisions = (picks) => picks.map(([q, label]) => ({ header: q.header,
+  options: q.options.map((option) => ({ label: option.label, description: option.description })), choice: label }));
 
-// Publishes Chief's pick `label` of `q` for ask `id` as the relay does, its audit line first and then answer.json, keyed by
-// the question's `key`. `window` is the answer's window, `line` overrides the audit line and `audit: false` leaves it out.
-function chiefAnswer(fx, id, q, label, { window = CHIEF_WINDOW, line = {}, audit = true, key = 'question' } = {}) {
-  const record = { format: 1, askId: id, by: 'chief', window, answers: { [q[key]]: { choices: [label] } } };
+// The `answered` line the relay writes for the ask `ask` with the decision record `decisions` and the answer bytes `bytes`;
+// `line` overrides it.
+const chiefLine = (fx, ask, decisions, bytes, line = {}) => `${JSON.stringify({ format: 1, event: 'answered', window: CHIEF_WINDOW,
+  at: fx.state.clock, askId: ask.id, terminal: ask.terminal, repository: ask.repository, worktree: ask.worktree, card: ask.card,
+  decisions, rationale: CHIEF_RATIONALE, answer: sha256(bytes), ...line })}\n`;
+
+// Publishes Chief's pick of each `[question, label]` of `picks` for ask `id` as the relay does, its audit line first and then
+// answer.json, keyed by each question's `key`. `window` is the answer's window and `rationale` its rationale, `line` overrides
+// the audit line and `audit: false` leaves it out.
+function chiefPicks(fx, id, picks, { window = CHIEF_WINDOW, line = {}, audit = true, key = 'question', rationale = CHIEF_RATIONALE } = {}) {
+  const record = { format: 1, askId: id, by: 'chief', window, rationale,
+    answers: Object.fromEntries(picks.map(([q, label]) => [q[key], { choices: [label] }])) };
   const bytes = `${JSON.stringify(record)}\n`;
-  if (audit) appendFileSync(chiefAuditFile(fx), chiefLine(fx, fx.json(id, 'ask.json'), q, label, bytes, { window, ...line }));
+  if (audit) appendFileSync(chiefAuditFile(fx), chiefLine(fx, fx.json(id, 'ask.json'), chiefDecisions(picks), bytes, { window, rationale, ...line }));
   writeFileSync(fx.file(id, 'answer.json'), bytes);
 }
+// Publishes Chief's pick `label` of the one question `q` for ask `id`, as chiefPicks does.
+const chiefAnswer = (fx, id, q, label, options) => chiefPicks(fx, id, [[q, label]], options);
 
 // new behaviour
 test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open window, its matching audit line and an unspent extra pass", async (t) => {
@@ -1061,10 +1075,10 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
   ]);
   assert.deepEqual(pass.result, chiefAllowed(EXTRA_PASS, 'Run one more pass'), `set aside: ${setAsideWhy(fx, pass.id)}`);
   assert.ok(existsSync(fx.file(pass.id, 'taken.json')), 'the extra pass is taken');
-  const simplify = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [SIMPLIFY] }), (ask) => [
-    () => chiefAnswer(fx, ask.id, SIMPLIFY, 'Remove as proposed'), tabEnds(fx, ask),
+  const plan = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [PLAN] }), (ask) => [
+    () => chiefAnswer(fx, ask.id, PLAN, 'Remove as proposed'), tabEnds(fx, ask),
   ]);
-  assert.deepEqual(simplify.result, chiefAllowed(SIMPLIFY, 'Remove as proposed'), `a simplify after the extra pass; set aside: ${setAsideWhy(fx, simplify.id)}`);
+  assert.deepEqual(plan.result, chiefAllowed(PLAN, 'Remove as proposed'), `a plan checkpoint after the extra pass; set aside: ${setAsideWhy(fx, plan.id)}`);
 
   const asides = {
     'no audit line': { answer: { audit: false } },
@@ -1081,7 +1095,8 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
       () => {
         if (late) aside.state.clock = START + 1_800_000;
         if (earlier) {
-          appendFileSync(chiefAuditFile(aside), chiefLine(aside, { ...aside.json(ask.id, 'ask.json'), id: 'e'.repeat(32) }, EXTRA_PASS, 'Run one more pass', 'an earlier answer'));
+          const earlierAsk = { ...aside.json(ask.id, 'ask.json'), id: 'e'.repeat(32) };
+          appendFileSync(chiefAuditFile(aside), chiefLine(aside, earlierAsk, chiefDecisions([[EXTRA_PASS, 'Run one more pass']]), 'an earlier answer'));
         }
         chiefAnswer(aside, ask.id, EXTRA_PASS, 'Run one more pass', answer);
       },
@@ -1097,7 +1112,7 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
   const retaken = await waitOn(withdrawn, permissionRequest(withdrawn.worktree, 'AskUserQuestion', { questions: [EXTRA_PASS] }), (ask) => [
     () => {
       const earlier = { ...withdrawn.json(ask.id, 'ask.json'), id: 'e'.repeat(32) };
-      appendFileSync(chiefAuditFile(withdrawn), chiefLine(withdrawn, earlier, EXTRA_PASS, 'Run one more pass', 'an earlier answer'));
+      appendFileSync(chiefAuditFile(withdrawn), chiefLine(withdrawn, earlier, chiefDecisions([[EXTRA_PASS, 'Run one more pass']]), 'an earlier answer'));
       appendFileSync(chiefAuditFile(withdrawn), `${JSON.stringify({ format: 1, event: 'withdrawn', window: CHIEF_WINDOW, askId: earlier.id })}\n`);
       chiefAnswer(withdrawn, ask.id, EXTRA_PASS, 'Run one more pass');
     }, tabEnds(withdrawn, ask),
@@ -1150,6 +1165,92 @@ test("ANTI-REGRESSION: a Codex job's held question takes a Chief answer only whi
 });
 
 // existing behaviour
+test("ANTI-REGRESSION: a Codex job's hook sets aside Chief's answer to a held menu that offers Yes, deliver on any tab", async (t) => {
+  // A Codex held menu carries no version, so its Yes, deliver option alone keeps it the owner's, whichever tab offers it.
+  const deliver = { id: 'deliver-choice', header: 'B plan', question: 'Ship the preview now?',
+    options: [{ label: 'Keep the draft', description: 'Leave it unmerged' }, { label: 'Yes, deliver', description: 'Push and merge it' }] };
+  const testTab = { id: 'test-list', header: 'B test list', question: 'Which tests does the slice keep?',
+    options: [{ label: 'Keep both', description: 'Both focused tests' }, { label: 'Drop the slow one', description: 'Only the fast test' }] };
+  /** @type {Record<string, [typeof deliver, string][]>} */
+  const menus = {
+    'on its only tab': [[deliver, 'Keep the draft']],
+    'on its second tab': [[testTab, 'Keep both'], [deliver, 'Keep the draft']],
+  };
+  for (const [name, picks] of Object.entries(menus)) {
+    const fx = codexMenuFixture(t, 'job');
+    openChiefWindow(fx);
+    const waited = await waitOn(fx, codexInput(fx.cwd, picks.map(([q]) => q)), (ask) => [
+      () => chiefPicks(fx, ask.id, picks, { key: 'id' }),
+      refusedIn(fx, ask),
+      () => { fx.state.clock = START + 86_340_000; },
+    ]);
+    assert.deepEqual(fx.writes, [], `${name}: Codex is sent nothing`);
+    assert.ok(!existsSync(fx.file(waited.id, 'taken.json')), `${name}: Chief's answer is not taken`);
+    assert.ok(setAsideWhy(fx, waited.id).startsWith('Chief answers only a Class-B checkpoint, and '),
+      `${name}: set aside as Class A; set aside: ${setAsideWhy(fx, waited.id)}`);
+  }
+});
+
+// new behaviour
+test("ANTI-REGRESSION: a job's hook takes Chief's multi-tab answer only where its audit line matches the checked ask and answer, marks every tab as Chief's, and sets aside a mismatched line", async (t) => {
+  const testList = chiefQuestion('B test list', ['Keep both', 'Drop the slow one', 'Merge them']);
+  const picks = [[PLAN, 'Park the card'], [testList, 'Drop the slow one']];
+  const questions = picks.map(([q]) => q);
+  const fx = menuFixture(t);
+  openChiefWindow(fx);
+  const taken = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions }), (ask) => [
+    () => chiefPicks(fx, ask.id, picks), tabEnds(fx, ask),
+  ]);
+  assert.deepEqual(taken.result, chiefAllowedEach(picks), `set aside: ${setAsideWhy(fx, taken.id)}`);
+  assert.ok(existsSync(fx.file(taken.id, 'taken.json')), 'the multi-tab answer is taken');
+
+  // A Codex job's held question of two native-id tabs, each sent to Codex as Chief's.
+  const planRoute = { id: 'plan-route', header: 'B plan', question: 'Which route does the plan take?',
+    options: [{ label: 'Keep the route', description: 'The plan as approved' }, { label: 'Split the slice', description: 'Two smaller slices' }] };
+  const testTab = { id: 'test-list', header: 'B test list', question: 'Which tests does the slice keep?',
+    options: [{ label: 'Keep both', description: 'Both focused tests' }, { label: 'Drop the slow one', description: 'Only the fast test' }] };
+  const codex = codexMenuFixture(t, 'job');
+  openChiefWindow(codex);
+  const held = await waitOn(codex, codexInput(codex.cwd, [planRoute, testTab]), (ask) => [
+    () => chiefPicks(codex, ask.id, [[planRoute, 'Split the slice'], [testTab, 'Keep both']], { key: 'id' }),
+    () => { codex.state.clock = START + 86_340_000; },
+  ]);
+  assert.deepEqual(codex.writes, [{ hookSpecificOutput: {
+    hookEventName: 'PreToolUse', permissionDecision: 'deny',
+    permissionDecisionReason: 'Chief answered a delegated Class-B checkpoint in Fabraik Queue: '
+      + '{"answers":{"plan-route":{"answers":["Split the slice"]},"test-list":{"answers":["Keep both"]}}}',
+  } }], `set aside: ${setAsideWhy(codex, held.id)}`);
+  assert.deepEqual(codex.json(held.id, 'end.json'), { reason: 'sent-to-codex', via: 'chief' });
+
+  // An audit line that differs from the checked ask, answer or subject in any part is set aside.
+  const decisions = chiefDecisions(picks);
+  const [first, second] = decisions;
+  const mismatched = {
+    'another choice on the second tab': { decisions: [first, { ...second, choice: 'Keep both' }] },
+    'another option description': { decisions: [first, { ...second,
+      options: second.options.map((option, index) => (index === 0 ? { ...option, description: 'Another description' } : option)) }] },
+    'a tab left out': { decisions: [first] },
+    'another header': { decisions: [{ ...first, header: 'B scope' }, second] },
+    'another rationale': { rationale: 'Another reason the plan settles.' },
+    'another terminal': { terminal: 't2' },
+    'another repository': { repository: join('/', 'repos', 'other') },
+    'another worktree': { worktree: join('/', 'jobs', 'other') },
+    'another card': { card: '999' },
+  };
+  for (const [name, line] of Object.entries(mismatched)) {
+    const aside = menuFixture(t);
+    openChiefWindow(aside);
+    const waited = await waitOn(aside, permissionRequest(aside.worktree, 'AskUserQuestion', { questions }), (ask) => [
+      () => chiefPicks(aside, ask.id, picks, { line }), refusedIn(aside, ask), tabEnds(aside, ask),
+    ]);
+    assert.equal(waited.result, undefined, `${name}: the ask waits on; set aside: ${setAsideWhy(aside, waited.id)}`);
+    assert.ok(!existsSync(aside.file(waited.id, 'taken.json')), `${name}: Chief's answer is not taken`);
+    assert.ok(setAsideWhy(aside, waited.id).includes("Chief's answer does not match its audit line"),
+      `${name}: set aside for the mismatch; set aside: ${setAsideWhy(aside, waited.id)}`);
+  }
+});
+
+// existing behaviour
 test("a Coordinator's held question that carries a card and checkout is set aside, never taken, when Chief answers it", async (t) => {
   const fx = codexMenuFixture(t, 'coordinator');
   openChiefWindow(fx);
@@ -1187,9 +1288,9 @@ test("review repair: P1 a job's hook sets aside a Chief answer under a window re
   for (const [name, { window = {}, unfinished = false }] of Object.entries(unreadable)) {
     const fx = menuFixture(t);
     openChiefWindow(fx, window);
-    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [SIMPLIFY] }), (ask) => [
+    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [PLAN] }), (ask) => [
       () => {
-        chiefAnswer(fx, ask.id, SIMPLIFY, 'Remove as proposed');
+        chiefAnswer(fx, ask.id, PLAN, 'Remove as proposed');
         if (unfinished) writeFileSync(chiefAuditFile(fx), readFileSync(chiefAuditFile(fx), 'utf8').replace(/\n$/, ''));
       },
       refusedIn(fx, ask), tabEnds(fx, ask),
@@ -1205,9 +1306,9 @@ test("review repair: P3 a job's hook waits out the relay's staging link on a Chi
   const fx = menuFixture(t);
   openChiefWindow(fx);
   let staged = '';
-  const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [SIMPLIFY] }), (ask) => [
+  const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [PLAN] }), (ask) => [
     () => {
-      chiefAnswer(fx, ask.id, SIMPLIFY, 'Remove as proposed');
+      chiefAnswer(fx, ask.id, PLAN, 'Remove as proposed');
       // The relay links its staged answer into place, then removes the staged name.
       staged = fx.file(ask.id, `answer.json.${randomUUID()}.tmp`);
       linkSync(fx.file(ask.id, 'answer.json'), staged);
@@ -1219,7 +1320,7 @@ test("review repair: P3 a job's hook waits out the relay's staging link on a Chi
     },
     tabEnds(fx, ask),
   ], atCheckout(fx));
-  assert.deepEqual(waited.result, chiefAllowed(SIMPLIFY, 'Remove as proposed'), `set aside: ${setAsideWhy(fx, waited.id)}`);
+  assert.deepEqual(waited.result, chiefAllowed(PLAN, 'Remove as proposed'), `set aside: ${setAsideWhy(fx, waited.id)}`);
   assert.ok(existsSync(fx.file(waited.id, 'taken.json')), 'the answer is taken once the staging link is gone');
 });
 
@@ -1634,8 +1735,8 @@ test("review repair: V1 a Claude job's hook names the Chief delegation file it c
   for (const [name, { setup, audit }] of Object.entries(unreadable)) {
     const fx = menuFixture(t);
     setup(fx);
-    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [SIMPLIFY] }), (ask) => [
-      () => chiefAnswer(fx, ask.id, SIMPLIFY, 'Remove as proposed', { audit }), refusedIn(fx, ask), tabEnds(fx, ask),
+    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [PLAN] }), (ask) => [
+      () => chiefAnswer(fx, ask.id, PLAN, 'Remove as proposed', { audit }), refusedIn(fx, ask), tabEnds(fx, ask),
     ], atCheckout(fx));
     assert.equal(waited.result, undefined, `${name}: Chief's answer is not taken and the ask waits on`);
     reasons[name] = setAsideWhy(fx, waited.id);
