@@ -387,7 +387,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "5af0a32eeaa003dc7703dcfc62510dee8fab5cc84fd9d82e2f7fbae48e7e7c56"
+      "sha256": "9f21111e867ec3370cacf46111b2944b9494527f89c82a19c9d0d29fa4957a1e"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -1063,7 +1063,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "5af0a32eeaa003dc7703dcfc62510dee8fab5cc84fd9d82e2f7fbae48e7e7c56"
+      "sha256": "9f21111e867ec3370cacf46111b2944b9494527f89c82a19c9d0d29fa4957a1e"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",
