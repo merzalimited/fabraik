@@ -82,12 +82,12 @@ function groupsOf(root, revision, wanted) {
 // The release metadata from the notes' front matter: the lines between a first line `---` and the next line `---`, which
 // must be canonical JSON, the spelling JSON.parse and the docs site's YAML reader read alike; the body below is not read.
 // The first rule the notes break names the refusal. Notes whose first line is not `---` are the older prose format only where
-// their first nonblank line, trimmed, is not `---` either and a line is `## You must decide`; the front matter holds only fabraikRelease.
+// their first nonblank line, trimmed, does not begin with `---` either and a line is `## You must decide`; the front matter holds only fabraikRelease.
 /** @param {string} notes @param {(cause: string) => Error} refuse @returns {{ decisions: string[], requiredSettings: string[], adoptable: string[] }} */
 function metadataOf(notes, refuse) {
   const lines = notes.split('\n');
   if (lines[0] !== '---') {
-    if (lines.find((line) => line.trim() !== '')?.trim() !== '---' && lines.includes('## You must decide')) throw refuse('the notes are in the older prose format');
+    if (!lines.find((line) => line.trim() !== '')?.trim().startsWith('---') && lines.includes('## You must decide')) throw refuse('the notes are in the older prose format');
     throw refuse('the notes open with no front matter');
   }
   const closing = lines.indexOf('---', 1);
