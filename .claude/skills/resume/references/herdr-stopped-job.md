@@ -59,17 +59,41 @@ stale and needs nothing more. Where `waiting-menu` shows that an ask waits, foll
 [herdr-lead.md](herdr-lead.md#coordinator) instead. Otherwise read `hc read <address> --lines 40`, the job's worklog and
 the processes running under the terminal's `pid`, with their age and processor time, twice about a minute apart.
 
+The job's runtime is its foreground process, or, where `hc get` shows no foreground, the terminal's own process when
+that runs the job's runtime. Each sample covers the terminal's own process and every process under it. Take the first
+row that holds:
+
 | Shows | Does |
 |---|---|
-| The screen or worklog advances, or a named long step is still within its expected time | Healthy. Tell the owner in one line which step is running and for how long. |
-| The screen and worklog stay still past the step's expected time, or a child process waits on something that cannot arrive | A hang. Tell the owner in one plain message the card, its last visible progress, the step or command it is stuck on, the evidence and the recommended next step. |
-| A read fails, or the evidence settles neither | Unknown. Report what was read and what could not be. |
+| A read fails | Unknown. Ask the owner, as below. |
+| In both samples a process waits on something verified unable to arrive, even within its step's expected time, or the screen and worklog stay still past the step's expected time | A hang. Ask the owner, as below. |
+| The screen or worklog advances | Healthy. Tell the owner in one line which step is running and for how long. |
+| A named step is still within its expected time | Healthy. Tell the owner so in one line, and where that step's deadline is the earliest pending wait, set the one alarm above for it; at its note, inspect again if the job is still quiet. |
+| Anything else | Unknown. Ask the owner, as below. |
 
 Rising processor time alone proves neither, since a process stuck in a loop uses it too.
 
-Inspection changes nothing: it stops, labels and restarts neither the job nor a child process. The watcher sends no
-second notice for the same quiet period, so inspect a job still quiet again on each later wake, and report it again
-only when the finding changes.
+**Asking the owner.** Just before asking, read `hc get <address> --json`, `hc read <address> --lines 40` and
+`waiting-menu` for the job's address, as **A job that needs the owner** in [herdr-lead.md](herdr-lead.md#coordinator)
+gives it. Where the job has left `working`, the screen shows a native prompt or `waiting-menu` prints an ask, follow
+that procedure instead and ask nothing here. The relay is clear only where `waiting-menu` exits 1 ending
+`the relay allows typing into the job` and `ls` of the Herdr home it reads, run the same way, lists that home's
+contents. A clear relay with the hang still shown asks about a hang. Any other result, such as an unreadable or
+unlisted store, more than one waiting ask or an answer in flight, asks about an unknown state.
+
+Ask with the Coordinator's own native question tool, as [Owner questions](herdr-job.md#owner-questions) says. A stuck
+job cannot ask, so the decision is the Coordinator's, and the question reaches the Inbox under **Coordinator**.
+Identify the job by its verified card number and title, repository and terminal address. Name the still process only
+as `the job's runtime` or `a child command`, with its number and age, and only where the samples observed them. State
+progress as `no screen or worklog change for <minutes> minutes`, and a failed read only by the command that failed.
+Quote no process name, screen text or worklog text. For a hang, offer `I will stop it in the job's tab` and
+`Leave it running`. For an unknown state, offer `I will look in the original tab (Recommended)` and `Leave it`. If the
+question is refused, ask it again without the title.
+
+Inspection changes nothing, and neither does the owner's pick: the Coordinator stops, labels and restarts neither the
+job nor a child process, and ending a process is the owner's own act in the job's tab. The watcher sends no second
+notice for the same quiet period, so inspect a job still quiet again on each later wake, and ask again only when the
+finding changes.
 
 ## Verified coordinator wake retirement
 
