@@ -1892,7 +1892,7 @@ test('the release notes template has one title and keeps the note it copies in a
 });
 
 test('every Operations manual and the edited records end with a list of links', async () => {
-  const operations = ['docs/HTML-RENDERING', 'docs/DOCS-CREDENTIAL', 'docs/DOCS-SITE', 'docs/LOCAL-CI', '.githooks/README', 'docs/DOC-SWEEP', 'docs/SWEEP-TRIAGE', 'docs/WEEKLY-RETRO'];
+  const operations = ['docs/HTML-RENDERING', 'docs/DOCS-CREDENTIAL', 'docs/DOCS-SITE', 'docs/LOCAL-CI', '.githooks/README', 'docs/WEEKLY-RETRO'];
   const pages = [...operations, 'docs/EXTRACTION-RECORD', 'docs/RELEASE-NOTES-TEMPLATE'].map((id) => `${id}.md`);
   const unended = pages.filter((file) => {
     const last = markdownTree(file).children.at(-1);
@@ -1970,21 +1970,11 @@ test('reference tables list every shipped file, seat setting and settings key fr
     'scripts/local-retro.mjs',
     'scripts/owner-queue.mjs',
   ];
-  const sweep = [
-    '.github/workflows/sweep-scope.yml',
-    'docs/DOCUMENTATION-STANDARD.md',
-    'scripts/lib/sweep-scope-corpus.mjs',
-    'scripts/lib/sweep-scope-evaluate.mjs',
-    'scripts/lib/sweep-scope.mjs',
-    'scripts/lib/sweep-scope.test.mjs',
-    'scripts/sweep-scope-check.mjs',
-  ];
   const siteFile = 'docs-site/build.mjs';
   const siteWorkflow = '.github/workflows/docs-site-build.yml';
   const conditionFor = (file) => {
     if (greptile.includes(file)) return 'Only where the Greptile add-on is on';
     if (herdr.includes(file)) return 'Only where the Herdr add-on is on';
-    if (sweep.includes(file)) return 'Left out where the documentation sweep is off';
     if (file === siteWorkflow) return 'Only where the docs site is online';
     return file.startsWith('docs-site/') ? 'Only where the docs site is local or online' : null;
   };
@@ -2041,7 +2031,7 @@ test('reference tables list every shipped file, seat setting and settings key fr
 
   assert.deepEqual(tables.settingsKeys, {
     path: '.agents/factory-settings.json',
-    keys: ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docSweep', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory'],
+    keys: ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory'],
   });
 });
 
@@ -2142,7 +2132,6 @@ const INSTALL_ANCHOR_PAIRS = [
   ['documentation-lint-ownership-and-delivery', 'INSTALL-INIT-REFERENCE.md#documentation-lint-ownership-and-delivery'],
   ['the-default-documentation-route', 'INSTALL-DOC-ROUTE.md'],
   ['github-permission-and-local-limits', 'INSTALL-DOC-ROUTE.md#github-permission-and-local-limits'],
-  ['the-documentation-sweep-add-on', 'INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on'],
   ['what-it-keeps', 'INSTALL-INIT-REFERENCE.md#what-it-keeps'],
   ['what-it-refuses', 'INSTALL-INIT-REFERENCE.md#what-it-refuses'],
   ['exit-codes', 'INSTALL-INIT-REFERENCE.md#exit-codes'],

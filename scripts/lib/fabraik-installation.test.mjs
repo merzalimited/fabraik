@@ -160,6 +160,7 @@ test('release input is verified before release-derived target-entry access', asy
     (p) => { p.files[0].base64 = '/w=='; p.manifest.entries[0].sha256 = hash(Buffer.from([255])); },
     (p) => { p.renderer = 2; },
     (p) => { p.requiredSettings = ['unknown']; },
+    (p) => { p.requiredSettings = ['docSweep']; },
     (p) => { p.decisions = ['']; },
   ];
   for (const change of changes) await assert.rejects(loadRelease({ tag: TAG, exec: transport(releaseFixture(change)).exec }));
@@ -176,6 +177,9 @@ test('release input is verified before release-derived target-entry access', asy
     const fixture = releaseFixture(); change(fixture);
     await assert.rejects(loadRelease({ tag: TAG, exec: transport(fixture).exec }));
   }
+  // The retired docSweep is outside REQUIRABLE_SETTINGS, so a release that requires it is refused whole.
+  const retired = releaseFixture((p) => { p.requiredSettings = ['docSweep']; });
+  await assert.rejects(loadRelease({ tag: TAG, exec: transport(retired).exec }), /invalid release tag, decisions or required settings; use a newer Fabraik distribution/);
   await assert.rejects(loadRelease({ tag: '../bad', exec: () => assert.fail('invalid tag reached gh') }));
   const { runCheck } = await import('./fabraik-check.mjs');
   const { runUpdate } = await import('./fabraik-update.mjs');
@@ -335,40 +339,30 @@ if (args[0] === 'release') attestRelease(args); else if (!Object.hasOwn(replies,
   assert.match(forgedWitness.join('\n'), /seatDefaults differs from trusted rendering witnesses/);
 });
 
-test('check judges a documentation format page only where the sweep is on and the page exists, and reports an unreadable settings file as unavailable', async (t) => {
+test('check judges a documentation format page wherever the page exists', async (t) => {
   const { runCheck } = await import('./fabraik-check.mjs');
   const { target, put, fixture } = installation(t);
   for (const path of ['docs/ARCHITECTURE.md', 'docs/TOURS.md']) put(path, '# Completed customer document\n');
   put('docs/DIAGRAMS.md', `# Diagrams\n${STARTER_MARKER}\n`);
+  // The retired docSweep false no longer turns the format-page judgment off.
+  put('.agents/factory-settings.json', '{"version":1,"docSweep":false,"seats":{}}');
   const run = async () => {
     const lines = [];
     const status = await runCheck({ target, exec: checkTransport(fixture, [[fixture.metadata]]), log: (line) => lines.push(line) });
     return { status, blanks: lines.filter((line) => line.startsWith('blanks:')).join('\n') };
   };
   const removePages = () => { for (const path of FORMAT_PAGES) rmSync(join(target, path), { force: true }); };
-  const settings = (docSweep) => put('.agents/factory-settings.json', JSON.stringify({ version: 1, ...(docSweep === undefined ? {} : { docSweep }), seats: {} }));
-  // No docSweep key counts as the sweep on: the one blank page is reported and the completed pages are not.
+  // The one blank page is reported and the completed pages are not.
   let seen = await run();
   assert.equal(seen.status, 1);
   assert.match(seen.blanks, /^blanks: "docs\/DIAGRAMS\.md" is still a blank starter; complete/);
   assert.doesNotMatch(seen.blanks, /ARCHITECTURE|TOURS/);
-  // An absent page is not a blank and does not make the check unavailable, with no key or with true.
+  // An absent page is not a blank and does not make the check unavailable.
   removePages();
   seen = await run();
   assert.equal(seen.status, 0);
   assert.match(seen.blanks, /^blanks: healthy/);
-  settings(true);
-  seen = await run();
-  assert.equal(seen.status, 0);
-  assert.match(seen.blanks, /^blanks: healthy/);
-  // With the sweep off a blank page is not judged.
-  settings(false);
-  put('docs/DIAGRAMS.md', `# Diagrams\n${STARTER_MARKER}\n`);
-  seen = await run();
-  assert.equal(seen.status, 0);
-  assert.match(seen.blanks, /^blanks: healthy/);
   // A completed page is healthy.
-  settings(true);
   put('docs/DIAGRAMS.md', '# Completed customer document\n');
   seen = await run();
   assert.equal(seen.status, 0);
@@ -393,11 +387,6 @@ test('check judges a documentation format page only where the sweep is on and th
   assert.match(seen.blanks, /^blanks: "docs\/TOURS\.md" missing or unreadable \(.*(ENOTDIR|not a directory).*\); restore or complete this customer-owned document/m);
   assert.match(seen.blanks, /^blanks: "docs\/DIAGRAMS\.md" missing or unreadable \(.*(ENOTDIR|not a directory).*\); restore or complete this customer-owned document/m);
   assert.doesNotMatch(seen.blanks, /factory-settings|could not be judged/);
-  put('.agents/factory-settings.json', '{');
-  seen = await run();
-  assert.equal(seen.status, 4);
-  assert.match(seen.blanks, /^blanks: ".agents\/factory-settings\.json" unreadable \(.*\), so the documentation format pages could not be judged; put the settings file right/);
-  assert.doesNotMatch(seen.blanks, /healthy/);
 });
 
 test('check never reports unavailable release lag as zero', async (t) => {
@@ -2902,7 +2891,7 @@ const initRelease = (change = () => {}) => releaseFixture((payload) => {
 // own target repository.
 const INIT_PACKAGE = `${JSON.stringify({ name: 'fixture-workflow', private: true, engines: { node: '>=20.19.0' }, scripts: { 'lint:docs': 'node scripts/gates/candidate.mjs run lint:docs', prepare: 'git config core.hooksPath .githooks || true', test: 'npm run test:scripts', 'test:scripts': 'node scripts/gates/candidate.mjs run test:scripts', 'tree:lint:docs': 'node scripts/doc-lint.mjs', 'tree:test:scripts': 'node --test "scripts/lib/*.test.mjs"' }, devDependencies: { '@eslint/js': '^10.0.1', eslint: '^10.5.0', globals: '^17.6.0' } }, null, 2)}\n`;
 // The board is an existing GitHub Project, so an install reads it with one graphql call that initFrom answers; every other gh call is a release call.
-const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
+const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' }, 'answers');
 function taggedSource(t, tags, release = initRelease()) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-release-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -3039,7 +3028,7 @@ test('a fresh install refuses a tagged copy that differs from its published rele
 test('a fresh install proves its release before it creates a board: a tagged copy that cannot be proven reaches no board call', async (t) => {
   const published = 'console.log("published fixture");\n';
   const differing = initRelease((payload) => { payload.files[1].base64 = Buffer.from(published).toString('base64'); payload.manifest.entries[1].sha256 = hash(published); });
-  const creating = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
+  const creating = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' }, 'answers');
   const fx = taggedSource(t, [TAG]);
   const before = snapshot(fx.target);
   const refused = await initFrom(fx, transport(differing, fx.commit).exec, creating);
@@ -3166,13 +3155,12 @@ async function checkedDrift(target, exec) {
   return { status, drift, output: lines.join('\n') };
 }
 
-test('update applies changed runtimes, greptile, herdr and docSweep settings at the installed and a newer release, and check fails before and passes after each update', async (t) => {
+test('update applies changed runtimes, greptile and herdr settings at the installed and a newer release, and check fails before and passes after each update', async (t) => {
   const { runUpdate } = await import('./fabraik-update.mjs');
   const claude = '.claude/agents/builder.md'; const claudeBytes = '---\nmodel: sonnet\n---\nBuild the approved plan.\n';
   const greptile = '.agents/skills/greptile/SKILL.md'; const addon = '# Synthetic optional add-on\n';
   const herdr = ['.agents/skills/herdr-setup/SKILL.md', '.claude/skills/herdr-setup/SKILL.md']; const herdrBytes = '# Synthetic Herdr add-on\n';
-  const sweep = 'scripts/sweep-scope-check.mjs'; const sweepBytes = 'console.log("sweep fixture");\n';
-  const main = updateInstallation(t, { settings: { version: 1, seats: {}, greptile: false }, extra: { [claude]: claudeBytes, [greptile]: addon, ...Object.fromEntries(herdr.map((path) => [path, herdrBytes])), [sweep]: sweepBytes } });
+  const main = updateInstallation(t, { settings: { version: 1, seats: {}, greptile: false }, extra: { [claude]: claudeBytes, [greptile]: addon, ...Object.fromEntries(herdr.map((path) => [path, herdrBytes])) } });
   // The updated target is a linked worktree of the main checkout, as a job worktree is, so the line must name the main checkout.
   const linked = `${main.target}-linked`; t.after(() => rmSync(linked, { recursive: true, force: true }));
   gitAt(main.target, 'worktree', 'add', '--quiet', '--detach', linked);
@@ -3183,9 +3171,9 @@ test('update applies changed runtimes, greptile, herdr and docSweep settings at 
   const checked = (exec) => checkedDrift(f.target, exec);
   const absent = (path) => lstatSync(join(f.target, path), { throwIfNoEntry: false });
   const text = (path) => readFileSync(join(f.target, path), 'utf8');
-  const toggled = [greptile, ...herdr, SEAT_PATH, sweep].sort();
-  // Step 1, the installed release: claude only, both add-ons on, the sweep off. The one-release catalog leaves no lag after the update.
-  setSettings({ version: 1, seats: {}, runtimes: ['claude'], greptile: true, herdr: true, docSweep: false });
+  const toggled = [greptile, ...herdr, SEAT_PATH].sort();
+  // Step 1, the installed release: claude only, both add-ons on. The one-release catalog leaves no lag after the update.
+  setSettings({ version: 1, seats: {}, runtimes: ['claude'], greptile: true, herdr: true });
   const sameTag = fixtureExec({ ...f.replies, [`repos/${CANONICAL}/releases?per_page=100`]: JSON.stringify([[f.previous.metadata]]) });
   let seen = await checked(sameTag);
   assert.equal(seen.status, 1, seen.output); assert.deepEqual(seen.drift, toggled);
@@ -3196,7 +3184,7 @@ test('update applies changed runtimes, greptile, herdr and docSweep settings at 
   assert.equal(firstCalls.includes(`repos/${CANONICAL}/releases?per_page=100`), false);
   assert.equal(lines.at(-1), owed); assert.notEqual(realpathSync(f.target), realpathSync(main.target));
   assert.deepEqual(changedPaths(before, snapshot(f.target)), toggled);
-  assert.equal(text(greptile), addon); assert.equal(absent(SEAT_PATH), undefined); assert.equal(absent(sweep), undefined);
+  assert.equal(text(greptile), addon); assert.equal(absent(SEAT_PATH), undefined);
   for (const path of herdr) assert.equal(text(path), herdrBytes);
   assert.deepEqual(JSON.parse(text(MANIFEST_PATH)), { canonical: CANONICAL, release: { tag: TAG, id: 10, assetId: 100, digest: f.previous.metadata.assets[0].digest }, entries: f.previous.payload.manifest.entries });
   seen = await checked(sameTag);
@@ -3210,7 +3198,7 @@ test('update applies changed runtimes, greptile, herdr and docSweep settings at 
   assert.equal(noopCalls.includes(`repos/${CANONICAL}/releases?per_page=100`), false);
   assert.match(lines.at(-2), /verified no-op/); assert.equal(lines.at(-1), owed);
   assert.deepEqual(snapshot(f.target), before);
-  // Step 2, a newer release: both runtimes and the sweep back on, both add-ons off.
+  // Step 2, a newer release: both runtimes on, both add-ons off.
   setSettings({ version: 1, seats: {}, greptile: false, herdr: false });
   const newer = fixtureExec(f.replies);
   seen = await checked(newer);
@@ -3218,10 +3206,10 @@ test('update applies changed runtimes, greptile, herdr and docSweep settings at 
   before = snapshot(f.target); lines = [];
   assert.equal(await runUpdate({ target: f.target, source, tag: NEXT_TAG, exec: newer, log: (line) => lines.push(line) }), 0, lines.join('\n'));
   assert.doesNotMatch(lines.join('\n'), /Herdr setup/);
-  assert.deepEqual(changedPaths(before, snapshot(f.target)), ['.githooks/fixture', greptile, ...herdr, 'AGENTS.md', SEAT_PATH, sweep, 'shared/new.txt', 'shared/retired.txt', '.codex/config.toml'].sort());
+  assert.deepEqual(changedPaths(before, snapshot(f.target)), ['.githooks/fixture', greptile, ...herdr, 'AGENTS.md', SEAT_PATH, 'shared/new.txt', 'shared/retired.txt', '.codex/config.toml'].sort());
   assert.equal(absent(greptile), undefined); assert.equal(absent('shared/retired.txt'), undefined);
   for (const path of herdr) assert.equal(absent(path), undefined);
-  assert.equal(text(SEAT_PATH), NEW_SEAT); assert.equal(text(sweep), sweepBytes); assert.equal(text('shared/new.txt'), 'New shared bytes.\n');
+  assert.equal(text(SEAT_PATH), NEW_SEAT); assert.equal(text('shared/new.txt'), 'New shared bytes.\n');
   assert.equal(text('.githooks/fixture'), NEW_HOOK);
   assert.equal(text('AGENTS.md'), `# Adopter synthetic fixture\n${REGION_START}\nNext shared rules.\n${REGION_END}\nAdopter product tail.\n`);
   assert.deepEqual(JSON.parse(text(MANIFEST_PATH)).release, { tag: NEXT_TAG, id: 20, assetId: 200, digest: f.next.metadata.assets[0].digest });
@@ -3257,6 +3245,121 @@ test('update adds and removes the docs site files as docsSite moves from off to 
     assert.equal(seen.status, 0, `${docsSite}: ${seen.output}`);
     commitFixture(f.target);
   }
+});
+
+const SWEEP_FILES = ['.github/workflows/sweep-scope.yml', 'scripts/lib/sweep-scope-corpus.mjs', 'scripts/lib/sweep-scope-evaluate.mjs', 'scripts/lib/sweep-scope.mjs', 'scripts/lib/sweep-scope.test.mjs', 'scripts/sweep-scope-check.mjs'];
+const STANDARD_PATH = 'docs/DOCUMENTATION-STANDARD.md';
+/**
+ * A committed installation of a release that shipped the documentation sweep, updating to one that retires it. `settings` is the
+ * committed settings file's text; `omitted` names previous-release paths the tree does not hold.
+ * @param {import('node:test').TestContext} t @param {string} settings @param {string[]} [omitted]
+ */
+function sweepRetirement(t, settings, omitted = []) {
+  const base = installation(t);
+  const previous = versionFixture(TAG, { 'AGENTS.md': REGION, ...Object.fromEntries(SWEEP_FILES.map((path) => [path, `// ${path} fixture\n`])), [STANDARD_PATH]: '# Previous documentation standard\n' });
+  const next = versionFixture(NEXT_TAG, { 'AGENTS.md': REGION, [STANDARD_PATH]: '# Next documentation standard\n' });
+  rmSync(join(base.target, '.githooks'), { recursive: true });
+  for (const { path, base64 } of previous.payload.files) if (path !== 'AGENTS.md' && !omitted.includes(path)) base.put(path, Buffer.from(base64, 'base64'));
+  base.put(SETTINGS_PATH, settings);
+  base.put(MANIFEST_PATH, JSON.stringify({ ...previous.payload.manifest, release: { tag: TAG, id: 10, assetId: 100, digest: previous.metadata.assets[0].digest } }));
+  commitFixture(base.target);
+  return { ...base, next, exec: fixtureExec(updateReplies(previous, next)) };
+}
+
+// existing behaviour: the next release's path list is the oracle; an update removes what it no longer lists.
+test('update from a release that shipped the documentation sweep to one that retires it, under docSweep true, removes the six sweep files, keeps the settings file and passes check', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const settings = '{"version":1,"seats":{},"docSweep":true}';
+  const f = sweepRetirement(t, settings);
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: f.exec, log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  for (const path of SWEEP_FILES) assert.equal(lstatSync(join(f.target, path), { throwIfNoEntry: false }), undefined, path);
+  assert.equal(readFileSync(join(f.target, STANDARD_PATH), 'utf8'), '# Next documentation standard\n');
+  assert.equal(readFileSync(join(f.target, SETTINGS_PATH), 'utf8'), settings);
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.equal(seen.status, 0, seen.output);
+});
+
+// existing behaviour: both refusals are the base code's own, observed and frozen.
+test('update refuses a committed docSweep that is not true or false, and a sweep file present where the committed settings left the sweep out, each with zero writes', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const refusal = async (f) => {
+    const before = snapshot(f.target); const lines = [];
+    assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: f.exec, log: (line) => lines.push(line) }), 1, lines.join('\n'));
+    assert.deepEqual(snapshot(f.target), before);
+    return lines.at(-1);
+  };
+  const written = 'nothing was written to the installed workflow; restore the baseline or GitHub read access and retry';
+  assert.equal(await refusal(sweepRetirement(t, '{"version":1,"seats":{},"docSweep":"no"}')), `update: refused (".agents/factory-settings.json: docSweep: must be true or false; found \\"no\\""); ${written}`);
+  // Only the workflow, the first of the six, is present.
+  assert.equal(await refusal(sweepRetirement(t, '{"version":1,"seats":{},"docSweep":false}', [STANDARD_PATH, ...SWEEP_FILES.slice(1)])), `update: refused (".github/workflows/sweep-scope.yml: old omission differs from committed settings baseline; restore that baseline and keep new required answers and runtimes, greptile, herdr, docSweep or docsSite changes uncommitted, then retry"); ${written}`);
+});
+
+// new behaviour: card #504's criterion 3 and the next release's path list are the oracle; a docSweep false install held
+// neither the sweep files nor the standard, and the retiring release ships the standard to every install.
+test('update from a release that shipped the documentation sweep to one that retires it, under docSweep false, writes the documentation standard, keeps the settings file, passes check, and a same-tag retry is a verified no-op', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const settings = '{"version":1,"seats":{},"docSweep":false}';
+  const f = sweepRetirement(t, settings, [STANDARD_PATH, ...SWEEP_FILES]);
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: f.exec, log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.equal(readFileSync(join(f.target, STANDARD_PATH), 'utf8'), '# Next documentation standard\n');
+  for (const path of SWEEP_FILES) assert.equal(lstatSync(join(f.target, path), { throwIfNoEntry: false }), undefined, path);
+  assert.equal(readFileSync(join(f.target, SETTINGS_PATH), 'utf8'), settings);
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.equal(seen.status, 0, seen.output);
+  commitFixture(f.target); const before = snapshot(f.target); const noop = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: f.exec, log: (line) => noop.push(line) }), 3, noop.join('\n'));
+  assert.match(noop.join('\n'), /verified no-op/); assert.deepEqual(snapshot(f.target), before);
+});
+
+// new behaviour: card #504 review finding SR1; the update's predecessor omission is the oracle.
+test('check before the update judges a docSweep false installation of a release that shipped the documentation sweep as free of drift', async (t) => {
+  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":false}', [STANDARD_PATH, ...SWEEP_FILES]);
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.deepEqual(seen.drift, [], seen.output);
+  assert.ok(seen.output.split('\n').includes('drift: healthy; no action needed'), seen.output);
+});
+
+// new behaviour: card #504 owner answer 8; the bytes the installed release shipped are the oracle.
+test('check before the update accepts a documentation sweep file the installed release shipped whether present unchanged or absent, and reports an edited one as drift', async (t) => {
+  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":false}', [STANDARD_PATH, ...SWEEP_FILES.slice(2)]);
+  f.put(SWEEP_FILES[1], '# edited\n');
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.deepEqual(seen.drift, [SWEEP_FILES[1]], seen.output);
+  assert.ok(seen.output.split('\n').some((line) => line.startsWith(`drift: ${JSON.stringify(SWEEP_FILES[1])} differs (`)), seen.output);
+});
+
+// new behaviour: card #504 review finding a4-1; check reads no settings for the documentation sweep.
+test('check before the update judges the documentation sweep files without reading the settings, so committed settings the update would refuse give no removal advice', async (t) => {
+  const f = sweepRetirement(t, '{"version":2,"seats":{},"docSweep":false}');
+  f.put(SETTINGS_PATH, '{"version":1,"seats":{},"docSweep":true}');
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.deepEqual(seen.drift, [], seen.output);
+  assert.ok(seen.output.split('\n').includes('drift: healthy; no action needed'), seen.output);
+});
+
+// new behaviour: card #504 review finding a4-3; the fallback judges the sweep paths as the trusted path does.
+test('check without a trusted baseline accepts documentation sweep files absent from an installation of a release that shipped the sweep', async (t) => {
+  const { runCheck } = await import('./fabraik-check.mjs');
+  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":true}', [STANDARD_PATH, ...SWEEP_FILES]);
+  const manifest = JSON.parse(readFileSync(join(f.target, MANIFEST_PATH), 'utf8'));
+  delete manifest.release;
+  f.put(MANIFEST_PATH, JSON.stringify(manifest));
+  const lines = [];
+  assert.equal(await runCheck({ target: f.target, exec: () => assert.fail('missing baseline reached GitHub'), log: (line) => lines.push(line) }), 4, lines.join('\n'));
+  assert.ok(lines.includes('drift: local manifest-relative observations only, 0 differences; this does not verify release bytes'), lines.join('\n'));
+});
+
+// existing behaviour: the retiring release's path list is the oracle; it ships the standard to every install and no witness.
+test('check after the update that retired the documentation sweep reports a missing documentation standard as drift', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const f = sweepRetirement(t, '{"version":1,"seats":{},"docSweep":true}');
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: f.exec, log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  rmSync(join(f.target, STANDARD_PATH));
+  const seen = await checkedDrift(f.target, f.exec);
+  assert.deepEqual(seen.drift, [STANDARD_PATH], seen.output);
 });
 
 test('update refuses a release that lists a retired workflow guide and migrates an opted-out guide baseline', async (t) => {

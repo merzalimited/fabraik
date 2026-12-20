@@ -116,10 +116,10 @@
 // The settings commands, `settings-read`, `settings-cap`, `settings-save`, `settings-pull`, `settings-undo` and
 // `settings-pulls`, run the settings reader of the repository, or of the registered Home that enrolls it with `--project`
 // and `--clone`, never a script in an enrolled clone. `settings-read` also prints each project's `choices`, the
-// values the panel offers with their tier and direction, and `values`, its ten panel settings, both only where its reader
-// prints `choices`, and no other setting; such a reader must print all nine stored panel keys with values they can have and
+// values the panel offers with their tier and direction, and `values`, its nine panel settings, both only where its reader
+// prints `choices`, and no other setting; such a reader must print all eight stored panel keys with values they can have and
 // no choice twice, or its project is one problem line. `settings-save` takes seat changes and project operands of the first four panel
-// keys, `settings-pull` project operands of all ten, each `<key>=<value>` mapped by one table, anything else exiting 2
+// keys, `settings-pull` project operands of all nine, each `<key>=<value>` mapped by one table, anything else exiting 2
 // before a reader runs. A save prints `"undo":true` only where its writer names the undo of that commit. `settings-pull`
 // and `settings-undo` print `{"pull":<n>}`, `{"pull":<n>,"unconfirmed":true}`, `{"pull":null}` or `{"pull":null,"unsure":true}`
 // where a push may have landed, with `warning` and `branchWork` as `settingsPull` says; `settings-pulls <repository> [<number>...]`
@@ -1598,9 +1598,9 @@ const SAVED = /^Saved to main as ([0-9a-f]{40}|[0-9a-f]{64})$/;
 const UNDO_HINT = 'Undo the tightening with: node scripts/settings.mjs undo ';
 const COMMIT_OPERAND = /^[0-9a-f]{40}$/;
 const MODEL_OPERAND = /^[A-Za-z][A-Za-z0-9.-]*$/;
-// The ten settings the panel reads and offers, and the four of them a `main` save takes; the settings reader's `status`
+// The nine settings the panel reads and offers, and the four of them a `main` save takes; the settings reader's `status`
 // prints a pull request's change in the same keys, and the panel draws no other.
-const PANEL_KEYS = ['waitForOwner', 'planApproval', 'claudeReviewFallback', 'supplementalReviewer', 'greptile', 'herdr', 'docSweep', 'docsSite',
+const PANEL_KEYS = ['waitForOwner', 'planApproval', 'claudeReviewFallback', 'supplementalReviewer', 'greptile', 'herdr', 'docsSite',
   'crossFamilyReview', 'runtimes'];
 const SAVE_KEYS = PANEL_KEYS.slice(0, 4);
 const CHOICE_DIRECTIONS = ['tighten', 'loosen', 'change', null];
@@ -1682,7 +1682,6 @@ const PANEL_VALUE = {
   supplementalReviewer: isReviewer,
   greptile: isFlag,
   herdr: isFlag,
-  docSweep: isFlag,
   docsSite: (value) => DOCS_LEVELS.includes(value),
   crossFamilyReview: isFlag,
   runtimes: (value) => listOf(value, (runtime) => ['claude', 'codex'].includes(runtime)) && value.length > 0 && new Set(value).size === value.length,
@@ -1705,7 +1704,7 @@ function settingsChoice(choice) {
 // The checked fields of the document `text` a reader's `state` printed, or undefined where it breaks the format or its parts
 // do not agree: a runtime, the project's or a seat's, with no own entry in the schema, a project runtime listed twice or
 // none, a seat outside the project's runtimes or whose shipped values its runtime's schema refuses, or one seat twice, or
-// `settings` or `choices` of the wrong shape. A reader that prints `choices` must also print each of the nine stored panel
+// `settings` or `choices` of the wrong shape. A reader that prints `choices` must also print each of the eight stored panel
 // keys in `settings` with a value it can have, no key and value twice in `choices`, and no fallback model, held or offered,
 // its schema does not list; the `values` are those keys and the runtimes, no other setting passed on. A reader
 // that prints no `choices` has neither `choices` nor `values` here.
@@ -1950,7 +1949,6 @@ const PROJECT_VALUES = {
   runtimes: mapped({ claude: '["claude"]', codex: '["codex"]', 'claude,codex': '["claude","codex"]' }),
   herdr: oneOf('true', 'false'),
   greptile: oneOf('true', 'false'),
-  docSweep: oneOf('true', 'false'),
   docsSite: oneOf(...DOCS_LEVELS),
   crossFamilyReview: mapped({ true: 'true', false: 'default' }),
 };
@@ -3483,7 +3481,7 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone;
 // `settings-read` nothing; `settings-cap` `off` or a whole number from 1; `settings-save` the registered repository and one
 // or more `seat.<runtime>.<seat>.<setting>=<value>` changes whose parts start with no `-`, or project operands of its first
-// four keys; `settings-pull` the repository and one or more project operands of all ten keys, no seat; `settings-undo` the
+// four keys; `settings-pull` the repository and one or more project operands of all nine keys, no seat; `settings-undo` the
 // repository and one commit of 40 lowercase hex; `settings-pulls` the repository and any whole numbers from 1. A project
 // operand is `<key>=<value>` with one of the values `PROJECT_VALUES` lists for its key, any other being refused.
 const OPERANDS = {

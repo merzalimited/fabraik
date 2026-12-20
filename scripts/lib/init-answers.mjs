@@ -25,14 +25,14 @@
 // runInit uses to ask for the confirmation of the settings.
 
 import { createInterface } from 'node:readline/promises';
-import { DOC_SWEEP_DEFAULT, DOCS_SITE_LEVELS, isRecord, readRuntimes, readSettingsHeader, refusal, RUNTIMES } from '../../src/scripts/lib/runtimes.mjs';
+import { DOCS_SITE_LEVELS, isRecord, readRuntimes, readSettingsHeader, refusal, RUNTIMES } from '../../src/scripts/lib/runtimes.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { RETIRED_TRACKER_CAUSE, RETIRED_TRACKERS } from '../../src/scripts/lib/tracker.mjs';
 import { detectedPacks, installedTools } from './init-paths.mjs';
 import { PACKS } from './init-documents.mjs';
 
-const KEYS = ['version', 'runtimes', 'crossFamilyReview', 'gemini', 'board', 'greptile', 'directDocs', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy', 'designSystem', 'packs'];
-const SETTINGS_KEYS = ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'];
+const KEYS = ['version', 'runtimes', 'crossFamilyReview', 'gemini', 'board', 'greptile', 'directDocs', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy', 'designSystem', 'packs'];
+const SETTINGS_KEYS = ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'];
 const REQUIRED_KEYS = ['version', 'board', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy'];
 const BOARD_KEYS = ['owner', 'ownerType', 'repository', 'project', 'create'];
 const OWNER_TYPES = ['user', 'organization'];
@@ -128,7 +128,6 @@ export function validateAnswers(raw, label, detected = NOTHING_DETECTED) {
   const greptile = optional('greptile', false);
   const gemini = optional('gemini', detected.gemini === true);
   const directDocs = optional('directDocs', true);
-  const docSweep = raw.docSweep === undefined ? DOC_SWEEP_DEFAULT : validateBoolean(raw, 'docSweep', label);
   const herdr = optional('herdr', true);
   if (!herdr && raw.coordinator !== undefined) throw refusal(label, 'coordinator', 'is refused where herdr is false', raw.coordinator);
   const coordinators = gemini ? [...runtimes, 'antigravity'] : runtimes;
@@ -145,8 +144,8 @@ export function validateAnswers(raw, label, detected = NOTHING_DETECTED) {
   const packs = raw.packs === undefined ? [] : raw.packs;
   const problem = packProblem(packs, webInterface);
   if (problem !== undefined) throw refusal(label, 'packs', problem.cause, problem.found);
-  const answers = /** @type {{ version: 1, runtimes: readonly string[], board: typeof board, greptile: boolean, gemini: boolean, directDocs: boolean, docSweep: boolean, herdr: boolean, docsSite: string, waitForOwner: string, planApproval: boolean, userInterface: boolean, webInterface: boolean, codingStandards: string, testingStrategy: string, given: readonly string[], coordinator?: string, crossFamilyReview?: boolean, designSystem?: string, packs?: readonly string[] }} */ ({
-    version: 1, runtimes, board, greptile, gemini, directDocs, docSweep, herdr, docsSite,
+  const answers = /** @type {{ version: 1, runtimes: readonly string[], board: typeof board, greptile: boolean, gemini: boolean, directDocs: boolean, herdr: boolean, docsSite: string, waitForOwner: string, planApproval: boolean, userInterface: boolean, webInterface: boolean, codingStandards: string, testingStrategy: string, given: readonly string[], coordinator?: string, crossFamilyReview?: boolean, designSystem?: string, packs?: readonly string[] }} */ ({
+    version: 1, runtimes, board, greptile, gemini, directDocs, herdr, docsSite,
     waitForOwner: raw.waitForOwner ?? 'on-screen', planApproval: raw.planApproval ?? false,
     userInterface, webInterface, codingStandards, testingStrategy, given,
   });
@@ -187,7 +186,6 @@ const HERDR_QUESTION = 'Herdr is highly recommended: it gives you a coordinator 
 const WAIT_QUESTION = 'When should finished work wait for your yes? always: every finished card waits; on-screen: a card waits when its change shows on screen, and merges on its evidence otherwise; never: a card merges on its evidence, recorded as when-needed. In every choice a card still waits when one of the risky-case wait reasons holds. Herdr jobs do not follow this setting yet: a Herdr job for a Ready card merges on its evidence unless its card carries the show-me-first marker. (always/on-screen/never, Enter for on-screen)';
 const WAIT_CHOICES = new Map([['always', 'always'], ['on-screen', 'on-screen'], ['never', 'when-needed']]);
 const DOCS_SITE_CHOICES = new Map([['yes', 'local'], ['no', 'off']]);
-const DOC_SWEEP_QUESTION = 'Turn on the weekly docs check, the documentation sweep? Yes installs the sweep-scope check and its parser packages, the documentation standard, the sweep and day-after triage manuals and the documentation format pages; the two routines run only once you create them as cloud routines on your Claude account. No leaves all of it out. (yes/no, Enter for yes)';
 const OWNER_KINDS = new Map([['personal', 'user'], ['organisation', 'organization'], ['organization', 'organization']]);
 const TOOLS = [...RUNTIMES, 'gemini'];
 
@@ -286,7 +284,6 @@ export async function askAnswers(ask, detected = NOTHING_DETECTED, packs = []) {
     board.project = /^\d+$/.test(reply) ? Number(reply) : reply;
   }
   const docsSite = await askChoice(ask, "Turn on the docs website, which renders this repository's documents as one site you build and open on your machine? (yes/no, Enter for yes)", DOCS_SITE_CHOICES, 'local');
-  const docSweep = await askChoice(ask, DOC_SWEEP_QUESTION, YES_NO, true);
   const greptile = await askChoice(ask, 'Turn on the Greptile external review add-on? The repository must be connected in the Greptile dashboard first. (yes/no, Enter for no)', YES_NO, false);
   const directDocs = await askChoice(ask, `${DIRECT_DOCS_DISCLOSURE} Install the default documentation gate? (yes/no)`, YES_NO);
   const userInterface = await askChoice(ask, 'Does the project have a user interface? (yes/no)', YES_NO);
@@ -300,7 +297,6 @@ export async function askAnswers(ask, detected = NOTHING_DETECTED, packs = []) {
     board,
     greptile,
     directDocs,
-    docSweep,
     herdr,
     coordinator,
     docsSite,

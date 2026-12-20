@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util';
 import { activate, capture, parseRows } from './activation.mjs';
 import { MANIFEST_PATH, gitEnvironment, honoursFileModes, isGithubRepository, parseManifest, regionText, renderSeat, replaceRegion } from '../../src/scripts/lib/factory-sync.mjs';
-import { CANONICAL, listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
+import { CANONICAL, listReleases, loadRelease, quote, releaseOmitsSweep, requireReleaseRepository, SWEEP_OMISSIONS, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
 import { MANUAL_LIMIT } from '../../src/scripts/lib/repository-shape.mjs';
 import { checkContained, DOCS_SITE_WORKFLOW, isRecord, leftOutCause, readSettingsFile, SETTINGS_PATH } from '../../src/scripts/lib/runtimes.mjs';
 import { blankFencedBlocks } from './doc-lint.mjs';
@@ -108,17 +108,21 @@ function settingsValue(held) {
   return { ...values, overrides, raw: text === undefined ? undefined : JSON.parse(text) };
 }
 // The committed settings alone may still hold the retired workflowGuides key: it proves which guides the release being
-// replaced left out. The working copy goes through settingsValue, which refuses the key.
-function committedSettingsValue(held) {
+// replaced left out. The working copy goes through settingsValue, which refuses the key. The retired docSweep key,
+// which every reader ignores, is read through releaseOmitsSweep alone, to prove which paths the verified `previous`
+// release left out.
+function committedSettingsValue(held, previous) {
   let raw;
   try { raw = held && JSON.parse(held.data.toString('utf8')); } catch { /* settingsValue gives the invalid-JSON refusal */ }
-  if (!isRecord(raw) || !Object.hasOwn(raw, 'workflowGuides')) return { ...settingsValue(held), guidesOmitted: false };
+  const sweepOmitted = releaseOmitsSweep(raw, previous.manifest);
+  if (!isRecord(raw) || !Object.hasOwn(raw, 'workflowGuides')) return { ...settingsValue(held), guidesOmitted: false, sweepOmitted };
   const { workflowGuides, ...rest } = raw;
   if (typeof workflowGuides !== 'boolean') throw new Error(`${SETTINGS_PATH}: committed workflowGuides: must be true or false; found ${JSON.stringify(workflowGuides)}`);
   const { seats: overrides, ...values } = parseSettings(JSON.stringify(rest), SETTINGS_PATH);
-  return { ...values, overrides, raw: rest, guidesOmitted: workflowGuides === false };
+  return { ...values, overrides, raw: rest, guidesOmitted: workflowGuides === false, sweepOmitted };
 }
-// The settings leftOutCause (runtimes.mjs) reads to choose a tree's shared files; an update applies a change to these,
+// The settings leftOutCause (runtimes.mjs) reads to choose a tree's shared files, except the retired docSweep, which
+// releaseOmitsSweep (fabraik-release.mjs) reads alone for the predecessor omission; an update applies a change to these,
 // HEAD's values proving the installed files and the working file's values choosing the new ones.
 const SELECTION_KEYS = ['runtimes', 'greptile', 'herdr', 'docSweep', 'docsSite'];
 // Paths an older release left out under a rule the current omission rules no longer name. Where the requested release
@@ -146,7 +150,7 @@ function rendered(release, settings, remedy) {
   const files = new Map(); const defaults = new Map();
   for (const path of settings.overrides.keys()) if (!release.manifest.entries.some((entry) => entry.path === path && !('region' in entry))) throw new Error(`${SETTINGS_PATH}: release does not share ${path}; ${remedy}`);
   for (const entry of release.manifest.entries) {
-    if (leftOutCause(settings, entry.path) || (settings.guidesOmitted && isWorkflowGuidePath(entry.path))) continue;
+    if (leftOutCause(settings, entry.path) || (settings.guidesOmitted && isWorkflowGuidePath(entry.path)) || (settings.sweepOmitted && SWEEP_OMISSIONS.includes(entry.path))) continue;
     const shared = release.files.get(entry.path);
     const values = settings.overrides.get(entry.path);
     const seat = values ? renderSeat(entry.path, shared, values) : undefined;
@@ -354,7 +358,7 @@ export function planUpdate({ target, previous, next, expectedManifest }) {
   const manifestHead = committed(root, MANIFEST_PATH);
   if (!manifestHead?.data.equals(localHeld.data)) throw new Error('manifest disk bytes differ from HEAD; restore or commit the verified installed manifest and retry');
   const oldHeld = committed(root, SETTINGS_PATH); const currentHeld = capture(root, SETTINGS_PATH);
-  const old = { ...committedSettingsValue(oldHeld), held: oldHeld }; const current = { ...settingsValue(currentHeld), held: currentHeld };
+  const old = { ...committedSettingsValue(oldHeld, previous), held: oldHeld }; const current = { ...settingsValue(currentHeld), held: currentHeld };
   settingsChange(root, old, current, next);
   const previousPaths = new Set(previous.manifest.entries.map(({ path }) => path));
   const nextPaths = new Set(next.manifest.entries.map(({ path }) => path));

@@ -214,14 +214,7 @@ spec, the cards and their acceptance criteria, the plan, the commits and the rec
   that makes the code hard to test or to navigate. It explains each candidate and recommends one, and the owner chooses
   which to explore. Nothing schedules it. [The `diagnosing-bugs` skill](../.agents/skills/diagnosing-bugs/SKILL.md)
   recommends it when a bug has no good place for a test, or its cause is architectural.
-- **Documentation.** Where a repository runs them, the weekly documentation sweep, which `docs/DOC-SWEEP.md` runs by,
-  repairs explanations of behaviour the repository already has. It edits only existing documents its manual permits, and
-  never creates, deletes or moves a file, designs or decides. Its day-after triage, which `docs/SWEEP-TRIAGE.md` runs
-  by, gives each finding the sweep reported one verdict: already covered, fixed, or a card. Each may merge its own pull
-  request with no review line and no person reading it first, but only under the sweep manual's landing rule. The rule
-  needs the run's own pushed head, with the required `test` and `sweep-scope` checks passed on it, and `main` unmoved
-  since the run's base. It also needs the run's branch prefix, so that the `sweep-scope` check judged the diff instead
-  of skipping it. Otherwise the pull request stays open. The `sweep-scope` check holds their branches to scope. The
+- **Documentation.** The
   weekly retro, where it runs, files proposal cards and changes nothing else, as [The
   board](AI-WORKFLOW-board.md#proposals-from-the-weekly-retro) explains.
 
@@ -291,8 +284,7 @@ highest-consequence invariants and its own answers to the two review questions.
 Every pull request the `resume` skill delivers carries exactly one review line. The line makes the review that ran
 before the pull request opened readable on GitHub. The Review section of [the pull request
 template](../.github/pull_request_template.md) specifies its format. Any tool that writes or parses the line follows
-it, in any repository, and a tool that disagrees with it is the defect. Where they run, the documentation sweep and its
-day-after triage run no review before their pull requests open, so they carry no line.
+it, in any repository, and a tool that disagrees with it is the defect.
 
 The line sits in the Review section of a pull request body with five sections. The session writes the body with the
 vendored `pr` skill. The body leads with what the owner decides on, and three collapsed parts keep the full supporting

@@ -138,7 +138,7 @@ approval gates.
 
 ## When a release needs a setting
 
-A release can require explicit values for `runtimes`, `greptile`, `docSweep` or `planApproval`.
+A release can require explicit values for `runtimes`, `greptile` or `planApproval`.
 `crossFamilyReview` is never a required setting, so an update never asks for it or writes it. Update prints the
 decisions before the questions on every attempt.
 
@@ -159,7 +159,7 @@ settings file is absent, it also names the required `"version": 1` and `"seats":
 to `.agents/factory-settings.json`, leave them **uncommitted**, and run the same update again.
 
 Seat overrides and every other existing value must remain semantically unchanged. The one exception is a `runtimes`,
-`greptile`, `herdr`, `docSweep` or `docsSite` change made as
+`greptile`, `herdr` or `docsSite` change made as
 [Settings chosen at install](#settings-chosen-at-install) says.
 Besides those, you may add only keys the next release requires and committed settings lack. A new settings file may
 also add that required structure. After success, review and commit the settings and update together.
@@ -260,10 +260,10 @@ activation route in [the settings reference](INSTALL-SETTINGS-REFERENCE.md), and
 
 ## Settings chosen at install
 
-You choose the runtimes, the Greptile add-on, the Herdr add-on, the documentation sweep and the docs site at install. You can change them later through an update to a release that supports the selection.
+You choose the runtimes, the Greptile add-on, the Herdr add-on and the docs site at install. You can change them later through an update to a release that supports the selection.
 
 1. Commit the installed baseline, as for any update.
-2. Change `runtimes`, `greptile`, `herdr`, `docSweep` or `docsSite` in
+2. Change `runtimes`, `greptile`, `herdr` or `docsSite` in
    `.agents/factory-settings.json` and leave the change uncommitted.
 3. Follow [Run the update](#run-the-update) with the tag. It verifies the installed files against your committed
    settings and the trusted installed release. It then writes the shared files the new value selects and removes those it leaves out. Each write
@@ -289,30 +289,6 @@ Other project-file changes and GitHub settings follow by hand:
   on, follow [the bundled activation rule](../.agents/skills/shared-files/SKILL.md#guard-and-capability-activation) and
   [Set runtime permissions and trust](INSTALL-RUNTIME-TRUST.md). Turning one off removes its hooks and permission
   settings, so stop using it in the repository.
-- **The sweep turned on.** Merge the update into `main` first, with the manuals, the parser packages and the
-  `security review` row this item describes. The `sweep-scope` check runs from the workflow on `main`, so the update's
-  own pull request cannot report it. Only then require `sweep-scope`, as
-  [Branch rulesets](../.agents/skills/shared-files/SKILL.md#branch-rulesets) says, and create the routines.
-
-  Before creating either routine, edit the `security review` row of the Surfaces table in your `AGENTS.md`. Name in it
-  the two manuals' scope table, landing rule, stop rules and permitted-actions lists. An install with the sweep off
-  leaves them out of that row, and no update writes it.
-
-  Create only a missing manual from the distribution's template: `scripts/lib/init-doc-sweep.md` for
-  `docs/DOC-SWEEP.md` and `scripts/lib/init-sweep-triage.md` for `docs/SWEEP-TRIAGE.md`. A manual you kept is yours.
-  Keep it, compare it with its template and take any change deliberately. Keep its table headed
-  "| May edit | Never edit |", which the `sweep-scope` check reads from the base commit. Then add the parser packages
-  and take the steps [the documentation sweep add-on](INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on)
-  lists. The installed contract test fails until both manuals exist.
-- **The sweep turned off.** First delete both routines, so neither opens a pull request that no check judges. Then
-  merge the update and at once retire the `sweep-scope` requirement. Until the update merges, the workflow on `main`
-  still reports the check. Once it is gone, no pull request reports it, so a ruleset that still requires it blocks
-  every merge until you retire it.
-
-  Removing a required check loosens a ruleset, so it waits for the owner's explicit sign-off. Remove only
-  `sweep-scope`, then confirm both rulesets, as
-  [Branch rulesets](../.agents/skills/shared-files/SKILL.md#branch-rulesets) says. Record the documentation routines row of
-  `.agents/REPOSITORY.md` as inactive. The manuals, format pages and parser packages stay yours to keep or delete.
 - **The Greptile add-on turned on.** Connect the repository in Greptile's own dashboard first, as at install.
 - **The Greptile add-on turned off.** Disconnect the repository in Greptile's own dashboard before you merge the
   update. The update removes the reviewer's configuration that keeps Greptile to the reviews a session requests.
@@ -332,6 +308,39 @@ Other project-file changes and GitHub settings follow by hand:
   The Herdr core service unit that the `herdr-setup` skill saved stays its owner's to keep or remove. A
   Herdr core already running keeps running, past logout too, until you stop it. The unit stays enabled until you
   disable it.
+
+### Retire the documentation sweep
+
+This release removes the documentation sweep and its day-after triage. A settings file that still holds
+`docSweep`, true or false, passes the update and `fabraik check`, which ignore it; keep it until the update has
+merged, then delete it in a commit of its own if you like. The update removes the six `sweep-scope` files and adds
+`docs/DOCUMENTATION-STANDARD.md` where the sweep was off. Before the update, delete the sweep and triage routines,
+let any running one finish, and merge or close every open pull request from a `docs-sweep/` or `docs-triage/`
+branch. Then, where a ruleset requires `sweep-scope`, remove that entry and only it, with the owner's sign-off, as
+[Remove the sweep-scope requirement](#remove-the-sweep-scope-requirement) says, before the update's pull request
+merges or enters a merge queue. In the update's pull request, where docs/DOC-SWEEP.md or docs/SWEEP-TRIAGE.md is
+present, save any text you want to keep elsewhere, then delete them, their rows in `docs/README.md` and their names in
+the `security review` row of your `AGENTS.md`, and remove every other reference to them or to the removed files;
+`npm run lint:docs` names any left. Complete or delete any of docs/ARCHITECTURE.md, docs/TOURS.md and
+docs/DIAGRAMS.md that still holds its starter marker, since `fabraik check` now reports one wherever it exists.
+For a page you delete, also delete its row in `docs/README.md` and every other link to it; `npm run lint:docs` names any left.
+Record the documentation routines row of `.agents/REPOSITORY.md` with only the routines still scheduled. On each
+machine whose Herdr queue panel reads the repository, install the panel from this release before the update, as
+[Install the queue panel](INSTALL-QUEUE-PANEL.md) says; an older panel refuses the updated repository's settings.
+
+#### Remove the sweep-scope requirement
+
+Removing a required check loosens a ruleset, so it waits for the owner's explicit sign-off. The entry to remove is
+`{ "context": "sweep-scope", "integration_id": 15368 }` in the required checks of `main: required checks`.
+
+1. Read that ruleset with `gh api "repos/{owner}/{repo}/rulesets/{{RULESET_ID}}"`, `{{RULESET_ID}}` being its `id` from
+   `gh api "repos/{owner}/{repo}/rulesets"`, and keep what it prints.
+2. Send back its name, target, enforcement, conditions, bypass list and rules exactly as that read shows them, with
+   only the `sweep-scope` entry removed, through
+   `gh api --method PUT "repos/{owner}/{repo}/rulesets/{{RULESET_ID}}" --input -`: a field left out of what you send
+   may be lost.
+3. Read the ruleset again; its name, target, enforcement, conditions, bypass list and rules must match the earlier
+   read except for that entry. Then read `main: no force-push or deletion` the same way and confirm it is unchanged.
 
 ### Change the workflow guide selection
 

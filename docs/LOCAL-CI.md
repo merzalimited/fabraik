@@ -65,7 +65,7 @@ start no Windows runner; a merge group always reports `windows=true`.
 | `mac` | All of `self-hosted`, `macOS`, `ARM64`, `fabraik-mac-macos` | Requires the matching Mac runner |
 | Anything else, including case changes or whitespace | None | `reach` fails with the accepted values |
 
-Windows and macOS values remain case-sensitive. Documentation deployment and sweep-scope stay hosted; these variables
+Windows and macOS values remain case-sensitive. Documentation deployment stays hosted; these variables
 change only the test workflow's routes. A release never changes `WINDOWS_TEST_RUNNER`. It certifies its release commit
 on hosted Windows through the manual [release candidate workflow](../.github/workflows/release-candidate-windows.yml),
 which reads no repository variable. [The release step](INSTALL-RELEASE-REFERENCE.md#release-notes-template) owns that
@@ -110,23 +110,18 @@ personal runner labels, job conclusions and the successful Windows hook step for
    Fine-grained tokens need repository **Administration** write for `PUT` and read for `GET`.
    [GitHub Actions repository settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository) ·
    [GitHub fork approval endpoint](https://docs.github.com/en/rest/actions/permissions#get-fork-pr-contributor-approval-permissions-for-a-repository)
-3. Verify that the effective Actions event policy permits the `pull_request_target` event that starts
-   [sweep-scope](../.github/workflows/sweep-scope.yml). GitHub's default policy can block this event in a public
-   repository without an applicable policy. Resolve any required policy change through separate authorization and
-   review before cutover. [GitHub event policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)
-4. Open a draft and confirm that `ci-control-no-test` runs on hosted Linux and that no `test` check appears.
+3. Open a draft and confirm that `ci-control-no-test` runs on hosted Linux and that no `test` check appears.
    Use a documentation-only ready pull request against `main` that changes only a path on the Windows skip list,
    such as this manual. Confirm that both `installed_windows_shard_*` jobs are skipped and `test` succeeds.
-5. Use a real first-time contributor's ready fork pull request with a harmless change under `scripts/lib/`.
+4. Use a real first-time contributor's ready fork pull request with a harmless change under `scripts/lib/`.
    Keep the workflow files and test commands intact. Record the `tests` approval hold before any job in that
    workflow executes. Have a maintainer with write access inspect the change and record their approval of the run.
    Confirm that both `installed_windows_shard_*` jobs succeed and that the **Run the hook tests** step of `installed_windows_shard_2` succeeds.
    [GitHub fork approval procedure](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
-6. Record the pull request and run links, exact head, base and tested merge revisions, and each job conclusion.
+5. Record the pull request and run links, exact head, base and tested merge revisions, and each job conclusion.
    Read the actual labels and images for every executed job and confirm they are GitHub-hosted. Require a successful
-   `test` on both ready probes. Confirm GitHub's branch rules accept the matching contexts `test` and `sweep-scope`.
-   An expected job skip, such as `sweep-scope` on an ordinary branch, counts only if GitHub accepts it for the tested
-   revision. Verify that the effective protected merge path requires a trusted maintainer's review of changes to
+   `test` on both ready probes. Confirm GitHub's branch rules accept the matching context `test`.
+   Verify that the effective protected merge path requires a trusted maintainer's review of changes to
    the required workflow and its coverage contract. An independently trusted control may provide the same
    protection. Confirm that the review or control applies to the exact revision being merged. A GitHub Actions
    context name or a successful probe alone cannot show that an edited workflow preserves the Linux, macOS and
@@ -149,23 +144,18 @@ probe passes. [Queue delivery card #1332](https://github.com/zaingulel/fabraik/i
    **Build concurrency** of two (`max_entries_to_build: 2`).
    [Effective branch rules](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch) ·
    [GitHub merge queue settings](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#managing-a-merge-queue)
-2. Read back the effective required contexts `test` and `sweep-scope`, each restricted to the trusted GitHub Actions
+2. Read back the effective required context `test`, restricted to the trusted GitHub Actions
    App, integration 15368. Match that source to the actual check runs. Verify the trusted review protection from
    the public route check and record the workflow revisions it covers.
    [Required check sources](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging)
 3. Prepare two eligible, reviewed job pull requests. Use a hook-reaching change in one to exercise Windows.
-   Before either enqueues, record each exact reviewed head and both accepted pull request checks. Verify
-   `sweep-scope` came from the trusted `main` workflow on `pull_request_target`. Record its accepted skip for an
-   ordinary job branch. When it runs for a sweep or triage branch, verify that the guard executes base code and
-   reads the exact pull request head as data. Keep this evidence separate from the later group skip.
-   [GitHub workflow source and security](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)
+   Before either enqueues, record each exact reviewed head and both accepted pull request checks.
 4. Submit both through [the native queue procedure](../.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue)
    without a local reservation. Retain both job worklogs showing how the jobs submitted. Record a GitHub
    observation showing both entry IDs live at the same time. Retain both issued admission receipts alongside their
    GitHub entry IDs. Match each entry to its pull request, reviewed head and GitHub timeline addition event. Record
    both distinct synthetic group revisions and their `merge_group` runs. For each group, require
-   an accepted `test` and an accepted, runner-free `sweep-scope` skip
-   on that group's revision. Record run and job links and conclusions for every job; record actual runner labels and images for each
+   an accepted `test` on that group's revision. Record run and job links and conclusions for every job; record actual runner labels and images for each
    job that ran, which on `suites=inert` or `suites=notes` are `reach`, `docs_check` and `test`, with every shard job's conclusion `skipped`,
    and on `suites=full` are `reach`, all eight shard jobs and `test`, a merge group on `suites=full` always running both
    Windows shards; require GitHub-hosted runners for all executed jobs and retain the successful Windows hook step on the group that reaches it.
@@ -179,7 +169,7 @@ probe passes. [Queue delivery card #1332](https://github.com/zaingulel/fabraik/i
    trusted base code. Record the failing Windows run, the failed `test`, and the timeline reason and exact-entry
    status confirming eviction. Verify the failed pull request stays unmerged and has no replacement entry or
    automatic resubmission. Confirm GitHub rebuilds the successor without the failed changes. Require the rebuilt
-   group's own accepted `test` and `sweep-scope` before recording the successor's exact squash merge. Verify its
+   group's own accepted `test` before recording the successor's exact squash merge. Verify its
    landed change excludes the failed predecessor.
    [GitHub removal reasons](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request-with-a-merge-queue#understanding-why-your-pull-request-was-removed-from-the-merge-queue)
 
@@ -956,7 +946,7 @@ Complete the [public route proof](#prove-the-public-route) before retiring priva
 commands while the private repository is still delivering work. Stop on any failed, incomplete or unknown readback.
 
 1. Close private intake and finish outstanding delivery and workflow runs. Record the final private ready pull
-   request's exact head, successful `test` and accepted `sweep-scope`. Record complete reads of the private delivery
+   request's exact head, successful `test`. Record complete reads of the private delivery
    queue, open pull requests and workflow runs. Require zero pending private work and no incomplete run.
 2. Read every page of runner registrations. Record the status and busy flag for registrations with each of
    `fabraik-laptop-linux`, `fabraik-laptop-windows` and `fabraik-mac-macos`. Require zero busy runners.

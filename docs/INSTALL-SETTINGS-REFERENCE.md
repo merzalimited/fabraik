@@ -44,7 +44,6 @@ passes over it, and the pull request's own required check judges it.
 | `greptile` | `true` or `false` | Off | Installs the external review add-on |
 | `herdr` | `true` or `false` | Off | Installs the Herdr add-on, which runs the repository's work in a terminal app |
 | `deliveryLane` | `true` or `false` | On | Keeps coordinated Herdr jobs delivering one at a time through the local delivery reservation. With `false`, a job delivers through GitHub's native squash merge queue without it once GitHub confirms that queue on `main`; an active queue without `false` holds delivery. Set it only once the installed release knows the key. See [Choose the delivery route](../.agents/skills/resume/references/herdr-job.md#choose-the-delivery-route) |
-| `docSweep` | `true` or `false` | On. An install from an answers file that leaves the key out on a GitHub board leaves it on, writing `true` into a settings file it creates and keeping a held one that has no key | Keeps the documentation sweep's files installed. An install writes them where the sweep is on, a release update writes or removes them to match, and the contract test requires them where it is on and refuses them where it is off. The sweep's two manuals and three format pages are the project's own once written, and no update writes or removes them; [the documentation sweep add-on](INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on) lists every file |
 | `docsSite` | `"off"`, `"local"` or `"online"` | `"off"` | Installs the docs site's folder at `local`, and also its build workflow at `online`, which keeps the finished site as a build output the repository publishes itself |
 | `crossFamilyReview` | `true`, and only where both runtimes run, as they do when `runtimes` is left out | No cross-family review is authorized | Records the owner's authorization of a review by the other runtime's seat. The session reads it from the fetched `main`; an install reports its state. No update or check acts on it |
 | `waitForOwner` | `"always"`, `"on-screen"` or `"when-needed"` | `always` when the file or the key is missing | Sets when finished work waits for the owner. The session reads it from the fetched `main`; the launcher, the Herdr coordinator and every board check also read it. At `always` every finished card waits for the owner and a run takes no card; at `on-screen` or `when-needed` a run takes `Ready` cards. A job a Herdr coordinator starts ignores it. An update never asks for it and never writes it |
@@ -55,6 +54,7 @@ passes over it, and the pull request's own required check judges it.
 | `autoReviewFallback` | `true` or `false` | Off unless the file holds `"autoReviewFallback": true` | Read on this repository's fetched `main` only; a Home job never takes it. Where it holds with `crossFamilyReview` and both runtimes, a Claude-built `code`-tier job takes a confirmed Codex reviewer-charter refusal's Claude Code stand-in without asking and declares `cause=setting-approved`; every other non-outage refusal, a Home job and the `sign-off` tier still ask the owner, and an evidenced quota, login or service outage keeps its own fallback route. Turning it on is past Tier 2, and an update changes no byte for it |
 | `claudeReviewFallback` | An object with `runtime` (`"antigravity"`) and `model` (one of `claude-opus-5-5-low`, `claude-opus-5-5-medium`, `claude-opus-5-5-high`, `claude-sonnet-5-5-low`, `claude-sonnet-5-5-medium`, `claude-sonnet-5-5-high`) | Off (no Claude review fallback) | Read on fetched `main`; names the Antigravity Claude model the Claude review seats fall back to on Codex-built jobs |
 
+`docSweep` is retired: a file holding it, true or false, is accepted and the key ignored.
 `preApprovedRun` is retired: the settings check refuses a file that holds it, naming the key, so remove it.
 `productManager` is retired with the product manager run. The settings check refuses a file that holds it and says to
 remove it; a pre-approved run builds from `Ready`.
@@ -136,7 +136,7 @@ The order is the draft, `git fetch origin`, the owner's `approve-settings`, `gh 
 the merge. A change to `waitForOwner` in a repository with `herdr` on also prints that Herdr jobs ignore it and keep their
 `show-me-first` hold.
 
-In an adopter, `runtimes`, `herdr`, `greptile`, `docSweep` and `docsSite` also install or remove files. For them `pull`
+In an adopter, `runtimes`, `herdr`, `greptile` and `docsSite` also install or remove files. For them `pull`
 opens the draft with only the settings change, prints no approval command and says to follow "Settings chosen at install"
 in [Update an install](INSTALL-UPDATE.md#settings-chosen-at-install) on the branch before CI can pass, then to approve
 the head that results. The canonical repository's required checks have not been run against each of these keys, so this

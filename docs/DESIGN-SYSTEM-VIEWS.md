@@ -890,7 +890,7 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
 - The Add-ons card is a `raised` card outlined in `border`, of 10 radius, and never saves to main: its changes go in one
   pull request. It holds, in order:
   - a fact grid of the values main holds, never the draft, each label `muted` in a 166 wide column: Runtimes ("Claude
-    Code, Codex"), Herdr, Greptile, Docs sweep, Docs site ("Off", "Local" or "Online") and Cross-family review, the
+    Code, Codex"), Herdr, Greptile, Docs site ("Off", "Local" or "Online") and Cross-family review, the
     others "On" or "Off";
   - the pull lines the add-ons hold, each a part of its own as a group's are, then, in the card's foot on `popover`, at
     rest an outlined "Open pull request", named "Open pull request, choose add-on changes", with "Choose the changes first. Nothing opens until you confirm."

@@ -125,10 +125,6 @@ const STANDARDS = [
 const DESIGN_SYSTEM_PATH = STANDARDS[2].path;
 const STARTER = 'starter';
 
-// Customer copies of Fabraik's own two manuals: a repair to either manual is judged for its template in the same job.
-const SWEEP_TEMPLATES = [{ path: 'docs/DOC-SWEEP.md', template: 'scripts/lib/init-doc-sweep.md' }, { path: 'docs/SWEEP-TRIAGE.md', template: 'scripts/lib/init-sweep-triage.md' }];
-// The documents written only where the answers turn the documentation sweep on.
-const SWEEP_DOCUMENTS = [...SWEEP_TEMPLATES.map(({ path }) => path), ...FORMAT_PAGES];
 // The page of each pack the answers select, copied whole from its template.
 const packPath = (name) => `docs/packs/${name}.md`;
 const PACK_PAGES = PACKS.map(({ name }) => packPath(name));
@@ -136,7 +132,7 @@ const packPages = (answers) => (answers.packs ?? []).map((name) => ({ path: pack
 
 export const CUSTOMER_PATHS = [
   PROFILE_PATH, GLOSSARY_PATH, INDEX_PATH, ...STANDARDS.map((document) => document.path), TRACKER_PATH, BOARD_CONFIG_PATH, PACKAGE_PATH,
-  WORKFLOW_PATH, IGNORE_PATH, ATTRIBUTES_PATH, BROWSER_RULE_PATH, CODEX_CONFIG_PATH, DIRECT_DOCS_GATE, DIRECT_DOCS_HELPER, LANE_POLICY_PATH, ...SWEEP_DOCUMENTS, ...PACK_PAGES,
+  WORKFLOW_PATH, IGNORE_PATH, ATTRIBUTES_PATH, BROWSER_RULE_PATH, CODEX_CONFIG_PATH, DIRECT_DOCS_GATE, DIRECT_DOCS_HELPER, LANE_POLICY_PATH, ...FORMAT_PAGES, ...PACK_PAGES,
 ];
 
 const PROJECT_NUMBER = /^[1-9]\d*$/;
@@ -269,7 +265,7 @@ const sharedSection = (read) => regionText(read(sourcePath(MANUAL)).toString('ut
 // is merged from, so a write is held against the file it was built from.
 function plannedManual(read, target, answers) {
   const prior = capture(target, MANUAL);
-  return { ...insertSharedRegion(prior?.data.toString('utf8'), sharedSection(read), manualTail(answers), answers.board.repository), prior };
+  return { ...insertSharedRegion(prior?.data.toString('utf8'), sharedSection(read), manualTail(), answers.board.repository), prior };
 }
 
 // The paths the answers name as documents the target already holds.
@@ -278,14 +274,13 @@ const linkedDocuments = (answers) => STANDARDS.map(({ key }) => answers[key]).fi
 // Steps 1 and 2: the paths nothing later may read or plan a write at. A parent folder that is a link would take a
 // write away from its path, possibly outside the repository; verifyManifest reports a shared file beneath one as
 // missing, which would plan that write. A link standing at the path itself would do the same to a file written
-// there, and verifyManifest refuses one at a shared path. A sweep-off install judges nothing at the sweep documents;
-// a Claude-only install does not inspect the owner Codex config, and only the pages of the selected packs are judged.
+// there, and verifyManifest refuses one at a shared path. A Claude-only install does not inspect the owner Codex config,
+// and only the pages of the selected packs are judged.
 function blockedPaths(target, manifest, answers, refusals) {
   const blocked = new Set();
   const selectedPages = packPages(answers).map(({ path }) => path);
   const customerPaths = CUSTOMER_PATHS.filter((path) =>
-    (answers.docSweep || !SWEEP_DOCUMENTS.includes(path)) && (path !== CODEX_CONFIG_PATH || answers.runtimes.includes('codex'))
-    && (!PACK_PAGES.includes(path) || selectedPages.includes(path)));
+    (path !== CODEX_CONFIG_PATH || answers.runtimes.includes('codex')) && (!PACK_PAGES.includes(path) || selectedPages.includes(path)));
   const writable = [...sharedEntries(manifest).map((entry) => entry.path), MANUAL, MANIFEST_PATH, SETTINGS_PATH, ...CARRIED_PATHS, ...customerPaths];
   for (const path of new Set([...writable, ...linkedDocuments(answers)])) {
     try {
@@ -336,7 +331,7 @@ function judgeSettings(text, unread, answers, installed, blocked, refusals) {
     if (unread !== undefined) throw unread;
     if (text === undefined) return false;
     const { seats } = parseSettings(text, SETTINGS_PATH);
-    const { settings, runtimes, greptile, herdr, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, supplementalReviewer } = readSettingsHeader(text, SETTINGS_PATH);
+    const { settings, runtimes, greptile, herdr, docsSite, crossFamilyReview, waitForOwner, coordinator, supplementalReviewer } = readSettingsHeader(text, SETTINGS_PATH);
     const way = 'An existing settings file is the record and is never rewritten: change it or the answer and run again.';
     const gives = (key) => answers.given.includes(key);
     const differs = (key, held, given, shown) => {
@@ -357,9 +352,6 @@ function judgeSettings(text, unread, answers, installed, blocked, refusals) {
     const given = answers.crossFamilyReview === true;
     if (gives('crossFamilyReview') && crossFamilyReview !== given) {
       refusals.push(`${SETTINGS_PATH}: it ${crossFamilyReview ? 'records' : 'does not record'} the authorization of cross-family review, and the answers ${given ? 'give' : 'do not give'} it. ${way}`);
-    }
-    if (gives('docSweep') && docSweep !== answers.docSweep) {
-      refusals.push(`${SETTINGS_PATH}: it turns the documentation sweep ${docSweep ? 'on' : 'off'}, and the answers turn it ${answers.docSweep ? 'on' : 'off'}. ${way}`);
     }
     if (gives('docsSite') && docsSite !== answers.docsSite) {
       refusals.push(`${SETTINGS_PATH}: it turns the docs site ${docsSite}, and the answers turn it ${answers.docsSite}. ${way}`);
@@ -409,7 +401,7 @@ function settledAnswers(answers, text) {
   const { crossFamilyReview, coordinator, ...rest } = answers;
   return {
     ...rest,
-    runtimes: held.runtimes, greptile: held.greptile, herdr: held.herdr, docSweep: held.docSweep, docsSite: held.docsSite,
+    runtimes: held.runtimes, greptile: held.greptile, herdr: held.herdr, docsSite: held.docsSite,
     waitForOwner: held.waitForOwner, planApproval: held.settings.planApproval === true, gemini: held.supplementalReviewer?.runtime === 'antigravity',
     ...(held.herdr ? { coordinator: held.coordinator.runtime } : {}),
     ...(held.runtimes.length > 1 ? { crossFamilyReview: held.crossFamilyReview } : {}),
@@ -532,7 +524,7 @@ function judgePackage(read, target, answers, blocked, refusals) {
   const text = blocked.has(PACKAGE_PATH) ? undefined : textAt(target, PACKAGE_PATH);
   if (text === undefined) return;
   try {
-    mergePackage(text, sourcePackage(read), answers.runtimes, answers.docSweep);
+    mergePackage(text, sourcePackage(read), answers.runtimes);
   } catch (error) {
     refusals.push(/** @type {Error} */ (error).message);
   }
@@ -716,7 +708,6 @@ const settingsMoved = (target, state) => {
 };
 
 const OWN_FILE = 'kept, it is your own file.';
-const MANUAL_NOTICE = 'kept, it is your own manual. The sweep-scope check reads its table headed "| May edit | Never edit |" from the base commit, so keep that table in it.';
 const WORKFLOW_NOTICE = 'kept, it is your own workflow. This command cannot tell whether it reports a check named test, which the deliver steps wait for on a ready pull request. Require test in a ruleset only after you have seen a check of exactly that name reported.';
 const ATTRIBUTES_NOTICE = `kept, it is your own file. This command cannot tell whether it keeps line-feed line endings for the workflow files: in an attributes file a later rule overrides an earlier one, so the default "${ATTRIBUTES_LINE}" can be missing from it or undone by another of its rules. A workflow file checked out with carriage-return line endings, as a Windows clone commonly does, stops matching its fingerprint and the installed manifest check fails. Keep that line in the file, with no rule after it that sets eol for a workflow path.`;
 
@@ -764,17 +755,14 @@ export function renderInstall({ source, manifest, target, answers, board, state,
     else whole(document.path, text);
   }
   whole(TRACKER_PATH, starterTracker(board, state.configuredBoard?.configuration));
-  if (answers.docSweep) {
-    for (const { path, template } of SWEEP_TEMPLATES) whole(path, read(template).toString('utf8'), MANUAL_NOTICE);
-    for (const { path, starter } of FORMAT_DOCUMENTS) whole(path, starter());
-  }
+  for (const { path, starter } of FORMAT_DOCUMENTS) whole(path, starter());
   for (const { path, template } of packPages(answers)) whole(path, read(template).toString('utf8'));
 
   const heldPackage = capture(target, PACKAGE_PATH);
   if (heldPackage === null) {
-    writes.push({ path: PACKAGE_PATH, data: starterPackage(sourcePackage(read), { repository: board.repository, runtimes: answers.runtimes, docSweep: answers.docSweep }) });
+    writes.push({ path: PACKAGE_PATH, data: starterPackage(sourcePackage(read), { repository: board.repository, runtimes: answers.runtimes }) });
   } else {
-    const result = mergePackage(heldPackage.data.toString('utf8'), sourcePackage(read), answers.runtimes, answers.docSweep);
+    const result = mergePackage(heldPackage.data.toString('utf8'), sourcePackage(read), answers.runtimes);
     merged(PACKAGE_PATH, heldPackage, result.text);
     kept.push(...result.kept.map((key) => packageNotice(key, manifest, answers)));
   }
@@ -851,7 +839,6 @@ const NEXT = {
   theirCheck: 'Mark the pull request ready and look for a check named `test` from your own workflow; if none is reported, add a job named `test` to it before any ruleset requires `test`.',
   rulesets: 'Only then set up the two branch rulesets and require `test`, as the `shared-files` skill says under "What a repository needs".',
   autoMerge: 'Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.',
-  sweep: 'Require the check named `sweep-scope` beside `test`, then create the documentation sweep and its day-after triage as weekly cloud routines on your Claude account, each as its manual says under "Routine configuration", and record their schedule in the documentation routines row of `.agents/REPOSITORY.md`.',
   hooks: 'Have each runtime trust the hooks.',
   labels: 'Create any missing GitHub issue-kind labels named by `KIND_LABELS` in `scripts/lib/board-config.mjs`.',
 };
@@ -880,7 +867,6 @@ function nextSteps({ pages, kept, manifest, answers, workflowCommitted, herdrLin
     workflowKept ? NEXT.theirCheck : NEXT.ourCheck,
     NEXT.rulesets,
     NEXT.autoMerge,
-    ...(answers.docSweep ? [NEXT.sweep] : []),
     NEXT.hooks,
     NEXT.labels,
     ...(pages.length > 0 ? [`Fill the starter pages: ${pages.join(', ')}.`] : []),
@@ -1210,7 +1196,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   if (problem !== undefined) log(problem);
   try {
     const blank = (path) => capture(target, path)?.data.toString('utf8').includes(STARTER_MARKER) === true;
-    const pages = starterPages(target, answers.docSweep).filter(blank);
+    const pages = starterPages(target).filter(blank);
     nextSteps({ ...installed, pages, manifest, answers, workflowCommitted: committed.status === 0, herdrLine }).forEach((step) => log(step));
     featureSummary({ settings: treeSettings(target), gate: gateWritten ? 'written' : holdsFile(target, DIRECT_DOCS_GATE) ? 'kept' : 'absent' }).forEach((line) => log(line));
   } catch (error) {

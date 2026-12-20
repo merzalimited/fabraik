@@ -2313,19 +2313,6 @@ test('ANTI-REGRESSION: a native pre-approved job publishes only its bound worktr
   });
 });
 
-// Pins the independently reviewed workflow, including its job-level branch condition.
-// Recurring cost: one file read and hash; update only after configuration review.
-test('ANTI-REGRESSION: the sweep scope workflow retains its reviewed job gate and execution configuration', {
-  skip: !SETTINGS.docSweep && 'the settings file turns the documentation sweep off',
-}, () => {
-  const workflow = readFileSync(resolve(ROOT, '.github/workflows/sweep-scope.yml'));
-  assert.equal(
-    createHash('sha256').update(workflow).digest('hex'),
-    '50f9ea144cce4e31f5644c6edb4c2bc447ed7c6e29f0f7c27a93b0548c2c2411',
-    'the sweep workflow changed: independently review its configuration before updating this fixed oracle',
-  );
-});
-
 // Independent oracle for the resume parallel-slices reference's named-worktree route: Git runs its commands verbatim. Recurring cost: one
 // disposable repository and about fifteen Git subprocesses. Remove if builders no longer run parallel slices.
 test("the resume skill's parallel-slice commands run while the job branch is checked out", () => {
@@ -2851,8 +2838,6 @@ const FIXED_PRODUCT_DOCUMENTS = [
   'docs/TESTING-STRATEGY.md',
   'docs/DESIGN-SYSTEM.md',
   'docs/ISSUE-TRACKER.md',
-  'docs/DOC-SWEEP.md',
-  'docs/SWEEP-TRIAGE.md',
   '.agents/REPOSITORY.md',
 ];
 const requiredDocuments = (settings) => FIXED_PRODUCT_DOCUMENTS.filter((path) => needNotResolveCause(settings, path) === null);
@@ -2860,19 +2845,6 @@ const requiredDocuments = (settings) => FIXED_PRODUCT_DOCUMENTS.filter((path) =>
 test('the fixed product documents exist', () => {
   const missing = requiredDocuments(SETTINGS).filter((path) => !existsSync(resolve(ROOT, path)));
   assert.deepEqual(missing, [], `the shared workflow points at these fixed product documents, which are missing: ${missing.join(', ')}`);
-});
-
-test('ANTI-REGRESSION: a tree that turns the documentation sweep off need not hold the two sweep manuals, and must still hold every other fixed product document', () => {
-  const settings = readSettingsHeader('{"version":1,"seats":{},"docSweep":false}', SETTINGS_PATH);
-  assert.deepEqual(requiredDocuments(settings), [
-    'GLOSSARY.md',
-    'docs/README.md',
-    'docs/CODING-STANDARDS.md',
-    'docs/TESTING-STRATEGY.md',
-    'docs/DESIGN-SYSTEM.md',
-    'docs/ISSUE-TRACKER.md',
-    '.agents/REPOSITORY.md',
-  ]);
 });
 
 // Runs the real prepare script in a fresh repository holding a copy of package.json. The environment drops git's
@@ -3253,6 +3225,9 @@ const ADOPTER_PATHS = {
   'scripts/doc-lint.mjs': 'the doc lint command every adopter runs',
   'scripts/lib/doc-lint.mjs': 'the doc lint core the shared citation and link scans run beside',
   'scripts/lib/doc-lint.test.mjs': 'the doc lint core\'s own test, which every adopter carries with the doc lint',
+  'docs/ARCHITECTURE.md': 'a documentation format page every install writes as a starter',
+  'docs/TOURS.md': 'a documentation format page every install writes as a starter',
+  'docs/DIAGRAMS.md': 'a documentation format page every install writes as a starter',
   '.codex/rules/playwright.rules':
     'the Codex rule that prompts before a browser run, which a repository with a web interface that runs Codex supplies',
   '.codex/config.toml':

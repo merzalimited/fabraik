@@ -5,12 +5,11 @@ import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { childSuiteCounts, installSample, runSample, runSampleGit } from './init-fixture.mjs';
 
-// The hook proof runs in the sweep-on profile, where a few tests depend on the installed profile and so are not
-// proved by the Windows manual npm suite. On Windows these and the sweep-scope tests run on their own.
+// The hook proof runs in the install profile where a few tests depend on the installed profile and so are not
+// proved by the Windows manual npm suite. On Windows these run on their own.
 /** @type {[string, string[]][]} */
 const PROFILE_TESTS = [
   ['scripts/lib/workflow-contract.test.mjs', [
-    'ANTI-REGRESSION: the sweep scope workflow retains its reviewed job gate and execution configuration',
     'the fixed product documents exist',
     'skill copies are byte-identical to their sources and no skill is a symlink',
     'no shared file names a path only this repository has',
@@ -41,7 +40,7 @@ const PNG = Buffer.concat([
 ]);
 
 test('installed Git hooks permit and refuse real commits and local pushes', async (t) => {
-  const sample = installSample(t, 'both-greptile', { docSweep: true });
+  const sample = installSample(t, 'both-greptile');
   const git = runSampleGit.bind(null, sample);
   // One read-only npm-config process per platform preserves the native cache even for direct Node runs.
   const cache = runSample(sample, 'npm', ['config', 'get', 'cache'], { env: process.env });
@@ -103,9 +102,6 @@ test('installed Git hooks permit and refuse real commits and local pushes', asyn
       assert.equal(focused.status, 0, focused.diagnostic);
       assert.equal(childSuiteCounts(focused.stdout, focused.diagnostic).pass, titles.length, focused.diagnostic);
     }
-    const sweepScope = runSample(sample, process.execPath, ['--test', '--test-reporter=tap', 'scripts/lib/sweep-scope.test.mjs']);
-    assert.equal(sweepScope.status, 0, sweepScope.diagnostic);
-    childSuiteCounts(sweepScope.stdout, sweepScope.diagnostic);
   }
   const pushed = runSample(sample, 'git', ['push', 'origin', 'HEAD:refs/heads/main']);
   assert.equal(pushed.status, 0, pushed.diagnostic);

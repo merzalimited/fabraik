@@ -76,7 +76,7 @@ exactly these fields, each required except `adoptable`, which format 2 requires 
 | `tag` | String | The exact requested release tag |
 | `renderer` | Number | `1`, the running distribution's seat-rendering contract |
 | `decisions` | Array of strings | An array of nonblank strings, shown before setup questions |
-| `requiredSettings` | Array of strings | An array of distinct names from `runtimes`, `greptile`, `docSweep`, `planApproval`; the notes' front matter supplies it |
+| `requiredSettings` | Array of strings | An array of distinct names from `runtimes`, `greptile`, `planApproval`; the notes' front matter supplies it |
 | `adoptable` | Array of strings | Format 2 only: this release's own adoptable entries, which the notes' front matter supplies, empty where the release adds none; the reader checks only that each is a nonblank string |
 | `manifest` | Object | Exactly `{ "canonical": ..., "entries": [...] }`, with the requested supported repository identity |
 | `files` | Array of objects | Exactly one `{ "path": ..., "base64": ... }` per manifest entry; base64 must be canonical and decode to bytes with the entry's fingerprint |
@@ -160,7 +160,7 @@ The build reads only the front matter: the lines between a first line `---` and 
 7. The front matter holds a key besides `fabraikRelease`.
 8. `fabraikRelease` does not hold exactly `decisions`, `requiredSettings` and `adoptable`.
 9. `decisions` is not a list of at least one nonblank string.
-10. `requiredSettings` does not list distinct names from `runtimes`, `greptile`, `docSweep`, `planApproval`.
+10. `requiredSettings` does not list distinct names from `runtimes`, `greptile`, `planApproval`.
 11. `adoptable` is not a list of nonblank strings, empty where the release adds none.
 
 Notes in the older prose format keep their metadata in their published assets; a trial build of an edited note reads such a note only to recognise that format, and builds no asset from it.

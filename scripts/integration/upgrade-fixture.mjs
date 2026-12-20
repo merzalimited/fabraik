@@ -229,7 +229,7 @@ export function installBaseline(t, kase) {
   }
   const answersPath = join(root, 'answers.json');
   writeFileSync(answersPath, JSON.stringify({
-    version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, greptile: false, docSweep: false, board: BOARD,
+    version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, greptile: false, board: BOARD,
     userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
     herdr: kase.herdr, docsSite: kase.docsSite ?? 'off', ...(kase.home ? { directDocs: false } : {}),
   }));
@@ -245,7 +245,7 @@ export function installBaseline(t, kase) {
   const init = runSample(sample, process.execPath, [join(distribution, 'scripts/fabraik.mjs'), 'init', '--target', target, '--answers', answersPath, '--yes'], { env: sample.initEnv });
   assert.equal(init.status, 0, init.diagnostic);
 
-  for (const path of starterPages(target, false)) {
+  for (const path of starterPages(target)) {
     const full = join(target, path);
     writeFileSync(full, readFileSync(full, 'utf8').split('\n').filter((line) => line !== STARTER_MARKER).join('\n'));
   }

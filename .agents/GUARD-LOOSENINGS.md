@@ -17,10 +17,8 @@ Third, a cloud build session acts on GitHub as the owner through tools no hook o
 skill's Cloud build, and any GitHub write it does not allow is a finding. A cloud routine the owner creates acts with
 the owner's GitHub identity, so GitHub admits it by that bypass too.
 
-Fourth, the documentation sweep and its triage may each squash-merge its own pull request only under the landing rule of
-[DOC-SWEEP](../docs/DOC-SWEEP.md) or [SWEEP-TRIAGE](../docs/SWEEP-TRIAGE.md), and any other merge or push to `main` by a
-routine is a finding. The sweep may create its qualified findings-only issue and triage post one final verdict under
-their owning manuals.
+Fourth. The documentation sweep and its triage are retired. Any merge or push to `main` by a routine is a finding, and
+this record grants no new permission.
 
 Fifth. The standing-lead wrapper and the admission path described below are retired. The historical authorization remains limited to that wrapper and its checked ownership protocol. The coordinator uses its separate existing cap, place and process checks. This record grants no new permission.
 

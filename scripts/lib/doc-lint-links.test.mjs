@@ -326,7 +326,7 @@ test('ANTI-REGRESSION: retired guide links fail documentation validation', () =>
   const verdict = docLintVerdict({
     files: [document],
     read: () => contents,
-    settings: { runtimes: ['claude'], greptile: false, herdr: false, docSweep: false },
+    settings: { runtimes: ['claude'], greptile: false, herdr: false },
     allowEmpty: true,
   });
   assert.deepEqual(verdict, { errors, advisories: [] });

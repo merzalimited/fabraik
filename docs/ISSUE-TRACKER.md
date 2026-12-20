@@ -41,10 +41,6 @@ Publish issue text only after the owner approves its exact sanitized wording.
 A proposal the weekly retro files under [WEEKLY-RETRO.md](WEEKLY-RETRO.md). It skips the step 4 approval
 gate because a proposal is never agreed work: the owner picks it at work-pick or closes it as not planned.
 
-A qualified sweep findings source under [DOC-SWEEP.md](DOC-SWEEP.md#findings-issue) is the other approved exception.
-That manual owns its issue shape and permissions. It is evidence for next-day triage, not pickable planned work,
-and uses the report format there rather than the planned-work template.
-
 ## Weekly retro
 
 The retro entry, which [WEEKLY-RETRO.md](WEEKLY-RETRO.md) reads before it files anything:

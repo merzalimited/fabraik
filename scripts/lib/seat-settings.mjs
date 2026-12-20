@@ -50,8 +50,8 @@
 // 12. `herdr`, when present, is `true` or `false`; with no key, as with `false`, the Herdr add-on is off.
 //     Anything else is refused. The release update and the manifest check act on the value: runtimes.mjs names the add-on's
 //     paths, which a tree installs only where the value is `true`.
-// 13. `docSweep`, when present, is `true` or `false`; with no key, as with `true`, the documentation sweep is on.
-//     Anything else is refused. The release update and the manifest check act on the value. `docsSite`, when present,
+// 13. `docSweep` is retired: `true` or `false` is accepted and ignored, and anything else is refused. Only the release
+//     update reads a committed value, to verify the release it replaces. `docsSite`, when present,
 //     is `off`, `local` or `online`; with no key it is `off`. Anything else is refused. The release update and the
 //     manifest check act on the value: runtimes.mjs names the docs site's paths.
 // 14. `crossFamilyReview`, when present, is `true`, and only where both runtimes are present; with no key no
@@ -124,10 +124,10 @@ function readSeats(seats, label, fromFile, runtimes) {
   return byPath;
 }
 
-/** Parse the settings file's text, or undefined for a tree with no settings file, into the runtimes present, whether the Greptile add-on is on, whether the Herdr add-on is on, whether the documentation sweep is on, the docs site level, and a Map from seat path to that seat's values. Throws a refusal naming `label`. */
+/** Parse the settings file's text, or undefined for a tree with no settings file, into the runtimes present, whether the Greptile add-on is on, whether the Herdr add-on is on, the docs site level, and a Map from seat path to that seat's values. Throws a refusal naming `label`. */
 export function parseSettings(text, label) {
-  const { settings, runtimes, greptile, herdr, docSweep, docsSite } = readSettingsHeader(text, label);
-  return { runtimes, greptile, herdr, docSweep, docsSite, seats: readSeats(settings.seats, label, true, runtimes) };
+  const { settings, runtimes, greptile, herdr, docsSite } = readSettingsHeader(text, label);
+  return { runtimes, greptile, herdr, docsSite, seats: readSeats(settings.seats, label, true, runtimes) };
 }
 
 /** The same Map for the nested { claude, codex } form alone, as the manifest's seatDefaults holds it. */

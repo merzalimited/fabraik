@@ -757,62 +757,6 @@ test('ANTI-REGRESSION: a tree that does not turn the Herdr add-on on verifies wi
   }
 });
 
-// The documentation sweep's six shared paths and the documentation standard, written out by hand; each fixture file
-// holds hello, so no hash is computed by the code under test.
-const SWEEP_PATHS = [
-  '.github/workflows/sweep-scope.yml',
-  'scripts/lib/sweep-scope-corpus.mjs',
-  'scripts/lib/sweep-scope-evaluate.mjs',
-  'scripts/lib/sweep-scope.mjs',
-  'scripts/lib/sweep-scope.test.mjs',
-  'scripts/sweep-scope-check.mjs',
-  'docs/DOCUMENTATION-STANDARD.md',
-];
-const SWEEP_OFF_CAUSE = 'absent (the settings file turns the documentation sweep off)';
-const SWEEP_ON = { version: 1, seats: {}, docSweep: true };
-const SWEEP_OFF = { version: 1, seats: {}, docSweep: false };
-
-test('ANTI-REGRESSION: a tree that turns the documentation sweep off verifies without its files and refuses anything at their paths, and a tree that does not turn it off still refuses a missing or changed sweep file', (t) => {
-  const tree = (settings) => featureTree(t, SWEEP_PATHS.map((path) => ({ path, sha256: HELLO_SHA256 })), settings);
-
-  const off = tree(SWEEP_OFF);
-  assert.deepEqual(verifyManifest(off), [], 'the sweep off: none of its files');
-  for (const path of SWEEP_PATHS) {
-    put(off, path, 'hello\n');
-    assert.deepEqual(verifyManifest(off), [{ path, expected: SWEEP_OFF_CAUSE, actual: HELLO_SHA256 }], `the recorded bytes at ${path}`);
-    put(off, path, OTHER_TEXT);
-    assert.deepEqual(verifyManifest(off), [{ path, expected: SWEEP_OFF_CAUSE, actual: OTHER_SHA256 }], `other bytes at ${path}`);
-    rmSync(join(off, path));
-  }
-  rmSync(join(off, 'docs/a.txt'));
-  assert.deepEqual(verifyManifest(off), [{ path: 'docs/a.txt', expected: HELLO_SHA256, actual: 'missing' }], 'a missing file of every install');
-
-  for (const [name, settings] of [
-    ['no settings file', undefined],
-    ['no docSweep key', { version: 1, seats: {} }],
-    ['docSweep true', SWEEP_ON],
-  ]) {
-    const held = tree(settings);
-    for (const path of SWEEP_PATHS) put(held, path, 'hello\n');
-    assert.deepEqual(verifyManifest(held), [], `${name}: every sweep file present`);
-    for (const path of SWEEP_PATHS) {
-      rmSync(join(held, path));
-      assert.deepEqual(verifyManifest(held), [{ path, expected: HELLO_SHA256, actual: 'missing' }], `${name}: ${path} missing`);
-      put(held, path, OTHER_TEXT);
-      assert.deepEqual(verifyManifest(held), [{ path, expected: HELLO_SHA256, actual: OTHER_SHA256 }], `${name}: ${path} changed`);
-      put(held, path, 'hello\n');
-    }
-  }
-
-  const codexOnly = tree({ version: 1, runtimes: ['codex'], seats: {}, docSweep: false });
-  put(codexOnly, SWEEP_PATHS[0], 'hello\n');
-  assert.deepEqual(
-    verifyManifest(codexOnly),
-    [{ path: SWEEP_PATHS[0], expected: SWEEP_OFF_CAUSE, actual: HELLO_SHA256 }],
-    'codex alone, the sweep off: the sweep is the cause at a sweep file',
-  );
-});
-
 // One docs site file and the build workflow, written out by hand; each fixture file holds hello, so no hash is
 // computed by the code under test.
 const SITE_FILE = 'docs-site/build.mjs';
@@ -869,27 +813,26 @@ test('verifyManifest judges a tree by the settings it is handed, and by its own 
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const everyInstall = 'docs/a.txt';
   const codexPath = '.codex/rules/example.rules';
-  const sweepPath = SWEEP_PATHS[0];
   const manifest = {
-    entries: [everyInstall, codexPath, sweepPath].map((path) => ({ path, sha256: HELLO_SHA256 })),
+    entries: [everyInstall, codexPath].map((path) => ({ path, sha256: HELLO_SHA256 })),
   };
-  const handed = JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, docSweep: false });
+  const handed = JSON.stringify({ version: 1, runtimes: ['claude'], seats: {} });
 
   assert.throws(
     // @ts-expect-error an object where the settings-file text belongs, passed on purpose to prove it is refused
-    () => verifyManifest(root, manifest, { runtimes: ['claude'], greptile: false, docSweep: false, overrides: new Map() }),
+    () => verifyManifest(root, manifest, { runtimes: ['claude'], greptile: false, overrides: new Map() }),
     /is not valid JSON/,
     'settings reach the check only as settings-file text: an object a caller built is refused',
   );
   assert.deepEqual(
     verifyManifest(root, manifest, handed),
     [{ path: everyInstall, expected: HELLO_SHA256, actual: 'missing' }],
-    'handed settings that leave out the codex and sweep entries: only the every-install entry is missing',
+    'handed settings that leave out the codex entry: only the every-install entry is missing',
   );
   assert.deepEqual(
     verifyManifest(root, manifest).map(({ path, actual }) => [path, actual]),
-    [everyInstall, codexPath, sweepPath].map((path) => [path, 'missing']),
-    'handed none, the tree has no settings file and installs all three',
+    [everyInstall, codexPath].map((path) => [path, 'missing']),
+    'handed none, the tree has no settings file and installs both',
   );
 
   put(root, codexPath, 'hello\n');

@@ -306,10 +306,7 @@ and how the laptop, guest and Mac runners are operated, belong to [Local CI oper
 the `resume` skill's deliver step, the required `test` check on `suites=full` therefore covers `npm run lint`, `npm run
 test:scripts` and `npm run test:installed` across their shards, and `npm run lint:site` unless `reach` reports
 `site=false`, each in the composed tree; on `suites=inert` it covers `npm run lint:docs` alone, on `suites=notes` it covers `npm run lint:docs` and the trial builds, and on `suites=full` no workflow job runs `npm run
-lint:docs`, which reruns locally on a new head. The `sweep-scope` workflow also starts from `main` on every pull request
-and is the second required check: off a sweep or triage branch its job is skipped, which starts no runner and which
-GitHub reports as passing, and on one it holds the branch to the scope [DOC-SWEEP.md](DOC-SWEEP.md) and
-[SWEEP-TRIAGE.md](SWEEP-TRIAGE.md) set out.
+lint:docs`, which reruns locally on a new head.
 
 Before a push leaves the machine, the pre-push hook runs the gates its header names, and the push step of the `resume` skill's [deliver reference](../.agents/skills/resume/references/deliver.md) owns its lint receipt reuse. A push whose every ref goes to `main`, and which the gate on the remote's `main` admits and marks as a setting-only seat change, commit by commit and as a whole, skips lint as the hook's header says: the lane engine runs the agent check and the seat policy on each changed seat and requires the pushed manifest to record the seat's new bytes, and requires each changed seat to keep every setting it carried, each once in its plain form. On the `resume` skill's direct route, after a final rebase that moved the head, with `git config core.hooksPath` printing `.githooks` and `test -x .githooks/pre-push` exiting 0 just before the squash, the hook's run is the delivery's run of `npm run lint`. The session leaves it to the hook, and the commit message carries the line `Pushed checks: npm run lint (pre-push hook on the pushed commit)` in place of its receipt. The session runs `npm run test:scripts` through run-log itself. Where the push output does not show the hook running lint, that line is unproven: the session at once runs lint through run-log on the pushed commit, names the gap in its report and keeps the job's logs, and closeout treats the record as unverified. A change touching a seat file keeps lint on the receipt path, because the gate may mark its squash setting-only so that the hook runs none. A documentation change still settles `npm run lint:docs`, which no hook runs. The convergence checks below are otherwise unchanged.
 
@@ -375,8 +372,8 @@ suite only, naming each omission; the hook install runs no suite. The Herdr-enab
 refusal, as a diagnostic; Windows, whose full suite uses a Herdr-off sample, runs the cap lock tests in the
 `installed_windows_shard_2` step `Run the cap lock tests`. Windows runs one full
 suite, the generated dependency-free npm command in `existing-manual`, and the dependency-installed `both-greptile`
-hook install, with the documentation sweep on. On Windows that install runs the profile-dependent tests of
-`workflow-contract.test.mjs` and `doc-lint-links.test.mjs`, and `sweep-scope.test.mjs`, on their own, because the
+hook install. On Windows that install runs the profile-dependent tests of
+`workflow-contract.test.mjs` and `doc-lint-links.test.mjs` on their own, because the
 `existing-manual` suite has run the rest of the set. The installed suite runs two outer test files
 at a time, and so does the generated `test:scripts` command inside the Windows `existing-manual` suite; [Local CI operations](LOCAL-CI.md#resource-budget-and-shared-network) records the measurement behind that limit. All five Windows samples retain fresh init, settings and manifest
 witnesses and repeated-init refusal; the empty and existing-manual samples run the isolation proof. All samples validate the

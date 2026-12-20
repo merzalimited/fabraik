@@ -14,9 +14,7 @@ export const STARTER_MARKER = '<!-- fabraik-starter:blank -->';
 
 const text = (lines) => `${lines.join('\n')}\n`;
 
-const SWEEP_SURFACES = ", the documentation sweep and triage manuals' scope table, landing rule, stop rules and permitted-actions lists";
-
-export function manualTail({ docSweep } = /** @type {{ docSweep?: boolean }} */ ({})) {
+export function manualTail() {
   return text([
     '## Product',
     '',
@@ -46,7 +44,7 @@ export function manualTail({ docSweep } = /** @type {{ docSweep?: boolean }} */ 
     '| plan-first | The trust perimeter of the installed workflow. Starter: the parts of the product a change must plan before touching |',
     '| owner-directed | Starter: none named yet |',
     '| sign-off | The trust perimeter of the installed workflow |',
-    '| security review | The trust perimeter of the installed workflow: the git guards and runtime hooks, the permission allow list, workflow triggers and token permissions, the manifest and its fingerprints, secret custody' + (docSweep ? SWEEP_SURFACES : '') + '; the guide: [Guard and capability activation](.agents/skills/shared-files/SKILL.md#guard-and-capability-activation). Starter: the security surfaces of the product |',
+    '| security review | The trust perimeter of the installed workflow: the git guards and runtime hooks, the permission allow list, workflow triggers and token permissions, the manifest and its fingerprints, secret custody; the guide: [Guard and capability activation](.agents/skills/shared-files/SKILL.md#guard-and-capability-activation). Starter: the security surfaces of the product |',
     '| hard to undo | A GitHub setting or ruleset; a secret once it has reached a commit, a pull request, a log or a URL. Starter: releases, data migrations and anything else a later commit cannot put right |',
     '| wide reach | This file outside its shared section, this table included; `.agents/REPOSITORY.md`; the shared workflow files. Starter: the widely read files of the product |',
     '',
@@ -73,8 +71,6 @@ function visualVerification({ userInterface, webInterface, runtimes }) {
   if (!webInterface) return OTHER_INTERFACE_VERIFICATION;
   return runtimes.includes('codex') ? `${WEB_VERIFICATION} ${CODEX_BROWSER_SENTENCE}` : WEB_VERIFICATION;
 }
-
-const SWEEP_ROUTINES = '| documentation routines | Starter: the settings file turns the documentation sweep on, and its manuals are `docs/DOC-SWEEP.md` and `docs/SWEEP-TRIAGE.md`. No routine runs until the owner creates the sweep and its day-after triage as weekly cloud routines, as each manual says under "Routine configuration"; name each routine\'s schedule and environment here, or "Inactive" until then |';
 
 export function starterProfile(answers) {
   return text([
@@ -112,7 +108,7 @@ export function starterProfile(answers) {
     '| generated artifacts | The shared workflow files `.agents/factory-manifest.json` lists, which an install or release update writes and no job edits. Starter: the generated files of the product and the command that regenerates each |',
     `| visual verification | ${visualVerification(answers)} |`,
     '| fixtures | Starter: where test fixtures live, or "None" |',
-    answers.docSweep ? SWEEP_ROUTINES : '| documentation routines | Inactive: the settings file turns the documentation sweep off and no routine is scheduled |',
+    '| documentation routines | Inactive: no routine is scheduled |',
     '| before ready | Starter: the step a session takes just before a pull request is marked ready, or "None" |',
   ]);
 }
@@ -132,13 +128,11 @@ export function starterGlossary() {
   ]);
 }
 
-const SWEEP_INDEX_ROWS = [
+const DOCUMENTATION_INDEX_ROWS = [
   '| [ARCHITECTURE.md](ARCHITECTURE.md) | explanation | How this project is built: its goals, context, parts, interfaces and decisions. |',
   '| [TOURS.md](TOURS.md) | explanation | Plain-language walks through what the project does, step by step. |',
   '| [DIAGRAMS.md](DIAGRAMS.md) | explanation | The project\'s diagrams, each with its text equivalent. |',
   '| [DOCUMENTATION-STANDARD.md](DOCUMENTATION-STANDARD.md) | instruction | How human-facing documentation is written and reviewed here. |',
-  '| [DOC-SWEEP.md](DOC-SWEEP.md) | instruction | The manual the weekly documentation sweep routine follows. |',
-  '| [SWEEP-TRIAGE.md](SWEEP-TRIAGE.md) | instruction | The manual the day-after triage routine follows. |',
 ];
 
 // The five packs in their fixed order, each with the work before which a session reads its page.
@@ -169,7 +163,7 @@ export function starterIndex(answers) {
     '| [TESTING-STRATEGY.md](TESTING-STRATEGY.md) | instruction | The evidence every claim needs; whatever it holds, it keeps at least: an evidence route per kind of claim with its Ceiling, what its observer does not prove, and no test-count or coverage target. |',
     `| [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) | instruction | ${designSystem} |`,
     '| [ISSUE-TRACKER.md](ISSUE-TRACKER.md) | instruction | The tracker, the board and the triage vocabulary. |',
-    ...(answers.docSweep ? SWEEP_INDEX_ROWS : []),
+    ...DOCUMENTATION_INDEX_ROWS,
     ...PACKS.filter(({ name }) => answers.packs?.includes(name)).map(({ name, trigger }) => `| [packs/${name}.md](packs/${name}.md) | instruction | Read before ${trigger}. |`),
   ]);
 }
@@ -245,7 +239,7 @@ export function starterDiagrams() {
   ]);
 }
 
-// The three format pages the documentation sweep keeps, each with its starter, written where the answers turn it on.
+// The three format pages, each with its starter, written to every install.
 export const FORMAT_DOCUMENTS = [
   { path: 'docs/ARCHITECTURE.md', starter: starterArchitecture },
   { path: 'docs/TOURS.md', starter: starterTours },
@@ -260,9 +254,9 @@ function hasEntryOrUninspectable(root, path) {
 }
 
 // The pages a repository may hold as blank starters: `fabraik check` reports those still holding STARTER_MARKER and the
-// install's next steps name the same ones. A format page is judged only where the sweep is on and the page has an entry at its path or cannot be inspected, so a dangling link or an unreadable parent is reported under its own path rather than skipped: init writes the pages only on a yes, and an adopter that runs its own sweep may have none.
-export function starterPages(root, docSweep) {
-  return docSweep ? [...STARTERS, ...FORMAT_PAGES.filter(hasEntryOrUninspectable.bind(null, root))] : STARTERS;
+// install's next steps name the same ones. A format page is judged only where the page has an entry at its path or cannot be inspected, so a dangling link or an unreadable parent is reported under its own path rather than skipped: an install before init wrote the pages to every repository may have none.
+export function starterPages(root) {
+  return [...STARTERS, ...FORMAT_PAGES.filter(hasEntryOrUninspectable.bind(null, root))];
 }
 
 export function noInterfacePage() {

@@ -4,12 +4,12 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, gitEnvironment, parseManifest, regionText, renderSeat, settingsWithSeats, verifyManifest } from '../../src/scripts/lib/factory-sync.mjs';
-import { listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
+import { listReleases, loadRelease, quote, releaseShippedSweep, requireReleaseRepository, SWEEP_OMISSIONS, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
 import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, gitRunFailure, lockProblem, parseLock, verifyCache } from './home-release.mjs';
 import { STARTER_MARKER, starterPages } from './init-documents.mjs';
 import { sameDirectory, sameEntries } from './init.mjs';
 import { MANUAL_LIMIT } from '../../src/scripts/lib/repository-shape.mjs';
-import { SETTINGS_PATH, checkContained, kindOf, readSettingsFile, treeSettings } from '../../src/scripts/lib/runtimes.mjs';
+import { checkContained, kindOf, readSettingsFile } from '../../src/scripts/lib/runtimes.mjs';
 
 export function readRegular(target, path) {
   checkContained(target, path);
@@ -41,6 +41,14 @@ export async function trustedRelease({ local, from, exec }) {
   return previous;
 }
 
+// The manifest verifyManifest judges: where `manifest` lists the sweep witness, each SWEEP_OMISSIONS path absent from
+// `target` is dropped, so that release's omission is no drift, while a present one is judged as any shipped file.
+function sweepJudgement(target, manifest) {
+  if (!releaseShippedSweep(manifest)) return manifest;
+  const absent = (path) => SWEEP_OMISSIONS.includes(path) && lstatSync(join(target, path), { throwIfNoEntry: false }) === undefined;
+  return { ...manifest, entries: manifest.entries.filter(({ path }) => !absent(path)) };
+}
+
 function trustedDrift(target, local, previous) {
   const findings = [];
   const entriesEqual = sameEntries(local.entries, previous.manifest.entries);
@@ -49,7 +57,7 @@ function trustedDrift(target, local, previous) {
   const defaults = trustedSeatDefaults(settingsText, previous);
   if (!isDeepStrictEqual(local.seatDefaults, defaults)) findings.push('local seatDefaults differs from trusted rendering witnesses; run node scripts/factory-sync.mjs --render and check again');
   for (const entry of previous.manifest.entries) checkContained(target, entry.path);
-  for (const { path, actual } of verifyManifest(target, { ...previous.manifest, seatDefaults: defaults }, settingsText)) findings.push(`${quote(path)} differs (${quote(actual)}); review and restore its expected shared bytes, or render seat settings`);
+  for (const { path, actual } of verifyManifest(target, { ...sweepJudgement(target, previous.manifest), seatDefaults: defaults }, settingsText)) findings.push(`${quote(path)} differs (${quote(actual)}); review and restore its expected shared bytes, or render seat settings`);
   return findings;
 }
 
@@ -165,12 +173,7 @@ export async function runCheck({ target, from, exec, log, env = {}, platform = p
     else log(`${category}: healthy; no action needed`);
   };
   const blanks = [];
-  let settings;
-  try { settings = treeSettings(root); } catch (error) {
-    unavailable = true;
-    blanks.push(`${quote(SETTINGS_PATH)} unreadable (${quote(/** @type {Error} */ (error).message)}), so the documentation format pages could not be judged; put the settings file right`);
-  }
-  for (const path of starterPages(root, settings?.docSweep)) {
+  for (const path of starterPages(root)) {
     try {
       if (readRegular(root, path).toString('utf8').includes(STARTER_MARKER)) blanks.push(`${quote(path)} is still a blank starter; complete its repository-specific instructions and remove the starter marker`);
     } catch (error) { unavailable = true; blanks.push(`${quote(path)} missing or unreadable (${quote(/** @type {Error} */ (error).message)}); restore or complete this customer-owned document`); }
@@ -183,7 +186,8 @@ export async function runCheck({ target, from, exec, log, env = {}, platform = p
       log(`drift: release-relative state unavailable (${quote(baselineProblem)}); supply or restore the trusted baseline and check again`);
       if (local) {
         for (const entry of local.entries) checkContained(root, entry.path);
-        const differences = verifyManifest(root, local);
+        const settingsText = readSettingsFile(root);
+        const differences = verifyManifest(root, sweepJudgement(root, local), settingsText);
         log(`drift: local manifest-relative observations only, ${differences.length} differences; this does not verify release bytes`);
         for (const { path, actual } of differences) log(`drift: local observation ${quote(path)} ${quote(actual)}; restore or review against the installed release`);
       }

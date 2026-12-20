@@ -17,12 +17,11 @@ const RUNTIME_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 
 // A tree with every runtime and add-on on installs every entry; one setting change leaves out the entries it governs.
 // The docs site's local level comes first, so the workflow only it leaves out reads as online-only.
-const ALL_ON = { runtimes: ['claude', 'codex'], greptile: true, herdr: true, docSweep: true, docsSite: 'online' };
+const ALL_ON = { runtimes: ['claude', 'codex'], greptile: true, herdr: true, docsSite: 'online' };
 /** @type {[Partial<typeof ALL_ON>, string][]} */
 const CONDITIONS = [
   [{ greptile: false }, 'Only where the Greptile add-on is on'],
   [{ herdr: false }, 'Only where the Herdr add-on is on'],
-  [{ docSweep: false }, 'Left out where the documentation sweep is off'],
   [{ docsSite: 'local' }, 'Only where the docs site is online'],
   [{ docsSite: 'off' }, 'Only where the docs site is local or online'],
 ];

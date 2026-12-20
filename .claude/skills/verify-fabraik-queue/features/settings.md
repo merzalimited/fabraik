@@ -18,7 +18,7 @@ scope. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-vi
   "Saving to main", saved and failed forms and Retry.
 - `settings.routes`: Review routes, the supplemental reviewer and the Claude fallback with its Model and Effort.
 - `settings.gates`: Owner gates, Wait for you and Plan approval, with the direct save, its Undo and the held choice.
-- `settings.addons`: Add-ons, its six facts and the editor that opens one pull request.
+- `settings.addons`: Add-ons, its five facts and the editor that opens one pull request.
 - `settings.pulls`: a project's settings pull request lines, from Pending to Applied.
 - `settings.keys`: Esc and the Tab trap, which still work after a press that disables or removes its own control, the
   keyboard Edit and Collapse hand to each other, and the scrolling of each focused control into view.
@@ -173,7 +173,7 @@ as [the visual reference](../../resume/references/visual.md#driving-visual-work-
   before the merge commit is on the bare `main`, a button on an unread line or a reopened view that never reads a merged
   pull request to Applied fails the proof.
 - Add-ons (`settings.addons`): find "Add-ons" and its note "Changed by pull request with your sign-off." The card lists
-  Runtimes, Herdr, Greptile, Docs sweep, Docs site and Cross-family review with the values `main` holds. Capture as
+  Runtimes, Herdr, Greptile, Docs site and Cross-family review with the values `main` holds. Capture as
   `<slice>-settings-addons`. Press "Open pull request": the editor opens in the card foot with a toggle for each runtime,
   one for each other add-on and "Change an add-on to open a pull request." The solid button is off. Turn one runtime off:
   the other runtime's toggle can no longer be pressed, cross-family review turns off and cannot be turned on, and the line

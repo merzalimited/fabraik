@@ -83,10 +83,6 @@ this section.
 
 [GitHub permission and local limits](INSTALL-DOC-ROUTE.md#github-permission-and-local-limits) holds this section.
 
-### The documentation sweep add-on
-
-[The documentation sweep add-on](INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on) holds this section.
-
 ### What it keeps
 
 [What it keeps](INSTALL-INIT-REFERENCE.md#what-it-keeps) holds this section.

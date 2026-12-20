@@ -115,9 +115,9 @@ The follow-up run starts here. Read all the starter paths, including completed p
 - `docs/TESTING-STRATEGY.md`
 - `docs/DESIGN-SYSTEM.md`
 
-Where `.agents/factory-settings.json` does not hold `"docSweep": false`, also read `docs/DOCUMENTATION-STANDARD.md` and every
-page the may-edit column of the scope table in `docs/DOC-SWEEP.md` lists; each of those pages that holds the starter
-marker is a starter document of this setup.
+Also read `docs/DOCUMENTATION-STANDARD.md`, and each of docs/ARCHITECTURE.md, docs/TOURS.md and docs/DIAGRAMS.md that
+is present; an absent format page is not missing, and each format page that holds the starter marker is a starter
+document of this setup.
 
 Identify each marked starter, partially completed section, existing customer sentence and pointer authority.
 `docs/packs/<name>.md` pages are not starters: read them and edit none unless the owner explicitly confirms an exact
@@ -154,7 +154,7 @@ edits is not a reviewable proposal. Cover every starter section:
 | `docs/CODING-STANDARDS.md` | Naming, structure and local idioms, boundaries/errors, dead code/scope, design quality and test economics appropriate to this codebase, or the existing pointer authority |
 | `docs/TESTING-STRATEGY.md` | Evidence admissions proposed below, independent expectations and discrimination, actual suite commands and where they run, or the existing pointer authority |
 | `docs/DESIGN-SYSTEM.md` | For an interface: token locations/values, tolerated literals and reusable component patterns derived from real styles/components, or the existing pointer authority. Otherwise preserve the true no-interface page |
-| The documentation format pages, where the sweep is on | Each starter section, written to `docs/DOCUMENTATION-STANDARD.md` from the product sources: the architecture's goals, context, parts and interfaces, runtime scenarios, deployment and decisions; the tours' worked steps; the diagrams with their text equivalents. A section the sources cannot answer stays a named gap |
+| The documentation format pages | Each starter section, written to `docs/DOCUMENTATION-STANDARD.md` from the product sources: the architecture's goals, context, parts and interfaces, runtime scenarios, deployment and decisions; the tours' worked steps; the diagrams with their text equivalents. A section the sources cannot answer stays a named gap |
 
 For the customer-owned testing strategy, propose meaningful logged pre-implementation failure for reproducible
 bugs and consequential executable rules observable on a runnable baseline. Distinguish ordinary-feature flexibility,

@@ -55,32 +55,24 @@ const SOURCE = {
     'tree:test:scripts': 'node --test "scripts/lib/*.test.mjs"',
     'docs:build': 'eleventy',
   },
-  dependencies: {
-    htmlparser2: '10.1.0',
-    'mdast-util-from-markdown': '2.0.3',
-    'mdast-util-gfm': '3.1.0',
-    'micromark-extension-gfm': '3.0.0',
-    nunjucks: '3.2.4',
-  },
   devDependencies: { '@11ty/eleventy': '3.1.6', '@eslint/js': '^10.0.1', eslint: '^10.5.0', globals: '^17.6.0', 'js-yaml': '4.3.2' },
 };
 
-test('the settings an install writes pass the settings check and record the documentation sweep answer', () => {
-  for (const [runtimes, greptile, crossFamilyReview, docSweep, herdr] of /** @type {[string[], boolean, boolean | undefined, boolean, boolean][]} */ ([[ALL_RUNTIMES, true, true, true, true], [ALL_RUNTIMES, false, false, false, false], [['codex'], false, undefined, true, true], [['claude'], true, undefined, false, false]])) {
-    const text = starterSettings({ runtimes, greptile, docSweep, herdr, crossFamilyReview, coordinator: 'claude', waitForOwner: 'always', planApproval: false });
+test('the settings an install writes pass the settings check', () => {
+  for (const [runtimes, greptile, crossFamilyReview, herdr] of /** @type {[string[], boolean, boolean | undefined, boolean][]} */ ([[ALL_RUNTIMES, true, true, true], [ALL_RUNTIMES, false, false, false], [['codex'], false, undefined, true], [['claude'], true, undefined, false]])) {
+    const text = starterSettings({ runtimes, greptile, herdr, crossFamilyReview, coordinator: 'claude', waitForOwner: 'always', planApproval: false });
     assert.ok(text.startsWith('{\n  "version": 1,\n') && text.endsWith('}\n'), 'two-space indent and a final newline');
     const header = readSettingsHeader(text, 'settings.json');
     assert.deepEqual(header.runtimes, runtimes);
     assert.equal(header.greptile, greptile);
-    assert.equal(header.docSweep, docSweep);
     assert.equal(header.herdr, herdr);
     assert.equal(header.crossFamilyReview, crossFamilyReview === true);
-    assert.deepEqual(header.settings, { version: 1, runtimes, seats: {}, greptile, herdr, docSweep, ...(crossFamilyReview ? { crossFamilyReview: true } : {}), planApproval: false, waitForOwner: 'always', ...(herdr ? { coordinator: { runtime: 'claude' } } : {}) });
+    assert.deepEqual(header.settings, { version: 1, runtimes, seats: {}, greptile, herdr, ...(crossFamilyReview ? { crossFamilyReview: true } : {}), planApproval: false, waitForOwner: 'always', ...(herdr ? { coordinator: { runtime: 'claude' } } : {}) });
   }
 });
 
 test('starterSettings writes the recommended setup with the Gemini reviewer only where Claude and Codex cross-check, the Herdr coordinator runtime, and seats empty', () => {
-  const recommended = { runtimes: ALL_RUNTIMES, greptile: false, herdr: true, docSweep: true, docsSite: 'local', crossFamilyReview: true, gemini: true, coordinator: 'claude', waitForOwner: 'on-screen', planApproval: false };
+  const recommended = { runtimes: ALL_RUNTIMES, greptile: false, herdr: true, docsSite: 'local', crossFamilyReview: true, gemini: true, coordinator: 'claude', waitForOwner: 'on-screen', planApproval: false };
   const text = starterSettings(recommended);
   assert.equal(text, [
     '{',
@@ -92,7 +84,6 @@ test('starterSettings writes the recommended setup with the Gemini reviewer only
     '  "seats": {},',
     '  "greptile": false,',
     '  "herdr": true,',
-    '  "docSweep": true,',
     '  "docsSite": "local",',
     '  "crossFamilyReview": true,',
     '  "planApproval": false,',
@@ -119,11 +110,11 @@ test('starterSettings writes the recommended setup with the Gemini reviewer only
     assert.equal('supplementalReviewer' in JSON.parse(written), false, name);
   }
 
-  const codex = starterSettings({ runtimes: ['codex'], greptile: true, herdr: true, docSweep: false, docsSite: 'off', gemini: false, coordinator: 'codex', waitForOwner: 'when-needed', planApproval: true });
-  assert.deepEqual(readSettingsHeader(codex, 'settings.json').settings, { version: 1, runtimes: ['codex'], seats: {}, greptile: true, herdr: true, docSweep: false, planApproval: true, waitForOwner: 'when-needed', coordinator: { runtime: 'codex' } });
+  const codex = starterSettings({ runtimes: ['codex'], greptile: true, herdr: true, docsSite: 'off', gemini: false, coordinator: 'codex', waitForOwner: 'when-needed', planApproval: true });
+  assert.deepEqual(readSettingsHeader(codex, 'settings.json').settings, { version: 1, runtimes: ['codex'], seats: {}, greptile: true, herdr: true, planApproval: true, waitForOwner: 'when-needed', coordinator: { runtime: 'codex' } });
 
-  const noHerdr = starterSettings({ runtimes: ['claude'], greptile: false, herdr: false, docSweep: true, docsSite: 'off', gemini: false, coordinator: 'claude', waitForOwner: 'always', planApproval: false });
-  assert.deepEqual(readSettingsHeader(noHerdr, 'settings.json').settings, { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: true, planApproval: false, waitForOwner: 'always' });
+  const noHerdr = starterSettings({ runtimes: ['claude'], greptile: false, herdr: false, docsSite: 'off', gemini: false, coordinator: 'claude', waitForOwner: 'always', planApproval: false });
+  assert.deepEqual(readSettingsHeader(noHerdr, 'settings.json').settings, { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, planApproval: false, waitForOwner: 'always' });
 });
 
 test('starterBoardConfig renders a module whose exports are the answered board, its kind of owner included, and the Status, routing and label values of this copy', async () => {
@@ -228,42 +219,6 @@ test('mergePackage adds only what is missing, keeps the indent and the order of 
   const unchanged = mergePackage(odd, SOURCE, ALL_RUNTIMES);
   assert.equal(unchanged.text, odd, 'a file that needs nothing is returned byte for byte');
   assert.deepEqual(unchanged.kept.map(({ key }) => key), ['scripts.lint', 'scripts.lint:docs', 'scripts.prepare', 'scripts.test', 'scripts.test:scripts', 'engines.node', 'devDependencies.@eslint/js', 'devDependencies.eslint', 'devDependencies.globals']);
-});
-
-test('with the sweep on the package names the five parser pins under dependencies, keeps a differing nunjucks pin with a notice, refuses a differing parser pin and refuses a pin held only under devDependencies', () => {
-  const pins = JSON.parse(readRoot('package.json')).dependencies;
-  assert.deepEqual(Object.keys(pins), ['htmlparser2', 'mdast-util-from-markdown', 'mdast-util-gfm', 'micromark-extension-gfm', 'nunjucks']);
-  assert.deepEqual(SOURCE.dependencies, pins, 'the stand-in holds the pins of this repository');
-
-  const sweepPackage = JSON.parse(starterPackage(SOURCE, { repository: 'widgets', runtimes: ALL_RUNTIMES, docSweep: true }));
-  assert.deepEqual(sweepPackage.dependencies, pins);
-  assert.deepEqual(Object.keys(sweepPackage), ['name', 'private', 'engines', 'scripts', 'dependencies', 'devDependencies']);
-  assert.equal('dependencies' in JSON.parse(starterPackage(SOURCE, { repository: 'widgets', runtimes: ALL_RUNTIMES, docSweep: false })), false);
-
-  const added = mergePackage('{"name":"mine"}', SOURCE, ALL_RUNTIMES, true);
-  assert.deepEqual(JSON.parse(added.text).dependencies, pins);
-  assert.equal('dependencies' in JSON.parse(mergePackage('{"name":"mine"}', SOURCE, ALL_RUNTIMES, false).text), false, 'no pin where the sweep is off');
-  const complete = starterPackage(SOURCE, { repository: 'Widgets', runtimes: ALL_RUNTIMES, docSweep: true });
-  assert.deepEqual(mergePackage(complete, SOURCE, ALL_RUNTIMES, true), { text: complete, kept: [] });
-
-  const differing = mergePackage(JSON.stringify({ dependencies: { nunjucks: '3.0.0' } }), SOURCE, ALL_RUNTIMES, true);
-  assert.equal(JSON.parse(differing.text).dependencies.nunjucks, '3.0.0', 'a pin that differs is kept');
-  assert.deepEqual(differing.kept.filter(({ key }) => key.startsWith('dependencies.')), [{ key: 'dependencies.nunjucks', value: '3.0.0', expected: '3.2.4' }]);
-
-  assert.throws(
-    () => mergePackage(JSON.stringify({ dependencies: { htmlparser2: '^9.0.0' } }), SOURCE, ALL_RUNTIMES, true),
-    { message: `package.json: "htmlparser2" is "^9.0.0", and the sweep-scope check's four parsers are pinned at the versions it was tested with, so nothing was written. Set "htmlparser2" to "${pins.htmlparser2}" under "dependencies" and run again.` },
-  );
-  assert.equal(JSON.parse(mergePackage(JSON.stringify({ dependencies: { htmlparser2: '^9.0.0' } }), SOURCE, ALL_RUNTIMES, false).text).dependencies.htmlparser2, '^9.0.0', 'a differing parser pin is not judged where the sweep is off');
-
-  const devOnly = JSON.stringify({ devDependencies: { 'micromark-extension-gfm': '3.0.0' } });
-  assert.throws(
-    () => mergePackage(devOnly, SOURCE, ALL_RUNTIMES, true),
-    { message: 'package.json: "micromark-extension-gfm" is under "devDependencies", and the sweep-scope workflow installs only "dependencies" with npm ci --omit=dev, so nothing was written. Move it to "dependencies" and run again.' },
-  );
-  assert.equal(JSON.parse(mergePackage(devOnly, SOURCE, ALL_RUNTIMES, false).text).devDependencies['micromark-extension-gfm'], '3.0.0', 'a package held there is not judged where the sweep is off');
-  const both = mergePackage(JSON.stringify({ dependencies: { nunjucks: '3.2.4' }, devDependencies: { nunjucks: '3.2.4' } }), SOURCE, ALL_RUNTIMES, true);
-  assert.equal(JSON.parse(both.text).dependencies.nunjucks, '3.2.4', 'a pin also under dependencies is not refused');
 });
 
 test('mergePackage adds a missing @eslint/js at the version the eslint of the target is kept at, and at the version of this copy where the target holds no eslint', () => {

@@ -11,7 +11,6 @@ import { delimiter, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { askAnswers, askAtTerminal, parseAnswers, validateAnswers, validateBoard } from './init-answers.mjs';
 import { starterSettings } from './init-project-files.mjs';
-import { readSettingsHeader } from './runtimes.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 
 
@@ -23,7 +22,6 @@ const COMPLETE = {
   board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 },
   greptile: false,
   directDocs: true,
-  docSweep: true,
   userInterface: true,
   webInterface: true,
   codingStandards: 'starter',
@@ -39,7 +37,7 @@ test('parseAnswers returns the answers of a complete file', () => {
   const answers = parseAnswers(file({ herdr: false, docsSite: 'off' }), LABEL);
   const { given, ...resolved } = answers;
   assert.deepEqual(resolved, { ...COMPLETE, gemini: false, herdr: false, docsSite: 'off', waitForOwner: 'on-screen', planApproval: false });
-  assert.deepEqual(given, ['runtimes', 'crossFamilyReview', 'greptile', 'docSweep', 'herdr', 'docsSite']);
+  assert.deepEqual(given, ['runtimes', 'crossFamilyReview', 'greptile', 'herdr', 'docsSite']);
   assert.ok([answers, answers.runtimes, answers.board].every(Object.isFrozen), 'answers that can be edited are not validated');
   assert.deepEqual(parseAnswers(board({ project: undefined, create: true }), LABEL).board, { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true });
   const noInterface = parseAnswers(file({ userInterface: false, webInterface: false, designSystem: undefined }), LABEL);
@@ -56,7 +54,7 @@ test('parseAnswers fills each setting the file leaves out with the recommended s
   const everything = parseAnswers(openFile({}), LABEL, { claude: true, codex: true, gemini: true });
   const { given, ...resolved } = everything;
   assert.deepEqual(resolved, {
-    version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, board: COMPLETE.board, greptile: false, directDocs: true, docSweep: true,
+    version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, board: COMPLETE.board, greptile: false, directDocs: true,
     herdr: true, docsSite: 'local', gemini: true, coordinator: 'claude', waitForOwner: 'on-screen', planApproval: false,
     userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'docs/engineering/testing.md',
   });
@@ -102,7 +100,7 @@ test('parseAnswers refuses a file that names no runtime where none is detected, 
 });
 
 test('parseAnswers refuses the retired workflowGuides answer', () => {
-  assert.throws(() => parseAnswers(file({ workflowGuides: true }), LABEL), { message: 'answers.json: file: holds a key besides version, runtimes, crossFamilyReview, gemini, board, greptile, directDocs, docSweep, herdr, coordinator, docsSite, waitForOwner, planApproval, userInterface, webInterface, codingStandards, testingStrategy, designSystem, packs; found "workflowGuides"' });
+  assert.throws(() => parseAnswers(file({ workflowGuides: true }), LABEL), { message: 'answers.json: file: holds a key besides version, runtimes, crossFamilyReview, gemini, board, greptile, directDocs, herdr, coordinator, docsSite, waitForOwner, planApproval, userInterface, webInterface, codingStandards, testingStrategy, designSystem, packs; found "workflowGuides"' });
 });
 
 test('parseAnswers defaults crossFamilyReview to true where both runtimes run and refuses it where one runs or where it is not true or false', () => {
@@ -269,7 +267,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     { question: REPOSITORY_Q, reply: 'widgets' },
     { question: PROJECT_Q, reply: '7' },
     { question: SITE_Q, reply: '' },
-    { question: SWEEP_Q, reply: 'yes' },
     { question: GREPTILE_DEFAULT_Q, reply: 'maybe' },
     { question: notTaken('maybe', 'yes/no', GREPTILE_DEFAULT_Q), reply: 'no' },
     { question: DIRECT_DOCS_Q, reply: 'yes' },
@@ -280,7 +277,7 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     { question: document('Design system'), reply: 'starter' },
     { question: PACKS_Q('ui-web'), reply: 'none' },
   ]);
-  assert.deepEqual(await askAnswers(personal.ask), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
+  assert.deepEqual(await askAnswers(personal.ask), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
   assert.ok(personal.finished());
 
   const organisation = scripted([
@@ -290,7 +287,6 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     { question: REPOSITORY_Q, reply: 'tools' },
     { question: 'Number of the existing GitHub Project to use as the board (this command makes a board only under a personal account):', reply: '12' },
     { question: SITE_Q, reply: '' },
-    { question: SWEEP_Q, reply: 'no' },
     { question: GREPTILE_DEFAULT_Q, reply: 'yes' },
     { question: DIRECT_DOCS_Q, reply: 'yes' },
     { question: INTERFACE_Q, reply: 'no' },
@@ -304,13 +300,12 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     board: { owner: 'acme', ownerType: 'organization', repository: 'tools', project: 12 },
     greptile: true,
     directDocs: true,
-    docSweep: false,
     herdr: false,
     docsSite: 'local',
     gemini: false,
     waitForOwner: 'on-screen',
     planApproval: false,
-    given: ['runtimes', 'gemini', 'greptile', 'docSweep', 'herdr', 'docsSite', 'waitForOwner', 'planApproval'],
+    given: ['runtimes', 'gemini', 'greptile', 'herdr', 'docsSite', 'waitForOwner', 'planApproval'],
     userInterface: false,
     webInterface: false,
     codingStandards: 'starter',
@@ -426,7 +421,6 @@ const COORDINATOR_Q_GEMINI = "Which runtime should run the Herdr coordinator? an
 const WAIT_Q = 'When should finished work wait for your yes? always: every finished card waits; on-screen: a card waits when its change shows on screen, and merges on its evidence otherwise; never: a card merges on its evidence, recorded as when-needed. In every choice a card still waits when one of the risky-case wait reasons holds. Herdr jobs do not follow this setting yet: a Herdr job for a Ready card merges on its evidence unless its card carries the show-me-first marker. (always/on-screen/never, Enter for on-screen)';
 const PLAN_Q = 'Approve each plan before anything is built? (yes/no, Enter for no)';
 const SITE_Q = "Turn on the docs website, which renders this repository's documents as one site you build and open on your machine? (yes/no, Enter for yes)";
-const SWEEP_Q = 'Turn on the weekly docs check, the documentation sweep? Yes installs the sweep-scope check and its parser packages, the documentation standard, the sweep and day-after triage manuals and the documentation format pages; the two routines run only once you create them as cloud routines on your Claude account. No leaves all of it out. (yes/no, Enter for yes)';
 const GREPTILE_DEFAULT_Q = 'Turn on the Greptile external review add-on? The repository must be connected in the Greptile dashboard first. (yes/no, Enter for no)';
 const PROJECT_Q = 'Number of the existing GitHub Project to use as the board, or "create" to have one made:';
 const PERSONAL_Q = 'Is octocat a personal account or an organisation? (personal/organisation)';
@@ -446,7 +440,6 @@ const frontSteps = (tools, herdr = 'no') => [
 // The extras that follow a GitHub board, then the questions after them.
 const extraSteps = (greptile = 'no') => [
   { question: SITE_Q, reply: '' },
-  { question: SWEEP_Q, reply: '' },
   { question: GREPTILE_DEFAULT_Q, reply: greptile },
 ];
 
@@ -475,7 +468,6 @@ test('askAnswers asks the onboarding questions in order, explains who does each 
     { question: PLAN_Q, reply: '' },
     ...boardSteps,
     { question: SITE_Q, reply: '' },
-    { question: SWEEP_Q, reply: '' },
     { question: GREPTILE_DEFAULT_Q, reply: '' },
     ...tailSteps,
   ]);
@@ -491,7 +483,6 @@ test('askAnswers asks the onboarding questions in order, explains who does each 
     { question: PLAN_Q, reply: 'yes' },
     ...boardSteps,
     { question: SITE_Q, reply: 'yes' },
-    { question: SWEEP_Q, reply: 'no' },
     { question: GREPTILE_DEFAULT_Q, reply: 'no' },
     ...tailSteps,
   ]);
@@ -516,7 +507,6 @@ test('askAnswers suggests the recommended setup on each empty reply and refuses 
     { question: PLAN_Q, reply: '' },
     ...boardSteps,
     { question: SITE_Q, reply: '' },
-    { question: SWEEP_Q, reply: '' },
     { question: GREPTILE_DEFAULT_Q, reply: '' },
     ...tailSteps,
   ]);
@@ -524,10 +514,10 @@ test('askAnswers suggests the recommended setup on each empty reply and refuses 
   assert.ok(script.finished());
   assert.deepEqual(answers, {
     version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: true, herdr: true, coordinator: 'claude',
-    waitForOwner: 'on-screen', planApproval: false, docsSite: 'local', docSweep: true, greptile: false,
+    waitForOwner: 'on-screen', planApproval: false, docsSite: 'local', greptile: false,
     board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 }, directDocs: true,
     userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
-    given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'],
+    given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'],
   });
 });
 
@@ -622,10 +612,10 @@ test('askAnswers, where Gemini is chosen with both runtimes, says in the cross-f
 
 // One row per value that differs from the recommended setup. `typed` holds the reply to each settings question the row
 // is asked; a key left out is a question the earlier replies make moot. `file` holds exactly the settings keys answered.
-const RECOMMENDED_TYPED = { runtimes: '', cross: '', herdr: '', coordinator: '', wait: '', plan: '', site: '', sweep: '', greptile: '' };
-const RECOMMENDED_FILE = { runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: true, herdr: true, coordinator: 'claude', waitForOwner: 'on-screen', planApproval: false, docsSite: 'local', docSweep: true, greptile: false };
+const RECOMMENDED_TYPED = { runtimes: '', cross: '', herdr: '', coordinator: '', wait: '', plan: '', site: '', greptile: '' };
+const RECOMMENDED_FILE = { runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: true, herdr: true, coordinator: 'claude', waitForOwner: 'on-screen', planApproval: false, docsSite: 'local', greptile: false };
 const RECOMMENDED_SETTINGS = {
-  version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: true, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+  version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: true, docsSite: 'local', crossFamilyReview: true,
   planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'claude' }, supplementalReviewer: { runtime: 'antigravity' },
 };
 const without = (object, ...keys) => Object.fromEntries(Object.entries(object).filter(([key]) => !keys.includes(key)));
@@ -654,9 +644,6 @@ const ROWS = [
   { name: 'docsSite no', typed: { ...RECOMMENDED_TYPED, site: 'no' },
     file: { ...RECOMMENDED_FILE, docsSite: 'off' },
     settings: without(RECOMMENDED_SETTINGS, 'docsSite') },
-  { name: 'docSweep no', typed: { ...RECOMMENDED_TYPED, sweep: 'no' },
-    file: { ...RECOMMENDED_FILE, docSweep: false },
-    settings: { ...RECOMMENDED_SETTINGS, docSweep: false } },
   { name: 'greptile yes', typed: { ...RECOMMENDED_TYPED, greptile: 'yes' },
     file: { ...RECOMMENDED_FILE, greptile: true },
     settings: { ...RECOMMENDED_SETTINGS, greptile: true } },
@@ -668,7 +655,7 @@ function typedSteps(typed) {
     ['runtimes', /^Which do you have\?/], ['cross', /Authorize cross-family review\?/], ['herdr', /Use Herdr\?/], ['coordinator', /^Which runtime should run the Herdr coordinator\?/],
     ['wait', /^When should finished work wait for your yes\?/], ['plan', /^Approve each plan before anything is built\?/],
   ];
-  const after = [['site', /^Turn on the docs website/], ['sweep', /^Turn on the weekly docs check/], ['greptile', /^Turn on the Greptile external review add-on\?/]];
+  const after = [['site', /^Turn on the docs website/], ['greptile', /^Turn on the Greptile external review add-on\?/]];
   const pick = (list) => list.filter(([key]) => typed[key] !== undefined).map(([key, match]) => ({ match, reply: typed[key] }));
   const literal = (steps) => steps.map(({ question, reply }) => ({ match: question, reply }));
   return [...pick(settings), ...literal(boardSteps), ...pick(after), ...literal(tailSteps)];
@@ -718,8 +705,8 @@ function terminalStreams(replies) {
 test('askAtTerminal returns the answers of a full set of typed lines and rejects, as an ordinary error, when the input ends before every question is answered', async (t) => {
   const target = mkdtempSync(join(tmpdir(), 'init-answers-target-'));
   t.after(() => rmSync(target, { recursive: true, force: true }));
-  const typed = ['claude, codex', 'yes', 'yes', '', '', '', 'octocat', 'personal', 'widgets', '7', 'yes', 'yes', 'no', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter', 'none'];
-  assert.deepEqual(await askAtTerminal(terminalStreams(typed), target), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
+  const typed = ['claude, codex', 'yes', 'yes', '', '', '', 'octocat', 'personal', 'widgets', '7', 'yes', 'no', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter', 'none'];
+  assert.deepEqual(await askAtTerminal(terminalStreams(typed), target), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
 
   await assert.rejects(askAtTerminal(terminalStreams(typed.slice(0, 1)), target), (error) => {
     assert.equal(/** @type {{ declined?: boolean }} */ (error).declined, undefined);
@@ -798,7 +785,7 @@ test("askAtTerminal offers the packs its target's root files show as the Enter d
   const root = mkdtempSync(join(tmpdir(), 'init-answers-packs-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   // A GitHub board and no user interface, the packs question last and answered with Enter.
-  const typed = ['claude', 'no', '', '', 'octocat', 'personal', 'widgets', '7', '', '', 'no', 'yes', 'no', 'starter', 'starter', ''];
+  const typed = ['claude', 'no', '', '', 'octocat', 'personal', 'widgets', '7', '', 'no', 'yes', 'no', 'starter', 'starter', ''];
   const offered = async (name, files, folders = [], links = []) => {
     const target = join(root, name);
     mkdirSync(target);
@@ -863,13 +850,11 @@ test("askAtTerminal ends as the marker read's own error, with no unhandled rejec
   assert.deepEqual(unhandled, []);
 });
 
-test('parseAnswers reads docSweep as an optional boolean that, left out on a GitHub board, is the sweep state a settings file without the key reads', () => {
-  const omitted = parseAnswers(file({ docSweep: undefined }), LABEL).docSweep;
-  assert.equal(omitted, readSettingsHeader('{"version":1}', LABEL).docSweep);
-  assert.equal(omitted, true);
-  assert.equal(parseAnswers(file({ docSweep: true }), LABEL).docSweep, true);
-  assert.equal(parseAnswers(file({ docSweep: false }), LABEL).docSweep, false);
-  assert.throws(() => parseAnswers(file({ docSweep: 'yes' }), LABEL), /answers\.json: docSweep: must be true or false; found "yes"/);
+// new behaviour: card #504 retires the sweep, so init asks nothing about it and an answers file naming it is refused.
+test('parseAnswers refuses a docSweep answer as a key it does not know', () => {
+  for (const docSweep of [true, false]) {
+    assert.throws(() => parseAnswers(file({ docSweep }), LABEL), /answers\.json: file: holds a key besides .*; found "docSweep"/, `docSweep ${docSweep}`);
+  }
 });
 
 test('parseAnswers reads herdr as an optional boolean that is true when omitted, and refuses any other value', () => {
@@ -902,7 +887,7 @@ test('directDocs defaults on, accepts decline, and rejects malformed answers', (
 test('directDocs asks for an explicit choice and discloses the bypass boundary', async () => {
   const disclosure = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
   for (const [reply, expected] of [[' YES ', true], ['no', false]]) {
-    const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', '', 'maybe', reply, 'no', 'starter', 'starter', ''];
+    const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', 'maybe', reply, 'no', 'starter', 'starter', ''];
     const questions = [];
     const answers = await askAnswers(async (question) => {
       questions.push(question);
@@ -911,13 +896,12 @@ test('directDocs asks for an explicit choice and discloses the bypass boundary',
     });
     assert.equal(answers.directDocs, expected);
     assert.equal(replies.length, 0);
-    assert.ok(questions[11].includes('Greptile'));
-    for (const question of questions.slice(12, 15)) {
+    assert.ok(questions[10].includes('Greptile'));
+    for (const question of questions.slice(11, 14)) {
       assert.ok(question.includes(disclosure), question);
       assert.match(question, /\(yes\/no\)$/);
     }
-    assert.equal(questions[10], SWEEP_Q);
-    assert.ok(questions[15].includes('user interface'));
+    assert.ok(questions[14].includes('user interface'));
   }
 });
 

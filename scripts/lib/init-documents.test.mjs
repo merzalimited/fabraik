@@ -36,18 +36,6 @@ test('the manual tail holds exactly the four product headings, the six surface r
   for (const target of targets) assert.ok(existsSync(resolve(ROOT, target)), `the security review row links ${target}, which does not exist`);
 });
 
-test('the manual tail names the sweep and triage manuals on the security review row only where the sweep is on', () => {
-  const MANUALS_TEXT = ", the documentation sweep and triage manuals' scope table, landing rule, stop rules and permitted-actions lists";
-  const securityRow = (tail) => tail.split('\n').find((line) => line.startsWith('|') && line.split('|')[1].trim() === 'security review');
-  const off = manualTail();
-  const on = manualTail({ docSweep: true });
-  assert.equal(productTailShapeProblem(on), undefined);
-  assert.ok(securityRow(on).includes(`secret custody${MANUALS_TEXT}; the guide:`), 'the sweep-on row names the manual surfaces before the guide');
-  assert.ok(!securityRow(off).includes('sweep'), 'the sweep-off row names no sweep surface');
-  assert.equal(manualTail({ docSweep: false }), off);
-  assert.equal(on.replace(MANUALS_TEXT, ''), off, 'the sweep-on tail differs from the sweep-off tail by that text alone');
-});
-
 test('the profile holds the four headings and the five convention rows, and its visual verification row follows the interface answers', () => {
   const CONVENTION_NAMES = ['generated artifacts', 'visual verification', 'fixtures', 'documentation routines', 'before ready'];
   // The rows under the Conventions heading, header and separator dropped: each row's name, and the last row's prompt.
@@ -91,13 +79,6 @@ test('the profile holds the four headings and the five convention rows, and its 
   assert.ok(web.includes(SKILL_LINK) && claudeOnly.includes(SKILL_LINK) && screen.includes(SKILL_LINK), 'every interface answer links the verification skill');
   assert.ok(!none.includes(SKILL_LINK), 'no user interface links no verification skill');
   assert.equal(new Set([web, claudeOnly, screen, none]).size, 4, 'each answer gets a row of its own');
-
-  const routinesRow = (profile) => profile.split('\n').find((line) => line.startsWith('| documentation routines |'));
-  const sweepOn = starterProfile({ ...WEB, docSweep: true });
-  assert.equal(profileShapeProblem(sweepOn), undefined);
-  assertConventionRows(sweepOn);
-  assert.notEqual(routinesRow(sweepOn), routinesRow(starterProfile(WEB)), 'the sweep turned on gets a routines row of its own');
-  for (const path of ['docs/DOC-SWEEP.md', 'docs/SWEEP-TRIAGE.md']) assert.ok(routinesRow(sweepOn).includes(`\`${path}\``), `the sweep-on routines row names ${path}`);
 });
 
 test('a starter page holds the marker line, and the index, the pointer page and the no-interface page do not', () => {

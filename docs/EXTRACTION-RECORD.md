@@ -15,7 +15,7 @@ been verified. Last, it says where each rule of the owner's working standards li
 - **Capture record.** The original capture classifies the shared workflow's baseline entries. Ask the operator for
   that private record when you need the source identity or file-level provenance.
 - **Changed from the source:** two shared files differ from the seed commit on purpose,
-  `scripts/lib/sweep-scope.mjs` and `scripts/lib/sweep-scope.test.mjs`. The check on the documentation sweep's
+  `scripts/lib/sweep-scope.mjs` (git history) and `scripts/lib/sweep-scope.test.mjs` (git history). The check on the documentation sweep's
   links leaves its own sources out of the search that decides which destinations the repository already uses.
   Fabraik also tracks those sources under `src/`, so the exclusion covers a copy in any folder. Every other
   shared file is byte-identical to the source.
@@ -29,14 +29,14 @@ For files Fabraik carries, the table gives the path in this repository. It descr
 | All 217 manifest entries at the seed commit | Carried. Installed at the root, with source under `src/` except for the 40 skill mirrors at the root only. The capture appendix gives their codes and counts 202 entries at its baseline. The 18 added skill files, `sweep-scope-evaluate.mjs` and `WEEKLY-RETRO.md` listed later, less the 5 removed entries, make 217. The source and capture section names the two files changed from their seed bytes. |
 | 38 entries whose hash changed since the capture baseline | Carried at their seed bytes; the capture record's code for each stands. |
 | 18 added skill files (`domain-modeling/GLOSSARY-FORMAT.md`; `retro/SKILL.md`, `retro/agents/openai.yaml`; `writing-for-agents/SKILL.md`, `SKILL-MECHANICS.md`, `agents/openai.yaml`; each in `.agents/skills`, `.agents/upstream/mattpocock-skills`, `.claude/skills`) | Carried as V1 (vendored source, exact copies, attribution). The code is assigned here by analogy, because the capture record predates them. |
-| Added `scripts/lib/sweep-scope-evaluate.mjs` | Carried as O1 (documentation sweep support), by the same analogy. |
+| Added `scripts/lib/sweep-scope-evaluate.mjs` (git history) | Carried as O1 (documentation sweep support), by the same analogy. |
 | Added `docs/WEEKLY-RETRO.md` | Carried as a shared routine manual beside O1. The capture record does not mention it. |
 | 5 removed entries (`domain-modeling/CONTEXT-FORMAT.md` in three places; `writing-great-skills/SKILL.md` in two) | Not carried. The source removed them from the shared workflow before extraction in the same commit that added the files in the preceding rows. This record does not establish equivalence between the removed and added files. |
 | `scripts/lib/board-config.mjs` | Fabraik's own counterpart (F5): own board number and repository name. |
 | `scripts/doc-lint.mjs`, `scripts/lib/doc-lint.mjs`, `scripts/lib/doc-lint.test.mjs` | Fabraik's own counterpart (F8): logic verbatim, policy constants Fabraik's. Two shared tests import and copy these files, so they are a required dependency. |
 | `.github/workflows/tests.yml`, `scripts/lib/ci-gate.test.mjs` | Fabraik's own counterpart (F7): the required `test` check, draft handling, lint, script suite and Windows hook lane; no application lanes. |
-| `scripts/lib/sweep-scope-workflow.test.mjs` | Fabraik's own counterpart, outside the manifest. One assertion checks that no production dependency has an install script. Every other test is verbatim apart from skipping where the sweep is off. |
-| `scripts/lib/sweep-scope-live.test.mjs` | Fabraik's own counterpart. It pins Fabraik's may-edit and never-edit lists and skips where the sweep is off. The diagram cases stayed with the source repository. |
+| `scripts/lib/sweep-scope-workflow.test.mjs` (git history) | Fabraik's own counterpart, outside the manifest. One assertion checks that no production dependency has an install script. Every other test is verbatim apart from skipping where the sweep is off. |
+| `scripts/lib/sweep-scope-live.test.mjs` (git history) | Fabraik's own counterpart. It pins Fabraik's may-edit and never-edit lists and skips where the sweep is off. The diagram cases stayed with the source repository. |
 | `scripts/lib/repo-invariants.test.mjs` | Fabraik's own counterpart. It carries the line-ending case without exceptions, the two `node_modules` ignore cases, the two source tests and the scan for names no shared file may carry. These tests run independently of the source repository's helper library. |
 | `package.json`, `package-lock.json`, `eslint.config.mjs`, `.gitignore`, `.gitattributes` | Fabraik's own counterparts. |
 | `stop`, `pre-commit`, `gates.test.mjs` | Stayed with the source repository to enforce and test the dashboard build. Fabraik carried the shared optional hooks and their tests. Fabraik supplies no turn-end gate. Its local commit gate records canonical fingerprints under [the sync instructions](../.agents/skills/shared-files/SKILL.md#canonical-recording). |
@@ -58,7 +58,7 @@ The eight documents the shared workflow expects every repository to have:
 | `docs/TESTING-STRATEGY.md` | Adapted from the source strategy, with Fabraik's own evidence routes and suite coverage. |
 | `docs/DESIGN-SYSTEM.md` | Scoped tokens and component patterns for the one-page documentation rendering pilot |
 | `docs/ISSUE-TRACKER.md` | Adapted for Fabraik's repository and routines. The weekly retro entry is Fabraik's own. |
-| `docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md` | Adapted from the source manuals with Fabraik's scope table. |
+| `docs/DOC-SWEEP.md` (git history), `docs/SWEEP-TRIAGE.md` (git history) | Adapted from the source manuals with Fabraik's scope table. |
 | `GLOSSARY.md`, `docs/README.md` | New: Fabraik's terms and Fabraik's document index |
 
 ## Working standards
@@ -125,7 +125,7 @@ the rule and `close` when the extraction added it.
   - Refused: every other path and every other change. That includes `AGENTS.md`, `CLAUDE.md`, the rest of `src/`,
     every script, hook, skill and workflow file, and any other change to a seat file or to the manifest. It also
     includes the seven instruction documents (`docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`,
-    `docs/DESIGN-SYSTEM.md`, `docs/ISSUE-TRACKER.md`, `docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md`,
+    `docs/DESIGN-SYSTEM.md`, `docs/ISSUE-TRACKER.md`, `docs/DOC-SWEEP.md` (git history), `docs/SWEEP-TRIAGE.md` (git history),
     `docs/LOCAL-CI.md`). It also includes the canonical `workflow/` guides outside `docs/` and the shared file
     `docs/WEEKLY-RETRO.md`.
   - Bounded by: the owner being the only identity able to use the required checks' bypass. The required-check

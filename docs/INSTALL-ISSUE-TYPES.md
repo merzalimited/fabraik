@@ -32,7 +32,7 @@ Take these steps in order:
    issue's address. Until step 6 deletes the labels, the epic rules also recognise an epic by its epic label; after
    that, they do not recognise an untyped epic.
 3. Check every filing route the repository runs besides `to-tickets`. These are its scheduled routines, including
-   the documentation sweep, its day-after triage and the weekly retro, and any other automation that files issues.
+   the weekly retro, and any other automation that files issues.
    These routes file with labels, so adapt each to file with `--type` or stop it before step 5.
 4. Check every reader that depends on the kind labels, such as a dashboard that groups issues by label. Adapt it to
    read the type or stop it before step 5. Once step 6 removes the labels, a reader still using them shows no kind.

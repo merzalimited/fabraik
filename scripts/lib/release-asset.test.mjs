@@ -606,7 +606,7 @@ test('release asset: loadRelease refuses asset metadata outside the size bound',
 // new behaviour: the release build reads its metadata from the notes' fabraikRelease front matter.
 test("release asset: the asset carries the front matter's decisions, required settings and adoptable entries", () => {
   // greptile is a key the settings reader defaults, yet a release may still require it.
-  const release = { requiredSettings: ['greptile', 'docSweep'], decisions: ['Keep customer files.', 'Read the changes.'] };
+  const release = { requiredSettings: ['greptile', 'planApproval'], decisions: ['Keep customer files.', 'Read the changes.'] };
   /** @type {[string[], string[]][]} the adoptable entries written and those the asset must carry */
   const cases = [
     [['Pack: one. Applies where tests run.', 'Setting: two.'], ['Pack: one. Applies where tests run.', 'Setting: two.']],
@@ -616,7 +616,7 @@ test("release asset: the asset carries the front matter's decisions, required se
     const notes = fronted(JSON.stringify({ fabraikRelease: { ...release, adoptable } }, null, 2));
     const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(notes) });
     for (const carried of [built, JSON.parse(built.bytes.toString('utf8'))]) {
-      assert.deepEqual(carried.requiredSettings, ['greptile', 'docSweep']);
+      assert.deepEqual(carried.requiredSettings, ['greptile', 'planApproval']);
       assert.deepEqual(carried.decisions, ['Keep customer files.', 'Read the changes.']);
       assert.deepEqual(carried.adoptable, expected);
     }
@@ -732,8 +732,9 @@ test('release asset: refuses notes whose front matter is missing, malformed or n
       holding({ ...release, decisions: ['  '] }),
       holding({ ...release, decisions: [1] }),
     ]],
-    ['invalid required settings', 'requiredSettings must list distinct names from runtimes, greptile, docSweep, planApproval', [
+    ['invalid required settings', 'requiredSettings must list distinct names from runtimes, greptile, planApproval', [
       holding({ ...release, requiredSettings: ['colour'] }),
+      holding({ ...release, requiredSettings: ['docSweep'] }),
       holding({ ...release, requiredSettings: ['greptile', 'greptile'] }),
       holding({ ...release, requiredSettings: 'greptile' }),
     ]],

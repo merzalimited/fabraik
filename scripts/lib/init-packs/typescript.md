@@ -34,10 +34,7 @@ ESLint: in the flat config your product's own lint command reads, not
 
 `.npmrc`: npm runs no lifecycle script on install, a dependency's or this repository's own.
 `npm run` still runs a named script, so after `npm ci` on a fresh clone, run `npm run prepare`
-to turn the Git hooks on. Where the documentation sweep or triage runs, compare your manuals
-with this release's `scripts/lib/init-doc-sweep.md` and `scripts/lib/init-sweep-triage.md` and
-carry how they turn the hooks on, in Cloud environment and the Install step, into yours before
-applying this, since older manuals expect `npm ci` to turn the hooks on.
+to turn the Git hooks on.
 
 ```ini
 ignore-scripts=true

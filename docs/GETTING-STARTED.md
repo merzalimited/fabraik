@@ -150,7 +150,6 @@ For a release the public site's [Releases menu](HTML-RENDERING.md#release-addres
    | The name of this repository on GitHub | The `{{PROJECT}}` part of `{{OWNER}}/{{PROJECT}}` |
    | Number of the existing GitHub Project, or `create` | `create`, then `yes` to confirm the board |
    | Turn on the docs website? | `no`, which leaves the website out of this first install |
-   | Turn on the weekly docs check, the documentation sweep? | `no` |
    | Turn on the Greptile external review add-on? | `no` |
    | Install the default documentation gate? | `yes` |
    | Does the project have a user interface? | Your real answer; `yes` adds a question about a web interface |

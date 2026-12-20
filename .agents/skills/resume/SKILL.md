@@ -141,11 +141,6 @@ node scripts/board.mjs --intake <scratch>/intake > <scratch>/board-intake.txt
 - A card is held for the owner while any of its comments begins `Needs owner:`, whoever posted it, and a card whose title begins `Proposed: ` is a suggested card held for the owner; neither is ever a candidate. One line above the table, or above the line naming the card taken, names each held card with the account that posted that comment, where its section gives one, and the comment's first line, and each suggested card with its title. Read [references/held-cards.md](references/held-cards.md) whole before answering, returning or taking up such a card. A card whose `Returned:`
   comment names a `Job:` is not startable here with that machine as the reason, and is taken up only on that machine
   as "Parking: a parked job comes back" in that file says. Where a picked card's section shows a `Returned:` comment, read [references/held-cards.md](references/held-cards.md) whole before any further step.
-- If the Conventions table in `.agents/REPOSITORY.md` marks the documentation routines active and the repository's
-  settings file, `.agents/factory-settings.json`, does not hold `"docSweep": false`, intake sweep-triage tasks and
-  findings source reports as `docs/SWEEP-TRIAGE.md` describes. Where that file is absent, holds no such key or holds
-  `true`, the table alone decides. Where it applies, read [references/sweep-intake.md](references/sweep-intake.md) whole
-  before issuing the intake reads.
 
 After the verifier and intake reads settle, use the opening command's cleanup sweep results. If the opening
 command supplied no results, run `node scripts/closeout-cleanup.mjs --sweep` from the verifier checkout in the

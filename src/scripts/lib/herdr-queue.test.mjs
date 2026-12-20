@@ -2134,7 +2134,7 @@ test("queue settings-read passes each project's choices and values, keeps an old
   const document = JSON.parse(stubState({ cap: 3 }));
   const PANEL_SETTINGS = {
     waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-sonnet-5-5-high' },
-    supplementalReviewer: null, greptile: true, herdr: false, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+    supplementalReviewer: null, greptile: true, herdr: false, docsSite: 'local', crossFamilyReview: true,
   };
   const PRIVATE = 'PRIVATE-NOTE-4821';
   const CHOICES = [
@@ -2147,9 +2147,11 @@ test("queue settings-read passes each project's choices and values, keeps an old
   ];
   const withProject = (change) => JSON.stringify({ ...document, project: { ...document.project, ...change } });
   const full = (change = {}) => withProject({ settings: { ...PANEL_SETTINGS, coordinator: 'claude', jobHistory: PRIVATE }, choices: CHOICES, ...change });
-  const [good, older] = ['good', 'older'].map((name) => join(base, name));
+  const [good, older, sweeping] = ['good', 'older', 'sweeping'].map((name) => join(base, name));
   installSettingsReader(good, record, [{ command: 'state', stdout: full() }]);
   installSettingsReader(older, record, [{ command: 'state', stdout: stubState({ cap: 3 }) }]);
+  // A reader from a release before the sweep's retirement still prints its retired docSweep setting.
+  installSettingsReader(sweeping, record, [{ command: 'state', stdout: full({ settings: { ...PANEL_SETTINGS, docSweep: true, coordinator: 'claude', jobHistory: PRIVATE } }) }]);
   const bad = (entry) => ({ choices: [{ ...CHOICES[0], ...entry }] });
   const malformed = {
     choicesString: { choices: 'x' },
@@ -2167,13 +2169,16 @@ test("queue settings-read passes each project's choices and values, keeps an old
     installSettingsReader(folder, record, [{ command: 'state', stdout: full(change) }]);
     return [name, folder];
   });
-  const { home } = releasedHome(t, [good, older, ...folders.map(([, folder]) => folder)]);
+  const { home } = releasedHome(t, [good, older, sweeping, ...folders.map(([, folder]) => folder)]);
 
   const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
   assert.equal(read.status, 0, read.stderr);
   assert.ok(!read.stdout.includes(PRIVATE), 'a setting outside the panel keys is never printed');
   const projects = JSON.parse(read.stdout).projects;
   const byRepository = (repository) => projects.find((project) => project.repository === repository);
+  const retired = byRepository(sweeping);
+  assert.deepEqual({ problem: retired.problem, values: retired.values, choices: retired.choices }, { problem: undefined, values: { ...PANEL_SETTINGS, runtimes: ['claude', 'codex'] }, choices: CHOICES },
+    "an older reader's retired docSweep is dropped and every other setting kept");
   const shown = byRepository(good);
   assert.deepEqual({ choices: shown.choices, values: shown.values, settings: shown.settings, seats: shown.seats },
     { choices: CHOICES, values: { ...PANEL_SETTINGS, runtimes: ['claude', 'codex'] }, settings: undefined, seats: stubSeats(60) });
@@ -2197,7 +2202,7 @@ test('queue settings-read refuses a panel value that is missing or malformed and
   const document = JSON.parse(stubState({ cap: 3 }));
   const PANEL_SETTINGS = {
     waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-sonnet-5-5-high' },
-    supplementalReviewer: null, greptile: true, herdr: false, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+    supplementalReviewer: null, greptile: true, herdr: false, docsSite: 'local', crossFamilyReview: true,
   };
   const CHOICES = [
     { key: 'waitForOwner', value: 'always', tier: 2, direction: 'tighten' },
@@ -2224,7 +2229,6 @@ test('queue settings-read refuses a panel value that is missing or malformed and
     supplementalReviewerNumericModel: settingsWith({ supplementalReviewer: MODEL_NUMBER }),
     greptileText: settingsWith({ greptile: 'yes' }),
     herdrNull: settingsWith({ herdr: null }),
-    docSweepNumber: settingsWith({ docSweep: 1 }),
     docsSiteUnknown: settingsWith({ docsSite: 'remote' }),
     crossFamilyReviewText: settingsWith({ crossFamilyReview: 'true' }),
     choiceTwice: { choices: [...CHOICES, { ...CHOICES[0], tier: 3 }] },
@@ -2284,7 +2288,7 @@ test('queue settings-save and settings-pull map each project choice and refuse a
     ...saves.filter(([typed]) => !typed.includes(SEAT)),
     [['runtimes=claude'], ['runtimes=["claude"]']], [['runtimes=codex'], ['runtimes=["codex"]']],
     [['runtimes=claude,codex'], ['runtimes=["claude","codex"]']],
-    [['herdr=true']], [['herdr=false']], [['greptile=true']], [['greptile=false']], [['docSweep=true']], [['docSweep=false']],
+    [['herdr=true']], [['herdr=false']], [['greptile=true']], [['greptile=false']],
     [['docsSite=off']], [['docsSite=local']], [['docsSite=online']],
     [['crossFamilyReview=true']], [['crossFamilyReview=false'], ['crossFamilyReview=default']],
     [['waitForOwner=always', 'herdr=true', 'docsSite=local']],
@@ -2341,7 +2345,7 @@ test('queue settings-pull and settings-undo run through the Home that enrolls th
     { command: 'pull', arg: 'waitForOwner=on-screen', status: 1, stdout: openedOutput(9),
       stderr: `Checking main\nOpening the draft pull request\n${WARNING}\nsettings: remove it by hand\n` },
     { command: 'pull', arg: 'herdr=true', stdout: openedOutput(10, UPDATE_GUIDE_LINE) },
-    { command: 'pull', arg: 'docSweep=true', status: 1, stderr: 'Checking main\nsettings: refused one\nsettings: refused two\n' },
+    { command: 'pull', arg: 'greptile=true', status: 1, stderr: 'Checking main\nsettings: refused one\nsettings: refused two\n' },
     { command: 'undo', arg: COMMIT, stdout: openedOutput(11) },
   ];
   writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'), { projects: route.roster }));
@@ -2366,7 +2370,7 @@ test('queue settings-pull and settings-undo run through the Home that enrolls th
   assert.deepEqual(outcome(guided), { status: 0, printed: { pull: 10, branchWork: true } }, guided.stderr);
   const undone = queue('settings-undo', route.clone, COMMIT);
   assert.deepEqual(outcome(undone), { status: 0, printed: { pull: 11 } }, undone.stderr);
-  const failed = queue('settings-pull', route.clone, 'docSweep=true');
+  const failed = queue('settings-pull', route.clone, 'greptile=true');
   assert.deepEqual({ status: failed.status, stdout: failed.stdout }, { status: 1, stdout: '' });
   assert.ok(failed.stderr.includes('settings: refused one settings: refused two'), failed.stderr);
   const standalone = queue('settings-pull', listed, 'planApproval=true');
@@ -2379,7 +2383,7 @@ test('queue settings-pull and settings-undo run through the Home that enrolls th
     settingsCall(['pull', 'waitForOwner=on-screen', ...PAIR], route.homeRepository),
     settingsCall(['pull', 'herdr=true', ...PAIR], route.homeRepository),
     settingsCall(['undo', COMMIT, ...PAIR], route.homeRepository),
-    settingsCall(['pull', 'docSweep=true', ...PAIR], route.homeRepository),
+    settingsCall(['pull', 'greptile=true', ...PAIR], route.homeRepository),
     settingsCall(['pull', 'planApproval=true'], listed),
   ].sort());
   assert.deepEqual(recordedCalls(productRecord), [], "the enrolled product's own script is never run");
@@ -2579,7 +2583,7 @@ test('queue settings-pulls ties each link to the listed repository and refuses a
     1: { hold: 'unknown', changes: [{ key: 'waitForOwner', from: 'always', to: 'on-screen' }, { key: 'planApproval', from: false, to: true }] },
     2: { changes: [{ key: 'claudeReviewFallback', from: null, to: FALLBACK }, { key: 'supplementalReviewer', from: null, to: REVIEWER }] },
     3: { changes: [{ key: 'claudeReviewFallback', from: FALLBACK, to: null }, { key: 'supplementalReviewer', from: REVIEWER, to: null }] },
-    4: { changes: [{ key: 'greptile', from: false, to: true }, { key: 'herdr', from: true, to: false }, { key: 'docSweep', from: false, to: true }] },
+    4: { changes: [{ key: 'greptile', from: false, to: true }, { key: 'herdr', from: true, to: false }] },
     5: { changes: [{ key: 'docsSite', from: 'off', to: 'online' }, { key: 'crossFamilyReview', from: false, to: true }, { key: 'runtimes', from: ['claude'], to: ['claude', 'codex'] }] },
     6: { state: 'applied', hold: null, ...change('docsSite', 'local', 'off') },
   };
@@ -2591,7 +2595,7 @@ test('queue settings-pulls ties each link to the listed repository and refuses a
     15: { hold: null }, 16: { state: 'applied', hold: 'owed' },
     17: change('waitForOwner', 'sometimes', 'always'), 18: change('planApproval', false, 'true'),
     19: change('claudeReviewFallback', { runtime: 'antigravity', model: 5 }, null), 20: change('supplementalReviewer', null, 'antigravity'),
-    21: change('greptile', 'true', true), 22: change('herdr', true, 1), 23: change('docSweep', null, true),
+    21: change('greptile', 'true', true), 22: change('herdr', true, 1),
     24: change('docsSite', 'off', 'remote'), 25: change('crossFamilyReview', 'yes', true),
     26: change('runtimes', ['claude'], []), 27: change('runtimes', ['claude'], ['claude', 'claude']),
     28: change('runtimes', ['claude', 'gemini'], ['claude']), 29: change('runtimes', ['claude'], 'claude'),
@@ -2699,7 +2703,7 @@ test('queue settings-read and settings-pulls refuse a reviewer the reader does n
   const REVIEWER = { runtime: 'antigravity', model: 'a-model-in-no-list' };
   const SETTINGS = {
     waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: FALLBACK, supplementalReviewer: REVIEWER,
-    greptile: true, herdr: false, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+    greptile: true, herdr: false, docsSite: 'local', crossFamilyReview: true,
   };
   const offer = (key, value) => ({ key, value, tier: 3, direction: null });
   const CHOICES = [
@@ -12521,7 +12525,7 @@ function revealProblems(host, tree, scrolling, scene) {
     if (holding !== 1) problems.push(`${scene}: ${node.elementId ?? node.kind} lies in ${holding} children`);
   }
   // Two seats, and two choice settings, never share a child.
-  const addons = ['runtimes', 'herdr', 'greptile', 'docSweep', 'docsSite', 'crossFamilyReview'];
+  const addons = ['runtimes', 'herdr', 'greptile', 'docsSite', 'crossFamilyReview'];
   for (const [what, pattern] of /** @type {[string, RegExp][]} */ ([['seats', /^fabraik-queue-seat-(?:claude|codex)-(.+)$/], ['choice settings', /^fabraik-queue-choice-([A-Za-z]+)-/]])) {
     const named = new Map();
     for (const node of focusablesIn(scrolling)) {
@@ -12892,7 +12896,7 @@ const OPUS_HIGH = {
 const choiceProject = (values = {}, judged = {}, fields = {}) => seatProject('flowgauge', {
   schema: { ...SEAT_SCHEMA, claudeFallbackModels: FALLBACKS },
   values: { waitForOwner: 'on-screen', planApproval: false, claudeReviewFallback: null, supplementalReviewer: null, greptile: false,
-    herdr: false, docSweep: true, docsSite: 'off', crossFamilyReview: false, runtimes: ['claude', 'codex'], ...values },
+    herdr: false, docsSite: 'off', crossFamilyReview: false, runtimes: ['claude', 'codex'], ...values },
   choices: Object.values({ ...REST_CHOICES, ...judged }).flat(),
   ...fields,
 });
@@ -13693,7 +13697,7 @@ const ADD_CHOOSE = 'Choose the changes first. Nothing opens until you confirm.';
 const ADD_NONE = 'Change an add-on to open a pull request.';
 const LAST_RUNTIME = 'A project runs at least one runtime. Cross-family review needs both, so it is off.';
 const BRANCH_WORK = 'This draft holds only the settings change. Its checks cannot pass until a job follows "Settings chosen at install" in the update guide on its branch.';
-const ADD_MAIN = { herdr: true, greptile: false, docSweep: true, docsSite: 'local', crossFamilyReview: true, runtimes: ['claude', 'codex'] };
+const ADD_MAIN = { herdr: true, greptile: false, docsSite: 'local', crossFamilyReview: true, runtimes: ['claude', 'codex'] };
 // Seats with no saved change on main, so a runtime may be turned off.
 const UNSAVED_SEATS = [...CLAUDE_SEATS.map((seat) => ({ ...seat, override: {}, changed: [] })), ...CODEX_SEATS];
 const pending = (number) => `Pull request #${number} opened — Pending (awaiting owner approval). Applied once read back from main.`;
@@ -13710,7 +13714,7 @@ function factsOf(tree) {
   const all = strings(tree);
   const heading = all.filter((text) => text === 'Add-ons');
   assert.equal(heading.length, 1, `one Add-ons heading is drawn, found ${heading.length}`);
-  const labels = ['Runtimes', 'Herdr', 'Greptile', 'Docs sweep', 'Docs site', 'Cross-family review'];
+  const labels = ['Runtimes', 'Herdr', 'Greptile', 'Docs site', 'Cross-family review'];
   let at = all.indexOf('Add-ons');
   const places = labels.map((label) => { at = all.indexOf(label, at + 1); assert.notEqual(at, -1, `the fact "${label}" is drawn after the heading`); return at; });
   return places.map((place, index) => all.slice(place + 1, places[index + 1] ?? place + 2));
@@ -13719,7 +13723,7 @@ const factValues = (...values) => values.map((value) => [value]);
 
 // Claim S.
 // new behaviour
-test('Add-ons lists all six settings with Docs site apart from Docs sweep, and one press opens one pull request with every change', async () => {
+test('Add-ons lists all five settings, and one press opens one pull request with every change', async () => {
   const CAUSE = 'settings: main could not be fetched from origin';
   const OTHER = pending(9);
   const OTHER_CHANGES = [['waitForOwner', 'on-screen', 'always'], ['herdr', true, false]];
@@ -13740,7 +13744,7 @@ test('Add-ons lists all six settings with Docs site apart from Docs sweep, and o
   const [gates, addons] = ['Owner gates', 'Add-ons'].map(placeOf);
   assert.ok(gates !== -1 && gates < addons, 'Add-ons stands after Owner gates');
   says(tree, ADD_NOTE);
-  assert.deepEqual(factsOf(tree), factValues('Claude Code, Codex', 'On', 'Off', 'On', 'Local', 'On'), "the facts are main's values, in order");
+  assert.deepEqual(factsOf(tree), factValues('Claude Code, Codex', 'On', 'Off', 'Local', 'On'), "the facts are main's values, in order");
   assert.ok(placeOf(OTHER) > gates && placeOf(OTHER) < addons, 'a pull request that holds a gate key and an add-on key stands in Owner gates');
   says(tree, ADD_CHOOSE);
   isSent(host, 'settings-pull');
@@ -13748,10 +13752,10 @@ test('Add-ons lists all six settings with Docs site apart from Docs sweep, and o
   await openEditor(host);
   isSent(host, 'settings-pull');
   tree = host.render();
-  assert.deepEqual(['Runtimes', 'Herdr', 'Greptile', 'Docs sweep', 'Docs site', 'Cross-family review'].map((group) => optionsOf(tree, group).map(optionName).sort()), [
-    ['Runtimes, Claude Code', 'Runtimes, Codex'], ['Herdr, Off', 'Herdr, On'], ['Greptile, Off', 'Greptile, On'], ['Docs sweep, Off', 'Docs sweep, On'],
+  assert.deepEqual(['Runtimes', 'Herdr', 'Greptile', 'Docs site', 'Cross-family review'].map((group) => optionsOf(tree, group).map(optionName).sort()), [
+    ['Runtimes, Claude Code', 'Runtimes, Codex'], ['Herdr, Off', 'Herdr, On'], ['Greptile, Off', 'Greptile, On'],
     ['Docs site, Local', 'Docs site, Off', 'Docs site, Online'], ['Cross-family review, Off', 'Cross-family review, On']], 'each setting offers its own choices');
-  for (const group of ['Runtimes', 'Herdr', 'Greptile', 'Docs sweep', 'Docs site', 'Cross-family review']) {
+  for (const group of ['Runtimes', 'Herdr', 'Greptile', 'Docs site', 'Cross-family review']) {
     for (const node of optionsOf(tree, group)) assert.ok(!isMarked(node), `${optionName(node)} carries no pull request chip`);
   }
   assert.ok(isCurrent(option(tree, 'Runtimes', 'Claude Code')) && isCurrent(option(tree, 'Runtimes', 'Codex')), 'both runtimes may be chosen');
@@ -13765,7 +13769,7 @@ test('Add-ons lists all six settings with Docs site apart from Docs sweep, and o
   await pick(host, 'Docs site', 'Online');
   tree = host.render();
   assert.ok(flatText(tree).includes('Herdr: On to Off. Greptile: Off to On. Docs site: Local to Online.'), 'the changes are named in the order of the facts');
-  assert.deepEqual(factsOf(tree), factValues('Claude Code, Codex', 'On', 'Off', 'On', 'Local', 'On'), 'the facts still read main');
+  assert.deepEqual(factsOf(tree), factValues('Claude Code, Codex', 'On', 'Off', 'Local', 'On'), 'the facts still read main');
   says(tree, '3 not saved in flowgauge');
   assert.deepEqual(controlsIn(tree).map((node) => labelOf(node) ?? '').filter((label) => label.startsWith('flowgauge, ')), ['flowgauge, 3 not saved, current scope'],
     'the scope pill counts each changed add-on');

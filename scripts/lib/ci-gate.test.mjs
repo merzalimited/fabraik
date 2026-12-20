@@ -1383,8 +1383,6 @@ test('ANTI-REGRESSION: the Windows lane is skipped only when every changed path 
     '.github/ci-runner/fence.rules',
     '.github/ci-runner/fabraik-ci-windows.service',
     'AGENTS.md',
-    'docs/DOC-SWEEP.md',
-    'docs/SWEEP-TRIAGE.md',
     'docs/NEW-PAGE.md',
     'docs/README.md.bak',
     'docs/DOCUMENTATION-COVERAGE.md',
@@ -2099,16 +2097,14 @@ test('ANTI-REGRESSION: each Windows hook test runs once on native Windows, in th
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const manifest = JSON.parse(readFileSync(resolve(root, '.agents/factory-manifest.json'), 'utf8'));
   const listed = new Set(manifest.entries.map((entry) => entry.path));
-  // installSample's default for the sweep, which the sample does not name.
   const existingManual = SAMPLES.find(({ name }) => name === 'existing-manual');
   assert.ok(existingManual, 'the existing-manual sample must exist');
-  const profile = { ...existingManual, docSweep: false };
   for (const name of [
     'checkout-context', 'child-dispatch-hook', 'codex-hook-adapters', 'codex-hooks-windows', 'handoff-check', 'lane-fabraik', 'posix-shell',
     'precommit', 'prepush', 'run-log', 'settings-policy', 'test-output-filter', 'unsafe-git', 'verify-green',
   ]) {
     const path = `scripts/lib/${name}.test.mjs`;
-    const delivered = listed.has(path) && leftOutCause(profile, path) === null;
+    const delivered = listed.has(path) && leftOutCause(existingManual, path) === null;
     assert.equal(windowsTestFiles().includes(path), !delivered, `${path} must run once on Windows: in the hook step or in the existing-manual install, not both or neither`);
   }
   assert.deepEqual(windowsTestFiles(), ['scripts/lib/child-dispatch-hook.test.mjs', 'scripts/lib/lane-fabraik.test.mjs']);
