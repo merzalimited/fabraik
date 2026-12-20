@@ -1833,7 +1833,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "ff07689f10bde8649954569fb25b074393779e7c3aabcd68e9123a7584fb21a7"
+      "sha256": "32710506283527ebbdc05366137d26b049a65a71e02e957fa57800c6d901261c"
     },
     {
       "path": "scripts/lib/run-marks.mjs",

@@ -2663,6 +2663,22 @@ test('run-log --exact-test stops retaining pgTAP output at the byte bound', asyn
     assert.equal(testsField(receipt).text, 'unread', receipt);
   });
 
+  // new behaviour: Node's spawnSync returns status 0 and no signal with ENOBUFS when the command writes just past
+  // maxBuffer and exits before the kill (observed at 1048577 and 1100000 bytes); the receipt still reads as the bound.
+  await t.test('a plain run the bound ended with no signal', (t) => {
+    const dir = freshDir(t, 'run-log-pgtap-');
+    mkdirSync(join(dir, 'tests'), { recursive: true });
+    writeFileSync(join(dir, PGTAP_FILE), '');
+    const fake = fakeSpawn({ child: () => ({ status: 0, signal: null, error: Object.assign(new Error('spawnSync npx ENOBUFS'), { code: 'ENOBUFS' }), stdout: Buffer.alloc(1048576, 'x') }) });
+    const r = runMain(dir, ['--exact-test', PGTAP_TITLE, 'pgtap', '--', ...PGTAP_COMMAND], { spawnSync: fake.spawnSync, platform: 'linux' });
+    const [receipt] = logLines(dir, 'detached.md');
+    assert.equal(receiptFields(receipt).outcome, 'exit 1', receipt);
+    assert.notEqual(parseReceiptAnyScope(receipt), null, receipt);
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.equal(testsField(receipt).text, 'unread', receipt);
+    assert.ok(r.stderr.includes("run-log: the command's output passed the 1048576-byte bound, so run-log ended it"), r.stderr);
+  });
+
   await t.test('a bounded run drained past the bound', { skip: process.platform === 'win32' && 'the fake command line on PATH is a shell script' }, (t) => {
     const dir = freshDir(t, 'run-log-pgtap-');
     spawnSync('git', ['init', '-q', '-b', 'job/42'], { cwd: dir });
@@ -2785,6 +2801,10 @@ test('parseReceipt refuses a pgTAP exact receipt outside the shapes run-log writ
     ['another file', line('exit 0', passWith(['tests/other_test.sql', PGTAP_TITLE, PGTAP_TITLE, 0, 2, 3]))],
     ['an extra failing row', line('exit 1', { ...PGTAP_RED, pass: 1, fail: 2, notPassed: [...PGTAP_RED.notPassed, [PGTAP_FILE, 'add_one reaches forty-two', 0, 'fail']] })],
     ['a pgTAP exact under a command other than supabase test db', line('exit 0', PGTAP_PASS, ['npx', 'vitest', 'run', PGTAP_FILE, '--reporter=default'])],
+    // new behaviour: a title run-log cannot write, because its output reader reads no `#` in a description and
+    // --exact-test refuses control characters and line separators.
+    ...[['a title holding #', 'counts # jobs'], ['a title holding a tab', 'counts\tjobs'], ['a title holding U+2028', 'counts jobs']]
+      .map(([name, title]) => /** @type {[string, string]} */ ([name, line('exit 0', passWith([PGTAP_FILE, title, title, 0, 2, 3]))])),
   ];
   for (const [name, receipt] of cases) {
     await t.test(name, () => assert.equal(parseReceipt(receipt), null, receipt));

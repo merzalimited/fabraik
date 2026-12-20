@@ -417,6 +417,10 @@ test('the name scan admits the supabase test db command and no other spelling of
     'docs/supabase test db.md',
     'supabase test dba',
     'xsupabase test db',
+    // new behaviour: a Windows path separator or a letter of any script touching the phrase is not the command either.
+    'C:\\work\\supabase test db\\x.sql',
+    'ésupabase test db',
+    'supabase test dbé',
   ]) {
     assert.equal(hit(path, line), true, `${line} still names the product`);
   }
