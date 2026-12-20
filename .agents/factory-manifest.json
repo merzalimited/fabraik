@@ -1833,7 +1833,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "b96dc52eadf7adaa155acc8390899fca0ce318d431ab1b1b15859b2db3b7bc37"
+      "sha256": "5072abc8ef7d575e3f3ed6d14a987e6d266bc84536df1f0584ca51caa3f22761"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -1959,7 +1959,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "ce2c60dacc268a73ce55448796c852718bd96a59e9e12fe789a907304877eb61"
+      "sha256": "101c8d5d036729b14a3ed58b8a5b9ccaff5ca88b4c165edaa122178e9b519334"
     },
     {
       "path": "scripts/settings.mjs",

@@ -2128,16 +2128,6 @@ test("run-log --exact-test records a Playwright run's named test through its JSO
   assert.deepEqual(receiptFields(passed.receipt).command, PLAYWRIGHT_COMMAND, 'the receipt records the command as written');
   assert.equal(`\`${testsField(passed.receipt).text}\``, encoded({ pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [], exact: ['a.spec.ts', PLAYWRIGHT_TITLE, PLAYWRIGHT_TITLE, 0, 'chromium', [], 'chromium'] }), passed.receipt);
 
-  // With no debug variable set, the command gets PWDEBUG 0, which Playwright reads before the
-  // npm_package_config_pwdebug npx exports from the project's package.json after run-log's own check.
-  const unsetDir = playwrightDir(t);
-  const unset = playwrightLogRun(unsetDir, ['--exact-test', PLAYWRIGHT_TITLE, 'playwright', '--', ...PLAYWRIGHT_COMMAND], {
-    report: playwrightReport(unsetDir, [playwrightSpec(PLAYWRIGHT_TITLE)]),
-  });
-  assert.equal(unset.exitCode, 0, unset.stderr);
-  const [unsetCall] = unset.calls.filter(({ file }) => file !== 'git');
-  assert.equal(/** @type {{ env: NodeJS.ProcessEnv }} */ (unsetCall.options).env.PWDEBUG, '0', 'an unset PWDEBUG reaches the command as 0');
-
   // `playwright test` with two reporters and a project named in another case; the test inside a describe, failing once.
   const failDir = playwrightDir(t);
   const failCommand = ['playwright', 'test', 'a.spec.ts', '--reporter=list,junit', '--grep', PLAYWRIGHT_TITLE, '--project=firefox'];

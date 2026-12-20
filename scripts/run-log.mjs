@@ -459,6 +459,7 @@ function choosesOwnReporting(command, nodeOptions) {
 // The first variable set that would change how a Playwright run reports or runs, else undefined: PW_TEST_REPORTER,
 // PWTEST_WATCH or PWPAUSE when nonempty, then the debug setting Playwright reads, the first defined of PWDEBUG,
 // npm_config_pwdebug and npm_package_config_pwdebug, when its value enables the inspector, which can pause the run.
+// A known limit: npx exports a project's package.json config.pwdebug only after this check, which cannot read it.
 function playwrightSetting(env) {
   const set = ['PW_TEST_REPORTER', 'PWTEST_WATCH', 'PWPAUSE'].find((name) => env[name]);
   if (set) return set;
@@ -618,12 +619,8 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
   }
   let reportEnv = {};
   if (folder && single?.runner === 'Vitest') reportEnv = { RUN_LOG_VITEST_REPORT: join(folder, REPORT_NAME) };
-  // Playwright versions before PLAYWRIGHT_JSON_OUTPUT_FILE read only PLAYWRIGHT_JSON_OUTPUT_NAME. npx exports a project's
-  // package.json config.pwdebug after playwrightSetting checks, and a defined PWDEBUG decides first.
-  else if (folder && single) {
-    reportEnv = { PLAYWRIGHT_JSON_OUTPUT_FILE: join(folder, REPORT_NAME), PLAYWRIGHT_JSON_OUTPUT_NAME: join(folder, REPORT_NAME),
-      ...(env.PWDEBUG === undefined ? { PWDEBUG: '0' } : {}) };
-  }
+  // Playwright versions before PLAYWRIGHT_JSON_OUTPUT_FILE read only PLAYWRIGHT_JSON_OUTPUT_NAME.
+  else if (folder && single) reportEnv = { PLAYWRIGHT_JSON_OUTPUT_FILE: join(folder, REPORT_NAME), PLAYWRIGHT_JSON_OUTPUT_NAME: join(folder, REPORT_NAME) };
   const commandEnv = folder ? { ...runFolderEnv(env, folder, tempMode === 'strict'), ...reportEnv } : env;
   let reportFolder;
   if (folder && (nodeTest || single)) {
