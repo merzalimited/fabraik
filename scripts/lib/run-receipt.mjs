@@ -170,7 +170,7 @@ function exactOutcomes({ exact, ...summary }, outcome, single) {
   if (!Array.isArray(exact) || exact.length !== (playwright ? 7 : 4) || !exact.slice(0, 3).every((value) => typeof value === 'string') ||
       !Number.isSafeInteger(exact[3]) || exact[3] < 0) return false;
   const [file, name, fullName, nesting, projectId, suites, projectName] = exact;
-  if (playwright && (!/^exit -?\d+$/.test(outcome) || typeof projectId !== 'string' || typeof projectName !== 'string' ||
+  if (playwright && (!/^exit (?:0|-?[1-9]\d*)$/.test(outcome) || typeof projectId !== 'string' || typeof projectName !== 'string' ||
       !Array.isArray(suites) || suites.length !== nesting || !suites.every((title) => typeof title === 'string') ||
       file !== single.file || fullName !== [...suites, name].join(' ') ||
       (single.project !== null && projectName.toLocaleLowerCase() !== single.project.toLocaleLowerCase()))) return false;

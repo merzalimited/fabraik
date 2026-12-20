@@ -56,15 +56,15 @@ document is the one authority for the fail-loud invocation rule.
    <pattern>`, optionally ending with `--project=<name>`: `<reporters>` names only `list`, `line`, `dot`, `junit`,
    `null`, `github` or `blob`, comma-separated without spaces, the pattern does not start with `-`, the project name
    holds no `*`, none of `PW_TEST_REPORTER`, `PWTEST_WATCH` or `PWPAUSE` is set, and Playwright's debug setting does
-   not enable its inspector. Run-log adds Playwright's JSON reporter, writing into its run folder, and records the
-   test's outcome, with its project and describe titles, only when exactly that one test ran one attempt from that
-   file, in the named project when one is named, and passed or failed; a flaky, retried or expected-to-fail test, more
-   than one project, or a report over 1 MiB reads `tests=unread`. The refusal, unread and pre-review rules above for
-   Vitest apply to Playwright alike. Select any other runner's tests with its native exact selector and check the
-   selection yourself: zero, missing, skipped, or unintended tests make the evidence
-   incomplete and fail verification. Report each intended test's actual result. Whether a `strict-tdd` red run that
-   selected unintended tests still shows its red came first is a question for the chronology audit in `resume`, never a
-   discrimination proof. Keep individual
+   not enable its inspector. Run-log sets `PWDEBUG` to `0` when it is unset and adds Playwright's JSON reporter,
+   writing into its run folder, and records the test's outcome, with its project and describe titles, only when
+   exactly that one test ran one attempt from that file, in the named project when one is named, and passed or failed;
+   a flaky, retried or expected-to-fail test, more than one project, or a report over 1 MiB reads `tests=unread`.
+   The refusal, unread and pre-review rules above for Vitest apply to Playwright alike. Select any other runner's
+   tests with its native exact selector and check the selection yourself: zero, missing, skipped, or
+   unintended tests make the evidence incomplete and fail verification. Report each intended test's actual result.
+   Whether a `strict-tdd` red run that selected unintended tests still shows its red came first is a question for the
+   chronology audit in `resume`, never a discrimination proof. Keep individual
    diagnostic runs where needed. Grouped evidence follows the per-claim red-then-green cycle in `strict-tdd`: use
    the smallest focused set of cases needed to expose one coherent claim, which may contain related material
    behaviours or cases, as the `tdd` skill defines. Invoke fail-loud scripts directly: their own exit status is

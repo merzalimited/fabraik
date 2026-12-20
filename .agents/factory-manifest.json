@@ -1845,7 +1845,7 @@
     },
     {
       "path": "scripts/lib/run-receipt.mjs",
-      "sha256": "705d2afa1aeef959d1c0e2657cf930ce42feec2554045360f2248295b6b37c2e"
+      "sha256": "e145880f6086e375bd6e90be4e1f1b4a108a303fad493a7a8e65f2d6b3078fcd"
     },
     {
       "path": "scripts/lib/runtimes.mjs",
@@ -1959,7 +1959,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "a720bb2b190aaa9eba01f8f9036a446d437371ed648aa47afb5f27d39f3ee0f5"
+      "sha256": "ce2c60dacc268a73ce55448796c852718bd96a59e9e12fe789a907304877eb61"
     },
     {
       "path": "scripts/settings.mjs",

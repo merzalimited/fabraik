@@ -618,8 +618,12 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
   }
   let reportEnv = {};
   if (folder && single?.runner === 'Vitest') reportEnv = { RUN_LOG_VITEST_REPORT: join(folder, REPORT_NAME) };
-  // Playwright versions before PLAYWRIGHT_JSON_OUTPUT_FILE read only PLAYWRIGHT_JSON_OUTPUT_NAME.
-  else if (folder && single) reportEnv = { PLAYWRIGHT_JSON_OUTPUT_FILE: join(folder, REPORT_NAME), PLAYWRIGHT_JSON_OUTPUT_NAME: join(folder, REPORT_NAME) };
+  // Playwright versions before PLAYWRIGHT_JSON_OUTPUT_FILE read only PLAYWRIGHT_JSON_OUTPUT_NAME. npx exports a project's
+  // package.json config.pwdebug after playwrightSetting checks, and a defined PWDEBUG decides first.
+  else if (folder && single) {
+    reportEnv = { PLAYWRIGHT_JSON_OUTPUT_FILE: join(folder, REPORT_NAME), PLAYWRIGHT_JSON_OUTPUT_NAME: join(folder, REPORT_NAME),
+      ...(env.PWDEBUG === undefined ? { PWDEBUG: '0' } : {}) };
+  }
   const commandEnv = folder ? { ...runFolderEnv(env, folder, tempMode === 'strict'), ...reportEnv } : env;
   let reportFolder;
   if (folder && (nodeTest || single)) {
@@ -688,8 +692,8 @@ const encodeTestsField = (summary) => encodeURIComponent(JSON.stringify(summary)
 // The Vitest report shape for Playwright's JSON report: an executed row `[file, name, fullName, outcome, id, [], nesting,
 // projectId, suites, projectName]` for each test entry, one per project that ran a spec, its file resolved against
 // config.rootDir, suites the describe titles around it and fullName them and its title joined by single spaces. A skipped
-// test is `skip`; any other must be expected to pass and have run one attempt, `pass` when expected and passed, `fail`
-// when unexpected and failed or timed out. Throws on anything else: a run-level error, a retried, flaky or
+// test is `skip`; any other must be expected to pass and have run one attempt, retry 0, `pass` when expected and passed,
+// `fail` when unexpected and failed or timed out. Throws on anything else: a run-level error, a retried, flaky or
 // expected-to-fail test, or a report not shaped as Playwright writes it.
 function playwrightSummary(report) {
   const rootDir = report?.config?.rootDir;
@@ -706,7 +710,7 @@ function playwrightSummary(report) {
         if (![projectId, projectName, expectedStatus, status].every((value) => typeof value === 'string') || !Array.isArray(results)) throw new Error('unreadable test');
         let outcome;
         if (status === 'skipped') outcome = 'skip';
-        else if (expectedStatus === 'passed' && results.length === 1) {
+        else if (expectedStatus === 'passed' && results.length === 1 && results[0]?.retry === 0) {
           if (status === 'expected' && results[0]?.status === 'passed') outcome = 'pass';
           else if (status === 'unexpected' && ['failed', 'timedOut'].includes(results[0]?.status)) outcome = 'fail';
         }
