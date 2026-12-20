@@ -148,7 +148,7 @@ The receipt keeps outcomes apart that would otherwise read the same:
   that they all ended.
 - A receipt the logger could not write turns a passing run into exit 1, so no session claims an unrecorded pass.
 - A tree whose state the logger could not read shows `unknown`, never `clean`.
-- A plain `node --test` run, or an `--exact-test` Vitest or Playwright run in the form `docs/TESTING-STRATEGY.md` gives, carries a `tests=` field: `unread`, or an encoded, paste-safe summary of the totals and
+- A plain `node --test` run, or an `--exact-test` Vitest, Playwright or Supabase pgTAP run in the form `docs/TESTING-STRATEGY.md` gives, carries a `tests=` field: `unread`, or an encoded, paste-safe summary of the totals and
   every test that did not pass. Each such test's failure code and first message line go only to an indented `reasons:`
   line under the receipt in the run log, never into a handoff, a pull request or other published text.
 
