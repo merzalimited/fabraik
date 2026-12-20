@@ -31,8 +31,15 @@
 // `--reporter=<run-receipt.mjs's absolute path>` added straight after `run`, recorded as written, and that reporter writes
 // its report where RUN_LOG_VITEST_REPORT names. Beyond the checks above, the report must show exactly one executed test,
 // inside no other, passed or failed, from the file the command named by physical path, with outcomes that record only
-// that test; otherwise the selection fails as above and `tests=` reads `unread`. Any other command under `--exact-test`
-// is refused with exit 2, naming its runner. Without `--exact-test` a Vitest command runs as written, its outcomes unread.
+// that test; otherwise the selection fails as above and `tests=` reads `unread`. A single `--exact-test` also reads a
+// Playwright run of the one form run-receipt.mjs's singleTestRun accepts: `npx playwright test` or `playwright test`, a
+// regular test file, `--reporter=` naming only built-in reporters other than json, `--grep` and its pattern, and
+// optionally `--project=<name>` last, with none of PW_TEST_REPORTER, PWTEST_WATCH and PWPAUSE set and Playwright's debug
+// setting not enabling its inspector. The command runs with `,json` added to its reporter word, recorded as written, and
+// Playwright writes its JSON report where PLAYWRIGHT_JSON_OUTPUT_FILE names. The checks above then apply, and the test
+// must have run one attempt, in the named project when the command names one. Any other command under `--exact-test` is
+// refused with exit 2, naming its runner. Without `--exact-test` a Vitest or Playwright command runs as written, its
+// outcomes unread.
 //
 // The log lives at .claude/worklog/<branch>.md (gitignored, machine-local), and a home job's, which home-project.mjs's
 // admittedHomeJob finds, at its home's .claude/worklog/<project>/<branch>.md; a worktree at a home job's position that
@@ -83,7 +90,8 @@
 // reporter of its own on the command line or in NODE_OPTIONS) also gets this module as a second reporter, writing one
 // outcome report into the run folder. After the run, `tests=` before scope records `unread`, or a backticked JSON object
 // of the totals and each test that did not pass as `[file, name, nesting, outcome]`, a read Vitest run's ending with
-// `exact`, `[file, name, fullName, nesting]` of its one test, percent-encoded with no backslash,
+// `exact`, `[file, name, fullName, nesting]` of its one test, and a read Playwright run's with
+// `[file, name, fullName, nesting, projectId, suites, projectName]`, percent-encoded with no backslash,
 // whitespace or brace so no handoff scan can match inside it and a paste cannot decode it. An injected run whose report
 // fails a read or consistency check, or that ended without an exit code, reads `unread` with one stderr line; its exit
 // result is unchanged, except under `--exact-test`, whose rule is above. Each failure's code and first message line go
@@ -97,12 +105,12 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, relative, resolve, sep, win32 } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRealpath } from './lib/factory-sync.mjs';
 import { admittedHomeJob } from './lib/home-project.mjs';
 import { endTree, processesUsing, runFolderPrefix, stopProcesses } from './lib/run-folder.mjs';
-import { MAX_REPORT_BYTES, OUTCOME_COUNTS, nodeRunner, outcomeSummaryProblem, parseReceipt, unreadRunner, vitestRun } from './lib/run-receipt.mjs';
+import { MAX_REPORT_BYTES, OUTCOME_COUNTS, nodeRunner, outcomeSummaryProblem, parseReceipt, singleTestRun, unreadRunner } from './lib/run-receipt.mjs';
 
 export { parseReceipt };
 
@@ -448,6 +456,17 @@ function choosesOwnReporting(command, nodeOptions) {
   });
 }
 
+// The first variable set that would change how a Playwright run reports or runs, else undefined: PW_TEST_REPORTER,
+// PWTEST_WATCH or PWPAUSE when nonempty, then the debug setting Playwright reads, the first defined of PWDEBUG,
+// npm_config_pwdebug and npm_package_config_pwdebug, when its value enables the inspector, which can pause the run.
+// A known limit: npx exports a project's package.json config.pwdebug only after this check, which cannot read it.
+function playwrightSetting(env) {
+  const set = ['PW_TEST_REPORTER', 'PWTEST_WATCH', 'PWPAUSE'].find((name) => env[name]);
+  if (set) return set;
+  const debug = ['PWDEBUG', 'npm_config_pwdebug', 'npm_package_config_pwdebug'].find((name) => env[name] !== undefined);
+  return debug && !['', '0', 'false', 'console'].includes(env[debug]) ? debug : undefined;
+}
+
 // Everything before the command starts: arguments, receipt location, the snapshot before, the run folder and the
 // command's environment. Returns `{ finished }`, the result to end with, for a refused invocation or one whose Git
 // call an interrupt ended (its run folder then removed), else the state `launch` needs. `env` defaults to process.env
@@ -531,8 +550,8 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
   let command = rest.slice(separator + 1);
   const node = nodeRunner(command, platform);
   const nodeTest = node && command[1] === '--test' && !choosesOwnReporting(command, env.NODE_OPTIONS ?? '');
-  /** @type {{ file: string } | null} */
-  let vitest = null;
+  /** @type {ReturnType<typeof singleTestRun>} */
+  let single = null;
   // Without the injected reporter no executed test can be counted, so the selection could never be checked.
   if (exactTitles.length && node) {
     if (!nodeTest) {
@@ -542,9 +561,14 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
     const escaped = exactTitles.map((title) => title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     command = [command[0], '--test', `--test-name-pattern=^(?:${escaped.join('|')})$`, ...command.slice(2)];
   } else if (exactTitles.length) {
-    vitest = exactTitles.length === 1 ? vitestRun(command) : null;
-    if (!vitest || !isRegularFile(resolve(cwd, vitest.file))) {
-      output.error(`run-log: --exact-test cannot count the tests of ${unreadRunner(command)}: it reads a plain node --test command, or npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --`);
+    single = exactTitles.length === 1 ? singleTestRun(command) : null;
+    if (!single || !isRegularFile(resolve(cwd, single.file))) {
+      output.error(`run-log: --exact-test cannot count the tests of ${unreadRunner(command)}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last`);
+      return { finished: { exitCode: 2 } };
+    }
+    const setting = single.runner === 'Playwright' ? playwrightSetting(env) : undefined;
+    if (setting) {
+      output.error(`run-log: --exact-test cannot record a Playwright run while ${setting} is set`);
       return { finished: { exitCode: 2 } };
     }
   }
@@ -593,21 +617,29 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
     abandon({ folder });
     return { finished: { exitCode: 128 + constants.signals[interrupt], signal: interrupt } };
   }
-  const commandEnv = folder ? { ...runFolderEnv(env, folder, tempMode === 'strict'), ...(vitest ? { RUN_LOG_VITEST_REPORT: join(folder, REPORT_NAME) } : {}) } : env;
+  let reportEnv = {};
+  if (folder && single?.runner === 'Vitest') reportEnv = { RUN_LOG_VITEST_REPORT: join(folder, REPORT_NAME) };
+  // Playwright versions before PLAYWRIGHT_JSON_OUTPUT_FILE read only PLAYWRIGHT_JSON_OUTPUT_NAME.
+  else if (folder && single) reportEnv = { PLAYWRIGHT_JSON_OUTPUT_FILE: join(folder, REPORT_NAME), PLAYWRIGHT_JSON_OUTPUT_NAME: join(folder, REPORT_NAME) };
+  const commandEnv = folder ? { ...runFolderEnv(env, folder, tempMode === 'strict'), ...reportEnv } : env;
   let reportFolder;
-  if (folder && (nodeTest || vitest)) {
+  if (folder && (nodeTest || single)) {
     // Distinct 64-bit Windows file IDs can round to the same Number.
     const { dev, ino } = lstatSync(folder, { bigint: true });
     reportFolder = { path: folder, dev, ino };
-    // fileArgs ends with the command after its first word, so this is straight after `run`.
-    if (vitest) fileArgs.splice(fileArgs.length - command.length + command.indexOf('run') + 1, 0, `--reporter=${VITEST_REPORTER}`);
-    else {
+    // fileArgs ends with the command after its first word, so this is straight after `run`, and the Playwright index
+    // below is its reporter word.
+    if (single?.runner === 'Vitest') fileArgs.splice(fileArgs.length - command.length + command.indexOf('run') + 1, 0, `--reporter=${VITEST_REPORTER}`);
+    else if (single) {
+      const reporterAt = fileArgs.length - command.length + single.reporterAt;
+      fileArgs[reporterAt] = `${fileArgs[reporterAt]},json`;
+    } else {
       fileArgs.unshift('--test-reporter=spec', '--test-reporter-destination=stdout',
         `--test-reporter=${import.meta.url}?report=${encodeURIComponent(join(folder, REPORT_NAME))}${exactTitles.length ? '&exact=1' : ''}`,
         '--test-reporter-destination=stdout');
     }
   }
-  return { run, env, cwd, root, platform, now, hrtime, output, label, command, exactTitles, vitest, timeoutSeconds, rerunReason, tempMode, logFile, homeJob, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
+  return { run, env, cwd, root, platform, now, hrtime, output, label, command, exactTitles, single, timeoutSeconds, rerunReason, tempMode, logFile, homeJob, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
 }
 
 // Removes the run folder `prepare` made, if any; writes nothing.
@@ -654,10 +686,55 @@ function readReport({ path: folder, dev, ino }) {
 // Percent-encoded JSON with `" , : [ ]` kept readable: no backslash, whitespace or brace to scan or decode on paste.
 const encodeTestsField = (summary) => encodeURIComponent(JSON.stringify(summary)).replace(/%(22|2C|3A|5B|5D)/g, (sequence) => decodeURIComponent(sequence));
 
+// The Vitest report shape for Playwright's JSON report: an executed row `[file, name, fullName, outcome, id, [], nesting,
+// projectId, suites, projectName]` for each test entry, one per project that ran a spec, its file resolved against
+// config.rootDir, suites the describe titles around it and fullName them and its title joined by single spaces. A skipped
+// test is `skip`; any other must be expected to pass and have run one attempt, retry 0, `pass` when expected and passed,
+// `fail` when unexpected and failed or timed out. Throws on anything else: a run-level error, a retried, flaky or
+// expected-to-fail test, or a report not shaped as Playwright writes it.
+function playwrightSummary(report) {
+  const rootDir = report?.config?.rootDir;
+  if (typeof rootDir !== 'string' || !isAbsolute(rootDir) || !Array.isArray(report.errors) || report.errors.length ||
+      !Array.isArray(report.suites)) throw new Error('unreadable report');
+  const summary = { pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: /** @type {unknown[][]} */ ([]), executed: /** @type {unknown[][]} */ ([]) };
+  // `suites` are the describe titles inside the file suite, which is the top level.
+  const visit = (suite, suites) => {
+    if (typeof suite?.title !== 'string' || !Array.isArray(suite.specs) || !(suite.suites === undefined || Array.isArray(suite.suites))) throw new Error('unreadable suite');
+    for (const spec of suite.specs) {
+      if (typeof spec?.title !== 'string' || typeof spec.file !== 'string' || !Array.isArray(spec.tests)) throw new Error('unreadable spec');
+      for (const test of spec.tests) {
+        const { projectId, projectName, expectedStatus, status, results } = test ?? {};
+        if (![projectId, projectName, expectedStatus, status].every((value) => typeof value === 'string') || !Array.isArray(results)) throw new Error('unreadable test');
+        let outcome;
+        if (status === 'skipped') outcome = 'skip';
+        else if (expectedStatus === 'passed' && results.length === 1 && results[0]?.retry === 0) {
+          if (status === 'expected' && results[0]?.status === 'passed') outcome = 'pass';
+          else if (status === 'unexpected' && ['failed', 'timedOut'].includes(results[0]?.status)) outcome = 'fail';
+        }
+        if (!outcome) throw new Error('unreadable outcome');
+        const file = resolve(rootDir, spec.file);
+        const nesting = suites.length;
+        if (nesting > 0) summary.nested += 1;
+        summary[outcome] += 1;
+        if (outcome !== 'pass') {
+          const message = outcome === 'fail' ? results[0].error?.message : undefined;
+          summary.notPassed.push([file, spec.title, nesting, outcome, '', typeof message === 'string' ? message.split(/\r?\n/)[0] : '']);
+        }
+        summary.executed.push([file, spec.title, [...suites, spec.title].join(' '), outcome, summary.executed.length + 1, [], nesting, projectId, suites, projectName]);
+      }
+    }
+    for (const child of suite.suites ?? []) visit(child, [...suites, child?.title]);
+  };
+  for (const suite of report.suites) visit(suite, []);
+  return summary;
+}
+
 // The `tests=` value, the outcomes it encodes and the reasons to write for a read report, with the `executed` rows of an
 // exact report taken off the outcomes and their files written as notPassed files are; or `{ cause }` when the outcomes
-// stay unread. An executed row is six columns for node --test and seven for Vitest, which ends it with the test's nesting.
-function recordedOutcomes(read, result, cwd, exact, vitest) {
+// stay unread. A Playwright report is first converted by playwrightSummary. An executed row is six columns for
+// node --test, seven for Vitest, which ends it with the test's nesting, and ten for Playwright, which adds its
+// projectId, describe titles and projectName.
+function recordedOutcomes(read, result, cwd, exact, single) {
   if (result.error || result.status === null) return { cause: 'the command ended without an exit code' };
   if (read.cause) return read;
   let summary;
@@ -666,12 +743,21 @@ function recordedOutcomes(read, result, cwd, exact, vitest) {
   } catch {
     return { cause: 'the report is not JSON' };
   }
+  if (single?.runner === 'Playwright') {
+    try {
+      summary = playwrightSummary(summary);
+    } catch {
+      return { cause: 'the Playwright report could not be read' };
+    }
+  }
   if (summary?.broken === true) return { cause: 'the reporter could not summarise the run' };
   let executed;
   if (exact && summary !== null && typeof summary === 'object' && !Array.isArray(summary)) {
     ({ executed, ...summary } = summary);
-    if (!Array.isArray(executed) || !executed.every((row) => Array.isArray(row) &&
-        (vitest ? row.length === 7 && Number.isSafeInteger(row[6]) && row[6] >= 0 : row.length === 6) &&
+    const columns = single?.runner === 'Playwright' ? 10 : single ? 7 : 6;
+    if (!Array.isArray(executed) || !executed.every((row) => Array.isArray(row) && row.length === columns &&
+        (columns === 6 || (Number.isSafeInteger(row[6]) && row[6] >= 0)) &&
+        (columns !== 10 || (typeof row[7] === 'string' && Array.isArray(row[8]) && row[8].every((title) => typeof title === 'string') && typeof row[9] === 'string')) &&
         row.slice(0, 3).every((value) => typeof value === 'string') && ['pass', 'skip', 'todo', 'cancelled', 'fail'].includes(row[3]) &&
         Number.isSafeInteger(row[4]) && Array.isArray(row[5]) && row[5].every(Number.isSafeInteger))) {
       return { cause: 'an executed test row has the wrong shape' };
@@ -716,14 +802,18 @@ function exactSelectionProblems(titles, executed) {
   return problems;
 }
 
-// A Vitest run's `tests=` value, its outcomes ending with `exact`, `[file, name, fullName, nesting]`, once its report shows
-// one test, top level, passed or failed, from the file the command named, and nothing else; else the problems that leave
-// its outcomes unread. A skip or todo is exactSelectionProblems' to name. A failed test under a command that exited 0
-// is a problem too, since an exit-0 receipt carries only the pass shape.
-function vitestOutcomes({ executed, recorded }, file, cwd, exitedZero) {
+// A single-test run's `tests=` value, its outcomes ending with `exact`, `[file, name, fullName, nesting]` for Vitest, once
+// its report shows one test, top level, passed or failed, from the file the command named, and nothing else; else the
+// problems that leave its outcomes unread. A skip or todo is exactSelectionProblems' to name. A failed test under a
+// command that exited 0 is a problem too, since an exit-0 receipt carries only the pass shape. A Playwright test must
+// also have run in the project the command names, when it names one, compared as Playwright matches project names;
+// its `exact` is `[file, name, fullName, nesting, projectId, suites, projectName]`, and it and a fail row carry the
+// command's own file word, which the receipt parser binds them to.
+function singleTestOutcomes({ executed, recorded }, single, cwd, exitedZero) {
   if (!executed) return { problems: [] };
   if (executed.length !== 1) return { problems: [`${executed.length} tests ran, not one`] };
-  const [[rowFile, name, fullName, outcome, , insideIds, nesting]] = executed;
+  const [[rowFile, name, fullName, outcome, , insideIds, nesting, projectId, suites, projectName]] = executed;
+  const { file } = single;
   const problems = [];
   if (insideIds.length) problems.push(`"${fullName}" ran inside another test`);
   if (outcome === 'cancelled') problems.push(`"${fullName}" was cancelled`);
@@ -739,8 +829,14 @@ function vitestOutcomes({ executed, recorded }, file, cwd, exitedZero) {
     // A file that cannot be resolved is not shown to be the named one.
   }
   if (!sameFile) problems.push(`"${fullName}" ran from ${rowFile}, not ${file}`);
+  const playwright = single.runner === 'Playwright';
+  if (playwright && single.project !== null && projectName.toLocaleLowerCase() !== single.project.toLocaleLowerCase()) {
+    problems.push(`"${fullName}" ran in project ${projectName}, not ${single.project}`);
+  }
   if (problems.length) return { problems };
-  const field = `\`${encodeTestsField({ ...recorded, exact: [rowFile, name, fullName, nesting] })}\``;
+  const notPassed = playwright && failed ? [[file, name, nesting, 'fail']] : recorded.notPassed;
+  const exact = playwright ? [file, name, fullName, nesting, projectId, suites, projectName] : [rowFile, name, fullName, nesting];
+  const field = `\`${encodeTestsField({ ...recorded, notPassed, exact })}\``;
   return Buffer.byteLength(field) > 8192 ? { problems: ['the recorded outcomes are over 8192 bytes'] } : { problems, field };
 }
 
@@ -834,7 +930,7 @@ async function launchBounded(prepared) {
 // Clears the command's run folder and appends its receipt; returns `{ exitCode, signal, check, completed }`, the
 // content-free summary the job history records and the instant the receipt gives for its end.
 function record(prepared, result, started, startedTick) {
-  const { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, vitest, timeoutSeconds, rerunReason, tempMode, logFile, homeJob, scope, before, folder, reportFolder, unavailable, commandEnv } = prepared;
+  const { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, single, timeoutSeconds, rerunReason, tempMode, logFile, homeJob, scope, before, folder, reportFolder, unavailable, commandEnv } = prepared;
   const elapsedMs = Number(hrtime() - startedTick) / 1e6;
   const completed = now().toISOString();
   const read = reportFolder && readReport(reportFolder);
@@ -875,13 +971,13 @@ function record(prepared, result, started, startedTick) {
     }
   }
   const exact = exactTitles.length > 0;
-  let outcomes = read ? recordedOutcomes(read, result, cwd, exact, Boolean(vitest)) : {};
+  let outcomes = read ? recordedOutcomes(read, result, cwd, exact, single) : {};
   if (outcomes.cause) output.error(`run-log: test outcomes unread: ${outcomes.cause}`);
   const selectionProblems = exact ? exactSelectionProblems(exactTitles, outcomes.executed) : [];
-  if (vitest) {
-    const selected = vitestOutcomes(outcomes, vitest.file, cwd, outcome === 'exit 0');
+  if (single) {
+    const selected = singleTestOutcomes(outcomes, single, cwd, outcome === 'exit 0');
     selectionProblems.push(...selected.problems);
-    // A Vitest selection it cannot trust records no outcomes.
+    // A Vitest or Playwright selection it cannot trust records no outcomes.
     outcomes = selectionProblems.length ? {} : { ...outcomes, field: selected.field };
   }
   if (selectionProblems.length) {

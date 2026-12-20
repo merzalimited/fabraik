@@ -161,7 +161,7 @@ through `node scripts/run-log.mjs` so a script writes its exit code, and the pul
 checks the local strategy leaves to the pre-push hook on the direct route are the exception: the landed push is their
 evidence, and the hook's output is never quoted as a receipt.
 
-A receipt of a plain `node --test` run, or of an `--exact-test` Vitest run in the form the local testing strategy gives, also carries a `tests=` field: `unread`, or an encoded, paste-safe summary of the
+A receipt of a plain `node --test` run, or of an `--exact-test` Vitest or Playwright run in the form the local testing strategy gives, also carries a `tests=` field: `unread`, or an encoded, paste-safe summary of the
 totals and every test that did not pass, opaque to the handoff scans. The failure code and first message line of each
 such test go only to an indented `reasons:` line under the receipt in the run log, which is never pasted into a
 handoff, a pull request or other published text.

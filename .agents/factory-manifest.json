@@ -427,7 +427,7 @@
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
-      "sha256": "45a419049bdb9098036ffb5c88bf3efbe4cf24ebda079d007750b52053f4fdfb"
+      "sha256": "ce45baefec6ce4deb5783d603ae963444b037cd33bf5184e60f82bfbb666b595"
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
@@ -1099,7 +1099,7 @@
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
-      "sha256": "45a419049bdb9098036ffb5c88bf3efbe4cf24ebda079d007750b52053f4fdfb"
+      "sha256": "ce45baefec6ce4deb5783d603ae963444b037cd33bf5184e60f82bfbb666b595"
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
@@ -1433,11 +1433,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "e6076695377aea65c36bc7310f1e3c20fb7c348fbd82caa76a40815c159d69b4"
+      "sha256": "31e6a5dc396fb2ec913f49499bf6896930b9c61efe5954c94993986617ad5b00"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "464e3176e49cb1a5b31f85e1ff6f28d898e4dcb5e4a020702025ce0fb9c68e0e"
+      "sha256": "0d2b3a13f8b8c83ead93a08d2ee27587d0a1f44c8082a4829653e2c813ec83c7"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1445,7 +1445,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "b2f657617133d7da6d71e1f2fbf9f3d8292b7b579b9c272f20f379f38f01d66d"
+      "sha256": "6c39de8bea7a6b640f87ffa9e7f084cc5158b7ab12513bf57ce622701223c7fc"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1833,7 +1833,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "de3ea8550b0f9d1a309291de30ca03da29ab6eaac50c81ff373e185cebab73a9"
+      "sha256": "5072abc8ef7d575e3f3ed6d14a987e6d266bc84536df1f0584ca51caa3f22761"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -1845,7 +1845,7 @@
     },
     {
       "path": "scripts/lib/run-receipt.mjs",
-      "sha256": "79f1fa16a13fce5d922a6210ed0ed93a7f19e04f643037ca44e9e5704a8ac720"
+      "sha256": "e145880f6086e375bd6e90be4e1f1b4a108a303fad493a7a8e65f2d6b3078fcd"
     },
     {
       "path": "scripts/lib/runtimes.mjs",
@@ -1959,7 +1959,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "fbb9ec98ee4b302f671c0a677f3dd0c7a18654f5a2a6b8f6e98084bc43d1b6c0"
+      "sha256": "101c8d5d036729b14a3ed58b8a5b9ccaff5ca88b4c165edaa122178e9b519334"
     },
     {
       "path": "scripts/settings.mjs",

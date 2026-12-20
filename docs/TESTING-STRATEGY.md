@@ -51,8 +51,17 @@ document is the one authority for the fail-loud invocation rule.
    the receipt reads `tests=unread` and an otherwise successful exit becomes exit 1. A command outside that form under
    `--exact-test` is refused before it starts, with exit 2, no receipt, and a message naming the runner. A Vitest
    command without `--exact-test` runs as written and records `tests=unread`. Pre-review accepts a Vitest mutation only
-   when all three receipts recorded the same test as the declared one. Select any other runner's tests with its native
-   exact selector and check the selection yourself: zero, missing, skipped, or unintended tests make the evidence
+   when all three receipts recorded the same test as the declared one. Select one Playwright test with exactly `node
+   scripts/run-log.mjs --exact-test "<title>" <label> -- npx playwright test <file> --reporter=<reporters> --grep
+   <pattern>`, optionally ending with `--project=<name>`: `<reporters>` names only `list`, `line`, `dot`, `junit`,
+   `null`, `github` or `blob`, comma-separated without spaces, the pattern does not start with `-`, the project name
+   holds no `*`, none of `PW_TEST_REPORTER`, `PWTEST_WATCH` or `PWPAUSE` is set, and Playwright's debug setting does
+   not enable its inspector. Run-log adds Playwright's JSON reporter, writing into its run folder, and records the
+   test's outcome, with its project and describe titles, only when exactly that one test ran one attempt from that
+   file, in the named project when one is named, and passed or failed; a flaky, retried or expected-to-fail test, more
+   than one project, or a report over 1 MiB reads `tests=unread`. The refusal, unread and pre-review rules above for
+   Vitest apply to Playwright alike. Select any other runner's tests with its native exact selector and check the
+   selection yourself: zero, missing, skipped, or unintended tests make the evidence
    incomplete and fail verification. Report each intended test's actual result. Whether a `strict-tdd` red run that
    selected unintended tests still shows its red came first is a question for the chronology audit in `resume`, never a
    discrimination proof. Keep individual

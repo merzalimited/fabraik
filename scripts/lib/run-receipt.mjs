@@ -19,7 +19,7 @@ export function nodeRunner(argv, platform = process.platform) {
 // the test file as the next word, and a nonblank `--reporter=<v>` or `--reporter <v>` (the value not another option)
 // before the first `--`, since a reporter given on the command line replaces the configured ones; else null. It reads
 // those fixed positions only.
-export function vitestRun(argv) {
+function vitestRun(argv) {
   const at = /^npx$/i.test(argv[0]) ? 1 : 0;
   const file = argv[at + 2];
   if (argv[at] !== 'vitest' || argv[at + 1] !== 'run' || !file?.trim() || file.startsWith('-')) return null;
@@ -28,6 +28,34 @@ export function vitestRun(argv) {
   const reporter = words.some((word, index) => word.startsWith('--reporter=') ? word.slice('--reporter='.length).trim() !== '' :
     word === '--reporter' && words[index + 1]?.trim() && !words[index + 1].startsWith('-'));
   return reporter ? { file } : null;
+}
+
+const PLAYWRIGHT_REPORTERS = ['list', 'line', 'dot', 'junit', 'null', 'github', 'blob'];
+
+// `{ file, reporterAt, project }` for the one Playwright form run-log reads outcomes from, the whole word list being
+// exactly `npx playwright test` (`npx` in any case) or `playwright test`, the test file, `--reporter=` naming only
+// built-in reporters that read no configured options, comma-separated as Playwright splits them, `--grep` and a
+// pattern not starting with `-`, and optionally `--project=<name>` last, its name one literal without `*`; else null.
+// `reporterAt` is the reporter word's index in `argv`; `project` is null when no project is named. The project switch is
+// last because its parser takes every following word as another project.
+function playwrightRun(argv) {
+  const at = /^npx$/i.test(argv[0]) ? 1 : 0;
+  const [program, subcommand, file, reporter, grep, pattern, project, ...rest] = argv.slice(at);
+  if (program !== 'playwright' || subcommand !== 'test' || !file || file.startsWith('-') || !reporter?.startsWith('--reporter=') ||
+      !reporter.slice('--reporter='.length).split(',').every((name) => PLAYWRIGHT_REPORTERS.includes(name)) ||
+      grep !== '--grep' || !pattern || pattern.startsWith('-') || rest.length) return null;
+  if (project !== undefined && !/^--project=[^*]+$/.test(project)) return null;
+  return { file, reporterAt: at + 3, project: project === undefined ? null : project.slice('--project='.length) };
+}
+
+// The one-test command run-log reads outcomes from under --exact-test: a vitestRun or playwrightRun command, with its
+// runner named; else null.
+/** @returns {{ runner: 'Vitest', file: string } | { runner: 'Playwright', file: string, reporterAt: number, project: string | null } | null} */
+export function singleTestRun(argv) {
+  const vitest = vitestRun(argv);
+  if (vitest) return { runner: 'Vitest', file: vitest.file };
+  const playwright = playwrightRun(argv);
+  return playwright && { runner: 'Playwright', ...playwright };
 }
 
 // The runner a command's unread outcomes are named after: the program, or the one `npx` runs, so any Vitest command
@@ -134,15 +162,22 @@ export function outcomeSummaryProblem(summary, columns) {
   return null;
 }
 
-// Whether outcomes ending with `exact` are exactly the pass of that one test, or its fail when `exitZero` is false.
-function exactOutcomes({ exact, ...summary }, exitZero) {
-  if (!Array.isArray(exact) || exact.length !== 4 || !exact.slice(0, 3).every((value) => typeof value === 'string') ||
+// Whether outcomes ending with `exact` are exactly the pass of that one test, or its fail when `outcome` is not `exit 0`.
+// A Playwright `exact` must also be the command's file, a fullName joining its suites and name, and the project the
+// command names, compared as Playwright matches project names, under an outcome that is an exit code.
+function exactOutcomes({ exact, ...summary }, outcome, single) {
+  const playwright = single.runner === 'Playwright';
+  if (!Array.isArray(exact) || exact.length !== (playwright ? 7 : 4) || !exact.slice(0, 3).every((value) => typeof value === 'string') ||
       !Number.isSafeInteger(exact[3]) || exact[3] < 0) return false;
-  const [file, name, , nesting] = exact;
+  const [file, name, fullName, nesting, projectId, suites, projectName] = exact;
+  if (playwright && (!/^exit (?:0|-?[1-9]\d*)$/.test(outcome) || typeof projectId !== 'string' || typeof projectName !== 'string' ||
+      !Array.isArray(suites) || suites.length !== nesting || !suites.every((title) => typeof title === 'string') ||
+      file !== single.file || fullName !== [...suites, name].join(' ') ||
+      (single.project !== null && projectName.toLocaleLowerCase() !== single.project.toLocaleLowerCase()))) return false;
   const counts = { pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: nesting > 0 ? 1 : 0 };
   const recorded = JSON.stringify(summary);
   return recorded === JSON.stringify({ ...counts, pass: 1, notPassed: [] }) ||
-    (!exitZero && recorded === JSON.stringify({ ...counts, fail: 1, notPassed: [[file, name, nesting, 'fail']] }));
+    (outcome !== 'exit 0' && recorded === JSON.stringify({ ...counts, fail: 1, notPassed: [[file, name, nesting, 'fail']] }));
 }
 
 const UNKNOWN_SCOPE_TRAILER_RE = / \| scope=unknown \| (?=head=\S+ tree=\S+ diff=\S+$)/;
@@ -151,8 +186,9 @@ const UNKNOWN_SCOPE_TRAILER_RE = / \| scope=unknown \| (?=head=\S+ tree=\S+ diff
 // from the writer's final fixed fields, so permitted label delimiters cannot supply it; the label is what lies before them.
 // `tests` is null for a receipt without the field, `"unread"`, or the decoded outcomes. A timed-out receipt must carry
 // `tests=unread`: the logger reads no outcomes from a command it ended, so any other form was not written by it.
-// Only a vitestRun command's outcomes may end with `exact`, `[file, name, fullName, nesting]`, and they must then be the
-// pass or, unless the exit was 0, the fail of that one test.
+// Only a singleTestRun command's outcomes may end with `exact`, `[file, name, fullName, nesting]` for Vitest and
+// `[file, name, fullName, nesting, projectId, suites, projectName]` for Playwright, and they must then be the pass or,
+// unless the exit was 0, the fail of that one test.
 export function parseReceipt(line) {
   const receipt = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| (.*) \| `([^`]*)` \| (exit -?\d+|spawn failed \([^)]*\)|killed by [A-Z0-9]+|timed out after [1-9]\d{0,5}s) \| completed=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) \| elapsedMs=([0-9]+(?:\.[0-9]+)?(?:e[+-]?\d+)?) \| rerunReason=`([^`]*)` \| (?:temp=[A-Za-z0-9_-]+ \| )?(?:tests=(unread|`[A-Za-z0-9\-_.!~*'()":,[\]%]*`) \| )?scope=root \| head=(\S+) tree=(\S+) diff=(\S+)$/.exec(line);
   if (!receipt) return null;
@@ -167,7 +203,8 @@ export function parseReceipt(line) {
       if (Buffer.byteLength(tests) > 8192) return null;
       tests = JSON.parse(decodeURIComponent(tests.slice(1, -1)));
       if (tests !== null && typeof tests === 'object' && Object.keys(tests).at(-1) === 'exact') {
-        if (!vitestRun(command) || !exactOutcomes(tests, receipt[3] === 'exit 0')) return null;
+        const single = singleTestRun(command);
+        if (!single || !exactOutcomes(tests, receipt[3], single)) return null;
       } else if (outcomeSummaryProblem(tests, 4)) return null;
     }
     return { label: receipt[1], command, outcome: receipt[3], completed: receipt[4], tests, head: receipt[8], tree: receipt[9], diff: receipt[10] };

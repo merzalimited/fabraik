@@ -22,7 +22,7 @@ import { once } from 'node:events';
 import fs, { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, realpathSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main, parseReceipt } from '../run-log.mjs';
@@ -2010,7 +2010,7 @@ test('run-log --exact-test records a Vitest selection it cannot trust as unread'
 
 // new behaviour: a command outside the supported forms is refused before it starts, naming its runner.
 test('run-log --exact-test names a runner whose tests it cannot count', (t) => {
-  const refusal = (runner) => `run-log: --exact-test cannot count the tests of ${runner}: it reads a plain node --test command, or npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --\n`;
+  const refusal = (runner) => `run-log: --exact-test cannot count the tests of ${runner}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last\n`;
   /** @type {[string, string[], string][]} */
   const cases = [
     ['cargo test', ['--exact-test', VITEST_TITLE, 'vitest', '--', 'cargo', 'test'], 'cargo'],
@@ -2029,6 +2029,210 @@ test('run-log --exact-test names a runner whose tests it cannot count', (t) => {
     const r = runMain(dir, args, { spawnSync: fake.spawnSync });
     assert.equal(r.exitCode, 2, `${name}: ${r.stderr}`);
     assert.equal(r.stderr, refusal(runner), name);
+    assert.deepEqual(started(fake.calls), [], `${name} must start no command`);
+    assert.equal(existsSync(join(dir, '.claude')), false, `${name} must write no receipt`);
+  }
+});
+
+const PLAYWRIGHT_TITLE = 'saves the booking';
+const PLAYWRIGHT_COMMAND = ['npx', 'playwright', 'test', 'a.spec.ts', '--reporter=list', '--grep', PLAYWRIGHT_TITLE];
+
+// The variables run-log reads before a Playwright run and the report names it sets, taken out of the test's own
+// environment, whatever their case, so no host value decides a case; `extra` adds the case's own.
+const PLAYWRIGHT_VARIABLES = ['PW_TEST_REPORTER', 'PWTEST_WATCH', 'PWPAUSE', 'PWDEBUG', 'npm_config_pwdebug', 'npm_package_config_pwdebug', 'PLAYWRIGHT_JSON_OUTPUT_FILE', 'PLAYWRIGHT_JSON_OUTPUT_NAME'].map((name) => name.toUpperCase());
+/** @param {NodeJS.ProcessEnv} [extra] */
+function playwrightEnv(extra = {}) {
+  return { ...Object.fromEntries(Object.entries(withoutHostNpm(TEST_ENV)).filter(([key]) => !PLAYWRIGHT_VARIABLES.includes(key.toUpperCase()))), ...extra };
+}
+
+// One attempt of a Playwright test as its JSON reporter writes it (runner/index.js:4150-4164), the `retry`th; a failed or
+// timed-out attempt carries its error.
+/** @param {string} status @param {number} [retry] */
+function playwrightAttempt(status, retry = 0) {
+  const error = status === 'failed' || status === 'timedOut' ? { message: 'expected 3 to be 4\n    at a.spec.ts:5:19', stack: 'Error: expected 3 to be 4' } : undefined;
+  return { workerIndex: 0, parallelIndex: 0, status, duration: 12, ...(error && { error }), errors: error ? [error] : [], stdout: [], stderr: [], retry, startTime: '2026-12-20T10:00:00.000Z', annotations: [], attachments: [] };
+}
+
+// A test entry of a spec, one per project that ran it (runner/index.js:4139-4149), its project's id being its name.
+/** @param {{ project?: string, expectedStatus?: string, status?: string, attempts?: string[] }} [test] */
+function playwrightTest({ project = 'chromium', expectedStatus = 'passed', status = 'expected', attempts = ['passed'] } = {}) {
+  return { timeout: 30000, annotations: [], expectedStatus, projectId: project, projectName: project, results: attempts.map((attempt, retry) => playwrightAttempt(attempt, retry)), status };
+}
+
+// A spec (runner/index.js:4128-4138), its file relative to the report's rootDir.
+/** @param {string} title @param {ReturnType<typeof playwrightTest>[]} [tests] @param {string} [file] */
+function playwrightSpec(title, tests = [playwrightTest()], file = 'a.spec.ts') {
+  return { title, ok: tests.every((test) => test.status !== 'unexpected'), tags: [], tests, id: `${file}-${title}`, file, line: 5, column: 3 };
+}
+
+// Playwright 1.62.1's JSON report (runner/index.js:4025-4058, 4059-4086): config.rootDir a POSIX path, one suite for
+// `file` holding `specs`, inside a describe suite titled `describe` when given, and no suite when no spec ran.
+/** @param {string} dir @param {ReturnType<typeof playwrightSpec>[]} specs @param {{ file?: string, describe?: unknown, errors?: object[], rootDir?: string }} [options] */
+function playwrightReport(dir, specs, { file = 'a.spec.ts', describe: describeTitle, errors = [], rootDir = dir.replaceAll('\\', '/') } = {}) {
+  const tests = specs.flatMap((spec) => spec.tests);
+  const projects = [...new Set(tests.map((test) => test.projectName))];
+  const held = describeTitle === undefined ? { specs } : { specs: [], suites: [{ title: describeTitle, file, line: 3, column: 1, specs }] };
+  return {
+    config: { rootDir, projects: projects.map((name) => ({ outputDir: `${rootDir}/test-results`, repeatEach: 1, retries: 0, metadata: {}, id: name, name, testDir: rootDir, testIgnore: [], testMatch: ['**/*.@(spec|test).?(c|m)[jt]s?(x)'], timeout: 30000 })) },
+    suites: specs.length ? [{ title: file, file, column: 0, line: 0, ...held }] : [],
+    errors,
+    stats: { startTime: '2026-12-20T10:00:00.000Z', duration: 40, ...Object.fromEntries(['expected', 'skipped', 'unexpected', 'flaky'].map((status) => [status, tests.filter((test) => test.status === status).length])) },
+  };
+}
+
+// Runs `args` through `main` in `dir` with a Playwright child that, given the report path PLAYWRIGHT_JSON_OUTPUT_FILE
+// names, writes `report` there as Playwright does (an object as indented JSON, a string as it is) and then calls
+// `plant(path)`, and returns `result`. Returns main's result, the calls and the newest receipt, or '' for none.
+/** @param {string} dir @param {string[]} args @param {{ report?: object | string, plant?: (path: string) => void, result?: { status: number }, env?: NodeJS.ProcessEnv }} [options] */
+function playwrightLogRun(dir, args, { report, plant, result = { status: 0 }, env = playwrightEnv() } = {}) {
+  const fake = fakeSpawn({
+    child: (file, childArgs, options) => {
+      const destination = /** @type {{ env: NodeJS.ProcessEnv }} */ (options).env.PLAYWRIGHT_JSON_OUTPUT_FILE;
+      if (destination) {
+        if (report !== undefined) writeFileSync(destination, typeof report === 'string' ? report : JSON.stringify(report, undefined, 2));
+        plant?.(destination);
+      }
+      return result;
+    },
+  });
+  const r = runMain(dir, args, { spawnSync: fake.spawnSync, env, platform: 'linux' });
+  const log = join(dir, '.claude', 'worklog', 'detached.md');
+  const receipt = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n').findLast((line) => line.startsWith('- ')) ?? '' : '';
+  return { ...r, calls: fake.calls, receipt };
+}
+
+// A folder holding the spec files the Playwright cases name, and a `tests` folder.
+function playwrightDir(t) {
+  const dir = freshDir(t, 'run-log-playwright-');
+  writeFileSync(join(dir, 'a.spec.ts'), '');
+  writeFileSync(join(dir, 'b.spec.ts'), '');
+  mkdirSync(join(dir, 'tests'));
+  return dir;
+}
+
+// new behaviour: a Playwright run under --exact-test gets Playwright's own JSON reporter added to its reporter word,
+// writing into run-log's run folder, and records its one named test with `exact`, its project and describe titles.
+test("run-log --exact-test records a Playwright run's named test through its JSON report", (t) => {
+  // PWDEBUG, defined, decides Playwright's debug mode before npm_config_pwdebug, and 0 turns it off.
+  const passDir = playwrightDir(t);
+  const passed = playwrightLogRun(passDir, ['--exact-test', PLAYWRIGHT_TITLE, 'playwright', '--', ...PLAYWRIGHT_COMMAND], {
+    report: playwrightReport(passDir, [playwrightSpec(PLAYWRIGHT_TITLE)]),
+    env: playwrightEnv({ PWDEBUG: '0', npm_config_pwdebug: '1' }),
+  });
+  assert.equal(passed.exitCode, 0, passed.stderr);
+  assert.deepEqual(started(passed.calls), [['npx', ['playwright', 'test', 'a.spec.ts', '--reporter=list,json', '--grep', PLAYWRIGHT_TITLE]]]);
+  const [passCall] = passed.calls.filter(({ file }) => file !== 'git');
+  const passEnv = /** @type {{ env: NodeJS.ProcessEnv }} */ (passCall.options).env;
+  const reportPath = join(/** @type {string} */ (passEnv.TMPDIR), 'run-log-tests.json');
+  assert.deepEqual([passEnv.PLAYWRIGHT_JSON_OUTPUT_FILE, passEnv.PLAYWRIGHT_JSON_OUTPUT_NAME], [reportPath, reportPath], 'both report names give the run folder report');
+  assert.deepEqual(receiptFields(passed.receipt).command, PLAYWRIGHT_COMMAND, 'the receipt records the command as written');
+  assert.equal(`\`${testsField(passed.receipt).text}\``, encoded({ pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [], exact: ['a.spec.ts', PLAYWRIGHT_TITLE, PLAYWRIGHT_TITLE, 0, 'chromium', [], 'chromium'] }), passed.receipt);
+
+  // `playwright test` with two reporters and a project named in another case; the test inside a describe, failing once.
+  const failDir = playwrightDir(t);
+  const failCommand = ['playwright', 'test', 'a.spec.ts', '--reporter=list,junit', '--grep', PLAYWRIGHT_TITLE, '--project=firefox'];
+  const failed = playwrightLogRun(failDir, ['--exact-test', `math ${PLAYWRIGHT_TITLE}`, 'outcomes', '--', ...failCommand], {
+    report: playwrightReport(failDir, [playwrightSpec(PLAYWRIGHT_TITLE, [playwrightTest({ project: 'Firefox', status: 'unexpected', attempts: ['failed'] })])], { describe: 'math' }),
+    result: { status: 1 },
+  });
+  assert.equal(failed.exitCode, 1, failed.stderr);
+  assert.deepEqual(started(failed.calls), [['playwright', ['test', 'a.spec.ts', '--reporter=list,junit,json', '--grep', PLAYWRIGHT_TITLE, '--project=firefox']]]);
+  assert.equal(outcomeOf(failed.receipt), 'exit 1');
+  assert.deepEqual(receiptFields(failed.receipt).command, failCommand, 'the receipt records the command as written');
+  assert.equal(`\`${testsField(failed.receipt).text}\``, encoded({ pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 1, notPassed: [['a.spec.ts', PLAYWRIGHT_TITLE, 1, 'fail']], exact: ['a.spec.ts', PLAYWRIGHT_TITLE, `math ${PLAYWRIGHT_TITLE}`, 1, 'Firefox', ['math'], 'Firefox'] }), failed.receipt);
+
+  // Without --exact-test the command runs as written, with no report named, and its outcomes stay unread.
+  const plainDir = playwrightDir(t);
+  const plain = playwrightLogRun(plainDir, ['playwright', '--', ...PLAYWRIGHT_COMMAND]);
+  assert.equal(plain.exitCode, 0, plain.stderr);
+  assert.deepEqual(started(plain.calls), [['npx', PLAYWRIGHT_COMMAND.slice(1)]]);
+  const [plainCall] = plain.calls.filter(({ file }) => file !== 'git');
+  const plainEnv = /** @type {{ env: NodeJS.ProcessEnv }} */ (plainCall.options).env;
+  assert.deepEqual(Object.keys(plainEnv).filter((key) => key.startsWith('PLAYWRIGHT_JSON_OUTPUT')), [], 'a plain run names no report');
+  assert.equal(testsField(plain.receipt).text, 'unread', plain.receipt);
+});
+
+// new behaviour: a Playwright report that does not show exactly the one named test, run once in the named project from
+// the named file, or that run-log cannot read as Playwright writes it, is unread.
+test('run-log --exact-test records a Playwright selection it cannot trust as unread', (t) => {
+  const SELECTION = 'run-log: exact test selection failed: ';
+  const NOT_PLAYWRIGHT = 'run-log: test outcomes unread: the Playwright report could not be read';
+  const named = (tests) => [playwrightSpec(PLAYWRIGHT_TITLE, tests)];
+  /** @type {{ name: string, line: string, report?: (dir: string) => object | string, plant?: (path: string, dir: string) => void, result?: { status: number }, trailing?: string[], link?: boolean }[]} */
+  const cases = [
+    { name: 'no spec', line: SELECTION, report: (dir) => playwrightReport(dir, []) },
+    { name: 'two specs', line: SELECTION, report: (dir) => playwrightReport(dir, [playwrightSpec(PLAYWRIGHT_TITLE), playwrightSpec('cancels the booking')]) },
+    { name: 'the test run in two projects', line: SELECTION, report: (dir) => playwrightReport(dir, named([playwrightTest(), playwrightTest({ project: 'firefox' })])) },
+    { name: 'the named test skipped', line: SELECTION, report: (dir) => playwrightReport(dir, named([playwrightTest({ expectedStatus: 'skipped', status: 'skipped', attempts: ['skipped'] })])) },
+    { name: 'the spec from b.spec.ts', line: SELECTION, report: (dir) => playwrightReport(dir, [playwrightSpec(PLAYWRIGHT_TITLE, [playwrightTest()], 'b.spec.ts')], { file: 'b.spec.ts' }) },
+    { name: 'the named test failed while the command exited 0', line: SELECTION, report: (dir) => playwrightReport(dir, named([playwrightTest({ status: 'unexpected', attempts: ['failed'] })])) },
+    { name: 'the test run in webkit under --project=chromium', line: SELECTION, report: (dir) => playwrightReport(dir, named([playwrightTest({ project: 'webkit' })])), trailing: ['--project=chromium'] },
+    { name: 'a report that is not JSON', line: 'run-log: test outcomes unread: the report is not JSON', report: () => 'Running 1 test using 1 worker\n' },
+    { name: 'a corrupted row: flaky with one passed attempt', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest({ status: 'flaky', attempts: ['passed'] })])) },
+    { name: 'one entry with two failed attempts', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest({ status: 'unexpected', attempts: ['failed', 'failed'] })])), result: { status: 1 } },
+    // A report holding only the last attempt: Playwright writes one result per attempt, so a lone attempt is retry 0.
+    { name: 'one entry whose only attempt is a retry', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([{ ...playwrightTest({ status: 'unexpected', attempts: ['failed'] }), results: [playwrightAttempt('failed', 1)] }])), result: { status: 1 } },
+    { name: 'an expected-to-fail test', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest({ expectedStatus: 'failed', status: 'expected', attempts: ['failed'] })])) },
+    { name: 'a run-level error', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest()]), { errors: [{ message: 'Error: worker process exited unexpectedly' }] }) },
+    { name: 'a numeric describe title', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest()]), { describe: 7 }) },
+    { name: 'a relative rootDir', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest()]), { rootDir: relative(process.cwd(), dir) }) },
+    { name: 'the report replaced with a symbolic link to a passing report', line: 'run-log: test outcomes unread: the report is not a single-link regular file', link: true, plant: (path, dir) => {
+      const outside = join(dir, 'outside.json');
+      writeFileSync(outside, JSON.stringify(playwrightReport(dir, named([playwrightTest()])), undefined, 2));
+      symlinkSync(outside, path, 'file');
+    } },
+  ];
+  const linkRefusal = linkRefused(freshDir(t, 'run-log-playwright-probe-'), 'file');
+  for (const { name, line, report, plant, result, trailing = [], link } of cases) {
+    if (link && linkRefusal) {
+      t.diagnostic(`skipped ${name}: ${linkRefusal}`);
+      continue;
+    }
+    const dir = playwrightDir(t);
+    const r = playwrightLogRun(dir, ['--exact-test', PLAYWRIGHT_TITLE, 'outcomes', '--', ...PLAYWRIGHT_COMMAND, ...trailing], {
+      report: report?.(dir),
+      plant: plant && ((path) => plant(path, dir)),
+      result,
+    });
+    assert.equal(r.exitCode, 1, `${name}: ${r.stderr}`);
+    assert.equal(outcomeOf(r.receipt), 'exit 1', `${name}: ${r.receipt}`);
+    assert.equal(testsField(r.receipt).text, 'unread', `${name}: ${r.receipt}`);
+    assert.ok(r.stderr.split('\n').some((stderrLine) => line === SELECTION ? stderrLine.startsWith(SELECTION) : stderrLine === line), `${name}: ${r.stderr}`);
+  }
+});
+
+// new behaviour: a Playwright command outside the one supported form, or run while a variable that changes how
+// Playwright reports or runs is set, is refused before it starts.
+test('run-log --exact-test refuses a Playwright command outside its supported form', (t) => {
+  // The refusal the runner-naming test above spells; each test states its own expected text.
+  const shapeRefusal = 'run-log: --exact-test cannot count the tests of playwright: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last\n';
+  const exact = ['--exact-test', PLAYWRIGHT_TITLE, 'playwright', '--'];
+  const opening = ['npx', 'playwright', 'test', 'a.spec.ts'];
+  /** @type {[string, string[], NodeJS.ProcessEnv, string][]} */
+  const cases = [
+    ['no --reporter=', [...exact, ...opening, '--grep', PLAYWRIGHT_TITLE], {}, shapeRefusal],
+    ['--reporter list', [...exact, ...opening, '--reporter', 'list', '--grep', PLAYWRIGHT_TITLE], {}, shapeRefusal],
+    ['-g', [...exact, ...opening, '--reporter=list', '-g', PLAYWRIGHT_TITLE], {}, shapeRefusal],
+    ['one extra word --ui', [...exact, ...PLAYWRIGHT_COMMAND, '--ui'], {}, shapeRefusal],
+    ['a standalone -- as the pattern', [...exact, ...opening, '--reporter=list', '--grep', '--'], {}, shapeRefusal],
+    ['--reporter=list,json', [...exact, ...opening, '--reporter=list,json', '--grep', PLAYWRIGHT_TITLE], {}, shapeRefusal],
+    ['--reporter=html', [...exact, ...opening, '--reporter=html', '--grep', PLAYWRIGHT_TITLE], {}, shapeRefusal],
+    ['--reporter=list, dot', [...exact, ...opening, '--reporter=list, dot', '--grep', PLAYWRIGHT_TITLE], {}, shapeRefusal],
+    ['--reporter=./my-reporter.js', [...exact, ...opening, '--reporter=./my-reporter.js', '--grep', PLAYWRIGHT_TITLE], {}, shapeRefusal],
+    ['--project chromium', [...exact, ...PLAYWRIGHT_COMMAND, '--project', 'chromium'], {}, shapeRefusal],
+    ['--project=chrom*', [...exact, ...PLAYWRIGHT_COMMAND, '--project=chrom*'], {}, shapeRefusal],
+    ['a folder where the file should be', [...exact, 'npx', 'playwright', 'test', 'tests', '--reporter=list', '--grep', PLAYWRIGHT_TITLE], {}, shapeRefusal],
+    ['two titles', ['--exact-test', PLAYWRIGHT_TITLE, '--exact-test', 'cancels the booking', 'playwright', '--', ...PLAYWRIGHT_COMMAND], {}, shapeRefusal],
+    ...['PW_TEST_REPORTER', 'PWTEST_WATCH', 'PWPAUSE'].map((variable) => /** @type {[string, string[], NodeJS.ProcessEnv, string]} */ (
+      [`${variable}=1`, [...exact, ...PLAYWRIGHT_COMMAND], { [variable]: '1' }, `run-log: --exact-test cannot record a Playwright run while ${variable} is set\n`])),
+    ['npm_config_pwdebug=1 with PWDEBUG unset', [...exact, ...PLAYWRIGHT_COMMAND], { npm_config_pwdebug: '1' }, 'run-log: --exact-test cannot record a Playwright run while npm_config_pwdebug is set\n'],
+  ];
+  for (const [name, args, extra, refusal] of cases) {
+    const dir = playwrightDir(t);
+    const fake = fakeSpawn();
+    const r = runMain(dir, args, { spawnSync: fake.spawnSync, env: playwrightEnv(extra), platform: 'linux' });
+    assert.equal(r.exitCode, 2, `${name}: ${r.stderr}`);
+    assert.equal(r.stderr, refusal, name);
     assert.deepEqual(started(fake.calls), [], `${name} must start no command`);
     assert.equal(existsSync(join(dir, '.claude')), false, `${name} must write no receipt`);
   }
