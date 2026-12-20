@@ -2594,7 +2594,7 @@ test('run-log --exact-test records a pgTAP run whose lines disagree as unread', 
     await t.test(name, (t) => {
       const r = pgTapLogRun(t, capture, status, title);
       assert.equal(testsField(r.receipt).text, 'unread', r.receipt);
-      assert.equal(r.exitCode, 1, r.stderr);
+      assert.equal(r.exitCode, status || 1, r.stderr);
       assert.ok(r.stderr.includes(cause), r.stderr);
     });
   }

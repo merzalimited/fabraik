@@ -1516,8 +1516,12 @@ function mutationProblems(test, pass, red, restored) {
   const single = runner !== undefined;
   if (single) {
     const exactOf = (receipt) => (isRecord(receipt.tests) && Array.isArray(receipt.tests.exact) ? receipt.tests.exact : null);
-    // The file of an `exact` selection, with its project id when Playwright recorded one.
-    const fileOf = (exact) => (exact[4] === undefined ? exact[0] : `${exact[0]} (project ${exact[4]})`);
+    // The file of an `exact` selection, with its assertion number and plan for pgTAP, whose `exact` alone has six
+    // fields, or its project id when Playwright recorded one.
+    const fileOf = (exact) => {
+      if (exact.length === 6) return `${exact[0]} (assertion ${exact[4]} of ${exact[5]})`;
+      return exact[4] === undefined ? exact[0] : `${exact[0]} (project ${exact[4]})`;
+    };
     const passExact = exactOf(pass);
     for (const [name, receipt] of /** @type {const} */ ([['pass', pass], ['red', red], ['restored', restored]])) {
       const exact = exactOf(receipt);

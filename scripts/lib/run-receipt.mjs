@@ -179,10 +179,21 @@ export function outcomeSummaryProblem(summary, columns) {
 
 // Whether outcomes ending with `exact` are exactly the pass of that one test, or its fail when `outcome` is not `exit 0`.
 // A Playwright `exact` must also be the command's file, a fullName joining its suites and name, and the project the
-// command names, compared as Playwright matches project names, under an outcome that is an exit code. A pgTAP `exact`
-// is the six fields `[file, name, fullName, nesting, number, plan]` over any summary the receipt field allows.
+// command names, compared as Playwright matches project names, under an outcome that is an exit code. A pgTAP `exact`,
+// `[file, name, fullName, nesting, number, plan]`, must be the command's file, a name equal to its fullName, nesting 0
+// and an assertion number within the plan, over the plan's passes under exactly `exit 0` or that one assertion's fail
+// and the other passes under exactly `exit 1`.
 function exactOutcomes({ exact, ...summary }, outcome, single) {
-  if (single.runner === 'pgTAP') return Array.isArray(exact) && exact.length === 6 && !outcomeSummaryProblem(summary, 4);
+  if (single.runner === 'pgTAP') {
+    if (!Array.isArray(exact) || exact.length !== 6) return false;
+    const [file, name, fullName, nesting, number, plan] = exact;
+    if (file !== single.file || typeof name !== 'string' || name !== fullName || nesting !== 0 || !Number.isSafeInteger(plan) ||
+        !Number.isSafeInteger(number) || number < 1 || number > plan) return false;
+    const passed = { pass: plan, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [] };
+    const recorded = JSON.stringify(summary);
+    return (outcome === 'exit 0' && recorded === JSON.stringify(passed)) ||
+      (outcome === 'exit 1' && recorded === JSON.stringify({ ...passed, pass: plan - 1, fail: 1, notPassed: [[file, name, 0, 'fail']] }));
+  }
   const playwright = single.runner === 'Playwright';
   if (!Array.isArray(exact) || exact.length !== (playwright ? 7 : 4) || !exact.slice(0, 3).every((value) => typeof value === 'string') ||
       !Number.isSafeInteger(exact[3]) || exact[3] < 0) return false;
@@ -206,7 +217,7 @@ const UNKNOWN_SCOPE_TRAILER_RE = / \| scope=unknown \| (?=head=\S+ tree=\S+ diff
 // Only a singleTestRun command's outcomes may end with `exact`, `[file, name, fullName, nesting]` for Vitest,
 // `[file, name, fullName, nesting, projectId, suites, projectName]` for Playwright and
 // `[file, name, fullName, nesting, number, plan]` for pgTAP; a Vitest or Playwright `exact` must then be the pass or,
-// unless the exit was 0, the fail of that one test.
+// unless the exit was 0, the fail of that one test, and a pgTAP `exact` one of the two shapes exactOutcomes names.
 export function parseReceipt(line) {
   const receipt = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| (.*) \| `([^`]*)` \| (exit -?\d+|spawn failed \([^)]*\)|killed by [A-Z0-9]+|timed out after [1-9]\d{0,5}s) \| completed=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) \| elapsedMs=([0-9]+(?:\.[0-9]+)?(?:e[+-]?\d+)?) \| rerunReason=`([^`]*)` \| (?:temp=[A-Za-z0-9_-]+ \| )?(?:tests=(unread|`[A-Za-z0-9\-_.!~*'()":,[\]%]*`) \| )?scope=root \| head=(\S+) tree=(\S+) diff=(\S+)$/.exec(line);
   if (!receipt) return null;

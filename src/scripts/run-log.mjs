@@ -40,8 +40,11 @@
 // must have run one attempt, in the named project when the command names one. A single `--exact-test` also reads a pgTAP
 // run of the one form run-receipt.mjs's singleTestRun accepts: the `supabase test db` command, after `npx` or alone, a
 // regular test file and `--debug`. Its standard output is captured, at most MAX_REPORT_BYTES of it, and never printed,
-// and its error output is discarded; pgTapOutcomes reads the output as one pg_prove run of that file, and output it
-// cannot read leaves `tests=` `unread` and fails the selection as above. Any other command under `--exact-test` is
+// and its error output is discarded. Past that bound a run without `--timeout` is ended, recorded as
+// `killed by <signal> at the 1048576-byte output bound` with exit 1, and a run under `--timeout` keeps nothing more and
+// runs to its own exit. pgTapOutcomes reads the output as one pg_prove run of that file whose lines and exit status
+// agree; output over the bound or that it cannot read leaves `tests=` `unread` and fails the selection as above, as
+// does a title naming no assertion or several, or another assertion failing. Any other command under `--exact-test` is
 // refused with exit 2, naming its runner. Without `--exact-test` a Vitest or Playwright command runs as written, its
 // outcomes unread.
 //
@@ -847,55 +850,87 @@ function singleTestOutcomes({ executed, recorded }, single, cwd, exitedZero) {
 }
 
 const TAP_TEST_LINE = /^(not )?ok ([1-9]\d*)(?: - ([^#]*))?$/;
+const PGTAP_COMMENT = /^#(?: .*)?$/;
+// A pgTAP run's standard output is read, never shown; its error output, where --debug logs go, is discarded.
+/** @type {import('node:child_process').StdioOptions} */
+const PGTAP_STDIO = ['inherit', 'pipe', 'ignore'];
 
 // The `tests=` value and counts of a pgTAP run, read from its standard output as one pg_prove run of the command's file
 // `P`, strict UTF-8, in this order: `<P> ..` (trailing spaces allowed); a block of exactly one plan line `1..N`, test
 // lines matching TAP_TEST_LINE and numbered from 1 in order, and `#` comment lines; `ok` then `All tests successful.`,
 // or `Failed 1/N subtests` then a blank line, `Test Summary Report`, dashes, `<P> (Wstat: 0 Tests: N Failed: 1)` and
-// `  Failed test:  <n>`; a line starting `Files=1, Tests=N, `; and `Result: PASS` or `Result: FAIL`, last. Its outcomes
-// are those of every test line, ending with `exact`, `[file, title, title, 0, number, plan]`, of the first assertion
-// whose description is the title, `file` being the command's file word. Else `{ cause }`, a fixed reason naming at
-// most a line, or `{ problems }`; nothing of the output is returned.
+// `  Failed test:  <n>`; a line starting `Files=1, Tests=N, `; and `Result: PASS` or `Result: FAIL`, last. The lines
+// must then agree: every N is the plan and the number of test lines; either no test line fails, under `ok`,
+// `Result: PASS` and exit 0, or exactly one does, under `Failed 1/N subtests`, a `Failed test:` naming its number,
+// `Result: FAIL` and exit 1; and the line after the named assertion is no comment when it passed, and exactly
+// `# Failed test <n>: "<title>"` when it failed, so a description continued on a comment line never reads as a shorter
+// title. Its outcomes are those of every test line, ending with `exact`, `[file, title, title, 0, number, plan]`, of the
+// one assertion whose description is the title, `file` being the command's file word. Else `{ cause }`, a fixed reason
+// naming at most a line, or `{ problems }` when the title names no assertion or several, or another assertion failed;
+// nothing of the output is returned.
 function pgTapOutcomes(result, single, title, cwd) {
+  if (result.overBound) return { cause: `the pgTAP output is over ${MAX_REPORT_BYTES} bytes` };
   if (result.error || result.status === null) return { cause: 'the command ended without an exit code' };
+  const unread = (reason) => ({ cause: `the pgTAP output could not be read (${reason})` });
   let text;
   try {
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(result.stdout);
   } catch {
-    return { cause: 'the pgTAP output could not be read (it is not UTF-8)' };
+    return unread('it is not UTF-8');
   }
   const path = resolve(cwd, single.file);
   const lines = text.split('\n');
   if (lines.at(-1) === '') lines.pop();
   let at = 0;
-  const unread = () => ({ cause: `the pgTAP output could not be read (line ${at + 1})` });
-  const accept = (matches) => at < lines.length && matches(lines[at]) && ++at > 0;
-  if (!accept((line) => line.replace(/ +$/, '') === `${path} ..`)) return unread();
+  const unreadLine = () => unread(`line ${at + 1}`);
+  const take = (pattern) => {
+    const match = at < lines.length ? pattern.exec(lines[at]) : null;
+    if (match) at++;
+    return match;
+  };
+  if (at >= lines.length || lines[at].replace(/ +$/, '') !== `${path} ..`) return unreadLine();
+  at++;
   let plan;
-  /** @type {{ failed: boolean, number: number, description: string }[]} */
+  /** @type {{ failed: boolean, number: number, description: string, at: number }[]} */
   const rows = [];
   for (; at < lines.length; at++) {
     const planned = /^1\.\.([1-9]\d*)$/.exec(lines[at]);
     const row = TAP_TEST_LINE.exec(lines[at]);
     if (planned && plan === undefined) plan = Number(planned[1]);
-    else if (row && Number(row[2]) === rows.length + 1) rows.push({ failed: row[1] !== undefined, number: Number(row[2]), description: row[3] ?? '' });
-    else if (!/^#(?: .*)?$/.test(lines[at])) break;
+    else if (row && Number(row[2]) === rows.length + 1) rows.push({ failed: row[1] !== undefined, number: Number(row[2]), description: row[3] ?? '', at });
+    else if (!PGTAP_COMMENT.test(lines[at])) break;
   }
-  if (plan === undefined) return unread();
-  const failed = accept((line) => /^Failed 1\/[1-9]\d* subtests *$/.test(line));
-  if (!failed && !accept((line) => line === 'ok')) return unread();
-  const report = failed ? [(line) => line === '', (line) => line === 'Test Summary Report', (line) => /^-+$/.test(line),
-    (line) => line.startsWith(path) && /^ \(Wstat: 0 Tests: [1-9]\d* Failed: 1\)$/.test(line.slice(path.length)),
-    (line) => /^ {2}Failed test: {2}[1-9]\d*$/.test(line)] : [(line) => line === 'All tests successful.'];
-  for (const matches of [...report, (line) => /^Files=1, Tests=[1-9]\d*, /.test(line), (line) => /^Result: (?:PASS|FAIL)$/.test(line)]) {
-    if (!accept(matches)) return unread();
+  if (plan === undefined) return unreadLine();
+  const summary = take(/^Failed 1\/([1-9]\d*) subtests *$/);
+  let wstat;
+  let ordinal;
+  if (summary) {
+    if (!take(/^$/) || !take(/^Test Summary Report$/) || !take(/^-+$/)) return unreadLine();
+    wstat = at < lines.length && lines[at].startsWith(path) ? /^ \(Wstat: 0 Tests: ([1-9]\d*) Failed: 1\)$/.exec(lines[at].slice(path.length)) : null;
+    if (!wstat) return unreadLine();
+    at++;
+    ordinal = take(/^ {2}Failed test: {2}([1-9]\d*)$/);
+    if (!ordinal) return unreadLine();
+  } else if (!take(/^ok$/) || !take(/^All tests successful\.$/)) return unreadLine();
+  const files = take(/^Files=1, Tests=([1-9]\d*), /);
+  const verdict = files && take(/^Result: (PASS|FAIL)$/);
+  if (!verdict || at !== lines.length) return unreadLine();
+  if (rows.length !== plan || [summary, wstat, files].some((match) => match && Number(match[1]) !== plan)) {
+    return unread('the plan disagrees with the assertions or the summary');
   }
-  if (at !== lines.length) return unread();
-  const named = rows.find(({ description }) => description === title);
-  if (!named) return { problems: [`"${title}" matched no assertion`] };
-  const notPassed = rows.filter((row) => row.failed).map(({ description }) => [single.file, description, 0, 'fail']);
+  const failures = rows.filter((row) => row.failed);
+  const passedRun = failures.length === 0 && !summary && verdict[1] === 'PASS' && result.status === 0;
+  const failedRun = failures.length === 1 && ordinal && Number(ordinal[1]) === failures[0].number && verdict[1] === 'FAIL' && result.status === 1;
+  if (!passedRun && !failedRun) return unread('the failures disagree with the summary or the exit status');
+  const named = rows.filter(({ description }) => description === title);
+  if (named.length !== 1) return { problems: [named.length ? `"${title}" matched ${named.length} assertions` : `"${title}" matched no assertion`] };
+  const [{ number, failed, at: line }] = named;
+  const next = lines[line + 1];
+  if (failed ? next !== `# Failed test ${number}: "${title}"` : PGTAP_COMMENT.test(next)) return unread(`assertion ${number} continues on the next line`);
+  if (failures.length && !failed) return { problems: [`assertion ${failures[0].number} failed, not "${title}"`] };
+  const notPassed = failed ? [[single.file, title, 0, 'fail']] : [];
   const counts = { pass: rows.length - notPassed.length, skip: 0, todo: 0, cancelled: 0, fail: notPassed.length };
-  const field = `\`${encodeTestsField({ ...counts, nested: 0, notPassed, exact: [single.file, title, title, 0, named.number, plan] })}\``;
+  const field = `\`${encodeTestsField({ ...counts, nested: 0, notPassed, exact: [single.file, title, title, 0, number, plan] })}\``;
   return Buffer.byteLength(field) > 8192 ? { problems: ['the recorded outcomes are over 8192 bytes'] } : { field, counts };
 }
 
@@ -950,12 +985,15 @@ function appendContained(logFile, text, recorded) {
 
 // Runs the command under its time limit. Resolves `{ status, signal }` when it ends, `{ error }` when it cannot start, or,
 // at the limit, `{ status: null, timedOut: true, ended }` with endTree's result, without waiting for the command's exit.
+// A pgTAP run ends once its standard output closes and also resolves `stdout`, what was retained of that output, and
+// `overBound`: past MAX_REPORT_BYTES nothing is retained and the rest is drained, so the command runs to its own exit.
 // The command is never detached, so a terminal's Ctrl-C and SIGHUP reach it as they do an unlimited run.
-function runBounded({ file, fileArgs, cwd, commandEnv, timeoutSeconds }) {
+function runBounded({ file, fileArgs, cwd, commandEnv, timeoutSeconds, single }) {
   return new Promise((resolve) => {
+    const pgTap = single?.runner === 'pgTAP';
     let child;
     try {
-      child = spawn(file, fileArgs, { cwd, env: commandEnv, stdio: 'inherit', shell: false });
+      child = spawn(file, fileArgs, { cwd, env: commandEnv, stdio: pgTap ? PGTAP_STDIO : 'inherit', shell: false });
     } catch (error) {
       resolve({ error });
       return;
@@ -964,8 +1002,22 @@ function runBounded({ file, fileArgs, cwd, commandEnv, timeoutSeconds }) {
       clearTimeout(timer);
       resolve(result);
     };
+    /** @type {Buffer[]} */
+    const chunks = [];
+    let retained = 0;
+    let overBound = false;
+    child.stdout?.on('data', (chunk) => {
+      if (overBound) return;
+      retained += chunk.length;
+      if (retained <= MAX_REPORT_BYTES) chunks.push(chunk);
+      else {
+        overBound = true;
+        chunks.length = 0;
+      }
+    });
     child.on('error', (error) => finish({ error }));
-    child.on('exit', (status, signal) => finish({ status, signal }));
+    if (pgTap) child.on('close', (status, signal) => finish({ status, signal, stdout: Buffer.concat(chunks), overBound }));
+    else child.on('exit', (status, signal) => finish({ status, signal }));
     const timer = setTimeout(() => finish({ status: null, timedOut: true, ended: endTree(/** @type {number} */ (child.pid), { run: (tool, toolArgs, options) => spawnSync(tool, toolArgs, /** @type {import('node:child_process').SpawnSyncOptionsWithStringEncoding} */ (options)) }) }), timeoutSeconds * 1000);
   });
 }
@@ -974,8 +1026,8 @@ function launch(prepared) {
   const { run, now, hrtime, file, fileArgs, commandEnv, single } = prepared;
   const started = now().toISOString();
   const startedTick = hrtime();
-  // A pgTAP run's standard output is read, never shown; its error output, where --debug logs go, is discarded.
-  const stdio = single?.runner === 'pgTAP' ? { stdio: ['inherit', 'pipe', 'ignore'], maxBuffer: MAX_REPORT_BYTES } : { stdio: 'inherit' };
+  // Past maxBuffer spawnSync ends the command, which record names.
+  const stdio = single?.runner === 'pgTAP' ? { stdio: PGTAP_STDIO, maxBuffer: MAX_REPORT_BYTES } : { stdio: 'inherit' };
   const result = run(file, fileArgs, { ...stdio, shell: false, env: commandEnv });
   return record(prepared, result, started, startedTick);
 }
@@ -1007,6 +1059,12 @@ function record(prepared, result, started, startedTick) {
     const { confirmed, remaining } = result.ended;
     output.error(confirmed ? `run-log: timed out after ${timeoutSeconds}s; ended the command and the processes still under it` :
       `run-log: timed out after ${timeoutSeconds}s; could not confirm that the command and the processes under it ended${remaining.length ? `; check: ${remaining.join(', ')}` : ''}`);
+  } else if (result.error?.code === 'ENOBUFS' && single?.runner === 'pgTAP') {
+    // spawnSync ended the command when its output passed maxBuffer: the run failed, and the logger, which sent that
+    // signal, does not end by it.
+    outcome = `killed by ${result.signal} at the ${MAX_REPORT_BYTES}-byte output bound`;
+    exitCode = 1;
+    commandOutcome = 'killed';
   } else if (result.error) {
     outcome = `spawn failed (${result.error.code ?? result.error.message})`;
     exitCode = 127;
