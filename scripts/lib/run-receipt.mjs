@@ -19,7 +19,7 @@ export function nodeRunner(argv, platform = process.platform) {
 // the test file as the next word, and a nonblank `--reporter=<v>` or `--reporter <v>` (the value not another option)
 // before the first `--`, since a reporter given on the command line replaces the configured ones; else null. It reads
 // those fixed positions only.
-export function vitestRun(argv) {
+function vitestRun(argv) {
   const at = /^npx$/i.test(argv[0]) ? 1 : 0;
   const file = argv[at + 2];
   if (argv[at] !== 'vitest' || argv[at + 1] !== 'run' || !file?.trim() || file.startsWith('-')) return null;

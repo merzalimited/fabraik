@@ -29,7 +29,7 @@ import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { escapeReceiptField, worklogFileName } from '../run-log.mjs';
-import { nodeRunner, parseReceiptAnyScope, unreadRunner, vitestRun } from './run-receipt.mjs';
+import { nodeRunner, parseReceiptAnyScope, singleTestRun, unreadRunner } from './run-receipt.mjs';
 import { longRealpath } from './factory-sync.mjs';
 import { admittedHomeJob, homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
@@ -1486,8 +1486,8 @@ function readDeclaration(evidence, cwd) {
  * An out-of-order triplet reports only its order, since the other fields compare the wrong receipts.
  * @param {string} test @param {ReceiptEntry} pass @param {ReceiptEntry} red @param {ReceiptEntry} restored
  * `redUnchecked` is set when the red run recorded only a nested failure sharing the declared test's leaf name. A Vitest
- * triplet is checked by the `exact` selection run-log recorded instead: each receipt must carry one, red and restored
- * the pass run's, naming the declared test, so neither flag is set for it.
+ * or Playwright triplet is checked by the `exact` selection run-log recorded instead: each receipt must carry one, red
+ * and restored the pass run's whole tuple, naming the declared test, so neither flag is set for it.
  * @returns {{ problems: [string, string][], unchecked: boolean, redUnchecked: boolean }}
  */
 function mutationProblems(test, pass, red, restored) {
@@ -1512,24 +1512,27 @@ function mutationProblems(test, pass, red, restored) {
     }
   });
   if (patterns.length > 0 && !selected) problems.push(['selection', `no --test-name-pattern in the pass run's command matches the test "${test}"`]);
-  const vitest = vitestRun(pass.command) !== null;
-  if (vitest) {
+  const runner = singleTestRun(pass.command)?.runner;
+  const single = runner !== undefined;
+  if (single) {
     const exactOf = (receipt) => (isRecord(receipt.tests) && Array.isArray(receipt.tests.exact) ? receipt.tests.exact : null);
+    // The file of an `exact` selection, with its project id when Playwright recorded one.
+    const fileOf = (exact) => (exact[4] === undefined ? exact[0] : `${exact[0]} (project ${exact[4]})`);
     const passExact = exactOf(pass);
     for (const [name, receipt] of /** @type {const} */ ([['pass', pass], ['red', red], ['restored', restored]])) {
       const exact = exactOf(receipt);
-      if (!exact) problems.push([`${name}.tests`, 'the Vitest run did not record a checked exact selection (unread)']);
-      else if (passExact && JSON.stringify(exact) !== JSON.stringify(passExact)) problems.push([`${name}.tests`, `the Vitest run selected "${exact[2]}" in ${exact[0]}, not the pass run's`]);
+      if (!exact) problems.push([`${name}.tests`, `the ${runner} run did not record a checked exact selection (unread)`]);
+      else if (passExact && JSON.stringify(exact) !== JSON.stringify(passExact)) problems.push([`${name}.tests`, `the ${runner} run selected "${exact[2]}" in ${fileOf(exact)}, not the pass run's`]);
     }
-    if (passExact && passExact[1] !== test && passExact[2] !== test) problems.push(['selection', `the Vitest runs selected "${passExact[2]}" in ${passExact[0]}, not the declared test "${test}"`]);
+    if (passExact && passExact[1] !== test && passExact[2] !== test) problems.push(['selection', `the ${runner} runs selected "${passExact[2]}" in ${fileOf(passExact)}, not the declared test "${test}"`]);
   }
   /** @type {unknown} */
   const redTests = red.tests;
   let redUnchecked = false;
   if (redTests === 'unread') {
-    if (!vitest) problems.push(['red.tests', `the red run did not record its test outcomes (unread)${nodeRunner(red.command) ? '' : `: run-log reads none from ${unreadRunner(red.command)}`}`]);
+    if (!single) problems.push(['red.tests', `the red run did not record its test outcomes (unread)${nodeRunner(red.command) ? '' : `: run-log reads none from ${unreadRunner(red.command)}`}`]);
   } else if (isRecord(redTests) && redTests.fail === 0) problems.push(['red.tests', 'the red run recorded no failing test']);
-  else if (!vitest && isRecord(redTests) && Array.isArray(redTests.notPassed)) {
+  else if (!single && isRecord(redTests) && Array.isArray(redTests.notPassed)) {
     const rows = redTests.notPassed.filter(Array.isArray);
     const own = rows.filter((row) => row[1] === test);
     if (own.some((row) => row[3] === 'fail')) {
@@ -1561,7 +1564,7 @@ function mutationProblems(test, pass, red, restored) {
   if (restoredStart === null || restoredStart !== passStart) {
     problems.push(['restored.diff', `the restored run did not start from the pass run's tree (diff=${restored.diff})`]);
   }
-  return { problems, unchecked: !vitest && patterns.length === 0, redUnchecked };
+  return { problems, unchecked: !single && patterns.length === 0, redUnchecked };
 }
 
 /** @typedef {'document' | 'code' | 'sign-off'} Tier */
