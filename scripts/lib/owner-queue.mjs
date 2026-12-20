@@ -997,7 +997,7 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
   const gaps = kind === 'testing-gaps';
   let description;
   if (gaps) {
-    if (!testingGapsEligible(body, source)) throw new Error(`${source} is not a zero-deferred review with disclosed testing gaps and no fallback: an approval cannot cover it`);
+    if (!testingGapsEligible(body, source)) throw new Error(`${source} is not a zero-deferred review with disclosed testing gaps, no fallback and no HTML but whole-line collapsed blocks: an approval cannot cover it`);
     if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
     const disclosed = [...new Set(disclosedLines(body, source))];
     const asked = disclosedLines(/** @type {string} */ (shown), 'the question shown');

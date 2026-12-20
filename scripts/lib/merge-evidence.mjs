@@ -491,9 +491,7 @@ const GREPTILE_OWNER_SKIP = 'Greptile review: skipped by owner';
 const INVISIBLE_EVIDENCE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 // A plain opening character keeps hidden markup or formatting from standing in for an outage observation.
 const PLAIN_EVIDENCE_START = /^\p{White_Space}*(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}]/u;
-const DETAILS_TAG = /^(?:<(\/)details[ \t\n\f\r]*>|<details(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>)$/i;
-// A whole HTML tag; reading whole tags keeps a details tag inside another tag's quoted attribute value from counting.
-const HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi;
+const DETAILS_TAG = /<(\/)details[ \t\n\f\r]*>|<details(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi;
 
 // The indices of `lines` outside fenced code blocks; an unclosed fence runs to the end.
 const unfencedIndices = (lines) => {
@@ -550,7 +548,7 @@ const sectionLines = (text, name, source) => {
 const RAW_DETAILS_START = /(?:^|\n) {0,3}<\/?details(?=[ \t\n\v\f\r]|\/?>|$)/i;
 
 function* activeDetailsTags(text) {
-  const proseTokens = new RegExp(/\\[\\`<]|(`+)|/.source + HTML_TAG.source, 'gi');
+  const proseTokens = new RegExp(/\\[\\`<]|(`+)|/.source + DETAILS_TAG.source, 'gi');
   const backtickRuns = /`+/g;
   const emptyAtxHeading = /^ {0,3}#{1,6}$/;
   const thematicBreak = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/;
@@ -572,9 +570,8 @@ function* activeDetailsTags(text) {
       proseTokens.lastIndex = 0;
       let token;
       while ((token = proseTokens.exec(part))) {
-        const [value, opener] = token;
-        const details = DETAILS_TAG.exec(value);
-        if (details) yield details[1];
+        const [value, opener, closing] = token;
+        if (value.startsWith('<')) yield closing;
         if (!opener) continue;
         // Inside a code span, a backslash does not escape the closing delimiter.
         backtickRuns.lastIndex = proseTokens.lastIndex;
@@ -587,10 +584,7 @@ function* activeDetailsTags(text) {
       }
     }
     if (rawStart !== -1) {
-      for (const [tag] of block.slice(rawStart).matchAll(HTML_TAG)) {
-        const details = DETAILS_TAG.exec(tag);
-        if (details) yield details[1];
-      }
+      for (const [, closing] of block.slice(rawStart).matchAll(DETAILS_TAG)) yield closing;
     }
   }
 }
@@ -1082,10 +1076,10 @@ const reviewCounts = (fields) => {
 };
 
 // Whether the write-up's Review block is one plain review deferring nothing, read with no review policy: no unclosed HTML
-// comment, exactly one review line in the comment-free reading, the same line in the reading with comments masked, first
-// in its section and outside any collapsed block, with valid counts and deferred=0.
+// comment outside fenced code, exactly one review line in the comment-free reading, the same line in the reading with
+// comments masked, first in its section and outside any collapsed block, with valid counts and deferred=0.
 export const zeroDeferredReview = (body, source) => {
-  if (hasUnclosedHtmlComment(body)) return false;
+  if (readable(body).includes('<!--')) return false;
   const literal = literalEvidence(body);
   const { reviewLine, fields } = reviewFields(sectionLines(readable(body), 'Review', source) ?? []);
   const literalLines = sectionLines(literal, 'Review', source) ?? [];
@@ -1096,14 +1090,36 @@ export const zeroDeferredReview = (body, source) => {
     && detailsBalancedBefore(literal, 'Review', reviewLine);
 };
 
-// Whether the owner's approval of testing gaps can cover the write-up: a settled zeroDeferredReview whose Review section
-// holds no fallback declaration or Greptile owner skip on any line, a collapsed block included, at any tier, with both its
-// Failed and Untested labels and at least one disclosed line, none of them blank.
+// The template's collapsed-block tags, each a whole line.
+const COLLAPSED_BLOCK_LINE = /^(?:<details>|<\/details>|<summary>[^<>]*<\/summary>)$/;
+
+// Whether the write-up's only HTML is the template's collapsed blocks: each tag a whole line followed by a blank line,
+// another tag or the end, as the template keeps them, so no example under a tag reads as fenced code while the renderer
+// reads it as HTML; outside fenced code with closed comments masked, no other `<` before a letter, `/`, `!` or `?`, a code
+// span's included; and the blocks closed in order with no line starting `## ` inside one, so every section heading, the
+// Review heading over its first-line review line included, stands outside them.
+const collapsedBlocksOnly = (body) => {
+  const raw = body.split(/\r?\n/);
+  if (raw.some((line, at) => COLLAPSED_BLOCK_LINE.test(line.trimEnd()) && at + 1 < raw.length
+    && raw[at + 1].trim() !== '' && !COLLAPSED_BLOCK_LINE.test(raw[at + 1].trimEnd()))) return false;
+  let depth = 0;
+  for (const line of literalEvidence(body).split('\n')) {
+    const tag = line.trimEnd();
+    if (COLLAPSED_BLOCK_LINE.test(tag)) depth += tag === '<details>' ? 1 : tag === '</details>' ? -1 : 0;
+    else if (/<[A-Za-z/!?]/.test(line) || (depth > 0 && line.startsWith('## '))) return false;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
+};
+
+// Whether the owner's approval of testing gaps can cover the write-up: a settled zeroDeferredReview whose HTML is only the
+// template's collapsed blocks (collapsedBlocksOnly), with no fallback declaration or Greptile owner skip on any readable
+// line of the whole write-up, at any tier, and with both its Failed and Untested labels and at least one disclosed line,
+// none of them blank.
 export const testingGapsEligible = (body, source) => {
-  if (!zeroDeferredReview(body, source)) return false;
+  if (!zeroDeferredReview(body, source) || !collapsedBlocksOnly(body)) return false;
   const text = readable(body);
-  const declared = (sectionLines(text, 'Review', source) ?? [])
-    .some((line) => line.trim() === GREPTILE_OWNER_SKIP || line.trimStart().startsWith('Primary review fallback:'));
+  const declared = text.split('\n').some((line) => line.trim() === GREPTILE_OWNER_SKIP || line.trimStart().startsWith('Primary review fallback:'));
   const disclosed = disclosedLines(body, source);
   return !declared && reviewSettled(text, source).settled && /^Failed:/m.test(text) && /^Untested:/m.test(text)
     && disclosed.length > 0 && disclosed.every((line) => !blankValue(line.slice(line.indexOf(':') + 1)));
@@ -1262,7 +1278,11 @@ export function waitReasons(body, screenshots, source = SAVED_WRITE_UP) {
 /** @param {ReviewAssessment} options */
 export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, options = {}) {
   const { signOffFallback, head, beforeReady, claudeReviewFallback, autoReviewFallback, deferralApproval } = options;
-  if (hasUnclosedHtmlComment(body)) throw new Error(`${source} has an unclosed HTML comment`);
+  // An approval of testing gaps reads comments outside fenced code, as testingGapsEligible does; every other reading refuses an
+  // unclosed comment anywhere.
+  if (deferralApproval?.count === 0n ? readable(body).includes('<!--') : hasUnclosedHtmlComment(body)) {
+    throw new Error(`${source} has an unclosed HTML comment`);
+  }
   const text = readable(body);
   const failed = lineValues(text, 'Failed', source);
   const untested = lineValues(text, 'Untested', source);
