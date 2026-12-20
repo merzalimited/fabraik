@@ -228,6 +228,13 @@ test('ANTI-REGRESSION: post-ready evidence permits Ready and holds merge until b
           calls.push('origin');
           return JSON.stringify(repository);
         }
+        // A Herdr assessment of a body disclosing a Failed line reads the owner's approval: none at HEAD, and one own open
+        // pull request at HEAD that was never force pushed.
+        if (args[0] === 'api' && STATUS_ENDPOINT.test(args[1])) return statusReply(head, []);
+        if (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.includes('HeadRefForcePushedEvent'))) {
+          return JSON.stringify({ data: { repository: { id: repository.id, pullRequests: { nodes: [{ number: 12, url: 'https://github.com/example/project/pull/12',
+            baseRefName: 'main', headRefOid: head, isCrossRepository: false, timelineItems: { nodes: [] } }] } } } });
+        }
         assert.deepEqual(args.slice(0, 2), ['api', 'graphql']);
         assert.ok(args.some((arg) => /^query=.*pullRequest\s*\(/s.test(arg)));
         assert.ok(args.includes('owner=example') && args.includes('name=project') && args.includes('number=12'));
@@ -1004,6 +1011,68 @@ test("ANTI-REGRESSION: an owner's deferral approval clears disclosed Failed and 
   await t.test('Separator: a Failed none line after a Unicode line separator', () => {
     assert.equal(reviewFingerprint(hidden('\u2028', 'Failed: none'), SAVED), reviewFingerprint(A, SAVED));
   });
+});
+
+// new behaviour: card #522, claim C1. In Herdr mode the owner's acceptance of the testing gaps a review deferring nothing
+// discloses, the status `fabraik/owner-deferral` reading `Owner accepted disclosed testing gaps at review <fingerprint>`,
+// clears its disclosed Failed and Untested lines only where it is at HEAD, names pull request 12 and the fingerprint of
+// that exact write-up, and the review is a plain settled one: a fallback declaration or a collapsed Review line takes no
+// such approval, an approval of a count is not one, an approval naming no pull request is malformed, and none is carried
+// from an earlier head. Outside Herdr mode no status is read. Oracle: the card's acceptance criteria, the owner's answer
+// leaving fallback reviews out, and each fingerprint written out here over the literal disclosed lines and Review suffix.
+test("ANTI-REGRESSION: an owner's approval of a zero-deferred review clears its disclosed Failed and Untested lines only where it covers that pull request, head and review", (t) => {
+  const { head, held, calls } = deferralFixture(t);
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const disclosing = (body) => edit(edit(body, 'Failed: none', D[0]), 'Untested: none', D[1]);
+  const section = `\n${REVIEW}\n`;
+  const withSection = (other) => edit(CLEAR, REVIEW_OF(section), REVIEW_OF(other));
+  // The owner's acceptance over `lines`, and its status replies at HEAD naming the pull request `url`.
+  const accepted = (lines) => `Owner accepted disclosed testing gaps at review ${fingerprint(lines.join('\n'))}`;
+  const acceptedAt = (lines, url = CARRY_URL) => ({ [head]: statusReply(head, [approvalAt(url, accepted(lines))]) });
+  const fallbackSection = ['', REVIEW, '', 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.', ''].join('\n');
+  // The Review line inside a collapsed block, as a hidden review would carry it.
+  const collapsedSection = ['', '<details>', '<summary>Review</summary>', '', REVIEW, '', '<details>', '<summary>Review findings</summary>', '', '</details>', '</details>', ''].join('\n');
+  const body = disclosing(CLEAR);
+  const original = [...D, REVIEW_OF(section)];
+  assert.ok(body.endsWith(REVIEW_OF(section)), 'the disclosing write-up ends with its Review section');
+
+  // Each row: its label, the saved write-up, the status replies and the held reasons, or 'malformed' for a reply the reader refuses.
+  const rows = /** @type {[string, string, Record<string, string>, string[] | string][]} */ ([
+    ['an approval at HEAD naming pull request 12 and covering the write-up', body, acceptedAt(original), []],
+    ['no approval', body, {}, ['check']],
+    ['an Untested line edited after the approval', edit(body, D[1], 'Untested: Windows smoke, follow-up #10'), acceptedAt(original), ['check']],
+    ['a still-valid Review line edited after the approval', edit(body, REVIEW, REVIEW.replace('rounds=1', 'rounds=2')), acceptedAt(original), ['check']],
+    ['a fallback-declared review under an approval of its own fingerprint', disclosing(withSection(fallbackSection)),
+      acceptedAt([...D, REVIEW_OF(fallbackSection)]), ['check']],
+    ['a collapsed Review line under an approval of its own fingerprint', disclosing(withSection(collapsedSection)),
+      acceptedAt([...D, REVIEW_OF(collapsedSection)]), ['check']],
+    ['an approval of one deferred finding', body, { [head]: statusReply(head, [approvalAt(CARRY_URL, approvalOf(1, original.join('\n')))]) }, ['check']],
+    ['an approval naming pull request 13', body, acceptedAt(original, 'https://github.com/example/project/pull/13'), ['check']],
+    ['an approval naming no pull request', body, { [head]: statusReply(head, [deferralStatus(accepted(original))]) }, 'malformed'],
+  ]);
+  const outcome = (saved, replies, options = {}) => {
+    try {
+      return held(saved, replies, options);
+    } catch (error) {
+      return /malformed/.test(/** @type {Error} */ (error).message) ? 'malformed' : /** @type {Error} */ (error).message;
+    }
+  };
+  const actual = /** @type {Record<string, unknown>} */ (Object.fromEntries(rows.map(([label, saved, replies]) => [label, outcome(saved, replies)])));
+  const expected = /** @type {Record<string, unknown>} */ (Object.fromEntries(rows.map(([label, , , reasons]) => [label, reasons])));
+  actual['outside Herdr mode'] = { held: outcome(body, acceptedAt(original), { herdr: false }), calls: [...calls] };
+  expected['outside Herdr mode'] = { held: ['check'], calls: [] };
+
+  // The same write-up rebased from A to R1, the identical change, its approval at A naming pull request 12.
+  const world = carryWorld(t);
+  const rebased = edit(edit(body, 'Passed: focused tests and lint.', 'Passed: focused tests and lint, rerun after the rebase.'), D[1],
+    `${D[1]}\nReviewed commit: ${world.sha.R1}\nReview carried from: ${world.sha.A}`);
+  actual['an approval at an earlier head of the identical change'] = carryJudge(world, {
+    head: 'R1', main: 'M1', statuses: { A: [approvalAt(CARRY_URL, accepted(original))] },
+    graphql: carryReply([carryNode({ head: world.sha.R1, events: [forced(world.sha.A)] })]),
+    verdict: { saved: rebased, options: {} }, requests: [],
+  });
+  expected['an approval at an earlier head of the identical change'] = ['check'];
+  assert.deepEqual(actual, expected);
 });
 
 test('ANTI-REGRESSION: evidenced Codex fallback clears only the routine review hold', (t) => {

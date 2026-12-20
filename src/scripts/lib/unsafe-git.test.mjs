@@ -1430,9 +1430,9 @@ function preApprovedRun({
       if (pullBody instanceof Error) throw pullBody;
       return JSON.stringify({ body: pullBody });
     }
-    // Given `statuses`, the commit status of a sha answers its reply there, or no status for a sha it holds none for.
+    // The commit status of a sha answers its reply in `statuses`, or no status for a sha it holds none for.
     const status = /^gh api repos\/acme\/widgets\/commits\/([0-9a-f]{40})\/status\?per_page=100$/.exec(call);
-    if (statuses !== undefined && status) return statuses[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
+    if (status) return statuses?.[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
     // The force-push read of the job's pull request: one own open pull request at the local head, whose history is `carryEvents`.
     if (isGraphql(call) && args.some((arg) => arg.includes('HeadRefForcePushedEvent'))) {
       return JSON.stringify({ data: { repository: { id: repository.id ?? ORIGIN_ID, pullRequests: { nodes: [{ number: carryNumber, url: `https://github.com/acme/widgets/pull/${carryNumber}`,
@@ -2559,10 +2559,11 @@ test('967 a Herdr publication needs the head its review named', (t) => {
 // fingerprint of both the saved write-up and the published body: the SHA-256 of each one's disclosed Failed and Untested
 // lines and its text from its one `## Review` line through its end, computed here over those literal lines and the
 // suffix the fixture ends with. A missing approval, one on another head, a published review or disclosed line that
-// differs from the approved one, and an unreadable status reply each refuse; marking ready and a merge deferring nothing
-// read no status. A merge refuses, before any status read, a disclosed line in bodies deferring nothing and a deferring
-// body missing its Failed or Untested line, and refuses an Untested line still reading run-before-merge. The expected
-// outcomes come from card #213's acceptance criteria 1 and 2 and card #486's acceptance criteria 1 to 3.
+// differs from the approved one, and an unreadable status reply each refuse; marking ready reads no status, and a merge
+// deferring nothing reads the status at HEAD, so a disclosed line in bodies deferring nothing is refused after that read
+// where no approval of testing gaps covers it. A merge refuses, before any status read, a deferring body missing its
+// Failed or Untested line, and refuses an Untested line still reading run-before-merge. The expected outcomes come from
+// card #213's acceptance criteria 1 and 2, card #486's acceptance criteria 1 to 3 and card #522's.
 test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner's approval of that review at HEAD", (t) => {
   const HOLD = `${PRE_APPROVED}merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD`;
   const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
@@ -2611,12 +2612,12 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
     ['a published body whose review line is unreadable', PINNED_MERGE, pinnedMerge, deferred, unreadableLine, approved, 'held', true],
     ['an unreadable status reply', PINNED_MERGE, pinnedMerge, deferred, deferred, { [HEAD_COMMIT]: 'not JSON' }, 'unreadable', true],
     ['marking ready with no approval', READY, { pinnedPull: { ...PINNED_PULL, isDraft: true } }, deferred, deferred, {}, 'admitted', false],
-    ['a merge deferring nothing', PINNED_MERGE, pinnedMerge, CLEAR, CLEAR, {}, 'admitted', false],
+    ['a merge deferring nothing', PINNED_MERGE, pinnedMerge, CLEAR, CLEAR, {}, 'admitted', true],
     ['g1: both bodies deferring and disclosing under an approval covering them', PINNED_MERGE, pinnedMerge, disclosing, disclosing, disclosedApproved, 'admitted', true],
     ['g2: a published Untested line edited after the approval', PINNED_MERGE, pinnedMerge, disclosing,
       edit(disclosing, D[1], 'Untested: Windows smoke, follow-up #10'), disclosedApproved, 'held', true],
     ['g3: both bodies disclosing with the deferral dropped to a balanced deferred=0', PINNED_MERGE, pinnedMerge,
-      edit(disclosing, section, ['', REVIEW_LINE, ''].join('\n')), edit(disclosing, section, ['', REVIEW_LINE, ''].join('\n')), disclosedApproved, 'disclosed', false],
+      edit(disclosing, section, ['', REVIEW_LINE, ''].join('\n')), edit(disclosing, section, ['', REVIEW_LINE, ''].join('\n')), disclosedApproved, 'disclosed', true],
     ['g4: a published Failed none line blanked after the approval', PINNED_MERGE, pinnedMerge, deferred, edit(deferred, 'Failed: none', 'Failed:'), noneApproved, 'held', true],
     ['g5: both approved bodies reading Untested run-before-merge with no record', PINNED_MERGE, pinnedMerge,
       edit(deferred, 'Untested: none', 'Untested: run-before-merge'), edit(deferred, 'Untested: none', 'Untested: run-before-merge'), noneApproved, 'sentinel', true],
@@ -2645,6 +2646,79 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
       const { reason, calls } = pinnedDelivery(command, { ...fixture, cwd, pullBody: published, statuses }, options);
       actual[`${mark}: ${label}`] = { verdict: verdict(reason), statusRead: calls.some((call) => statusRead.test(call)) };
       expected[`${mark}: ${label}`] = { verdict: outcome, statusRead: reads };
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: card #522, claim C1. A Herdr job, under either mark, merges bodies that defer nothing and disclose a
+// Failed or Untested line only where each carries one plain settled Review line and the owner's acceptance at HEAD, the
+// status `fabraik/owner-deferral` reading `Owner accepted disclosed testing gaps at review <fingerprint>` and naming
+// pull request 12, covers both: the SHA-256 of each one's disclosed lines and its text from its one `## Review` line
+// through its end, computed here over those literal lines and the suffix. A Review line the guard cannot read, hides,
+// leaves unbalanced or unsettled refuses before any approval counts, a fallback-declared review or a blank or missing
+// label takes no acceptance, and clear bodies under an acceptance that no longer matches them refuse, as an unreadable
+// status reply does. Oracle: the card's acceptance criteria and the owner's answer leaving fallback reviews out.
+test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Review block and the owner's approval of its disclosed Failed and Untested lines at HEAD", (t) => {
+  const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
+  const REVIEW_HOLD = `${PRE_APPROVED}merges nothing while a Review block it must judge is unreadable, hidden, unbalanced or unsettled`;
+  const CLEARED = `${PRE_APPROVED}merges nothing while the owner's approval of testing gaps at HEAD no longer matches its review`;
+  const UNREADABLE = `the commit status of ${HEAD_COMMIT} is unreadable`;
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const disclosing = (body) => edit(edit(body, 'Failed: none', D[0]), 'Untested: none', D[1]);
+  const plain = `\n${REVIEW_LINE}\n`;
+  // The write-up with the text after its `## Review` heading line replaced by `section`.
+  const withSection = (body, section) => edit(body, `## Review\n${plain}`, `## Review\n${section}`);
+  // The owner's acceptance at HEAD of the testing gaps over the literal `lines`, naming pull request `pull`.
+  const acceptedOver = (lines, pull = 12) => ({ [HEAD_COMMIT]: JSON.stringify({ sha: HEAD_COMMIT, total_count: 1, statuses: [
+    { context: 'fabraik/owner-deferral', state: 'success', target_url: `https://github.com/acme/widgets/pull/${pull}`,
+      description: `Owner accepted disclosed testing gaps at review ${createHash('sha256').update(lines.join('\n')).digest('hex')}` },
+  ] }) });
+  const body = disclosing(CLEAR);
+  assert.ok(body.endsWith(`## Review\n${plain}`), 'the disclosing write-up ends with its Review section');
+  const original = acceptedOver([...D, `## Review\n${plain}`]);
+  const fallbackSection = ['', REVIEW_LINE, '', 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.', ''].join('\n');
+  const collapsedSection = ['', '<details>', '<summary>Review</summary>', '', REVIEW_LINE, '', '<details>', '<summary>Review findings</summary>', '', '</details>', '</details>', ''].join('\n');
+  const reviewLine = (line) => edit(body, REVIEW_LINE, line);
+  // Each row: its label, the saved write-up and published body, the status replies (none where it is undefined) and the outcome.
+  const rows = /** @type {[string, string, Record<string, string> | undefined, string][]} */ ([
+    ['both bodies covered by an acceptance naming pull request 12', body, original, 'admitted'],
+    ['no acceptance', body, {}, 'disclosed'],
+    ['an Untested line edited after the acceptance', edit(body, D[1], 'Untested: Windows smoke, follow-up #10'), original, 'disclosed'],
+    ['a still-valid Review line edited after the acceptance', reviewLine(REVIEW_LINE.replace('rounds=1', 'rounds=2')), original, 'disclosed'],
+    ['an acceptance naming pull request 13', body, acceptedOver([...D, `## Review\n${plain}`], 13), 'disclosed'],
+    ['a fallback-declared review under an acceptance of its own fingerprint', withSection(body, fallbackSection),
+      acceptedOver([...D, `## Review\n${fallbackSection}`]), 'disclosed'],
+    ['a blank Untested line under an acceptance of its own fingerprint', edit(body, D[1], 'Untested:'),
+      acceptedOver([D[0], 'Untested:', `## Review\n${plain}`]), 'disclosed'],
+    ['a missing Untested line under an acceptance of its own fingerprint', edit(body, `${D[1]}\n`, ''),
+      acceptedOver([D[0], `## Review\n${plain}`]), 'disclosed'],
+    ['a disclosing body with no Review line', edit(body, `${REVIEW_LINE}\n`, ''), undefined, 'review'],
+    ['a disclosing body with a malformed Review line', reviewLine(REVIEW_LINE.replace('rounds=1', 'rounds=one')), undefined, 'review'],
+    ['a disclosing body with an unbalanced Review line', reviewLine(REVIEW_LINE.replace('raised=0', 'raised=1')), undefined, 'review'],
+    ['a disclosing body with a Review line of no rounds', reviewLine(REVIEW_LINE.replace('rounds=1', 'rounds=0')), undefined, 'review'],
+    ['a disclosing body with a collapsed Review line', withSection(body, collapsedSection), undefined, 'review'],
+    ['a disclosing body whose Review line an HTML comment alters', reviewLine(`<!-- -->${REVIEW_LINE}`), undefined, 'review'],
+    ['a clear body with a malformed Review line', edit(CLEAR, REVIEW_LINE, REVIEW_LINE.replace('rounds=1', 'rounds=one')), undefined, 'review'],
+    ['both bodies cleared to none under the acceptance', CLEAR, original, 'cleared'],
+    ['a clear body with no status', CLEAR, {}, 'admitted'],
+    ['a clear body with an unreadable status reply', CLEAR, { [HEAD_COMMIT]: 'not JSON' }, 'unreadable'],
+  ]);
+  const verdict = (reason) => {
+    if (reason === '') return 'admitted';
+    if (reason === DISCLOSED) return 'disclosed';
+    if (reason === REVIEW_HOLD) return 'review';
+    if (reason === CLEARED) return 'cleared';
+    return reason.startsWith(PRE_APPROVED) && reason.includes(UNREADABLE) ? 'unreadable' : reason;
+  };
+  const actual = {};
+  const expected = {};
+  for (const [mark, options] of HERDR_MARKS) {
+    for (const [label, writeUp, statuses, outcome] of rows) {
+      const cwd = sessionDirectory({ 'body.md': writeUp }, (remove) => t.after(remove));
+      const { reason } = pinnedDelivery(PINNED_MERGE, { pinnedPull: PINNED_PULL, cwd, pullBody: writeUp, statuses }, options);
+      actual[`${mark}: ${label}`] = verdict(reason);
+      expected[`${mark}: ${label}`] = outcome;
     }
   }
   assert.deepEqual(actual, expected);
