@@ -1445,7 +1445,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "6a247799c089f90659c0af447124919143d77463cdc4c470afc4d63057125a84"
+      "sha256": "5c7b7a89faf739c564bb98118b3ed427e0faa97555ff28a59fcde0c29ce37de9"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "ee38b84471f7cb7e5909e93b798f78126801468fbf240ffe4113bab74e275bcb"
+      "sha256": "2582f3eacb02792e1a59d9213a64032eaf88109cb7ffe5907280f3ef6c88182b"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "336d11471b233333dc9722a9756acbbe89f2ea072ef174429cc073fe6a91b978"
+      "sha256": "387336ac7459bc795a42b89e1dd34fd32cd19e8188dcffaefbb77ede06797efb"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1905,7 +1905,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "f6e5daf751a3e165f8ba09b80a25217ab80831e2c382bd11bd9c5955838061c7"
+      "sha256": "548e5ae0b078838f923685b33860f450cb96bbf3e60b68399e1ea8b07069a1a5"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

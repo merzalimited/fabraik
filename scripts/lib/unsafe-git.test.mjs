@@ -2728,6 +2728,63 @@ test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Rev
   assert.deepEqual(actual, expected);
 });
 
+// The guard fixtures of the testing-gaps merge tests below: the disclosing write-up, the owner's acceptance at HEAD over literal
+// lines, and a judge returning each Herdr mark's verdict as admitted, disclosed (no covering approval) or review (an invalid Review block).
+function testingGapsMerge(t) {
+  const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
+  const REVIEW_HOLD = `${PRE_APPROVED}merges nothing while a Review block it must judge is unreadable, hidden, unbalanced or unsettled`;
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const plain = `\n${REVIEW_LINE}\n`;
+  const body = edit(edit(CLEAR, 'Failed: none', D[0]), 'Untested: none', D[1]);
+  assert.ok(body.endsWith(`## Review\n${plain}`), 'the disclosing write-up ends with its Review section');
+  const acceptedOver = (lines) => ({ [HEAD_COMMIT]: JSON.stringify({ sha: HEAD_COMMIT, total_count: 1, statuses: [
+    { context: 'fabraik/owner-deferral', state: 'success', target_url: 'https://github.com/acme/widgets/pull/12',
+      description: `Owner accepted disclosed testing gaps at review ${createHash('sha256').update(lines.join('\n')).digest('hex')}` },
+  ] }) });
+  const verdict = (reason) => (reason === '' ? 'admitted' : reason === DISCLOSED ? 'disclosed' : reason === REVIEW_HOLD ? 'review' : reason);
+  const judge = (rows) => {
+    const actual = {};
+    const expected = {};
+    for (const [mark, options] of HERDR_MARKS) {
+      for (const [label, saved, published, statuses, outcome] of rows) {
+        const cwd = sessionDirectory({ 'body.md': saved }, (remove) => t.after(remove));
+        const { reason } = pinnedDelivery(PINNED_MERGE, { pinnedPull: PINNED_PULL, cwd, pullBody: published, statuses }, options);
+        actual[`${mark}: ${label}`] = verdict(reason);
+        expected[`${mark}: ${label}`] = outcome;
+      }
+    }
+    assert.deepEqual(actual, expected);
+  };
+  return { D, plain, body, acceptedOver, judge };
+}
+
+// new behaviour: card #522, repair of the guard's Review-block reading. Bodies whose Review section an unclosed HTML comment
+// follows are refused as an invalid Review block, and bodies whose code-tier review names the Greptile owner skip in a collapsed
+// block take no approval of testing gaps, even under a zero-count approval whose fingerprint matches them. Oracle: the review findings.
+test('ANTI-REGRESSION: a Herdr merge of testing gaps refuses an unclosed comment or an owner skip even under a zero-count approval', (t) => {
+  const { D, plain, body, acceptedOver, judge } = testingGapsMerge(t);
+  const unclosed = `${plain}<!-- trailing\n`;
+  const skipped = ['', REVIEW_LINE, '', '<details>', '<summary>Notes</summary>', '', 'Greptile review: skipped by owner', '', '</details>', ''].join('\n');
+  const within = (section) => edit(body, `## Review\n${plain}`, `## Review\n${section}`);
+  judge([
+    // The published-receipt check refuses an unclosed comment before the Review block is read, so this row holds the refusal that stays.
+    ['both bodies carry an unclosed comment', within(unclosed), within(unclosed), acceptedOver([...D, `## Review\n${unclosed}`]),
+      `${PRE_APPROVED}publishes nothing: the published body of pull request #12 carries no run-log receipt`],
+    ['both bodies carry the code-tier owner skip', within(skipped), within(skipped), acceptedOver([...D, `## Review\n${skipped}`]), 'disclosed'],
+  ]);
+});
+
+// existing behaviour: card #522. A Herdr merge reads the owner's acceptance over both bodies, so a published body whose Untested
+// line differs from the saved write-up the acceptance covers is refused, and the same acceptance admits two matching bodies.
+test('ANTI-REGRESSION: a Herdr merge of testing gaps refuses a published Untested line that the approval of the saved write-up does not cover', (t) => {
+  const { D, plain, body, acceptedOver, judge } = testingGapsMerge(t);
+  const approved = acceptedOver([...D, `## Review\n${plain}`]);
+  judge([
+    ['both bodies matching the approved write-up', body, body, approved, 'admitted'],
+    ['a published Untested line edited', body, edit(body, D[1], 'Untested: Windows smoke, follow-up #10'), approved, 'disclosed'],
+  ]);
+});
+
 // new behaviour: card #393 claim C. Oracle: the owner's answer that the approval follows a rebase when git proves the change
 // is identical and it is the same pull request, and card #213's rule that the guard and the verdict read one approval.
 // The git stand-in of this case is a real repository whose commits stand in for the fixture's: HEAD_COMMIT is the head, the

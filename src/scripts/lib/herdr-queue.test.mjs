@@ -19549,15 +19549,16 @@ function causeOf(error) {
 
 // Picks `label` on `ask` in process and returns what the pick did: how it ended, the writer calls and the answer it published,
 // with the refusal's whole message beside it for a failing run's report.
-/** @typedef {{ label?: string, by?: string, covers?: string | null, coordinated?: boolean, caller?: string, record?: object, writerOptions?: WriterOptions, key?: string }} PickOptions */
-async function pickApproval(ask, /** @type {PickOptions} */ { label = DEFER_LABEL, by = 'panel', covers = lastLineOf(ask.question), coordinated = false, caller, record, writerOptions, key } = {}) {
+/** @typedef {{ label?: string, by?: string, covers?: string | null, shown?: string | null, coordinated?: boolean, caller?: string, record?: object, writerOptions?: WriterOptions, key?: string }} PickOptions */
+async function pickApproval(ask, /** @type {PickOptions} */ { label = DEFER_LABEL, by = 'panel', covers = lastLineOf(ask.question), shown = label === GAPS_LABEL ? ask.question.question : null,
+  coordinated = false, caller, record, writerOptions, key } = {}) {
   const { calls, writers } = approvalWriters(ask, writerOptions);
   const body = record ?? approvalRecord(ask, label, by, key);
   let cause = 'answered';
   let message = '';
   try {
     await queueExports.answerMenu({ home: ask.home, terminal: ask.terminal, askId: ask.id, payload: JSON.stringify(body), coordinated, writers,
-      ...(covers !== null && { covers }), ...(caller !== undefined && { caller }) });
+      ...(covers !== null && { covers }), ...(shown !== null && { shown }), ...(caller !== undefined && { caller }) });
   } catch (error) {
     cause = causeOf(/** @type {Error} */ (error));
     message = /** @type {Error} */ (error).message;
@@ -19587,8 +19588,9 @@ const writerCalls = (log) => (existsSync(log) ? readFileSync(log, 'utf8').split(
   return { argv: argShape(argv), ...rest };
 }) : []);
 // Runs answer-menu for `ask` as a command, with the stand-in writers logging to the fixture and `env` added.
-function approvalCommand(fx, ask, { record, covers = lastLineOf(ask.question), env = {}, log = fx.log }) {
-  return spawnSync(process.execPath, [QUEUE, 'answer-menu', ask.terminal, ask.id, '--answer', JSON.stringify(record), ...(covers === null ? [] : [`--covers=${covers}`]), '--home', fx.home],
+function approvalCommand(fx, ask, { record, covers = lastLineOf(ask.question), shown = /** @type {string | null} */ (null), env = {}, log = fx.log }) {
+  return spawnSync(process.execPath, [QUEUE, 'answer-menu', ask.terminal, ask.id, '--answer', JSON.stringify(record), ...(covers === null ? [] : [`--covers=${covers}`]),
+    ...(shown === null ? [] : [`--shown=${shown}`]), '--home', fx.home],
     { encoding: 'utf8', env: commandEnv({ STANDIN_LOG: log, STANDIN_ANSWER: join(ask.folder, 'answer.json'), ...env }) });
 }
 
@@ -19783,6 +19785,61 @@ test("ANTI-REGRESSION: the owner's one pick to accept testing gaps records the a
     const result = approvalCommand(fx, marked, { record: approvalRecord(marked, GAPS_LABEL, 'coordinator'), log, env: { HC_TERMINAL_ID: 't9', FABRAIK_COORDINATED_JOB: '1' } });
     assert.deepEqual({ status: result.status, answered: readAnswer(marked), log: writerCalls(log) }, { status: 1, answered: null, log: [] }, result.stderr);
     assert.match(result.stderr, /a Herdr job never approves its own testing gaps: the owner does/);
+  });
+});
+
+// new behaviour (card #522, repair of claim C4): the pick records only the whole question that was drawn. The panel sends the question
+// it drew as `--shown` beside `--covers`, and a pick whose `shown` is missing, or is not the waiting question's text, runs no writer and
+// answers nothing, even where the waiting question's last line is the one drawn.
+test("ANTI-REGRESSION: the owner's pick to accept testing gaps records only the whole question that was drawn", async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const question = gapsQuestion();
+  const drawn = question.question;
+  const pick = { label: GAPS_LABEL };
+
+  await t.test('the in-process rows', async () => {
+    // The waiting question's lines above the same last line were replaced after the pick's question was drawn.
+    const replaced = { ...question, question: drawn.replace(GAP_LINES[1], 'Untested: nothing at all') };
+    assert.notEqual(replaced.question, drawn);
+    const rows = /** @type {[string, ReturnType<typeof askApproval>, PickOptions][]} */ ([
+      ['the waiting question replaced after drawing', askApproval(fx, question, { questions: [replaced] }), { ...pick, shown: drawn }],
+      ['no shown', askApproval(fx, question), { ...pick, shown: null }],
+    ]);
+    const actual = {};
+    for (const [name, ask, options] of rows) {
+      const { actual: result } = await pickApproval(ask, options);
+      actual[name] = { calls: result.calls, answered: result.answered, refused: result.cause !== 'answered' };
+    }
+    assert.deepEqual(actual, Object.fromEntries(rows.map(([name]) => [name, { calls: [], answered: null, refused: true }])));
+    await checkApprovalRows([['the shown question is the waiting one', askApproval(fx, question), { ...pick, shown: drawn },
+      (body) => recorded([gapsCall(fx.link, question)], body)]]);
+  });
+
+  // Through the real dispatch, `--shown` is the last operand after `--covers`, and the writer gets it as the same text.
+  await t.test('the command takes --shown after --covers and refuses a replaced question', () => {
+    const log = join(fx.base, 'shown-log.jsonl');
+    const picked = askApproval(fx, question);
+    const body = approvalRecord(picked, GAPS_LABEL);
+    const done = approvalCommand(fx, picked, { record: body, log, shown: drawn });
+    assert.deepEqual({ status: done.status, answered: readAnswer(picked), log: writerCalls(log) }, {
+      status: 0, answered: body, log: [{ argv: gapsCall(fx.link, question).args, script: join(fx.link, 'scripts', 'owner-queue.mjs'), answered: false }],
+    }, done.stderr);
+    const other = askApproval(fx, question, { questions: [{ ...question, question: drawn.replace(GAP_LINES[1], 'Untested: nothing at all') }] });
+    const refusedLog = join(fx.base, 'shown-refused-log.jsonl');
+    const refusal = approvalCommand(fx, other, { record: approvalRecord(other, GAPS_LABEL), log: refusedLog, shown: drawn });
+    assert.deepEqual({ status: refusal.status, answered: readAnswer(other), log: writerCalls(refusedLog) }, { status: 1, answered: null, log: [] }, refusal.stderr);
+  });
+
+  // The panel's click sends the whole drawn question beside the last line.
+  await t.test('the panel sends the whole drawn question as --shown beside --covers', async () => {
+    const item = waitingMenu(7, { questions: [question] });
+    const host = await itemScene([item]);
+    await selectCard(host, item.key);
+    await host.click(named(host.render(), `${GAPS_LABEL} for card 5`));
+    const record = { format: 1, askId: item.askId, by: 'panel', answers: { [drawn]: { choices: [GAPS_LABEL] } } };
+    assert.deepEqual(ran(host).filter(({ args }) => args[1] === 'answer-menu'),
+      [queueCall('answer-menu', item.terminal, item.askId, '--answer', JSON.stringify(record), `--covers=${lastLineOf(question)}`, `--shown=${drawn}`)]);
   });
 });
 

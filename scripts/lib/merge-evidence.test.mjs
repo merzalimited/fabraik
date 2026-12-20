@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
+import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint, testingGapsEligible, zeroDeferredReview } from './merge-evidence.mjs';
 import * as homeProject from './home-project.mjs';
 import { settingsChangeTiers } from './runtimes.mjs';
 
@@ -1073,6 +1073,44 @@ test("ANTI-REGRESSION: an owner's approval of a zero-deferred review clears its 
   });
   expected['an approval at an earlier head of the identical change'] = ['check'];
   assert.deepEqual(actual, expected);
+});
+
+// new behaviour: card #522, repair of the Review-block reading. A Review block that an unclosed HTML comment follows, or
+// whose earlier section opens a <details> that only a closing tag inside a quoted attribute value would close, is not a
+// valid zero-deferred Review block, since either hides text from the reader the guard answers for. The same bodies with the
+// comment closed and with a real closing tag are valid. Oracle: the review findings recorded for the card.
+test('ANTI-REGRESSION: a zero-deferred Review block is invalid where an unclosed HTML comment or a closing details tag inside an attribute value would hide it', () => {
+  const source = 'the write-up';
+  const rows = /** @type {[string, string, boolean][]} */ ([
+    ['a clear write-up', CLEAR, true],
+    ['an unclosed comment after the review line', edit(CLEAR, REVIEW, `${REVIEW}\n\n<!-- trailing`), false],
+    ['the same comment closed', edit(CLEAR, REVIEW, `${REVIEW}\n\n<!-- trailing -->`), true],
+    ['a <details> closed only by a closing tag inside an attribute value', edit(CLEAR, 'Untested: none', 'Untested: none\n\n<details>\n\n<span title="</details>">x</span>'), false],
+    ['the same <details> with a real closing tag', edit(CLEAR, 'Untested: none', 'Untested: none\n\n<details>\n\n<span title="x">x</span>\n\n</details>'), true],
+  ]);
+  const actual = Object.fromEntries(rows.map(([label, body]) => [label, zeroDeferredReview(body, source)]));
+  assert.deepEqual(actual, Object.fromEntries(rows.map(([label, , valid]) => [label, valid])));
+});
+
+// new behaviour: card #522, repair of the testing-gaps eligibility. At any tier a Review section that names the Greptile
+// owner skip or a primary-review fallback anywhere, a collapsed block included, takes no approval of testing gaps; the
+// same write-up without either line does. Oracle: the owner's answer leaving fallback reviews out and the review findings.
+test('ANTI-REGRESSION: testing gaps are never approvable where the Review names a primary-review fallback or the Greptile owner skip, at any tier', () => {
+  const source = 'the write-up';
+  const disclosing = (review, later) => edit(edit(edit(CLEAR, 'Failed: none', 'Failed: lint flake, passed on rerun'), 'Untested: none', 'Untested: Windows smoke, follow-up #9'),
+    REVIEW, `${review}${later}`);
+  const collapsed = (line) => `\n\n<details>\n<summary>Notes</summary>\n\n${line}\n\n</details>`;
+  const skip = collapsed('Greptile review: skipped by owner');
+  const fallback = collapsed('Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.');
+  const rows = /** @type {[string, string, boolean][]} */ ([]);
+  for (const tier of ['code', 'sign-off']) {
+    const review = REVIEW.replace('tier=code', `tier=${tier}`);
+    rows.push([`${tier}: neither line`, disclosing(review, ''), true],
+      [`${tier}: the owner skip in a collapsed block`, disclosing(review, skip), false],
+      [`${tier}: a fallback line in a collapsed block`, disclosing(review, fallback), false]);
+  }
+  const actual = Object.fromEntries(rows.map(([label, body]) => [label, testingGapsEligible(body, source)]));
+  assert.deepEqual(actual, Object.fromEntries(rows.map(([label, , eligible]) => [label, eligible])));
 });
 
 test('ANTI-REGRESSION: evidenced Codex fallback clears only the routine review hold', (t) => {
