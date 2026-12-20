@@ -165,7 +165,7 @@ settings on GitHub shows that.
 ### What stays an instruction, and why the list is short
 
 Everything the controls do not cover is a sentence in `AGENTS.md` or a skill. That includes which reviewer runs, the
-two repair passes a job gets, the threat boundary a plan declares, when to stop and replan, what a pull request body
+repair passes a job gets, the threat boundary a plan declares, when to stop and replan, what a pull request body
 says, the owner gates, a job's scope and its cleanup. An instruction says
 what to do. Nothing in the repository observes whether an agent did it.
 

@@ -148,8 +148,8 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
   acting further.
 - **1 means refusal or a stopped outcome.** Read the reason. For an evicted, failed or closed entry, confirm the
   outcome against GitHub's queue and pull request timeline. For a replacement, hold and report the mismatch.
-  Retry only after resolving the old entry and its cause and settling fresh review, a pass under the **Repair stop**
-  in [review-routes.md](review-routes.md#repair-stop), and checks. Queue commands do not resubmit. A refused submit
+  Retry only after resolving the old entry and its cause and settling fresh review, counted as the **Repair stop**
+  in [review-routes.md](review-routes.md#repair-stop) says, and checks. Queue commands do not resubmit. A refused submit
   ends the attempt: hold and report.
 - **Withdraw before a planned hold.** When the owner marks a queued card, or tells you to, and before any edit to a queued pull request's body, first verify and withdraw its
   recorded entry with `node scripts/merge-watch.mjs --queue-withdraw <number> <old-head> <entry-id>`. Wait for
@@ -187,7 +187,7 @@ the ordinary verdict.
    unchanged, the review folder and any `Review carried from:` line stay as they are. Any other final rebase is a
    setback: the job releases as [Deliver](deliver-reserve.md) says under **Release while waiting**, at a conflict stop
    before settling it, then, without the reservation, settles the rebase and its convergence checks,
-   reviews the rebased head, a pass under the **Repair stop** in [review-routes.md](review-routes.md#repair-stop), and reserves again. Where the add-on needs an attempt on an unsettled head, after this setback or a repair after any other, the job gets it before it reserves: a job
+   reviews the rebased head, counted as the **Repair stop** in [review-routes.md](review-routes.md#repair-stop) says, and reserves again. Where the add-on needs an attempt on an unsettled head, after this setback or a repair after any other, the job gets it before it reserves: a job
    that has not armed since it last held pushes the head, updates
    its draft's body and screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says and takes step 2 there,
    all outside the reservation; a Claude Code job that armed since it last held takes the **Push-only turn** in [deliver-reserve.md](deliver-reserve.md)
