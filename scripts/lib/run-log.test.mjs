@@ -2803,7 +2803,7 @@ test('parseReceipt refuses a pgTAP exact receipt outside the shapes run-log writ
     ['a pgTAP exact under a command other than supabase test db', line('exit 0', PGTAP_PASS, ['npx', 'vitest', 'run', PGTAP_FILE, '--reporter=default'])],
     // new behaviour: a title run-log cannot write, because its output reader reads no `#` in a description and
     // --exact-test refuses control characters and line separators.
-    ...[['a title holding #', 'counts # jobs'], ['a title holding a tab', 'counts\tjobs'], ['a title holding U+2028', 'counts jobs']]
+    ...[['a title holding #', 'counts # jobs'], ['a title holding a tab', 'counts\tjobs'], ['a title holding U+2028', 'counts\u2028jobs']]
       .map(([name, title]) => /** @type {[string, string]} */ ([name, line('exit 0', passWith([PGTAP_FILE, title, title, 0, 2, 3]))])),
   ];
   for (const [name, receipt] of cases) {

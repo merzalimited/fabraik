@@ -180,14 +180,17 @@ export function outcomeSummaryProblem(summary, columns) {
 // Whether outcomes ending with `exact` are exactly the pass of that one test, or its fail when `outcome` is not `exit 0`.
 // A Playwright `exact` must also be the command's file, a fullName joining its suites and name, and the project the
 // command names, compared as Playwright matches project names, under an outcome that is an exit code. A pgTAP `exact`,
-// `[file, name, fullName, nesting, number, plan]`, must be the command's file, a name equal to its fullName, nesting 0
-// and an assertion number within the plan, over the plan's passes under exactly `exit 0` or that one assertion's fail
-// and the other passes under exactly `exit 1`.
+// `[file, name, fullName, nesting, number, plan]`, must be the command's file, a name run-log can write (nonblank, with
+// no `#`, control character or line separator) equal to its fullName, nesting 0 and an assertion number within the
+// plan, over the plan's passes under exactly `exit 0` or that one assertion's fail and the other passes under exactly
+// `exit 1`.
 function exactOutcomes({ exact, ...summary }, outcome, single) {
   if (single.runner === 'pgTAP') {
     if (!Array.isArray(exact) || exact.length !== 6) return false;
     const [file, name, fullName, nesting, number, plan] = exact;
-    if (file !== single.file || typeof name !== 'string' || name !== fullName || nesting !== 0 || !Number.isSafeInteger(plan) ||
+    // eslint-disable-next-line no-control-regex -- run-log refuses a title holding any control character.
+    if (file !== single.file || typeof name !== 'string' || !name.trim() || /[#\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(name) ||
+        name !== fullName || nesting !== 0 || !Number.isSafeInteger(plan) ||
         !Number.isSafeInteger(number) || number < 1 || number > plan) return false;
     const passed = { pass: plan, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [] };
     const recorded = JSON.stringify(summary);

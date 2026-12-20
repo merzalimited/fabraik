@@ -41,12 +41,13 @@
 // run of the one form run-receipt.mjs's singleTestRun accepts: the `supabase test db` command, after `npx` or alone, a
 // regular test file and `--debug`. Its standard output is captured, at most MAX_REPORT_BYTES of it, and never printed,
 // and its error output is discarded. Past that bound a run without `--timeout` is ended, recorded as `killed by
-// <signal>` with exit 1 and the diagnostic `run-log: the command's output passed the 1048576-byte bound, so run-log
-// ended it`, and a run under `--timeout` keeps nothing more and runs to its own exit. pgTapOutcomes reads the output as
-// one pg_prove run of that file whose lines and exit status agree; output over the bound or that it cannot read leaves
-// `tests=` `unread` and fails the selection as above, as does a title naming no assertion or several, or another
-// assertion failing. Any other command under `--exact-test` is refused with exit 2, naming its runner. Without
-// `--exact-test` a Vitest or Playwright command runs as written, its outcomes unread.
+// <signal>` with exit 1, or as its own exit status when it exited before the signal reached it, with the diagnostic
+// `run-log: the command's output passed the 1048576-byte bound, so run-log ended it`, and a run under `--timeout` keeps
+// nothing more and runs to its own exit. pgTapOutcomes reads the output as one pg_prove run of that file whose lines
+// and exit status agree; output over the bound or that it cannot read leaves `tests=` `unread` and fails the selection
+// as above, as does a title naming no assertion or several, or another assertion failing. Any other command under
+// `--exact-test` is refused with exit 2, naming its runner. Without `--exact-test` a Vitest or Playwright command runs
+// as written, its outcomes unread.
 //
 // The log lives at .claude/worklog/<branch>.md (gitignored, machine-local), and a home job's, which home-project.mjs's
 // admittedHomeJob finds, at its home's .claude/worklog/<project>/<branch>.md; a worktree at a home job's position that
@@ -1071,10 +1072,17 @@ function record(prepared, result, started, startedTick) {
       `run-log: timed out after ${timeoutSeconds}s; could not confirm that the command and the processes under it ended${remaining.length ? `; check: ${remaining.join(', ')}` : ''}`);
   } else if (result.error?.code === 'ENOBUFS' && single?.runner === 'pgTAP') {
     // spawnSync ended the command when its output passed maxBuffer: the run failed, and the logger, which sent that
-    // signal, does not end by it.
-    outcome = `killed by ${result.signal}`;
-    exitCode = 1;
-    commandOutcome = 'killed';
+    // signal, does not end by it. A command that exited before the signal reached it reports its own status and no
+    // signal; that exit is recorded as any other, and the unread outcomes then fail the selection.
+    if (result.signal) {
+      outcome = `killed by ${result.signal}`;
+      exitCode = 1;
+      commandOutcome = 'killed';
+    } else {
+      outcome = `exit ${result.status}`;
+      exitCode = result.status;
+      commandOutcome = result.status;
+    }
     output.error(`run-log: the command's output passed the ${MAX_REPORT_BYTES}-byte bound, so run-log ended it`);
   } else if (result.error) {
     outcome = `spawn failed (${result.error.code ?? result.error.message})`;
@@ -1104,9 +1112,9 @@ function record(prepared, result, started, startedTick) {
   const pgTap = single?.runner === 'pgTAP';
   let outcomes = pgTap ? pgTapOutcomes(result, single, exactTitles[0], cwd, outcome === 'exit 0') : read ? recordedOutcomes(read, result, cwd, exact, single) : {};
   if (outcomes.cause) output.error(`run-log: test outcomes unread: ${outcomes.cause}`);
-  let selectionProblems = exact ? exactSelectionProblems(exactTitles, outcomes.executed) : [];
-  if (pgTap) selectionProblems = outcomes.problems ?? (outcomes.field ? [] : ['the test outcomes are unread']);
-  else if (single) {
+  const selectionProblems = pgTap ? outcomes.problems ?? (outcomes.field ? [] : ['the test outcomes are unread']) :
+    exact ? exactSelectionProblems(exactTitles, outcomes.executed) : [];
+  if (!pgTap && single) {
     const selected = singleTestOutcomes(outcomes, single, cwd, outcome === 'exit 0');
     selectionProblems.push(...selected.problems);
     // A Vitest or Playwright selection it cannot trust records no outcomes.
