@@ -1242,7 +1242,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "e3bd9edcbb6b0294344cf9f7f76010226a0c56e5e091f6bc629df3e429e3d30e"
+      "sha256": "b64e2b04ec7b5d2901b8a54118c8597f97ceecac53dbf7977a5f1951021b6659"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",
