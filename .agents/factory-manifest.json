@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "8de2b82112c30659aeb14eb299f1b7f56aac4da1e8949eb98e26cb4b01827d1b"
+      "sha256": "dbf5289d2b0f12ef50318d4ad853b00cedb4890212e72eb828ca810f38b20b2c"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -1003,7 +1003,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "8de2b82112c30659aeb14eb299f1b7f56aac4da1e8949eb98e26cb4b01827d1b"
+      "sha256": "dbf5289d2b0f12ef50318d4ad853b00cedb4890212e72eb828ca810f38b20b2c"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1441,11 +1441,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "431dfd02d10da3ff6a045918f73b45fccd48b16b55f7a494c03c42d67150c730"
+      "sha256": "50624555a994a4f1093c889a88a4444deb68328b4164869bf42bb85522cd0134"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "1f92249d108f05ee19b82a203dd4f857d222d20ae2c4a19d01a8eb52ea0b6e18"
+      "sha256": "ab5c12dd5df663004dde79a9cbb64db51510951355aeef5db7a344c1dfbeefd1"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1465,7 +1465,7 @@
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
-      "sha256": "c95d160b1e7c767930cb91ee966159c4b9ae683b69ec7a952e7b4da18eee0ec3"
+      "sha256": "58900e59da9b77508770fe57f45487f1a6d6af04dab6a49c371f3218ef0bd560"
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
@@ -1577,7 +1577,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "037bbb1a3a430415eab139194f7fd59f1a47df7bfc6d70a2df91b9c04f2001db"
+      "sha256": "70b5916bc0a10ada67fc74020a122def81ea3c6dfcc8156dfcc53c2f984dc31f"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "116564f936b1c8c362503ea0fceacb65d0f73172bb2af2ea7bbfc1393e6c8d26"
+      "sha256": "b6bab4c23f15233466f9712e6884b3b16e1dcd2a67b9e4d770d37f165753c90b"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1905,7 +1905,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "f0bb46cda2b058a79892ecff3e7d4a3fd15dab53856695a9618e9c17b00a623f"
+      "sha256": "643fb86e33990e68665066d2ec060daa376f3c85348a3eaf8aebc2d13bf9d95e"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

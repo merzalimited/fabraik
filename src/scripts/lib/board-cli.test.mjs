@@ -731,8 +731,9 @@ test('967 board --waits --herdr prints the Herdr verdict', () => {
 
 // new behaviour: with --herdr a write-up whose only hold is a deferred finding merges where the commit status
 // fabraik/owner-deferral at HEAD approves its count and review fingerprint, the SHA-256 of the write-up from its one
-// `## Review` line through its end, computed here over the literal suffix the fixture ends with, and waits on check
-// without it; a write-up that defers nothing and discloses no `Failed:` or `Untested:` line reads no status.
+// `## Review` line through its last non-empty line, each line followed by a line feed, computed here over the literal
+// suffix the fixture ends with, and waits on check without it; a write-up that defers nothing and discloses no `Failed:`
+// or `Untested:` line reads no status.
 test('213 board --waits --herdr merges a card whose only hold is an owner-approved deferral', () => {
   const origin = 'https://github.com/example/project.git';
   const finding = '- The retry message names no cause; deferred to #214.';
@@ -774,7 +775,8 @@ test('213 board --waits --herdr merges a card whose only hold is an owner-approv
 // new behaviour: card #522. With --herdr a write-up deferring nothing whose only hold is its disclosed Failed and
 // Untested lines merges where the commit status fabraik/owner-deferral at HEAD, naming pull request 12, reads `Owner
 // accepted disclosed testing gaps at review <fingerprint>`: the SHA-256 of its disclosed lines and its text from its one
-// `## Review` line through its end, computed here over those literal lines and the suffix. It waits on check without it.
+// `## Review` line through its last non-empty line, each line followed by a line feed, computed here over those literal
+// lines and the suffix. It waits on check without it.
 test('213 board --waits --herdr merges a card whose only hold is owner-accepted testing gaps', () => {
   const origin = 'https://github.com/example/project.git';
   const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];

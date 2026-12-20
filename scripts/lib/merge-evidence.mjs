@@ -678,12 +678,13 @@ export const disclosedLines = (body, source) => {
   return selected.map(({ at }) => raw[kept[at]]);
 };
 
-// The lowercase hex SHA-256 of the write-up's disclosed Failed and Untested lines, each followed by a line feed, and
-// then the write-up from its one `## Review` line through its end, line endings read as line feeds, so any change to a
-// disclosed line, a finding, disposition, count or later text changes it; a write-up disclosing nothing hashes its
-// Review suffix alone. The template keeps Review last and the Decision card in Evidence. It throws unless that line is
-// the Review heading the readers use, where a line above it holds `]:`, since a link or footnote defined there would
-// change what Review shows, and where an HTML comment changes a disclosed line.
+// The lowercase hex SHA-256 of the write-up's disclosed Failed and Untested lines and then its lines from its one `## Review`
+// line through its last non-empty line, each followed by a line feed, line endings read as line feeds, so empty lines
+// ending the write-up change nothing while any change to a disclosed line, a finding, disposition, count, blank line or
+// later text changes it; a write-up disclosing nothing hashes its Review suffix alone. The template keeps Review last and
+// the Decision card in Evidence. It throws unless that line is the Review heading the readers use, where a line above it
+// holds `]:`, since a link or footnote defined there would change what Review shows, and where an HTML comment changes a
+// disclosed line.
 export const reviewFingerprint = (body, source) => {
   const lines = body.split(/\r?\n/);
   const start = lines.indexOf('## Review');
@@ -695,7 +696,9 @@ export const reviewFingerprint = (body, source) => {
   if (lines.slice(0, start).some((line) => line.includes(']:'))) {
     throw new Error(`${source} holds \`]:\` above its ## Review line, as a link or footnote definition does, which an approval cannot cover`);
   }
-  return createHash('sha256').update([...disclosedLines(body, source), ...lines.slice(start)].join('\n')).digest('hex');
+  let end = lines.length;
+  while (lines[end - 1] === '') end -= 1;
+  return createHash('sha256').update(`${[...disclosedLines(body, source), ...lines.slice(start, end)].join('\n')}\n`).digest('hex');
 };
 
 // The fields `description` matches of the owner's approval of context `context` at `head`, with the status's
