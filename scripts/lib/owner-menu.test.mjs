@@ -527,6 +527,27 @@ test("ANTI-REGRESSION: a Home-root job's approval question records its product w
   assert.deepEqual(actual, expected);
 });
 
+// new behaviour (card #522, claim C4): the testing-gaps question is a checkpoint like the deferral question, so a Claude Code job at a
+// Home root whose project list names the project records its product worktree and clone, never the Home's own checkout.
+test("ANTI-REGRESSION: a Home-root job's testing-gaps question records its product worktree, never the Home's", async (t) => {
+  const question = { question: `Card 857 merges with no deferred finding and these disclosed testing gaps.\nFailed: the queue panel was not run on Windows\nUntested: the retry wording\n${APPROVAL_LINE} review ${'c1'.repeat(32)}.`,
+    header: 'Testing gaps', multiSelect: false,
+    options: ['Merge and accept these testing gaps', 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) };
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_enrolled' });
+  const { home, clone, worktree, realGit } = homeJobFixture(t);
+  writeFileSync(join(home, 'home.md'), 'the Home\n');
+  realGit(home, 'add', 'home.md');
+  realGit(home, 'commit', '-q', '-m', 'home');
+  const git = (args) => realGit(home, ...args);
+  const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [question] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [question.question]: { choices: ['Park the card'] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  const real = (path) => (path === undefined ? undefined : realpathSync.native(path));
+  assert.deepEqual({ worktree: real(record.worktree), repository: real(record.repository), unread: typeof record.repositoryUnread },
+    { worktree: real(worktree), repository: real(clone), unread: 'undefined' });
+});
+
 // new behaviour: card #250's review repair R12. A session at the Home root's main checkout is no job of the Home's own, so
 // a deliver menu there whose run names a repository no coordinated entry records reads no version rather than the Home's
 // own HEAD, saved card and repository. Oracle: the Home job reference, and the unread form the deliver menu records.

@@ -17445,6 +17445,7 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
     'the marker answer under B plan': single(chiefQuestion('B plan', ['I removed the marker', 'Park the card'])),
     'a Yes, deliver choice under B plan': single(chiefQuestion('B plan', ['Option A', 'Option B', 'Yes, deliver'])),
     'a deferral approval under B repair': single(chiefQuestion('B repair', ['Fix it now', 'Merge and defer these findings'])),
+    'a testing-gaps approval under B repair': single(chiefQuestion('B repair', ['Fix it now', 'Merge and accept these testing gaps'])),
     'a settings approval under B scope': single(chiefQuestion('B scope', ['Keep the settings', 'Approve this settings change'])),
     'a purchase choice under B scope offering an owner-only option':
       single(chiefQuestion('B scope', ['Approve purchase', 'Merge and defer these findings'], 'B scope: buy the paid tier?')),
@@ -19403,10 +19404,23 @@ const approvalQuestion = (kind, line, extra = {}) => ({
 });
 const lastLineOf = (question) => question.question.split('\n').at(-1);
 
+// The testing-gaps question: the card merges with no deferred finding, each disclosed Failed or Untested line is copied whole once in
+// body order, and the last line is the deferral's `review` line.
+const GAPS_LABEL = 'Merge and accept these testing gaps';
+const GAP_LINES = ['Failed: the Windows run of the queue panel was not executed', 'Untested: the retry wording on a slow network'];
+const gapsQuestion = (line = deferralLine()) => ({
+  question: ['Card 857 merges with no deferred finding and these disclosed testing gaps.', ...GAP_LINES, IN_THIS_TAB, line].join('\n'),
+  header: 'Testing gaps', multiSelect: false,
+  options: [GAPS_LABEL, 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })),
+});
+
 // The arguments after the verb in a fixed order, so the order a call names its operands in is not pinned.
 const argShape = (args) => [args[0], ...args.slice(1).sort()];
 const deferralCall = (folder, pair = []) => ({ kind: 'deferral', folder, answered: false,
   args: argShape(['approve-deferral', '--card=857', `--pull=${APPROVAL_PULL}`, `--head=${APPROVED_COMMIT}`, `--review=${APPROVED_REVIEW}`, ...pair]) });
+const gapsCall = (folder, question, pair = []) => ({ kind: 'deferral', folder, answered: false,
+  args: argShape(['approve-deferral', '--card=857', `--pull=${APPROVAL_PULL}`, `--head=${APPROVED_COMMIT}`, `--review=${APPROVED_REVIEW}`,
+    '--kind=testing-gaps', `--shown=${question.question}`, ...pair]) });
 const approvedSettingsCall = (folder, pair = []) => ({ kind: 'settings', folder, answered: false, timeout: true,
   args: argShape(['approve-settings', '--pull=12', `--url=${APPROVAL_PULL}`, `--head=${APPROVED_COMMIT}`, `--base=${APPROVED_POLICY}`, ...pair]) });
 
@@ -19520,6 +19534,7 @@ function approvalWriters(ask, /** @type {WriterOptions} */ { during, failWith, s
 const APPROVAL_CAUSES = [
   'a Herdr job never approves its own deferred findings: the owner does',
   'a Herdr job never approves its own settings change: the owner does',
+  'a Herdr job never approves its own testing gaps: the owner does',
   "a Herdr terminal cannot record the owner's panel answer",
   'the question changed since you answered it: read it again',
   'the approval was not recorded, so nothing was answered',
@@ -19723,6 +19738,51 @@ test('ANTI-REGRESSION: a Herdr job never approves its own deferral through answe
     const result = approvalCommand(fx, marked, { record: approvalRecord(marked, DEFER_LABEL, 'coordinator'), env: { HC_TERMINAL_ID: 't9', FABRAIK_COORDINATED_JOB: '1' } });
     assert.deepEqual({ status: result.status, answered: readAnswer(marked), log: writerCalls(fx.log) }, { status: 1, answered: null, log: [] }, result.stderr);
     assert.match(result.stderr, /a Herdr job never approves its own deferred findings: the owner does/);
+  });
+});
+
+// new behaviour (card #522, claim C4): the one pick of `Merge and accept these testing gaps` records the testing-gaps approval with
+// `--shown` equal to the question, through argv, before the job is answered; only the owner's panel pick or the Coordinator's relay does.
+test("ANTI-REGRESSION: the owner's one pick to accept testing gaps records the approval for the commit and review shown before the job is answered", async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const question = gapsQuestion();
+  const ask = (fields) => askApproval(fx, question, fields);
+  const job = refused('a Herdr job never approves its own testing gaps: the owner does');
+  const pick = { label: GAPS_LABEL };
+
+  await t.test('the in-process rows', async () => {
+    const failing = ask();
+    await checkApprovalRows([
+      ['a panel pick records, then answers', ask(), pick, (body) => recorded([gapsCall(fx.link, question)], body)],
+      ['a Coordinator relay records, then answers', ask(), { ...pick, by: 'coordinator', caller: 't9' }, (body) => recorded([gapsCall(fx.link, question)], body)],
+      ['a refusing writer answers nothing', failing, { ...pick, writerOptions: { failWith: 'approve: the shown lines are not the live ones' } },
+        () => ({ ...refused('the approval was not recorded, so nothing was answered'), calls: [gapsCall(fx.link, question)] })],
+      ['the launch mark, a panel pick', ask(), { ...pick, coordinated: true }, () => job],
+      ['the launch mark, a Coordinator relay', ask(), { ...pick, coordinated: true, by: 'coordinator', caller: 't9' }, () => job],
+      ["the job's own terminal as the panel", askApproval(fx, question, { terminal: 't1' }), { ...pick, caller: 't1' }, () => job],
+      ["the job's own terminal as the Coordinator", askApproval(fx, question, { terminal: 't2' }), { ...pick, caller: 't2', by: 'coordinator' }, () => job],
+    ]);
+    assert.ok(!existsSync(join(failing.folder, 'end.json')), 'the question still waits after the writer refused');
+  });
+
+  // Through the real dispatch, the stand-in writer sees the whole question as one argument and no answer yet.
+  await t.test('the command records with the question shown, then answers', () => {
+    const log = join(fx.base, 'gaps-log.jsonl');
+    const picked = ask();
+    const body = approvalRecord(picked, GAPS_LABEL);
+    const done = approvalCommand(fx, picked, { record: body, log });
+    assert.deepEqual({ status: done.status, answered: readAnswer(picked), log: writerCalls(log) }, {
+      status: 0, answered: body, log: [{ argv: gapsCall(fx.link, question).args, script: join(fx.link, 'scripts', 'owner-queue.mjs'), answered: false }],
+    }, done.stderr);
+  });
+
+  await t.test('the command refuses a testing-gaps pick carrying the real launch mark', () => {
+    const log = join(fx.base, 'gaps-marked-log.jsonl');
+    const marked = ask();
+    const result = approvalCommand(fx, marked, { record: approvalRecord(marked, GAPS_LABEL, 'coordinator'), log, env: { HC_TERMINAL_ID: 't9', FABRAIK_COORDINATED_JOB: '1' } });
+    assert.deepEqual({ status: result.status, answered: readAnswer(marked), log: writerCalls(log) }, { status: 1, answered: null, log: [] }, result.stderr);
+    assert.match(result.stderr, /a Herdr job never approves its own testing gaps: the owner does/);
   });
 });
 
