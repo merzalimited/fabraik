@@ -1425,8 +1425,8 @@ function recordFailedRead(paths, line) {
  * enrolled `via` `{ home, name }`, `node <home>/scripts/owner-queue.mjs --project=<name> --clone=<repository>` in the Home,
  * all sources at once once the rosters are read. It throws where `shots` or `reports` is not a real folder, writing
  * nothing but the cache's `failedRead`. `terminals` is the herdr-core terminal list text the panel read as the refresh began,
- * undefined where none was given, which it reads the waiting menus against once the collectors have finished; it holds
- * the write lock through its writes. The cache records when its read began,
+ * undefined where none was given, which it reads the waiting menus against once the collectors have finished, before
+ * it takes the write lock, so the approval git reads never hold it; it holds the lock through its writes. The cache records when its read began,
  * so a reader can tell a read begun after it asked from one begun before.
  * @param {{ home: string, runCollector?: (repository: string, via?: { home: string, name: string }, read?: { notifications?: boolean }) => unknown,
  *   runRoster?: (home: string) => unknown, terminals?: string }} options
@@ -1447,6 +1447,7 @@ export async function refresh({ home, runCollector = runCollectorProcess, runRos
     const repositories = sources.map(({ repository }) => repository);
     const read = await Promise.all(sources.map((source) => readRepository(source, runCollector, record.tag)));
     const boards = boardsOf(repositories, read);
+    const menus = readMenus(home, terminals);
     withWriteLock(paths.lock, () => {
       const collected = repositories.map((repository, index) => ({
         repository,
@@ -1464,7 +1465,6 @@ export async function refresh({ home, runCollector = runCollectorProcess, runRos
       problems.push(...repositories.flatMap((repository, index) => read[index].problems
         .map((problem) => `${basename(repository)}: ${problem}`)));
       const ranked = rank(collected.map((entry) => ({ ...entry, digest: unmarked(entry.digest, marks[entry.repository]) })));
-      const menus = readMenus(home, terminals);
       problems.push(...menus.problems);
       const machineProblems = [...record.problems, ...menus.problems];
       const after = ranked.findIndex((item) => ['suggested', 'failure', 'digest'].includes(item.category));
@@ -1504,12 +1504,14 @@ export function clearDigest({ home }) {
 }
 
 // `env` without the variables that would steer a child git or writer at another repository, account or job: every `GIT_`,
-// `GH_`, `PRE_APPROVED_RUN_` and `FABRAIK_` variable and `HC_TERMINAL_ID`. Windows names compare in upper case.
+// `GH_`, `PRE_APPROVED_RUN_` and `FABRAIK_` variable, `HC_TERMINAL_ID`, and `GITHUB_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`, which
+// the GitHub command-line tool reads as token aliases once `GH_TOKEN` is gone. Windows names compare in upper case.
 export function childEnvironment(env = process.env, platform = process.platform) {
   const scrubbed = /^(GIT_|GH_|PRE_APPROVED_RUN_|FABRAIK_)/;
+  const dropped = ['HC_TERMINAL_ID', 'GITHUB_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'];
   return Object.fromEntries(Object.entries(env).filter(([name]) => {
     const key = platform === 'win32' ? name.toUpperCase() : name;
-    return !scrubbed.test(key) && key !== 'HC_TERMINAL_ID';
+    return !scrubbed.test(key) && !dropped.includes(key);
   }));
 }
 
@@ -2527,9 +2529,21 @@ function menuRecord(folder, name, max, held = false, allowStagingLink = false) {
 }
 
 // The state of one valid ask `ask` as a menu item, or undefined where it shows nothing. `superseded` is whether a newer ask of
-// its terminal exists. A file that cannot be read is a problem line and the ask shows nothing. A question offering an approving
-// choice carries `approvals`, each such label's `evaluateApproval` refusal or null, read under `home`.
+// its terminal exists. A file that cannot be read is a problem line and the ask shows nothing. An item the owner can still answer
+// whose question offers an approving choice carries `approvals`, each such label's `evaluateApproval` refusal or null, read under
+// `home`; no other item runs the approval's git reads.
 function menuItem(ask, folder, { home, superseded, replacement, stuck, terminal, problems }) {
+  const item = menuState(ask, folder, { superseded, replacement, stuck, terminal, problems });
+  if (item === undefined || item.answerable !== true || ask.kind !== 'question') return item;
+  const offered = Object.keys(APPROVAL_LABELS).filter((label) => ask.questions.some((q) => q.options.some((option) => option.label === label)));
+  if (offered.length === 0) return item;
+  return { ...item, approvals: Object.fromEntries(offered.map((label) => {
+    const verdict = evaluateApproval(ask, label, { home });
+    return [label, 'refusal' in verdict ? verdict.refusal : null];
+  })) };
+}
+
+function menuState(ask, folder, { superseded, replacement, stuck, terminal, problems }) {
   const held = isHeldMenu(ask);
   let answer;
   let words;
@@ -2548,18 +2562,13 @@ function menuItem(ask, folder, { home, superseded, replacement, stuck, terminal,
     problems.push(`Waiting menu ${ask.terminal}/${ask.id}: a file of the ask cannot be used: ${oneLine(/** @type {NodeJS.ErrnoException} */ (error).message)}`);
     return undefined;
   }
-  const where = isString(ask.repository) ? { repository: ask.repository } : { repositoryUnread: ask.repositoryUnread };
+  const where = isString(ask.repository) ? { repository: ask.repository }
+    : { repositoryUnread: redact(ask.repositoryUnread) === ask.repositoryUnread ? ask.repositoryUnread : CAUSE_WITHHELD };
   const { version } = ask;
   const asked = isObject(version) && isString(version.head) && isString(version.identity) ? { version: { head: version.head, identity: version.identity } }
     : isString(ask.versionUnread) ? { versionUnread: ask.versionUnread } : {};
-  const offered = ask.kind === 'question'
-    ? Object.keys(APPROVAL_LABELS).filter((label) => ask.questions.some((q) => q.options.some((option) => option.label === label))) : [];
-  const approvals = offered.length === 0 ? {} : { approvals: Object.fromEntries(offered.map((label) => {
-    const verdict = evaluateApproval(ask, label, { home });
-    return [label, 'refusal' in verdict ? verdict.refusal : null];
-  })) };
   const item = { category: 'menu', key: `menu:${ask.terminal}/${ask.id}`, terminal: ask.terminal, askId: ask.id, ...menuSubject(ask), ...where, ...asked,
-    kind: ask.kind, toolName: ask.toolName, askedAt: ask.askedAt, ...menuContent(ask), ...approvals,
+    kind: ask.kind, toolName: ask.toolName, askedAt: ask.askedAt, ...menuContent(ask),
     ...(held && { terminalPid: ask.terminalPid, terminalCreatedMs: ask.terminalCreatedMs }), answerable: false };
   const given = { ...item, ...(words !== undefined && { words }) };
   const undelivered = (cause) => ({ ...given, delivery: 'undelivered', cause });
@@ -2777,6 +2786,7 @@ const APPROVAL_WRITERS = { deferral: runReader, settings: runSettings };
 // What each approval kind approves, as its refusals name it.
 const APPROVED = { deferral: 'deferred findings', 'testing-gaps': 'testing gaps', settings: 'a settings change' };
 const DELIVERY_COLLISION = 'an approval is never picked from a question that also offers Yes, deliver, which the panel draws as a delivery: ask the approval alone';
+const CAUSE_WITHHELD = 'its recorded cause looks like it holds a credential, so it is not shown';
 const UNREAD_PREFIX = "the job's repository could not be read, so the approval has nowhere to be recorded";
 
 // The registered checkout `ask`'s worktree belongs to, found from git's own record of the worktree; the checkout must list the
@@ -2813,7 +2823,7 @@ export function evaluateApproval(ask, label, { home }) {
   if (multiSelect) return { refusal: 'the approval question allows more than one pick' };
   if (ask.repositoryUnread !== undefined) {
     return { refusal: redact(ask.repositoryUnread) === ask.repositoryUnread ? `${UNREAD_PREFIX}: ${ask.repositoryUnread}`
-      : `${UNREAD_PREFIX}; its recorded cause looks like it holds a credential, so it is not shown` };
+      : `${UNREAD_PREFIX}; ${CAUSE_WITHHELD}` };
   }
   if (question.endsWith('\r\n')) return { refusal: 'the approval line ends in a Windows line break (CRLF)' };
   if (question.endsWith('\n')) return { refusal: 'the question ends with a line break after its approval line' };
@@ -2825,7 +2835,8 @@ export function evaluateApproval(ask, label, { home }) {
   try {
     return { kind, line, ...approvalWorktree(home, ask, ask.card) };
   } catch (error) {
-    return { refusal: /** @type {Error} */ (error).message };
+    const { message } = /** @type {Error} */ (error);
+    return { refusal: redact(message) === message ? message : "the job's worktree could not be checked; its cause looks like it holds a credential, so it is not shown" };
   }
 }
 

@@ -450,12 +450,12 @@ function unrecordable(item, label) {
   const verdict = item.approvals?.[label];
   return verdict === null ? undefined : typeof verdict === "string" ? verdict : NO_VERDICT;
 }
-// The record `answer-menu` writes: `entries` hold, for each question of the form, its `choices` and its `text`; a question
-// with no entry is left out.
+// The record `answer-menu` writes: `entries` hold, for each question of the form, its `choices` and its `text`.
 function menuAnswer(item, entries) {
   const base = { format: 1, askId: item.askId, by: "panel" };
-  if (item.kind === "question") return { ...base, answers: Object.fromEntries(item.questions.flatMap((q, index) => (entries[index] === undefined ? []
-    : [[isHeldMenu(item) ? q.id : q.question, entries[index]]]))) };
+  if (item.kind === "question") return { ...base, answers: Object.fromEntries(item.questions.map((q, index) => [
+    isHeldMenu(item) ? q.id : q.question, entries[index],
+  ])) };
   const [{ choices, text }] = entries;
   return { ...base, ...(text === undefined ? { choice: choices[0] } : { text }) };
 }
@@ -2971,30 +2971,18 @@ export default class Queue extends View {
   // Sends one answer covering every question of the waiting menu `item` through `queue.mjs answer-menu`, which checks it and
   // writes it for the job's hook; nothing is typed into the job's terminal. A question whose last line begins `Approval covers `
   // sends that line as `--covers=<line>`, so the pick is bound to what was drawn; a pick accepting testing gaps also sends the
-  // whole drawn question as `--shown=<question>`, since its writer compares the lines it lists. A pick of an approval the queue
-  // cannot record is never sent, a draft's included: its question is left out, and nothing is sent where none is left.
+  // whole drawn question as `--shown=<question>`, since its writer compares the lines it lists.
   sendMenu(item, entries, label, cx) {
     if (entries.some((entry) => Object.keys(entry).length === 0)) {
       this.failures.set(item.key, `${label} failed: choose or type an answer for every question`);
       cx.notify();
       return;
     }
-    const refused = entries.flatMap((entry) => (entry.choices ?? []).map((choice) => unrecordable(item, choice)).filter((cause) => cause !== undefined));
-    const sendable = entries.map(({ choices, ...rest }) => {
-      const recordable = (choices ?? []).filter((choice) => unrecordable(item, choice) === undefined);
-      const entry = { ...(recordable.length > 0 && { choices: recordable }), ...rest };
-      return Object.keys(entry).length === 0 ? undefined : entry;
-    });
-    if (sendable.every((entry) => entry === undefined)) {
-      this.failures.set(item.key, `${label} failed: ${CANNOT_RECORD}${refused[0]}`);
-      cx.notify();
-      return;
-    }
     const form = menuForm(item);
     const last = form.length === 1 ? form[0].question.split("\n").at(-1) : "";
     const approval = last.startsWith("Approval covers ")
-      ? [`--covers=${last}`, ...(sendable[0].choices?.includes(ACCEPT_GAPS) ? [`--shown=${form[0].question}`] : [])] : [];
-    this.press(item, label, ["answer-menu", item.terminal, item.askId, "--answer", JSON.stringify(menuAnswer(item, sendable)), ...approval], null, cx);
+      ? [`--covers=${last}`, ...(entries[0].choices?.includes(ACCEPT_GAPS) ? [`--shown=${form[0].question}`] : [])] : [];
+    this.press(item, label, ["answer-menu", item.terminal, item.askId, "--answer", JSON.stringify(menuAnswer(item, entries)), ...approval], null, cx);
   }
 
   // Picks or drops `label` for question `q`: a single-select question keeps one pick and clears its typed text.
