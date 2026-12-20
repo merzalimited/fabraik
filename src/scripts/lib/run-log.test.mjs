@@ -2518,6 +2518,7 @@ test("run-log --exact-test records a pgTAP run's named assertion from its standa
     ['a word after --debug', [...PGTAP_COMMAND, 'extra']],
     ['a test file argument starting with -', ['npx', ...PGTAP_WORDS, '-x.sql', '--debug']],
   ];
+  writeFileSync(join(dir, '-x.sql'), '');
   for (const [name, command] of alsoRefused) {
     const other = fakeSpawn();
     const again = runMain(dir, ['--exact-test', PGTAP_TITLE, 'pgtap', '--', ...command], { spawnSync: other.spawnSync, platform: 'linux' });
