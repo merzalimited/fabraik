@@ -2893,6 +2893,119 @@ test('pre-review refuses a Vitest mutation whose receipts did not record a check
   assert.ok(failShaped.stderr.includes('malformed receipt at line 1'), failShaped.stderr);
 });
 
+// Fixtures for a Playwright mutation: run-log's `main` writes each receipt in a `makeGitFixture` repository, with real
+// Git and a Playwright child that writes the planted report where PLAYWRIGHT_JSON_OUTPUT_FILE names.
+const PLAYWRIGHT_A = 'saves the booking';
+const PLAYWRIGHT_B = 'cancels the booking';
+/** @param {string} grep */
+const playwrightCommand = (grep) => ['npx', 'playwright', 'test', 'a.spec.ts', '--reporter=list', '--grep', grep];
+// The variables run-log refuses a Playwright run under or sets itself, taken out whatever their case, so no host value
+// decides a case.
+const PLAYWRIGHT_VARIABLES = ['PW_TEST_REPORTER', 'PWTEST_WATCH', 'PWPAUSE', 'PWDEBUG', 'NPM_CONFIG_PWDEBUG', 'NPM_PACKAGE_CONFIG_PWDEBUG', 'PLAYWRIGHT_JSON_OUTPUT_FILE', 'PLAYWRIGHT_JSON_OUTPUT_NAME'];
+const PLAYWRIGHT_ENV = Object.fromEntries(Object.entries(RUN_LOG_ENV).filter(([key]) => !PLAYWRIGHT_VARIABLES.includes(key.toUpperCase())));
+
+// Playwright's JSON report of `specs` in a.spec.ts, each one test entry of one attempt inside its `describes`, as
+// run-log.test.mjs's playwrightReport writes it.
+/** @param {string} dir @param {{ title: string, describes?: string[], project?: string, passed?: boolean }[]} specs */
+function playwrightReport(dir, specs) {
+  /** @typedef {{ title: string, file: string, line: number, column: number, specs: object[], suites: PlaywrightSuite[] }} PlaywrightSuite */
+  /** @type {PlaywrightSuite} */
+  const fileSuite = { title: 'a.spec.ts', file: 'a.spec.ts', line: 0, column: 0, specs: [], suites: [] };
+  for (const { title, describes = [], project = 'chromium', passed = true } of specs) {
+    let suite = fileSuite;
+    for (const describe of describes) {
+      /** @type {PlaywrightSuite} */
+      const child = { title: describe, file: 'a.spec.ts', line: 3, column: 1, specs: [], suites: [] };
+      suite.suites.push(child);
+      suite = child;
+    }
+    const attempt = passed ? { status: 'passed', retry: 0, errors: [] } : { status: 'failed', retry: 0, error: { message: 'expected 3 to be 4' }, errors: [{ message: 'expected 3 to be 4' }] };
+    suite.specs.push({ title, file: 'a.spec.ts', tests: [{ projectId: project, projectName: project, expectedStatus: 'passed', status: passed ? 'expected' : 'unexpected', results: [attempt] }] });
+  }
+  return { config: { rootDir: dir.replaceAll('\\', '/') }, suites: [fileSuite], errors: [] };
+}
+
+/** @param {string} name */
+function playwrightFixture(name) {
+  const fixture = makeGitFixture(name, { mainFiles: { 'a.spec.ts': '' } });
+  return { ...fixture, evidence: join(scratch, `${name}-evidence.json`) };
+}
+
+/** @param {{ dir: string }} fixture @param {string} label @param {string} title @param {object} report @param {number} status */
+function playwrightReceipt(fixture, label, title, report, status, grep = 'booking') {
+  const spawn = (file, args, options) => {
+    if (file === 'git') return spawnSync(file, args, options);
+    writeFileSync(options.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify(report, undefined, 2));
+    return { status };
+  };
+  runLog(['--exact-test', title, label, '--', ...playwrightCommand(grep)], { spawnSync: spawn, cwd: fixture.dir, env: PLAYWRIGHT_ENV, platform: 'linux', output: { log: () => {}, error: () => {} } });
+}
+
+// new behaviour: three real run-log receipts of one Playwright test prove its mutation, its selection machine-checked.
+test('pre-review proves a mutation from three run-log receipts of a Playwright command', () => {
+  const fixture = playwrightFixture('pre-review-playwright-proven');
+  playwrightReceipt(fixture, 'pass', PLAYWRIGHT_A, playwrightReport(fixture.dir, [{ title: PLAYWRIGHT_A }]), 0);
+  mutated(fixture, () => playwrightReceipt(fixture, 'red', PLAYWRIGHT_A, playwrightReport(fixture.dir, [{ title: PLAYWRIGHT_A, passed: false }]), 1));
+  playwrightReceipt(fixture, 'restored', PLAYWRIGHT_A, playwrightReport(fixture.dir, [{ title: PLAYWRIGHT_A }]), 0);
+  // vitestTriplet finds the labelled receipt lines of any runner.
+  const mutation = vitestTriplet(fixture, PLAYWRIGHT_A);
+  const result = runPreReview(fixture, { tests: [newTest(PLAYWRIGHT_A)], mutations: [mutation] });
+  const label = `${result.lines.join(' / ')} ${result.stderr}`;
+  assert.equal(result.status, EXIT_OK, label);
+  assert.ok(!result.lines.some((line) => line.endsWith('not machine-checked')), label);
+  assert.ok(result.lines.includes(`mutation "${PLAYWRIGHT_A}": proven (pass line ${mutation.pass}, red line ${mutation.red}, restored line ${mutation.restored})`), label);
+  assert.equal(result.lines.at(-1), 'pre-review: ready', label);
+});
+
+// new behaviour: a Playwright triplet whose receipts lack a checked `exact`, or select a different test, project or
+// describe nesting, is not proven.
+test('pre-review refuses a Playwright mutation whose receipts did not record a checked selection', () => {
+  /** @param {string} name @param {(fixture: ReturnType<typeof playwrightFixture>) => void} record @param {string} test @param {string[]} expected */
+  const refused = (name, record, test, expected) => {
+    const fixture = playwrightFixture(name);
+    record(fixture);
+    const result = runPreReview(fixture, { tests: [newTest(test)], mutations: [vitestTriplet(fixture, test)] });
+    const label = `${name}: ${result.lines.join(' / ')} ${result.stderr}`;
+    assert.equal(result.status, EXIT_OWED, label);
+    for (const line of expected) assert.ok(result.lines.includes(line), `${line}\n${label}`);
+    assert.ok(!result.lines.some((line) => line.startsWith('mutation ')), label);
+  };
+  const passing = (fixture, label, title = PLAYWRIGHT_A) => playwrightReceipt(fixture, label, title, playwrightReport(fixture.dir, [{ title }]), 0);
+
+  // The red run also ran another test, so run-log recorded its outcomes unread.
+  refused('pre-review-playwright-over-selected', (fixture) => {
+    passing(fixture, 'pass');
+    mutated(fixture, () => playwrightReceipt(fixture, 'red', PLAYWRIGHT_A, playwrightReport(fixture.dir, [{ title: PLAYWRIGHT_A, passed: false }, { title: PLAYWRIGHT_B }]), 1));
+    passing(fixture, 'restored');
+  }, PLAYWRIGHT_A, ['mutations[0].red.tests: the Playwright run did not record a checked exact selection (unread)']);
+
+  // The same command, but pass and restored ran A while red ran B; the declaration names B.
+  refused('pre-review-playwright-other-test', (fixture) => {
+    passing(fixture, 'pass');
+    mutated(fixture, () => playwrightReceipt(fixture, 'red', PLAYWRIGHT_B, playwrightReport(fixture.dir, [{ title: PLAYWRIGHT_B, passed: false }]), 1));
+    passing(fixture, 'restored');
+  }, PLAYWRIGHT_B, [
+    `mutations[0].red.tests: the Playwright run selected "${PLAYWRIGHT_B}" in a.spec.ts (project chromium), not the pass run's`,
+    `mutations[0].selection: the Playwright runs selected "${PLAYWRIGHT_A}" in a.spec.ts (project chromium), not the declared test "${PLAYWRIGHT_B}"`,
+  ]);
+
+  // The same test, but the red run ran it in another project.
+  refused('pre-review-playwright-other-project', (fixture) => {
+    passing(fixture, 'pass');
+    mutated(fixture, () => playwrightReceipt(fixture, 'red', PLAYWRIGHT_A, playwrightReport(fixture.dir, [{ title: PLAYWRIGHT_A, project: 'firefox', passed: false }]), 1));
+    passing(fixture, 'restored');
+  }, PLAYWRIGHT_A, [`mutations[0].red.tests: the Playwright run selected "${PLAYWRIGHT_A}" in a.spec.ts (project firefox), not the pass run's`]);
+
+  // Two describe nestings whose titles join to the same full name are different tests.
+  const joined = 'A B C saves';
+  const nested = (fixture, label, describes, passed, status) => playwrightReceipt(fixture, label, joined, playwrightReport(fixture.dir, [{ title: 'saves', describes, passed }]), status, 'saves');
+  refused('pre-review-playwright-other-suites', (fixture) => {
+    nested(fixture, 'pass', ['A', 'B C'], true, 0);
+    mutated(fixture, () => nested(fixture, 'red', ['A B', 'C'], false, 1));
+    nested(fixture, 'restored', ['A', 'B C'], true, 0);
+  }, joined, [`mutations[0].red.tests: the Playwright run selected "${joined}" in a.spec.ts (project chromium), not the pass run's`]);
+});
+
 // new behaviour: an unread red run of a runner run-log cannot read names that runner; Node keeps its text.
 test('pre-review names the runner of an unread red run it cannot read', () => {
   /** @type {[string, string[], string][]} */
