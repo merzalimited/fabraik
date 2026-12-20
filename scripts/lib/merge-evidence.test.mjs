@@ -1013,6 +1013,27 @@ test("ANTI-REGRESSION: an owner's deferral approval clears disclosed Failed and 
   });
 });
 
+// existing behaviour: card #532, claim 0. Oracle: the digest of the unmodified saved write-up, which the `covers` assertion
+// above pins to its written-out SHA-256; each edited write-up below must differ from it.
+test('ANTI-REGRESSION: a review fingerprint still changes for a space or tab ending a line, or a last line holding only a space, a tab or a lone carriage return', () => {
+  assert.ok(DEFERRED.endsWith('</details>\n'), 'the write-up ends its Review section with a closing details line and a line feed');
+  const saved = reviewFingerprint(DEFERRED, 'the saved write-up');
+  for (const edited of [`${DEFERRED.slice(0, -1)} \n`, `${DEFERRED.slice(0, -1)}\t\n`, `${DEFERRED} `, `${DEFERRED}\t`, `${DEFERRED}\r`, `${DEFERRED} \n`]) {
+    assert.notEqual(reviewFingerprint(edited, 'the saved write-up'), saved, JSON.stringify(edited.slice(-14)));
+  }
+});
+
+test('ANTI-REGRESSION: a review fingerprint still changes for a blank line added or removed inside Review', () => {
+  assert.ok(DEFERRED.endsWith('</details>\n'), 'the write-up ends its Review section with a closing details line and a line feed');
+  const saved = reviewFingerprint(DEFERRED, 'the saved write-up');
+  const added = DEFERRED_SECTION.replace('<summary>Review findings</summary>\n', '<summary>Review findings</summary>\n\n');
+  const removed = DEFERRED_SECTION.replace('\n\n</details>', '\n</details>');
+  for (const section of [added, removed]) {
+    assert.notEqual(section, DEFERRED_SECTION, 'the replace changed the section');
+    assert.notEqual(reviewFingerprint(edit(DEFERRED, REVIEW_OF(DEFERRED_SECTION), REVIEW_OF(section)), 'the saved write-up'), saved);
+  }
+});
+
 // new behaviour: card #522, claim C1. In Herdr mode the owner's acceptance of the testing gaps a review deferring nothing
 // discloses, the status `fabraik/owner-deferral` reading `Owner accepted disclosed testing gaps at review <fingerprint>`,
 // clears its disclosed Failed and Untested lines only where it is at HEAD, names pull request 12 and the fingerprint of
