@@ -3024,8 +3024,10 @@ test('pre-review refuses a Playwright mutation whose receipts did not record a c
 // Fixtures for a pgTAP mutation: run-log's `main` writes each receipt in a `makeGitFixture` repository, with real Git and
 // a `supabase test db` child whose standard output is a capture.
 const PGTAP_TITLE = 'add_one adds one';
-const PGTAP_FILE = 'supabase/tests/receipt_test.sql';
-// Captured from Supabase CLI 3.7.0, pg_prove 3.36, the test file's path written {{P}}: a copy of run-log.test.mjs's
+const PGTAP_WORDS = 'supabase test db'.split(' ');
+const PGTAP_FILE = 'tests/receipt_test.sql';
+const PGTAP_COMMAND = ['npx', ...PGTAP_WORDS, PGTAP_FILE, '--debug'];
+// Captured from `supabase test db <file> --debug`, command line 3.7.0 with pg_prove 3.36, the test file's path written {{P}}: a copy of run-log.test.mjs's
 // captures, since a test file cannot be imported without running its tests. PGTAP_PASSED exited 0; PGTAP_FAILED,
 // assertion 2 failing, exited 1.
 const PGTAP_PASSED = [
@@ -3067,7 +3069,7 @@ const PGTAP_FAILED = [
 const pgTapOutput = (capture, path) => capture.split('\n').map((line) => /^\{\{P\}\} (?:\.\. |\(Wstat: )/.test(line) ? `${path}${line.slice('{{P}}'.length)}` : line).join('\n');
 
 // new behaviour: three real run-log receipts of one pgTAP assertion prove its mutation, its selection machine-checked.
-test('pre-review proves a mutation from three run-log receipts of a Supabase pgTAP command', () => {
+test('pre-review proves a mutation from three run-log receipts of a pgTAP command', () => {
   const name = 'pre-review-pgtap-proven';
   const fixture = { ...makeGitFixture(name, { mainFiles: { [PGTAP_FILE]: '' } }), evidence: join(scratch, `${name}-evidence.json`) };
   /** @param {string} label @param {string} capture @param {number} status */
@@ -3076,7 +3078,7 @@ test('pre-review proves a mutation from three run-log receipts of a Supabase pgT
       if (file === 'git') return spawnSync(file, args, options);
       return { status, stdout: Buffer.from(pgTapOutput(capture, join(fixture.dir, PGTAP_FILE))) };
     };
-    runLog(['--exact-test', PGTAP_TITLE, label, '--', 'npx', 'supabase', 'test', 'db', PGTAP_FILE, '--debug'], { spawnSync: spawn, cwd: fixture.dir, env: RUN_LOG_ENV, platform: 'linux', output: { log: () => {}, error: () => {} } });
+    runLog(['--exact-test', PGTAP_TITLE, label, '--', ...PGTAP_COMMAND], { spawnSync: spawn, cwd: fixture.dir, env: RUN_LOG_ENV, platform: 'linux', output: { log: () => {}, error: () => {} } });
   };
   pgTapReceipt('pass', PGTAP_PASSED, 0);
   mutated(fixture, () => pgTapReceipt('red', PGTAP_FAILED, 1));

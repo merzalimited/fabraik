@@ -390,6 +390,24 @@ test('the name scan admits Cloudflare in no shared file, and an integrity digest
   assert.equal(hit('docs-site/package-lock.json', '      "description": "Published to Cloudflare",'), true, 'a prose line in the lockfile is scanned');
 });
 
+// Mutation: admit the phrase in any case, or admit the bare token, and this goes red.
+// new behaviour
+test('the name scan admits the supabase test db command and no other spelling of the product name', () => {
+  const hit = (path, line) => PRODUCT_TOKENS.some((token) => productScanLine(path, line).toLowerCase().includes(token.toLowerCase()));
+  const path = 'scripts/run-log.mjs';
+  assert.equal(hit(path, 'or exactly npx supabase test db or supabase test db, the test file and --debug'), false, 'the command phrase is admitted');
+  for (const line of [
+    'Captured from Supabase CLI 3.7.0',
+    'Supabase test db',
+    'SUPABASE TEST DB',
+    'supabase/tests/receipt_test.sql',
+    "['npx', 'supabase', 'test', 'db']",
+    'supabase test db against Supabase',
+  ]) {
+    assert.equal(hit(path, line), true, `${line} still names the product`);
+  }
+});
+
 test('shared workflow files exclude the listed product-specific terms', () => {
   const hits = [];
   for (const entry of entries) {
