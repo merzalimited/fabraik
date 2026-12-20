@@ -357,11 +357,11 @@ test("ANTI-REGRESSION: a Home job's wait reasons read its saved review and polic
 // ── owner-deferred findings ──────────────────────────────────────────────────
 // The owner's approval of deferred findings is the commit status `fabraik/owner-deferral` on HEAD, whose description
 // names the deferred count and the review fingerprint: the SHA-256 of the write-up's disclosed Failed and Untested lines,
-// each followed by a line feed, and then the write-up from its one `## Review` line through its end, line endings read as
-// line feeds; a write-up disclosing nothing hashes its Review suffix alone. The gh fake answers
-// `repos/example/project/commits/<sha>/status?per_page=100` per sha, with no status for a sha it holds no reply for. Each
-// expected fingerprint is computed here over the disclosed lines written out and the literal suffix `REVIEW_OF(section)`
-// the fixture ends with.
+// each followed by a line feed, and then the write-up from its one `## Review` line through its last non-empty line, each
+// followed by a line feed, line endings read as line feeds; a write-up disclosing nothing hashes its Review suffix alone.
+// The gh fake answers `repos/example/project/commits/<sha>/status?per_page=100` per sha, with no status for a sha it holds
+// no reply for. Each expected fingerprint is computed here over the disclosed lines written out and the literal suffix
+// `REVIEW_OF(section)` the fixture ends with.
 const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
 const DEFERRAL_ORIGIN = 'https://github.com/example/project.git';
 const DEFERRAL_REPOSITORY = { id: 'R_project', nameWithOwner: 'example/project', defaultBranchRef: { name: 'main' } };
@@ -1032,6 +1032,45 @@ test('ANTI-REGRESSION: a review fingerprint still changes for a blank line added
     assert.notEqual(section, DEFERRED_SECTION, 'the replace changed the section');
     assert.notEqual(reviewFingerprint(edit(DEFERRED, REVIEW_OF(DEFERRED_SECTION), REVIEW_OF(section)), 'the saved write-up'), saved);
   }
+});
+
+// new behaviour: card #532, claim 1. Oracle: the SHA-256 written out over the literal Review suffix, which ends in one line
+// feed; empty lines ending the write-up, or none, or carriage returns before its line feeds, leave it unchanged.
+test('ANTI-REGRESSION: a review fingerprint ignores the empty lines that end a saved write-up', () => {
+  assert.ok(DEFERRED.endsWith('</details>\n'), 'the write-up ends its Review section with a closing details line and a line feed');
+  const expected = fingerprint(REVIEW_OF(DEFERRED_SECTION));
+  for (const body of [`${DEFERRED}\n`, `${DEFERRED}\n\n\n`, DEFERRED.slice(0, -1), `${DEFERRED.replaceAll('\n', '\r\n')}\r\n`]) {
+    assert.equal(reviewFingerprint(body, 'the saved write-up'), expected, JSON.stringify(body.slice(-14)));
+  }
+});
+
+// new behaviour: card #532, claim 1. The published body is judged with the saved write-up's approval, so a body differing
+// from it only in its ending empty lines keeps that approval.
+test('ANTI-REGRESSION: a published body differing from the saved write-up only in its ending empty lines keeps the owner\'s approval', (t) => {
+  const { head, held } = deferralFixture(t);
+  // D, disclosing, A and REVIEWED repeat the local fixtures of the disclosed Failed and Untested lines test above.
+  const REVIEWED = REVIEW_OF(DEFERRED_SECTION);
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const disclosing = (body, failed, untested) => edit(edit(body, 'Failed: none', failed), 'Untested: none', untested);
+  const A = disclosing(DEFERRED, ...D);
+  assert.ok(A.endsWith('</details>\n'), 'the write-up ends its Review section with a closing details line and a line feed');
+  const approved = { [head]: statusReply(head, [approvalAt(CARRY_URL, approvalOf(1, [...D, REVIEWED].join('\n')))]) };
+  assert.deepEqual(held(A, approved, {}, undefined, A), [], 'control: the same body');
+  assert.deepEqual(held(A, approved, {}, undefined, A.slice(0, -1)), []);
+  assert.deepEqual(held(A, approved, {}, undefined, `${A}\n\n`), []);
+});
+
+// new behaviour: card #532, claim 1. Oracle: the SHA-256 written out over the disclosed lines and the literal Review suffix.
+test('ANTI-REGRESSION: ending empty lines leave the fingerprint of a write-up disclosing Failed and Untested lines unchanged', () => {
+  // D, disclosing, A and REVIEWED repeat the local fixtures of the disclosed Failed and Untested lines test above.
+  const REVIEWED = REVIEW_OF(DEFERRED_SECTION);
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const disclosing = (body, failed, untested) => edit(edit(body, 'Failed: none', failed), 'Untested: none', untested);
+  const A = disclosing(DEFERRED, ...D);
+  assert.ok(A.endsWith('</details>\n'), 'the write-up ends its Review section with a closing details line and a line feed');
+  const expected = fingerprint([...D, REVIEWED].join('\n'));
+  assert.equal(reviewFingerprint(A.slice(0, -1), 'the saved write-up'), expected);
+  assert.equal(reviewFingerprint(`${A}\n\n`, 'the saved write-up'), expected);
 });
 
 // new behaviour: card #522, claim C1. In Herdr mode the owner's acceptance of the testing gaps a review deferring nothing
