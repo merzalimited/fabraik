@@ -357,8 +357,9 @@ test("ANTI-REGRESSION: a Home job's wait reasons read its saved review and polic
 // ── owner-deferred findings ──────────────────────────────────────────────────
 // The owner's approval of deferred findings is the commit status `fabraik/owner-deferral` on HEAD, whose description
 // names the deferred count and the review fingerprint: the SHA-256 of the write-up's disclosed Failed and Untested lines,
-// each followed by a line feed, and then the write-up from its one `## Review` line through its end, line endings read as
-// line feeds; a write-up disclosing nothing hashes its Review suffix alone. The gh fake answers
+// and then the write-up from its one `## Review` line through its end, each line without its trailing spaces or tabs and
+// followed by a line feed, the trailing blank lines left out and line endings read as line feeds; a write-up disclosing
+// nothing hashes its Review suffix alone. The gh fake answers
 // `repos/example/project/commits/<sha>/status?per_page=100` per sha, with no status for a sha it holds no reply for. Each
 // expected fingerprint is computed here over the disclosed lines written out and the literal suffix `REVIEW_OF(section)`
 // the fixture ends with.
@@ -547,8 +548,6 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   assert.throws(() => reviewFingerprint(withSection(fencedLiteral), 'the saved write-up'), ONE_LINE, 'a second ## Review line inside a fence below the findings');
   assert.throws(() => reviewFingerprint(edit(withSection(fencedLiteral), '## Review\n', '## Review \n'), 'the saved write-up'), ONE_LINE,
     'a ## Review heading with a trailing space above a fenced literal ## Review line');
-  assert.throws(() => reviewFingerprint(edit(DEFERRED, '## Review\n', '## Review \n'), 'the saved write-up'), ONE_LINE,
-    'a ## Review heading with a trailing space and no literal ## Review line');
   assert.throws(() => reviewFingerprint(edit(withSection(fencedLiteral), '## Review\n', '## Findings\n'), 'the saved write-up'), ONE_LINE,
     'a lone literal ## Review line inside a fence and no Review heading');
   // new behaviour: a link or footnote definition above Review is refused, since it would change what Review shows.
@@ -1011,6 +1010,29 @@ test("ANTI-REGRESSION: an owner's deferral approval clears disclosed Failed and 
   await t.test('Separator: a Failed none line after a Unicode line separator', () => {
     assert.equal(reviewFingerprint(hidden('\u2028', 'Failed: none'), SAVED), reviewFingerprint(A, SAVED));
   });
+});
+
+// new behaviour: card #532, claim 1a. A fingerprint hashes each line without its trailing spaces and tabs, and leaves out
+// the body's trailing blank lines; every other edit changes it, and the provenance checks still read the original body.
+// Oracle: the literal disclosed lines and Review suffix, hashed here by hand.
+test('ANTI-REGRESSION: a review fingerprint ignores trailing spaces, tabs and blank lines and no other edit', () => {
+  const SAVED = 'the saved write-up';
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const disclosing = (body, failed, untested) => edit(edit(body, 'Failed: none', failed), 'Untested: none', untested);
+  const A = disclosing(DEFERRED, ...D);
+  const UNCOVERED_BREAK = { message: 'the saved write-up has a Failed or Untested line after a line break other than a line feed, which an approval cannot cover' };
+  const expected = fingerprint([...D, REVIEW_OF(DEFERRED_SECTION)].join('\n'));
+  assert.equal(reviewFingerprint(A, SAVED), expected, 'the plain write-up has the hand-written digest');
+  assert.equal(reviewFingerprint(`${A}\n\n`, SAVED), expected, 'two extra trailing blank lines');
+  assert.equal(reviewFingerprint(A.replace(/\n$/, ''), SAVED), expected, 'no final line feed');
+  assert.equal(reviewFingerprint(edit(A, 'deferred=1\n', 'deferred=1   \n'), SAVED), expected, 'spaces after a Review line');
+  assert.equal(reviewFingerprint(edit(A, D[0], `${D[0]}\t`), SAVED), expected, 'a tab after the disclosed Failed line');
+  assert.equal(reviewFingerprint(edit(A, '## Review\n', '## Review \n'), SAVED), expected, 'a ## Review heading with a trailing space');
+  assert.notEqual(reviewFingerprint(edit(A, '<details>\n<summary>', '<details>\n\n<summary>'), SAVED), expected, 'an internal blank line in Review');
+  assert.notEqual(reviewFingerprint(edit(A, 'names no cause', 'names no Cause'), SAVED), expected, 'one letter changed');
+  assert.notEqual(reviewFingerprint(edit(A, D[0], `${D[0]}\u00a0`), SAVED), expected, 'a no-break space after the disclosed Failed line');
+  assert.throws(() => reviewFingerprint(edit(A, D[0], `x\r ${D[0]}`), SAVED), UNCOVERED_BREAK,
+    'a Failed line after a lone carriage return is still refused');
 });
 
 // new behaviour: card #522, claim C1. In Herdr mode the owner's acceptance of the testing gaps a review deferring nothing

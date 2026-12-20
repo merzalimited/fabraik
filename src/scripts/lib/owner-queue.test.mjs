@@ -2909,6 +2909,7 @@ test("ANTI-REGRESSION: approve-deferral records a zero-deferred review's testing
   // exit 0, what it says. A refusal is one `owner-queue: ` line on stderr.
   const rows = [
     { row: 'exact', args: gaps(plain), fixture: fixtureOf(plain), code: 0, writes: written(plain), said: 'approved at the head' },
+    { row: 'published Failed line with a trailing tab', args: gaps(plain), fixture: fixtureOf(plain, [`${FAILED}\t`, UNTESTED]), code: 0, writes: written(plain), said: 'approved at the head' },
     { row: 'shown omits a line', args: gaps(plain, DISCLOSED, [FAILED]), fixture: fixtureOf(plain), code: 1 },
     { row: 'shown adds an extra Untested line', args: gaps(plain, DISCLOSED, [FAILED, UNTESTED, 'Untested: the macOS runner']), fixture: fixtureOf(plain), code: 1 },
     { row: 'edited line', args: gaps(plain, DISCLOSED, [FAILED, 'Untested: the Linux runner']), fixture: fixtureOf(plain), code: 1 },
