@@ -1083,8 +1083,8 @@ const gapsWriteUp = (review, later) => edit(edit(edit(CLEAR, 'Failed: none', 'Fa
 const inGapsEvidence = (line) => edit(gapsWriteUp(REVIEW, ''), GAPS_UNTESTED, `${GAPS_UNTESTED}\n${line}`);
 
 // new behaviour: card #522, the label-line rule. At any tier a write-up any raw line of which carries the Greptile owner
-// skip or a primary-review fallback, in a collapsed block, an HTML comment, fenced code or mid-line, takes no approval of
-// testing gaps; the same write-up without either does. Oracle: the owner's answer.
+// skip or a primary-review fallback, in a collapsed block, an HTML comment, fenced code, mid-line or split by a closed
+// comment, takes no approval of testing gaps; the same write-up without either does. Oracle: the owner's answer.
 test('ANTI-REGRESSION: testing gaps are never approvable where any raw line of the write-up carries a primary-review fallback or the Greptile owner skip, at any tier', () => {
   const source = 'the write-up';
   const SKIP = 'Greptile review: skipped by owner';
@@ -1105,7 +1105,10 @@ test('ANTI-REGRESSION: testing gaps are never approvable where any raw line of t
     ['code: the fallback line inside a closed comment', inGapsEvidence(`<!-- ${DECLARATION} -->`), false],
     ['code: the owner skip inside a fenced block', inGapsEvidence(`\`\`\`\n${SKIP}\n\`\`\``), false],
     ['code: the owner skip within a prose line', inGapsEvidence(`Note: ${SKIP} was not used`), false],
-    ['code: the fallback named within a prose line', inGapsEvidence('Note: no Primary review fallback: was declared'), false]);
+    ['code: the fallback named within a prose line', inGapsEvidence('Note: no Primary review fallback: was declared'), false],
+    ['code: the fallback label split by a closed comment after the review line', gapsWriteUp(REVIEW, `\n\n${DECLARATION.replace('Primary review fallback:', 'Primary review<!-- x --> fallback:')}`), false],
+    ['code: the fallback label split by a closed comment on an Evidence line', inGapsEvidence(DECLARATION.replace('Primary review fallback:', 'Primary review<!-- x --> fallback:')), false],
+    ['code: the owner skip split by a closed comment in a collapsed block', gapsWriteUp(REVIEW, collapsed(SKIP.replace('skipped by', 'skipped<!-- x --> by'))), false]);
   const actual = Object.fromEntries(rows.map(([label, body]) => [label, testingGapsEligible(body, source)]));
   assert.deepEqual(actual, Object.fromEntries(rows.map(([label, , eligible]) => [label, eligible])));
 });
@@ -1127,9 +1130,9 @@ test("ANTI-REGRESSION: testing gaps are never approvable where a raw Review, Fai
     ['a <br> line in Evidence', inGapsEvidence('One line<br>and the next.'), true],
     ['Untested: example in a fenced block', inGapsEvidence('\n```\nUntested: example\n```'), false],
     ['Failed: a commented note inside a closed HTML comment spanning three lines', inGapsEvidence('<!--\nFailed: a commented note\n-->'), false],
-    ['a zero-width space before Failed: a second note', inGapsEvidence('​Failed: a second note'), false],
+    ['a zero-width space before Failed: a second note', inGapsEvidence('\u200BFailed: a second note'), false],
     ['Review:tier=code in Evidence', inGapsEvidence('Review:tier=code'), false],
-    ['Note: a then U+2028 then Failed: a second note on one line', inGapsEvidence('Note: a Failed: a second note'), false],
+    ['Note: a then U+2028 then Failed: a second note on one line', inGapsEvidence('Note: a\u2028Failed: a second note'), false],
     ['Note: a, a lone carriage return, then a comment and Failed: a second note', inGapsEvidence('Note: a\r<!-- c -->Failed: a second note'), false],
     ['a second copy of the review line in Evidence', inGapsEvidence(REVIEW), false],
   ]);

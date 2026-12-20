@@ -2975,6 +2975,7 @@ test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed com
   const gaps = (reviewSection, lines) => ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(reviewSection, lines)}`,
     `--pull=${PULL_URL}`, '--kind=testing-gaps', `--shown=${shownOf([FAILED, UNTESTED])}`];
   const fencedExample = bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}\n\n\`\`\`\nUntested: example\n\`\`\``, plain);
+  const fencedShown = shownOf([FAILED, UNTESTED, '', '```', 'Untested: the macOS runner', '```']);
   const written = (reviewSection, lines) => [{ endpoint: `repos/${BOARD_SLUG}/statuses/${HEAD}`, fields: { state: 'success', context: 'fabraik/owner-deferral',
     description: `Owner accepted disclosed testing gaps at review ${fingerprintOf(reviewSection, lines)}`, target_url: PULL_URL } }];
   const rows = [
@@ -2982,6 +2983,7 @@ test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed com
     { row: 'a code-tier owner skip in a collapsed block', body: bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}`, skipped), args: gaps(skipped, [FAILED, UNTESTED]), code: 1, writes: [] },
     { row: 'a fenced Untested example in Evidence', body: fencedExample, args: gaps(plain, [FAILED, UNTESTED]), code: 1, writes: [] },
     { row: 'a Decision card repeating the disclosed lines', body: mirrored, args: gaps(plain, [FAILED, UNTESTED, FAILED, UNTESTED]), code: 0, writes: written(plain, [FAILED, UNTESTED, FAILED, UNTESTED]) },
+    { row: 'a question showing a fenced extra Untested line', body: bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}`, plain), args: [...gaps(plain, [FAILED, UNTESTED]).slice(0, -1), `--shown=${fencedShown}`], code: 1, writes: [] },
   ];
   const observed = [];
   const refusals = {};
@@ -2995,6 +2997,9 @@ test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed com
   const number = fencedExample.split(/\r\n|[\n\r\p{Zl}\p{Zp}]/u).indexOf('Untested: example') + 1;
   const refused = refusals['a fenced Untested example in Evidence'];
   assert.ok(number > 0 && refused.includes(`shows the Untested label at line ${number},`) && !refused.includes('example'), refused);
+  const askedNumber = fencedShown.split(/\r\n|[\n\r\p{Zl}\p{Zp}]/u).indexOf('Untested: the macOS runner') + 1;
+  const askedRefusal = refusals['a question showing a fenced extra Untested line'];
+  assert.ok(askedNumber > 0 && askedRefusal.includes(`the question shown shows the Untested label at line ${askedNumber},`) && !askedRefusal.includes('macOS'), askedRefusal);
 });
 
 // The wire pair runs the panel's real commands,`queue.mjs refresh` and then `queue.mjs act`, on a Herdr home whose

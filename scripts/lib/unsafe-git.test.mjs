@@ -2693,6 +2693,7 @@ test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Rev
   const commentAltered = reviewLine(`<!-- -->${REVIEW_LINE}`);
   const credential = edit(CLEAR, 'Untested: none', 'Untested: none\n\n```\nFailed: password=synthetic-credential-0000\n```');
   const separated = edit(body, D[1], `${D[1]}\nNote: a\r<!-- c -->Failed: a second note`);
+  const hidden = edit(body, D[0], `<!-- x -->Untested: the macOS runner\n${D[0]}`);
   // Each row: its label, the saved write-up and published body, the status replies (none where it is undefined) and the outcome.
   const rows = /** @type {[string, string, Record<string, string> | undefined, string][]} */ ([
     ['both bodies covered by an acceptance naming pull request 12', body, original, 'admitted'],
@@ -2706,6 +2707,8 @@ test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Rev
       acceptedOver([D[0], 'Untested:', `## Review\n${plain}`]), 'disclosed'],
     ['a missing Untested line under an acceptance of its own fingerprint', edit(body, `${D[1]}\n`, ''),
       acceptedOver([D[0], `## Review\n${plain}`]), 'disclosed'],
+    ['a body disclosing only a Failed line under an acceptance of its own fingerprint', edit(body, D[1], 'Untested: none'), acceptedOver([D[0], `## Review\n${plain}`]), 'admitted'],
+    ['a body disclosing only an Untested line under an acceptance of its own fingerprint', edit(body, D[0], 'Failed: none'), acceptedOver([D[1], `## Review\n${plain}`]), 'admitted'],
     ['a disclosing body with no Review line', edit(body, `${REVIEW_LINE}\n`, ''), undefined, 'review'],
     ['a disclosing body with a malformed Review line', reviewLine(REVIEW_LINE.replace('rounds=1', 'rounds=one')), undefined, 'review'],
     ['a disclosing body with an unbalanced Review line', reviewLine(REVIEW_LINE.replace('raised=0', 'raised=1')), undefined, 'review'],
@@ -2720,6 +2723,7 @@ test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Rev
       CONFLICT('Failed', lineOf(credential, 'Failed: password=synthetic-credential-0000'))],
     ['a disclosing body with a Failed line after a carriage return and a comment', separated, undefined,
       CONFLICT('Failed', lineOf(separated, '<!-- c -->Failed: a second note'))],
+    ['a disclosing body whose comment-hidden Untested line precedes its Failed line', hidden, undefined, CONFLICT('Untested', lineOf(hidden, '<!-- x -->Untested: the macOS runner'))],
     ['a clear body with a malformed Review line', edit(CLEAR, REVIEW_LINE, REVIEW_LINE.replace('rounds=1', 'rounds=one')), undefined, 'review'],
     ['both bodies cleared to none under the acceptance', CLEAR, original, 'cleared'],
     ['a clear body with no status', CLEAR, {}, 'admitted'],
@@ -2747,10 +2751,9 @@ test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Rev
 });
 
 // The guard fixtures of the testing-gaps merge tests below: the disclosing write-up, the owner's acceptance at HEAD over literal
-// lines, and a judge returning each Herdr mark's verdict as admitted, disclosed (no covering approval) or review (an invalid Review block).
+// lines, and a judge returning each Herdr mark's verdict as admitted, disclosed (no covering approval).
 function testingGapsMerge(t) {
   const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
-  const REVIEW_HOLD = `${PRE_APPROVED}merges nothing while a Review block it must judge is unreadable, unbalanced or unsettled`;
   const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
   const plain = `\n${REVIEW_LINE}\n`;
   const body = edit(edit(CLEAR, 'Failed: none', D[0]), 'Untested: none', D[1]);
@@ -2759,7 +2762,7 @@ function testingGapsMerge(t) {
     { context: 'fabraik/owner-deferral', state: 'success', target_url: 'https://github.com/acme/widgets/pull/12',
       description: `Owner accepted disclosed testing gaps at review ${createHash('sha256').update(lines.join('\n')).digest('hex')}` },
   ] }) });
-  const verdict = (reason) => (reason === '' ? 'admitted' : reason === DISCLOSED ? 'disclosed' : reason === REVIEW_HOLD ? 'review' : reason);
+  const verdict = (reason) => (reason === '' ? 'admitted' : reason === DISCLOSED ? 'disclosed' : reason);
   const judge = (rows) => {
     const actual = {};
     const expected = {};

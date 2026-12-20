@@ -1445,7 +1445,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "99239eebf4f2310ba225758a61ff5997d6b4e30d87bb38ca1ec400da38b94b21"
+      "sha256": "1f92249d108f05ee19b82a203dd4f857d222d20ae2c4a19d01a8eb52ea0b6e18"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "5823095f46768a846658a3a0ca9ff321f6823b97b7e4c34b0c7e81b430ac30bb"
+      "sha256": "116564f936b1c8c362503ea0fceacb65d0f73172bb2af2ea7bbfc1393e6c8d26"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1905,7 +1905,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "a19bb7fd17492bb1a363bac2e5e21942249e24e49fb3396934c6403a29e6fc8a"
+      "sha256": "95860b631e57d5c2f6b70016d150e92c048ab5372a0b2d6749e82b95957cba58"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
