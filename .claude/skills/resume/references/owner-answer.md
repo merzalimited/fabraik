@@ -58,7 +58,7 @@ the head.
   choice. The answer admits nothing to the guard and only wakes the job.
 - **The approval questions.** Each is one single-choice question, asked alone through the same menu, with the
   header, options and last line exactly as given; a recommendation goes in the text, never in an option. A job holding
-  a settings change and a deferral or testing gaps asks the deferral or testing gaps first.
+  a settings change and a deferral or testing gaps asks the deferral or testing gaps first. No approval question offers `Yes, deliver`: the Queue refuses an approving pick from a question that also offers it, since the panel draws such a menu as a delivery.
 
   | | Deferral | Testing gaps | Settings change past Tier 2 |
   |---|---|---|---|
