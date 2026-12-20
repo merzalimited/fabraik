@@ -19454,11 +19454,13 @@ function repositoryWithJobs(path, cards) {
 }
 
 // A stand-in for scripts/owner-queue.mjs and scripts/settings.mjs: it logs its arguments, the path it was started by and whether
-// the ask's answer.json already existed, then fails where STANDIN_FAIL says so.
+// the ask's answer.json already existed, then fails where STANDIN_FAIL says so. Where STANDIN_PROBE lists variable names, it also logs
+// which of them its own environment holds, as `seen`.
 const APPROVAL_WRITER = [
   "import { appendFileSync, existsSync } from 'node:fs';",
-  'const { STANDIN_LOG: log, STANDIN_ANSWER: answer, STANDIN_FAIL: fail } = process.env;',
-  "appendFileSync(log, `${JSON.stringify({ argv: process.argv.slice(2), script: process.argv[1], answered: existsSync(answer) })}\\n`);",
+  'const { STANDIN_LOG: log, STANDIN_ANSWER: answer, STANDIN_FAIL: fail, STANDIN_PROBE: probe } = process.env;',
+  "const seen = probe === undefined ? {} : { seen: probe.split(',').filter((name) => name in process.env) };",
+  "appendFileSync(log, `${JSON.stringify({ argv: process.argv.slice(2), script: process.argv[1], answered: existsSync(answer), ...seen })}\\n`);",
   "if (fail === '1') {",
   "  process.stderr.write('approve: GitHub refused the status write\\n');",
   '  process.exit(1);',
@@ -19735,6 +19737,32 @@ test("ANTI-REGRESSION: the owner's one pick to defer records the approval for th
   });
 });
 
+// new behaviour (card #540, S5): the queue's git and writer subprocesses start without the variables that would aim them at another
+// repository, another GitHub account or another run.
+test("the queue's child environment drops git, GitHub, run-mark, Fabraik and Herdr terminal variables and keeps the rest", () => {
+  const childEnvironment = /** @type {(env: Record<string, string>, platform: string) => Record<string, string>} */ (/** @type {unknown} */ (queueExports.childEnvironment));
+  assert.equal(typeof childEnvironment, 'function', 'queue.mjs exports childEnvironment');
+  const env = { GIT_DIR: '/x', GIT_WORK_TREE: '/y', GH_TOKEN: 't', GH_REPO: 'o/r', PRE_APPROVED_RUN_REPO: 'R_x', PRE_APPROVED_RUN_CARD: '1', FABRAIK_WORKFLOW_ROOT: '/x',
+    FABRAIK_QUEUE_NOTIFICATIONS: 'on', HC_TERMINAL_ID: 't1', HOME: '/home/a', PATH: '/bin', GITHUB_ACTIONS: 'true', GHOST: '1', HC_OTHER: '1', NOT_GIT_DIR: '1' };
+  assert.deepEqual(childEnvironment(env, 'linux'), { HOME: '/home/a', PATH: '/bin', GITHUB_ACTIONS: 'true', GHOST: '1', HC_OTHER: '1', NOT_GIT_DIR: '1' });
+  // Windows names are case-insensitive, so a lowercase spelling goes too; elsewhere it is another variable.
+  const lower = { git_dir: '/x', gh_repo: 'o/r', hc_terminal_id: 't1', fabraik_x: '1', Path: 'C:\\bin' };
+  assert.deepEqual(childEnvironment(lower, 'win32'), { Path: 'C:\\bin' });
+  assert.deepEqual(childEnvironment(lower, 'linux'), lower);
+});
+
+test('ANTI-REGRESSION: an approval write runs its git and writer under no inherited git, GitHub, run-mark, Fabraik or Herdr terminal variable', (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const ask = askApproval(fx, approvalQuestion('deferral', deferralLine()));
+  const body = approvalRecord(ask, DEFER_LABEL, 'coordinator');
+  const inherited = { GIT_DIR: join(fx.base, 'no-such-git-dir'), GH_REPO: 'other/repo', PRE_APPROVED_RUN_REPO: 'R_x', FABRAIK_WORKFLOW_ROOT: '/x', HC_TERMINAL_ID: 't9', STANDIN_KEEP: '1' };
+  const done = approvalCommand(fx, ask, { record: body, env: { ...inherited, STANDIN_PROBE: Object.keys(inherited).join(',') } });
+  assert.deepEqual({ status: done.status, answered: readAnswer(ask), log: writerCalls(fx.log) }, {
+    status: 0, answered: body, log: [{ argv: deferralCall(fx.link).args, script: join(fx.link, 'scripts', 'owner-queue.mjs'), answered: false, seen: ['STANDIN_KEEP'] }],
+  }, done.stderr);
+});
+
 // new behaviour (card #393, claim F): a Codex job at a Home root records through the Home that enrolls the product's checkout.
 test("ANTI-REGRESSION: the owner's one pick to defer records a Codex job's approval through the Home that enrolls its checkout", {
   skip: process.platform === 'win32' && 'the stand-in hc that a held question reads its terminal through is a shebang script',
@@ -19951,9 +19979,11 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
     const log = join(fx.base, 'settings-log.jsonl');
     const picked = ask();
     const body = approvalRecord(picked, SETTINGS_LABEL);
-    const done = approvalCommand(fx, picked, { record: body, log });
+    // GIT_AUTHOR_NAME stands for the inherited git names here: GIT_DIR would fail the checkout's own git call before the writer runs.
+    const inherited = { GIT_AUTHOR_NAME: 'x', GH_REPO: 'other/repo', PRE_APPROVED_RUN_REPO: 'R_x', FABRAIK_WORKFLOW_ROOT: '/x', STANDIN_KEEP: '1' };
+    const done = approvalCommand(fx, picked, { record: body, log, env: { ...inherited, STANDIN_PROBE: Object.keys(inherited).join(',') } });
     assert.deepEqual({ status: done.status, answered: readAnswer(picked), log: writerCalls(log) }, {
-      status: 0, answered: body, log: [{ argv: approvedSettingsCall(fx.link).args, script: join(fx.link, 'scripts', 'settings.mjs'), answered: false }],
+      status: 0, answered: body, log: [{ argv: approvedSettingsCall(fx.link).args, script: join(fx.link, 'scripts', 'settings.mjs'), answered: false, seen: ['STANDIN_KEEP'] }],
     }, done.stderr);
   });
 
