@@ -91,6 +91,16 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     line shows.
   - An `answer.json` after the refused press, a logged value that differs from the line, or a line cut short fails the
     proof. The same press on a settings question is not driven here.
+  - The same scene with a testing-gaps question (`decisions.testing-gaps`): its question follows the testing-gaps form
+    in [the owner-answer reference](../../resume/references/owner-answer.md) (the header `Testing gaps`, the options
+    `Merge and accept these testing gaps` and `Park the card`, one `Failed:` and one `Untested:` line copied whole, and
+    the last line "Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>."), and its
+    stand-in fails the first `approve-deferral` and lets the next succeed. Read both disclosed lines and the whole
+    "Approval covers" line, uncut, and capture as `<slice>-decisions-gaps-question`. The first press shows the refusal
+    and the folder holds no `answer.json`; capture as `<slice>-decisions-gaps-refusal`. The second press records and
+    the choices give way to "Sent; waiting for the job to take it"; capture as `<slice>-decisions-gaps-sent`. Both
+    logged writes carry `--kind=testing-gaps` and `--shown` equal to the question text, with exactly the card, pull
+    request, commit and review the line shows, and the folder then holds an `answer.json` written `by` `panel`.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
