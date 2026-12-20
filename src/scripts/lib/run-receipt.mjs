@@ -48,14 +48,29 @@ function playwrightRun(argv) {
   return { file, reporterAt: at + 3, project: project === undefined ? null : project.slice('--project='.length) };
 }
 
-// The one-test command run-log reads outcomes from under --exact-test: a vitestRun or playwrightRun command, with its
-// runner named; else null.
-/** @returns {{ runner: 'Vitest', file: string } | { runner: 'Playwright', file: string, reporterAt: number, project: string | null } | null} */
+const PGTAP_COMMAND = 'supabase test db';
+
+// `{ file }` for the one pgTAP form run-log reads outcomes from, the whole word list being exactly the
+// `supabase test db` command, after `npx` (in any case) or alone, the test file not starting with `-`, and `--debug`,
+// without which the command prints no passing assertion; else null.
+function pgTapRun(argv) {
+  const at = /^npx$/i.test(argv[0]) ? 1 : 0;
+  const words = PGTAP_COMMAND.split(' ');
+  const [file, debug, ...rest] = argv.slice(at + words.length);
+  if (!words.every((word, index) => argv[at + index] === word) || !file || file.startsWith('-') || debug !== '--debug' || rest.length) return null;
+  return { file };
+}
+
+// The one-test command run-log reads outcomes from under --exact-test: a vitestRun, playwrightRun or pgTapRun command,
+// with its runner named; else null.
+/** @returns {{ runner: 'Vitest', file: string } | { runner: 'Playwright', file: string, reporterAt: number, project: string | null } | { runner: 'pgTAP', file: string } | null} */
 export function singleTestRun(argv) {
   const vitest = vitestRun(argv);
   if (vitest) return { runner: 'Vitest', file: vitest.file };
   const playwright = playwrightRun(argv);
-  return playwright && { runner: 'Playwright', ...playwright };
+  if (playwright) return { runner: 'Playwright', ...playwright };
+  const pgTap = pgTapRun(argv);
+  return pgTap && { runner: 'pgTAP', file: pgTap.file };
 }
 
 // The runner a command's unread outcomes are named after: the program, or the one `npx` runs, so any Vitest command
@@ -164,8 +179,10 @@ export function outcomeSummaryProblem(summary, columns) {
 
 // Whether outcomes ending with `exact` are exactly the pass of that one test, or its fail when `outcome` is not `exit 0`.
 // A Playwright `exact` must also be the command's file, a fullName joining its suites and name, and the project the
-// command names, compared as Playwright matches project names, under an outcome that is an exit code.
+// command names, compared as Playwright matches project names, under an outcome that is an exit code. A pgTAP `exact`
+// is the six fields `[file, name, fullName, nesting, number, plan]` over any summary the receipt field allows.
 function exactOutcomes({ exact, ...summary }, outcome, single) {
+  if (single.runner === 'pgTAP') return Array.isArray(exact) && exact.length === 6 && !outcomeSummaryProblem(summary, 4);
   const playwright = single.runner === 'Playwright';
   if (!Array.isArray(exact) || exact.length !== (playwright ? 7 : 4) || !exact.slice(0, 3).every((value) => typeof value === 'string') ||
       !Number.isSafeInteger(exact[3]) || exact[3] < 0) return false;
@@ -186,8 +203,9 @@ const UNKNOWN_SCOPE_TRAILER_RE = / \| scope=unknown \| (?=head=\S+ tree=\S+ diff
 // from the writer's final fixed fields, so permitted label delimiters cannot supply it; the label is what lies before them.
 // `tests` is null for a receipt without the field, `"unread"`, or the decoded outcomes. A timed-out receipt must carry
 // `tests=unread`: the logger reads no outcomes from a command it ended, so any other form was not written by it.
-// Only a singleTestRun command's outcomes may end with `exact`, `[file, name, fullName, nesting]` for Vitest and
-// `[file, name, fullName, nesting, projectId, suites, projectName]` for Playwright, and they must then be the pass or,
+// Only a singleTestRun command's outcomes may end with `exact`, `[file, name, fullName, nesting]` for Vitest,
+// `[file, name, fullName, nesting, projectId, suites, projectName]` for Playwright and
+// `[file, name, fullName, nesting, number, plan]` for pgTAP; a Vitest or Playwright `exact` must then be the pass or,
 // unless the exit was 0, the fail of that one test.
 export function parseReceipt(line) {
   const receipt = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| (.*) \| `([^`]*)` \| (exit -?\d+|spawn failed \([^)]*\)|killed by [A-Z0-9]+|timed out after [1-9]\d{0,5}s) \| completed=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) \| elapsedMs=([0-9]+(?:\.[0-9]+)?(?:e[+-]?\d+)?) \| rerunReason=`([^`]*)` \| (?:temp=[A-Za-z0-9_-]+ \| )?(?:tests=(unread|`[A-Za-z0-9\-_.!~*'()":,[\]%]*`) \| )?scope=root \| head=(\S+) tree=(\S+) diff=(\S+)$/.exec(line);

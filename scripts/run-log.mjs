@@ -37,7 +37,11 @@
 // optionally `--project=<name>` last, with none of PW_TEST_REPORTER, PWTEST_WATCH and PWPAUSE set and Playwright's debug
 // setting not enabling its inspector. The command runs with `,json` added to its reporter word, recorded as written, and
 // Playwright writes its JSON report where PLAYWRIGHT_JSON_OUTPUT_FILE names. The checks above then apply, and the test
-// must have run one attempt, in the named project when the command names one. Any other command under `--exact-test` is
+// must have run one attempt, in the named project when the command names one. A single `--exact-test` also reads a pgTAP
+// run of the one form run-receipt.mjs's singleTestRun accepts: the `supabase test db` command, after `npx` or alone, a
+// regular test file and `--debug`. Its standard output is captured, at most MAX_REPORT_BYTES of it, and never printed,
+// and its error output is discarded; pgTapOutcomes reads the output as one pg_prove run of that file, and output it
+// cannot read leaves `tests=` `unread` and fails the selection as above. Any other command under `--exact-test` is
 // refused with exit 2, naming its runner. Without `--exact-test` a Vitest or Playwright command runs as written, its
 // outcomes unread.
 //
@@ -90,8 +94,9 @@
 // reporter of its own on the command line or in NODE_OPTIONS) also gets this module as a second reporter, writing one
 // outcome report into the run folder. After the run, `tests=` before scope records `unread`, or a backticked JSON object
 // of the totals and each test that did not pass as `[file, name, nesting, outcome]`, a read Vitest run's ending with
-// `exact`, `[file, name, fullName, nesting]` of its one test, and a read Playwright run's with
-// `[file, name, fullName, nesting, projectId, suites, projectName]`, percent-encoded with no backslash,
+// `exact`, `[file, name, fullName, nesting]` of its one test, a read Playwright run's with
+// `[file, name, fullName, nesting, projectId, suites, projectName]`, and a read pgTAP run's with
+// `[file, name, fullName, nesting, number, plan]`, percent-encoded with no backslash,
 // whitespace or brace so no handoff scan can match inside it and a paste cannot decode it. An injected run whose report
 // fails a read or consistency check, or that ended without an exit code, reads `unread` with one stderr line; its exit
 // result is unchanged, except under `--exact-test`, whose rule is above. Each failure's code and first message line go
@@ -563,7 +568,7 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
   } else if (exactTitles.length) {
     single = exactTitles.length === 1 ? singleTestRun(command) : null;
     if (!single || !isRegularFile(resolve(cwd, single.file))) {
-      output.error(`run-log: --exact-test cannot count the tests of ${unreadRunner(command)}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last`);
+      output.error(`run-log: --exact-test cannot count the tests of ${unreadRunner(command)}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug`);
       return { finished: { exitCode: 2 } };
     }
     const setting = single.runner === 'Playwright' ? playwrightSetting(env) : undefined;
@@ -620,17 +625,18 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
   let reportEnv = {};
   if (folder && single?.runner === 'Vitest') reportEnv = { RUN_LOG_VITEST_REPORT: join(folder, REPORT_NAME) };
   // Playwright versions before PLAYWRIGHT_JSON_OUTPUT_FILE read only PLAYWRIGHT_JSON_OUTPUT_NAME.
-  else if (folder && single) reportEnv = { PLAYWRIGHT_JSON_OUTPUT_FILE: join(folder, REPORT_NAME), PLAYWRIGHT_JSON_OUTPUT_NAME: join(folder, REPORT_NAME) };
+  else if (folder && single?.runner === 'Playwright') reportEnv = { PLAYWRIGHT_JSON_OUTPUT_FILE: join(folder, REPORT_NAME), PLAYWRIGHT_JSON_OUTPUT_NAME: join(folder, REPORT_NAME) };
   const commandEnv = folder ? { ...runFolderEnv(env, folder, tempMode === 'strict'), ...reportEnv } : env;
   let reportFolder;
-  if (folder && (nodeTest || single)) {
+  // A pgTAP run writes no report: its outcomes are read from its standard output.
+  if (folder && (nodeTest || (single && single.runner !== 'pgTAP'))) {
     // Distinct 64-bit Windows file IDs can round to the same Number.
     const { dev, ino } = lstatSync(folder, { bigint: true });
     reportFolder = { path: folder, dev, ino };
     // fileArgs ends with the command after its first word, so this is straight after `run`, and the Playwright index
     // below is its reporter word.
     if (single?.runner === 'Vitest') fileArgs.splice(fileArgs.length - command.length + command.indexOf('run') + 1, 0, `--reporter=${VITEST_REPORTER}`);
-    else if (single) {
+    else if (single?.runner === 'Playwright') {
       const reporterAt = fileArgs.length - command.length + single.reporterAt;
       fileArgs[reporterAt] = `${fileArgs[reporterAt]},json`;
     } else {
@@ -840,6 +846,59 @@ function singleTestOutcomes({ executed, recorded }, single, cwd, exitedZero) {
   return Buffer.byteLength(field) > 8192 ? { problems: ['the recorded outcomes are over 8192 bytes'] } : { problems, field };
 }
 
+const TAP_TEST_LINE = /^(not )?ok ([1-9]\d*)(?: - ([^#]*))?$/;
+
+// The `tests=` value and counts of a pgTAP run, read from its standard output as one pg_prove run of the command's file
+// `P`, strict UTF-8, in this order: `<P> ..` (trailing spaces allowed); a block of exactly one plan line `1..N`, test
+// lines matching TAP_TEST_LINE and numbered from 1 in order, and `#` comment lines; `ok` then `All tests successful.`,
+// or `Failed 1/N subtests` then a blank line, `Test Summary Report`, dashes, `<P> (Wstat: 0 Tests: N Failed: 1)` and
+// `  Failed test:  <n>`; a line starting `Files=1, Tests=N, `; and `Result: PASS` or `Result: FAIL`, last. Its outcomes
+// are those of every test line, ending with `exact`, `[file, title, title, 0, number, plan]`, of the first assertion
+// whose description is the title, `file` being the command's file word. Else `{ cause }`, a fixed reason naming at
+// most a line, or `{ problems }`; nothing of the output is returned.
+function pgTapOutcomes(result, single, title, cwd) {
+  if (result.error || result.status === null) return { cause: 'the command ended without an exit code' };
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(result.stdout);
+  } catch {
+    return { cause: 'the pgTAP output could not be read (it is not UTF-8)' };
+  }
+  const path = resolve(cwd, single.file);
+  const lines = text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  let at = 0;
+  const unread = () => ({ cause: `the pgTAP output could not be read (line ${at + 1})` });
+  const accept = (matches) => at < lines.length && matches(lines[at]) && ++at > 0;
+  if (!accept((line) => line.replace(/ +$/, '') === `${path} ..`)) return unread();
+  let plan;
+  /** @type {{ failed: boolean, number: number, description: string }[]} */
+  const rows = [];
+  for (; at < lines.length; at++) {
+    const planned = /^1\.\.([1-9]\d*)$/.exec(lines[at]);
+    const row = TAP_TEST_LINE.exec(lines[at]);
+    if (planned && plan === undefined) plan = Number(planned[1]);
+    else if (row && Number(row[2]) === rows.length + 1) rows.push({ failed: row[1] !== undefined, number: Number(row[2]), description: row[3] ?? '' });
+    else if (!/^#(?: .*)?$/.test(lines[at])) break;
+  }
+  if (plan === undefined) return unread();
+  const failed = accept((line) => /^Failed 1\/[1-9]\d* subtests *$/.test(line));
+  if (!failed && !accept((line) => line === 'ok')) return unread();
+  const report = failed ? [(line) => line === '', (line) => line === 'Test Summary Report', (line) => /^-+$/.test(line),
+    (line) => line.startsWith(path) && /^ \(Wstat: 0 Tests: [1-9]\d* Failed: 1\)$/.test(line.slice(path.length)),
+    (line) => /^ {2}Failed test: {2}[1-9]\d*$/.test(line)] : [(line) => line === 'All tests successful.'];
+  for (const matches of [...report, (line) => /^Files=1, Tests=[1-9]\d*, /.test(line), (line) => /^Result: (?:PASS|FAIL)$/.test(line)]) {
+    if (!accept(matches)) return unread();
+  }
+  if (at !== lines.length) return unread();
+  const named = rows.find(({ description }) => description === title);
+  if (!named) return { problems: [`"${title}" matched no assertion`] };
+  const notPassed = rows.filter((row) => row.failed).map(({ description }) => [single.file, description, 0, 'fail']);
+  const counts = { pass: rows.length - notPassed.length, skip: 0, todo: 0, cancelled: 0, fail: notPassed.length };
+  const field = `\`${encodeTestsField({ ...counts, nested: 0, notPassed, exact: [single.file, title, title, 0, named.number, plan] })}\``;
+  return Buffer.byteLength(field) > 8192 ? { problems: ['the recorded outcomes are over 8192 bytes'] } : { field, counts };
+}
+
 // Appends `text` to the log, writing every byte, only into a single-link regular log inside the checkout's own real worklog
 // folder, or, given `recorded`, the identity containedHomeWorklog returned, inside the home worklog folder that still has it,
 // each checked before and after the open; throws otherwise, an error after any byte was written marked `partial`.
@@ -912,10 +971,12 @@ function runBounded({ file, fileArgs, cwd, commandEnv, timeoutSeconds }) {
 }
 
 function launch(prepared) {
-  const { run, now, hrtime, file, fileArgs, commandEnv } = prepared;
+  const { run, now, hrtime, file, fileArgs, commandEnv, single } = prepared;
   const started = now().toISOString();
   const startedTick = hrtime();
-  const result = run(file, fileArgs, { stdio: 'inherit', shell: false, env: commandEnv });
+  // A pgTAP run's standard output is read, never shown; its error output, where --debug logs go, is discarded.
+  const stdio = single?.runner === 'pgTAP' ? { stdio: ['inherit', 'pipe', 'ignore'], maxBuffer: MAX_REPORT_BYTES } : { stdio: 'inherit' };
+  const result = run(file, fileArgs, { ...stdio, shell: false, env: commandEnv });
   return record(prepared, result, started, startedTick);
 }
 
@@ -971,10 +1032,12 @@ function record(prepared, result, started, startedTick) {
     }
   }
   const exact = exactTitles.length > 0;
-  let outcomes = read ? recordedOutcomes(read, result, cwd, exact, single) : {};
+  const pgTap = single?.runner === 'pgTAP';
+  let outcomes = pgTap ? pgTapOutcomes(result, single, exactTitles[0], cwd) : read ? recordedOutcomes(read, result, cwd, exact, single) : {};
   if (outcomes.cause) output.error(`run-log: test outcomes unread: ${outcomes.cause}`);
-  const selectionProblems = exact ? exactSelectionProblems(exactTitles, outcomes.executed) : [];
-  if (single) {
+  let selectionProblems = exact ? exactSelectionProblems(exactTitles, outcomes.executed) : [];
+  if (pgTap) selectionProblems = outcomes.problems ?? (outcomes.field ? [] : ['the test outcomes are unread']);
+  else if (single) {
     const selected = singleTestOutcomes(outcomes, single, cwd, outcome === 'exit 0');
     selectionProblems.push(...selected.problems);
     // A Vitest or Playwright selection it cannot trust records no outcomes.

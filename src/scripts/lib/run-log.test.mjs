@@ -2011,7 +2011,7 @@ test('run-log --exact-test records a Vitest selection it cannot trust as unread'
 
 // new behaviour: a command outside the supported forms is refused before it starts, naming its runner.
 test('run-log --exact-test names a runner whose tests it cannot count', (t) => {
-  const refusal = (runner) => `run-log: --exact-test cannot count the tests of ${runner}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last\n`;
+  const refusal = (runner) => `run-log: --exact-test cannot count the tests of ${runner}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug\n`;
   /** @type {[string, string[], string][]} */
   const cases = [
     ['cargo test', ['--exact-test', VITEST_TITLE, 'vitest', '--', 'cargo', 'test'], 'cargo'],
@@ -2206,7 +2206,7 @@ test('run-log --exact-test records a Playwright selection it cannot trust as unr
 // Playwright reports or runs is set, is refused before it starts.
 test('run-log --exact-test refuses a Playwright command outside its supported form', (t) => {
   // The refusal the runner-naming test above spells; each test states its own expected text.
-  const shapeRefusal = 'run-log: --exact-test cannot count the tests of playwright: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last\n';
+  const shapeRefusal = 'run-log: --exact-test cannot count the tests of playwright: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug\n';
   const exact = ['--exact-test', PLAYWRIGHT_TITLE, 'playwright', '--'];
   const opening = ['npx', 'playwright', 'test', 'a.spec.ts'];
   /** @type {[string, string[], NodeJS.ProcessEnv, string][]} */
@@ -2369,7 +2369,7 @@ test("run-log --exact-test records a pgTAP run's named assertion from its standa
 
   const passed = pgTapRun(PGTAP_PASSED, 0);
   assert.equal(passed.exitCode, 0, passed.stderr);
-  assert.equal(outcomeOf(passed.receipt), 'exit 0', passed.receipt);
+  assert.equal(receiptFields(passed.receipt).outcome, 'exit 0', passed.receipt);
   assert.equal(`\`${testsField(passed.receipt).text}\``, encoded(PGTAP_PASS), passed.receipt);
   assert.deepEqual(passed.check.tests, { pass: 3, skip: 0, todo: 0, cancelled: 0, fail: 0 });
   const [passCall] = passed.calls.filter(({ file }) => file !== 'git');
@@ -2379,7 +2379,7 @@ test("run-log --exact-test records a pgTAP run's named assertion from its standa
 
   const failed = pgTapRun(PGTAP_FAILED, 1);
   assert.equal(failed.exitCode, 1, failed.stderr);
-  assert.equal(outcomeOf(failed.receipt), 'exit 1', failed.receipt);
+  assert.equal(receiptFields(failed.receipt).outcome, 'exit 1', failed.receipt);
   assert.equal(`\`${testsField(failed.receipt).text}\``, encoded(PGTAP_RED), failed.receipt);
   assert.deepEqual(failed.check.tests, { pass: 2, skip: 0, todo: 0, cancelled: 0, fail: 1 });
   assert.equal(failed.lines.some((line) => REASONS.test(line)) || failed.stderr.includes('reasons line'), false, 'a pgTAP failure writes no reasons line');
