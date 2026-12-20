@@ -493,18 +493,32 @@ const INVISIBLE_EVIDENCE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const PLAIN_EVIDENCE_START = /^\p{White_Space}*(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}]/u;
 const DETAILS_TAG = /<(\/)details[ \t\n\f\r]*>|<details(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi;
 
-// The indices of `lines` outside fenced code blocks; an unclosed fence runs to the end.
-const unfencedIndices = (lines) => {
+// The [opening, closing] indices of each fenced code block in `lines`; an unclosed fence closes at `lines.length`.
+const fencedBlocks = (lines) => {
+  /** @type {[number, number][]} */
+  const blocks = [];
   let fence;
-  return lines.flatMap((line, at) => {
+  lines.forEach((line, at) => {
     if (fence === undefined) {
       fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-      return fence === undefined ? [at] : [];
+      if (fence !== undefined) blocks.push([at, lines.length]);
+      return;
     }
     const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
-    if (close?.[0] === fence[0] && /** @type {string} */ (close).length >= fence.length) fence = undefined;
-    return [];
+    if (close?.[0] === fence[0] && /** @type {string} */ (close).length >= fence.length) {
+      blocks[blocks.length - 1][1] = at;
+      fence = undefined;
+    }
   });
+  return blocks;
+};
+
+const withinBlocks = (blocks, at) => blocks.some(([opening, closing]) => opening <= at && at <= closing);
+
+// The indices of `lines` outside fenced code blocks; an unclosed fence runs to the end.
+const unfencedIndices = (lines) => {
+  const blocks = fencedBlocks(lines);
+  return lines.flatMap((_, at) => (withinBlocks(blocks, at) ? [] : [at]));
 };
 
 // The write-up with its fenced code blocks taken out, line by line.
@@ -678,6 +692,31 @@ export const disclosedLines = (body, source) => {
   return selected.map(({ at }) => raw[kept[at]]);
 };
 
+// Whether GitHub could read `line` as holding a link or footnote definition's `]:`: after any block quote or list
+// markers and indentation it opens a label with `[`, or a `]:` closes a label begun on an earlier line, so no unescaped
+// `[` precedes it. A definition's label opens its paragraph and holds no unescaped `[`, so prose such as `arr[0]: T` passes.
+const couldDefine = (line) => {
+  if (!line.includes(']:')) return false;
+  if (/^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*\[/.test(line)) return true;
+  for (let at = 0; at < line.length; at += 1) {
+    if (line[at] === '\\') at += 1;
+    else if (line[at] === '[') return false;
+    else if (line[at] === ']' && line[at + 1] === ':') return true;
+  }
+  return false;
+};
+
+// Whether GitHub is sure to read each of `blocks` in `lines` as code. Every unsure case reads as false: a carriage
+// return or byte order mark it splits or reads otherwise, a line opening an HTML block it keeps raw across blank lines,
+// a fence indented or with a backtick in a backtick opening's info string, a fence opened under a `<` line since the
+// last empty line, which could put it inside an HTML block, a fence run outside the blocks, or a `$$` line.
+const fencesSurelyCode = (lines, blocks) => !lines.some((line) => /[\r\uFEFF]/.test(line)
+    || /^ {0,3}(?:<[!?]|<(?:pre|script|style|textarea)(?:\W|$))/i.test(line)
+    || line.startsWith('$$'))
+  && blocks.every(([opening]) => /^(?:`{3,}[^`]*|~{3,}.*)$/.test(lines[opening])
+    && !lines.slice(lines.lastIndexOf('', opening) + 1, opening).some((line) => /^ {0,3}</.test(line)))
+  && lines.every((line, at) => !/`{3}|~{3}/.test(line) || withinBlocks(blocks, at));
+
 // A line without its trailing ASCII spaces and tabs, the one difference a review fingerprint ignores.
 export const trimLineEnd = (line) => line.replace(/[ \t]+$/, '');
 
@@ -686,9 +725,10 @@ export const trimLineEnd = (line) => line.replace(/[ \t]+$/, '');
 // followed by a line feed, the write-up's trailing blank lines left out, so any other change to a disclosed line, a
 // finding, disposition, count or later text changes it; a write-up disclosing nothing hashes its Review suffix alone.
 // The template keeps Review last and the Decision card in Evidence. It throws unless that line, read without its
-// trailing spaces and tabs, is the Review heading the readers use, where a line above it holds `]:`, since a link or
-// footnote defined there would change what Review shows, and where an HTML comment changes a disclosed line. The
-// disclosed lines come from the write-up as written, so a line break other than a line feed still throws.
+// trailing spaces and tabs, is the Review heading the readers use, where a line above it that GitHub could read as a
+// link or footnote definition lies outside a fenced block GitHub is sure to read as code, since a definition there would
+// change what Review shows, and where an HTML comment changes a disclosed line. The disclosed lines come from the
+// write-up as written, so a line break other than a line feed still throws.
 export const reviewFingerprint = (body, source) => {
   const raw = body.split(/\r?\n/);
   const starts = raw.flatMap((line, at) => (trimLineEnd(line) === '## Review' ? [at] : []));
@@ -698,8 +738,11 @@ export const reviewFingerprint = (body, source) => {
     || sectionLines(readable(raw.with(start, '').join('\n')), 'Review', source) !== undefined) {
     throw new Error(`${source} needs exactly one ## Review line, the heading its Review section is read from`);
   }
-  if (raw.slice(0, start).some((line) => line.includes(']:'))) {
-    throw new Error(`${source} holds \`]:\` above its ## Review line, as a link or footnote definition does, which an approval cannot cover`);
+  const above = raw.slice(0, start);
+  const blocks = fencedBlocks(above);
+  const exempt = fencesSurelyCode(above, blocks) ? blocks : [];
+  if (above.some((line, at) => !withinBlocks(exempt, at) && couldDefine(line))) {
+    throw new Error(`${source} holds a line above its ## Review line that GitHub could read as a link or footnote definition, outside a fenced block it is sure to read as code, which an approval cannot cover`);
   }
   const suffix = raw.slice(start).map(trimLineEnd);
   while (suffix.at(-1) === '') suffix.pop();

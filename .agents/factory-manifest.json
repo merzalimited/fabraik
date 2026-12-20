@@ -1441,11 +1441,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "6cc9fe21deff6e2bc10e9618cc5dfe390401938f91177afe827b23403ea5b7cc"
+      "sha256": "6c71af26c03f25270c243eac9cdc0672f222e0aa8277d00246a36879bfdcb44a"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "8fd8371228ca1558e151643c55716949ff537922ef53462c87facc8d9ca6691e"
+      "sha256": "552f9915d18ea6ccc8e893bc5a8bc1b5e3309460f8631b9297474aac6d04edfc"
     },
     {
       "path": "scripts/lib/board-add.mjs",

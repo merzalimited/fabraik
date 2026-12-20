@@ -1036,7 +1036,8 @@ test('ANTI-REGRESSION: a review fingerprint ignores trailing spaces, tabs and bl
 // Review suffix alone.
 test('ANTI-REGRESSION: a fenced example or prose holding `]:` above Review is fingerprinted, while a line GitHub could read as a definition stays refused', async (t) => {
   const DEFINES = /holds a line above its ## Review line that GitHub could read as a link or footnote definition, outside a fenced block it is sure to read as code/;
-  const above = (lines) => edit(DEFERRED, '## Review\n', `${lines}\n\n## Review\n`);
+  // `edit` reads `$$` in its replacement as one `$`, so each `$` is doubled to reach the body as written.
+  const above = (lines) => edit(DEFERRED, '## Review\n', `${lines}\n\n## Review\n`.replaceAll('$', () => '$$'));
   const F = '```';
   await t.test('fenced examples and prose', () => {
     for (const [label, lines] of /** @type {[string, string[]][]} */ ([
