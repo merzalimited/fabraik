@@ -503,7 +503,7 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
     ['a Decision card missing its opener', missingOpenerSection],
     ['a second Decision card summary inside the findings above a card', (findings) => reviewSection(...findingsBlock([...findings, '<summary>Decision card</summary>']), '', ...cardLines)],
     ['a card followed by a second Decision card summary inside the findings', (findings) => reviewSection(...cardLines, '', ...findingsBlock([...findings, '<summary>Decision card</summary>']))],
-    ['a Decision card indented by four spaces', (findings) => reviewSection(...findingsBlock(findings), '', ...cardLines.map((line) => `    ${line}`))],
+    ['a Decision card indented by four spaces', (findings) => reviewSection(...findingsBlock(findings), '', ...cardLines.map((line) => (line === '' ? '' : `    ${line}`)))],
     ['a tab before the Decision card opener', (findings) => reviewSection(...findingsBlock(findings), '', `\t${cardLines[0]}`, ...cardLines.slice(1))],
     ...[' ', '  ', '   '].map((indent) => /** @type {[string, (findings: string[]) => string]} */ ([
       `a Decision card opener after ${indent.length} leading spaces`,
@@ -511,7 +511,7 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
     ])),
     ['a Decision card inside a list-contained code fence', (findings) => reviewSection(...findingsBlock(findings), '', '- The card as drafted:', '',
       '  ```text', ...cardLines.map((line) => (line === '' ? '' : `  ${line}`)), '  ```')],
-    ['a Decision card with no closer', (findings) => reviewSection(...findingsBlock(findings), '', ...cardLines.slice(0, -1))],
+    ['a Decision card with no closer', (findings) => reviewSection(...findingsBlock(findings), '', ...cardLines.slice(0, -2))],
     ['a Decision card with no closer above a findings block with its own', (findings) => reviewSection(...cardLines.slice(0, -1), '', ...findingsBlock(findings))],
     ['a Review findings opener line followed by the Decision card summary', (findings) => reviewSection('<details><summary>Review findings</summary>',
       '<summary>Decision card</summary>', '', ...findings, '', '</details>')],
@@ -1029,9 +1029,9 @@ test('ANTI-REGRESSION: a review fingerprint ignores trailing spaces, tabs and bl
   assert.equal(reviewFingerprint(edit(A, D[0], `${D[0]}\t`), SAVED), expected, 'a tab after the disclosed Failed line');
   assert.equal(reviewFingerprint(edit(A, '## Review\n', '## Review \n'), SAVED), expected, 'a ## Review heading with a trailing space');
   assert.notEqual(reviewFingerprint(edit(A, '<details>\n<summary>', '<details>\n\n<summary>'), SAVED), expected, 'an internal blank line in Review');
-  assert.notEqual(reviewFingerprint(edit(A, 'names no cause', 'names no Cause'), SAVED), expected, 'one letter changed');
+  assert.notEqual(reviewFingerprint(edit(A, '<summary>Review findings</summary>', '<summary>Review Findings</summary>'), SAVED), expected, 'one letter changed');
   assert.notEqual(reviewFingerprint(edit(A, D[0], `${D[0]}\u00a0`), SAVED), expected, 'a no-break space after the disclosed Failed line');
-  assert.throws(() => reviewFingerprint(edit(A, D[0], `x\r ${D[0]}`), SAVED), UNCOVERED_BREAK,
+  assert.throws(() => reviewFingerprint(edit(A, D[0], `${D[0]}\r  `), SAVED), UNCOVERED_BREAK,
     'a Failed line after a lone carriage return is still refused');
 });
 

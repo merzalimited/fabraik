@@ -678,24 +678,32 @@ export const disclosedLines = (body, source) => {
   return selected.map(({ at }) => raw[kept[at]]);
 };
 
-// The lowercase hex SHA-256 of the write-up's disclosed Failed and Untested lines, each followed by a line feed, and
-// then the write-up from its one `## Review` line through its end, line endings read as line feeds, so any change to a
-// disclosed line, a finding, disposition, count or later text changes it; a write-up disclosing nothing hashes its
-// Review suffix alone. The template keeps Review last and the Decision card in Evidence. It throws unless that line is
-// the Review heading the readers use, where a line above it holds `]:`, since a link or footnote defined there would
-// change what Review shows, and where an HTML comment changes a disclosed line.
+// A line without its trailing ASCII spaces and tabs, the one difference a review fingerprint ignores.
+export const trimLineEnd = (line) => line.replace(/[ \t]+$/, '');
+
+// The lowercase hex SHA-256 of the write-up's disclosed Failed and Untested lines, then the write-up from its one
+// `## Review` line through its end, line endings read as line feeds, each line without its trailing spaces and tabs and
+// followed by a line feed, the write-up's trailing blank lines left out, so any other change to a disclosed line, a
+// finding, disposition, count or later text changes it; a write-up disclosing nothing hashes its Review suffix alone.
+// The template keeps Review last and the Decision card in Evidence. It throws unless that line, read without its
+// trailing spaces and tabs, is the Review heading the readers use, where a line above it holds `]:`, since a link or
+// footnote defined there would change what Review shows, and where an HTML comment changes a disclosed line. The
+// disclosed lines come from the write-up as written, so a line break other than a line feed still throws.
 export const reviewFingerprint = (body, source) => {
-  const lines = body.split(/\r?\n/);
-  const start = lines.indexOf('## Review');
-  if (start === -1 || lines.lastIndexOf('## Review') !== start
+  const raw = body.split(/\r?\n/);
+  const starts = raw.flatMap((line, at) => (trimLineEnd(line) === '## Review' ? [at] : []));
+  const [start] = starts;
+  if (starts.length !== 1
     || sectionLines(readable(body), 'Review', source) === undefined
-    || sectionLines(readable(lines.with(start, '').join('\n')), 'Review', source) !== undefined) {
+    || sectionLines(readable(raw.with(start, '').join('\n')), 'Review', source) !== undefined) {
     throw new Error(`${source} needs exactly one ## Review line, the heading its Review section is read from`);
   }
-  if (lines.slice(0, start).some((line) => line.includes(']:'))) {
+  if (raw.slice(0, start).some((line) => line.includes(']:'))) {
     throw new Error(`${source} holds \`]:\` above its ## Review line, as a link or footnote definition does, which an approval cannot cover`);
   }
-  return createHash('sha256').update([...disclosedLines(body, source), ...lines.slice(start)].join('\n')).digest('hex');
+  const suffix = raw.slice(start).map(trimLineEnd);
+  while (suffix.at(-1) === '') suffix.pop();
+  return createHash('sha256').update([...disclosedLines(body, source).map(trimLineEnd), ...suffix].join('\n') + '\n').digest('hex');
 };
 
 // The fields `description` matches of the owner's approval of context `context` at `head`, with the status's
