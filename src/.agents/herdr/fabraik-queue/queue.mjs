@@ -18,7 +18,7 @@
 //   node queue.mjs report <key> --home <dir>     print the report of the merge `key`, `<repository>@<sha>`
 //   node queue.mjs waiting-menu <terminal> --home <dir>
 //                                                print the one waiting menu ask of `terminal` that `answer-menu` would accept
-//   node queue.mjs answer-menu <terminal> <askId> --answer <json> [--covers=<line>] --home <dir>
+//   node queue.mjs answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir>
 //                                                write the answer record `<json>` into the waiting menu ask `askId` of `terminal`,
 //                                                after recording the owner's approval where it picks an approving option
 //   node queue.mjs show-first <key> <on|off> --home <dir>
@@ -178,8 +178,10 @@
 // through the checkout's own writer, `approve-deferral` or `approve-settings`, and only then answers the job; a failed write
 // answers nothing. The question must hold one single-choice question whose last line is `Approval covers card <n>, <pull
 // request URL>, commit <40 hex> and review|settings policy <64 hex>.` for the ask's card, and `--covers` must repeat that line
-// as drawn. The checkout is the one the ask's worktree belongs to, which the machine record lists and whose worktree list
-// holds the ask's worktree on `job/<card>`. A deferral records from the panel or a Coordinator; a settings change only from the
+// as drawn. A pick of `Merge and accept these testing gaps` records through `approve-deferral --kind=testing-gaps` and must
+// also carry `--shown`, the whole question as drawn, which must be the waiting question's text; a deferral or settings pick
+// that carries `--shown` must match it too. The checkout is the one the ask's worktree belongs to, which the machine record
+// lists and whose worktree list holds the ask's worktree on `job/<card>`. A deferral records from the panel or a Coordinator; a settings change only from the
 // panel, and not for an enrolled project. A job (`FABRAIK_COORDINATED_JOB=1` or the asking terminal) and a panel answer from
 // any Herdr terminal record nothing. Known limit: a process outside Herdr, or one that strips its terminal marks, can pose as
 // the panel, which the owner accepted for a settings pick.
@@ -226,7 +228,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line>] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -243,6 +245,7 @@ const REPORT_KEY = /^(.+)@([0-9a-f]{40}|[0-9a-f]{64})$/;
 const REPORT_MAX_BUFFER = 64 * 1024 * 1024;
 const UNDO_RECORD = 'owner-queue: undo record ';
 const COVERS_FLAG = '--covers=';
+const SHOWN_FLAG = '--shown=';
 
 const NO_RECORD = 'No machine record: install the queue panel with node <fabraik distribution>/scripts/fabraik.mjs herdr <tag> --repository <dir>';
 const NO_READER = 'no queue reader: the Herdr add-on is off there or its release predates the panel';
@@ -2753,7 +2756,7 @@ const APPROVAL_WRITERS = { deferral: runReader, settings: runSettings };
 // Records the owner's approval the last line `line` of `ask`'s question shows, through the writer of the registered checkout the
 // ask's worktree belongs to: the checkout is found from git's own record of the worktree, matched to the machine record by folder,
 // and must list the worktree on `job/<card>`. It throws why it could not record.
-async function recordApproval({ home, ask, kind, line, writers }) {
+async function recordApproval({ home, ask, kind, line, shown, writers }) {
   const [, card, pull, number, commit, , digest] = line;
   const git = async (...args) => (await execFileAsync('git', args, { cwd: home, timeout: COLLECTOR_TIMEOUT_MS, windowsHide: true })).stdout;
   const common = (await git('-C', ask.worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir')).trim();
@@ -2767,7 +2770,7 @@ async function recordApproval({ home, ask, kind, line, writers }) {
   if (!listed) throw new Error(`${ask.worktree} is no worktree of ${checkout} on job/${card}`);
   if (kind !== 'settings') {
     // A testing-gaps approval carries the question the owner saw, so the writer compares the disclosed lines it lists.
-    const gaps = kind === 'testing-gaps' ? ['--kind=testing-gaps', `--shown=${ask.questions[0].question}`] : [];
+    const gaps = kind === 'testing-gaps' ? ['--kind=testing-gaps', `--shown=${shown}`] : [];
     await writers.deferral('answer-menu', folder, ['approve-deferral', `--card=${card}`, `--pull=${pull}`, `--head=${commit}`, `--review=${digest}`, ...gaps, ...pair]);
     return;
   }
@@ -2801,10 +2804,11 @@ function publishAnswer(folder, record, refuse) {
  * Its checks, in order, all throw synchronously and start no child process: a job (`coordinated`, or `caller` the asking
  * terminal) is refused; a Coordinator's settings answer only wakes the job; a panel answer from a Herdr terminal (`caller` set)
  * is refused; then the question must be one single-choice question whose last line shows this card and the same kind of
- * approval, and `covers` must be that line. Only a pick that records returns a promise, which rejects, with nothing answered,
- * where the write fails.
+ * approval, and `covers` must be that line; `shown`, the whole question the pick was made on, must be the question's text,
+ * and is required for testing gaps, whose writer compares the lines it lists. Only a pick that records returns a promise,
+ * which rejects, with nothing answered, where the write fails.
  */
-export function answerMenu({ home, terminal, askId, payload, covers, caller = process.env.HC_TERMINAL_ID,
+export function answerMenu({ home, terminal, askId, payload, covers, shown, caller = process.env.HC_TERMINAL_ID,
   coordinated = process.env.FABRAIK_COORDINATED_JOB === '1', writers = APPROVAL_WRITERS, readTerminal = hcTerminal,
   readProcess: processOf = readProcess, now = Date.now, seams = {} }) {
   const folder = menuFolder(home, terminal, askId);
@@ -2849,10 +2853,11 @@ export function answerMenu({ home, terminal, askId, payload, covers, caller = pr
   if (line === null || only.multiSelect || ask.repositoryUnread !== undefined || !APPROVAL_LINE_KINDS[line[5]].includes(kind) || line[1] !== ask.card) {
     throw refuse('the question is not one approval question of its card');
   }
-  if (covers !== line[0]) throw refuse('the question changed since you answered it: read it again');
+  const unshown = shown === undefined ? kind === 'testing-gaps' : shown !== only.question;
+  if (covers !== line[0] || unshown) throw refuse('the question changed since you answered it: read it again');
   return (async () => {
     try {
-      await recordApproval({ home, ask, kind, line, writers });
+      await recordApproval({ home, ask, kind, line, shown, writers });
     } catch (error) {
       throw refuse(`the approval was not recorded, so nothing was answered: ${oneLine(/** @type {Error} */ (error).message)}`);
     }
@@ -3454,8 +3459,8 @@ const COMMANDS = {
   report: ({ home, operands: [key] }) => report({ home, key }),
   'show-first': ({ home, operands: [key, state] }) => markCard({ home, key, state }),
   'waiting-menu': ({ home, operands: [terminal] }) => waitingMenu({ home, terminal }),
-  'answer-menu': ({ home, operands: [terminal, askId, , payload, covers] }) => answerMenu({
-    home, terminal, askId, payload, covers: covers?.slice(COVERS_FLAG.length) }),
+  'answer-menu': ({ home, operands: [terminal, askId, , payload, covers, shown] }) => answerMenu({
+    home, terminal, askId, payload, covers: covers?.slice(COVERS_FLAG.length), shown: shown?.slice(SHOWN_FLAG.length) }),
   'open-coordinator': ({ home, operands: [repository, runtime] }) => openCoordinator({ home, repository, runtime }),
   delegate: ({ home, operands: [verb, ...rest] }) => DELEGATE[verb]({ home, operands: rest }),
   'settings-read': settingsRead,
@@ -3478,7 +3483,8 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // that can be taken back and a non-empty record; `move` a `<repository>#<card>` key, a Board move, a version of
 // 64 lowercase hex and, for `place` only, a place number; `report` a `<repository>@<sha>` key, the sha 40 or 64 lowercase hex; `show-first` a
 // `<repository>#<card>` key and `on` or `off`; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
-// name, a 32-hex ask id, `--answer` with the answer record as JSON and optionally one last `--covers=<line>`; `notify` only an optional `--initialize`;
+// name, a 32-hex ask id, `--answer` with the answer record as JSON, optionally `--covers=<line>` and after it optionally one
+// last `--shown=<question>`; `notify` only an optional `--initialize`;
 // `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
 // end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone;
 // `settings-read` nothing; `settings-cap` `off` or a whole number from 1; `settings-save` the registered repository and one
@@ -3503,7 +3509,8 @@ const OPERANDS = {
   'waiting-menu': ([terminal, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && extra.length === 0,
   'answer-menu': ([terminal, askId, flag, payload, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && MENU_ASK_ID.test(askId ?? '')
     && flag === '--answer' && isString(payload)
-    && (extra.length === 0 || (extra.length === 1 && extra[0].startsWith(COVERS_FLAG) && !/[\r\n]/.test(extra[0]))),
+    && extra.length <= 2 && (extra.length === 0 || (extra[0].startsWith(COVERS_FLAG) && !/[\r\n]/.test(extra[0])))
+    && (extra.length < 2 || extra[1].startsWith(SHOWN_FLAG)),
   'open-coordinator': ([repository, runtime, ...extra]) => isValue(repository) && COORDINATOR_RUNTIMES.includes(runtime) && extra.length === 0,
   delegate: ([verb, terminal, end, ...extra]) => {
     if (verb === 'on') return MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && isValue(end) && extra.length === 0;

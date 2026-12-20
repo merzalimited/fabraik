@@ -491,7 +491,9 @@ const GREPTILE_OWNER_SKIP = 'Greptile review: skipped by owner';
 const INVISIBLE_EVIDENCE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 // A plain opening character keeps hidden markup or formatting from standing in for an outage observation.
 const PLAIN_EVIDENCE_START = /^\p{White_Space}*(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}]/u;
-const DETAILS_TAG = /<(\/)details[ \t\n\f\r]*>|<details(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi;
+const DETAILS_TAG = /^(?:<(\/)details[ \t\n\f\r]*>|<details(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>)$/i;
+// A whole HTML tag; reading whole tags keeps a details tag inside another tag's quoted attribute value from counting.
+const HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi;
 
 // The indices of `lines` outside fenced code blocks; an unclosed fence runs to the end.
 const unfencedIndices = (lines) => {
@@ -548,7 +550,7 @@ const sectionLines = (text, name, source) => {
 const RAW_DETAILS_START = /(?:^|\n) {0,3}<\/?details(?=[ \t\n\v\f\r]|\/?>|$)/i;
 
 function* activeDetailsTags(text) {
-  const proseTokens = new RegExp(/\\[\\`<]|(`+)|/.source + DETAILS_TAG.source, 'gi');
+  const proseTokens = new RegExp(/\\[\\`<]|(`+)|/.source + HTML_TAG.source, 'gi');
   const backtickRuns = /`+/g;
   const emptyAtxHeading = /^ {0,3}#{1,6}$/;
   const thematicBreak = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/;
@@ -570,8 +572,9 @@ function* activeDetailsTags(text) {
       proseTokens.lastIndex = 0;
       let token;
       while ((token = proseTokens.exec(part))) {
-        const [value, opener, closing] = token;
-        if (value.startsWith('<')) yield closing;
+        const [value, opener] = token;
+        const details = DETAILS_TAG.exec(value);
+        if (details) yield details[1];
         if (!opener) continue;
         // Inside a code span, a backslash does not escape the closing delimiter.
         backtickRuns.lastIndex = proseTokens.lastIndex;
@@ -584,7 +587,10 @@ function* activeDetailsTags(text) {
       }
     }
     if (rawStart !== -1) {
-      for (const [, closing] of block.slice(rawStart).matchAll(DETAILS_TAG)) yield closing;
+      for (const [tag] of block.slice(rawStart).matchAll(HTML_TAG)) {
+        const details = DETAILS_TAG.exec(tag);
+        if (details) yield details[1];
+      }
     }
   }
 }
@@ -1075,10 +1081,11 @@ const reviewCounts = (fields) => {
   return { rounds, deferred, onRounds, valid: rounds >= 1n && raised === fixed + dismissed + deferred && nested };
 };
 
-// Whether the write-up's Review block is one plain review deferring nothing, read with no review policy: exactly one
-// review line in the comment-free reading, the same line in the reading with comments masked, first in its section and
-// outside any collapsed block, with valid counts and deferred=0.
+// Whether the write-up's Review block is one plain review deferring nothing, read with no review policy: no unclosed HTML
+// comment, exactly one review line in the comment-free reading, the same line in the reading with comments masked, first
+// in its section and outside any collapsed block, with valid counts and deferred=0.
 export const zeroDeferredReview = (body, source) => {
+  if (hasUnclosedHtmlComment(body)) return false;
   const literal = literalEvidence(body);
   const { reviewLine, fields } = reviewFields(sectionLines(readable(body), 'Review', source) ?? []);
   const literalLines = sectionLines(literal, 'Review', source) ?? [];
@@ -1089,14 +1096,16 @@ export const zeroDeferredReview = (body, source) => {
     && detailsBalancedBefore(literal, 'Review', reviewLine);
 };
 
-// Whether the owner's approval of testing gaps can cover the write-up: a zeroDeferredReview with no fallback declaration
-// or Greptile owner skip, both its Failed and Untested labels, and at least one disclosed line, none of them blank.
+// Whether the owner's approval of testing gaps can cover the write-up: a settled zeroDeferredReview whose Review section
+// holds no fallback declaration or Greptile owner skip on any line, a collapsed block included, at any tier, with both its
+// Failed and Untested labels and at least one disclosed line, none of them blank.
 export const testingGapsEligible = (body, source) => {
   if (!zeroDeferredReview(body, source)) return false;
   const text = readable(body);
-  const review = reviewSettled(text, source);
+  const declared = (sectionLines(text, 'Review', source) ?? [])
+    .some((line) => line.trim() === GREPTILE_OWNER_SKIP || line.trimStart().startsWith('Primary review fallback:'));
   const disclosed = disclosedLines(body, source);
-  return review.settled && review.reviewLine === undefined && /^Failed:/m.test(text) && /^Untested:/m.test(text)
+  return !declared && reviewSettled(text, source).settled && /^Failed:/m.test(text) && /^Untested:/m.test(text)
     && disclosed.length > 0 && disclosed.every((line) => !blankValue(line.slice(line.indexOf(':') + 1)));
 };
 

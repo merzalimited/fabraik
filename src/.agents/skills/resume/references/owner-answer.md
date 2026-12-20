@@ -88,9 +88,12 @@ the head.
   coordinator runs
   `node scripts/owner-queue.mjs approve-deferral --card=<card> --pull=<url> --head=<head> --review=<fingerprint> --kind=testing-gaps '--shown=<question text>'`
   with the whole text of the question the owner answered. The writer refuses a body that does not qualify and a question
-  whose disclosed lines differ from the body's, item for item, and otherwise writes the `fabraik/owner-deferral` status
-  `Owner accepted disclosed testing gaps at review <64 hex>`. The guard refuses a job's own plainly written attempt with
-  `a Herdr job never approves its own testing gaps: the owner does`; Chief and the job never answer it.
+  whose disclosed lines differ from the body's, each listed once in body order, and otherwise writes the
+  `fabraik/owner-deferral` status `Owner accepted disclosed testing gaps at review <64 hex>`. The guard refuses a job's
+  own plainly written attempt with `a Herdr job never approves its own deferred findings: the owner does`, and the Queue
+  panel refuses a job's own pick with `a Herdr job never approves its own testing gaps: the owner does`; Chief and the
+  job never answer it. For an enrolled project under a Home, the coordinator adds `--project=<name> --clone=<path>`, as
+  [herdr-home.md](herdr-home.md) gives.
 - **The settings approval.** The job reads the policy from the `settings` verdict of its pinned head with the invocation
   under **A version held by `settings`** above. The owner's pick in the Queue panel records the approval with no
   permission prompt and then answers the job. Through the coordinator, on the owner's own message,
@@ -105,7 +108,7 @@ the head.
   settings change: the owner does`. The approval never follows a rebase: a moved head, or a change to fetched main's
   settings file or classifier, asks again.
 - **What records nothing.** A pick in the job's own tab, a panel answer sent from a Herdr terminal and a Chief answer
-  approve neither. Where an approval was not recorded, the job asks again, naming the Queue panel and the Coordinator.
+  approve nothing. Where an approval was not recorded, the job asks again, naming the Queue panel and the Coordinator.
 - **What the job does with it.** It runs `node scripts/board.mjs --waits <card> --herdr` once. On `merges <card>` it
   carries on to delivery. A declared check uses [Before Ready](merge-on-evidence.md#before-ready) for this
   judgement, including reuse of a matching same-head pass. On a line still naming `show-me-first` it asks again with `I

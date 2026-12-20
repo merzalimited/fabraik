@@ -970,7 +970,8 @@ export function markShowFirst({ card, state, output, ...readers }) {
  *
  * With `kind` `testing-gaps` it instead writes the description `Owner accepted disclosed testing gaps at review
  * <review>` where the body is testingGapsEligible, and the Failed and Untested lines of `shown`, the question the owner
- * was shown, equal the body's disclosed lines one for one in order; it reads no worktree or review policy.
+ * was shown, equal the body's disclosed lines one for one in order, a repeated line counted at its first occurrence, as
+ * where a Decision card mirrors them; it reads no worktree or review policy.
  * @param {{ card: number, head: string, review: string, pull: string, kind?: 'deferral' | 'testing-gaps', shown?: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string }} request
  */
 export function approveDeferral({ card, head, review, pull, kind = 'deferral', shown, output, executor, repositoryName }) {
@@ -998,7 +999,7 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
   if (gaps) {
     if (!testingGapsEligible(body, source)) throw new Error(`${source} is not a zero-deferred review with disclosed testing gaps and no fallback: an approval cannot cover it`);
     if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
-    const disclosed = disclosedLines(body, source);
+    const disclosed = [...new Set(disclosedLines(body, source))];
     const asked = disclosedLines(/** @type {string} */ (shown), 'the question shown');
     if (asked.length !== disclosed.length || asked.some((line, at) => line !== disclosed[at])) {
       throw new Error(`the question shown lists other Failed and Untested lines than ${source}: ask the owner about its current lines`);

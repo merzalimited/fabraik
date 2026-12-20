@@ -312,8 +312,8 @@ job. It is a plain, kept session, run-marked and bound to card N, and follows `r
 - **Asking the owner.** Where `resume` would park the card or stop for the owner, use [the native question
   menu](#owner-questions) after the decision card where one applies. Keep the question in that menu and the job
   open until the card is merged or the owner ends it, so the answer returns to the waiting job. The question frees the running place.
-- **The owner's answer.** Only the marker, a deferral and a settings change wait for him. The marker's removal, the
-  answer `I removed the marker` that wakes the job, the two approving picks and a restart while waiting follow
+- **The owner's answer.** Only the marker, a deferral, testing gaps and a settings change wait for him. The marker's
+  removal, the answer `I removed the marker` that wakes the job, the approving picks and a restart while waiting follow
   [A Herdr job](owner-answer.md#a-herdr-job).
 - **Waiting.** A job waits on a terminal that already runs with `hc wait <terminal>`. For elapsed time alone it starts one
   timer, `hc run --bg --no-notify --name <folder>-job-<N>-wait -- sleep <seconds>`, its `<folder>` cut as in its own
