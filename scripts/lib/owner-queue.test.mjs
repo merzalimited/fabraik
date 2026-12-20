@@ -2910,6 +2910,8 @@ test("ANTI-REGRESSION: approve-deferral records a zero-deferred review's testing
   const rows = [
     { row: 'exact', args: gaps(plain), fixture: fixtureOf(plain), code: 0, writes: written(plain), said: 'approved at the head' },
     { row: 'published Failed line with a trailing tab', args: gaps(plain), fixture: fixtureOf(plain, [`${FAILED}\t`, UNTESTED]), code: 0, writes: written(plain), said: 'approved at the head' },
+    { row: 'published Failed line repeated with a trailing tab', args: gaps(plain, [FAILED, UNTESTED, FAILED], [FAILED, UNTESTED, `${FAILED}\t`]), fixture: fixtureOf(plain, [FAILED, UNTESTED, `${FAILED}\t`]), code: 0, writes: written(plain, [FAILED, UNTESTED, FAILED]), said: 'approved at the head' },
+    { row: 'shown Failed line with a trailing tab', args: gaps(plain, DISCLOSED, [`${FAILED}\t`, UNTESTED]), fixture: fixtureOf(plain), code: 0, writes: written(plain), said: 'approved at the head' },
     { row: 'shown omits a line', args: gaps(plain, DISCLOSED, [FAILED]), fixture: fixtureOf(plain), code: 1 },
     { row: 'shown adds an extra Untested line', args: gaps(plain, DISCLOSED, [FAILED, UNTESTED, 'Untested: the macOS runner']), fixture: fixtureOf(plain), code: 1 },
     { row: 'edited line', args: gaps(plain, DISCLOSED, [FAILED, 'Untested: the Linux runner']), fixture: fixtureOf(plain), code: 1 },

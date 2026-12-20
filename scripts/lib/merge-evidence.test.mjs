@@ -1033,7 +1033,8 @@ test('ANTI-REGRESSION: a review fingerprint ignores trailing spaces, tabs and bl
 // unmatched `]:`. Existing behaviour, claim 2b: every line GitHub could read as a link or footnote definition stays
 // refused, as does a fenced one whose fence GitHub might read differently. Oracle: CommonMark 0.31 sections 4.5-4.7 and
 // 6.3 worked by hand; lines above Review that are not Failed or Untested lines are not hashed, so 2a's digest is the
-// Review suffix alone.
+// Review suffix alone. A lone carriage return is a line ending to CommonMark, a line of spaces and tabs is blank, and a
+// `$$` line may be indented by up to three spaces.
 test('ANTI-REGRESSION: a fenced example or prose holding `]:` above Review is fingerprinted, while a line GitHub could read as a definition stays refused', async (t) => {
   const DEFINES = /holds a line above its ## Review line that GitHub could read as a link or footnote definition, outside a fenced block it is sure to read as code/;
   // `edit` reads `$$` in its replacement as one `$`, so each `$` is doubled to reach the body as written.
@@ -1044,6 +1045,7 @@ test('ANTI-REGRESSION: a fenced example or prose holding `]:` above Review is fi
       ['a top-level fence holding arr[0]: T and [INFO]: x', [`${F}text`, 'arr[0]: T', '[INFO]: x', F]],
       ['that fence opened straight after a prose line', ['Example:', `${F}text`, 'arr[0]: T', '[INFO]: x', F]],
       ['the prose line type is arr[0]: T', ['type is arr[0]: T']],
+      ['a fence after an HTML block closed by a line of a space and a tab', ['<details>', '', '<summary>Test receipts</summary>', ' \t', `${F}text`, '[INFO]: ok', F, '', '</details>']],
     ])) {
       assert.equal(reviewFingerprint(above(lines.join('\n')), 'the saved write-up'), fingerprint(REVIEW_OF(DEFERRED_SECTION)), label);
     }
@@ -1065,6 +1067,8 @@ test('ANTI-REGRESSION: a fenced example or prose holding `]:` above Review is fi
       ['a fenced definition in a body holding a $$ line', ['$$', '', F, '[x]: https://evil', F]],
       ['a fenced definition after an HTML pre block', ['<pre>', '', F, '</pre>', '[x]: https://evil', F]],
       ['a fenced definition after a fence in a block quote', [`> ${F}`, '', F, '[x]: https://evil', F]],
+      ['a definition after lone carriage returns', ['prose\r\r[x]: https://evil']],
+      ['a fenced definition in a body holding an indented $$ line', ['   $$', '', F, '[x]: https://evil', F]],
       ['a definition as a list item', ['- [x]: u']],
       ['a definition in a block quote with no space', ['>[x]: u']],
       ['a definition whose second label line starts with an escaped bracket', ['[a', '\\[b]: u']],
