@@ -117,6 +117,33 @@ test('ANTI-REGRESSION: a run-log receipt with an empty command holds merge on ch
   assert.equal(hasPublishedReceipt(body), false);
 });
 
+// new behaviour: card #467 claim C5, the sign-off widening of the publication guard. A run-log receipt of a Playwright
+// --exact-test run publishes only when its `exact` is whole and agrees with its command, its outcomes and its exit.
+test('ANTI-REGRESSION: a Playwright exact receipt is a published receipt only when whole and consistent', () => {
+  const command = ['npx', 'playwright', 'test', 'a.spec.ts', '--reporter=list', '--grep', 'saves', '--project=chromium'];
+  const passed = { pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 1, notPassed: [] };
+  const exact = ['a.spec.ts', 'saves', 'A saves', 1, 'chromium', ['A'], 'chromium'];
+  // The receipt as run-log writes it: the tests= value percent-encoded JSON with `" , : [ ]` left readable.
+  const receipt = ({ argv = command, outcome = 'exit 0', tests = { ...passed, exact } } = {}) => `- 2026-12-20T10:12:17.181Z | playwright | \`${JSON.stringify(argv)}\` | ${outcome} | completed=2026-12-20T10:12:29.362Z | elapsedMs=12180.421109 | rerunReason=\`null\` | temp=cleared-1 | tests=\`${encodeURIComponent(JSON.stringify(tests)).replace(/%(22|2C|3A|5B|5D)/g, (m) => decodeURIComponent(m))}\` | scope=root | head=b52a05635c722577f3b88e4786182737b665827f tree=dirty diff=6e4fc0cda26a1197`;
+  const genuine = edit(CLEAR, RECEIPT, receipt());
+  assert.equal(hasPublishedReceipt(genuine), true, 'a genuine Playwright exact receipt is published');
+  assert.deepEqual(assessReviewBody(genuine, []).reasons, [], 'a genuine Playwright exact receipt holds nothing');
+
+  const cases = [
+    ['two passes beside exact', receipt({ tests: { ...passed, pass: 2, exact } })],
+    ['exact naming b.spec.ts under a command naming a.spec.ts', receipt({ tests: { ...passed, exact: ['b.spec.ts', ...exact.slice(1)] } })],
+    ['a fullName its suites and name do not join to', receipt({ tests: { ...passed, exact: ['a.spec.ts', 'saves', 'other saves', 1, 'chromium', ['A'], 'chromium'] } })],
+    ['a project name firefox under --project=chromium', receipt({ tests: { ...passed, exact: [...exact.slice(0, 6), 'firefox'] } })],
+    ['a path reporter in its command', receipt({ argv: command.map((word) => word === '--reporter=list' ? '--reporter=./r.js' : word) })],
+    ['an outcome without an exit code', receipt({ outcome: 'killed by SIGTERM' })],
+  ];
+  for (const [name, line] of cases) {
+    const body = edit(CLEAR, RECEIPT, line);
+    assert.equal(hasPublishedReceipt(body), false, name);
+    assert.deepEqual(assessReviewBody(body, []).reasons, ['check'], name);
+  }
+});
+
 test('#1286 review: an unclosed comment cannot publish a receipt', () => {
   assert.equal(hasPublishedReceipt(`<!--\n${RECEIPT}`), false);
 });
