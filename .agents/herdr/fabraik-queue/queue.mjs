@@ -2298,6 +2298,7 @@ function readMenuAsk(terminal, id, folder) {
   if (ask.kind === 'permission' && !(isNonBlankString(ask.toolName) && isNonBlankString(ask.input))) {
     throw new Error('ask.json holds no tool or input');
   }
+  if (ask.repositoryUnread !== undefined && !isString(ask.repositoryUnread)) throw new Error('ask.json records why its repository was not read as no text');
   if (!isString(ask.repository) && !isString(ask.repositoryUnread)) throw new Error('ask.json records neither its repository nor why it was not read');
   return ask;
 }
@@ -2514,8 +2515,9 @@ function menuRecord(folder, name, max, held = false, allowStagingLink = false) {
 }
 
 // The state of one valid ask `ask` as a menu item, or undefined where it shows nothing. `superseded` is whether a newer ask of
-// its terminal exists. A file that cannot be read is a problem line and the ask shows nothing.
-function menuItem(ask, folder, { superseded, replacement, stuck, terminal, problems }) {
+// its terminal exists. A file that cannot be read is a problem line and the ask shows nothing. A question offering an approving
+// choice carries `approvals`, each such label's `evaluateApproval` refusal or null, read under `home`.
+function menuItem(ask, folder, { home, superseded, replacement, stuck, terminal, problems }) {
   const held = isHeldMenu(ask);
   let answer;
   let words;
@@ -2538,8 +2540,14 @@ function menuItem(ask, folder, { superseded, replacement, stuck, terminal, probl
   const { version } = ask;
   const asked = isObject(version) && isString(version.head) && isString(version.identity) ? { version: { head: version.head, identity: version.identity } }
     : isString(ask.versionUnread) ? { versionUnread: ask.versionUnread } : {};
+  const offered = ask.kind === 'question'
+    ? Object.keys(APPROVAL_LABELS).filter((label) => ask.questions.some((q) => q.options.some((option) => option.label === label))) : [];
+  const approvals = offered.length === 0 ? {} : { approvals: Object.fromEntries(offered.map((label) => {
+    const verdict = evaluateApproval(ask, label, { home });
+    return [label, 'refusal' in verdict ? verdict.refusal : null];
+  })) };
   const item = { category: 'menu', key: `menu:${ask.terminal}/${ask.id}`, terminal: ask.terminal, askId: ask.id, ...menuSubject(ask), ...where, ...asked,
-    kind: ask.kind, toolName: ask.toolName, askedAt: ask.askedAt, ...menuContent(ask),
+    kind: ask.kind, toolName: ask.toolName, askedAt: ask.askedAt, ...menuContent(ask), ...approvals,
     ...(held && { terminalPid: ask.terminalPid, terminalCreatedMs: ask.terminalCreatedMs }), answerable: false };
   const given = { ...item, ...(words !== undefined && { words }) };
   const undelivered = (cause) => ({ ...given, delivery: 'undelivered', cause });
@@ -2614,7 +2622,7 @@ function readMenus(home, terminals) {
       const replacement = held ? heldMenuReplacement(ask, heldHookTimes) : undefined;
       const superseded = held ? replacement === HELD_MENU_NEWER
         : index !== asks.length - 1 || hookTimes.some((askedAt) => askedAt > ask.askedAt);
-      const item = menuItem(ask, join(root, terminal, ask.id), { superseded, replacement, stuck: stuck.length > 0, terminal: live?.get(terminal), problems });
+      const item = menuItem(ask, join(root, terminal, ask.id), { home, superseded, replacement, stuck: stuck.length > 0, terminal: live?.get(terminal), problems });
       if (item !== undefined && (!superseded || /** @type {{ delivery?: string }} */ (item).delivery === 'undelivered')) items.push(item);
     }
   }
@@ -2754,22 +2762,67 @@ const APPROVAL_LABELS = { 'Merge and defer these findings': 'deferral', 'Merge a
 const APPROVAL_LINE = /^Approval covers card ([1-9]\d*), (https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
 const APPROVAL_LINE_KINDS = { review: ['deferral', 'testing-gaps'], 'settings policy': ['settings'] };
 const APPROVAL_WRITERS = { deferral: runReader, settings: runSettings };
+// What each approval kind approves, as its refusals name it.
+const APPROVED = { deferral: 'deferred findings', 'testing-gaps': 'testing gaps', settings: 'a settings change' };
+const DELIVERY_COLLISION = 'an approval is never picked from a question that also offers Yes, deliver, which the panel draws as a delivery: ask the approval alone';
+const UNREAD_PREFIX = "the job's repository could not be read, so the approval has nowhere to be recorded";
 
-// Records the owner's approval the last line `line` of `ask`'s question shows, through the writer of the registered checkout the
-// ask's worktree belongs to: the checkout is found from git's own record of the worktree, matched to the machine record by folder,
-// and must list the worktree on `job/<card>`. It throws why it could not record.
-async function recordApproval({ home, ask, kind, line, shown, writers }) {
-  const [, card, pull, number, commit, , digest] = line;
-  const git = async (...args) => (await execFileAsync('git', args, { cwd: home, timeout: COLLECTOR_TIMEOUT_MS, windowsHide: true })).stdout;
-  const common = (await git('-C', ask.worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir')).trim();
-  const checkout = dirname(common);
-  const { folder, pair } = await readerSource(home, 'answer-menu', checkout, { write: true });
+// The registered checkout `ask`'s worktree belongs to, found from git's own record of the worktree; the checkout must list the
+// worktree on `job/<card>`. It throws why not.
+function approvalWorktree(home, ask, card) {
+  const git = (...args) => {
+    try {
+      return execFileSync('git', args, { cwd: home, encoding: 'utf8', timeout: COLLECTOR_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    } catch {
+      throw new Error(`the job's worktree ${ask.worktree} is no git checkout`);
+    }
+  };
+  const checkout = dirname(git('-C', ask.worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim());
   const where = pathIdentity(ask.worktree);
-  const listed = (await git('-C', checkout, 'worktree', 'list', '--porcelain')).split(/\r?\n\r?\n/).some((block) => {
+  const listed = git('-C', checkout, 'worktree', 'list', '--porcelain').split(/\r?\n\r?\n/).some((block) => {
     const lines = block.split(/\r?\n/);
     return lines.includes(`branch refs/heads/job/${card}`) && lines.some((entry) => entry.startsWith('worktree ') && pathIdentity(entry.slice('worktree '.length)) === where);
   });
   if (!listed) throw new Error(`${ask.worktree} is no worktree of ${checkout} on job/${card}`);
+  return { checkout };
+}
+
+/**
+ * Whether picking the approving option `label` on the question ask `ask` can be recorded under `home`: `{ kind, line, checkout }`,
+ * the approval kind, the match of the question's last line and the registered checkout to record through, or `{ refusal }`, the
+ * one text that says why not. The menu item shows this verdict and `answerMenu` enforces it. Its git reads are synchronous; the
+ * machine record and the writer are checked only when recording, since they need roster processes.
+ */
+export function evaluateApproval(ask, label, { home }) {
+  const kind = APPROVAL_LABELS[label];
+  if (ask.questions.some((q) => q.options.some((option) => option.label === DELIVER_LABEL))) return { refusal: DELIVERY_COLLISION };
+  if (ask.questions.length !== 1) return { refusal: `the approval is asked with ${ask.questions.length} questions; it must be asked alone` };
+  const [{ question, multiSelect }] = ask.questions;
+  if (multiSelect) return { refusal: 'the approval question allows more than one pick' };
+  if (ask.repositoryUnread !== undefined) {
+    return { refusal: redact(ask.repositoryUnread) === ask.repositoryUnread ? `${UNREAD_PREFIX}: ${ask.repositoryUnread}`
+      : `${UNREAD_PREFIX}; its recorded cause looks like it holds a credential, so it is not shown` };
+  }
+  if (question.endsWith('\r\n')) return { refusal: 'the approval line ends in a Windows line break (CRLF)' };
+  if (question.endsWith('\n')) return { refusal: 'the question ends with a line break after its approval line' };
+  // APPROVAL_LINE admits no `\r`, so a carriage return anywhere in the last line fails the match.
+  const line = question.split('\n').at(-1).match(APPROVAL_LINE);
+  if (line === null) return { refusal: 'the question\'s last line is not an "Approval covers card ..." line' };
+  if (!APPROVAL_LINE_KINDS[line[5]].includes(kind)) return { refusal: `the approval line covers a ${line[5]}, which does not approve ${APPROVED[kind]}` };
+  if (line[1] !== ask.card) return { refusal: `the approval line names card ${line[1]}, but this job is card ${ask.card}` };
+  try {
+    return { kind, line, ...approvalWorktree(home, ask, ask.card) };
+  } catch (error) {
+    return { refusal: /** @type {Error} */ (error).message };
+  }
+}
+
+// Records the owner's approval the last line `line` of `ask`'s question shows, through the writer of `checkout`, the registered
+// checkout `approvalWorktree` found for the ask's worktree, matched to the machine record by folder. It throws why it could not
+// record.
+async function recordApproval({ home, kind, line, checkout, shown, writers }) {
+  const [, card, pull, number, commit, , digest] = line;
+  const { folder, pair } = await readerSource(home, 'answer-menu', checkout, { write: true });
   if (kind !== 'settings') {
     // A testing-gaps approval carries the question the owner saw, so the writer compares the disclosed lines it lists.
     const gaps = kind === 'testing-gaps' ? ['--kind=testing-gaps', `--shown=${shown}`] : [];
@@ -2803,12 +2856,12 @@ function publishAnswer(folder, record, refuse) {
  * record's Chief terminal is refused. The seams `readTerminal`, `readProcess`, `now` and `seams` serve `relayChief`.
  *
  * An answer picking an approving option (`APPROVAL_LABELS`) first records the owner's approval through `writers`, then answers.
- * Its checks, in order, all throw synchronously and start no child process: a job (`coordinated`, or `caller` the asking
- * terminal) is refused; a question that also offers Yes, deliver is refused; a Coordinator's settings answer only wakes the
- * job; a panel answer from a Herdr terminal (`caller` set) is refused; then the question must be one single-choice question
- * whose last line shows this card and the same kind of approval, and `covers` must be that line; `shown`, the whole
- * question the pick was made on, must be the question's text, and is required for testing gaps, whose writer compares the
- * lines it lists. Only a pick that records returns a promise, which rejects, with nothing answered, where the write fails.
+ * Its checks, in order, all throw synchronously: a job (`coordinated`, or `caller` the asking terminal) is refused; then
+ * `evaluateApproval` runs once, and its refusal for a question that also offers Yes, deliver throws at once; a Coordinator's
+ * settings answer only wakes the job; a panel answer from a Herdr terminal (`caller` set) is refused; any other
+ * `evaluateApproval` refusal throws with its text; `covers` must be the question's last line; `shown`, the whole question the
+ * pick was made on, must be the question's text, and is required for testing gaps, whose writer compares the lines it lists.
+ * Only a pick that records returns a promise, which rejects, with nothing answered, where the write fails.
  */
 export function answerMenu({ home, terminal, askId, payload, covers, shown, caller = process.env.HC_TERMINAL_ID,
   coordinated = process.env.FABRAIK_COORDINATED_JOB === '1', writers = APPROVAL_WRITERS, readTerminal = hcTerminal,
@@ -2848,20 +2901,18 @@ export function answerMenu({ home, terminal, askId, payload, covers, shown, call
   if (label === undefined) return publishAnswer(folder, record, refuse);
   const kind = APPROVAL_LABELS[label];
   if (coordinated || caller === ask.terminal) throw refuse(`a Herdr job never approves its own ${{ deferral: 'deferred findings', 'testing-gaps': 'testing gaps' }[kind] ?? 'settings change'}: the owner does`);
+  const verdict = evaluateApproval(ask, label, { home });
   // The panel draws a question offering delivery as the delivery, never as the question, so the owner approves only the question he was shown.
-  if (ask.questions.some((q) => q.options.some((option) => option.label === DELIVER_LABEL))) throw refuse('an approval is never picked from a question that also offers Yes, deliver, which the panel draws as a delivery: ask the approval alone');
+  if ('refusal' in verdict && verdict.refusal === DELIVERY_COLLISION) throw refuse(verdict.refusal);
   if (kind === 'settings' && record.by === 'coordinator') return publishAnswer(folder, record, refuse);
   if (record.by === 'panel' && caller !== undefined) throw refuse("a Herdr terminal cannot record the owner's panel answer");
-  const [only] = ask.questions;
-  const line = ask.questions.length === 1 ? only.question.split('\n').at(-1).match(APPROVAL_LINE) : null;
-  if (line === null || only.multiSelect || ask.repositoryUnread !== undefined || !APPROVAL_LINE_KINDS[line[5]].includes(kind) || line[1] !== ask.card) {
-    throw refuse('the question is not one approval question of its card');
-  }
-  const unshown = shown === undefined ? kind === 'testing-gaps' : shown !== only.question;
+  if ('refusal' in verdict) throw refuse(verdict.refusal);
+  const { line, checkout } = verdict;
+  const unshown = shown === undefined ? kind === 'testing-gaps' : shown !== ask.questions[0].question;
   if (covers !== line[0] || unshown) throw refuse('the question changed since you answered it: read it again');
   return (async () => {
     try {
-      await recordApproval({ home, ask, kind, line, shown, writers });
+      await recordApproval({ home, kind, line, checkout, shown, writers });
     } catch (error) {
       throw refuse(`the approval was not recorded, so nothing was answered: ${oneLine(/** @type {Error} */ (error).message)}`);
     }
