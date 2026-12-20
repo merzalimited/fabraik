@@ -66,7 +66,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, testingGapsEligible, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, testingGapsEligible, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -997,7 +997,9 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
   const gaps = kind === 'testing-gaps';
   let description;
   if (gaps) {
-    if (!testingGapsEligible(body, source)) throw new Error(`${source} is not a zero-deferred review with disclosed testing gaps, no fallback and no HTML but whole-line collapsed blocks: an approval cannot cover it`);
+    const conflict = labelLineConflict(body, source);
+    if (conflict !== undefined) throw new Error(conflict);
+    if (!testingGapsEligible(body, source)) throw new Error(`${source} is not one valid review deferring nothing, first in its section, with disclosed testing gaps, no unclosed HTML comment and no fallback or owner skip line: an approval cannot cover it`);
     if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
     const disclosed = [...new Set(disclosedLines(body, source))];
     const asked = disclosedLines(/** @type {string} */ (shown), 'the question shown');

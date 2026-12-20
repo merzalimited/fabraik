@@ -1075,53 +1075,56 @@ const reviewCounts = (fields) => {
   return { rounds, deferred, onRounds, valid: rounds >= 1n && raised === fixed + dismissed + deferred && nested };
 };
 
-// Whether the write-up's Review block is one plain review deferring nothing, read with no review policy: no unclosed HTML
-// comment outside fenced code, exactly one review line in the comment-free reading, the same line in the reading with
-// comments masked, first in its section and outside any collapsed block, with valid counts and deferred=0.
-export const zeroDeferredReview = (body, source) => {
-  if (readable(body).includes('<!--')) return false;
-  const literal = literalEvidence(body);
-  const { reviewLine, fields } = reviewFields(sectionLines(readable(body), 'Review', source) ?? []);
-  const literalLines = sectionLines(literal, 'Review', source) ?? [];
-  const shown = reviewFields(literalLines);
-  if (!fields || !shown.fields || shown.reviewLine !== reviewLine) return false;
-  const counts = reviewCounts(fields);
-  return counts.valid && counts.deferred === 0n && literalLines.find((line) => line.trim() !== '') === reviewLine
-    && detailsBalancedBefore(literal, 'Review', reviewLine);
-};
+const LINE_BREAK = /\r\n|[\n\r\p{Zl}\p{Zp}]/u;
+const LABEL_START = /^\p{Default_Ignorable_Code_Point}*(Review|Failed|Untested):/u;
+const READ_LABEL = /^(?:Review: |Failed:|Untested:)/;
 
-// The template's collapsed-block tags, each a whole line.
-const COLLAPSED_BLOCK_LINE = /^(?:<details>|<\/details>|<summary>[^<>]*<\/summary>)$/;
-
-// Whether the write-up's only HTML is the template's collapsed blocks: each tag a whole line followed by a blank line,
-// another tag or the end, as the template keeps them, so no example under a tag reads as fenced code while the renderer
-// reads it as HTML; outside fenced code with closed comments masked, no other `<` before a letter, `/`, `!` or `?`, a code
-// span's included; and the blocks closed in order with no line starting `## ` inside one, so every section heading, the
-// Review heading over its first-line review line included, stands outside them.
-const collapsedBlocksOnly = (body) => {
-  const raw = body.split(/\r?\n/);
-  if (raw.some((line, at) => COLLAPSED_BLOCK_LINE.test(line.trimEnd()) && at + 1 < raw.length
-    && raw[at + 1].trim() !== '' && !COLLAPSED_BLOCK_LINE.test(raw[at + 1].trimEnd()))) return false;
-  let depth = 0;
-  for (const line of literalEvidence(body).split('\n')) {
-    const tag = line.trimEnd();
-    if (COLLAPSED_BLOCK_LINE.test(tag)) depth += tag === '<details>' ? 1 : tag === '</details>' ? -1 : 0;
-    else if (/<[A-Za-z/!?]/.test(line) || (depth > 0 && line.startsWith('## '))) return false;
-    if (depth < 0) return false;
-  }
-  return depth === 0;
-};
-
-// Whether the owner's approval of testing gaps can cover the write-up: a settled zeroDeferredReview whose HTML is only the
-// template's collapsed blocks (collapsedBlocksOnly), with no fallback declaration or Greptile owner skip on any readable
-// line of the whole write-up, at any tier, and with both its Failed and Untested labels and at least one disclosed line,
-// none of them blank.
-export const testingGapsEligible = (body, source) => {
-  if (!zeroDeferredReview(body, source) || !collapsedBlocksOnly(body)) return false;
+// The refusal naming where the write-up's label lines read differently, or undefined where they agree: the raw lines,
+// split at every line break, that begin with a Review, Failed or Untested label must equal in order the label lines of the
+// guard's reading (readable), and that reading split at every line break, as the assessor's multiline reading sees it,
+// may show no more. It names the first that differs by its label and its number counting every line break, never its
+// text, which can carry a secret: a raw line where it stands, and a line only the guard reads at the first raw line after
+// the last agreeing one that ends with it. Plain text shows no default-ignorable character, so one before a label still
+// begins the line.
+export const labelLineConflict = (body, source) => {
+  const refusal = (label, place) => `${source} shows the ${label} label ${place}, counting every line break, differently in its plain text and the guard's reading: rewrite that line`;
+  const raw = body.split(LINE_BREAK);
+  const plain = raw.flatMap((line, at) => (LABEL_START.test(line) ? [{ line, number: at + 1 }] : []));
   const text = readable(body);
-  const declared = text.split('\n').some((line) => line.trim() === GREPTILE_OWNER_SKIP || line.trimStart().startsWith('Primary review fallback:'));
+  const read = text.split('\n').filter((line) => READ_LABEL.test(line));
+  const separated = text.split(LINE_BREAK).filter((line) => READ_LABEL.test(line));
+  const differs = plain.findIndex(({ line }, at) => line !== read[at]);
+  if (differs !== -1) return refusal(/** @type {RegExpExecArray} */ (LABEL_START.exec(plain[differs].line))[1], `at line ${plain[differs].number}`);
+  const shown = read.length > plain.length ? read : separated;
+  const at = read.length > plain.length ? plain.length : separated.findIndex((line, index) => line !== read[index]);
+  if (at === -1) return undefined;
+  const after = plain[at - 1]?.number ?? 0;
+  const found = raw.findIndex((line, index) => index >= after && line.endsWith(shown[at]));
+  return refusal(shown[at].slice(0, shown[at].indexOf(':')), found === -1 ? `after line ${after}` : `at line ${found + 1}`);
+};
+
+// Whether the write-up's Review block is one plain review deferring nothing, read with no review policy: exactly one
+// review line in the guard's reading, in its Review section, with valid counts and deferred=0.
+const zeroDeferredReview = (body, source) => {
+  const text = readable(body);
+  const { fields } = reviewFields(sectionLines(text, 'Review', source) ?? []);
+  if (!fields || text.split('\n').filter((line) => line.startsWith('Review: ')).length !== 1) return false;
+  const counts = reviewCounts(fields);
+  return counts.valid && counts.deferred === 0n;
+};
+
+// Whether the owner's approval of testing gaps can cover the write-up: no unclosed HTML comment anywhere, as the verdict
+// and the published receipt read it, no label line read differently (labelLineConflict), a settled zeroDeferredReview
+// whose review line is first in its section, no fallback declaration or Greptile owner skip anywhere in the raw
+// write-up, comments and fenced code included, at any tier, and both its Failed and Untested labels with at least one
+// disclosed line, none of them blank.
+export const testingGapsEligible = (body, source) => {
+  if (hasUnclosedHtmlComment(body) || labelLineConflict(body, source) !== undefined || !zeroDeferredReview(body, source)) return false;
+  const text = readable(body);
+  const reviewFirst = (sectionLines(text, 'Review', source) ?? []).find((line) => line.trim() !== '')?.startsWith('Review: ') === true;
+  const declared = body.includes(GREPTILE_OWNER_SKIP) || body.includes('Primary review fallback:');
   const disclosed = disclosedLines(body, source);
-  return !declared && reviewSettled(text, source).settled && /^Failed:/m.test(text) && /^Untested:/m.test(text)
+  return !declared && reviewSettled(text, source).settled && reviewFirst && /^Failed:/m.test(text) && /^Untested:/m.test(text)
     && disclosed.length > 0 && disclosed.every((line) => !blankValue(line.slice(line.indexOf(':') + 1)));
 };
 
@@ -1278,11 +1281,7 @@ export function waitReasons(body, screenshots, source = SAVED_WRITE_UP) {
 /** @param {ReviewAssessment} options */
 export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, options = {}) {
   const { signOffFallback, head, beforeReady, claudeReviewFallback, autoReviewFallback, deferralApproval } = options;
-  // An approval of testing gaps reads comments outside fenced code, as testingGapsEligible does; every other reading refuses an
-  // unclosed comment anywhere.
-  if (deferralApproval?.count === 0n ? readable(body).includes('<!--') : hasUnclosedHtmlComment(body)) {
-    throw new Error(`${source} has an unclosed HTML comment`);
-  }
+  if (hasUnclosedHtmlComment(body)) throw new Error(`${source} has an unclosed HTML comment`);
   const text = readable(body);
   const failed = lineValues(text, 'Failed', source);
   const untested = lineValues(text, 'Untested', source);
@@ -1644,9 +1643,9 @@ function readPinnedPull(number, origin, exec) {
 // The guard keeps a run session's publish in its own checkout and origin and its push on its own branch, and refuses a
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
 // push also need the head its review named, its merge of owner-deferred findings the owner's approval at HEAD or carried
-// to it (deferralApprovalFor) of that review and its disclosed Failed and Untested lines, its merge deferring nothing a
-// valid Review block, the owner's approval of testing gaps at HEAD for any disclosed line and none at HEAD for clear
-// bodies, its merge no Untested line reading run-before-merge, and its
+// to it (deferralApprovalFor) of that review and its disclosed Failed and Untested lines, its merge deferring nothing its
+// label lines read as plain text shows them and a valid Review block, the owner's approval of testing gaps at HEAD for
+// any disclosed line and none at HEAD for clear bodies, its merge no Untested line reading run-before-merge, and its
 // ready and merge of a settings change past Tier 2 the owner's approval at HEAD (pullSettingsRefusal judges every other
 // session's). `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
 // `repository`, the owner/name a home ready or merge names, gh acts on that repository and `cwd`'s origin must be it.
@@ -1801,12 +1800,14 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
       // A merge of owner-deferred findings needs both bodies' Failed and Untested lines and the owner's approval of the
       // exact review and disclosed lines each body carries, at HEAD or carried to it for the identical change in this
       // pull request, and no merge passes where every body leaves a Failed or Untested line blank; a blank in one body
-      // alone fails the approval, which both bodies must match. A merge deferring nothing needs each body's Review block
-      // to be one plain review deferring nothing; its disclosed lines need the owner's approval of testing gaps at HEAD
-      // naming this pull request, and clear bodies refuse an approval of testing gaps left at HEAD, which no longer
-      // matches them. The run-before-merge sentinel never merges, approved or not.
+      // alone fails the approval, which both bodies must match. A merge deferring nothing needs each body's raw Review,
+      // Failed and Untested lines to read as the guard reads them, naming the first that differs by its place, and its
+      // Review block to be one plain review deferring nothing; its disclosed lines need the owner's approval of testing
+      // gaps at HEAD naming this pull request, and clear bodies refuse an approval of testing gaps left at HEAD, which no
+      // longer matches them. The run-before-merge sentinel never merges, approved or not.
       const bodies = [[SAVED_WRITE_UP, saved], [publishedSource, publishedText]];
       if (kind === 'merge') {
+        const conflict = bodies.map(([source, body]) => labelLineConflict(body, source)).find((refusal) => refusal !== undefined);
         if (bodies.some(([source, body]) => deferredFindings(readable(body), source) > 0n)) {
           try {
             for (const [source, body] of bodies) ['Failed', 'Untested'].forEach((label) => lineValues(readable(body), label, source));
@@ -1820,8 +1821,10 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
           if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
             return refuse("merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD");
           }
+        } else if (conflict) {
+          return refuse(`merges nothing while ${conflict}`);
         } else if (!bodies.every(([source, body]) => zeroDeferredReview(body, source))) {
-          return refuse('merges nothing while a Review block it must judge is unreadable, hidden, unbalanced or unsettled');
+          return refuse('merges nothing while a Review block it must judge is unreadable, unbalanced or unsettled');
         } else if (bodies.some(([source, body]) => disclosedLines(body, source).length > 0)) {
           const approval = deferralApprovalFor(localHead, card, number, { git: runners.git, exec: runners.exec, repository: origin });
           if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
