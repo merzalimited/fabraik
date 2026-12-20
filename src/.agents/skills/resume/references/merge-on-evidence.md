@@ -108,9 +108,10 @@ project, whose merge was judged under its Home's settings: there a merge with no
 established hold that applies on every route keeps its outcome. An otherwise eligible published sign-off fallback
 reads `unread` when the report cannot establish both matching saved proof and the reviewed pull request head at delivery.
 
-`Untested:` names only the checks that will not have run when the pull request
-merges: a check the repository's testing strategy records the required `test` check as running is left out, and any
-other check not run is named there; its `check` hold is as above. A write-up missing its `Failed:` line, its `Untested:` line, an
+`Untested:` names each applicable check with no result for the merging head under
+[Receipt reuse](deliver.md#receipt-reuse), except one the required `test` check runs; a test the testing strategy
+lets skip on a platform lacking the facility it tests goes once under `## Not done` instead. A write-up missing its
+`Failed:` line, its `Untested:` line, an
 `Undo:` line reading `easy` or `hard`, or its `## Not done` section, or one giving `## Review` or `## Not done` twice,
 is unreadable, never clear.
 

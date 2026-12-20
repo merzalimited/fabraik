@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "94a889b3006cd061240e81fee29cd9476f449635fe6a92c996ff405a37e9a70a"
+      "sha256": "cf75988a46395c3b90bf3e273681f20a33051c0c5d4c266eb5e713a5881d52ed"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -383,7 +383,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "38e43621bbf495e4bef425a28e77c89f0bb012c08ee14b212e8de86e04dfde98"
+      "sha256": "a76da0bd5f5b243b79b71a001fb259c7ade7a1243bc82d2703b002841c223759"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "94a889b3006cd061240e81fee29cd9476f449635fe6a92c996ff405a37e9a70a"
+      "sha256": "cf75988a46395c3b90bf3e273681f20a33051c0c5d4c266eb5e713a5881d52ed"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
@@ -1055,7 +1055,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "38e43621bbf495e4bef425a28e77c89f0bb012c08ee14b212e8de86e04dfde98"
+      "sha256": "a76da0bd5f5b243b79b71a001fb259c7ade7a1243bc82d2703b002841c223759"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
@@ -1242,7 +1242,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "00d12c34e2c71a070274f47017bb645fcd3a3326f06682233c93052e27b0cb73"
+      "sha256": "b64e2b04ec7b5d2901b8a54118c8597f97ceecac53dbf7977a5f1951021b6659"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",

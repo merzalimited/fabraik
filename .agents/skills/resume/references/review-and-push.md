@@ -225,10 +225,11 @@ that block as saved, with any screenshot inline, then blocks 6 and 7.
    Copy that sentence verbatim into this block. Keep the structured fallback line only in its declaration slot.
    Where nothing else fills this block, write `Nothing`.
 4. **Risk:** the `Undo:` and `Reach:` lines whole, with any sentence that follows them.
-5. **Checks:** the Evidence's `Passed:`, `Failed:` and `Untested:` lines whole. `Untested:` names only the checks that
-   will not have run when the pull request merges, as the `check` contract in
-   [merge-on-evidence.md](merge-on-evidence.md) says. For a declared check, name the pending check in plain
-   language and mirror the summaries as [Run before merge](merge-on-evidence.md#run-before-merge) says.
+5. **Checks:** the Evidence's `Passed:`, `Failed:` and `Untested:` lines whole. `Untested:` names only applicable
+   checks with no result for the merging head, and Not done each test the testing strategy lets skip on a platform
+   lacking the facility it tests, as the `check` contract in [merge-on-evidence.md](merge-on-evidence.md) says. For a
+   declared check, name the pending check in plain language and mirror the summaries as
+   [Run before merge](merge-on-evidence.md#run-before-merge) says.
 6. **Full write-up:** the saved `body.md`'s path, or the pull request's address only where that pull request's body
    already is the saved write-up, that the owner can ask to see it here, and the log's path or link.
 7. **The question,** which asks for a yes, the change the owner wants, or a no, and says the answer goes to the session
