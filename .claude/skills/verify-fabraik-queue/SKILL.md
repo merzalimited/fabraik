@@ -28,8 +28,12 @@ only once its `/proc/<pid>/environ` holds `XDG_RUNTIME_DIR=$P`.
    control socket at `$HERDR_APP_HOME/herdr-app.sock`, and Linux refuses a socket path over about 108 bytes, so a home
    under the job worktree leaves the window with no socket and `status` fails with "path must be shorter than
    SUN_LEN".
-4. Write the private environment to a throwaway `$R/env.sh` and source it for every later command:
+4. Write the private environment to a throwaway `$R/env.sh` and source it in bash for every later command, since
+   `compgen` below is a bash builtin:
    - `unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE DISPLAY WAYLAND_DISPLAY SWAYSOCK`;
+   - `unset FABRAIK_COORDINATED_JOB FABRAIK_COORDINATED_COORDINATOR FABRAIK_WORKFLOW_ROOT $(compgen -e PRE_APPROVED_RUN_)`,
+     so a drive started from a coordinated job or a pre-approved run reaches the panel as the owner's panel, which
+     would otherwise refuse every approval press as the job's own pick;
    - `HC_SESSION=<run>`, `XDG_RUNTIME_DIR=$P`, `XDG_STATE_HOME=$P/state`, where the core keeps its state, and
      `HERDR_APP_HOME=$P/home`;
    - once the compositor is up, `WAYLAND_DISPLAY=$P/wayland-1` and `SWAYSOCK=$P/sway-ipc.<uid>.<pid>.sock`, both
