@@ -1003,7 +1003,7 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
     if (askedConflict !== undefined) throw new Error(askedConflict);
     if (!testingGapsEligible(body, source)) throw new Error(`${source} is not one valid review deferring nothing, first in its section, with disclosed testing gaps, no unclosed HTML comment and no fallback or owner skip line: an approval cannot cover it`);
     if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
-    const disclosed = [...new Set(disclosedLines(body, source).map(trimLineEnd))];
+    const disclosed = [...new Set(disclosedLines(body, source))].map(trimLineEnd);
     const asked = disclosedLines(/** @type {string} */ (shown), 'the question shown').map(trimLineEnd);
     if (asked.length !== disclosed.length || asked.some((line, at) => line !== disclosed[at])) {
       throw new Error(`the question shown lists other Failed and Untested lines than ${source}: ask the owner about its current lines`);

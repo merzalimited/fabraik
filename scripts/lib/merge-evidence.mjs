@@ -695,8 +695,10 @@ export const disclosedLines = (body, source) => {
 // Whether GitHub could read `line` as holding a link or footnote definition's `]:`: after any block quote or list
 // markers and indentation it opens a label with `[`, or a `]:` closes a label begun on an earlier line, so no unescaped
 // `[` precedes it. A definition's label opens its paragraph and holds no unescaped `[`, so prose such as `arr[0]: T` passes.
+// A carriage return is refused, since GitHub could read it as a line ending that starts a definition.
 const couldDefine = (line) => {
   if (!line.includes(']:')) return false;
+  if (line.includes('\r')) return true;
   if (/^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*\[/.test(line)) return true;
   for (let at = 0; at < line.length; at += 1) {
     if (line[at] === '\\') at += 1;
@@ -709,12 +711,13 @@ const couldDefine = (line) => {
 // Whether GitHub is sure to read each of `blocks` in `lines` as code. Every unsure case reads as false: a carriage
 // return or byte order mark it splits or reads otherwise, a line opening an HTML block it keeps raw across blank lines,
 // a fence indented or with a backtick in a backtick opening's info string, a fence opened under a `<` line since the
-// last empty line, which could put it inside an HTML block, a fence run outside the blocks, or a `$$` line.
+// last blank line, which could put it inside an HTML block, a fence run outside the blocks, or a `$$` line indented by
+// up to three spaces.
 const fencesSurelyCode = (lines, blocks) => !lines.some((line) => /[\r\uFEFF]/.test(line)
     || /^ {0,3}(?:<[!?]|<(?:pre|script|style|textarea)(?:\W|$))/i.test(line)
-    || line.startsWith('$$'))
+    || /^ {0,3}\$\$/.test(line))
   && blocks.every(([opening]) => /^(?:`{3,}[^`]*|~{3,}.*)$/.test(lines[opening])
-    && !lines.slice(lines.lastIndexOf('', opening) + 1, opening).some((line) => /^ {0,3}</.test(line)))
+    && !lines.slice(lines.slice(0, opening).findLastIndex((line) => /^[ \t]*$/.test(line)) + 1, opening).some((line) => /^ {0,3}</.test(line)))
   && lines.every((line, at) => !/`{3}|~{3}/.test(line) || withinBlocks(blocks, at));
 
 // A line without its trailing ASCII spaces and tabs, the one difference a review fingerprint ignores.
