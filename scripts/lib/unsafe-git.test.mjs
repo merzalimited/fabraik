@@ -2557,8 +2557,9 @@ test('967 a Herdr publication needs the head its review named', (t) => {
 // new behaviour: a Herdr job, under either mark, merges a write-up that defers findings to the owner only where the
 // owner's approval at HEAD, the commit status `fabraik/owner-deferral`, names the deferred count and the review
 // fingerprint of both the saved write-up and the published body: the SHA-256 of each one's disclosed Failed and Untested
-// lines and its text from its one `## Review` line through its end, computed here over those literal lines and the
-// suffix the fixture ends with. A missing approval, one on another head, a published review or disclosed line that
+// lines and its text from its one `## Review` line through its last non-empty line, each line followed by a line feed,
+// computed here over those literal lines and the suffix the fixture ends with. A missing approval, one on another head,
+// a published review or disclosed line that
 // differs from the approved one, and an unreadable status reply each refuse; marking ready reads no status, and a merge
 // deferring nothing reads the status at HEAD, so a disclosed line in bodies deferring nothing is refused after that read
 // where no approval of testing gaps covers it. A merge refuses, before any status read, a deferring body missing its
@@ -2655,7 +2656,8 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
 // Failed or Untested line only where each carries one plain settled Review line and the owner's acceptance at HEAD, the
 // status `fabraik/owner-deferral` reading `Owner accepted disclosed testing gaps at review <fingerprint>` and naming
 // pull request 12, covers both: the SHA-256 of each one's disclosed lines and its text from its one `## Review` line
-// through its end, computed here over those literal lines and the suffix. A raw label line the guard reads differently
+// through its last non-empty line, each line followed by a line feed, computed here over those literal lines and the
+// suffix. A raw label line the guard reads differently
 // refuses naming its label and line number, never its text, and a Review line the guard cannot read, leaves unbalanced or
 // unsettled refuses, before any approval counts; a clear body's Review line may follow prose, and a disclosing body's
 // Review line not first in its section takes no acceptance, a fallback-declared review or a blank or missing label takes

@@ -6697,8 +6697,9 @@ test('ANTI-REGRESSION: bound Herdr jobs submit two checked queue entries without
 
 // new behaviour: a bound Herdr job whose write-up defers one finding to the owner submits its queue entry only where the
 // owner's approval at its head, the commit status `fabraik/owner-deferral`, names that count and the review fingerprint:
-// the SHA-256 of the write-up from its one `## Review` line through its end, computed here over the literal suffix
-// both the saved write-up and the published body end with. An entry without it is refused before any enqueue. The
+// the SHA-256 of the write-up from its one `## Review` line through its last non-empty line, each line followed by a
+// line feed, computed here over the literal suffix both the saved write-up and the published body end with. An entry
+// without it is refused before any enqueue. The
 // expected outcomes come from card #213's acceptance criteria 1 and 2.
 test("213 a bound Herdr job's queue submit enqueues an owner-approved deferral and refuses an unapproved one", async (t) => {
   if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);

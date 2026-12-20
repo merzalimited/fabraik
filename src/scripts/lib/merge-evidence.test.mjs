@@ -423,11 +423,12 @@ function deferralFixture(t) {
 // outside Herdr mode, which reads no status.
 test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under check until the owner's approval at HEAD covers that exact review", (t) => {
   const { head, held, calls } = deferralFixture(t);
-  // new behaviour: the fingerprint is the SHA-256 of the write-up from its one `## Review` line through its end.
-  // `covers` checks the write-up ends with the literal suffix the oracle hashes before comparing the digest with it.
+  // new behaviour: the fingerprint is the SHA-256 of the write-up from its one `## Review` line through its last non-empty
+  // line, each line followed by a line feed. `covers` checks the write-up ends with the literal suffix, then compares the
+  // digest with the one over that suffix with its ending empty lines dropped.
   const covers = (body, section, label) => {
     assert.ok(body.endsWith(REVIEW_OF(section)), `${label}: the write-up ends with its Review section`);
-    assert.equal(reviewFingerprint(body, 'the saved write-up'), fingerprint(REVIEW_OF(section)), label);
+    assert.equal(reviewFingerprint(body, 'the saved write-up'), fingerprint(REVIEW_OF(section).replace(/\n+$/, '\n')), label);
   };
   covers(DEFERRED, DEFERRED_SECTION, 'the fingerprint covers the body from its ## Review line through its end');
   const approved = { [head]: statusReply(head, [CI_STATUS, deferralStatus(approvalOf(1, REVIEW_OF(DEFERRED_SECTION)))]) };
