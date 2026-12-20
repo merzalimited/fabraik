@@ -104,6 +104,8 @@ const DELIVER_APPROVE = "Yes, deliver";
 const DELIVER_CHIP = "Awaiting your yes";
 const MENU_LABELS = { permission: ["Allow once", "Deny"], plan: ["Approve plan", "Keep planning"] };
 const APPROVING = [DELIVER_APPROVE, "Allow once", "Approve plan"];
+// The testing-gaps approving option repeats queue.mjs's APPROVAL_LABELS.
+const ACCEPT_GAPS = "Merge and accept these testing gaps";
 const MENU_PLACEHOLDER = "Or type your own answer";
 const MENU_SEND_ALL = "Send answers";
 const MENU_SEVERAL = "You may pick more than one";
@@ -2952,7 +2954,8 @@ export default class Queue extends View {
 
   // Sends one answer covering every question of the waiting menu `item` through `queue.mjs answer-menu`, which checks it and
   // writes it for the job's hook; nothing is typed into the job's terminal. A question whose last line begins `Approval covers `
-  // sends that line as `--covers=<line>`, so the pick is bound to what was drawn.
+  // sends that line as `--covers=<line>`, so the pick is bound to what was drawn; a pick accepting testing gaps also sends the
+  // whole drawn question as `--shown=<question>`, since its writer compares the lines it lists.
   sendMenu(item, entries, label, cx) {
     if (entries.some((entry) => Object.keys(entry).length === 0)) {
       this.failures.set(item.key, `${label} failed: choose or type an answer for every question`);
@@ -2961,8 +2964,9 @@ export default class Queue extends View {
     }
     const form = menuForm(item);
     const last = form.length === 1 ? form[0].question.split("\n").at(-1) : "";
-    this.press(item, label, ["answer-menu", item.terminal, item.askId, "--answer", JSON.stringify(menuAnswer(item, entries)),
-      ...(last.startsWith("Approval covers ") ? [`--covers=${last}`] : [])], null, cx);
+    const approval = last.startsWith("Approval covers ")
+      ? [`--covers=${last}`, ...(entries[0].choices?.includes(ACCEPT_GAPS) ? [`--shown=${form[0].question}`] : [])] : [];
+    this.press(item, label, ["answer-menu", item.terminal, item.askId, "--answer", JSON.stringify(menuAnswer(item, entries)), ...approval], null, cx);
   }
 
   // Picks or drops `label` for question `q`: a single-select question keeps one pick and clears its typed text.

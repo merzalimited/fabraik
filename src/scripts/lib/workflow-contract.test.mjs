@@ -607,8 +607,8 @@ function guardFixture(t, runtime, branch, folder = 'repo') {
 // run start, and no open pull request from its branch.
 // Appends each call's argument list to a log. Given `pull`, { head, base, body }, it also answers the reads of open pull
 // request 12 of job/7, ready from `head` into main at `base` with no merge queue or auto-merge, as the plain view and as
-// the exact publication path's pinned read beside the card, and of main's one required check, `test`, passed; and
-// `comments` follow the claim on the card.
+// the exact publication path's pinned read beside the card, of main's one required check, `test`, passed, and of a
+// commit status holding no status; and `comments` follow the claim on the card.
 /**
  * @param {string} dir
  * @param {{ pull?: { head: string, base: string, body: string }, comments?: string[], labels?: string[] }} [options]
@@ -658,6 +658,9 @@ if (args[0] === 'repo' && args[1] === 'view') {
   console.log('[]');
 } else if (${JSON.stringify(Boolean(pull))} && Object.hasOwn(${JSON.stringify(requiredChecks)}, args.join(' '))) {
   console.log(JSON.stringify(${JSON.stringify(requiredChecks)}[args.join(' ')]));
+} else if (${JSON.stringify(Boolean(pull))} && args[0] === 'api' && args.length === 2 && args[1].startsWith('repos/o/fixture/commits/')
+  && args[1].endsWith('/status?per_page=100')) {
+  console.log(JSON.stringify({ sha: args[1].split('/')[4], total_count: 0, statuses: [] }));
 } else if (args[0] === 'pr' && args[1] === 'view' && ${JSON.stringify(Boolean(pull))}) {
   console.log(JSON.stringify(args.includes('body') ? { body: ${JSON.stringify(pull?.body)} } : {
     state: 'OPEN', headRefName: 'job/7', baseRefName: 'main', headRepository: { id: ${JSON.stringify(repository.id)} },

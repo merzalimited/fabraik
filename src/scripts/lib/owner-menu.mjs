@@ -51,8 +51,9 @@ import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
 /** @typedef {import('./board-claim.mjs').HerdrCommand} HerdrCommand */
 
 export const APPROVE_LABEL = 'Yes, deliver';
-// The approving options of a deferral and of a settings question; an ask offering either records its product checkout.
+// The approving options of a deferral, of testing gaps and of a settings question; an ask offering any records its product checkout.
 const DEFER_LABEL = 'Merge and defer these findings';
+const GAPS_LABEL = 'Merge and accept these testing gaps';
 const SETTINGS_LABEL = 'Approve this settings change';
 
 // The choices of a permission prompt and of a plan, approving choice first.
@@ -97,7 +98,7 @@ const LEGACY_CHECKPOINTS = {
   'B trade-off': ['Option A', 'Option B'],
 };
 const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
-const OWNER_ONLY_LABELS = [APPROVE_LABEL, DEFER_LABEL, SETTINGS_LABEL, 'I removed the marker'];
+const OWNER_ONLY_LABELS = [APPROVE_LABEL, DEFER_LABEL, GAPS_LABEL, SETTINGS_LABEL, 'I removed the marker'];
 const RATIONALE_MAX = 300;
 // The ordinary decisions Chief may make for one job, its main checkout and card, in one window, an extra pass not one of
 // them; CHIEF_DECISION_CAP in .agents/herdr/fabraik-queue/queue.mjs.
@@ -299,7 +300,7 @@ async function awaitAnswer(input, context) {
   const deliver = !coordinator && kind === 'question' ? deliverQuestion(toolInput.questions) : undefined;
   // A checkpoint Chief may answer, or a question offering an approval, records its job's own checkout, as a deliver menu does.
   const checkpoint = !coordinator && kind === 'question' && toolInput.questions.some((q) => q.header === EXTRA_PASS || CHIEF_KINDS.includes(q.header)
-    || q.options.some((option) => option.label === DEFER_LABEL || option.label === SETTINGS_LABEL));
+    || q.options.some((option) => [DEFER_LABEL, GAPS_LABEL, SETTINGS_LABEL].includes(option.label)));
   if (deliver?.cause) version = { versionUnread: deliver.cause };
   else if (deliver || checkpoint) {
     // Where deliverCheckout throws, the product checkout the ask belongs to is unknown, so its repository is unread too.

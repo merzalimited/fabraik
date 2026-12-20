@@ -2743,41 +2743,23 @@ if (reply === undefined) {
 } else process.stdout.write(reply);
 `;
 
-// new behaviour: the owner's approval of a job's deferred findings is the commit status `fabraik/owner-deferral` that
-// `approve-deferral` writes on the pull request head he was shown, its description naming the deferred count and the
-// review fingerprint: the SHA-256 of the published body from its one `## Review` line through its end, computed here
-// over the literal suffix the fixture ends with. A stale head, a fingerprint that differs, a write-up deferring nothing
-// and one with a second `## Review` line each exit 1 writing nothing; a repeat whose approval is already the latest
-// writes nothing; a malformed argument exits 2 before any read. The expected outcomes come from card #213's acceptance criteria 1 and 2 and the owner's answer that
-// the approval stamps the exact commit and review he was shown. The fixture fixes the pull request read as the
-// repository's open-branch read, `gh pr list --repo <repository> --head job/<card> --state open`.
-test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the exact head and review he was shown", async (t) => {
+// The fake `gh` of DEFERRAL_GH installed for test `t`, the pull request head and URL it answers for card 7, a status
+// that is not the owner's approval, and `run`, which enters `args` with a pull request of `body` and the head's `statuses`
+// on `base` and reports the exit code, output, the number of calls and each status write as its endpoint and fields.
+function deferralHarness(t) {
   const fake = installFakeGh('owner-queue-deferral-', DEFERRAL_GH);
   t.after(() => fake.cleanup());
   const HEAD = 'd'.repeat(40);
-  const STALE = 'e'.repeat(40);
-  const reviewSection = (review) => ['', review, '', '<details>', '<summary>Review findings</summary>', '',
-    '- The retry message names no cause; deferred to #214.', '', '</details>', ''].join('\n');
-  const deferredSection = reviewSection('Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1');
-  const settledSection = reviewSection('Review: tier=code rounds=1 raised=1 fixed=1 dismissed=0 deferred=0');
-  // The fingerprint of a body that ends with `## Review` and then `section`, as `bodyWith` writes it.
-  const fingerprintOf = (section) => createHash('sha256').update(`## Review\n${section}`).digest('hex');
-  const bodyWith = (section) => `## Summary\n\nCard 7 ships the retry.\n\n## Review\n${section}`;
-  // A second `## Review` line inside a fence after the findings, so the body's readers see one Review section.
-  const fencedSecondSection = `${deferredSection}\n\`\`\`text\n## Review\n\`\`\`\n`;
-  const description = `Owner approved 1 deferred finding at review ${fingerprintOf(deferredSection)}`;
-  const otherStatus = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
   const PULL_URL = `https://github.com/${BOARD_SLUG}/pull/913`;
-  const approvalStatus = { context: 'fabraik/owner-deferral', state: 'success', description, target_url: PULL_URL };
-  const olderApprovalStatus = { ...approvalStatus, target_url: null };
+  const otherStatus = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
   const FIELD_FLAGS = ['-f', '-F', '--field', '--raw-field'];
   // A status write as its endpoint and the fields it sends, whatever flags order it.
   const statusWrite = (args) => ({
     endpoint: args.find((arg) => arg.startsWith('repos/')),
     fields: Object.fromEntries(args.flatMap((arg, at) => (FIELD_FLAGS.includes(args[at - 1]) ? [arg.split(/=(.*)/s, 2)] : []))),
   });
-  /** @param {string[]} args @param {{ body?: string, statuses?: object[], base?: string }} [fixture] */
-  const run = async (args, { body = bodyWith(deferredSection), statuses = [otherStatus], base = 'main' } = {}) => {
+  /** @param {string[]} args @param {{ body: string, statuses?: object[], base?: string }} fixture */
+  const run = async (args, { body, statuses = [otherStatus], base = 'main' }) => {
     const calls = fake.newCallsFile();
     const pull = {
       number: 913, url: PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false,
@@ -2800,6 +2782,34 @@ test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the
       }
     }
   };
+  return { HEAD, PULL_URL, otherStatus, run };
+}
+
+// new behaviour: the owner's approval of a job's deferred findings is the commit status `fabraik/owner-deferral` that
+// `approve-deferral` writes on the pull request head he was shown, its description naming the deferred count and the
+// review fingerprint: the SHA-256 of the published body from its one `## Review` line through its end, computed here
+// over the literal suffix the fixture ends with. A stale head, a fingerprint that differs, a write-up deferring nothing
+// that discloses no testing gap, and one with a second `## Review` line each exit 1 writing nothing; a repeat whose
+// approval is already the latest writes nothing; a malformed argument exits 2 before any read. The expected outcomes come from card #213's acceptance criteria 1 and 2 and the owner's answer that
+// the approval stamps the exact commit and review he was shown. The fixture fixes the pull request read as the
+// repository's open-branch read, `gh pr list --repo <repository> --head job/<card> --state open`.
+test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the exact head and review he was shown", async (t) => {
+  const { HEAD, PULL_URL, otherStatus, run: runHarness } = deferralHarness(t);
+  const STALE = 'e'.repeat(40);
+  const reviewSection = (review) => ['', review, '', '<details>', '<summary>Review findings</summary>', '',
+    '- The retry message names no cause; deferred to #214.', '', '</details>', ''].join('\n');
+  const deferredSection = reviewSection('Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1');
+  const settledSection = reviewSection('Review: tier=code rounds=1 raised=1 fixed=1 dismissed=0 deferred=0');
+  // The fingerprint of a body that ends with `## Review` and then `section`, as `bodyWith` writes it.
+  const fingerprintOf = (section) => createHash('sha256').update(`## Review\n${section}`).digest('hex');
+  const bodyWith = (section) => `## Summary\n\nCard 7 ships the retry.\n\n## Review\n${section}`;
+  // A second `## Review` line inside a fence after the findings, so the body's readers see one Review section.
+  const fencedSecondSection = `${deferredSection}\n\`\`\`text\n## Review\n\`\`\`\n`;
+  const description = `Owner approved 1 deferred finding at review ${fingerprintOf(deferredSection)}`;
+  const approvalStatus = { context: 'fabraik/owner-deferral', state: 'success', description, target_url: PULL_URL };
+  const olderApprovalStatus = { ...approvalStatus, target_url: null };
+  /** @param {string[]} args @param {{ body?: string, statuses?: object[], base?: string }} [fixture] */
+  const run = (args, fixture) => runHarness(args, { body: bodyWith(deferredSection), ...fixture });
   const approve = (head, review, pull = PULL_URL) => ['approve-deferral', '--card=7', `--head=${head}`, `--review=${review}`, `--pull=${pull}`];
 
   // Each row: its label, the command, the pull request body and head statuses, and the exit code, the writes and, on
@@ -2854,6 +2864,142 @@ test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the
     entered.push({ args, code, logged, usage: errors.length === 1 && errors[0].startsWith('usage: node scripts/owner-queue.mjs'), calls });
   }
   assert.deepEqual(entered, shapes.map((args) => ({ args, code: 2, logged: [], usage: true, calls: 0 })));
+});
+
+// new behaviour: with `--kind=testing-gaps` and the question text as `--shown`, `approve-deferral` writes the owner's
+// approval of a review that defers nothing but discloses Failed or Untested lines, the description
+// `Owner accepted disclosed testing gaps at review <fingerprint>` with the pull request URL, only where the head and
+// the fingerprint are the live ones, the write-up is a plain review deferring nothing with no fallback declaration and
+// both labels, and the disclosed lines of the question equal those of the pull request body one for one in order. Every
+// other row exits 1 writing nothing; a repeat writes nothing; an unknown kind or a missing question exits 2 before any
+// read. The expected outcomes come from the plan's C3a table over card #522's acceptance criteria, and each
+// fingerprint is the SHA-256 of the disclosed lines and the Review suffix, computed here by hand.
+test("ANTI-REGRESSION: approve-deferral records a zero-deferred review's testing gaps only for the exact head, review, disclosed lines and kind shown", async (t) => {
+  const { HEAD, PULL_URL, otherStatus, run } = deferralHarness(t);
+  const FAILED = 'Failed: the retry race test fails on slow disks';
+  const UNTESTED = 'Untested: the Windows runner';
+  const DISCLOSED = [FAILED, UNTESTED];
+  const reviewLine = (counts) => `Review: tier=code rounds=1 ${counts}`;
+  const ZERO = reviewLine('raised=1 fixed=1 dismissed=0 deferred=0');
+  const findings = ['<details>', '<summary>Review findings</summary>', '', '- The retry message names no cause; fixed.', '', '</details>', ''];
+  const section = (...lines) => ['', ...lines].join('\n');
+  const plain = section(ZERO, '', ...findings);
+  const declaration = 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
+  const bodyOf = (reviewSection, lines = DISCLOSED) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\nPassed: focused tests.\n${lines.join('\n')}\n\n## Review\n${reviewSection}`;
+  // The SHA-256 of the disclosed lines, each then a line feed, and the body from its `## Review` line through its end.
+  const fingerprintOf = (reviewSection, lines = DISCLOSED) => createHash('sha256').update(`${[...lines, `## Review\n${reviewSection}`].join('\n')}`).digest('hex');
+  const shownOf = (lines) => ['Card 7 is ready to merge, with these testing gaps accepted:', '', ...lines, '', 'Approval covers the review shown.'].join('\n');
+  const descriptionOf = (reviewSection, lines) => `Owner accepted disclosed testing gaps at review ${fingerprintOf(reviewSection, lines)}`;
+  const gaps = (reviewSection, lines = DISCLOSED, shown = lines) => ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(reviewSection, lines)}`,
+    `--pull=${PULL_URL}`, '--kind=testing-gaps', `--shown=${shownOf(shown)}`];
+  const written = (reviewSection, lines = DISCLOSED) => [{ endpoint: `repos/${BOARD_SLUG}/statuses/${HEAD}`,
+    fields: { state: 'success', context: 'fabraik/owner-deferral', description: descriptionOf(reviewSection, lines), target_url: PULL_URL } }];
+  const fixtureOf = (reviewSection, lines = DISCLOSED, statuses) => ({ body: bodyOf(reviewSection, lines), statuses });
+  const unbalanced = section(reviewLine('raised=2 fixed=1 dismissed=0 deferred=0'), '', ...findings);
+  const unreadable = section(reviewLine('raised=one fixed=1 dismissed=0 deferred=0'), '', ...findings);
+  const noRounds = section('Review: tier=code rounds=0 raised=0 fixed=0 dismissed=0 deferred=0', '', ...findings);
+  const collapsed = section('<details>', '<summary>Review</summary>', '', ZERO, '', '</details>', '');
+  const fallback = section(ZERO, '', declaration, '', ...findings);
+  const deferring = section(reviewLine('raised=1 fixed=0 dismissed=0 deferred=1'), '', ...findings);
+  const NOTHING = ['Failed: none', 'Untested: none'];
+  const BLANK = ['Failed: none', 'Untested:'];
+  const approvedStatus = { context: 'fabraik/owner-deferral', state: 'success', description: descriptionOf(plain), target_url: PULL_URL };
+
+  // Each row: its label, the command, the pull request body and head statuses, and the exit code, the writes and, on
+  // exit 0, what it says. A refusal is one `owner-queue: ` line on stderr.
+  const rows = [
+    { row: 'exact', args: gaps(plain), fixture: fixtureOf(plain), code: 0, writes: written(plain), said: 'approved at the head' },
+    { row: 'shown omits a line', args: gaps(plain, DISCLOSED, [FAILED]), fixture: fixtureOf(plain), code: 1 },
+    { row: 'shown adds an extra Untested line', args: gaps(plain, DISCLOSED, [FAILED, UNTESTED, 'Untested: the macOS runner']), fixture: fixtureOf(plain), code: 1 },
+    { row: 'edited line', args: gaps(plain, DISCLOSED, [FAILED, 'Untested: the Linux runner']), fixture: fixtureOf(plain), code: 1 },
+    { row: 'unbalanced', args: gaps(unbalanced), fixture: fixtureOf(unbalanced), code: 1 },
+    { row: 'unreadable', args: gaps(unreadable), fixture: fixtureOf(unreadable), code: 1 },
+    { row: 'rounds=0', args: gaps(noRounds), fixture: fixtureOf(noRounds), code: 1 },
+    { row: 'collapsed Review line', args: gaps(collapsed), fixture: fixtureOf(collapsed), code: 1 },
+    { row: 'fallback-declared', args: gaps(fallback), fixture: fixtureOf(fallback), code: 1 },
+    { row: 'nothing disclosed', args: gaps(plain, NOTHING), fixture: fixtureOf(plain, NOTHING), code: 1 },
+    { row: 'blank-only disclosure', args: gaps(plain, BLANK), fixture: fixtureOf(plain, BLANK), code: 1 },
+    { row: 'testing-gaps on a deferring body', args: gaps(deferring), fixture: fixtureOf(deferring), code: 1 },
+    { row: 'deferral on an eligible zero body', args: ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(plain)}`, `--pull=${PULL_URL}`],
+      fixture: fixtureOf(plain), code: 1 },
+    { row: 'repeat', args: gaps(plain), fixture: fixtureOf(plain, DISCLOSED, [otherStatus, approvedStatus]), code: 0, said: 'already approved' },
+  ];
+  const observed = [];
+  for (const { row, args, fixture, code: expectedCode } of rows) {
+    const { code, logged, errors, writes } = await run(args, fixture);
+    const last = logged.at(-1) ?? '';
+    observed.push({
+      row, code, writes,
+      said: code === 0 ? (/already approved/.test(last) ? 'already approved' : last.includes(HEAD) ? 'approved at the head' : last) : undefined,
+      refused: expectedCode === 1 ? errors.length === 1 && errors[0].startsWith('owner-queue: ') : errors,
+    });
+  }
+  assert.deepEqual(observed, rows.map(({ row, code, writes = [], said }) => ({ row, code, writes, said, refused: code === 1 ? true : [] })));
+
+  // An unknown kind, the testing-gaps kind without the question, and the deferral kind, named or default, with one, exit 2 with the usage line before any read.
+  const base = ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(plain)}`, `--pull=${PULL_URL}`];
+  const shapes = [
+    [...base, '--kind=testing-gaps'],
+    [...base, '--kind=other', `--shown=${shownOf(DISCLOSED)}`],
+    [...base, '--kind=deferral', `--shown=${shownOf(DISCLOSED)}`],
+    [...base, `--shown=${shownOf(DISCLOSED)}`],
+  ];
+  const entered = [];
+  for (const args of shapes) {
+    const { code, logged, errors, calls } = await run(args, fixtureOf(plain));
+    entered.push({ args, code, logged, usage: errors.length === 1 && errors[0].startsWith('usage: node scripts/owner-queue.mjs'), calls });
+  }
+  assert.deepEqual(entered, shapes.map((args) => ({ args, code: 2, logged: [], usage: true, calls: 0 })));
+});
+
+// new behaviour: card #522, repair of the testing-gaps writer. A body with an unclosed HTML comment, a raw label line the
+// guard reads differently, or a code-tier review naming the Greptile owner skip in a collapsed block takes no approval; a
+// template-shaped body whose collapsed Decision card repeats the Evidence section's Failed and Untested lines
+// word for word does, where the question lists each disclosed line once in body order. Each fingerprint is the SHA-256 of
+// the body's disclosed lines in body order, repeats included, and its Review suffix, computed here by hand. Oracle: the
+// owner's answer of the label-line rule.
+test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed comment, a label line read differently or an owner skip, and accepts a Decision card that mirrors the disclosed lines', async (t) => {
+  const { HEAD, PULL_URL, run } = deferralHarness(t);
+  const FAILED = 'Failed: the retry race test fails on slow disks';
+  const UNTESTED = 'Untested: the Windows runner';
+  const ZERO = 'Review: tier=code rounds=1 raised=1 fixed=1 dismissed=0 deferred=0';
+  const findings = ['<details>', '<summary>Review findings</summary>', '', '- The retry message names no cause; fixed.', '', '</details>', ''];
+  const plain = ['', ZERO, '', ...findings].join('\n');
+  const shownOf = (lines) => ['Card 7 is ready to merge, with these testing gaps accepted:', '', ...lines, '', 'Approval covers the review shown.'].join('\n');
+  const fingerprintOf = (reviewSection, lines) => createHash('sha256').update([...lines, `## Review\n${reviewSection}`].join('\n')).digest('hex');
+  const bodyOf = (evidence, reviewSection) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\n${evidence}\n\n## Review\n${reviewSection}`;
+  const mirrored = bodyOf(['Passed: focused tests.', FAILED, UNTESTED, '', '<details>', '', '<summary>Decision card</summary>', '', '**Checks:**',
+    'Passed: focused tests.', FAILED, UNTESTED, '', '</details>'].join('\n'), plain);
+  const unclosed = `${plain}<!-- trailing\n`;
+  const skipped = ['', ZERO, '', '<details>', '<summary>Notes</summary>', '', 'Greptile review: skipped by owner', '', '</details>', ''].join('\n');
+  const gaps = (reviewSection, lines) => ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(reviewSection, lines)}`,
+    `--pull=${PULL_URL}`, '--kind=testing-gaps', `--shown=${shownOf([FAILED, UNTESTED])}`];
+  const fencedExample = bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}\n\n\`\`\`\nUntested: example\n\`\`\``, plain);
+  const fencedShown = shownOf([FAILED, UNTESTED, '', '```', 'Untested: the macOS runner', '```']);
+  const written = (reviewSection, lines) => [{ endpoint: `repos/${BOARD_SLUG}/statuses/${HEAD}`, fields: { state: 'success', context: 'fabraik/owner-deferral',
+    description: `Owner accepted disclosed testing gaps at review ${fingerprintOf(reviewSection, lines)}`, target_url: PULL_URL } }];
+  const rows = [
+    { row: 'an unclosed comment after the review', body: bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}`, unclosed), args: gaps(unclosed, [FAILED, UNTESTED]), code: 1, writes: [] },
+    { row: 'a code-tier owner skip in a collapsed block', body: bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}`, skipped), args: gaps(skipped, [FAILED, UNTESTED]), code: 1, writes: [] },
+    { row: 'a fenced Untested example in Evidence', body: fencedExample, args: gaps(plain, [FAILED, UNTESTED]), code: 1, writes: [] },
+    { row: 'a Decision card repeating the disclosed lines', body: mirrored, args: gaps(plain, [FAILED, UNTESTED, FAILED, UNTESTED]), code: 0, writes: written(plain, [FAILED, UNTESTED, FAILED, UNTESTED]) },
+    { row: 'a question showing a fenced extra Untested line', body: bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}`, plain), args: [...gaps(plain, [FAILED, UNTESTED]).slice(0, -1), `--shown=${fencedShown}`], code: 1, writes: [] },
+  ];
+  const observed = [];
+  const refusals = {};
+  for (const { row, body, args } of rows) {
+    const { code, writes, errors } = await run(args, { body });
+    observed.push({ row, code, writes });
+    refusals[row] = errors.join('\n');
+  }
+  assert.deepEqual(observed, rows.map(({ row, code, writes }) => ({ row, code, writes })));
+  // The refusal names the fenced line by its label and its 1-based number counting every line break, never its text.
+  const number = fencedExample.split(/\r\n|[\n\r\p{Zl}\p{Zp}]/u).indexOf('Untested: example') + 1;
+  const refused = refusals['a fenced Untested example in Evidence'];
+  assert.ok(number > 0 && refused.includes(`shows the Untested label at line ${number},`) && !refused.includes('example'), refused);
+  const askedNumber = fencedShown.split(/\r\n|[\n\r\p{Zl}\p{Zp}]/u).indexOf('Untested: the macOS runner') + 1;
+  const askedRefusal = refusals['a question showing a fenced extra Untested line'];
+  assert.ok(askedNumber > 0 && askedRefusal.includes(`the question shown shows the Untested label at line ${askedNumber},`) && !askedRefusal.includes('macOS'), askedRefusal);
 });
 
 // The wire pair runs the panel's real commands,`queue.mjs refresh` and then `queue.mjs act`, on a Herdr home whose

@@ -325,7 +325,7 @@ test('a refused coordinator read prints its reset time and exits 6 without waiti
 // link, undefined none; by default there is none.
 const JOB_PROMPT = (card) => `Run the resume skill for card #${card} as a Herdr job.`;
 const CODEX_BIND_FIRST = 'First run exactly node scripts/coordinator.mjs bind-job from the integration root. Stop if it fails.';
-const CODEX_DELIVERY_GUIDANCE = 'For delivery follow the Codex Herdr job route in .agents/skills/resume/references/herdr-job.md. Merge only with the pinned merge once the required checks pass; only the show-me-first label, a deferral question and a settings question wait for the owner.';
+const CODEX_DELIVERY_GUIDANCE = 'For delivery follow the Codex Herdr job route in .agents/skills/resume/references/herdr-job.md. Merge only with the pinned merge once the required checks pass; only the waits its merge route names wait for the owner.';
 const CODEX_JOB_PROMPT = (card) => `${CODEX_BIND_FIRST} ${JOB_PROMPT(card)} ${CODEX_DELIVERY_GUIDANCE}`;
 // `text` as a regular expression that matches it literally.
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -6364,7 +6364,8 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
   const command = (fixture, { overlap = false, unbound = '', repositoryId = repo.id, pullChanges = {},
     marked = false, markerRepositoryId = repo.id, markerCard = fixture.card,
     paginatedLabels = false, partialCard = false, busyCard = false, originUnavailable = false, reports = checks,
-    savedHead = fixture.head, publishedHead = fixture.head, method = 'SQUASH', noRequiredChecks = false, review = '',
+    savedHead = fixture.head, publishedHead = fixture.head, method = 'SQUASH', noRequiredChecks = false,
+    review = '\n\n## Review\n\nReview: tier=code rounds=1 raised=0 fixed=0 dismissed=0 deferred=0\n',
     statuses = /** @type {Record<string, string> | undefined} */ (undefined),
     workflowLabel = '', missingWorkflowRoot = false, boundRepository = '',
     existingJob = /** @type {ReturnType<ReturnType<typeof deliveryWorld>['job']> | undefined} */ (undefined),
@@ -6408,7 +6409,8 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     if (boundRepository && env) env.PRE_APPROVED_RUN_REPO = boundRepository;
     const folder = join(job.worktree, '.claude', 'worklog', `job_${card}-review-${head}`);
     mkdirSync(folder, { recursive: true });
-    // `review` is a Review section both the saved write-up and the published body end with.
+    // `review` is a Review section both the saved write-up and the published body end with, a clear code-tier review
+    // unless the case gives another.
     writeFileSync(join(folder, 'body.md'), reviewBody(savedHead) + review);
     const pull = {
       ...OPEN_PR, id, number, url: `https://github.com/example/one/pull/${number}`, headRefName: `job/${card}`, headRefOid: head,
@@ -6511,12 +6513,11 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
           ];
           return JSON.stringify(args.includes('--slurp') ? [rules] : rules);
         }
-        // Given `statuses`, the commit status of a sha answers its reply there, or no status for a sha it holds none for.
+        // The commit status of a sha answers its reply in `statuses`, or no status for a sha it holds none for.
         const status = /\/commits\/([0-9a-f]{40})\/status\?per_page=100$/u.exec(route);
         if (status && route === `repos/${DELIVERY_REPO}${status[0]}`) {
-          assert.ok(statuses, `unexpected commit status read: ${args.join(' ')}`);
           seen.add('deferral approval');
-          return statuses[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
+          return statuses?.[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
         }
         assert.ok(route.endsWith('/branches/main'), args.join(' '));
         seen.add('protection');

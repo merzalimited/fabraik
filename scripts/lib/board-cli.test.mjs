@@ -732,7 +732,7 @@ test('967 board --waits --herdr prints the Herdr verdict', () => {
 // new behaviour: with --herdr a write-up whose only hold is a deferred finding merges where the commit status
 // fabraik/owner-deferral at HEAD approves its count and review fingerprint, the SHA-256 of the write-up from its one
 // `## Review` line through its end, computed here over the literal suffix the fixture ends with, and waits on check
-// without it; a write-up with no deferred finding reads no status.
+// without it; a write-up that defers nothing and discloses no `Failed:` or `Untested:` line reads no status.
 test('213 board --waits --herdr merges a card whose only hold is an owner-approved deferral', () => {
   const origin = 'https://github.com/example/project.git';
   const finding = '- The retry message names no cause; deferred to #214.';
@@ -769,6 +769,43 @@ test('213 board --waits --herdr merges a card whose only hold is an owner-approv
   const { calls, ...settled } = run(WAIT_CLEAR, [approval]);
   assert.deepEqual(settled, { status: 0, stdout: 'merges 7\n', stderr: '' }, 'no deferred finding');
   assert.ok(readsBoardOnly(calls), `no deferred finding reads only the board: ${JSON.stringify(calls)}`);
+});
+
+// new behaviour: card #522. With --herdr a write-up deferring nothing whose only hold is its disclosed Failed and
+// Untested lines merges where the commit status fabraik/owner-deferral at HEAD, naming pull request 12, reads `Owner
+// accepted disclosed testing gaps at review <fingerprint>`: the SHA-256 of its disclosed lines and its text from its one
+// `## Review` line through its end, computed here over those literal lines and the suffix. It waits on check without it.
+test('213 board --waits --herdr merges a card whose only hold is owner-accepted testing gaps', () => {
+  const origin = 'https://github.com/example/project.git';
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const suffix = `## Review\n\n${WAIT_REVIEW}\n`;
+  const disclosing = WAIT_CLEAR.replace('Failed: none', D[0]).replace('Untested: none', D[1]);
+  assert.ok(disclosing.endsWith(suffix), 'the disclosing write-up ends with its Review section');
+  const acceptance = {
+    context: 'fabraik/owner-deferral', state: 'success', target_url: 'https://github.com/example/project/pull/12',
+    description: `Owner accepted disclosed testing gaps at review ${createHash('sha256').update([...D, suffix].join('\n')).digest('hex')}`,
+  };
+  const run = (statuses) => {
+    let head = '';
+    const folder = waitsRepository({ origin, settings: waitSettings('when-needed'), writeUp: (commit) => {
+      head = commit;
+      return disclosing;
+    } });
+    return runWaits(['--waits', '7', '--herdr'], folder, {
+      ...waitsBoard([7, []]),
+      FAKE_WAITS_ORIGIN: JSON.stringify({ id: 'R_project', nameWithOwner: 'example/project', defaultBranchRef: { name: 'main' } }),
+      FAKE_WAITS_STATUS: JSON.stringify({ [head]: JSON.stringify({ sha: head, total_count: statuses.length, statuses }) }),
+    });
+  };
+
+  const rows = /** @type {[string, object[], string][]} */ ([
+    ['testing gaps under the acceptance', [acceptance], 'merges 7\n'],
+    ['testing gaps with no acceptance', [], 'waits 7: check\n'],
+  ]);
+  for (const [row, statuses, stdout] of rows) {
+    const { status, stdout: printed, stderr } = run(statuses);
+    assert.deepEqual({ status, stdout: printed, stderr }, { status: 0, stdout, stderr: '' }, row);
+  }
 });
 
 // The clear write-up reviewed at `head`, its review line replaced by the `review` lines.

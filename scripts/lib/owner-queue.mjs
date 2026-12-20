@@ -66,7 +66,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, testingGapsEligible, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -967,9 +967,14 @@ export function markShowFirst({ card, state, output, ...readers }) {
  * the latest status at `head` already approves that review for that pull request and it wrote nothing; an older status
  * that names no pull request is written again. Throws one line, writing nothing, for any other pull request, head or
  * review, an unreadable reply, or a failed write.
- * @param {{ card: number, head: string, review: string, pull: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string }} request
+ *
+ * With `kind` `testing-gaps` it instead writes the description `Owner accepted disclosed testing gaps at review
+ * <review>` where the body is testingGapsEligible, and the Failed and Untested lines of `shown`, the question the owner
+ * was shown, equal the body's disclosed lines one for one in order, a repeated line counted at its first occurrence, as
+ * where a Decision card mirrors them; it reads no worktree or review policy.
+ * @param {{ card: number, head: string, review: string, pull: string, kind?: 'deferral' | 'testing-gaps', shown?: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string }} request
  */
-export function approveDeferral({ card, head, review, pull, output, executor, repositoryName }) {
+export function approveDeferral({ card, head, review, pull, kind = 'deferral', shown, output, executor, repositoryName }) {
   const nameWithOwner = repositoryName ?? `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
   const branch = `job/${card}`;
   let pulls;
@@ -989,23 +994,41 @@ export function approveDeferral({ card, head, review, pull, output, executor, re
   if (url !== pull) throw new Error(`the pull request of ${branch} is ${url}, not ${pull}: ask the owner about its current pull request`);
   if (headRefOid !== head) throw new Error(`the pull request of ${branch} is at ${headRefOid}, not ${head}: ask the owner about its current head`);
   const source = `the pull request body of ${branch}`;
-  const deferred = balancedDeferred(body, source);
-  if (deferred === null) throw new Error(`${source} has no review line that balances`);
-  if (deferred === 0n) throw new Error(`${source} defers no finding`);
-  if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
+  const gaps = kind === 'testing-gaps';
+  let description;
+  if (gaps) {
+    const conflict = labelLineConflict(body, source);
+    if (conflict !== undefined) throw new Error(conflict);
+    const askedConflict = labelLineConflict(/** @type {string} */ (shown), 'the question shown');
+    if (askedConflict !== undefined) throw new Error(askedConflict);
+    if (!testingGapsEligible(body, source)) throw new Error(`${source} is not one valid review deferring nothing, first in its section, with disclosed testing gaps, no unclosed HTML comment and no fallback or owner skip line: an approval cannot cover it`);
+    if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
+    const disclosed = [...new Set(disclosedLines(body, source))];
+    const asked = disclosedLines(/** @type {string} */ (shown), 'the question shown');
+    if (asked.length !== disclosed.length || asked.some((line, at) => line !== disclosed[at])) {
+      throw new Error(`the question shown lists other Failed and Untested lines than ${source}: ask the owner about its current lines`);
+    }
+    description = `Owner accepted disclosed testing gaps at review ${review}`;
+  } else {
+    const deferred = balancedDeferred(body, source);
+    if (deferred === null) throw new Error(`${source} has no review line that balances`);
+    if (deferred === 0n) throw new Error(`${source} defers no finding`);
+    if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
+    description = `Owner approved ${deferred} deferred finding${deferred > 1n ? 's' : ''} at review ${review}`;
+  }
+  const noun = gaps ? 'testing gaps' : 'deferral';
   const repository = { nameWithOwner };
   const approved = readDeferralApproval(head, { exec: executor, repository });
   if (approved?.pull === pull && deferralCovered(body, source, approved)) {
-    output.log(`owner-queue: card ${card}: deferral already approved at ${head}`);
+    output.log(`owner-queue: card ${card}: ${noun} already approved at ${head}`);
     return;
   }
-  const description = `Owner approved ${deferred} deferred finding${deferred > 1n ? 's' : ''} at review ${review}`;
   try {
     executor(['api', `repos/${nameWithOwner}/statuses/${head}`, '-f', 'state=success', '-f', `context=${DEFERRAL_CONTEXT}`, '-f', `description=${description}`, '-f', `target_url=${pull}`]);
   } catch (error) {
-    throw new Error(`card ${card}: the deferral approval was not written: ${cause(error)}`);
+    throw new Error(`card ${card}: the ${noun} approval was not written: ${cause(error)}`);
   }
-  output.log(`owner-queue: card ${card}: deferral approved at ${head}`);
+  output.log(`owner-queue: card ${card}: ${noun} approved at ${head}`);
 }
 
 const COMMIT = new RegExp(`^${COMMIT_TEXT}$`);

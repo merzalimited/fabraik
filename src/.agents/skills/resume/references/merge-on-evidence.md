@@ -60,7 +60,7 @@ including after a repair. Only `check`, `screenshot`, `settings` and `show-me-fi
 `waitForOwner`, the review tier (`sign-off` included), `hard-to-undo`, `beyond-card` and `on-screen` hold nothing. The `settings` hold clears only on the owner's approval of that change, as [A Herdr job](owner-answer.md#a-herdr-job) says.
 `node scripts/board.mjs --waits <card> --herdr` prints that verdict, and the guard reads the marker at the job's
 ready and at its pinned merge. The marker waits for one yes, which is the owner removing the label, himself or
-through the Herdr coordinator on his own message, and that yes carries through every later repair. A deferral and a
+through the Herdr coordinator on his own message, and that yes carries through every later repair. A deferral, testing gaps and a
 settings change each wait for their own question, whose approving picks are the only menu answers that approve; no note
 or comment does, as [A Herdr job](owner-answer.md#a-herdr-job) says. The route is
 [the merge route](herdr-job.md#the-merge-route). The
@@ -73,7 +73,7 @@ with no leading zeros. It is settled when `raised` equals `fixed` plus `dismisse
 so a true finding left unfixed waits, except an upstream finding as **Repair** under "6. Verify and review" defines
 it, which no count includes; the add-on's counts must also nest as the template says, or the work waits.
 A Herdr job's verdict lifts the `deferred` hold, and each disclosed `Failed:` or `Untested:` line's, only where the owner's approval covers them:
-the `fabraik/owner-deferral` status on HEAD, or one carried to it, names the same deferred count and the review fingerprint [A Herdr job](owner-answer.md#a-herdr-job) defines. An approval carries from an earlier head only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
+the `fabraik/owner-deferral` status on HEAD, or one carried to it, names the same deferred count and the review fingerprint [A Herdr job](owner-answer.md#a-herdr-job) defines. An approval carries from an earlier head only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`. Disclosed testing gaps of a review that defers nothing hold `check` until the owner's approval at HEAD alone covers them, as [the merge route](herdr-job.md#the-merge-route) says.
 `--before-merge` and the guard require it of both the saved write-up and the published body, so a
 changed, added or dropped finding holds `check` again. Every other `check` cause holds as before.
 [The merge route](herdr-job.md#the-merge-route) gives the delivery sequence.
@@ -296,24 +296,4 @@ and final-rebase route. A marker hold follows the owner route and preserves a ma
 
 ## Baselined checks
 
-A local check that already fails on `main` may compare itself with a baseline file its repository commits, through
-the tool's own baseline or suppression feature or a small wrapper the repository owns. The repository's testing
-strategy declares each such check on one line, `Baseline: <command> reads <path>`, with the path relative to the
-repository root. Every Git command here, base selection included, runs with `GIT_NO_REPLACE_OBJECTS=1`, so a
-replacement ref cannot stand in for a commit or its contents. The job's base is the commit `git merge-base HEAD <main>` prints, where `<main>` is the commit
-`git rev-parse --verify --quiet refs/remotes/origin/main^{commit}` prints after a fetch. The declaration and the
-baseline count only as they stand at that base, never in the working copy, so a job's edit, repoint or removal of
-either decides nothing until it merges, and a job that adds a diagnostic to the baseline fails its own check. The
-comparison requires `git ls-tree --full-tree --format='%(objectmode)' <base> -- <path>` to print `100644` or
-`100755`, so a link or a folder is refused, and takes the bytes from `git show <base>:<path>`. The command exits 0
-only when the underlying checker completed with a valid result by its own exit and output contract and found no
-diagnostic beyond that baseline, each occurrence counted on its own. It exits non-zero on any new diagnostic, on a
-checker that fails to start, crashes or gives output it cannot read, and on a baseline that is missing, not a
-regular file or cannot be read. Before the plan, the job reads the declarations from the testing strategy at the
-base with `git show` and runs the same `git ls-tree` at the base for each declared path. Anything but `100644` or
-`100755` stops the job, because the check would otherwise fail at delivery for a reason the job did not cause: the
-session tells the owner which declared baseline failed and what the command printed. At delivery every check declared at the base runs, whether or not the job's copy still declares it, as an ordinary
-convergence check: its receipt's exit code puts it on `Passed:` or `Failed:`, and Receipt reuse
-in [deliver.md](deliver.md) decides when it runs again. A `Passed:` entry for it names its baseline path in the
-repository, never a local log. A failing check with no declaration at the base stays on `Failed:`. A required check
-keeps its authority whatever a baseline holds.
+Where the repository's testing strategy declares a `Baseline: <command> reads <path>` line, read [baselined-checks.md](baselined-checks.md) whole before the plan and at delivery.

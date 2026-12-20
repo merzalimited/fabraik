@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
+import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint, testingGapsEligible } from './merge-evidence.mjs';
 import * as homeProject from './home-project.mjs';
 import { settingsChangeTiers } from './runtimes.mjs';
 
@@ -227,6 +227,13 @@ test('ANTI-REGRESSION: post-ready evidence permits Ready and holds merge until b
         if (args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- ${origin}`) {
           calls.push('origin');
           return JSON.stringify(repository);
+        }
+        // A Herdr assessment of a body disclosing a Failed line reads the owner's approval: none at HEAD, and one own open
+        // pull request at HEAD that was never force pushed.
+        if (args[0] === 'api' && STATUS_ENDPOINT.test(args[1])) return statusReply(head, []);
+        if (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.includes('HeadRefForcePushedEvent'))) {
+          return JSON.stringify({ data: { repository: { id: repository.id, pullRequests: { nodes: [{ number: 12, url: 'https://github.com/example/project/pull/12',
+            baseRefName: 'main', headRefOid: head, isCrossRepository: false, timelineItems: { nodes: [] } }] } } } });
         }
         assert.deepEqual(args.slice(0, 2), ['api', 'graphql']);
         assert.ok(args.some((arg) => /^query=.*pullRequest\s*\(/s.test(arg)));
@@ -1004,6 +1011,140 @@ test("ANTI-REGRESSION: an owner's deferral approval clears disclosed Failed and 
   await t.test('Separator: a Failed none line after a Unicode line separator', () => {
     assert.equal(reviewFingerprint(hidden('\u2028', 'Failed: none'), SAVED), reviewFingerprint(A, SAVED));
   });
+});
+
+// new behaviour: card #522, claim C1. In Herdr mode the owner's acceptance of the testing gaps a review deferring nothing
+// discloses, the status `fabraik/owner-deferral` reading `Owner accepted disclosed testing gaps at review <fingerprint>`,
+// clears its disclosed Failed and Untested lines only where it is at HEAD, names pull request 12 and the fingerprint of
+// that exact write-up, and the review is a plain settled one: a fallback declaration or a collapsed Review line takes no
+// such approval, an approval of a count is not one, an approval naming no pull request is malformed, and none is carried
+// from an earlier head. Outside Herdr mode no status is read. Oracle: the card's acceptance criteria, the owner's answer
+// leaving fallback reviews out, and each fingerprint written out here over the literal disclosed lines and Review suffix.
+test("ANTI-REGRESSION: an owner's approval of a zero-deferred review clears its disclosed Failed and Untested lines only where it covers that pull request, head and review", (t) => {
+  const { head, held, calls } = deferralFixture(t);
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const disclosing = (body) => edit(edit(body, 'Failed: none', D[0]), 'Untested: none', D[1]);
+  const section = `\n${REVIEW}\n`;
+  const withSection = (other) => edit(CLEAR, REVIEW_OF(section), REVIEW_OF(other));
+  // The owner's acceptance over `lines`, and its status replies at HEAD naming the pull request `url`.
+  const accepted = (lines) => `Owner accepted disclosed testing gaps at review ${fingerprint(lines.join('\n'))}`;
+  const acceptedAt = (lines, url = CARRY_URL) => ({ [head]: statusReply(head, [approvalAt(url, accepted(lines))]) });
+  const fallbackSection = ['', REVIEW, '', 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.', ''].join('\n');
+  // The Review line inside a collapsed block, as a collapsed review would carry it.
+  const collapsedSection = ['', '<details>', '<summary>Review</summary>', '', REVIEW, '', '<details>', '<summary>Review findings</summary>', '', '</details>', '</details>', ''].join('\n');
+  const body = disclosing(CLEAR);
+  const original = [...D, REVIEW_OF(section)];
+  assert.ok(body.endsWith(REVIEW_OF(section)), 'the disclosing write-up ends with its Review section');
+
+  // Each row: its label, the saved write-up, the status replies and the held reasons, or 'malformed' for a reply the reader refuses.
+  const rows = /** @type {[string, string, Record<string, string>, string[] | string][]} */ ([
+    ['an approval at HEAD naming pull request 12 and covering the write-up', body, acceptedAt(original), []],
+    ['no approval', body, {}, ['check']],
+    ['an Untested line edited after the approval', edit(body, D[1], 'Untested: Windows smoke, follow-up #10'), acceptedAt(original), ['check']],
+    ['a still-valid Review line edited after the approval', edit(body, REVIEW, REVIEW.replace('rounds=1', 'rounds=2')), acceptedAt(original), ['check']],
+    ['a fallback-declared review under an approval of its own fingerprint', disclosing(withSection(fallbackSection)),
+      acceptedAt([...D, REVIEW_OF(fallbackSection)]), ['check']],
+    ['a collapsed Review line under an approval of its own fingerprint', disclosing(withSection(collapsedSection)),
+      acceptedAt([...D, REVIEW_OF(collapsedSection)]), ['check']],
+    ['an approval of one deferred finding', body, { [head]: statusReply(head, [approvalAt(CARRY_URL, approvalOf(1, original.join('\n')))]) }, ['check']],
+    ['an approval naming pull request 13', body, acceptedAt(original, 'https://github.com/example/project/pull/13'), ['check']],
+    ['an approval naming no pull request', body, { [head]: statusReply(head, [deferralStatus(accepted(original))]) }, 'malformed'],
+  ]);
+  const outcome = (saved, replies, options = {}) => {
+    try {
+      return held(saved, replies, options);
+    } catch (error) {
+      return /malformed/.test(/** @type {Error} */ (error).message) ? 'malformed' : /** @type {Error} */ (error).message;
+    }
+  };
+  const actual = /** @type {Record<string, unknown>} */ (Object.fromEntries(rows.map(([label, saved, replies]) => [label, outcome(saved, replies)])));
+  const expected = /** @type {Record<string, unknown>} */ (Object.fromEntries(rows.map(([label, , , reasons]) => [label, reasons])));
+  actual['outside Herdr mode'] = { held: outcome(body, acceptedAt(original), { herdr: false }), calls: [...calls] };
+  expected['outside Herdr mode'] = { held: ['check'], calls: [] };
+
+  // The same write-up rebased from A to R1, the identical change, its approval at A naming pull request 12.
+  const world = carryWorld(t);
+  const rebased = edit(edit(body, 'Passed: focused tests and lint.', 'Passed: focused tests and lint, rerun after the rebase.'), D[1],
+    `${D[1]}\nReviewed commit: ${world.sha.R1}\nReview carried from: ${world.sha.A}`);
+  actual['an approval at an earlier head of the identical change'] = carryJudge(world, {
+    head: 'R1', main: 'M1', statuses: { A: [approvalAt(CARRY_URL, accepted(original))] },
+    graphql: carryReply([carryNode({ head: world.sha.R1, events: [forced(world.sha.A)] })]),
+    verdict: { saved: rebased, options: {} }, requests: [],
+  });
+  expected['an approval at an earlier head of the identical change'] = ['check'];
+  assert.deepEqual(actual, expected);
+});
+
+// The testing-gaps write-up of the two tests below: CLEAR disclosing a Failed line and GAPS_UNTESTED, its review line
+// `review` followed by `later`; and the code-tier one with `line` on an Evidence line of its own after its Untested line.
+const GAPS_UNTESTED = 'Untested: Windows smoke, follow-up #9';
+const gapsWriteUp = (review, later) => edit(edit(edit(CLEAR, 'Failed: none', 'Failed: lint flake, passed on rerun'), 'Untested: none', GAPS_UNTESTED),
+  REVIEW, `${review}${later}`);
+const inGapsEvidence = (line) => edit(gapsWriteUp(REVIEW, ''), GAPS_UNTESTED, `${GAPS_UNTESTED}\n${line}`);
+
+// new behaviour: card #522, the label-line rule. At any tier a write-up any raw line of which carries the Greptile owner
+// skip or a primary-review fallback, in a collapsed block, an HTML comment, fenced code, mid-line or split by a closed
+// comment, takes no approval of testing gaps; the same write-up without either does. Oracle: the owner's answer.
+test('ANTI-REGRESSION: testing gaps are never approvable where any raw line of the write-up carries a primary-review fallback or the Greptile owner skip, at any tier', () => {
+  const source = 'the write-up';
+  const SKIP = 'Greptile review: skipped by owner';
+  const DECLARATION = 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
+  const collapsed = (line) => `\n\n<details>\n<summary>Notes</summary>\n\n${line}\n\n</details>`;
+  const skip = collapsed(SKIP);
+  const fallback = collapsed(DECLARATION);
+  const rows = /** @type {[string, string, boolean][]} */ ([]);
+  for (const tier of ['code', 'sign-off']) {
+    const review = REVIEW.replace('tier=code', `tier=${tier}`);
+    rows.push([`${tier}: neither line`, gapsWriteUp(review, ''), true],
+      [`${tier}: the owner skip in a collapsed block`, gapsWriteUp(review, skip), false],
+      [`${tier}: a fallback line in a collapsed block`, gapsWriteUp(review, fallback), false]);
+  }
+  rows.push(['code: the fallback line first after the review line, outside any block', gapsWriteUp(REVIEW, `\n\n${DECLARATION}`), false],
+    ['code: the owner skip on an Evidence line', inGapsEvidence(SKIP), false],
+    ['code: the fallback line on an Evidence line', inGapsEvidence(DECLARATION), false],
+    ['code: the fallback line inside a closed comment', inGapsEvidence(`<!-- ${DECLARATION} -->`), false],
+    ['code: the owner skip inside a fenced block', inGapsEvidence(`\`\`\`\n${SKIP}\n\`\`\``), false],
+    ['code: the owner skip within a prose line', inGapsEvidence(`Note: ${SKIP} was not used`), false],
+    ['code: the fallback named within a prose line', inGapsEvidence('Note: no Primary review fallback: was declared'), false],
+    ['code: the fallback label split by a closed comment after the review line', gapsWriteUp(REVIEW, `\n\n${DECLARATION.replace('Primary review fallback:', 'Primary review<!-- x --> fallback:')}`), false],
+    ['code: the fallback label split by a closed comment on an Evidence line', inGapsEvidence(DECLARATION.replace('Primary review fallback:', 'Primary review<!-- x --> fallback:')), false],
+    ['code: the owner skip split by a closed comment in a collapsed block', gapsWriteUp(REVIEW, collapsed(SKIP.replace('skipped by', 'skipped<!-- x --> by'))), false]);
+  const actual = Object.fromEntries(rows.map(([label, body]) => [label, testingGapsEligible(body, source)]));
+  assert.deepEqual(actual, Object.fromEntries(rows.map(([label, , eligible]) => [label, eligible])));
+});
+
+// new behaviour: card #522, the label-line rule. The raw lines beginning a Review, Failed or Untested label, split at every
+// line break and read after any leading default-ignorable character, must equal the guard's reading line for line: a
+// label line in fenced code, in a closed comment, behind a zero-width space, after a Unicode line separator or a lone
+// carriage return, a review label without its space, or a second review line takes no approval of testing gaps, while
+// CRLF line breaks, an indented Decision card mirror and other HTML change nothing. Each row records the returned value or
+// the thrown message, so one throw cannot hide the later rows. Oracle: the owner's answer.
+test("ANTI-REGRESSION: testing gaps are never approvable where a raw Review, Failed or Untested line differs from the guard's reading of the write-up", () => {
+  const source = 'the write-up';
+  const write = gapsWriteUp(REVIEW, '');
+  const rows = /** @type {[string, string, boolean][]} */ ([
+    ['the disclosing write-up', write, true],
+    ['the same with CRLF line breaks', write.replaceAll('\n', '\r\n'), true],
+    ['a Decision card list item mirroring both disclosed lines indented three spaces',
+      inGapsEvidence(`\n1. Decision card: the owner accepts these testing gaps.\n   Failed: lint flake, passed on rerun\n   ${GAPS_UNTESTED}`), true],
+    ['a <br> line in Evidence', inGapsEvidence('One line<br>and the next.'), true],
+    ['Untested: example in a fenced block', inGapsEvidence('\n```\nUntested: example\n```'), false],
+    ['Failed: a commented note inside a closed HTML comment spanning three lines', inGapsEvidence('<!--\nFailed: a commented note\n-->'), false],
+    ['a zero-width space before Failed: a second note', inGapsEvidence('\u200BFailed: a second note'), false],
+    ['Review:tier=code in Evidence', inGapsEvidence('Review:tier=code'), false],
+    ['Note: a then U+2028 then Failed: a second note on one line', inGapsEvidence('Note: a\u2028Failed: a second note'), false],
+    ['Note: a, a lone carriage return, then a comment and Failed: a second note', inGapsEvidence('Note: a\r<!-- c -->Failed: a second note'), false],
+    ['a second copy of the review line in Evidence', inGapsEvidence(REVIEW), false],
+  ]);
+  const observe = (body) => {
+    try {
+      return { value: testingGapsEligible(body, source) };
+    } catch (error) {
+      return { threw: /** @type {Error} */ (error).message };
+    }
+  };
+  const actual = Object.fromEntries(rows.map(([label, body]) => [label, observe(body)]));
+  assert.deepEqual(actual, Object.fromEntries(rows.map(([label, , expected]) => [label, { value: expected }])));
 });
 
 test('ANTI-REGRESSION: evidenced Codex fallback clears only the routine review hold', (t) => {

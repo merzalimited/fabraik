@@ -184,12 +184,13 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   with `whole` false, he answers in the job's tab. Within shell single quotes, write each `'` in the JSON as `'\''`.
   On refusal, read `waiting-menu` again. A newer ask gets a new report and needs its own answer.
 
-  Relay `Merge and defer these findings` or `Approve this settings change`, the owner's approvals under
-  [A Herdr job](owner-answer.md#a-herdr-job), on his own message only. For a deferral, add `'--covers=<line>'` before `--home`, the
-  question's last line copied from `waiting-menu` as reported to him, which records the approval first. For settings,
-  first run `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` with that line's
-  values, and relay only after exit 0. [herdr-home.md](herdr-home.md) gives an enrolled project's forms. On refusal,
-  say why and that the question still waits, unless the refusal says it ended.
+  Relay the owner's approving options under
+  [A Herdr job](owner-answer.md#a-herdr-job), on his own message only. For a deferral or testing gaps, add `'--covers=<line>'` before `--home`, the
+  question's last line copied from `waiting-menu` as reported to him, then for testing gaps `'--shown=<whole question>'`;
+  that records it first. For settings, first run
+  `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` with that line's values, and
+  relay only after exit 0. [herdr-home.md](herdr-home.md) gives an enrolled project's forms. On refusal, say why and
+  that the question still waits, unless the refusal says it ended.
 
   When `waiting-menu` fails, report its cause and the original tab, with any visible prompt shown by `hc read`.
   Exit 1 ending `the relay allows typing into the job` confirms the store is readable and no relay is in flight.
