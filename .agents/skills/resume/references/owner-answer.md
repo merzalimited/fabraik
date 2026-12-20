@@ -43,31 +43,31 @@ shown again, so the fix path above never carries `settings`.
 ## A Herdr job
 
 A Herdr job reads no card comment, local file or menu answer as approval to merge or defer, on either runtime and at
-every review level, except the two picks under **The two approval questions** below. The `show-me-first` marker on its
-card clears only by its removal, and a deferral and a settings change each only by its own question. The owner removes the marker on the
+every review level, except the picks under **The approval questions** below. The `show-me-first` marker on its
+card clears only by its removal, and a deferral, testing gaps and a settings change each only by its own question. The owner removes the marker on the
 Queue panel's switch or on the tracker, or tells the coordinator to, as [herdr-lead.md](herdr-lead.md) says under
 **Releasing a marked job**; the guard refuses a job's own plainly written attempt with `a Herdr job never clears the
 show-me-first marker: the owner removes it`. The owner's yes to the job's own native question naming the one pass the
 **Repair stop** in [review-routes.md](review-routes.md#repair-stop) asks for buys that pass alone. Once the marker is
 gone every later repair merges when its checks and review are clear, with no further question until the **Repair stop**
-asks one, and adding it again holds again; a deferral or a settings change asks again where its approval does not cover
+asks one, and adding it again holds again; a deferral, testing gaps or a settings change asks again where its approval does not cover
 the head.
 
 - **The marker question.** A job whose card still carries the marker asks one question through its question menu,
   AskUserQuestion on Claude Code and `request_user_input` on Codex, with the answer `I removed the marker` as its first
   choice. The answer admits nothing to the guard and only wakes the job.
-- **The two approval questions.** Each is one single-choice question, asked alone through the same menu, with the
+- **The approval questions.** Each is one single-choice question, asked alone through the same menu, with the
   header, options and last line exactly as given; a recommendation goes in the text, never in an option. A job holding
-  both asks the deferral first.
+  a settings change and a deferral or testing gaps asks the deferral or testing gaps first.
 
-  | | Deferral | Settings change past Tier 2 |
-  |---|---|---|
-  | Header | `Deferral` | `Settings` |
-  | Options, in order | `Merge and defer these findings`, `Run one more pass`, `Park the card` | `Approve this settings change`, `Park the card` |
-  | Text names | The card, each finding in plain words, its follow-up card, and, copied whole, every `Failed:` line not reading `none` and every `Untested:` line reading neither `none` nor `run-before-merge`, where `none` may take any letter case and a final full stop | The card, the pull request, each changed setting with its old and new value and what it allows |
-  | Last line, exactly | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and settings policy <64 hex>.` |
+  | | Deferral | Testing gaps | Settings change past Tier 2 |
+  |---|---|---|---|
+  | Header | `Deferral` | `Testing gaps` | `Settings` |
+  | Options, in order | `Merge and defer these findings`, `Run one more pass`, `Park the card` | `Merge and accept these testing gaps`, `Park the card` | `Approve this settings change`, `Park the card` |
+  | Text names | The card, each finding in plain words, its follow-up card, and, copied whole, every `Failed:` line not reading `none` and every `Untested:` line reading neither `none` nor `run-before-merge`, where `none` may take any letter case and a final full stop | The card, the pull request and the review's one line, and every `Failed:` and `Untested:` line the deferral column lists, copied whole, once each, in body order | The card, the pull request, each changed setting with its old and new value and what it allows |
+  | Last line, exactly | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and settings policy <64 hex>.` |
 
-  The URL is the one `gh pr view --json url` prints. Before the last line, both say: `Answer in the Queue panel or tell
+  The URL is the one `gh pr view --json url` prints. Before the last line, each says: `Answer in the Queue panel or tell
   the Coordinator. An answer in this tab cannot record your approval.`
 - **The deferral approval.** The review value is the fingerprint the job prints from its saved write-up with
   `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reviewFingerprint} from './scripts/lib/merge-evidence.mjs'; console.log(reviewFingerprint(readFileSync(process.argv[1], 'utf8'), 'body.md'))" <body.md>`:
@@ -82,6 +82,15 @@ the head.
   and only for the identical change, as **The `check` contract** in
   [merge-on-evidence.md](merge-on-evidence.md#7-push-authorisation-merging-on-evidence) says; any other moved head or a
   changed finding asks again.
+- **The testing-gaps approval.** A review that defers nothing but discloses a `Failed:` or `Untested:` line asks this
+  question, never the deferral; [the merge route](herdr-job.md#the-merge-route) says when it qualifies and holds. The
+  review value is the same fingerprint, and the owner's pick records the approval as the deferral's does. By hand the
+  coordinator runs
+  `node scripts/owner-queue.mjs approve-deferral --card=<card> --pull=<url> --head=<head> --review=<fingerprint> --kind=testing-gaps '--shown=<question text>'`
+  with the whole text of the question the owner answered. The writer refuses a body that does not qualify and a question
+  whose disclosed lines differ from the body's, item for item, and otherwise writes the `fabraik/owner-deferral` status
+  `Owner accepted disclosed testing gaps at review <64 hex>`. The guard refuses a job's own plainly written attempt with
+  `a Herdr job never approves its own testing gaps: the owner does`; Chief and the job never answer it.
 - **The settings approval.** The job reads the policy from the `settings` verdict of its pinned head with the invocation
   under **A version held by `settings`** above. The owner's pick in the Queue panel records the approval with no
   permission prompt and then answers the job. Through the coordinator, on the owner's own message,
@@ -100,7 +109,7 @@ the head.
 - **What the job does with it.** It runs `node scripts/board.mjs --waits <card> --herdr` once. On `merges <card>` it
   carries on to delivery. A declared check uses [Before Ready](merge-on-evidence.md#before-ready) for this
   judgement, including reuse of a matching same-head pass. On a line still naming `show-me-first` it asks again with `I
-  removed the marker`. On `settings` or an unapproved deferral it asks that question again, as **A deferral or a settings
+  removed the marker`. On `settings`, an unapproved deferral or unapproved testing gaps it asks that question again, as **A deferral or a settings
   change** in [the merge route](herdr-job.md#the-merge-route) says. It never polls.
 - **After a restart.** A job waiting on the marker in `Awaiting push`, or on an approval question in its own column, is
   restarted, and the resumed job runs the same command before
@@ -111,7 +120,7 @@ the head.
 | Waiting job | Who acts on the answer | Route |
 |---|---|---|
 | A Herdr job open in its tab, on either runtime, whose card carries the marker | The job session, woken by the answer `I removed the marker` once the owner has removed the marker | [Herdr job](herdr-job.md#the-merge-route) |
-| A Herdr job waiting on a deferral or settings question | The job session, woken once the owner's pick in the Queue panel or his message to the coordinator has recorded the approval | [A Herdr job](#a-herdr-job) |
+| A Herdr job waiting on a deferral, testing-gaps or settings question | The job session, woken once the owner's pick in the Queue panel or his message to the coordinator has recorded the approval | [A Herdr job](#a-herdr-job) |
 | A pre-approved run card whose session is open in the sidebar | The run session, in its own chat; a card session merges no held work | [pre-approved-sidebar.md](pre-approved-sidebar.md), item 6 |
 | A waiting merge answered in the queue panel | The coordinator that receives the panel's line | [A queue panel answer](#a-queue-panel-answer) |
 | Any other waiting job | The coordinating session, when the owner next asks what is waiting; a named session still running is stopped first | [batch-review.md](batch-review.md), step 2 |
@@ -124,14 +133,14 @@ it wakes no card session.
 
 The owner can open a window in which the home's Chief answers a few bounded engineering checkpoints for the jobs of his
 Herdr home. Delegation is off until he turns it on, and it settles only the Class-B checkpoint a Chief answer
-names. A Chief answer is never a gate's yes: it never releases the `show-me-first` marker, approves a deferral or a
+names. A Chief answer is never a gate's yes: it never releases the `show-me-first` marker, approves a deferral, testing gaps or a
 settings change, answers a Class-A question or pushes anything, and every other question waits for the owner. Delegation works only on Linux.
 
 **The two classes.**
 
 - **Class A** is strictly human-only and never delegated: guards, hooks, permissions, rulesets, settings and secrets;
   money; external accounts, external repositories and real user data outside the job worktree; publishing releases or packages, and deploys;
-  destructive actions on unnamed targets; releasing `show-me-first`; `owner-directed` direction; and every deferral. A
+  destructive actions on unnamed targets; releasing `show-me-first`; `owner-directed` direction; and every deferral and acceptance of testing gaps. A
   Class-A question stays untouched in the Queue until the owner confirms it directly.
 - **Class B** is delegable to Chief only while a window is open: approving at most one extra bounded review/repair check
   on converging work, and resolving internal engineering checkpoints strictly within the card's approved outcome,
@@ -146,7 +155,7 @@ owner:
 - Each tab is single-select, with 2 to 4 options.
 - Each tab's header is one of `B plan`, `B repair`, `B test list`, `B doc align` or `B scope`. Alternatively the whole ask
   is one tab holding the exact `B extra pass` template, `Run one more pass` and `Park the card`.
-- No tab offers `Yes, deliver`, `Merge and defer these findings`, `Approve this settings change` or `I removed the
+- No tab offers `Yes, deliver`, `Merge and defer these findings`, `Merge and accept these testing gaps`, `Approve this settings change` or `I removed the
   marker`, ends on an `Approval covers` line, or carries a `version`. A mixed menu with one such tab is refused whole.
 - No text of the ask holds a credential or a control character, and its repository and worktree are read and plain.
 
@@ -276,43 +285,11 @@ this file does not hold names a part of that file's "Coordinator" section.
   a version no longer waiting and acts on nothing. For example, it reads a clean H1, the job commits H2 before the
   stop completes, the read after it shows H2, and the answer is refused. Where they match, step 3 takes the line's
   words as the reply, bound to that head, and step 4 delivers. Such a line never releases a Herdr job's marker,
-  which **Releasing a marked job** keeps for the owner's own message, and approves no deferral or settings change, which
+  which **Releasing a marked job** keeps for the owner's own message, and approves no deferral, testing-gaps acceptance or settings change, which
   its own question does. Where the line names a Herdr job whose card still
   carries `show-me-first`, it acts on nothing and tells him in one line that a panel answer cannot release the marker:
   he removes it on the Queue panel's switch or on the tracker, or tells the coordinator to.
 
 ## Typing an answer into a job
 
-The Herdr coordinator reads this section whole where [herdr-lead.md](herdr-lead.md) sends it here. A bold name below
-that this file does not hold names a part of that file's "Coordinator" section.
-
-- **Typing an answer into a job.** Carry the owner's answer to the ask reported to him, or `I removed the marker`
-  after **Releasing a marked job** rechecks the card. A typed option records no approval: never type `Merge and defer
-  these findings` or `Approve this settings change` before its writer under [A Herdr job](#a-herdr-job), run by hand on
-  the owner's own message, has exited 0. Type one offered option in a single-select menu with one
-  question, or the owner's `No` in a Claude Code permission prompt. The owner answers all other prompts in the original tab, including an
-  allow, a plan or a Codex permission prompt. Enter submits the highlight, so use `hc keys` for each key.
-  1. Record `status_ms` and `turn` from `hc get <address> --json` when reporting the ask or first reading the marker
-     prompt. Before the first key and before Enter, require that job `live`, `status.state` `blocked`, the original
-     `foreground.name`, the recorded `status_ms` and `turn`, and the same ask in `hc read <address> --lines 0`.
-     Both times, require `waiting-menu` to exit 1 ending `the relay allows typing into the job`.
-  2. Move one key at a time with `hc keys <address> down` or `hc keys <address> up`. Read the visible screen after
-     each move. Stop after as many moves as there are options if the highlight has not reached his pick.
-  3. After the checks before Enter, save `hc read "<address>" --lines 0 > "<dir>/before"`. It must show the same
-     ask with his pick highlighted by the menu pointer. Use `sh -c 'hc read "$1" --lines 0 > "$2/check" &&
-     cmp -s "$2/before" "$2/check" && hc keys "$1" enter' sh "<address>" "<dir>"` to press Enter only while a fresh
-     successful read matches byte for byte. Make `<dir>` private with `mktemp -d` for this answer. Remove it after
-     answering or stopping and keep the saved screens out of logs and reports because they can show secrets.
-  4. Delivery requires a changed `status_ms` after Enter, the prompt gone and a new visible record of his exact
-     answer to that ask. Look for Codex's `answer:`, Claude Code's answered-questions line naming the question and
-     option, or `Did not run` naming the denied call. On success quote his message in a one-line report. Otherwise
-     report that Enter was pressed and delivery is unconfirmed, and name the tab. If the screen instead shows a
-     different new answer or action, say at once that something else may have been answered or run and ask him to
-     look there, without quoting the screen.
-
-  Stop pressing keys on an unclear pick, a different prompt, a failed command or changed evidence. Report why
-  and name `job <N>`. Name his option, or the offered options if he picked none, only when the latest `hc get` and
-  screen reads including the fresh one succeeded and still show the same job and prompt. The owner accepts that
-  Enter can still land on a later prompt, an allow included, if he answers the same job in its tab at any time
-  he answers that job both there and to the coordinator, or if Claude Code applies a relay decision over 10 seconds
-  after the recorded take, including delay in the hook. In the first case the report can also name a record that prompt did not make.
+Read [typing-an-answer.md](typing-an-answer.md) whole where [herdr-lead.md](herdr-lead.md) sends the coordinator here.

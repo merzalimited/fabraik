@@ -732,7 +732,7 @@ test('967 board --waits --herdr prints the Herdr verdict', () => {
 // new behaviour: with --herdr a write-up whose only hold is a deferred finding merges where the commit status
 // fabraik/owner-deferral at HEAD approves its count and review fingerprint, the SHA-256 of the write-up from its one
 // `## Review` line through its end, computed here over the literal suffix the fixture ends with, and waits on check
-// without it; a write-up with no deferred finding reads no status.
+// without it; a write-up that defers nothing and discloses no `Failed:` or `Untested:` line reads no status.
 test('213 board --waits --herdr merges a card whose only hold is an owner-approved deferral', () => {
   const origin = 'https://github.com/example/project.git';
   const finding = '- The retry message names no cause; deferred to #214.';
