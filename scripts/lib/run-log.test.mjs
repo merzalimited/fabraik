@@ -2511,6 +2511,21 @@ test("run-log --exact-test records a pgTAP run's named assertion from its standa
   assert.equal(refused.stderr, `run-log: --exact-test cannot count the tests of ${PGTAP_WORDS[0]}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug\n`);
   assert.deepEqual(started(fake.calls), [], 'the refused command must not start');
   assert.equal(existsSync(join(dir, '.claude')), false, 'the refused command must write no receipt');
+
+  // new behaviour: a word after --debug, or a test file argument starting with -, is refused the same way.
+  /** @type {[string, string[]][]} */
+  const alsoRefused = [
+    ['a word after --debug', [...PGTAP_COMMAND, 'extra']],
+    ['a test file argument starting with -', ['npx', ...PGTAP_WORDS, '-x.sql', '--debug']],
+  ];
+  for (const [name, command] of alsoRefused) {
+    const other = fakeSpawn();
+    const again = runMain(dir, ['--exact-test', PGTAP_TITLE, 'pgtap', '--', ...command], { spawnSync: other.spawnSync, platform: 'linux' });
+    assert.equal(again.exitCode, 2, `${name}: ${again.stderr}`);
+    assert.equal(again.stderr, refused.stderr, name);
+    assert.deepEqual(started(other.calls), [], `${name}: the refused command must not start`);
+    assert.equal(existsSync(join(dir, '.claude')), false, `${name}: the refused command must write no receipt`);
+  }
 });
 
 // new behaviour: a pgTAP exact receipt in either shape run-log writes, the pass under exit 0 and the fail under exit 1,
@@ -2587,6 +2602,10 @@ test('run-log --exact-test records a pgTAP run whose lines disagree as unread', 
     ['Result: FAIL under status 0', PGTAP_FAILED, 0],
     ['Result: PASS under status 1', PGTAP_PASSED, 1],
     ['a valid FAIL under status 2', PGTAP_FAILED, 2],
+    ['a plan of four over three assertions with every count of four', pgTapEdited(PGTAP_PASSED, { '1..3': '1..4' }).replace('Files=1, Tests=3, ', 'Files=1, Tests=4, '), 0],
+    ['a failing assertion whose continuation names another number', pgTapEdited(PGTAP_FAILED, { '# Failed test 2: "add_one adds one"': '# Failed test 3: "add_one adds one"' }), 1],
+    ['a failing assertion whose continuation names another title', pgTapEdited(PGTAP_FAILED, { '# Failed test 2: "add_one adds one"': '# Failed test 2: "add_one adds two"' }), 1],
+    ['Result: PASS under a failing run with its summary', pgTapEdited(PGTAP_FAILED, { 'Result: FAIL': 'Result: PASS' }), 1],
     ["another file's header", PGTAP_PASSED.replace('{{P}} .. ', '/elsewhere/tests/receipt_test.sql .. '), 0],
     ['a 9000-byte title over the 8192-byte field bound', PGTAP_PASSED.replace('ok 2 - add_one adds one', `ok 2 - ${'a'.repeat(9000)}`), 0, 'a'.repeat(9000), 'run-log: exact test selection failed: the recorded outcomes are over 8192 bytes'],
   ];
@@ -2606,6 +2625,7 @@ test('run-log --exact-test fails a pgTAP selection that is not the named asserti
   /** @type {[string, string, number, string][]} */
   const cases = [
     ['a title no assertion has', PGTAP_PASSED, 0, 'add_one subtracts one'],
+    ['a title that is a strict prefix of a description', PGTAP_PASSED, 0, 'add_one adds'],
     ['(k) two assertions with the title', PGTAP_DUPLICATE, 0, PGTAP_TITLE],
     ['(m) another assertion failing alone', PGTAP_OTHER_FAILED, 1, PGTAP_TITLE],
   ];
@@ -2647,7 +2667,8 @@ test('run-log --exact-test stops retaining pgTAP output at the byte bound', asyn
     const output = passed.replace('\n1..3\n', `\n1..3\n# ${'x'.repeat(1048577 - Buffer.byteLength(passed) - 3)}\n`);
     assert.equal(Buffer.byteLength(output), 1048577);
     writeFileSync(join(bin, 'pgtap.out'), output);
-    writeFileSync(join(bin, PGTAP_WORDS[0]), `#!/bin/sh\nexec cat ${JSON.stringify(join(bin, 'pgtap.out'))}\n`, { mode: 0o755 });
+    const marker = join(dir, 'drained.marker');
+    writeFileSync(join(bin, PGTAP_WORDS[0]), `#!/bin/sh\ncat ${JSON.stringify(join(bin, 'pgtap.out'))}\ntouch ${JSON.stringify(marker)}\n`, { mode: 0o755 });
     /** @type {NodeJS.ProcessEnv} */
     const env = envWithPath(`${bin}${delimiter}${process.env.PATH}`);
     delete env.NODE_TEST_CONTEXT;
@@ -2658,6 +2679,7 @@ test('run-log --exact-test stops retaining pgTAP output at the byte bound', asyn
     assert.equal(testsField(receipt).text, 'unread', receipt);
     assert.equal(r.status, 1, r.stderr);
     assert.equal(receiptFields(receipt).outcome, 'exit 1', receipt);
+    assert.ok(existsSync(marker), 'the command is drained to its own end, not killed at the bound');
   });
 });
 
@@ -2676,6 +2698,7 @@ test('parseReceipt refuses a pgTAP exact receipt outside the shapes run-log writ
     ['the pass shape under exit 1', line('exit 1', PGTAP_PASS)],
     ['a pass count other than the plan', line('exit 0', { ...PGTAP_PASS, pass: 2 })],
     ['an assertion number over the plan', line('exit 0', passWith([PGTAP_FILE, PGTAP_TITLE, PGTAP_TITLE, 0, 4, 3]))],
+    ['an assertion number of 0', line('exit 0', passWith([PGTAP_FILE, PGTAP_TITLE, PGTAP_TITLE, 0, 0, 3]))],
     ['a name other than the fullName', line('exit 0', passWith([PGTAP_FILE, PGTAP_TITLE, 'add_one reaches forty-two', 0, 2, 3]))],
     ['a nesting other than 0', line('exit 0', passWith([PGTAP_FILE, PGTAP_TITLE, PGTAP_TITLE, 1, 2, 3]))],
     ['another file', line('exit 0', passWith(['tests/other_test.sql', PGTAP_TITLE, PGTAP_TITLE, 0, 2, 3]))],
