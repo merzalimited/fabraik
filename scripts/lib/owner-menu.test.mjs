@@ -3,8 +3,9 @@
 // the waiting hook with no decision.
 //
 // The contract scripts/lib/owner-menu.mjs meets:
-// - It exports APPROVE_LABEL and `ownerMenu(input, { env, git, hc, now, sleep })`, a
+// - It exports APPROVE_LABEL and `ownerMenu(input, { env, root, git, hc, now, sleep })`, a
 //   promise of the object the hook prints as JSON, or of undefined where it prints nothing.
+// - `root` is the hook's operating root; a coordinated job's Home project list is read there, never from `cwd`.
 // - `input` is the hook's stdin as Claude Code writes it: `hook_event_name` (PermissionRequest or PostToolUse), `cwd`, the
 //   job worktree, `tool_name`, `tool_input` and, after the tool, `tool_response`.
 // - `env` holds FABRAIK_COORDINATED_JOB, PRE_APPROVED_RUN_CARD, HC_TERMINAL_ID and HERDR_APP_HOME, the Herdr home its ask
@@ -22,11 +23,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { longRealpath } from './factory-sync.mjs';
@@ -87,12 +88,16 @@ function menuFixture(t, env = {}, longForm = (path) => path) {
   writeFileSync(join(worktree, REVIEW_BODY), BODY);
   const store = join(home, 'data', 'fabraik-asks', TERMINAL);
   const state = { head: HEAD, clock: START, git: /** @type {string[][]} */ ([]), hc: /** @type {string[][]} */ ([]),
-    commonDir: /** @type {string | Error} */ (join(main, '.git')) };
+    commonDir: /** @type {string | Error} */ (join(main, '.git')), root };
   const git = (args) => {
     state.git.push(args);
     if (args.join(' ') === 'rev-parse --path-format=absolute --git-common-dir') {
       if (state.commonDir instanceof Error) throw state.commonDir;
       return `${state.commonDir}\n`;
+    }
+    if (args.join(' ') === 'rev-parse --path-format=absolute --show-toplevel --git-common-dir') {
+      if (state.commonDir instanceof Error) throw state.commonDir;
+      return `${worktree}\n${state.commonDir}\n`;
     }
     if (args.join(' ') === 'rev-parse --show-cdup') return '\n';
     if (args[0] === 'rev-parse' && args.at(-1) === 'HEAD') return `${state.head}\n`;
@@ -108,10 +113,11 @@ function menuFixture(t, env = {}, longForm = (path) => path) {
     throw new Error(`unexpected hc ${args.join(' ')}`);
   };
   // The seams of one hook run. Each sleep advances the clock and runs the first remaining step; a run that keeps waiting
-  // past its steps fails instead of hanging. With no steps, sleeping at all fails.
+  // past its steps fails instead of hanging. With no steps, sleeping at all fails. The operating root is `state.root`, the
+  // temporary folder, which keeps no Home project list, until a case names a Home.
   const seams = (steps) => ({
     env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: CARD, HC_TERMINAL_ID: TERMINAL, HERDR_APP_HOME: home, ...env },
-    git, hc, now: () => state.clock,
+    root: state.root, git, hc, now: () => state.clock,
     sleep: async (ms) => {
       if (!steps) throw new Error('this hook run must not wait');
       state.clock += ms;
@@ -479,6 +485,7 @@ test("ANTI-REGRESSION: a Home-root job's deliver menu records its product worktr
   assert.notEqual(realGit(home, 'rev-parse', 'HEAD'), head);
 
   // The session stays at the Home root, so the hook's input names the Home and its git runs there.
+  fx.state.root = home;
   const git = (args) => realGit(home, ...args);
   const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
     () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
@@ -512,6 +519,7 @@ test("ANTI-REGRESSION: a Home-root job's approval question records its product w
       writeFileSync(join(home, 'home.md'), 'the Home\n');
       realGit(home, 'add', 'home.md');
       realGit(home, 'commit', '-q', '-m', 'home');
+      fx.state.root = home;
       const git = (args) => realGit(home, ...args);
       const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [question] }), (ask) => [
         () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [question.question]: { choices: ['Park the card'] } } }),
@@ -527,17 +535,20 @@ test("ANTI-REGRESSION: a Home-root job's approval question records its product w
   assert.deepEqual(actual, expected);
 });
 
+const GAPS_QUESTION = { question: `Card 857 merges with no deferred finding and these disclosed testing gaps.\nFailed: the queue panel was not run on Windows\nUntested: the retry wording\n${APPROVAL_LINE} review ${'c1'.repeat(32)}.`,
+  header: 'Testing gaps', multiSelect: false,
+  options: ['Merge and accept these testing gaps', 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) };
+
 // new behaviour (card #522, claim C4): the testing-gaps question is a checkpoint like the deferral question, so a Claude Code job at a
 // Home root whose project list names the project records its product worktree and clone, never the Home's own checkout.
 test("ANTI-REGRESSION: a Home-root job's testing-gaps question records its product worktree, never the Home's", async (t) => {
-  const question = { question: `Card 857 merges with no deferred finding and these disclosed testing gaps.\nFailed: the queue panel was not run on Windows\nUntested: the retry wording\n${APPROVAL_LINE} review ${'c1'.repeat(32)}.`,
-    header: 'Testing gaps', multiSelect: false,
-    options: ['Merge and accept these testing gaps', 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) };
+  const question = GAPS_QUESTION;
   const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_enrolled' });
   const { home, clone, worktree, realGit } = homeJobFixture(t);
   writeFileSync(join(home, 'home.md'), 'the Home\n');
   realGit(home, 'add', 'home.md');
   realGit(home, 'commit', '-q', '-m', 'home');
+  fx.state.root = home;
   const git = (args) => realGit(home, ...args);
   const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [question] }), (ask) => [
     () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [question.question]: { choices: ['Park the card'] } } }),
@@ -564,6 +575,7 @@ test("ANTI-REGRESSION: a Home-root deliver menu for a repository its list does n
   writeFileSync(join(folder, 'body.md'), 'the Home root card\n');
   writeFileSync(join(folder, 'screenshot-1.png'), 'the Home root shot');
 
+  fx.state.root = home;
   const git = (args) => realGit(home, ...args);
   const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
     () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
@@ -595,6 +607,7 @@ test("ANTI-REGRESSION: a Home-root deliver menu with the Home's project list gon
   writeFileSync(join(folder, 'screenshot-1.png'), 'the Home root shot');
   rmSync(join(home, '.agents', 'home-projects.json'));
 
+  fx.state.root = home;
   const git = (args) => realGit(home, ...args);
   const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
     () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
@@ -624,6 +637,7 @@ test("a Home's own job's deliver menu records its own worktree and repository ev
   writeFileSync(join(folder, 'screenshot-1.png'), "the Home job's shot");
   const expected = realGit(worktree, 'hash-object', '--no-filters', '--', join(folder, 'body.md'), join(folder, 'screenshot-1.png')).split('\n').join(',');
 
+  fx.state.root = worktree;
   const git = (args) => realGit(worktree, ...args);
   const asked = await waitOn(fx, permissionRequest(worktree, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
     () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
@@ -654,6 +668,7 @@ test("review repair: CI1 a Home's own job asking through another spelling of its
   const link = join(dirname(home), `linked-job-${CARD}`);
   symlinkSync(worktree, link, process.platform === 'win32' ? 'junction' : 'dir');
 
+  fx.state.root = worktree;
   const git = (args) => realGit(link, ...args);
   const asked = await waitOn(fx, permissionRequest(link, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
     () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
@@ -662,6 +677,124 @@ test("review repair: CI1 a Home's own job asking through another spelling of its
   assert.equal(record.worktree, link, 'the ask names the worktree as the session spells it');
   assert.equal(record.versionUnread, undefined, "the Home job's version is read");
   assert.deepEqual(record.version, { head, identity: expected }, 'the version is the Home job\'s own head and card');
+});
+
+// The git seam of a hook run at `folder`: real git's output with its final newline, each line ending CRLF where `crlf` is set,
+// as Git for Windows can print it.
+const gitAt = (realGit, folder, crlf = false) => (args) => {
+  const output = `${realGit(folder, ...args)}\n`;
+  return crlf ? output.replaceAll('\n', '\r\n') : output;
+};
+const realOf = (path) => (path === undefined ? undefined : realpathSync.native(path));
+
+const MARKER_QUESTION = { question: 'Card 857 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
+  options: ['I removed the marker', 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) };
+const questionAsk = (question, choice) => ({ toolName: 'AskUserQuestion', toolInput: { questions: [question] },
+  given: { answers: { [question.question]: { choices: [choice] } } } });
+// Every kind of ask a coordinated job makes, with an answer that approves nothing, so each hook run records its ask and returns.
+const JOB_ASKS = {
+  'a deliver question': questionAsk(DELIVER, 'No, put aside'),
+  'a deferral question': questionAsk(APPROVAL_QUESTIONS['the deferral question'], 'Park the card'),
+  'a testing-gaps question': questionAsk(GAPS_QUESTION, 'Park the card'),
+  'a settings question': questionAsk(APPROVAL_QUESTIONS['the settings question'], 'Park the card'),
+  'a question offering I removed the marker': questionAsk(MARKER_QUESTION, 'Park the card'),
+  'an ordinary question': questionAsk(COLOUR, 'Red'),
+  'a permission': { toolName: 'Bash', toolInput: { command: 'npm test' }, given: { choice: 'Deny' } },
+  'a plan': { toolName: 'ExitPlanMode', toolInput: { plan: '# Plan\n\nShip it.' }, given: { choice: 'Keep planning' } },
+};
+
+// Makes `ask` from `cwd` under the operating root `root`, with `git` as the hook's git there and `env` added to the job's marks,
+// answers it from the panel and returns its record.
+async function jobAsk(fx, { root, cwd, git, env = {} }, { toolName, toolInput, given }) {
+  fx.state.root = root;
+  const asked = await waitOn(fx, permissionRequest(cwd, toolName, toolInput), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', ...given }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git, env: { ...seams.env, ...env } }));
+  return fx.json(asked.id, 'ask.json');
+}
+
+// new behaviour (card #540): a job at a Home root reads its project list from the hook's operating root, so every ask, whatever
+// its kind and whichever folder of the Home or its job it comes from, records the worktree the list registers for its card and
+// that worktree's clone. Oracle: homeJobFixture's registered worktree, clone and head.
+test("ANTI-REGRESSION: a Home-root job's asks of every kind from any folder of the Home or its job record the registered product worktree and repository", async (t) => {
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_enrolled' });
+  const { home, clone, worktree, head, realGit } = homeJobFixture(t);
+  // The Home has a commit of its own, so its HEAD differs from the product worktree's.
+  writeFileSync(join(home, 'home.md'), 'the Home\n');
+  realGit(home, 'add', 'home.md');
+  realGit(home, 'commit', '-q', '-m', 'home');
+  const nested = join(worktree, 'a', 'b');
+  mkdirSync(nested, { recursive: true });
+  const folders = {
+    'the Home root': { cwd: home },
+    'a Home worklog folder': { cwd: join(home, '.claude', 'worklog', 'enrolled') },
+    'the enrolled clone': { cwd: clone },
+    'a worktree subfolder': { cwd: nested },
+    'a worktree subfolder under CRLF git output': { cwd: nested, crlf: true },
+  };
+  const actual = {};
+  const expected = {};
+  for (const [place, { cwd, crlf = false }] of Object.entries(folders)) {
+    for (const [kind, ask] of Object.entries(JOB_ASKS)) {
+      const record = await jobAsk(fx, { root: home, cwd, git: gitAt(realGit, cwd, crlf) }, ask);
+      const row = `${kind} from ${place}`;
+      actual[row] = { worktree: realOf(record.worktree), repository: realOf(record.repository), repositoryUnread: record.repositoryUnread,
+        head: record.version?.head };
+      expected[row] = { worktree: realOf(worktree), repository: realOf(clone), repositoryUnread: undefined,
+        head: ask === JOB_ASKS['a deliver question'] ? head : undefined };
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour (card #540): the operating root's list names a job's worktree only for an ask whose own checkout is the Home, the
+// listed clone or that worktree, and every other refusal of a coordinated ask stands. Oracle: the approved plan's refusal texts.
+test('ANTI-REGRESSION: a coordinated ask still fails closed outside the Home, from a second project\'s clone or worktree, from an uncoordinated main checkout under CRLF git output, for an unregistered card worktree and under an unreadable project list', async (t) => {
+  const fx = menuFixture(t);
+  const { home, clone, realGit } = homeJobFixture(t, { other: true });
+  const outside = mkdtempSync(join(realpathSync(tmpdir()), 'owner-menu-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const broken = homeJobFixture(t);
+  writeFileSync(join(broken.home, '.agents', 'home-projects.json'), '{');
+  const noCheckout = /is in no checkout of the Home/;
+  /** @type {Record<string, { root: string, cwd: string, crlf?: boolean, repo?: string, card?: string, refusal: RegExp }>} */
+  const rows = {
+    'a folder outside the Home': { root: home, cwd: outside, refusal: noCheckout },
+    "the second project's clone": { root: home, cwd: join(home, 'projects', 'other'), refusal: noCheckout },
+    "the second project's worktree": { root: home, cwd: join(home, 'worktrees', 'other', `job-${CARD}`), refusal: noCheckout },
+    'an uncoordinated main checkout under CRLF git output': { root: clone, cwd: clone, crlf: true, repo: 'R_unlisted',
+      refusal: /coordinates no project with repository R_unlisted/ },
+    'an unregistered card worktree': { root: home, cwd: home, card: '858', refusal: /names no worktree of card 858/ },
+    'an unreadable project list': { root: broken.home, cwd: broken.home, refusal: /home-projects\.json/ },
+  };
+  const actual = {};
+  const expected = {};
+  for (const [row, { root, cwd, crlf = false, repo = 'R_enrolled', card = CARD, refusal }] of Object.entries(rows)) {
+    const record = await jobAsk(fx, { root, cwd, git: gitAt(realGit, cwd, crlf), env: { PRE_APPROVED_RUN_REPO: repo, PRE_APPROVED_RUN_CARD: card } },
+      JOB_ASKS['a deferral question']);
+    actual[row] = { repository: record.repository, refused: refusal.test(record.repositoryUnread ?? '') || (record.repositoryUnread ?? 'nothing unread') };
+    expected[row] = { repository: undefined, refused: true };
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour (card #540): the checkout identity check reads an 8.3 alias of the asking folder as the folder it names.
+test('short name: a Home-root job reached through an 8.3 alias records its registered worktree and a foreign clone is refused', {
+  skip: process.platform !== 'win32' && 'only Windows gives a folder an 8.3 short name',
+}, async (t) => {
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_enrolled' });
+  const { home, clone, worktree, realGit } = homeJobFixture(t, { other: true });
+  const worktreeAlias = shortAlias(t, realpathSync.native(worktree));
+  if (worktreeAlias === undefined) return;
+  const foreignAlias = shortAlias(t, realpathSync.native(join(home, 'projects', 'other')));
+  if (foreignAlias === undefined) return;
+  const ask = JOB_ASKS['a deferral question'];
+  const routed = await jobAsk(fx, { root: home, cwd: worktreeAlias, git: gitAt(realGit, worktreeAlias) }, ask);
+  assert.deepEqual({ worktree: longRealpath(routed.worktree), repository: longRealpath(routed.repository), repositoryUnread: routed.repositoryUnread },
+    { worktree: longRealpath(worktree), repository: longRealpath(clone), repositoryUnread: undefined });
+  const foreign = await jobAsk(fx, { root: home, cwd: foreignAlias, git: gitAt(realGit, foreignAlias) }, ask);
+  assert.equal(foreign.repository, undefined, 'a foreign clone records no repository');
+  assert.match(foreign.repositoryUnread ?? '', /is in no checkout of the Home/);
 });
 
 // The hook run as Claude Code runs it, with `input` on stdin, in the environment `env` adds to this one's.
@@ -691,6 +824,54 @@ test('the hook wrapper outside a coordinated job prints nothing, stores nothing 
   assert.equal(wire.stdout, '');
   assert.equal(wire.stderr, '');
   assert.ok(!existsSync(join(fx.home, 'data')), 'no ask is stored');
+});
+
+// new behaviour (card #540): the installed hook runs from the pinned workflow store `<common dir>/fabraik-workflow/<commit>`, whose
+// operating root is the Home that owns the common folder, so a job asking from a Home worklog folder records the worktree the
+// Home registers for its card. Oracle: homeJobFixture's registered worktree and clone.
+test("ANTI-REGRESSION: the Claude Code owner-menu hook resolves a Home job's checkout from its pinned-store operating root, not its code root or the shell's folder", {
+  skip: withoutClaude || (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
+}, async (t) => {
+  const fx = menuFixture(t);
+  const { home, clone, worktree, realGit } = homeJobFixture(t);
+  const pinned = join(home, '.git', 'fabraik-workflow', realGit(home, 'rev-parse', 'HEAD'));
+  const hook = join(pinned, '.claude', 'hooks', 'owner-menu.mjs');
+  mkdirSync(dirname(hook), { recursive: true });
+  cpSync(HOOK, hook);
+  cpSync(join(ROOT, 'scripts', 'lib'), join(pinned, 'scripts', 'lib'), { recursive: true, filter: (source) => !source.endsWith('.test.mjs') });
+  // A stand-in hc reports the terminal blocked at the menu, should the hook look before it takes the answer.
+  const bin = join(dirname(fx.home), 'bin');
+  mkdirSync(bin);
+  const terminal = { address: TERMINAL, name: `fabraik-job-${CARD}`, state: 'live',
+    status: { app: 'claude-code', kind: 'question', msg: 'answer: a menu', state: 'blocked' } };
+  writeFileSync(join(bin, 'hc'), [
+    '#!' + process.execPath,
+    `if (process.argv.slice(2).join(' ') !== 'get ${TERMINAL} --json') process.exit(2);`,
+    `console.log(${JSON.stringify(JSON.stringify(terminal))});`,
+  ].join('\n'), { mode: 0o755 });
+
+  const question = APPROVAL_QUESTIONS['the deferral question'];
+  const env = { ...fx.seams(null).env, PRE_APPROVED_RUN_REPO: 'R_enrolled', PATH: `${bin}${delimiter}${process.env.PATH}` };
+  const child = spawn(process.execPath, [hook], { env: Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined)) });
+  // A hook that never takes the answer is stopped, so the test fails instead of hanging.
+  const timer = setTimeout(() => child.kill(), 20_000);
+  t.after(() => { clearTimeout(timer); child.kill(); });
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stderr.on('data', (chunk) => { output += chunk; });
+  const exited = new Promise((resolve) => { child.on('close', resolve); });
+  child.stdin.end(JSON.stringify(permissionRequest(join(home, '.claude', 'worklog', 'enrolled'), 'AskUserQuestion', { questions: [question] })));
+
+  let id;
+  while ((id = fx.asks().find((name) => existsSync(fx.file(name, 'ask.json')))) === undefined) {
+    assert.ok(child.exitCode === null && child.signalCode === null, `the hook ended without publishing an ask: ${output}`);
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+  fx.answer(id, { format: 1, askId: id, by: 'panel', answers: { [question.question]: { choices: ['Park the card'] } } });
+  assert.equal(await exited, 0, output);
+  const record = fx.json(id, 'ask.json');
+  assert.deepEqual({ worktree: realOf(record.worktree), repository: realOf(record.repository), repositoryUnread: record.repositoryUnread },
+    { worktree: realOf(worktree), repository: realOf(clone), repositoryUnread: undefined });
 });
 
 const COORDINATOR_PID = 2401;
@@ -1148,6 +1329,7 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
   const pair = menuFixture(t);
   const job = homeJobFixture(t, { other: true });
   openChiefWindow(pair);
+  pair.state.root = job.home;
   const git = (args) => job.realGit(job.home, ...args);
   for (const [repository, project] of [['R_enrolled', 'enrolled'], ['R_other', 'other']]) {
     const asked = await waitOn(pair, permissionRequest(job.home, 'AskUserQuestion', { questions: [EXTRA_PASS] }), (ask) => [
