@@ -2128,6 +2128,16 @@ test("run-log --exact-test records a Playwright run's named test through its JSO
   assert.deepEqual(receiptFields(passed.receipt).command, PLAYWRIGHT_COMMAND, 'the receipt records the command as written');
   assert.equal(`\`${testsField(passed.receipt).text}\``, encoded({ pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [], exact: ['a.spec.ts', PLAYWRIGHT_TITLE, PLAYWRIGHT_TITLE, 0, 'chromium', [], 'chromium'] }), passed.receipt);
 
+  // With no debug variable set, the command gets PWDEBUG 0, which Playwright reads before the
+  // npm_package_config_pwdebug npx exports from the project's package.json after run-log's own check.
+  const unsetDir = playwrightDir(t);
+  const unset = playwrightLogRun(unsetDir, ['--exact-test', PLAYWRIGHT_TITLE, 'playwright', '--', ...PLAYWRIGHT_COMMAND], {
+    report: playwrightReport(unsetDir, [playwrightSpec(PLAYWRIGHT_TITLE)]),
+  });
+  assert.equal(unset.exitCode, 0, unset.stderr);
+  const [unsetCall] = unset.calls.filter(({ file }) => file !== 'git');
+  assert.equal(/** @type {{ env: NodeJS.ProcessEnv }} */ (unsetCall.options).env.PWDEBUG, '0', 'an unset PWDEBUG reaches the command as 0');
+
   // `playwright test` with two reporters and a project named in another case; the test inside a describe, failing once.
   const failDir = playwrightDir(t);
   const failCommand = ['playwright', 'test', 'a.spec.ts', '--reporter=list,junit', '--grep', PLAYWRIGHT_TITLE, '--project=firefox'];
@@ -2170,6 +2180,8 @@ test('run-log --exact-test records a Playwright selection it cannot trust as unr
     { name: 'a report that is not JSON', line: 'run-log: test outcomes unread: the report is not JSON', report: () => 'Running 1 test using 1 worker\n' },
     { name: 'a corrupted row: flaky with one passed attempt', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest({ status: 'flaky', attempts: ['passed'] })])) },
     { name: 'one entry with two failed attempts', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest({ status: 'unexpected', attempts: ['failed', 'failed'] })])), result: { status: 1 } },
+    // A report holding only the last attempt: Playwright writes one result per attempt, so a lone attempt is retry 0.
+    { name: 'one entry whose only attempt is a retry', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([{ ...playwrightTest({ status: 'unexpected', attempts: ['failed'] }), results: [playwrightAttempt('failed', 1)] }])), result: { status: 1 } },
     { name: 'an expected-to-fail test', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest({ expectedStatus: 'failed', status: 'expected', attempts: ['failed'] })])) },
     { name: 'a run-level error', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest()]), { errors: [{ message: 'Error: worker process exited unexpectedly' }] }) },
     { name: 'a numeric describe title', line: NOT_PLAYWRIGHT, report: (dir) => playwrightReport(dir, named([playwrightTest()]), { describe: 7 }) },

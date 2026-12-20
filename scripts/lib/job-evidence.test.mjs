@@ -2957,8 +2957,8 @@ test('pre-review proves a mutation from three run-log receipts of a Playwright c
   assert.equal(result.lines.at(-1), 'pre-review: ready', label);
 });
 
-// new behaviour: a Playwright triplet whose receipts lack a checked `exact`, or select a different test, project or
-// describe nesting, is not proven.
+// new behaviour: a Playwright triplet whose receipts lack a checked `exact`, select a different test, project or
+// describe nesting, or spell an exit run-log never writes, is not proven.
 test('pre-review refuses a Playwright mutation whose receipts did not record a checked selection', () => {
   /** @param {string} name @param {(fixture: ReturnType<typeof playwrightFixture>) => void} record @param {string} test @param {string[]} expected */
   const refused = (name, record, test, expected) => {
@@ -3004,6 +3004,21 @@ test('pre-review refuses a Playwright mutation whose receipts did not record a c
     mutated(fixture, () => nested(fixture, 'red', ['A B', 'C'], false, 1));
     nested(fixture, 'restored', ['A', 'B C'], true, 0);
   }, joined, [`mutations[0].red.tests: the Playwright run selected "${joined}" in a.spec.ts (project chromium), not the pass run's`]);
+
+  // The red run failed, but its receipt's outcome reads `exit 00`, a spelling run-log's `exit ${status}` never writes.
+  const noncanonical = playwrightFixture('pre-review-playwright-noncanonical-exit');
+  passing(noncanonical, 'pass');
+  mutated(noncanonical, () => playwrightReceipt(noncanonical, 'red', PLAYWRIGHT_A, playwrightReport(noncanonical.dir, [{ title: PLAYWRIGHT_A, passed: false }]), 1));
+  passing(noncanonical, 'restored');
+  const log = join(noncanonical.dir, '.claude', 'worklog', 'job_1203.md');
+  const lines = readFileSync(log, 'utf8').split('\n');
+  const red = lines.findIndex((line) => line.startsWith('- ') && line.includes(' | red | '));
+  assert.ok(lines[red]?.includes(' | exit 1 | '), `the red receipt reads exit 1: ${lines[red]}`);
+  lines[red] = lines[red].replace(' | exit 1 | ', ' | exit 00 | ');
+  writeFileSync(log, lines.join('\n'));
+  const malformed = runPreReview(noncanonical, { tests: [newTest(PLAYWRIGHT_A)], mutations: [vitestTriplet(noncanonical, PLAYWRIGHT_A)] });
+  assert.equal(malformed.status, EXIT_INVALID, `${malformed.lines.join(' / ')} ${malformed.stderr}`);
+  assert.ok(malformed.stderr.includes(`malformed receipt at line ${red + 1}`), malformed.stderr);
 });
 
 // new behaviour: an unread red run of a runner run-log cannot read names that runner; Node keeps its text.

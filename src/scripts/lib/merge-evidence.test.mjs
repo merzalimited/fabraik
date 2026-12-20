@@ -129,6 +129,13 @@ test('ANTI-REGRESSION: a Playwright exact receipt is a published receipt only wh
   assert.equal(hasPublishedReceipt(genuine), true, 'a genuine Playwright exact receipt is published');
   assert.deepEqual(assessReviewBody(genuine, []).reasons, [], 'a genuine Playwright exact receipt holds nothing');
 
+  // A failed run's receipt publishes only under the exit spelling run-log writes, `exit ${status}`.
+  // Cast because `receipt` infers its tests type from the passing default, whose notPassed is empty.
+  const failed = /** @type {typeof passed & { exact: typeof exact }} */ ({ ...passed, pass: 0, fail: 1, notPassed: [['a.spec.ts', 'saves', 1, 'fail']], exact });
+  const failedRun = edit(CLEAR, RECEIPT, receipt({ outcome: 'exit 1', tests: failed }));
+  assert.equal(hasPublishedReceipt(failedRun), true, 'a failed Playwright exact receipt is published');
+  assert.deepEqual(assessReviewBody(failedRun, []).reasons, [], 'a failed Playwright exact receipt holds nothing');
+
   const cases = [
     ['two passes beside exact', receipt({ tests: { ...passed, pass: 2, exact } })],
     ['exact naming b.spec.ts under a command naming a.spec.ts', receipt({ tests: { ...passed, exact: ['b.spec.ts', ...exact.slice(1)] } })],
@@ -136,6 +143,8 @@ test('ANTI-REGRESSION: a Playwright exact receipt is a published receipt only wh
     ['a project name firefox under --project=chromium', receipt({ tests: { ...passed, exact: [...exact.slice(0, 6), 'firefox'] } })],
     ['a path reporter in its command', receipt({ argv: command.map((word) => word === '--reporter=list' ? '--reporter=./r.js' : word) })],
     ['an outcome without an exit code', receipt({ outcome: 'killed by SIGTERM' })],
+    ['a failed run under exit 00', receipt({ outcome: 'exit 00', tests: failed })],
+    ['a failed run under exit -0', receipt({ outcome: 'exit -0', tests: failed })],
   ];
   for (const [name, line] of cases) {
     const body = edit(CLEAR, RECEIPT, line);
