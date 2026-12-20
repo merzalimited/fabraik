@@ -550,17 +550,10 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
     'a ## Review heading with a trailing space above a fenced literal ## Review line');
   assert.throws(() => reviewFingerprint(edit(withSection(fencedLiteral), '## Review\n', '## Findings\n'), 'the saved write-up'), ONE_LINE,
     'a lone literal ## Review line inside a fence and no Review heading');
-  // new behaviour: a link or footnote definition above Review is refused, since it would change what Review shows.
-  const DEFINES = /holds `\]:` above its ## Review line/;
+  // A link or footnote definition above Review is refused, since it would change what Review shows; the test of card
+  // #532's claim 2 holds the cases.
+  const DEFINES = /holds a line above its ## Review line that GitHub could read as a link or footnote definition, outside a fenced block it is sure to read as code/;
   const CARD_LINK = '[card]: https://github.com/o/r/issues/214';
-  for (const [label, lines] of /** @type {[string, string][]} */ ([
-    ['a link reference definition above Review', CARD_LINK],
-    ['a definition inside a block quote above Review', `> ${CARD_LINK}`],
-    ['a footnote definition above Review', '[^1]: card 214'],
-    ['a definition whose label spans two lines above Review', '[a\nb]: https://github.com/o/r/issues/214'],
-  ])) {
-    assert.throws(() => reviewFingerprint(edit(DEFERRED, '## Review\n', `${lines}\n\n## Review\n`), 'the saved write-up'), DEFINES, label);
-  }
   // new behaviour: the verdict stops as unreadable on such a body, though an approval matches its Review section.
   assert.throws(() => held(edit(DEFERRED, '## Review\n', `${CARD_LINK}\n\n## Review\n`), approved), DEFINES,
     'a definition above Review stops the verdict, though the approval at HEAD matches its Review section');
@@ -1033,6 +1026,49 @@ test('ANTI-REGRESSION: a review fingerprint ignores trailing spaces, tabs and bl
   assert.notEqual(reviewFingerprint(edit(A, D[0], `${D[0]}\u00a0`), SAVED), expected, 'a no-break space after the disclosed Failed line');
   assert.throws(() => reviewFingerprint(edit(A, D[0], `${D[0]}\r  `), SAVED), UNCOVERED_BREAK,
     'a Failed line after a lone carriage return is still refused');
+});
+
+// new behaviour: card #532, claim 2a. A line holding `]:` above Review is fingerprinted where GitHub cannot read it as a
+// definition: inside a top-level fence that GitHub is sure to read as code, or in prose with no line-opening `[` and no
+// unmatched `]:`. Existing behaviour, claim 2b: every line GitHub could read as a link or footnote definition stays
+// refused, as does a fenced one whose fence GitHub might read differently. Oracle: CommonMark 0.31 sections 4.5-4.7 and
+// 6.3 worked by hand; lines above Review that are not Failed or Untested lines are not hashed, so 2a's digest is the
+// Review suffix alone.
+test('ANTI-REGRESSION: a fenced example or prose holding `]:` above Review is fingerprinted, while a line GitHub could read as a definition stays refused', async (t) => {
+  const DEFINES = /holds a line above its ## Review line that GitHub could read as a link or footnote definition, outside a fenced block it is sure to read as code/;
+  const above = (lines) => edit(DEFERRED, '## Review\n', `${lines}\n\n## Review\n`);
+  const F = '```';
+  await t.test('fenced examples and prose', () => {
+    for (const [label, lines] of /** @type {[string, string[]][]} */ ([
+      ['a top-level fence holding arr[0]: T and [INFO]: x', [`${F}text`, 'arr[0]: T', '[INFO]: x', F]],
+      ['that fence opened straight after a prose line', ['Example:', `${F}text`, 'arr[0]: T', '[INFO]: x', F]],
+      ['the prose line type is arr[0]: T', ['type is arr[0]: T']],
+    ])) {
+      assert.equal(reviewFingerprint(above(lines.join('\n')), 'the saved write-up'), fingerprint(REVIEW_OF(DEFERRED_SECTION)), label);
+    }
+  });
+  await t.test('GitHub-readable definitions', () => {
+    for (const [label, lines] of /** @type {[string, string[]][]} */ ([
+      ['a link reference definition', ['[card]: https://github.com/o/r/issues/214']],
+      ['a definition inside a block quote', ['> [card]: https://github.com/o/r/issues/214']],
+      ['a footnote definition', ['[^1]: card 214']],
+      ['a definition whose label spans two lines', ['[a', 'b]: https://github.com/o/r/issues/214']],
+      ['a definition after a list item whose indented fence it leaves', ['- a', '', `  ${F}`, '', '[x]: https://evil', '', `  ${F}`]],
+      ['a definition after an HTML block holding a fence', ['<div>', F, '', '[x]: https://evil', '', F]],
+      // GitHub reads the lone carriage return as a line break that closes the fence after `a`, leaving the definition
+      // unfenced, while a line feed reader keeps it fenced.
+      ['a fenced definition in a body holding a lone carriage return', [`${F}\na\r${F}\n[x]: https://evil\n${F}`]],
+      ['a definition inside an indented fence', [` ${F}`, '[x]: https://evil', ` ${F}`]],
+      ['a definition under a backtick opening whose info string holds a backtick', ['', `${F}a\`b`, '[x]: https://evil', F]],
+      ['a definition inside a fence in a block quote', [`> ${F}`, '> [x]: https://evil', `> ${F}`]],
+      ['a fenced definition in a body holding a $$ line', ['$$', '', F, '[x]: https://evil', F]],
+      ['a definition as a list item', ['- [x]: u']],
+      ['a definition in a block quote with no space', ['>[x]: u']],
+      ['a definition whose second label line starts with an escaped bracket', ['[a', '\\[b]: u']],
+    ])) {
+      assert.throws(() => reviewFingerprint(above(lines.join('\n')), 'the saved write-up'), DEFINES, label);
+    }
+  });
 });
 
 // new behaviour: card #522, claim C1. In Herdr mode the owner's acceptance of the testing gaps a review deferring nothing
