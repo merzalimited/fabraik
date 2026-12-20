@@ -2655,13 +2655,23 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
 // Failed or Untested line only where each carries one plain settled Review line and the owner's acceptance at HEAD, the
 // status `fabraik/owner-deferral` reading `Owner accepted disclosed testing gaps at review <fingerprint>` and naming
 // pull request 12, covers both: the SHA-256 of each one's disclosed lines and its text from its one `## Review` line
-// through its end, computed here over those literal lines and the suffix. A Review line the guard cannot read, hides,
-// leaves unbalanced or unsettled refuses before any approval counts, a fallback-declared review or a blank or missing
-// label takes no acceptance, and clear bodies under an acceptance that no longer matches them refuse, as an unreadable
+// through its end, computed here over those literal lines and the suffix. A raw label line the guard reads differently
+// refuses naming its label and line number, never its text, and a Review line the guard cannot read, leaves unbalanced or
+// unsettled refuses, before any approval counts; a clear body's Review line may follow prose, and a disclosing body's
+// Review line not first in its section takes no acceptance, a fallback-declared review or a blank or missing label takes
+// no acceptance, and clear bodies under an acceptance that no longer matches them refuse, as an unreadable
 // status reply does. Oracle: the card's acceptance criteria and the owner's answer leaving fallback reviews out.
+// The guard's refusal of a saved write-up whose `label` line at 1-based `number`, counting every line break, reads
+// differently in its plain text and the guard's reading, and that number for `line` in `body`.
+const CONFLICT = (label, number) => `${PRE_APPROVED}merges nothing while the saved write-up shows the ${label} label at line ${number}, counting every line break, differently in its plain text and the guard's reading: rewrite that line`;
+const lineOf = (body, line) => {
+  const at = body.split(/\r\n|[\n\r\p{Zl}\p{Zp}]/u).indexOf(line);
+  assert.ok(at !== -1, `the write-up holds the line ${line}`);
+  return at + 1;
+};
 test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Review block and the owner's approval of its disclosed Failed and Untested lines at HEAD", (t) => {
   const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
-  const REVIEW_HOLD = `${PRE_APPROVED}merges nothing while a Review block it must judge is unreadable, hidden, unbalanced or unsettled`;
+  const REVIEW_HOLD = `${PRE_APPROVED}merges nothing while a Review block it must judge is unreadable, unbalanced or unsettled`;
   const CLEARED = `${PRE_APPROVED}merges nothing while the owner's approval of testing gaps at HEAD no longer matches its review`;
   const UNREADABLE = `the commit status of ${HEAD_COMMIT} is unreadable`;
   const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
@@ -2680,6 +2690,9 @@ test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Rev
   const fallbackSection = ['', REVIEW_LINE, '', 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.', ''].join('\n');
   const collapsedSection = ['', '<details>', '<summary>Review</summary>', '', REVIEW_LINE, '', '<details>', '<summary>Review findings</summary>', '', '</details>', '</details>', ''].join('\n');
   const reviewLine = (line) => edit(body, REVIEW_LINE, line);
+  const commentAltered = reviewLine(`<!-- -->${REVIEW_LINE}`);
+  const credential = edit(CLEAR, 'Untested: none', 'Untested: none\n\n```\nFailed: password=synthetic-credential-0000\n```');
+  const separated = edit(body, D[1], `${D[1]}\nNote: a\r<!-- c -->Failed: a second note`);
   // Each row: its label, the saved write-up and published body, the status replies (none where it is undefined) and the outcome.
   const rows = /** @type {[string, string, Record<string, string> | undefined, string][]} */ ([
     ['both bodies covered by an acceptance naming pull request 12', body, original, 'admitted'],
@@ -2697,12 +2710,16 @@ test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Rev
     ['a disclosing body with a malformed Review line', reviewLine(REVIEW_LINE.replace('rounds=1', 'rounds=one')), undefined, 'review'],
     ['a disclosing body with an unbalanced Review line', reviewLine(REVIEW_LINE.replace('raised=0', 'raised=1')), undefined, 'review'],
     ['a disclosing body with a Review line of no rounds', reviewLine(REVIEW_LINE.replace('rounds=1', 'rounds=0')), undefined, 'review'],
-    ['a disclosing body with a collapsed Review line', withSection(body, collapsedSection), undefined, 'review'],
-    ['a disclosing body whose Review line follows a plain prose line in its section',
-      withSection(body, ['', 'The review settled.', '', REVIEW_LINE, ''].join('\n')), undefined, 'review'],
+    ['a disclosing body with a collapsed Review line', withSection(body, collapsedSection), undefined, 'disclosed'],
+    ['a clear body whose Review line follows a plain prose line in its section',
+      edit(CLEAR, `## Review\n\n${REVIEW_LINE}`, `## Review\n\nThe review settled.\n\n${REVIEW_LINE}`), {}, 'admitted'],
     ['a disclosing body whose Review line follows a <details> left open in an earlier section',
-      edit(body, 'Nothing', 'Nothing\n<details>'), undefined, 'review'],
-    ['a disclosing body whose Review line an HTML comment alters', reviewLine(`<!-- -->${REVIEW_LINE}`), undefined, 'review'],
+      edit(body, 'Nothing', 'Nothing\n<details>'), undefined, 'disclosed'],
+    ['a disclosing body whose Review line an HTML comment alters', commentAltered, undefined, CONFLICT('Review', lineOf(commentAltered, `<!-- -->${REVIEW_LINE}`))],
+    ['a clear body with a fenced Failed example carrying a credential-shaped value', credential, {},
+      CONFLICT('Failed', lineOf(credential, 'Failed: password=synthetic-credential-0000'))],
+    ['a disclosing body with a Failed line after a carriage return and a comment', separated, undefined,
+      CONFLICT('Failed', lineOf(separated, '<!-- c -->Failed: a second note'))],
     ['a clear body with a malformed Review line', edit(CLEAR, REVIEW_LINE, REVIEW_LINE.replace('rounds=1', 'rounds=one')), undefined, 'review'],
     ['both bodies cleared to none under the acceptance', CLEAR, original, 'cleared'],
     ['a clear body with no status', CLEAR, {}, 'admitted'],
@@ -2726,13 +2743,14 @@ test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Rev
     }
   }
   assert.deepEqual(actual, expected);
+  assert.ok(!Object.values(actual).some((reason) => reason.includes('synthetic-credential')), "no refusal carries a line's text");
 });
 
 // The guard fixtures of the testing-gaps merge tests below: the disclosing write-up, the owner's acceptance at HEAD over literal
 // lines, and a judge returning each Herdr mark's verdict as admitted, disclosed (no covering approval) or review (an invalid Review block).
 function testingGapsMerge(t) {
   const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
-  const REVIEW_HOLD = `${PRE_APPROVED}merges nothing while a Review block it must judge is unreadable, hidden, unbalanced or unsettled`;
+  const REVIEW_HOLD = `${PRE_APPROVED}merges nothing while a Review block it must judge is unreadable, unbalanced or unsettled`;
   const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
   const plain = `\n${REVIEW_LINE}\n`;
   const body = edit(edit(CLEAR, 'Failed: none', D[0]), 'Untested: none', D[1]);
@@ -2758,25 +2776,27 @@ function testingGapsMerge(t) {
   return { D, plain, body, acceptedOver, judge };
 }
 
-// new behaviour: card #522, repair of the guard's Review-block reading. A saved write-up whose Review section an unclosed HTML
-// comment follows is refused as an invalid Review block, a published body carrying one is refused for its receipt, and bodies
-// whose code-tier review names the Greptile owner skip in a collapsed block, or that carry any HTML but the template's
-// whole-line collapsed blocks, take no approval of testing gaps, even under a zero-count approval whose fingerprint matches
-// them. Oracle: the review findings and the owner's answer choosing the simpler strict design.
-test('ANTI-REGRESSION: a Herdr merge of testing gaps refuses an unclosed comment, an owner skip or other HTML even under a zero-count approval', (t) => {
+// new behaviour: card #522, the label-line rule. A saved write-up carrying an unclosed HTML comment takes no approval of
+// testing gaps and a published body carrying one is refused for its receipt; bodies naming the Greptile owner skip in a
+// collapsed block or a closed comment take no approval, and bodies with a fenced Untested example are refused naming that
+// line's place, even under a zero-count approval whose fingerprint matches them. Oracle: the owner's answer.
+test('ANTI-REGRESSION: a Herdr merge of testing gaps refuses an unclosed comment, a label line read differently or an owner skip even under a zero-count approval', (t) => {
   const { D, plain, body, acceptedOver, judge } = testingGapsMerge(t);
   const unclosed = `${plain}<!-- trailing\n`;
   const skipped = ['', REVIEW_LINE, '', '<details>', '<summary>Notes</summary>', '', 'Greptile review: skipped by owner', '', '</details>', ''].join('\n');
-  const br = ['', REVIEW_LINE, '', '<details>', '<summary>Review findings</summary>', '', 'No findings were raised.', '', '</details>', '', '<br>', ''].join('\n');
   const within = (section) => edit(body, `## Review\n${plain}`, `## Review\n${section}`);
   const commentAccepted = acceptedOver([...D, `## Review\n${unclosed}`]);
+  const plainAccepted = acceptedOver([...D, `## Review\n${plain}`]);
+  const commentSkip = edit(body, D[1], `${D[1]}\n<!-- Greptile review: skipped by owner -->`);
+  const fenced = edit(body, D[1], `${D[1]}\n\n\`\`\`\nUntested: example\n\`\`\``);
   judge([
-    ['the saved write-up alone carries an unclosed comment', within(unclosed), body, commentAccepted, 'review'],
+    ['the saved write-up alone carries an unclosed comment', within(unclosed), body, commentAccepted, 'disclosed'],
     // The published-receipt check refuses an unclosed comment before the Review block is read.
     ['the published body alone carries an unclosed comment', body, within(unclosed), commentAccepted,
       `${PRE_APPROVED}publishes nothing: the published body of pull request #12 carries no run-log receipt`],
     ['both bodies carry the code-tier owner skip', within(skipped), within(skipped), acceptedOver([...D, `## Review\n${skipped}`]), 'disclosed'],
-    ['both bodies carry a <br> line after the Review findings block', within(br), within(br), acceptedOver([...D, `## Review\n${br}`]), 'disclosed'],
+    ['both bodies carry the owner skip in a closed comment in Evidence', commentSkip, commentSkip, plainAccepted, 'disclosed'],
+    ['both bodies carry a fenced Untested example in Evidence', fenced, fenced, plainAccepted, CONFLICT('Untested', lineOf(fenced, 'Untested: example'))],
   ]);
 });
 

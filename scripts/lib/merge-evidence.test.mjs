@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint, testingGapsEligible, zeroDeferredReview } from './merge-evidence.mjs';
+import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint, testingGapsEligible } from './merge-evidence.mjs';
 import * as homeProject from './home-project.mjs';
 import { settingsChangeTiers } from './runtimes.mjs';
 
@@ -1030,7 +1030,7 @@ test("ANTI-REGRESSION: an owner's approval of a zero-deferred review clears its 
   const accepted = (lines) => `Owner accepted disclosed testing gaps at review ${fingerprint(lines.join('\n'))}`;
   const acceptedAt = (lines, url = CARRY_URL) => ({ [head]: statusReply(head, [approvalAt(url, accepted(lines))]) });
   const fallbackSection = ['', REVIEW, '', 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.', ''].join('\n');
-  // The Review line inside a collapsed block, as a hidden review would carry it.
+  // The Review line inside a collapsed block, as a collapsed review would carry it.
   const collapsedSection = ['', '<details>', '<summary>Review</summary>', '', REVIEW, '', '<details>', '<summary>Review findings</summary>', '', '</details>', '</details>', ''].join('\n');
   const body = disclosing(CLEAR);
   const original = [...D, REVIEW_OF(section)];
@@ -1039,9 +1039,6 @@ test("ANTI-REGRESSION: an owner's approval of a zero-deferred review clears its 
   // Each row: its label, the saved write-up, the status replies and the held reasons, or 'malformed' for a reply the reader refuses.
   const rows = /** @type {[string, string, Record<string, string>, string[] | string][]} */ ([
     ['an approval at HEAD naming pull request 12 and covering the write-up', body, acceptedAt(original), []],
-    // A fenced example leaves the disclosed lines and the Review suffix, so the fingerprint, as they were.
-    ['covered, with a comment opener inside a closed fenced block in Evidence', edit(body, D[1], `${D[1]}\n\n\`\`\`\n<!-- open\n\`\`\``),
-      acceptedAt(original), []],
     ['no approval', body, {}, ['check']],
     ['an Untested line edited after the approval', edit(body, D[1], 'Untested: Windows smoke, follow-up #10'), acceptedAt(original), ['check']],
     ['a still-valid Review line edited after the approval', edit(body, REVIEW, REVIEW.replace('rounds=1', 'rounds=2')), acceptedAt(original), ['check']],
@@ -1078,93 +1075,73 @@ test("ANTI-REGRESSION: an owner's approval of a zero-deferred review clears its 
   assert.deepEqual(actual, expected);
 });
 
-// new behaviour: card #522, repair of the Review-block reading. A Review block that an unclosed HTML comment follows is not a
-// valid zero-deferred Review block, since the comment hides the rest of the write-up from the reader the guard answers for;
-// the same comment closed, or a comment opener inside fenced code, leaves it valid. Oracle: the review findings recorded for
-// the card.
-test('ANTI-REGRESSION: a zero-deferred Review block is invalid where an unclosed HTML comment would hide it, never for a comment opener inside fenced code', () => {
-  const source = 'the write-up';
-  const rows = /** @type {[string, string, boolean][]} */ ([
-    ['a clear write-up', CLEAR, true],
-    ['an unclosed comment after the review line', edit(CLEAR, REVIEW, `${REVIEW}\n\n<!-- trailing`), false],
-    ['the same comment closed', edit(CLEAR, REVIEW, `${REVIEW}\n\n<!-- trailing -->`), true],
-    ['a comment opener inside a closed fenced block in Evidence', edit(CLEAR, 'Untested: none', 'Untested: none\n\n```\n<!-- open\n```'), true],
-  ]);
-  const actual = Object.fromEntries(rows.map(([label, body]) => [label, zeroDeferredReview(body, source)]));
-  assert.deepEqual(actual, Object.fromEntries(rows.map(([label, , valid]) => [label, valid])));
-});
+// The testing-gaps write-up of the two tests below: CLEAR disclosing a Failed line and GAPS_UNTESTED, its review line
+// `review` followed by `later`; and the code-tier one with `line` on an Evidence line of its own after its Untested line.
+const GAPS_UNTESTED = 'Untested: Windows smoke, follow-up #9';
+const gapsWriteUp = (review, later) => edit(edit(edit(CLEAR, 'Failed: none', 'Failed: lint flake, passed on rerun'), 'Untested: none', GAPS_UNTESTED),
+  REVIEW, `${review}${later}`);
+const inGapsEvidence = (line) => edit(gapsWriteUp(REVIEW, ''), GAPS_UNTESTED, `${GAPS_UNTESTED}\n${line}`);
 
-// new behaviour: card #522, repair of the testing-gaps eligibility. At any tier a write-up that names the Greptile
-// owner skip or a primary-review fallback on any line of the write-up, a collapsed block included, takes no approval of
-// testing gaps; the same write-up without either line does. Oracle: the owner's answer leaving fallback reviews out and
-// the review findings.
-test('ANTI-REGRESSION: testing gaps are never approvable where the write-up names a primary-review fallback or the Greptile owner skip on any line, at any tier', () => {
+// new behaviour: card #522, the label-line rule. At any tier a write-up any raw line of which carries the Greptile owner
+// skip or a primary-review fallback, in a collapsed block, an HTML comment, fenced code or mid-line, takes no approval of
+// testing gaps; the same write-up without either does. Oracle: the owner's answer.
+test('ANTI-REGRESSION: testing gaps are never approvable where any raw line of the write-up carries a primary-review fallback or the Greptile owner skip, at any tier', () => {
   const source = 'the write-up';
-  const UNTESTED = 'Untested: Windows smoke, follow-up #9';
-  const disclosing = (review, later) => edit(edit(edit(CLEAR, 'Failed: none', 'Failed: lint flake, passed on rerun'), 'Untested: none', UNTESTED),
-    REVIEW, `${review}${later}`);
   const SKIP = 'Greptile review: skipped by owner';
   const DECLARATION = 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
   const collapsed = (line) => `\n\n<details>\n<summary>Notes</summary>\n\n${line}\n\n</details>`;
   const skip = collapsed(SKIP);
   const fallback = collapsed(DECLARATION);
-  // The code-tier write-up with `line` on an Evidence line of its own, after its Untested line.
-  const inEvidence = (line) => edit(disclosing(REVIEW, ''), UNTESTED, `${UNTESTED}\n${line}`);
   const rows = /** @type {[string, string, boolean][]} */ ([]);
   for (const tier of ['code', 'sign-off']) {
     const review = REVIEW.replace('tier=code', `tier=${tier}`);
-    rows.push([`${tier}: neither line`, disclosing(review, ''), true],
-      [`${tier}: the owner skip in a collapsed block`, disclosing(review, skip), false],
-      [`${tier}: a fallback line in a collapsed block`, disclosing(review, fallback), false]);
+    rows.push([`${tier}: neither line`, gapsWriteUp(review, ''), true],
+      [`${tier}: the owner skip in a collapsed block`, gapsWriteUp(review, skip), false],
+      [`${tier}: a fallback line in a collapsed block`, gapsWriteUp(review, fallback), false]);
   }
-  rows.push(['code: the fallback line first after the review line, outside any block', disclosing(REVIEW, `\n\n${DECLARATION}`), false],
-    ['code: the owner skip on an Evidence line', inEvidence(SKIP), false],
-    ['code: the fallback line on an Evidence line', inEvidence(DECLARATION), false]);
+  rows.push(['code: the fallback line first after the review line, outside any block', gapsWriteUp(REVIEW, `\n\n${DECLARATION}`), false],
+    ['code: the owner skip on an Evidence line', inGapsEvidence(SKIP), false],
+    ['code: the fallback line on an Evidence line', inGapsEvidence(DECLARATION), false],
+    ['code: the fallback line inside a closed comment', inGapsEvidence(`<!-- ${DECLARATION} -->`), false],
+    ['code: the owner skip inside a fenced block', inGapsEvidence(`\`\`\`\n${SKIP}\n\`\`\``), false],
+    ['code: the owner skip within a prose line', inGapsEvidence(`Note: ${SKIP} was not used`), false],
+    ['code: the fallback named within a prose line', inGapsEvidence('Note: no Primary review fallback: was declared'), false]);
   const actual = Object.fromEntries(rows.map(([label, body]) => [label, testingGapsEligible(body, source)]));
   assert.deepEqual(actual, Object.fromEntries(rows.map(([label, , eligible]) => [label, eligible])));
 });
 
-// new behaviour: card #522, the strict rule of the testing-gaps route. Testing gaps are approvable only where the write-up's
-// only HTML is the template's collapsed blocks: whole `<details>`, `</details>` and plain `<summary>` lines, each followed by
-// a blank line, another such line or the end, closed in order with no `## ` line inside one, and outside fenced code with
-// closed comments masked no other `<` before a letter, `/`, `!` or `?`, a code span's included. Every refused row but the
-// crossing one places its markup below the review line, past the Review-block reading's reach, so only that rule refuses
-// it. Oracle: the owner's answer choosing the simpler strict design and the review findings recorded for the card.
-test("ANTI-REGRESSION: testing gaps are approvable only where the write-up's HTML is the template's collapsed blocks, each tag a whole line", () => {
+// new behaviour: card #522, the label-line rule. The raw lines beginning a Review, Failed or Untested label, split at every
+// line break and read after any leading default-ignorable character, must equal the guard's reading line for line: a
+// label line in fenced code, in a closed comment, behind a zero-width space, after a Unicode line separator or a lone
+// carriage return, a review label without its space, or a second review line takes no approval of testing gaps, while
+// CRLF line breaks, an indented Decision card mirror and other HTML change nothing. Each row records the returned value or
+// the thrown message, so one throw cannot hide the later rows. Oracle: the owner's answer.
+test("ANTI-REGRESSION: testing gaps are never approvable where a raw Review, Failed or Untested line differs from the guard's reading of the write-up", () => {
   const source = 'the write-up';
-  const UNTESTED = 'Untested: Windows smoke, follow-up #9';
-  // The disclosing write-up of the test above, whose builder is local to it.
-  const disclosing = edit(edit(CLEAR, 'Failed: none', 'Failed: lint flake, passed on rerun'), 'Untested: none', UNTESTED);
-  const findings = ['<details>', '<summary>Review findings</summary>', '', 'No findings were raised.', '', '</details>'].join('\n');
-  const decision = ['<details>', '', '<summary>Decision card</summary>', '', 'The owner accepts the disclosed testing gaps.', '', '</details>'].join('\n');
-  // The template's shape: a closed comment and a Decision card block in Evidence, and a Review findings block after the review line.
-  const template = edit(edit(edit(disclosing, 'no visual change', '<!-- Evidence notes -->\nno visual change'),
-    UNTESTED, `${UNTESTED}\n\n${decision}`), REVIEW, `${REVIEW}\n\n${findings}`);
-  assert.ok(template.endsWith(`${findings}\n`), 'the template write-up ends with its Review findings block');
-  // The template write-up with `markup` after its Review findings block, below the review line.
-  const after = (markup) => `${template}\n${markup}\n`;
+  const write = gapsWriteUp(REVIEW, '');
   const rows = /** @type {[string, string, boolean][]} */ ([
-    ['template', template, true],
-    ['fenced: a fenced block in Evidence holding a tag and a comment opener', edit(template, `${UNTESTED}\n\n`, `${UNTESTED}\n\n\`\`\`\n<span>x</span>\n<!-- open\n\`\`\`\n\n`), true],
-    ['trailing spaces after a <details> line', edit(template, '<details>\n\n<summary>Decision card', '<details>  \n\n<summary>Decision card'), true],
-    ['<details><summary> on one line', after('<details><summary>Notes</summary>\n\n</details>'), false],
-    ['a prose line holding a quoted details tag', after('<x " <details> ">'), false],
-    ['a closing details tag inside an attribute value', after('<details>\n\n<span/title="</details>">\n\n</details>'), false],
-    ['a closing details line inside a multiline attribute value', after('<div title="\n</details>\n">'), false],
-    ['<br> in prose', after('One line<br>and the next.'), false],
-    ['a tag in a code span', after('The example uses `<b>` in prose.'), false],
-    ['an autolink', after('<https://example.com>'), false],
-    ['upper-case details tags', after('<DETAILS>\n\n</DETAILS>'), false],
-    ['markup inside the summary', after('<details>\n<summary><b>Notes</b></summary>\n\n</details>'), false],
-    ['a <details> never closed', after('<details>'), false],
-    ['a block closed before it is opened', after('</details>\n\n<details>'), false],
-    ['heading: a ## line inside the Review findings block', edit(template, 'No findings were raised.', '## Notes\n\nNo findings were raised.'), false],
-    ['fence-under-tag: a fenced block straight after a summary line', after('<details>\n<summary>Notes</summary>\n```\n<span>x</span>\n```\n\n</details>'), false],
-    ['crossing: a block opened in Evidence and closed after the review line',
-      edit(after('</details>'), '\n## Review', '\n<details>\n\n<summary>Notes</summary>\n\n## Review'), false],
+    ['the disclosing write-up', write, true],
+    ['the same with CRLF line breaks', write.replaceAll('\n', '\r\n'), true],
+    ['a Decision card list item mirroring both disclosed lines indented three spaces',
+      inGapsEvidence(`\n1. Decision card: the owner accepts these testing gaps.\n   Failed: lint flake, passed on rerun\n   ${GAPS_UNTESTED}`), true],
+    ['a <br> line in Evidence', inGapsEvidence('One line<br>and the next.'), true],
+    ['Untested: example in a fenced block', inGapsEvidence('\n```\nUntested: example\n```'), false],
+    ['Failed: a commented note inside a closed HTML comment spanning three lines', inGapsEvidence('<!--\nFailed: a commented note\n-->'), false],
+    ['a zero-width space before Failed: a second note', inGapsEvidence('​Failed: a second note'), false],
+    ['Review:tier=code in Evidence', inGapsEvidence('Review:tier=code'), false],
+    ['Note: a then U+2028 then Failed: a second note on one line', inGapsEvidence('Note: a Failed: a second note'), false],
+    ['Note: a, a lone carriage return, then a comment and Failed: a second note', inGapsEvidence('Note: a\r<!-- c -->Failed: a second note'), false],
+    ['a second copy of the review line in Evidence', inGapsEvidence(REVIEW), false],
   ]);
-  const actual = Object.fromEntries(rows.map(([label, body]) => [label, testingGapsEligible(body, source)]));
-  assert.deepEqual(actual, Object.fromEntries(rows.map(([label, , eligible]) => [label, eligible])));
+  const observe = (body) => {
+    try {
+      return { value: testingGapsEligible(body, source) };
+    } catch (error) {
+      return { threw: /** @type {Error} */ (error).message };
+    }
+  };
+  const actual = Object.fromEntries(rows.map(([label, body]) => [label, observe(body)]));
+  assert.deepEqual(actual, Object.fromEntries(rows.map(([label, , expected]) => [label, { value: expected }])));
 });
 
 test('ANTI-REGRESSION: evidenced Codex fallback clears only the routine review hold', (t) => {
