@@ -206,7 +206,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
   body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline on a faint `ansi5` fill, and keeps its `muted` description. A tile is named "<choice> for
   <reference>" and sends at once. Hover is `hover`, focus is a `foreground` outline and a disabled or running tile is
-  `dim`. The card's footer then holds only the visible label and the answer box.
+  `dim`. The card's footer then holds only the visible label and the answer box, and, for an approving tile the queue
+  cannot record, the muted line naming why first. That tile is drawn off and is not the preferred tile.
 - A Handled section lists the asks the owner has answered, each as a flat row on `canvas` over a `border` bottom edge,
   not a card. Its first line is a 14 check in `done`, the reference in monospace 11, the title in `muted` cut short,
   and at the right a ghost "Undo" where the answer can be taken back. Under it, indented to the reference, are the
@@ -288,11 +289,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   here, or answer in the job's tab"; for a plan the plan as Markdown; for a question its text with each option's
   description in a muted line.
   - A menu of one single-select question has each choice as a button in the footer's row. The first option is solid
-    for a Codex or cardless Coordinator question. A Claude Code job menu gives precedence to "Yes, deliver", "Allow
-    once" or "Approve plan" when offered. The other choices use outlined controls at least 24 by 24. Name each
-    choice "<choice> for <reference>" and, in Decisions, put the answer box and its send control above the row. The
-    Inbox draws a plain question's choices as option tiles in the card's body instead; its deliver, permission and plan menus
-    keep the choices in the row, with the answer box under it.
+    for a Codex or cardless Coordinator question. A Claude Code job menu gives precedence to "Yes, deliver", "Allow once",
+    "Approve plan", "Merge and defer these findings", "Merge and accept these testing gaps" or "Approve this settings
+    change" when offered and recordable; an approval the queue cannot record is drawn off and promotes no other choice.
+    The other choices use outlined controls at least 24 by 24. Name each choice "<choice> for <reference>" and, in
+    Decisions, put the answer box and its send control above the row. The Inbox draws a plain question's choices as
+    option tiles in the card's body instead; its deliver, permission and plan menus keep the choices in the row, with the
+    answer box under it.
     Its placeholder is "Or type your own answer", with "Other answer for <reference>" as its label above the box.
     A permission prompt the panel does not show whole offers no "Allow once". A deliver question offers "Yes, deliver"
     and the answer box only where the version its job asked about is the version of the decision card it shows; the
@@ -364,6 +367,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | An undelivered handoff the owner dismissed | A Handled row with Undo, which returns it to Needs you |
 | No Handled item | No Handled section |
 | A deliver menu whose asked version is not the saved card's | A single-question menu: each choice but "Yes, deliver" and the control "Read it in Decisions" in the row, with the muted line under the row. A menu of several questions: no choice, the control "Read it in Decisions" alone, with the muted line above it. The muted line is "The decision card shown is not the version the job asked about" or "The job could not read the version it asked about: <cause>" |
+| An approval the queue cannot record | Its choice drawn off in `dim`, never solid or preferred, and the muted line "This approval cannot be recorded: <cause>" first in its footer |
 | Waiting menus that could not be read | "Waiting menus unread: <cause>" as a problem line (its label leads it), first, with the sessions still shown |
 | A saved queue it cannot read | "Queue cache unreadable: <cause>" as a problem line, with the sessions still shown |
 | Sessions Herdr reports that the panel cannot read | "Herdr reported <n> sessions this panel cannot read" as a problem line |
