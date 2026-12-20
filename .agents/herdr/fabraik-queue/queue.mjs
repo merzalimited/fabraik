@@ -2746,6 +2746,8 @@ function waitingMenuJson({ home, terminal }) {
   return JSON.stringify({ terminal, askId: ask.id, ...menuSubject(ask), kind: ask.kind, toolName: ask.toolName, askedAt: ask.askedAt, ...menuContent(ask) });
 }
 
+// The option that delivers a waiting job.
+const DELIVER_LABEL = 'Yes, deliver';
 // The approving option of each approval question and the approval it records.
 const APPROVAL_LABELS = { 'Merge and defer these findings': 'deferral', 'Merge and accept these testing gaps': 'testing-gaps', 'Approve this settings change': 'settings' };
 // The last line of an approval question: the card, pull request, commit and review or settings policy its pick covers.
@@ -2802,11 +2804,11 @@ function publishAnswer(folder, record, refuse) {
  *
  * An answer picking an approving option (`APPROVAL_LABELS`) first records the owner's approval through `writers`, then answers.
  * Its checks, in order, all throw synchronously and start no child process: a job (`coordinated`, or `caller` the asking
- * terminal) is refused; a Coordinator's settings answer only wakes the job; a panel answer from a Herdr terminal (`caller` set)
- * is refused; then the question must be one single-choice question whose last line shows this card and the same kind of
- * approval, and `covers` must be that line; `shown`, the whole question the pick was made on, must be the question's text,
- * and is required for testing gaps, whose writer compares the lines it lists. Only a pick that records returns a promise,
- * which rejects, with nothing answered, where the write fails.
+ * terminal) is refused; a question that also offers Yes, deliver is refused; a Coordinator's settings answer only wakes the
+ * job; a panel answer from a Herdr terminal (`caller` set) is refused; then the question must be one single-choice question
+ * whose last line shows this card and the same kind of approval, and `covers` must be that line; `shown`, the whole
+ * question the pick was made on, must be the question's text, and is required for testing gaps, whose writer compares the
+ * lines it lists. Only a pick that records returns a promise, which rejects, with nothing answered, where the write fails.
  */
 export function answerMenu({ home, terminal, askId, payload, covers, shown, caller = process.env.HC_TERMINAL_ID,
   coordinated = process.env.FABRAIK_COORDINATED_JOB === '1', writers = APPROVAL_WRITERS, readTerminal = hcTerminal,
@@ -2846,6 +2848,8 @@ export function answerMenu({ home, terminal, askId, payload, covers, shown, call
   if (label === undefined) return publishAnswer(folder, record, refuse);
   const kind = APPROVAL_LABELS[label];
   if (coordinated || caller === ask.terminal) throw refuse(`a Herdr job never approves its own ${{ deferral: 'deferred findings', 'testing-gaps': 'testing gaps' }[kind] ?? 'settings change'}: the owner does`);
+  // The panel draws a question offering delivery as the delivery, never as the question, so the owner approves only the question he was shown.
+  if (ask.questions.some((q) => q.options.some((option) => option.label === DELIVER_LABEL))) throw refuse('an approval is never picked from a question that also offers Yes, deliver, which the panel draws as a delivery: ask the approval alone');
   if (kind === 'settings' && record.by === 'coordinator') return publishAnswer(folder, record, refuse);
   if (record.by === 'panel' && caller !== undefined) throw refuse("a Herdr terminal cannot record the owner's panel answer");
   const [only] = ask.questions;
@@ -2907,7 +2911,7 @@ const LEGACY_CHECKPOINTS = {
 // refused to Chief on any tab. Mirror CHIEF_KINDS and OWNER_ONLY_LABELS in scripts/lib/owner-menu.mjs, which takes the
 // answer by the same verdict; queue.mjs is standalone.
 const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
-const OWNER_ONLY_LABELS = ['Yes, deliver', ...Object.keys(APPROVAL_LABELS), 'I removed the marker'];
+const OWNER_ONLY_LABELS = [DELIVER_LABEL, ...Object.keys(APPROVAL_LABELS), 'I removed the marker'];
 const RATIONALE_MAX = 300;
 const NO_RATIONALE = "Chief's answer gives no rationale";
 const BAD_RATIONALE = `Chief's rationale must be 1 to ${RATIONALE_MAX} printable characters with no credential`;

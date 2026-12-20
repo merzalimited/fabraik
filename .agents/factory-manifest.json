@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "c0d886a882e3ca2a4b0487411864acc1d88612f38c4e35dc28c1db2d445f7810"
+      "sha256": "8bcd2d79404bb42a8975a41614690c2dcd46d5e6f79ef0ea29456db001a1afe4"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
