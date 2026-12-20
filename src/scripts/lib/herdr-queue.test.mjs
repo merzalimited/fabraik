@@ -16948,7 +16948,7 @@ test('answer-menu accepts and refuses exactly the answers the owner-menu hook ac
     const before = new Set(existsSync(store) ? readdirSync(store) : []);
     let looks = 0;
     const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: hookHome, ...on.call }, {
-      env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hookHome },
+      root: hookHome, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hookHome },
       git: () => { throw new Error('the parity folder is no checkout'); },
       hc: async () => ({ code: 0, stdout: JSON.stringify({ status: { state: 'blocked' } }), stderr: '' }),
       now: () => clock,
@@ -17360,7 +17360,7 @@ async function hookOnChief(hook, call, answer, seams = {}) {
   let looks = 0;
   let folder = '';
   const options = {
-    env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
+    root: hook.home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
     git: chiefJobGitAtTop, hc: chiefBlockedHc, now: () => clock,
     sleep: async (ms) => {
       clock += ms;
@@ -18389,7 +18389,7 @@ test("a Chief relay through waiting-menu and answer-menu reaches the job's waiti
   let looks = 0;
   let relayed;
   const options = {
-    env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
+    root: home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
     git: chiefJobGitAtTop, hc: chiefBlockedHc, now: () => Date.now(),
     sleep: async () => {
       looks += 1;
@@ -18934,7 +18934,7 @@ test("a coordinator relay through waiting-menu and answer-menu reaches the job's
   let clock = MENU_START;
   let looks = 0;
   const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions: [COLOUR] } }, {
-    env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
+    root: home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
     git: () => { throw new Error('the relay folder is no checkout'); },
     hc: async () => ({ code: 0, stdout: JSON.stringify({ status: { state: 'blocked' } }), stderr: '' }),
     now: () => clock,
@@ -19207,7 +19207,7 @@ test("review repair: S1 a Claude job's extra pass asked from a subfolder of its 
     let refused;
     let looks = 0;
     const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd, tool_name: 'AskUserQuestion', tool_input: { questions: [EXTRA_PASS] } }, {
-      env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
+      root: worktree, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
       git: gitFrom(cwd), hc: chiefBlockedHc, now: () => clock,
       sleep: async (ms) => {
         clock += ms;
