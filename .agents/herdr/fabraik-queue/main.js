@@ -103,9 +103,13 @@ const SEND_LABEL = "Send answer";
 const DELIVER_APPROVE = "Yes, deliver";
 const DELIVER_CHIP = "Awaiting your yes";
 const MENU_LABELS = { permission: ["Allow once", "Deny"], plan: ["Approve plan", "Keep planning"] };
-const APPROVING = [DELIVER_APPROVE, "Allow once", "Approve plan"];
-// The testing-gaps approving option repeats queue.mjs's APPROVAL_LABELS.
+// The approving choices of a deferral, testing-gaps or settings question repeat queue.mjs's APPROVAL_LABELS. The queue's `approvals`
+// says which of them it can record.
 const ACCEPT_GAPS = "Merge and accept these testing gaps";
+const APPROVAL_CHOICES = ["Merge and defer these findings", ACCEPT_GAPS, "Approve this settings change"];
+const APPROVING = [DELIVER_APPROVE, "Allow once", "Approve plan", ...APPROVAL_CHOICES];
+const CANNOT_RECORD = "This approval cannot be recorded: ";
+const NO_VERDICT = "the queue did not say whether it can record this approval";
 const MENU_PLACEHOLDER = "Or type your own answer";
 const MENU_SEND_ALL = "Send answers";
 const MENU_SEVERAL = "You may pick more than one";
@@ -439,12 +443,19 @@ const askedAbout = (merge, menu) => merge !== undefined && menu.version !== unde
 // A matching Claude job menu takes the place of the merge's answer controls.
 const hasMenu = (items, merge) => items.some((found) => found.category === "menu" && !isCoordinatorMenu(found) && !isHeldMenu(found)
   && found.repository === merge.repository && Number(found.card) === merge.card);
-// The record `answer-menu` writes: `entries` hold, for each question of the form, its `choices` and its `text`.
+// Why the queue cannot record the choice `label` of the waiting menu `item`, or undefined where it can or `label` is no approval.
+// A missing verdict is a refusal.
+function unrecordable(item, label) {
+  if (!APPROVAL_CHOICES.includes(label)) return undefined;
+  const verdict = item.approvals?.[label];
+  return verdict === null ? undefined : typeof verdict === "string" ? verdict : NO_VERDICT;
+}
+// The record `answer-menu` writes: `entries` hold, for each question of the form, its `choices` and its `text`; a question
+// with no entry is left out.
 function menuAnswer(item, entries) {
   const base = { format: 1, askId: item.askId, by: "panel" };
-  if (item.kind === "question") return { ...base, answers: Object.fromEntries(item.questions.map((q, index) => [
-    isHeldMenu(item) ? q.id : q.question, entries[index],
-  ])) };
+  if (item.kind === "question") return { ...base, answers: Object.fromEntries(item.questions.flatMap((q, index) => (entries[index] === undefined ? []
+    : [[isHeldMenu(item) ? q.id : q.question, entries[index]]]))) };
   const [{ choices, text }] = entries;
   return { ...base, ...(text === undefined ? { choice: choices[0] } : { text }) };
 }
@@ -497,8 +508,12 @@ function menuReadKey({ blocked, running }, reports) {
 
 // What a run of `queue.mjs menus` printed, as `{ menus }`, the `{ items, problems }` it read, each item a waiting menu with
 // the fields the inbox finds it by, or `{ failure }`, why the panel cannot read it.
+// A menu item's `approvals`, when it has one, maps each approving label to the queue's refusal or null.
+const isApprovals = (approvals) => approvals === undefined
+  || (typeof approvals === "object" && approvals !== null && !Array.isArray(approvals) && Object.values(approvals).every((verdict) => verdict === null || typeof verdict === "string"));
 const isMenuItem = (item) => typeof item === "object" && item !== null && item.category === "menu"
-  && typeof item.key === "string" && typeof item.terminal === "string" && typeof item.askId === "string" && Number.isFinite(item.askedAt);
+  && typeof item.key === "string" && typeof item.terminal === "string" && typeof item.askId === "string" && Number.isFinite(item.askedAt)
+  && isApprovals(item.approvals);
 function readMenusOutput(stdout) {
   let read;
   try {
@@ -1841,7 +1856,8 @@ export default class Queue extends View {
       }
       if (!cache.items.every((item) => CATEGORIES.includes(item?.category))) throw new Error("an entry has no known category");
       if (!cache.items.every((item) => (!TIERS.includes(item.category) || (typeof item.repository === "string" && isCardId(item.card)))
-        && (item.category !== "problem" || (typeof item.repository === "string" && typeof item.problem === "string")))) {
+        && (item.category !== "problem" || (typeof item.repository === "string" && typeof item.problem === "string"))
+        && (item.category !== "menu" || isApprovals(item.approvals)))) {
         throw new Error("an entry is not one this view can read");
       }
       // A waiting card whose key an earlier waiting card holds is not drawn; one problem line names each repeated key.
@@ -2955,18 +2971,30 @@ export default class Queue extends View {
   // Sends one answer covering every question of the waiting menu `item` through `queue.mjs answer-menu`, which checks it and
   // writes it for the job's hook; nothing is typed into the job's terminal. A question whose last line begins `Approval covers `
   // sends that line as `--covers=<line>`, so the pick is bound to what was drawn; a pick accepting testing gaps also sends the
-  // whole drawn question as `--shown=<question>`, since its writer compares the lines it lists.
+  // whole drawn question as `--shown=<question>`, since its writer compares the lines it lists. A pick of an approval the queue
+  // cannot record is never sent, a draft's included: its question is left out, and nothing is sent where none is left.
   sendMenu(item, entries, label, cx) {
     if (entries.some((entry) => Object.keys(entry).length === 0)) {
       this.failures.set(item.key, `${label} failed: choose or type an answer for every question`);
       cx.notify();
       return;
     }
+    const refused = entries.flatMap((entry) => (entry.choices ?? []).map((choice) => unrecordable(item, choice)).filter((cause) => cause !== undefined));
+    const sendable = entries.map(({ choices, ...rest }) => {
+      const recordable = (choices ?? []).filter((choice) => unrecordable(item, choice) === undefined);
+      const entry = { ...(recordable.length > 0 && { choices: recordable }), ...rest };
+      return Object.keys(entry).length === 0 ? undefined : entry;
+    });
+    if (sendable.every((entry) => entry === undefined)) {
+      this.failures.set(item.key, `${label} failed: ${CANNOT_RECORD}${refused[0]}`);
+      cx.notify();
+      return;
+    }
     const form = menuForm(item);
     const last = form.length === 1 ? form[0].question.split("\n").at(-1) : "";
     const approval = last.startsWith("Approval covers ")
-      ? [`--covers=${last}`, ...(entries[0].choices?.includes(ACCEPT_GAPS) ? [`--shown=${form[0].question}`] : [])] : [];
-    this.press(item, label, ["answer-menu", item.terminal, item.askId, "--answer", JSON.stringify(menuAnswer(item, entries)), ...approval], null, cx);
+      ? [`--covers=${last}`, ...(sendable[0].choices?.includes(ACCEPT_GAPS) ? [`--shown=${form[0].question}`] : [])] : [];
+    this.press(item, label, ["answer-menu", item.terminal, item.askId, "--answer", JSON.stringify(menuAnswer(item, sendable)), ...approval], null, cx);
   }
 
   // Picks or drops `label` for question `q`: a single-select question keeps one pick and clears its typed text.
@@ -3131,7 +3159,8 @@ export default class Queue extends View {
   // the approving one solid, beside the answer box, and in the inbox a question's choices are option tiles instead; several
   // questions or a multi-select: a group of toggles and a box for each question and one Send answers. Where it was sent or
   // could not be delivered, the line saying so, with Dismiss; an undelivered answer on a question that still waits keeps the line
-  // above the same controls and no Dismiss.
+  // above the same controls and no Dismiss. An approving choice the queue cannot record is drawn off, is never the solid or
+  // preferred one and promotes no other, and its cause is the first line.
   menuResponses(item, t, local, fromSheet) {
     const session = menuSession(item);
     if (item.delivery === "undelivered") {
@@ -3147,17 +3176,24 @@ export default class Queue extends View {
     }
     if (!item.answerable) return { lines: [], buttons: [] };
     const form = menuForm(item);
-    const preferred = isCoordinatorMenu(item) || isHeldMenu(item) ? undefined : form[0].options.find((option) => APPROVING.includes(option.label));
-    const approving = (preferred ?? form[0].options[0]).label;
+    const preferred = isCoordinatorMenu(item) || isHeldMenu(item) ? undefined
+      : form[0].options.find((option) => APPROVING.includes(option.label) && unrecordable(item, option.label) === undefined);
+    const approving = preferred === undefined && form[0].options.some((option) => unrecordable(item, option.label) !== undefined)
+      ? undefined : (preferred ?? form[0].options[0]).label;
     const recipient = menuRecipient(item);
-    const choice = ({ label }, index) => this.response(t, item, `choice-${index}`, label,
-      this.itemAction(fromSheet, (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx)), label === approving).accessibility_label(`${label} for ${recipient}`);
+    const refusals = [...new Set(form.flatMap((q) => q.options.map((option) => unrecordable(item, option.label))).filter((cause) => cause !== undefined))]
+      .map((cause) => mutedLine(t, `${CANNOT_RECORD}${cause}`));
+    const choice = ({ label }, index) => {
+      const off = unrecordable(item, label) !== undefined;
+      return this.response(t, item, `choice-${index}`, label,
+        this.itemAction(fromSheet, (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx)), label === approving, off).accessibility_label(`${label} for ${recipient}`);
+    };
     if (isDeliver(item)) {
       const merge = mergeOf(this.cachedItems(), item);
       if (!askedAbout(merge, item)) {
         const why = item.versionUnread !== undefined ? `${MENU_VERSION_UNREAD}: ${item.versionUnread}` : merge ? MENU_OTHER_VERSION : undefined;
         return {
-          lines: why === undefined ? [] : [mutedLine(t, why)],
+          lines: [...refusals, ...(why === undefined ? [] : [mutedLine(t, why)])],
           buttons: [
             ...(isSimple(item) ? form[0].options.flatMap((option, index) => (option.label === DELIVER_APPROVE ? [] : [choice(option, index)])) : []),
             ...(this.view === "panel" ? [controlButton(t, `fabraik-queue-read-${item.key}`, READ_IN_DECISIONS, () => openView("decisions", undefined, { fresh: true }))] : []),
@@ -3170,14 +3206,14 @@ export default class Queue extends View {
       const send = this.response(t, item, "send", MENU_SEND_ALL,
         this.itemAction(fromSheet, (_event, cx) => this.sendMenu(item, this.menuEntries(item), MENU_SEND_ALL, cx)), true, !complete);
       return {
-        lines: form.map((q, index) => this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet)),
+        lines: [...refusals, ...form.map((q, index) => this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet))],
         buttons: [send.when(isCoordinatorMenu(item) || isHeldMenu(item), (el) => el.accessibility_label(`${MENU_SEND_ALL} for ${recipient}`))],
       };
     }
     const label = `Other answer for ${recipient}`;
-    if (this.view !== "panel") return { lines: [div().child(label), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))], buttons: form[0].options.map(choice) };
+    if (this.view !== "panel") return { lines: [...refusals, div().child(label), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))], buttons: form[0].options.map(choice) };
     // The Inbox draws a single question's choices as tiles in the card's body, and its visible label muted.
-    const lines = [mutedLine(t, label).text_size(11.5), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))];
+    const lines = [...refusals, mutedLine(t, label).text_size(11.5), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))];
     if (item.kind !== "question" || isDeliver(item)) return { lines, buttons: form[0].options.map(choice) };
     return { lines, buttons: [], tiles: form[0].options.map((option, index) => this.optionTile(t, item, index, option, option.label === approving)) };
   }
@@ -3187,7 +3223,7 @@ export default class Queue extends View {
   // once, reads "Working" while its answer is sent and is off while a command of the ask runs.
   optionTile(t, item, index, { label, description }, preferred) {
     const running = this.running.get(item.key);
-    const off = running !== undefined;
+    const off = running !== undefined || unrecordable(item, label) !== undefined;
     return pressedBy(Button.new(`fabraik-queue-choice-${index}-${item.key}`).accessibility_label(`${label} for ${menuRecipient(item)}`)
       .w_full().px(10).py(8).flex().flex_col().items_start().gap(2).rounded(6).border_1()
       .border_color(preferred ? t.ansi5 : t.border).bg(preferred ? faint(t, t.ansi5) : t.surface)
@@ -3201,10 +3237,11 @@ export default class Queue extends View {
   // where it takes more than one pick, a toggle for each option and its own answer box under its visible name.
   menuGroup(t, item, q, key, fromSheet) {
     const change = this.itemAction(fromSheet, (checked, cx, label) => this.choose(item, q, key, label, checked, cx));
-    const off = change === null || this.running.has(item.key);
     const picked = this.chosen.get(key) ?? new Set();
     const toggle = ({ label }, index) => {
-      const on = picked.has(label);
+      const refused = unrecordable(item, label) !== undefined;
+      const on = picked.has(label) && !refused;
+      const off = change === null || this.running.has(item.key) || refused;
       return Toggle.new(`fabraik-queue-choice-${index}-${key}`).pressed(on).disabled(off).accessibility_label(`${label} for ${menuRecipient(item)}`)
         .h(24).min_w(24).px(8).flex().items_center().rounded(6).border_1().border_color(on ? t.accent : t.muted)
         .focus((s) => s.border_color(t.foreground)).text_color(off ? t.dim : t.foreground)
