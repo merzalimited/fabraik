@@ -976,6 +976,33 @@ test("ANTI-REGRESSION: a Codex job's question from a nested folder of its regist
   assert.equal(await asked(sibling), undefined, 'a prefix sibling of the worktree is no identity');
 });
 
+// existing behaviour
+test("ANTI-REGRESSION: a Codex job's question from a path inside its registered worktree that does not exist is not identified", LINUX_HERDR, async (t) => {
+  const job = await enrolledCodexBind(t, undefined, undefined, { worktree: true });
+  assert.equal(job.result, '', job.result);
+
+  const env = {
+    ...job.env, HC_TERMINAL_ID: 't14g', CODEX_THREAD_ID: job.thread, FABRAIK_COORDINATED_JOB: '1',
+    PRE_APPROVED_RUN_CARD: '7', PRE_APPROVED_RUN_SESSION: '2026-11-04T12:00:00Z',
+  };
+  const unused = async () => assert.fail('a job question reads no Coordinator through the injected Herdr commands');
+  const asked = async (cwd) => {
+    const restore = fakeCodexProcess(t, job.codex);
+    try {
+      return await adapters.readCodexQuestionIdentity({
+        input: { ...job.payload, tool_name: 'request_user_input', turn_id: 'turn-1', cwd, tool_input: { questions: [] } },
+        env, operatingRoot: job.home, hc: unused, herdrApp: unused,
+      });
+    } finally {
+      restore();
+    }
+  };
+
+  assert.equal((await asked(job.worktree))?.worktree, job.worktree, 'the registered worktree itself is identified');
+  assert.equal(await asked(join(job.worktree, 'missing', 'deeper')), undefined,
+    'a path inside the worktree that does not exist is no identity');
+});
+
 test('a Codex builder thread with no bound handoff is refused every tool call', async () => {
   const { repo } = shared;
   assert.deepEqual(runHook(repo, call(repo, 'builder', 'Bash')), R(UNBOUND));
