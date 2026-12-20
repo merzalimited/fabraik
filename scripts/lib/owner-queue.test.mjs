@@ -2936,11 +2936,13 @@ test("ANTI-REGRESSION: approve-deferral records a zero-deferred review's testing
   }
   assert.deepEqual(observed, rows.map(({ row, code, writes = [], said }) => ({ row, code, writes, said, refused: code === 1 ? true : [] })));
 
-  // An unknown kind, and the testing-gaps kind without the question, exit 2 with the usage line before any read.
+  // An unknown kind, the testing-gaps kind without the question, and the deferral kind, named or default, with one, exit 2 with the usage line before any read.
   const base = ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(plain)}`, `--pull=${PULL_URL}`];
   const shapes = [
     [...base, '--kind=testing-gaps'],
     [...base, '--kind=other', `--shown=${shownOf(DISCLOSED)}`],
+    [...base, '--kind=deferral', `--shown=${shownOf(DISCLOSED)}`],
+    [...base, `--shown=${shownOf(DISCLOSED)}`],
   ];
   const entered = [];
   for (const args of shapes) {
