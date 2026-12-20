@@ -327,11 +327,11 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "fa4d58e614d1dc375dfbede0bca8ebeb776c812bf43f2964df10d7a9f69592e2"
+      "sha256": "548a3bccd19680007629f0ef79e9e0e100cd35d6ded2738d27f7138cbfd19d21"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "8de2b82112c30659aeb14eb299f1b7f56aac4da1e8949eb98e26cb4b01827d1b"
+      "sha256": "1f6f71f08e0474ccbb50c16ca3bc8b84c528a1f831c9424278c4cafd3f7130a9"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -999,11 +999,11 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "fa4d58e614d1dc375dfbede0bca8ebeb776c812bf43f2964df10d7a9f69592e2"
+      "sha256": "548a3bccd19680007629f0ef79e9e0e100cd35d6ded2738d27f7138cbfd19d21"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "8de2b82112c30659aeb14eb299f1b7f56aac4da1e8949eb98e26cb4b01827d1b"
+      "sha256": "1f6f71f08e0474ccbb50c16ca3bc8b84c528a1f831c9424278c4cafd3f7130a9"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1242,7 +1242,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "b64e2b04ec7b5d2901b8a54118c8597f97ceecac53dbf7977a5f1951021b6659"
+      "sha256": "c460a4f9d4ed777343fdc134476f5c67989189e8e670499f2e882a5548a875b6"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",
