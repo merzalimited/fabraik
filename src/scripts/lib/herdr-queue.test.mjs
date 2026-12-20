@@ -5701,6 +5701,29 @@ test('waiting menus the queue cannot print are a problem line, and the blocked s
   assert.ok(strings(failed.render()).includes('Waiting menus unread: no home'), 'a failed run names its cause');
 });
 
+// existing behaviour (card #540, claim S4): a waiting menu whose `approvals` is not an object of string-or-null verdicts is unreadable where the
+// panel reads it, from `menus` and from the saved queue, and one whose verdicts are a null and a string is read.
+test('ANTI-REGRESSION: the panel reads a waiting menu whose approval verdicts are malformed as menus it cannot read', async () => {
+  const unread = 'Waiting menus unread: the queue printed no list of waiting menus';
+  const boards = [boardOf('a', [boardCard(7, 'Broke', 'In progress', 1, { waitsOn: 'failure' })])];
+  for (const [why, approvals] of [['a string', 'Merge and defer these findings'], ['an array', [null]], ['an object holding a number verdict', { [DEFER_LABEL]: 1 }]]) {
+    const item = waitingMenu(1, { approvals });
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [item], problems: [] }) });
+    const lines = strings(host.render());
+    assert.ok(lines.includes(unread), `${why}: the menus read is reported unreadable: ${lines.join(' | ')}`);
+    assert.deepEqual(itemButtons(host.render(), item.key), [], `${why}: the malformed menu is not drawn`);
+    const saved = (await boardScene('/repos/a', { ...panelCache([item]), boards })).render();
+    assert.ok(strings(saved).includes('Queue cache unreadable: an entry is not one this view can read'), `${why}: the saved queue is unreadable: ${strings(saved).join(' | ')}`);
+  }
+  const readable = waitingMenu(1, { approvals: { [DEFER_LABEL]: null, [SETTINGS_LABEL]: 'a refusal' } });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [readable], problems: [] }) });
+  const tree = host.render();
+  assert.ok(!strings(tree).some((line) => line.startsWith('Waiting menus unread: ')), 'a well-formed menus read is not unreadable');
+  assert.ok(itemButtons(cardOf(tree, readable.key), readable.key).length > 0, 'and its card is drawn with its answers');
+  const saved = (await boardScene('/repos/a', { ...panelCache([readable]), boards })).render();
+  assert.ok(!strings(saved).some((line) => line.startsWith('Queue cache unreadable: ')), 'a well-formed saved menu is readable');
+});
+
 test('a session record Herdr gives without its address or status is not drawn and is counted', async () => {
   const { address: _address, ...addressless } = herdrAgent('t2', 'blocked', 2);
   const { status: _status, ...statusless } = herdrAgent('t3', 'blocked', 3);
