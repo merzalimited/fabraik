@@ -29,6 +29,7 @@ import { main, parseReceipt } from '../run-log.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { withoutHostNpm } from './posix-shell.mjs';
 import { runFolderPrefix } from './run-folder.mjs';
+import { parseReceiptAnyScope } from './run-receipt.mjs';
 
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), '../run-log.mjs');
 // A host that picks its own reporter, as the installed-copy suite does, would turn off the reporter these tests prove;
@@ -2657,7 +2658,7 @@ test('run-log --exact-test stops retaining pgTAP output at the byte bound', asyn
     // new behaviour: the receipt keeps the standard killed outcome, which parseReceipt reads, and stderr names the bound.
     assert.equal(receiptFields(receipt).outcome, 'killed by SIGTERM', receipt);
     assert.ok(r.stderr.includes("run-log: the command's output passed the 1048576-byte bound, so run-log ended it"), r.stderr);
-    assert.notEqual(parseReceipt(receipt), null, receipt);
+    assert.notEqual(parseReceiptAnyScope(receipt), null, receipt);
     assert.equal(r.exitCode, 1, r.stderr);
     assert.equal(testsField(receipt).text, 'unread', receipt);
   });
@@ -2718,7 +2719,7 @@ test('run-log --exact-test records a pgTAP pass as unread when its run folder fa
   assert.equal(r.exitCode, 1, r.stderr);
   assert.equal(receiptFields(receipt).outcome, 'exit 1', receipt);
   assert.equal(testsField(receipt).text, 'unread', receipt);
-  assert.notEqual(parseReceipt(receipt), null, receipt);
+  assert.notEqual(parseReceiptAnyScope(receipt), null, receipt);
 });
 
 // new behaviour: a pgTAP command that has exited while a process it started still holds its standard output open past

@@ -1485,8 +1485,8 @@ function readDeclaration(evidence, cwd) {
  * The owed fields of one mutation triplet, as [field, reason] pairs, and whether its test selection went unchecked.
  * An out-of-order triplet reports only its order, since the other fields compare the wrong receipts.
  * @param {string} test @param {ReceiptEntry} pass @param {ReceiptEntry} red @param {ReceiptEntry} restored
- * `redUnchecked` is set when the red run recorded only a nested failure sharing the declared test's leaf name. A Vitest
- * or Playwright triplet is checked by the `exact` selection run-log recorded instead: each receipt must carry one, red
+ * `redUnchecked` is set when the red run recorded only a nested failure sharing the declared test's leaf name. A Vitest,
+ * Playwright or pgTAP triplet is checked by the `exact` selection run-log recorded instead: each receipt must carry one, red
  * and restored the pass run's whole tuple, naming the declared test, so neither flag is set for it.
  * @returns {{ problems: [string, string][], unchecked: boolean, redUnchecked: boolean }}
  */

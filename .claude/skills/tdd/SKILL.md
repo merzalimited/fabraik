@@ -162,9 +162,9 @@ checks the local strategy leaves to the pre-push hook on the direct route are th
 evidence, and the hook's output is never quoted as a receipt.
 
 A receipt of a plain `node --test` run, or of an `--exact-test` Vitest, Playwright or `supabase test db` pgTAP run in the form the local testing strategy gives, also carries a `tests=` field: `unread`, or an encoded, paste-safe summary of the
-totals and every test that did not pass, opaque to the handoff scans. The failure code and first message line of each
+totals and every test that did not pass, opaque to the handoff scans. For a Node, Vitest or Playwright run, the failure code and first message line of each
 such test go only to an indented `reasons:` line under the receipt in the run log, which is never pasted into a
-handoff, a pull request or other published text.
+handoff, a pull request or other published text; a pgTAP run writes no `reasons:` line.
 
 Every receipt ends `head=<H> tree=<T> diff=<D>`. `D` fingerprints the uncommitted changes, staged or not, and untracked
 files by content, with ignored files excluded: `none` for a clean tree, `unknown` when the state or the repository

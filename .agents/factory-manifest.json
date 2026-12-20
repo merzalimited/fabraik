@@ -427,7 +427,7 @@
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
-      "sha256": "3dcd288bb53c53538f5d4509eb68f94ddfa494462e60ad6972fe682e836c59ed"
+      "sha256": "05deb17250cca92ef513889db8c9c042d23cad19c972ddf9fce1de7f7df29fc4"
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
@@ -1099,7 +1099,7 @@
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
-      "sha256": "3dcd288bb53c53538f5d4509eb68f94ddfa494462e60ad6972fe682e836c59ed"
+      "sha256": "05deb17250cca92ef513889db8c9c042d23cad19c972ddf9fce1de7f7df29fc4"
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
@@ -1433,7 +1433,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "63589f2851752fdd8fca3fbe2256658894fe7331f315a1aed1bbea98fa21de52"
+      "sha256": "b9ca12a7314dc91bbc1ca48732fb94fdd6b66bfebcc7502f35d4b73e7177ea0a"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
@@ -1833,7 +1833,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "3894121e082b718f30f534b468f1ea0ae5cef0477169d1c4153eb0a21f2466d5"
+      "sha256": "ff07689f10bde8649954569fb25b074393779e7c3aabcd68e9123a7584fb21a7"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -1959,7 +1959,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "f79ecc6e39f7d968105d5b4d2e9c88f3405171b68dfe767819581816244d317c"
+      "sha256": "b018cc4901e87dcf0db40601a5278662113e4c16b2e3bae3e8137257b499ed49"
     },
     {
       "path": "scripts/settings.mjs",

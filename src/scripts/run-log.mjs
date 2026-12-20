@@ -40,13 +40,13 @@
 // must have run one attempt, in the named project when the command names one. A single `--exact-test` also reads a pgTAP
 // run of the one form run-receipt.mjs's singleTestRun accepts: the `supabase test db` command, after `npx` or alone, a
 // regular test file and `--debug`. Its standard output is captured, at most MAX_REPORT_BYTES of it, and never printed,
-// and its error output is discarded. Past that bound a run without `--timeout` is ended, recorded as
-// `killed by <signal> at the 1048576-byte output bound` with exit 1, and a run under `--timeout` keeps nothing more and
-// runs to its own exit. pgTapOutcomes reads the output as one pg_prove run of that file whose lines and exit status
-// agree; output over the bound or that it cannot read leaves `tests=` `unread` and fails the selection as above, as
-// does a title naming no assertion or several, or another assertion failing. Any other command under `--exact-test` is
-// refused with exit 2, naming its runner. Without `--exact-test` a Vitest or Playwright command runs as written, its
-// outcomes unread.
+// and its error output is discarded. Past that bound a run without `--timeout` is ended, recorded as `killed by
+// <signal>` with exit 1 and the diagnostic `run-log: the command's output passed the 1048576-byte bound, so run-log
+// ended it`, and a run under `--timeout` keeps nothing more and runs to its own exit. pgTapOutcomes reads the output as
+// one pg_prove run of that file whose lines and exit status agree; output over the bound or that it cannot read leaves
+// `tests=` `unread` and fails the selection as above, as does a title naming no assertion or several, or another
+// assertion failing. Any other command under `--exact-test` is refused with exit 2, naming its runner. Without
+// `--exact-test` a Vitest or Playwright command runs as written, its outcomes unread.
 //
 // The log lives at .claude/worklog/<branch>.md (gitignored, machine-local), and a home job's, which home-project.mjs's
 // admittedHomeJob finds, at its home's .claude/worklog/<project>/<branch>.md; a worktree at a home job's position that
@@ -861,14 +861,16 @@ const PGTAP_STDIO = ['inherit', 'pipe', 'ignore'];
 // or `Failed 1/N subtests` then a blank line, `Test Summary Report`, dashes, `<P> (Wstat: 0 Tests: N Failed: 1)` and
 // `  Failed test:  <n>`; a line starting `Files=1, Tests=N, `; and `Result: PASS` or `Result: FAIL`, last. The lines
 // must then agree: every N is the plan and the number of test lines; either no test line fails, under `ok`,
-// `Result: PASS` and exit 0, or exactly one does, under `Failed 1/N subtests`, a `Failed test:` naming its number,
-// `Result: FAIL` and exit 1; and the line after the named assertion is no comment when it passed, and exactly
-// `# Failed test <n>: "<title>"` when it failed, so a description continued on a comment line never reads as a shorter
-// title. Its outcomes are those of every test line, ending with `exact`, `[file, title, title, 0, number, plan]`, of the
-// one assertion whose description is the title, `file` being the command's file word. Else `{ cause }`, a fixed reason
+// `Result: PASS` and a recorded outcome of `exit 0` (`passed`), so a pass the run-folder cleanup turned into exit 1
+// reads unread, or exactly one does, under `Failed 1/N subtests`, a `Failed test:` naming its number, `Result: FAIL`
+// and the command's exit 1; and the line after the named assertion is no comment when it passed, and exactly
+// `# Failed test <n>: "<title>"` when it failed, the only line of the run starting `# Failed test <n>:`, so a
+// description continued on a comment line never reads as a shorter title. Its outcomes are those of every test line,
+// ending with `exact`, `[file, title, title, 0, number, plan]`, of the one assertion whose description is the title,
+// `file` being the command's file word. Else `{ cause }`, a fixed reason
 // naming at most a line, or `{ problems }` when the title names no assertion or several, or another assertion failed;
 // nothing of the output is returned.
-function pgTapOutcomes(result, single, title, cwd) {
+function pgTapOutcomes(result, single, title, cwd, passed) {
   if (result.overBound) return { cause: `the pgTAP output is over ${MAX_REPORT_BYTES} bytes` };
   if (result.error || result.status === null) return { cause: 'the command ended without an exit code' };
   const unread = (reason) => ({ cause: `the pgTAP output could not be read (${reason})` });
@@ -919,7 +921,7 @@ function pgTapOutcomes(result, single, title, cwd) {
     return unread('the plan disagrees with the assertions or the summary');
   }
   const failures = rows.filter((row) => row.failed);
-  const passedRun = failures.length === 0 && !summary && verdict[1] === 'PASS' && result.status === 0;
+  const passedRun = failures.length === 0 && !summary && verdict[1] === 'PASS' && passed;
   const failedRun = failures.length === 1 && ordinal && Number(ordinal[1]) === failures[0].number && verdict[1] === 'FAIL' && result.status === 1;
   if (!passedRun && !failedRun) return unread('the failures disagree with the summary or the exit status');
   const named = rows.filter(({ description }) => description === title);
@@ -927,6 +929,7 @@ function pgTapOutcomes(result, single, title, cwd) {
   const [{ number, failed, at: line }] = named;
   const next = lines[line + 1];
   if (failed ? next !== `# Failed test ${number}: "${title}"` : PGTAP_COMMENT.test(next)) return unread(`assertion ${number} continues on the next line`);
+  if (failed && lines.filter((text) => text.startsWith(`# Failed test ${number}:`)).length !== 1) return unread(`assertion ${number} has more than one failure header`);
   if (failures.length && !failed) return { problems: [`assertion ${failures[0].number} failed, not "${title}"`] };
   const notPassed = failed ? [[single.file, title, 0, 'fail']] : [];
   const counts = { pass: rows.length - notPassed.length, skip: 0, todo: 0, cancelled: 0, fail: notPassed.length };
@@ -987,6 +990,8 @@ function appendContained(logFile, text, recorded) {
 // at the limit, `{ status: null, timedOut: true, ended }` with endTree's result, without waiting for the command's exit.
 // A pgTAP run ends once its standard output closes and also resolves `stdout`, what was retained of that output, and
 // `overBound`: past MAX_REPORT_BYTES nothing is retained and the rest is drained, so the command runs to its own exit.
+// When a pgTAP command has exited but its output is still held open at the limit, `ended` is `{ exited: true }` with
+// nothing confirmed or listed, and endTree never signals the exited command's ID, which another process may now hold.
 // The command is never detached, so a terminal's Ctrl-C and SIGHUP reach it as they do an unlimited run.
 function runBounded({ file, fileArgs, cwd, commandEnv, timeoutSeconds, single }) {
   return new Promise((resolve) => {
@@ -1018,7 +1023,11 @@ function runBounded({ file, fileArgs, cwd, commandEnv, timeoutSeconds, single })
     child.on('error', (error) => finish({ error }));
     if (pgTap) child.on('close', (status, signal) => finish({ status, signal, stdout: Buffer.concat(chunks), overBound }));
     else child.on('exit', (status, signal) => finish({ status, signal }));
-    const timer = setTimeout(() => finish({ status: null, timedOut: true, ended: endTree(/** @type {number} */ (child.pid), { run: (tool, toolArgs, options) => spawnSync(tool, toolArgs, /** @type {import('node:child_process').SpawnSyncOptionsWithStringEncoding} */ (options)) }) }), timeoutSeconds * 1000);
+    let exited = false;
+    child.on('exit', () => {
+      exited = true;
+    });
+    const timer = setTimeout(() => finish({ status: null, timedOut: true, ended: exited ? { exited, confirmed: false, remaining: [] } : endTree(/** @type {number} */ (child.pid), { run: (tool, toolArgs, options) => spawnSync(tool, toolArgs, /** @type {import('node:child_process').SpawnSyncOptionsWithStringEncoding} */ (options)) }) }), timeoutSeconds * 1000);
   });
 }
 
@@ -1056,15 +1065,17 @@ function record(prepared, result, started, startedTick) {
     outcome = `timed out after ${timeoutSeconds}s`;
     exitCode = 124;
     commandOutcome = 'timed-out';
-    const { confirmed, remaining } = result.ended;
-    output.error(confirmed ? `run-log: timed out after ${timeoutSeconds}s; ended the command and the processes still under it` :
+    const { exited, confirmed, remaining } = result.ended;
+    if (exited) output.error(`run-log: timed out after ${timeoutSeconds}s; the command had already exited and its output was still held open`);
+    else output.error(confirmed ? `run-log: timed out after ${timeoutSeconds}s; ended the command and the processes still under it` :
       `run-log: timed out after ${timeoutSeconds}s; could not confirm that the command and the processes under it ended${remaining.length ? `; check: ${remaining.join(', ')}` : ''}`);
   } else if (result.error?.code === 'ENOBUFS' && single?.runner === 'pgTAP') {
     // spawnSync ended the command when its output passed maxBuffer: the run failed, and the logger, which sent that
     // signal, does not end by it.
-    outcome = `killed by ${result.signal} at the ${MAX_REPORT_BYTES}-byte output bound`;
+    outcome = `killed by ${result.signal}`;
     exitCode = 1;
     commandOutcome = 'killed';
+    output.error(`run-log: the command's output passed the ${MAX_REPORT_BYTES}-byte bound, so run-log ended it`);
   } else if (result.error) {
     outcome = `spawn failed (${result.error.code ?? result.error.message})`;
     exitCode = 127;
@@ -1091,7 +1102,7 @@ function record(prepared, result, started, startedTick) {
   }
   const exact = exactTitles.length > 0;
   const pgTap = single?.runner === 'pgTAP';
-  let outcomes = pgTap ? pgTapOutcomes(result, single, exactTitles[0], cwd) : read ? recordedOutcomes(read, result, cwd, exact, single) : {};
+  let outcomes = pgTap ? pgTapOutcomes(result, single, exactTitles[0], cwd, outcome === 'exit 0') : read ? recordedOutcomes(read, result, cwd, exact, single) : {};
   if (outcomes.cause) output.error(`run-log: test outcomes unread: ${outcomes.cause}`);
   let selectionProblems = exact ? exactSelectionProblems(exactTitles, outcomes.executed) : [];
   if (pgTap) selectionProblems = outcomes.problems ?? (outcomes.field ? [] : ['the test outcomes are unread']);
