@@ -430,7 +430,7 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
     assert.ok(body.endsWith(REVIEW_OF(section)), `${label}: the write-up ends with its Review section`);
     assert.equal(reviewFingerprint(body, 'the saved write-up'), fingerprint(REVIEW_OF(section).replace(/\n+$/, '\n')), label);
   };
-  covers(DEFERRED, DEFERRED_SECTION, 'the fingerprint covers the body from its ## Review line through its end');
+  covers(DEFERRED, DEFERRED_SECTION, 'the fingerprint covers the body from its ## Review line through its last non-empty line');
   const approved = { [head]: statusReply(head, [CI_STATUS, deferralStatus(approvalOf(1, REVIEW_OF(DEFERRED_SECTION)))]) };
 
   assert.deepEqual(held(DEFERRED, approved), [], 'an approval at HEAD covering the count and the review lifts the deferral');

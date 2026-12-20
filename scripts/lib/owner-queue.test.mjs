@@ -2787,11 +2787,12 @@ function deferralHarness(t) {
 
 // new behaviour: the owner's approval of a job's deferred findings is the commit status `fabraik/owner-deferral` that
 // `approve-deferral` writes on the pull request head he was shown, its description naming the deferred count and the
-// review fingerprint: the SHA-256 of the published body from its one `## Review` line through its end, computed here
-// over the literal suffix the fixture ends with. A stale head, a fingerprint that differs, a write-up deferring nothing
-// that discloses no testing gap, and one with a second `## Review` line each exit 1 writing nothing; a repeat whose
-// approval is already the latest writes nothing; a malformed argument exits 2 before any read. The expected outcomes come from card #213's acceptance criteria 1 and 2 and the owner's answer that
-// the approval stamps the exact commit and review he was shown. The fixture fixes the pull request read as the
+// review fingerprint: the SHA-256 of the published body from its one `## Review` line through its last non-empty line,
+// each line followed by a line feed, computed here over the literal suffix the fixture ends with. A stale head, a
+// fingerprint that differs, a write-up deferring nothing that discloses no testing gap, and one with a second `## Review`
+// line each exit 1 writing nothing; a repeat whose approval is already the latest writes nothing; a malformed argument
+// exits 2 before any read. The expected outcomes come from card #213's acceptance criteria 1 and 2 and the owner's answer
+// that the approval stamps the exact commit and review he was shown. The fixture fixes the pull request read as the
 // repository's open-branch read, `gh pr list --repo <repository> --head job/<card> --state open`.
 test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the exact head and review he was shown", async (t) => {
   const { HEAD, PULL_URL, otherStatus, run: runHarness } = deferralHarness(t);
@@ -2886,7 +2887,8 @@ test("ANTI-REGRESSION: approve-deferral records a zero-deferred review's testing
   const plain = section(ZERO, '', ...findings);
   const declaration = 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
   const bodyOf = (reviewSection, lines = DISCLOSED) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\nPassed: focused tests.\n${lines.join('\n')}\n\n## Review\n${reviewSection}`;
-  // The SHA-256 of the disclosed lines, each then a line feed, and the body from its `## Review` line through its end.
+  // The SHA-256 of the disclosed lines, each then a line feed, and the body from its `## Review` line through its last
+  // non-empty line, each line followed by a line feed.
   const fingerprintOf = (reviewSection, lines = DISCLOSED) => createHash('sha256').update(`${[...lines, `## Review\n${reviewSection}`].join('\n')}`).digest('hex');
   const shownOf = (lines) => ['Card 7 is ready to merge, with these testing gaps accepted:', '', ...lines, '', 'Approval covers the review shown.'].join('\n');
   const descriptionOf = (reviewSection, lines) => `Owner accepted disclosed testing gaps at review ${fingerprintOf(reviewSection, lines)}`;
