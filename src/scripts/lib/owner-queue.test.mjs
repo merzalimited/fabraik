@@ -2952,12 +2952,13 @@ test("ANTI-REGRESSION: approve-deferral records a zero-deferred review's testing
   assert.deepEqual(entered, shapes.map((args) => ({ args, code: 2, logged: [], usage: true, calls: 0 })));
 });
 
-// new behaviour: card #522, repair of the testing-gaps writer. A body with an unclosed HTML comment, or a code-tier review
-// naming the Greptile owner skip in a collapsed block, takes no approval; a template-shaped body whose collapsed Decision
-// card repeats the Evidence section's Failed and Untested lines word for word does, where the question lists each
-// disclosed line once in body order. Each fingerprint is the SHA-256 of the body's disclosed lines in body order, repeats
-// included, and its Review suffix, computed here by hand. Oracle: the review findings recorded for the card.
-test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed comment or an owner skip, and accepts a Decision card that mirrors the disclosed lines', async (t) => {
+// new behaviour: card #522, repair of the testing-gaps writer. A body with an unclosed HTML comment, a code-tier review
+// naming the Greptile owner skip in a collapsed block, or any HTML but the template's whole-line collapsed blocks, takes no
+// approval; a template-shaped body whose collapsed Decision card repeats the Evidence section's Failed and Untested lines
+// word for word does, where the question lists each disclosed line once in body order. Each fingerprint is the SHA-256 of
+// the body's disclosed lines in body order, repeats included, and its Review suffix, computed here by hand. Oracle: the
+// review findings recorded for the card and the owner's answer choosing the simpler strict design.
+test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed comment, an owner skip or other HTML, and accepts a Decision card that mirrors the disclosed lines', async (t) => {
   const { HEAD, PULL_URL, run } = deferralHarness(t);
   const FAILED = 'Failed: the retry race test fails on slow disks';
   const UNTESTED = 'Untested: the Windows runner';
@@ -2967,11 +2968,11 @@ test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed com
   const shownOf = (lines) => ['Card 7 is ready to merge, with these testing gaps accepted:', '', ...lines, '', 'Approval covers the review shown.'].join('\n');
   const fingerprintOf = (reviewSection, lines) => createHash('sha256').update([...lines, `## Review\n${reviewSection}`].join('\n')).digest('hex');
   const bodyOf = (evidence, reviewSection) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\n${evidence}\n\n## Review\n${reviewSection}`;
-  const flat = bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}`, plain);
   const mirrored = bodyOf(['Passed: focused tests.', FAILED, UNTESTED, '', '<details>', '', '<summary>Decision card</summary>', '', '**Checks:**',
     'Passed: focused tests.', FAILED, UNTESTED, '', '</details>'].join('\n'), plain);
   const unclosed = `${plain}<!-- trailing\n`;
   const skipped = ['', ZERO, '', '<details>', '<summary>Notes</summary>', '', 'Greptile review: skipped by owner', '', '</details>', ''].join('\n');
+  const br = `${plain}\n<br>\n`;
   const gaps = (reviewSection, lines) => ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(reviewSection, lines)}`,
     `--pull=${PULL_URL}`, '--kind=testing-gaps', `--shown=${shownOf([FAILED, UNTESTED])}`];
   const written = (reviewSection, lines) => [{ endpoint: `repos/${BOARD_SLUG}/statuses/${HEAD}`, fields: { state: 'success', context: 'fabraik/owner-deferral',
@@ -2979,9 +2980,9 @@ test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed com
   const rows = [
     { row: 'an unclosed comment after the review', body: bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}`, unclosed), args: gaps(unclosed, [FAILED, UNTESTED]), code: 1, writes: [] },
     { row: 'a code-tier owner skip in a collapsed block', body: bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}`, skipped), args: gaps(skipped, [FAILED, UNTESTED]), code: 1, writes: [] },
+    { row: 'a <br> line after the Review findings block', body: bodyOf(`Passed: focused tests.\n${FAILED}\n${UNTESTED}`, br), args: gaps(br, [FAILED, UNTESTED]), code: 1, writes: [] },
     { row: 'a Decision card repeating the disclosed lines', body: mirrored, args: gaps(plain, [FAILED, UNTESTED, FAILED, UNTESTED]), code: 0, writes: written(plain, [FAILED, UNTESTED, FAILED, UNTESTED]) },
   ];
-  assert.notEqual(flat, mirrored);
   const observed = [];
   for (const { row, body, args } of rows) {
     const { code, writes } = await run(args, { body });

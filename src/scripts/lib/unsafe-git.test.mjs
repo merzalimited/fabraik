@@ -2758,23 +2758,30 @@ function testingGapsMerge(t) {
   return { D, plain, body, acceptedOver, judge };
 }
 
-// new behaviour: card #522, repair of the guard's Review-block reading. Bodies whose Review section an unclosed HTML comment
-// follows are refused as an invalid Review block, and bodies whose code-tier review names the Greptile owner skip in a collapsed
-// block take no approval of testing gaps, even under a zero-count approval whose fingerprint matches them. Oracle: the review findings.
-test('ANTI-REGRESSION: a Herdr merge of testing gaps refuses an unclosed comment or an owner skip even under a zero-count approval', (t) => {
+// new behaviour: card #522, repair of the guard's Review-block reading. A saved write-up whose Review section an unclosed HTML
+// comment follows is refused as an invalid Review block, a published body carrying one is refused for its receipt, and bodies
+// whose code-tier review names the Greptile owner skip in a collapsed block, or that carry any HTML but the template's
+// whole-line collapsed blocks, take no approval of testing gaps, even under a zero-count approval whose fingerprint matches
+// them. Oracle: the review findings and the owner's answer choosing the simpler strict design.
+test('ANTI-REGRESSION: a Herdr merge of testing gaps refuses an unclosed comment, an owner skip or other HTML even under a zero-count approval', (t) => {
   const { D, plain, body, acceptedOver, judge } = testingGapsMerge(t);
   const unclosed = `${plain}<!-- trailing\n`;
   const skipped = ['', REVIEW_LINE, '', '<details>', '<summary>Notes</summary>', '', 'Greptile review: skipped by owner', '', '</details>', ''].join('\n');
+  const br = ['', REVIEW_LINE, '', '<details>', '<summary>Review findings</summary>', '', 'No findings were raised.', '', '</details>', '', '<br>', ''].join('\n');
   const within = (section) => edit(body, `## Review\n${plain}`, `## Review\n${section}`);
+  const commentAccepted = acceptedOver([...D, `## Review\n${unclosed}`]);
   judge([
-    // The published-receipt check refuses an unclosed comment before the Review block is read, so this row holds the refusal that stays.
-    ['both bodies carry an unclosed comment', within(unclosed), within(unclosed), acceptedOver([...D, `## Review\n${unclosed}`]),
+    ['the saved write-up alone carries an unclosed comment', within(unclosed), body, commentAccepted, 'review'],
+    // The published-receipt check refuses an unclosed comment before the Review block is read.
+    ['the published body alone carries an unclosed comment', body, within(unclosed), commentAccepted,
       `${PRE_APPROVED}publishes nothing: the published body of pull request #12 carries no run-log receipt`],
     ['both bodies carry the code-tier owner skip', within(skipped), within(skipped), acceptedOver([...D, `## Review\n${skipped}`]), 'disclosed'],
+    ['both bodies carry a <br> line after the Review findings block', within(br), within(br), acceptedOver([...D, `## Review\n${br}`]), 'disclosed'],
   ]);
 });
 
-// existing behaviour: card #522. A Herdr merge reads the owner's acceptance over both bodies, so a published body whose Untested
+// new behaviour: card #522, written after its code; executed mutation ab proves it (job_522.md lines 380-383).
+// A Herdr merge reads the owner's acceptance over both bodies, so a published body whose Untested
 // line differs from the saved write-up the acceptance covers is refused, and the same acceptance admits two matching bodies.
 test('ANTI-REGRESSION: a Herdr merge of testing gaps refuses a published Untested line that the approval of the saved write-up does not cover', (t) => {
   const { D, plain, body, acceptedOver, judge } = testingGapsMerge(t);
