@@ -1063,6 +1063,8 @@ test('ANTI-REGRESSION: a fenced example or prose holding `]:` above Review is fi
       ['a definition under a backtick opening whose info string holds a backtick', ['', `${F}a\`b`, '[x]: https://evil', F]],
       ['a definition inside a fence in a block quote', [`> ${F}`, '> [x]: https://evil', `> ${F}`]],
       ['a fenced definition in a body holding a $$ line', ['$$', '', F, '[x]: https://evil', F]],
+      ['a fenced definition after an HTML pre block', ['<pre>', '', F, '</pre>', '[x]: https://evil', F]],
+      ['a fenced definition after a fence in a block quote', [`> ${F}`, '', F, '[x]: https://evil', F]],
       ['a definition as a list item', ['- [x]: u']],
       ['a definition in a block quote with no space', ['>[x]: u']],
       ['a definition whose second label line starts with an escaped bracket', ['[a', '\\[b]: u']],
