@@ -2944,6 +2944,7 @@ test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its
     `gh api ${statuses} -f state=success -f context=FABRAIK/OWNER-DEFERRAL -f ${description}`,
     `gh api ${statuses} -f state=success -f context=Fabraik/Owner-Deferral -f ${description}`,
     `node scripts/owner-queue.mjs approve-deferral --card=7 --head=${HEAD_COMMIT} --review=${'a'.repeat(64)}`,
+    `node scripts/owner-queue.mjs approve-deferral --kind=testing-gaps --shown='Untested: one line' --card=7 --head=${HEAD_COMMIT} --review=${'a'.repeat(64)}`,
     // new behaviour: a method other than GET still writes the status.
     `gh api -X POST ${statuses} -f context=fabraik/owner-deferral`,
   ];
