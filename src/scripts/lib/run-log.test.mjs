@@ -1909,8 +1909,9 @@ const VITEST_REPORTER = join(dirname(SCRIPT), 'lib', 'run-receipt.mjs');
 const VITEST_TITLE = 'adds two numbers';
 
 // Runs `args` through `main` in `dir` with a Vitest child that writes `report`, when given, where run-log's
-// RUN_LOG_VITEST_REPORT names, then returns `result`. Returns main's result, the calls and the newest receipt, or '' for none.
-/** @param {string} dir @param {string[]} args @param {{ report?: object, result?: { status: number } }} [options] */
+// RUN_LOG_VITEST_REPORT names, then returns `result`; with no report it is any runner's child. Returns main's result,
+// the calls and the newest receipt, or '' for none.
+/** @param {string} dir @param {string[]} args @param {{ report?: object, result?: { status: number, stdout?: Buffer } }} [options] */
 function vitestLogRun(dir, args, { report, result = { status: 0 } } = {}) {
   const fake = fakeSpawn({
     child: (file, childArgs, options) => {
@@ -2299,6 +2300,136 @@ test('a Vitest-shaped subprocess records only a single run of the selected test'
     assert.equal(r.status, 1, `${name}: ${r.stdout}${r.stderr}`);
     assert.equal(testsField(r.receipt).text, 'unread', `${name}: ${r.receipt}`);
   }
+});
+
+const PGTAP_TITLE = 'add_one adds one';
+const PGTAP_FILE = 'supabase/tests/receipt_test.sql';
+const PGTAP_COMMAND = ['npx', 'supabase', 'test', 'db', PGTAP_FILE, '--debug'];
+// Captured from Supabase CLI 3.7.0, pg_prove 3.36: the standard output of `supabase test db <file> --debug` for a plan of
+// three, the test file's path written {{P}}. PGTAP_PASSED exited 0; PGTAP_FAILED, assertion 2 failing, exited 1.
+const PGTAP_PASSED = [
+  '{{P}} .. ',
+  '1..3',
+  'ok 1 - the database answers',
+  'ok 2 - add_one adds one',
+  'ok 3 - add_one reaches forty-two',
+  'ok',
+  'All tests successful.',
+  'Files=1, Tests=3,  0 wallclock secs ( 0.00 usr +  0.00 sys =  0.00 CPU)',
+  'Result: PASS',
+  '',
+].join('\n');
+const PGTAP_FAILED = [
+  '{{P}} .. ',
+  '1..3',
+  'ok 1 - the database answers',
+  'not ok 2 - add_one adds one',
+  '# Failed test 2: "add_one adds one"',
+  '#         have: 3',
+  '#         want: 2',
+  'ok 3 - add_one reaches forty-two',
+  '# Looks like you failed 1 test of 3',
+  'Failed 1/3 subtests ',
+  '',
+  'Test Summary Report',
+  '-------------------',
+  '{{P}} (Wstat: 0 Tests: 3 Failed: 1)',
+  '  Failed test:  2',
+  'Files=1, Tests=3,  0 wallclock secs ( 0.01 usr +  0.00 sys =  0.01 CPU)',
+  'Result: FAIL',
+  '',
+].join('\n');
+// The outcomes run-log records for the named assertion, number 2 of 3, passing and failing.
+const PGTAP_PASS = { pass: 3, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [], exact: [PGTAP_FILE, PGTAP_TITLE, PGTAP_TITLE, 0, 2, 3] };
+const PGTAP_RED = { pass: 2, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0, notPassed: [[PGTAP_FILE, PGTAP_TITLE, 0, 'fail']], exact: [PGTAP_FILE, PGTAP_TITLE, PGTAP_TITLE, 0, 2, 3] };
+
+// A capture with the test file's resolved path in place of {{P}}, at the header and Wstat lines only.
+/** @param {string} capture @param {string} path */
+const pgTapOutput = (capture, path) => capture.split('\n').map((line) => /^\{\{P\}\} (?:\.\. |\(Wstat: )/.test(line) ? `${path}${line.slice('{{P}}'.length)}` : line).join('\n');
+
+// The nonblank lines of `output` that `printed` shows, `ok` only as a whole line.
+/** @param {string} printed @param {string} output */
+const shownOutputLines = (printed, output) => output.split('\n').filter((line) => line.trim() &&
+  printed.split('\n').some((shown) => shown === line || (line.length > 2 && shown.includes(line))));
+
+// new behaviour: a Supabase pgTAP run under --exact-test is read from its captured standard output, never printed, and
+// records its named assertion with `exact`, its number and the file's plan.
+test("run-log --exact-test records a Supabase pgTAP run's named assertion from its standard output", (t) => {
+  /** @param {string} capture @param {number} status */
+  const pgTapRun = (capture, status) => {
+    const dir = freshDir(t, 'run-log-pgtap-');
+    mkdirSync(join(dir, 'supabase', 'tests'), { recursive: true });
+    writeFileSync(join(dir, PGTAP_FILE), '');
+    const output = pgTapOutput(capture, join(dir, PGTAP_FILE));
+    const r = vitestLogRun(dir, ['--exact-test', PGTAP_TITLE, 'pgtap', '--', ...PGTAP_COMMAND], { result: { status, stdout: Buffer.from(output) } });
+    const log = join(dir, '.claude', 'worklog', 'detached.md');
+    return { ...r, output, lines: existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [] };
+  };
+
+  const passed = pgTapRun(PGTAP_PASSED, 0);
+  assert.equal(passed.exitCode, 0, passed.stderr);
+  assert.equal(outcomeOf(passed.receipt), 'exit 0', passed.receipt);
+  assert.equal(`\`${testsField(passed.receipt).text}\``, encoded(PGTAP_PASS), passed.receipt);
+  assert.deepEqual(passed.check.tests, { pass: 3, skip: 0, todo: 0, cancelled: 0, fail: 0 });
+  const [passCall] = passed.calls.filter(({ file }) => file !== 'git');
+  const passOptions = /** @type {{ stdio?: unknown, maxBuffer?: unknown }} */ (passCall.options);
+  assert.deepEqual({ stdio: passOptions.stdio, maxBuffer: passOptions.maxBuffer }, { stdio: ['inherit', 'pipe', 'ignore'], maxBuffer: 1048576 });
+  assert.deepEqual(shownOutputLines(`${passed.stdout}${passed.stderr}`, passed.output), [], 'run-log prints no line of the output');
+
+  const failed = pgTapRun(PGTAP_FAILED, 1);
+  assert.equal(failed.exitCode, 1, failed.stderr);
+  assert.equal(outcomeOf(failed.receipt), 'exit 1', failed.receipt);
+  assert.equal(`\`${testsField(failed.receipt).text}\``, encoded(PGTAP_RED), failed.receipt);
+  assert.deepEqual(failed.check.tests, { pass: 2, skip: 0, todo: 0, cancelled: 0, fail: 1 });
+  assert.equal(failed.lines.some((line) => REASONS.test(line)) || failed.stderr.includes('reasons line'), false, 'a pgTAP failure writes no reasons line');
+  assert.deepEqual(shownOutputLines(`${failed.stdout}${failed.stderr}`, failed.output), [], 'run-log prints no line of the output');
+
+  // The same command without --debug prints no passing assertion, so it is refused before it starts.
+  const dir = freshDir(t, 'run-log-pgtap-');
+  mkdirSync(join(dir, 'supabase', 'tests'), { recursive: true });
+  writeFileSync(join(dir, PGTAP_FILE), '');
+  const fake = fakeSpawn();
+  const refused = runMain(dir, ['--exact-test', PGTAP_TITLE, 'pgtap', '--', ...PGTAP_COMMAND.slice(0, -1)], { spawnSync: fake.spawnSync, platform: 'linux' });
+  assert.equal(refused.exitCode, 2, refused.stderr);
+  assert.equal(refused.stderr, 'run-log: --exact-test cannot count the tests of supabase: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug\n');
+  assert.deepEqual(started(fake.calls), [], 'the refused command must not start');
+  assert.equal(existsSync(join(dir, '.claude')), false, 'the refused command must write no receipt');
+});
+
+// new behaviour: a pgTAP exact receipt in either shape run-log writes, the pass under exit 0 and the fail under exit 1,
+// parses with its `exact`.
+test('parseReceipt accepts a pgTAP exact receipt in the shapes run-log writes', () => {
+  /** @param {string} outcome @param {object} tests */
+  const line = (outcome, tests) => `- 2026-12-20T10:00:00.000Z | pgtap | \`${JSON.stringify(PGTAP_COMMAND)}\` | ${outcome} | completed=2026-12-20T10:00:01.000Z | elapsedMs=12 | rerunReason=\`null\` | temp=empty | tests=${encoded(tests)} | scope=root | head=${'a'.repeat(40)} tree=clean diff=none`;
+  /** @type {[string, object][]} */
+  const shapes = [['exit 0', PGTAP_PASS], ['exit 1', PGTAP_RED]];
+  for (const [outcome, tests] of shapes) {
+    const parsed = parseReceipt(line(outcome, tests));
+    assert.notEqual(parsed, null, `parseReceipt refused the ${outcome} receipt`);
+    assert.deepEqual(parsed?.tests, tests, outcome);
+  }
+});
+
+// new behaviour: run-log reads a real child's standard output through its pipe and records the pgTAP pass.
+test("a Supabase-shaped subprocess records its pgTAP output through run-log's capture", { skip: process.platform === 'win32' && 'the fake supabase on PATH is a shell script' }, (t) => {
+  const dir = freshDir(t, 'run-log-pgtap-');
+  spawnSync('git', ['init', '-q', '-b', 'job/42'], { cwd: dir });
+  writeFileSync(join(dir, '.gitignore'), '.claude/worklog/\n');
+  mkdirSync(join(dir, 'supabase', 'tests'), { recursive: true });
+  writeFileSync(join(dir, PGTAP_FILE), '');
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  const output = pgTapOutput(PGTAP_PASSED, join(dir, PGTAP_FILE));
+  writeFileSync(join(bin, 'supabase.out'), output);
+  writeFileSync(join(bin, 'supabase'), `#!/bin/sh\nexec cat ${JSON.stringify(join(bin, 'supabase.out'))}\n`, { mode: 0o755 });
+  /** @type {NodeJS.ProcessEnv} */
+  const env = envWithPath(`${bin}${delimiter}${process.env.PATH}`);
+  delete env.NODE_TEST_CONTEXT;
+  const r = run(dir, ['--exact-test', PGTAP_TITLE, 'pgtap', '--', ...PGTAP_COMMAND.slice(1)], { env });
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  const receipt = readFileSync(join(dir, '.claude', 'worklog', 'job_42.md'), 'utf8').trimEnd().split('\n').findLast((line) => line.startsWith('- ')) ?? '';
+  assert.equal(`\`${testsField(receipt).text}\``, encoded(PGTAP_PASS), receipt);
+  assert.deepEqual(shownOutputLines(`${r.stdout}${r.stderr}`, output), [], 'run-log prints no line of the output');
 });
 
 const TIMEOUT_RANGE ='run-log: --timeout needs a whole number of seconds from 1 to 999999';

@@ -3021,6 +3021,76 @@ test('pre-review refuses a Playwright mutation whose receipts did not record a c
   assert.ok(malformed.stderr.includes(`malformed receipt at line ${red + 1}`), malformed.stderr);
 });
 
+// Fixtures for a pgTAP mutation: run-log's `main` writes each receipt in a `makeGitFixture` repository, with real Git and
+// a `supabase test db` child whose standard output is a capture.
+const PGTAP_TITLE = 'add_one adds one';
+const PGTAP_FILE = 'supabase/tests/receipt_test.sql';
+// Captured from Supabase CLI 3.7.0, pg_prove 3.36, the test file's path written {{P}}: a copy of run-log.test.mjs's
+// captures, since a test file cannot be imported without running its tests. PGTAP_PASSED exited 0; PGTAP_FAILED,
+// assertion 2 failing, exited 1.
+const PGTAP_PASSED = [
+  '{{P}} .. ',
+  '1..3',
+  'ok 1 - the database answers',
+  'ok 2 - add_one adds one',
+  'ok 3 - add_one reaches forty-two',
+  'ok',
+  'All tests successful.',
+  'Files=1, Tests=3,  0 wallclock secs ( 0.00 usr +  0.00 sys =  0.00 CPU)',
+  'Result: PASS',
+  '',
+].join('\n');
+const PGTAP_FAILED = [
+  '{{P}} .. ',
+  '1..3',
+  'ok 1 - the database answers',
+  'not ok 2 - add_one adds one',
+  '# Failed test 2: "add_one adds one"',
+  '#         have: 3',
+  '#         want: 2',
+  'ok 3 - add_one reaches forty-two',
+  '# Looks like you failed 1 test of 3',
+  'Failed 1/3 subtests ',
+  '',
+  'Test Summary Report',
+  '-------------------',
+  '{{P}} (Wstat: 0 Tests: 3 Failed: 1)',
+  '  Failed test:  2',
+  'Files=1, Tests=3,  0 wallclock secs ( 0.01 usr +  0.00 sys =  0.01 CPU)',
+  'Result: FAIL',
+  '',
+].join('\n');
+
+// A capture with the test file's resolved path in place of {{P}}, at the header and Wstat lines only; a copy of
+// run-log.test.mjs's helper for the same reason.
+/** @param {string} capture @param {string} path */
+const pgTapOutput = (capture, path) => capture.split('\n').map((line) => /^\{\{P\}\} (?:\.\. |\(Wstat: )/.test(line) ? `${path}${line.slice('{{P}}'.length)}` : line).join('\n');
+
+// new behaviour: three real run-log receipts of one pgTAP assertion prove its mutation, its selection machine-checked.
+test('pre-review proves a mutation from three run-log receipts of a Supabase pgTAP command', () => {
+  const name = 'pre-review-pgtap-proven';
+  const fixture = { ...makeGitFixture(name, { mainFiles: { [PGTAP_FILE]: '' } }), evidence: join(scratch, `${name}-evidence.json`) };
+  /** @param {string} label @param {string} capture @param {number} status */
+  const pgTapReceipt = (label, capture, status) => {
+    const spawn = (file, args, options) => {
+      if (file === 'git') return spawnSync(file, args, options);
+      return { status, stdout: Buffer.from(pgTapOutput(capture, join(fixture.dir, PGTAP_FILE))) };
+    };
+    runLog(['--exact-test', PGTAP_TITLE, label, '--', 'npx', 'supabase', 'test', 'db', PGTAP_FILE, '--debug'], { spawnSync: spawn, cwd: fixture.dir, env: RUN_LOG_ENV, platform: 'linux', output: { log: () => {}, error: () => {} } });
+  };
+  pgTapReceipt('pass', PGTAP_PASSED, 0);
+  mutated(fixture, () => pgTapReceipt('red', PGTAP_FAILED, 1));
+  pgTapReceipt('restored', PGTAP_PASSED, 0);
+  // vitestTriplet finds the labelled receipt lines of any runner.
+  const mutation = vitestTriplet(fixture, PGTAP_TITLE);
+  const result = runPreReview(fixture, { tests: [newTest(PGTAP_TITLE)], mutations: [mutation] });
+  const label = `${result.lines.join(' / ')} ${result.stderr}`;
+  assert.equal(result.status, EXIT_OK, label);
+  assert.ok(!result.lines.some((line) => line.endsWith('not machine-checked')), label);
+  assert.ok(result.lines.includes(`mutation "${PGTAP_TITLE}": proven (pass line ${mutation.pass}, red line ${mutation.red}, restored line ${mutation.restored})`), label);
+  assert.equal(result.lines.at(-1), 'pre-review: ready', label);
+});
+
 // new behaviour: an unread red run of a runner run-log cannot read names that runner; Node keeps its text.
 test('pre-review names the runner of an unread red run it cannot read', () => {
   /** @type {[string, string[], string][]} */
