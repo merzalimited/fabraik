@@ -1503,13 +1503,23 @@ export function clearDigest({ home }) {
   });
 }
 
+// `env` without the variables that would steer a child git or writer at another repository, account or job: every `GIT_`,
+// `GH_`, `PRE_APPROVED_RUN_` and `FABRAIK_` variable and `HC_TERMINAL_ID`. Windows names compare in upper case.
+export function childEnvironment(env = process.env, platform = process.platform) {
+  const scrubbed = /^(GIT_|GH_|PRE_APPROVED_RUN_|FABRAIK_)/;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => {
+    const key = platform === 'win32' ? name.toUpperCase() : name;
+    return !scrubbed.test(key) && key !== 'HC_TERMINAL_ID';
+  }));
+}
+
 /**
- * Runs `args` through `repository`'s `scripts/owner-queue.mjs` with no shell and returns its stdout, of at most
- * `maxBuffer` bytes. It throws, running
+ * Runs `args` through `repository`'s `scripts/owner-queue.mjs` with no shell, under `env` (the scrubbed environment unless
+ * a read-only call passes its own), and returns its stdout, of at most `maxBuffer` bytes. It throws, running
  * nothing, where the repository has no queue reader, and throws the reader's reason, named by `key`, where it refuses or
  * fails.
  */
-async function runReader(key, repository, args, maxBuffer = COLLECTOR_MAX_BUFFER) {
+async function runReader(key, repository, args, { maxBuffer = COLLECTOR_MAX_BUFFER, env = childEnvironment() } = {}) {
   const reader = join(repository, 'scripts', 'owner-queue.mjs');
   if (!existsSync(reader)) throw new Error(`${key}: ${NO_READER}`);
   try {
@@ -1517,6 +1527,7 @@ async function runReader(key, repository, args, maxBuffer = COLLECTOR_MAX_BUFFER
       cwd: repository,
       timeout: COLLECTOR_TIMEOUT_MS,
       maxBuffer,
+      env,
       windowsHide: true,
     });
     return stdout;
@@ -1737,13 +1748,14 @@ function settingsDocument(text) {
 
 // What `<folder>/scripts/settings.mjs <args>` ended with, run in `folder` with no shell: its `status` (null where it did not
 // exit), `stdout` and `stderr`, or `missing` where the folder has no settings reader. With a `timeout` in milliseconds, it
-// throws where the reader outran it; with 0, the reader runs to its own end.
-async function runSettings(folder, args, { timeout }) {
+// throws where the reader outran it; with 0, the reader runs to its own end. It runs under `env`, the scrubbed environment
+// unless a read-only call passes its own.
+async function runSettings(folder, args, { timeout, env = childEnvironment() }) {
   const script = join(folder, 'scripts', 'settings.mjs');
   if (!existsSync(script)) return { missing: true, status: null, stdout: '', stderr: '' };
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, [script, ...args], {
-      cwd: folder, timeout, maxBuffer: COLLECTOR_MAX_BUFFER, windowsHide: true,
+      cwd: folder, timeout, maxBuffer: COLLECTOR_MAX_BUFFER, env, windowsHide: true,
     });
     return { missing: false, status: 0, stdout, stderr };
   } catch (error) {
@@ -1765,7 +1777,7 @@ async function readSettings(source, settingsDeadlineMs) {
     { project: { repository, folder, problem, ...roster }, cap: cap ?? { problem } });
   if (withheld !== undefined) return unread(withheld);
   try {
-    const run = await runSettings(host, ['state', ...pair], { timeout: settingsDeadlineMs });
+    const run = await runSettings(host, ['state', ...pair], { timeout: settingsDeadlineMs, env: process.env });
     if (run.missing || run.status === 2) return unread(SETTINGS_OLDER_RELEASE);
     if (run.status !== 0) return unread(oneLine(run.stderr), printedCap(jsonObject(run.stdout)?.cap));
     const document = settingsDocument(run.stdout);
@@ -1924,7 +1936,7 @@ function pullRead(number, run, address) {
  */
 async function settingsPulls({ home, repository, named }) {
   const { folder, pair } = await readerSource(home, 'settings-pulls', repository, { write: true });
-  const run = await runSettings(folder, ['status', '--json', ...pair], { timeout: 0 });
+  const run = await runSettings(folder, ['status', '--json', ...pair], { timeout: 0, env: process.env });
   if (run.status !== 0) throw new Error(readerProblem(run));
   const { repository: address, pulls } = jsonObject(run.stdout) ?? {};
   if (!isString(address) || !REPOSITORY_ADDRESS.test(address) || !listOf(pulls, isCount)) throw new Error(SETTINGS_NO_DOCUMENT);
@@ -1933,7 +1945,7 @@ async function settingsPulls({ home, repository, named }) {
   const reads = [];
   for (let at = 0; at < asked.length; at += PULLS_BATCH) {
     reads.push(...await Promise.all(asked.slice(at, at + PULLS_BATCH).map(async (number) => pullRead(number,
-      await runSettings(folder, ['status', '--json', `--pull=${number}`, ...pair], { timeout: 0 }), address))));
+      await runSettings(folder, ['status', '--json', `--pull=${number}`, ...pair], { timeout: 0, env: process.env }), address))));
   }
   const more = wanted.length - asked.length;
   return JSON.stringify({ pulls: reads.filter((read) => read !== undefined), ...(more > 0 ? { more } : {}) });
@@ -2107,7 +2119,7 @@ async function report({ home, key }) {
   const { folder, pair } = await readerSource(home, key, repository, { write: false });
   let document;
   try {
-    document = JSON.parse(await runReader(key, folder, ['report', `--sha=${sha}`, ...pair], REPORT_MAX_BUFFER));
+    document = JSON.parse(await runReader(key, folder, ['report', `--sha=${sha}`, ...pair], { maxBuffer: REPORT_MAX_BUFFER, env: process.env }));
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
   }
@@ -2772,7 +2784,7 @@ const UNREAD_PREFIX = "the job's repository could not be read, so the approval h
 function approvalWorktree(home, ask, card) {
   const git = (...args) => {
     try {
-      return execFileSync('git', args, { cwd: home, encoding: 'utf8', timeout: COLLECTOR_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      return execFileSync('git', args, { cwd: home, encoding: 'utf8', timeout: COLLECTOR_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'], env: childEnvironment(), windowsHide: true });
     } catch {
       throw new Error(`the job's worktree ${ask.worktree} is no git checkout`);
     }
