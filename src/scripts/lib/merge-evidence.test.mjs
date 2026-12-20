@@ -1074,6 +1074,20 @@ test('ANTI-REGRESSION: ending empty lines leave the fingerprint of a write-up di
   assert.equal(reviewFingerprint(`${A}\n\n`, 'the saved write-up'), expected);
 });
 
+// existing behaviour: card #532, tester finding on claim 0. Oracle: the digest of the write-up disclosing Failed and Untested lines unedited; each edit adding a space or tab to the end of one disclosed line must differ from it.
+test('ANTI-REGRESSION: a review fingerprint still changes for a space or tab ending a disclosed Failed or Untested line', () => {
+  // D, disclosing and A repeat the local fixtures of the disclosed Failed and Untested lines test above.
+  const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
+  const disclosing = (body, failed, untested) => edit(edit(body, 'Failed: none', failed), 'Untested: none', untested);
+  const A = disclosing(DEFERRED, ...D);
+  const saved = reviewFingerprint(A, 'the saved write-up');
+  for (const pair of [[`${D[0]} `, D[1]], [`${D[0]}\t`, D[1]], [D[0], `${D[1]} `], [D[0], `${D[1]}\t`]]) {
+    const edited = disclosing(DEFERRED, ...pair);
+    assert.notEqual(edited, A, 'the edit changed the write-up');
+    assert.notEqual(reviewFingerprint(edited, 'the saved write-up'), saved, JSON.stringify(pair));
+  }
+});
+
 // new behaviour: card #522, claim C1. In Herdr mode the owner's acceptance of the testing gaps a review deferring nothing
 // discloses, the status `fabraik/owner-deferral` reading `Owner accepted disclosed testing gaps at review <fingerprint>`,
 // clears its disclosed Failed and Untested lines only where it is at HEAD, names pull request 12 and the fingerprint of
