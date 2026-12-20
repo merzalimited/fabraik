@@ -2744,10 +2744,10 @@ function waitingMenuJson({ home, terminal }) {
 }
 
 // The approving option of each approval question and the approval it records.
-const APPROVAL_LABELS = { 'Merge and defer these findings': 'deferral', 'Approve this settings change': 'settings' };
+const APPROVAL_LABELS = { 'Merge and defer these findings': 'deferral', 'Merge and accept these testing gaps': 'testing-gaps', 'Approve this settings change': 'settings' };
 // The last line of an approval question: the card, pull request, commit and review or settings policy its pick covers.
 const APPROVAL_LINE = /^Approval covers card ([1-9]\d*), (https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
-const APPROVAL_LINE_KINDS = { review: 'deferral', 'settings policy': 'settings' };
+const APPROVAL_LINE_KINDS = { review: ['deferral', 'testing-gaps'], 'settings policy': ['settings'] };
 const APPROVAL_WRITERS = { deferral: runReader, settings: runSettings };
 
 // Records the owner's approval the last line `line` of `ask`'s question shows, through the writer of the registered checkout the
@@ -2765,8 +2765,10 @@ async function recordApproval({ home, ask, kind, line, writers }) {
     return lines.includes(`branch refs/heads/job/${card}`) && lines.some((entry) => entry.startsWith('worktree ') && pathIdentity(entry.slice('worktree '.length)) === where);
   });
   if (!listed) throw new Error(`${ask.worktree} is no worktree of ${checkout} on job/${card}`);
-  if (kind === 'deferral') {
-    await writers.deferral('answer-menu', folder, ['approve-deferral', `--card=${card}`, `--pull=${pull}`, `--head=${commit}`, `--review=${digest}`, ...pair]);
+  if (kind !== 'settings') {
+    // A testing-gaps approval carries the question the owner saw, so the writer compares the disclosed lines it lists.
+    const gaps = kind === 'testing-gaps' ? ['--kind=testing-gaps', `--shown=${ask.questions[0].question}`] : [];
+    await writers.deferral('answer-menu', folder, ['approve-deferral', `--card=${card}`, `--pull=${pull}`, `--head=${commit}`, `--review=${digest}`, ...gaps, ...pair]);
     return;
   }
   const run = await writers.settings(folder, ['approve-settings', `--pull=${number}`, `--url=${pull}`, `--head=${commit}`, `--base=${digest}`, ...pair], { timeout: COLLECTOR_TIMEOUT_MS });
@@ -2839,12 +2841,12 @@ export function answerMenu({ home, terminal, askId, payload, covers, caller = pr
   const label = Object.keys(APPROVAL_LABELS).find((name) => picked.includes(name));
   if (label === undefined) return publishAnswer(folder, record, refuse);
   const kind = APPROVAL_LABELS[label];
-  if (coordinated || caller === ask.terminal) throw refuse(`a Herdr job never approves its own ${kind === 'deferral' ? 'deferred findings' : 'settings change'}: the owner does`);
+  if (coordinated || caller === ask.terminal) throw refuse(`a Herdr job never approves its own ${{ deferral: 'deferred findings', 'testing-gaps': 'testing gaps' }[kind] ?? 'settings change'}: the owner does`);
   if (kind === 'settings' && record.by === 'coordinator') return publishAnswer(folder, record, refuse);
   if (record.by === 'panel' && caller !== undefined) throw refuse("a Herdr terminal cannot record the owner's panel answer");
   const [only] = ask.questions;
   const line = ask.questions.length === 1 ? only.question.split('\n').at(-1).match(APPROVAL_LINE) : null;
-  if (line === null || only.multiSelect || ask.repositoryUnread !== undefined || APPROVAL_LINE_KINDS[line[5]] !== kind || line[1] !== ask.card) {
+  if (line === null || only.multiSelect || ask.repositoryUnread !== undefined || !APPROVAL_LINE_KINDS[line[5]].includes(kind) || line[1] !== ask.card) {
     throw refuse('the question is not one approval question of its card');
   }
   if (covers !== line[0]) throw refuse('the question changed since you answered it: read it again');
