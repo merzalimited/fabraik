@@ -485,8 +485,9 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   // new behaviour: once either body defers a finding, both must carry the approved count and fingerprint.
   const dropped = mergeReady(edit(DEFERRED, DEFERRED_SECTION, deferredSection(0, [])));
 
-  // new behaviour: whatever shape a Review section takes, a Decision card in it included, every one of its lines is in
-  // the fingerprint, so a changed finding or card summary changes it. Each oracle is the SHA-256 of the literal suffix.
+  // new behaviour: whatever shape a Review section takes, a Decision card in it included, every line through its last non-empty
+  // line is in the fingerprint, so a changed finding or card summary changes it. Each oracle is the SHA-256 of the literal
+  // suffix with its ending empty lines dropped.
   const cardLines = ['<details>', '', '<summary>Decision card</summary>', '', '**Checks:**', passedSummary, 'Failed: none', 'Untested: none', '', '</details>'];
   const findingsBlock = (findings) => ['<details>', '<summary>Review findings</summary>', '', ...findings, '', '</details>'];
   const reviewSection = (...blocks) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', ...blocks, ''].join('\n');
@@ -518,7 +519,7 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   ]);
   const changedFindings = [edit(DEFERRED_FINDING, '#214', '#215')];
   for (const [label, shape] of shapes) {
-    covers(withSection(shape([DEFERRED_FINDING])), shape([DEFERRED_FINDING]), `${label}: the fingerprint covers the whole section`);
+    covers(withSection(shape([DEFERRED_FINDING])), shape([DEFERRED_FINDING]), `${label}: the fingerprint covers the section through its last non-empty line`);
     assert.notEqual(reviewFingerprint(withSection(shape(changedFindings)), 'the saved write-up'),
       reviewFingerprint(withSection(shape([DEFERRED_FINDING])), 'the saved write-up'), `${label}: a changed finding changes the fingerprint`);
   }
