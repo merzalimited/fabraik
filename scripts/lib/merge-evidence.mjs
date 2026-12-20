@@ -1083,9 +1083,9 @@ const READ_LABEL = /^(?:Review: |Failed:|Untested:)/;
 // split at every line break, that begin with a Review, Failed or Untested label must equal in order the label lines of the
 // guard's reading (readable), and that reading split at every line break, as the assessor's multiline reading sees it,
 // may show no more. It names the first that differs by its label and its number counting every line break, never its
-// text, which can carry a secret: a raw line where it stands, and a line only the guard reads at the first raw line after
-// the last agreeing one that ends with it. Plain text shows no default-ignorable character, so one before a label still
-// begins the line.
+// text, which can carry a secret: a raw line where it stands, unless a line only the guard reads stands before it, which
+// is named instead, and a line only the guard reads at the first raw line after the last agreeing one that ends with it.
+// Plain text shows no default-ignorable character, so one before a label still begins the line.
 export const labelLineConflict = (body, source) => {
   const refusal = (label, place) => `${source} shows the ${label} label ${place}, counting every line break, differently in its plain text and the guard's reading: rewrite that line`;
   const raw = body.split(LINE_BREAK);
@@ -1094,7 +1094,13 @@ export const labelLineConflict = (body, source) => {
   const read = text.split('\n').filter((line) => READ_LABEL.test(line));
   const separated = text.split(LINE_BREAK).filter((line) => READ_LABEL.test(line));
   const differs = plain.findIndex(({ line }, at) => line !== read[at]);
-  if (differs !== -1) return refusal(/** @type {RegExpExecArray} */ (LABEL_START.exec(plain[differs].line))[1], `at line ${plain[differs].number}`);
+  if (differs !== -1) {
+    const after = plain[differs - 1]?.number ?? 0;
+    const parsed = read[differs];
+    const hidden = parsed === undefined ? -1 : raw.findIndex((line, index) => index >= after && index < plain[differs].number - 1 && line.endsWith(parsed));
+    if (hidden !== -1) return refusal(parsed.slice(0, parsed.indexOf(':')), `at line ${hidden + 1}`);
+    return refusal(/** @type {RegExpExecArray} */ (LABEL_START.exec(plain[differs].line))[1], `at line ${plain[differs].number}`);
+  }
   const shown = read.length > plain.length ? read : separated;
   const at = read.length > plain.length ? plain.length : separated.findIndex((line, index) => line !== read[index]);
   if (at === -1) return undefined;
@@ -1116,13 +1122,13 @@ const zeroDeferredReview = (body, source) => {
 // Whether the owner's approval of testing gaps can cover the write-up: no unclosed HTML comment anywhere, as the verdict
 // and the published receipt read it, no label line read differently (labelLineConflict), a settled zeroDeferredReview
 // whose review line is first in its section, no fallback declaration or Greptile owner skip anywhere in the raw
-// write-up, comments and fenced code included, at any tier, and both its Failed and Untested labels with at least one
-// disclosed line, none of them blank.
+// write-up or the guard's reading of it, comments and fenced code included, at any tier, and both its Failed and
+// Untested labels with at least one disclosed line, none of them blank.
 export const testingGapsEligible = (body, source) => {
   if (hasUnclosedHtmlComment(body) || labelLineConflict(body, source) !== undefined || !zeroDeferredReview(body, source)) return false;
   const text = readable(body);
   const reviewFirst = (sectionLines(text, 'Review', source) ?? []).find((line) => line.trim() !== '')?.startsWith('Review: ') === true;
-  const declared = body.includes(GREPTILE_OWNER_SKIP) || body.includes('Primary review fallback:');
+  const declared = [body, text].some((part) => part.includes(GREPTILE_OWNER_SKIP) || part.includes('Primary review fallback:'));
   const disclosed = disclosedLines(body, source);
   return !declared && reviewSettled(text, source).settled && reviewFirst && /^Failed:/m.test(text) && /^Untested:/m.test(text)
     && disclosed.length > 0 && disclosed.every((line) => !blankValue(line.slice(line.indexOf(':') + 1)));

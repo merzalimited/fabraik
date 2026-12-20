@@ -2751,7 +2751,7 @@ test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Rev
 });
 
 // The guard fixtures of the testing-gaps merge tests below: the disclosing write-up, the owner's acceptance at HEAD over literal
-// lines, and a judge returning each Herdr mark's verdict as admitted, disclosed (no covering approval).
+// lines, and a judge returning each Herdr mark's verdict as admitted or disclosed (no covering approval).
 function testingGapsMerge(t) {
   const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
   const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];

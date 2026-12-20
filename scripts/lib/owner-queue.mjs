@@ -999,6 +999,8 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
   if (gaps) {
     const conflict = labelLineConflict(body, source);
     if (conflict !== undefined) throw new Error(conflict);
+    const askedConflict = labelLineConflict(/** @type {string} */ (shown), 'the question shown');
+    if (askedConflict !== undefined) throw new Error(askedConflict);
     if (!testingGapsEligible(body, source)) throw new Error(`${source} is not one valid review deferring nothing, first in its section, with disclosed testing gaps, no unclosed HTML comment and no fallback or owner skip line: an approval cannot cover it`);
     if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
     const disclosed = [...new Set(disclosedLines(body, source))];
