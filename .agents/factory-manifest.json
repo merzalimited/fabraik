@@ -699,7 +699,7 @@
     },
     {
       "path": ".claude/hooks/owner-menu.mjs",
-      "sha256": "3b0190be77ad2fc9c7857c93c0535073dba8a4924661415114f822b65619eb15"
+      "sha256": "263ebcb5c78375f835b57e1790edab0d04d596cd6143a899ec445c287f63c592"
     },
     {
       "path": ".claude/hooks/record-factory-dispatch.mjs",
@@ -1753,7 +1753,7 @@
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
-      "sha256": "42eeee0925e93c2647eb118252eedc3e9f692ac40dfa8a34cc270814ce7f3d08"
+      "sha256": "3c8419dcbeaeb75ec337f14b42f96c7bc7d1b7d221e018011203d7c6b62d7318"
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",

@@ -6,10 +6,12 @@
 //
 // PermissionRequest records the ask as `ask.json` in its own folder `<Herdr home>/data/fabraik-asks/<terminal>/<askId>/` and
 // waits for `answer.json`, which the queue panel or the coordinator writes there. A job ask records its main checkout
-// as `repository`, or why it could not be read as `repositoryUnread`. A job session at a Home root records a deliver menu's
-// `worktree`, `version` and `repository` from its card's worktree of the listed project PRE_APPROVED_RUN_REPO names. Where
-// the Home names no such worktree, or its main checkout coordinates no project PRE_APPROVED_RUN_REPO names, it records the
-// version and the repository as unread with that cause, never the Home's own. A Coordinator ask records that checkout and the terminal's
+// as `repository`, or why it could not be read as `repositoryUnread`. A job whose hook's operating root `root` is a Home
+// records every ask's `worktree` and `repository`, and a deliver menu's `version`, from its card's worktree of the project
+// that Home lists under PRE_APPROVED_RUN_REPO, where the ask comes from the Home, that project's clone or that worktree. Where
+// the Home names no such worktree, the ask comes from any other checkout, or the root's main checkout coordinates no project
+// PRE_APPROVED_RUN_REPO names, it records the version and the repository as unread with that cause, never the Home's own.
+// A Coordinator ask records that checkout and the terminal's
 // generation, which must still match when taking an answer and when ending the ask. A permission ask records `whole`, true only where its
 // `input` is the uncut command of a Bash call or url of a WebFetch call and its one-line display is that text exactly, with
 // no newline, tab or doubled space, and records a call whose uncut text holds a
@@ -33,7 +35,8 @@
 // one extra pass, and its ordinary decisions in the window stay within CHIEF_DECISION_CAP. Any other Chief answer is set
 // aside.
 //
-// Seams: `env` (the marks and HERDR_APP_HOME), `git(args)` (git in the checkout, returning stdout), `hc(args)` and
+// Seams: `env` (the marks and HERDR_APP_HOME), `root` (the Claude Code hook's operating root, never the job's shell folder),
+// `git(args)` (git in the checkout, returning stdout), `hc(args)` and
 // `herdrApp(args)` (resolving `{ code, stdout, stderr }`), `now()` (milliseconds), `sleep(ms)` and `duringTake()`, run under
 // the queue's lock as a Chief answer is taken.
 
@@ -122,14 +125,14 @@ const LOCK_RETRY_MS = 50;
 // Claude Code returns a hook decision. Codex writes it through the supplied seam before recording the handoff.
 /**
  * @param {any} input any because it is the hook's parsed JSON, checked below
- * @param {{ env: NodeJS.ProcessEnv, git: (args: string[]) => string, hc: HerdrCommand, herdrApp?: HerdrCommand,
+ * @param {{ env: NodeJS.ProcessEnv, root?: string, git: (args: string[]) => string, hc: HerdrCommand, herdrApp?: HerdrCommand,
  *   now: () => number, sleep: (ms: number) => Promise<unknown>, codexEntryTime?: number,
  *   identifyCodex?: (input: unknown, scope: { root: string, terminal: string }) => Promise<CodexQuestionIdentity | undefined>,
  *   wakeJobQuestion?: (root: string, signal: AbortSignal) => Promise<unknown>,
  *   writeCodexDecision?: (output: unknown) => Promise<unknown>, duringTake?: () => void }} seams
  * @returns {Promise<any>} any because it is the hook decision JSON written back
  */
-export async function ownerMenu(input, { env, git, hc, herdrApp, now, sleep, codexEntryTime, identifyCodex, wakeJobQuestion, writeCodexDecision, duringTake }) {
+export async function ownerMenu(input, { env, root, git, hc, herdrApp, now, sleep, codexEntryTime, identifyCodex, wakeJobQuestion, writeCodexDecision, duringTake }) {
   const terminal = env.HC_TERMINAL_ID;
   if (terminal === undefined || !TERMINAL_NAME.test(terminal)) return undefined;
   if (!input || typeof input !== 'object' || typeof input.cwd !== 'string' || !input.tool_input || typeof input.tool_input !== 'object') return undefined;
@@ -144,7 +147,7 @@ export async function ownerMenu(input, { env, git, hc, herdrApp, now, sleep, cod
   if (env.FABRAIK_COORDINATED_JOB === '1') {
     const card = env.PRE_APPROVED_RUN_CARD;
     if (!CARD_NUMBER.test(card ?? '')) return undefined;
-    if (event === 'PermissionRequest') return awaitAnswer(input, { ...context, card, repo: env.PRE_APPROVED_RUN_REPO });
+    if (event === 'PermissionRequest') return awaitAnswer(input, { ...context, card, repo: env.PRE_APPROVED_RUN_REPO, root });
     if (event === 'PostToolUse' && ['AskUserQuestion', 'ExitPlanMode'].includes(toolName)) return endAsk(input, context);
     return undefined;
   }
@@ -244,27 +247,41 @@ function currentVersion({ card, git }, cwd) {
   return { head, identity: savedIdentity(card, cwd, head, git) };
 }
 
-// The checkout a deliver menu's version is read from, with git run there: where a coordinated project `cwd`'s Home list
-// names records the repositoryId `repo`, the worktree of card `card` that homeJobOf confirms for it, and otherwise the
-// top level of the session's own checkout, reached from `cwd` in its own spelling, never git's resolved name of it, as for a
+// The checkout a job's ask belongs to, with git run there: where a coordinated project the Home list at the hook's operating
+// root `root` names records the repositoryId `repo`, the worktree of card `card` that homeJobOf confirms for it, and otherwise
+// the top level of the session's own checkout, reached from `cwd` in its own spelling, never git's resolved name of it, as for a
 // Home's own job in a linked worktree of the Home, so an ask from a subfolder names the same checkout; another spelling
-// of the same checkout, such as a symlink, is a different checkout to the extra-pass cap. A Home naming no such worktree for that
-// project throws, and so does a main checkout, whose git folder is its common git folder, where `repo` is set and no
-// coordinated project records it, its project list readable or not, so the version and the repository are unread rather
-// than the Home's own.
-function deliverCheckout({ card, repo, git }, cwd) {
-  const projects = listedProjects(cwd);
+// of the same checkout, such as a symlink, is a different checkout to the extra-pass cap. The list is read from `root`, never
+// `cwd`, which the job controls. The listed worktree is taken only where `cwd`'s own checkout is the Home, the listed clone or
+// that worktree, so a second project's clone or worktree under the same Home is refused. A Home naming no such worktree
+// for that project throws, and so does a main checkout, whose git folder is its common git folder, where `repo` is set and
+// no coordinated project records it, its project list readable or not, so the version and the repository are unread rather
+// than the Home's own. Git for Windows can end its lines CRLF.
+function deliverCheckout({ card, repo, git, root }, cwd) {
+  const projects = listedProjects(root);
   const listed = projects?.find((entry) => entry.coordinated === true && entry.repositoryId !== undefined
     && entry.repositoryId === repo);
   if (!listed) {
     if (repo) {
-      const [gitDir, commonDir] = git(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']).trim().split('\n');
-      if (gitDir === commonDir) throw new Error(`the Home ${cwd} coordinates no project with repository ${repo}`);
+      const [gitDir, commonDir] = git(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']).trim().split(/\r?\n/);
+      if (gitDir === commonDir) throw new Error(`the Home ${root} coordinates no project with repository ${repo}`);
     }
     return { worktree: resolve(cwd, git(['rev-parse', '--show-cdup']).trim()), git };
   }
-  const job = homeJobOf(join(cwd, 'worktrees', listed.name, `job-${card}`), cwd);
-  if (!job) throw new Error(`the Home ${cwd} names no worktree of card ${card} for repository ${repo}`);
+  const elsewhere = `the ask's folder ${cwd} is in no checkout of the Home ${root} or its project ${listed.name}`;
+  let toplevel;
+  let commonDir;
+  try {
+    [toplevel, commonDir] = git(['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']).trim().split(/\r?\n/);
+  } catch (error) {
+    throw new Error(`${elsewhere}: ${/** @type {Error} */ (error).message}`);
+  }
+  const job = homeJobOf(join(root, 'worktrees', listed.name, `job-${card}`), root);
+  if (!job) throw new Error(`the Home ${root} names no worktree of card ${card} for repository ${repo}`);
+  const same = (path, target) => samePath(path, target, process.platform);
+  if (!same(toplevel, root) && !(same(dirname(commonDir), listed.path) && (same(toplevel, listed.path) || same(toplevel, job.worktree)))) {
+    throw new Error(elsewhere);
+  }
   return { worktree: job.worktree, git: (args) => git(['-C', job.worktree, ...args]) };
 }
 
@@ -298,11 +315,8 @@ async function awaitAnswer(input, context) {
   let repository;
   let checkout = { worktree: input.cwd, git: context.git };
   const deliver = !coordinator && kind === 'question' ? deliverQuestion(toolInput.questions) : undefined;
-  // A checkpoint Chief may answer, or a question offering an approval, records its job's own checkout, as a deliver menu does.
-  const checkpoint = !coordinator && kind === 'question' && toolInput.questions.some((q) => q.header === EXTRA_PASS || CHIEF_KINDS.includes(q.header)
-    || q.options.some((option) => [DEFER_LABEL, GAPS_LABEL, SETTINGS_LABEL].includes(option.label)));
-  if (deliver?.cause) version = { versionUnread: deliver.cause };
-  else if (deliver || checkpoint) {
+  // Every job ask, whatever its kind, records its job's own checkout.
+  if (!coordinator) {
     // Where deliverCheckout throws, the product checkout the ask belongs to is unknown, so its repository is unread too.
     try {
       checkout = deliverCheckout(context, input.cwd);
@@ -311,7 +325,8 @@ async function awaitAnswer(input, context) {
       if (deliver) version = { versionUnread: cause };
       repository = { repositoryUnread: cause };
     }
-    if (deliver && !version) {
+    if (deliver?.cause) version = { versionUnread: deliver.cause };
+    else if (deliver && !version) {
       try {
         version = { version: currentVersion({ card: context.card, git: checkout.git }, checkout.worktree) };
       } catch (error) {

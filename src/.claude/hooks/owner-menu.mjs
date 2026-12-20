@@ -4,6 +4,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { gitEnvironment } from "../../scripts/lib/factory-sync.mjs";
 import { ownerMenu } from "../../scripts/lib/owner-menu.mjs";
+import { workflowRoots } from "../../scripts/lib/workflow-pin.mjs";
 
 const command = (program) => (args) => new Promise((resolve) => {
   execFile(program, args, { encoding: "utf8" }, (error, stdout, stderr) => {
@@ -18,7 +19,7 @@ process.stdin.on("end", async () => {
   try { input = JSON.parse(raw); } catch { input = null; }
   const git = (args) => execFileSync("git", args, { cwd: input.cwd, env: gitEnvironment(), encoding: "utf8", stdio: "pipe", timeout: 60_000 });
   const output = await ownerMenu(input, {
-    env: process.env, git, hc: command("hc"), herdrApp: command("herdr-app"), now: Date.now,
+    env: process.env, root: workflowRoots(import.meta.url).operating, git, hc: command("hc"), herdrApp: command("herdr-app"), now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
   if (output !== undefined) console.log(JSON.stringify(output));
