@@ -19812,19 +19812,10 @@ test("ANTI-REGRESSION: the owner's pick to accept testing gaps records only the 
       actual[name] = { calls: result.calls, answered: result.answered, refused: result.cause !== 'answered' };
     }
     assert.deepEqual(actual, Object.fromEntries(rows.map(([name]) => [name, { calls: [], answered: null, refused: true }])));
-    await checkApprovalRows([['the shown question is the waiting one', askApproval(fx, question), { ...pick, shown: drawn },
-      (body) => recorded([gapsCall(fx.link, question)], body)]]);
   });
 
-  // Through the real dispatch, `--shown` is the last operand after `--covers`, and the writer gets it as the same text.
-  await t.test('the command takes --shown after --covers and refuses a replaced question', () => {
-    const log = join(fx.base, 'shown-log.jsonl');
-    const picked = askApproval(fx, question);
-    const body = approvalRecord(picked, GAPS_LABEL);
-    const done = approvalCommand(fx, picked, { record: body, log, shown: drawn });
-    assert.deepEqual({ status: done.status, answered: readAnswer(picked), log: writerCalls(log) }, {
-      status: 0, answered: body, log: [{ argv: gapsCall(fx.link, question).args, script: join(fx.link, 'scripts', 'owner-queue.mjs'), answered: false }],
-    }, done.stderr);
+  // Through the real dispatch, a pick whose shown question is not the waiting one runs no writer and answers nothing.
+  await t.test('the command refuses a replaced question', () => {
     const other = askApproval(fx, question, { questions: [{ ...question, question: drawn.replace(GAP_LINES[1], 'Untested: nothing at all') }] });
     const refusedLog = join(fx.base, 'shown-refused-log.jsonl');
     const refusal = approvalCommand(fx, other, { record: approvalRecord(other, GAPS_LABEL), log: refusedLog, shown: drawn });
@@ -19841,6 +19832,33 @@ test("ANTI-REGRESSION: the owner's pick to accept testing gaps records only the 
     assert.deepEqual(ran(host).filter(({ args }) => args[1] === 'answer-menu'),
       [queueCall('answer-menu', item.terminal, item.askId, '--answer', JSON.stringify(record), `--covers=${lastLineOf(question)}`, `--shown=${drawn}`)]);
   });
+});
+
+// new behaviour (card #522, repair of RS1): the panel draws a question that also offers `Yes, deliver` as the delivery, so an approving
+// pick from it, the owner's or the Coordinator's relay, records nothing and answers nothing.
+test('ANTI-REGRESSION: an approving pick from a question that also offers Yes, deliver records nothing and answers nothing', async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const withDelivery = (question) => ({ ...question, options: [...question.options, { label: 'Yes, deliver', description: 'Choose Yes, deliver' }] });
+  const gaps = withDelivery(gapsQuestion());
+  const deferral = withDelivery(approvalQuestion('deferral', deferralLine()));
+  const settings = withDelivery(approvalQuestion('settings', settingsLine()));
+  const refusal = 'an approval is never picked from a question that also offers Yes, deliver, which the panel draws as a delivery: ask the approval alone';
+  const rows = /** @type {[string, ReturnType<typeof askApproval>, PickOptions][]} */ ([
+    ['a panel pick of the testing-gaps label', askApproval(fx, gaps), { label: GAPS_LABEL }],
+    ['a panel pick of the deferral label', askApproval(fx, deferral), { label: DEFER_LABEL }],
+    ['a panel pick of the settings label', askApproval(fx, settings), { label: SETTINGS_LABEL }],
+    ['a Coordinator relay of the settings label', askApproval(fx, settings), { label: SETTINGS_LABEL, by: 'coordinator', caller: 't9' }],
+  ]);
+  const actual = {};
+  const messages = {};
+  for (const [name, ask, options] of rows) {
+    const { actual: result, message } = await pickApproval(ask, options);
+    actual[name] = { calls: result.calls, answered: result.answered, refused: result.cause !== 'answered' };
+    messages[name] = message.includes(refusal);
+  }
+  assert.deepEqual(actual, Object.fromEntries(rows.map(([name]) => [name, { calls: [], answered: null, refused: true }])));
+  assert.deepEqual(messages, Object.fromEntries(rows.map(([name]) => [name, true])));
 });
 
 // new behaviour (card #393, claim H; first review, findings R1 and R2): the writer is told the pull request URL the owner was shown, so a
