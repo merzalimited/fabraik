@@ -20,7 +20,7 @@
 //   node scripts/owner-queue.mjs undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>]
-//   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--kind=<deferral|testing-gaps> --shown=<question text>] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]
 //
 // Without an argument, and with `report`, it writes nothing. `act` writes only the action's route, and only where the queue read again
@@ -73,7 +73,7 @@ const NOTIFICATIONS_USAGE = 'usage: FABRAIK_QUEUE_NOTIFICATIONS is unset (collec
 const READ_OPTIONS = { projects: { type: 'boolean' }, ...ENROLLED_OPTIONS };
 const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, version: { type: 'string' }, to: { type: 'string' }, ...ENROLLED_OPTIONS };
 const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, ...ENROLLED_OPTIONS };
-const APPROVE_DEFERRAL_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, review: { type: 'string' }, pull: { type: 'string' }, ...ENROLLED_OPTIONS };
+const APPROVE_DEFERRAL_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, review: { type: 'string' }, pull: { type: 'string' }, kind: { type: 'string' }, shown: { type: 'string' }, ...ENROLLED_OPTIONS };
 const REPORT_OPTIONS = { sha: { type: 'string' }, ...ENROLLED_OPTIONS };
 const CARD = /^[1-9]\d*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -155,14 +155,16 @@ function readShowFirst(args) {
 }
 
 // The `approve-deferral` request, or null for any other shape: a positive card number, a head of 40 lowercase hex, a
-// review fingerprint of 64 lowercase hex and a pull request URL, with an optional enrolled project and no other option or
+// review fingerprint of 64 lowercase hex and a pull request URL, with a kind of `deferral`, the default, which takes no
+// question, or `testing-gaps`, which takes the question shown, and an optional enrolled project and no other option or
 // operand.
 function readApproveDeferral(args) {
   const values = strictValues(args, APPROVE_DEFERRAL_OPTIONS);
   if (values === null) return null;
-  const { card, head, review, pull } = values;
+  const { card, head, review, pull, kind = 'deferral', shown } = values;
   if (!CARD.test(card ?? '') || !HEAD.test(head ?? '') || !DIGEST.test(review ?? '') || !PULL_URL.test(pull ?? '')) return null;
-  return withEnrolled(values, { card: Number(card), head: /** @type {string} */ (head), review: /** @type {string} */ (review), pull: /** @type {string} */ (pull) });
+  if (kind === 'deferral' ? shown !== undefined : kind !== 'testing-gaps' || !shown) return null;
+  return withEnrolled(values, { card: Number(card), head: /** @type {string} */ (head), review: /** @type {string} */ (review), pull: /** @type {string} */ (pull), kind: /** @type {'deferral' | 'testing-gaps'} */ (kind), shown });
 }
 
 // A Home's enrolled project as `--project` and `--clone` name it, `{}` where neither is given, or null where only one is
