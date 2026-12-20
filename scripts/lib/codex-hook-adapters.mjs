@@ -226,18 +226,29 @@ function nativeDeliveryEvent(payload) {
   return event === 'PreToolUse' && tool === 'Bash';
 }
 
+const inWorktree = (path, worktree) => typeof path === 'string' && (path === worktree || path.startsWith(`${worktree}${sep}`));
+const physicalDirectory = (path) => realpathSync.native(path) === path && lstatSync(path).isDirectory();
+
 export function checkedDeliveryCwd(payload, { root, worktree }) {
   if (!nativeDeliveryEvent(payload)) return false;
   const { cwd } = payload;
 
   // Keep the binding from authorizing a Bash command in a different checkout.
   const workdir = codexCwdForGuard(payload);
-  const inWorktree = (path) => typeof path === 'string' && (path === worktree || path.startsWith(`${worktree}${sep}`));
-  if ((cwd !== root && !inWorktree(cwd)) || !inWorktree(workdir)) return false;
+  if ((cwd !== root && !inWorktree(cwd, worktree)) || !inWorktree(workdir, worktree)) return false;
 
-  const physicalDirectory = (path) => realpathSync.native(path) === path && lstatSync(path).isDirectory();
   try {
     return physicalDirectory(workdir) && (cwd === workdir || physicalDirectory(cwd));
+  } catch {
+    return false;
+  }
+}
+
+// A native question is asked from the Home root or from any physical folder of the job's registered worktree.
+function checkedQuestionCwd(cwd, { root, worktree }) {
+  if (cwd === root) return true;
+  try {
+    return inWorktree(cwd, worktree) && (cwd === worktree || physicalDirectory(cwd));
   } catch {
     return false;
   }
@@ -402,7 +413,7 @@ export async function readCodexQuestionIdentity({ input, env, operatingRoot: roo
       if (platform !== 'linux') return undefined;
       const terminal = nativeTerminal(address, root, env, 'SIGKILL');
       const binding = await checkedNativeJob(terminal, input, root, env,
-        (worktree) => input.cwd === root || input.cwd === worktree, 'the native question is outside its registered checkout', { killSignal: 'SIGKILL' });
+        (worktree) => checkedQuestionCwd(input.cwd, { root, worktree }), 'the native question is outside its registered checkout', { killSignal: 'SIGKILL' });
       const card = String(binding.card);
       if (env.PRE_APPROVED_RUN_CARD !== card || env.PRE_APPROVED_RUN_SESSION !== binding.runStart) return undefined;
       return { role: 'job', terminal: address, terminalPid: terminal.pid, terminalCreatedMs: binding.terminalCreatedMs,

@@ -10,6 +10,7 @@ flat rows. Its header holds the Decisions, Floor and Settings controls that open
   controls, Settings opening the Settings view over the window.
 - `inbox.needs`: the Needs you cards, each with its kind's coloured bar and pill, or "Nobody needs you. N running."
   when no session waits.
+- `inbox.unrecordable`: an approving tile of a Needs you card the queue cannot record, drawn off with its cause.
 - `inbox.handled`: the Handled section. Answer a card, see it leave Needs you and appear under Handled with its
   receipt, and press its Undo where one is offered.
 - `inbox.problems`: a problem line for each read that failed, such as "Queue cache unreadable: ..." or "Waiting menus
@@ -40,6 +41,13 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
 - Look of a card, where a session waits: a bar and pill in one role per kind, anchors in monospace, a footer band
   under the card's body, and quiet ghost controls. Check the kind against the mapping in the design system's Queue
   panel. A drive that cannot meet a waiting agent leaves this unverified.
+- Unrecordable approval (`inbox.unrecordable`), on the stand-in scene of [decisions.md](decisions.md) with its two asks in
+  Needs you. The card of the `repositoryUnread` ask shows its approving tile drawn off: the label in `dim` on a `border`
+  outline, not outlined in `ansi5` on the faint tint, and no tile solid in its place. The muted line `This approval
+  cannot be recorded: <cause>` is the first of the card's answer lines, with the cause the Decisions step names. Press
+  the drawn-off tile: nothing happens, and the folder holds no `answer.json`. Capture the card as
+  `<slice>-inbox-unrecordable`. The card of the question that ends with a newline is checked the same way, without a
+  capture.
 - Handled, where a session waits: press an answer, then take a fresh `shot`. The card has left Needs you, the hero no
   longer counts it, and its Handled row shows the receipt with no Undo, since a sent answer cannot be taken back.
 - Dismiss, where an undelivered handoff waits: press Dismiss, then take a fresh `shot`. The card has left Needs you

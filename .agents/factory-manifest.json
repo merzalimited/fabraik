@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "df2e97ae5c8b6e7bc95d9869d5c3d61e43b9d062d58b09ffed7f52212a77ea68"
+      "sha256": "e1f9f6f7b84563e88cd26e9902c4f6b5dcd5f06602d44e46917834a8ea52d1a9"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "8bcd2d79404bb42a8975a41614690c2dcd46d5e6f79ef0ea29456db001a1afe4"
+      "sha256": "250156ce10b46540129220e4b53bad68667fed2c75e25627eedc3e783fd91ad2"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -699,7 +699,7 @@
     },
     {
       "path": ".claude/hooks/owner-menu.mjs",
-      "sha256": "3b0190be77ad2fc9c7857c93c0535073dba8a4924661415114f822b65619eb15"
+      "sha256": "263ebcb5c78375f835b57e1790edab0d04d596cd6143a899ec445c287f63c592"
     },
     {
       "path": ".claude/hooks/record-factory-dispatch.mjs",
@@ -1553,11 +1553,11 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "e9023411c1a809e134d210ad2af1da89016b9e3972257b085f1483d78f562a24"
+      "sha256": "bcfd71ae6ec16b75f1ad3ce8abdfad0d3a52b3463e542ccb24d9f62456e92b95"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "80a62ab91e897eee7b6555e8cb4c942244c26f49c63a251e10f494586717f77f"
+      "sha256": "0d06b86a38e305124fa9d9d41fe99cc59fcbd8407bc02a31f62d65c807b92c82"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "43a5803271a4f36bf3307f576143b847a006a34d84e71c6dbbabbef288690fc7"
+      "sha256": "31542d8d4818183c109dab253d8ecf32333ef2c74f7eb1f0d145d4dae177f5ab"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1753,11 +1753,11 @@
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
-      "sha256": "42eeee0925e93c2647eb118252eedc3e9f692ac40dfa8a34cc270814ce7f3d08"
+      "sha256": "3c8419dcbeaeb75ec337f14b42f96c7bc7d1b7d221e018011203d7c6b62d7318"
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "eff92c606617987383aaec3a969707808c250d6605996b8939710da82fa482ac"
+      "sha256": "60d7664c5da3575f76ed0f2cfe8f52c78a9f904878ef075c70a25ff545b21784"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",

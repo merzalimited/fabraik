@@ -5701,6 +5701,29 @@ test('waiting menus the queue cannot print are a problem line, and the blocked s
   assert.ok(strings(failed.render()).includes('Waiting menus unread: no home'), 'a failed run names its cause');
 });
 
+// new behaviour (card #540, claim S4): a waiting menu whose `approvals` is not an object of string-or-null verdicts is unreadable where the
+// panel reads it, from `menus` and from the saved queue, and one whose verdicts are a null and a string is read.
+test('ANTI-REGRESSION: the panel reads a waiting menu whose approval verdicts are malformed as menus it cannot read', async () => {
+  const unread = 'Waiting menus unread: the queue printed no list of waiting menus';
+  const boards = [boardOf('a', [boardCard(7, 'Broke', 'In progress', 1, { waitsOn: 'failure' })])];
+  for (const [why, approvals] of [['a string', 'Merge and defer these findings'], ['an array', [null]], ['an object holding a number verdict', { [DEFER_LABEL]: 1 }]]) {
+    const item = waitingMenu(1, { approvals });
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [item], problems: [] }) });
+    const lines = strings(host.render());
+    assert.ok(lines.includes(unread), `${why}: the menus read is reported unreadable: ${lines.join(' | ')}`);
+    assert.deepEqual(itemButtons(host.render(), item.key), [], `${why}: the malformed menu is not drawn`);
+    const saved = (await boardScene('/repos/a', { ...panelCache([item]), boards })).render();
+    assert.ok(strings(saved).includes('Queue cache unreadable: an entry is not one this view can read'), `${why}: the saved queue is unreadable: ${strings(saved).join(' | ')}`);
+  }
+  const readable = waitingMenu(1, { approvals: { [DEFER_LABEL]: null, [SETTINGS_LABEL]: 'a refusal' } });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [readable], problems: [] }) });
+  const tree = host.render();
+  assert.ok(!strings(tree).some((line) => line.startsWith('Waiting menus unread: ')), 'a well-formed menus read is not unreadable');
+  assert.ok(itemButtons(cardOf(tree, readable.key), readable.key).length > 0, 'and its card is drawn with its answers');
+  const saved = (await boardScene('/repos/a', { ...panelCache([readable]), boards })).render();
+  assert.ok(!strings(saved).some((line) => line.startsWith('Queue cache unreadable: ')), 'a well-formed saved menu is readable');
+});
+
 test('a session record Herdr gives without its address or status is not drawn and is counted', async () => {
   const { address: _address, ...addressless } = herdrAgent('t2', 'blocked', 2);
   const { status: _status, ...statusless } = herdrAgent('t3', 'blocked', 3);
@@ -16948,7 +16971,7 @@ test('answer-menu accepts and refuses exactly the answers the owner-menu hook ac
     const before = new Set(existsSync(store) ? readdirSync(store) : []);
     let looks = 0;
     const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: hookHome, ...on.call }, {
-      env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hookHome },
+      root: hookHome, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hookHome },
       git: () => { throw new Error('the parity folder is no checkout'); },
       hc: async () => ({ code: 0, stdout: JSON.stringify({ status: { state: 'blocked' } }), stderr: '' }),
       now: () => clock,
@@ -17360,7 +17383,7 @@ async function hookOnChief(hook, call, answer, seams = {}) {
   let looks = 0;
   let folder = '';
   const options = {
-    env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
+    root: hook.home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
     git: chiefJobGitAtTop, hc: chiefBlockedHc, now: () => clock,
     sleep: async (ms) => {
       clock += ms;
@@ -18389,7 +18412,7 @@ test("a Chief relay through waiting-menu and answer-menu reaches the job's waiti
   let looks = 0;
   let relayed;
   const options = {
-    env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
+    root: home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
     git: chiefJobGitAtTop, hc: chiefBlockedHc, now: () => Date.now(),
     sleep: async () => {
       looks += 1;
@@ -18934,7 +18957,7 @@ test("a coordinator relay through waiting-menu and answer-menu reaches the job's
   let clock = MENU_START;
   let looks = 0;
   const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions: [COLOUR] } }, {
-    env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
+    root: home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
     git: () => { throw new Error('the relay folder is no checkout'); },
     hc: async () => ({ code: 0, stdout: JSON.stringify({ status: { state: 'blocked' } }), stderr: '' }),
     now: () => clock,
@@ -19207,7 +19230,7 @@ test("review repair: S1 a Claude job's extra pass asked from a subfolder of its 
     let refused;
     let looks = 0;
     const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd, tool_name: 'AskUserQuestion', tool_input: { questions: [EXTRA_PASS] } }, {
-      env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
+      root: worktree, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: hook.home },
       git: gitFrom(cwd), hc: chiefBlockedHc, now: () => clock,
       sleep: async (ms) => {
         clock += ms;
@@ -19454,11 +19477,13 @@ function repositoryWithJobs(path, cards) {
 }
 
 // A stand-in for scripts/owner-queue.mjs and scripts/settings.mjs: it logs its arguments, the path it was started by and whether
-// the ask's answer.json already existed, then fails where STANDIN_FAIL says so.
+// the ask's answer.json already existed, then fails where STANDIN_FAIL says so. Where STANDIN_PROBE lists variable names, it also logs
+// which of them its own environment holds, as `seen`.
 const APPROVAL_WRITER = [
   "import { appendFileSync, existsSync } from 'node:fs';",
-  'const { STANDIN_LOG: log, STANDIN_ANSWER: answer, STANDIN_FAIL: fail } = process.env;',
-  "appendFileSync(log, `${JSON.stringify({ argv: process.argv.slice(2), script: process.argv[1], answered: existsSync(answer) })}\\n`);",
+  'const { STANDIN_LOG: log, STANDIN_ANSWER: answer, STANDIN_FAIL: fail, STANDIN_PROBE: probe } = process.env;',
+  "const seen = probe === undefined ? {} : { seen: probe.split(',').filter((name) => name in process.env) };",
+  "appendFileSync(log, `${JSON.stringify({ argv: process.argv.slice(2), script: process.argv[1], answered: existsSync(answer), ...seen })}\\n`);",
   "if (fail === '1') {",
   "  process.stderr.write('approve: GitHub refused the status write\\n');",
   '  process.exit(1);',
@@ -19540,12 +19565,32 @@ const APPROVAL_CAUSES = [
   'the approval was not recorded, so nothing was answered',
   'the approval was recorded, but the question no longer waits',
 ];
-// Which of the plan's sentences a refusal opens with, after the ask's name where it carries one; any other refusal is named
-// `another refusal`, as the plan fixes no sentence for the checks of the question's own shape.
+// A refusal's text after the ask's name it opens with, where it carries one.
+const refusalText = (message) => message.replace(/^[A-Za-z0-9_-]+\/[0-9a-f]{32}: /, '');
+// Which of the plan's sentences a refusal opens with; any other refusal is named `another refusal`, and the checks of the
+// question's own shape are pinned by their whole text (`UNRECORDABLE`).
 function causeOf(error) {
-  const cause = error.message.replace(/^[A-Za-z0-9_-]+\/[0-9a-f]{32}: /, '');
+  const cause = refusalText(error.message);
   return APPROVAL_CAUSES.find((known) => cause.startsWith(known)) ?? 'another refusal';
 }
+
+// Card #540: why an approving pick cannot be recorded, one text per check in the plan's order, spelled out from the plan, never
+// read off the code. The Yes, deliver collision keeps the text of card #522.
+const UNRECORDABLE = {
+  delivery: 'an approval is never picked from a question that also offers Yes, deliver, which the panel draws as a delivery: ask the approval alone',
+  questions: (n) => `the approval is asked with ${n} questions; it must be asked alone`,
+  multiSelect: 'the approval question allows more than one pick',
+  unread: (cause) => `the job's repository could not be read, so the approval has nowhere to be recorded: ${cause}`,
+  unreadCredential: "the job's repository could not be read, so the approval has nowhere to be recorded; its recorded cause looks like it holds a credential, so it is not shown",
+  worktreeCredential: "the job's worktree could not be checked; its cause looks like it holds a credential, so it is not shown",
+  crlf: 'the approval line ends in a Windows line break (CRLF)',
+  lineBreak: 'the question ends with a line break after its approval line',
+  noLine: 'the question\'s last line is not an "Approval covers card ..." line',
+  card: (named, card) => `the approval line names card ${named}, but this job is card ${card}`,
+  worktree: (worktree, checkout, card) => `${worktree} is no worktree of ${checkout} on job/${card}`,
+};
+// The registered clone as git spells it, the checkout a worktree refusal names.
+const gitClone = (fx) => approvalGit(fx.clone, 'rev-parse', '--show-toplevel');
 
 // Picks `label` on `ask` in process and returns what the pick did: how it ended, the writer calls and the answer it published,
 // with the refusal's whole message beside it for a failing run's report.
@@ -19635,11 +19680,23 @@ test("ANTI-REGRESSION: the owner's one pick to defer records the approval for th
     answers: { [question.question]: { choices: [DEFER_LABEL] }, [COLOUR.question]: { choices: ['Blue'] } } } }, () => shape);
   const multi = approvalQuestion('deferral', deferralLine(), { multiSelect: true });
   add('a multi-select question', ask({ questions: [multi] }), { key: multi.question }, () => shape);
+  const lineBreak = { ...question, question: `${question.question}\n` };
+  add('a question ending in a line break', ask({ questions: [lineBreak] }), { key: lineBreak.question }, () => shape);
+  const crlf = { ...question, question: `${question.question}\r\n` };
+  add('a question ending in a Windows line break', ask({ questions: [crlf] }), { key: crlf.question }, () => shape);
+  const carriage = approvalQuestion('deferral', deferralLine().replace(' and review', '\r and review'));
+  add('a carriage return inside the last line', ask({ questions: [carriage] }), { covers: lastLineOf(carriage), key: carriage.question }, () => shape);
+  const settingsLined = approvalQuestion('deferral', settingsLine());
+  add("a settings line under a deferral's pick", ask({ questions: [settingsLined] }), { covers: lastLineOf(settingsLined), key: settingsLined.question }, () => shape);
+  // Joined from parts, so no token-shaped string sits in this file.
+  const leaked = ['fatal: https://x-access-token:', 'ghs', '_', 'A1b2'.repeat(9), '@github.com'].join('');
+  add('a repository whose recorded cause holds a credential', ask({ repository: undefined, repositoryUnread: leaked }), {}, () => shape);
+  // A worktree the registered clone does not list on job/857 is refused before any write.
+  add("a folder whose .git file points at a registered clone that does not list it", ask({ worktree: fx.forged }), {}, () => shape);
+  add("a worktree on another card's branch", ask({ worktree: fx.otherCard }), {}, () => shape);
 
   const notRecorded = refused('the approval was not recorded, so nothing was answered');
   add('an unregistered checkout', ask({ worktree: fx.strayWorktree, repository: join(fx.base, 'stray') }), {}, () => notRecorded);
-  add("a folder whose .git file points at a registered clone that does not list it", ask({ worktree: fx.forged }), {}, () => notRecorded);
-  add("a worktree on another card's branch", ask({ worktree: fx.otherCard }), {}, () => notRecorded);
 
   // A failed write answers nothing; a question that ended during a write leaves the approval recorded and no answer.
   add('a failing writer', ask(), { writerOptions: { failWith: 'approve: GitHub refused the status write' } }, () => ({ ...notRecorded, calls: [deferralCall(fx.link)] }));
@@ -19655,9 +19712,23 @@ test("ANTI-REGRESSION: the owner's one pick to defer records the approval for th
   () => ({ cause: 'the approval was recorded, but the question no longer waits', calls: [deferralCall(fx.link)], answered: null }));
 
   const messages = await checkApprovalRows(rows);
-  for (const name of ['a question with no approval line', 'a malformed last line', "another card's line", 'a repository that could not be read', 'two questions', 'a multi-select question']) {
-    assert.match(messages[name], /the question is not one approval question of its card/, name);
-  }
+  const clone = gitClone(fx);
+  const texts = {
+    'a question with no approval line': UNRECORDABLE.noLine,
+    'a malformed last line': UNRECORDABLE.noLine,
+    "another card's line": UNRECORDABLE.card('858', '857'),
+    'a repository that could not be read': UNRECORDABLE.unread('the job folder is no git checkout'),
+    'two questions': UNRECORDABLE.questions(2),
+    'a multi-select question': UNRECORDABLE.multiSelect,
+    'a question ending in a line break': UNRECORDABLE.lineBreak,
+    'a question ending in a Windows line break': UNRECORDABLE.crlf,
+    'a carriage return inside the last line': UNRECORDABLE.noLine,
+    "a settings line under a deferral's pick": 'the approval line covers a settings policy, which does not approve deferred findings',
+    'a repository whose recorded cause holds a credential': UNRECORDABLE.unreadCredential,
+    "a folder whose .git file points at a registered clone that does not list it": UNRECORDABLE.worktree(fx.forged, clone, '857'),
+    "a worktree on another card's branch": UNRECORDABLE.worktree(fx.otherCard, clone, '857'),
+  };
+  assert.deepEqual(Object.fromEntries(Object.keys(texts).map((name) => [name, refusalText(messages[name])])), texts);
   assert.match(messages['an unregistered checkout'], /the machine record does not list/);
   assert.match(messages['a failing writer'], /GitHub refused the status write/);
   });
@@ -19688,6 +19759,32 @@ test("ANTI-REGRESSION: the owner's one pick to defer records the approval for th
     assert.deepEqual({ status: again.status, answered: readAnswer(second), log: writerCalls(log).length }, { status: 0, answered: secondBody, log: 2 }, again.stderr);
     assert.deepEqual(writerCalls(log).at(-1), { argv: deferralCall(fx.link).args, script, answered: false });
   });
+});
+
+// new behaviour (card #540, S5): the queue's git and writer subprocesses start without the variables that would aim them at another
+// repository, another GitHub account or another run.
+test("the queue's child environment drops git, GitHub, run-mark, Fabraik and Herdr terminal variables and keeps the rest", () => {
+  const childEnvironment = /** @type {(env: Record<string, string>, platform: string) => Record<string, string>} */ (/** @type {unknown} */ (queueExports.childEnvironment));
+  assert.equal(typeof childEnvironment, 'function', 'queue.mjs exports childEnvironment');
+  const env = { GIT_DIR: '/x', GIT_WORK_TREE: '/y', GH_TOKEN: 't', GITHUB_TOKEN: 't2', GITHUB_ENTERPRISE_TOKEN: 't3', GH_REPO: 'o/r', PRE_APPROVED_RUN_REPO: 'R_x', PRE_APPROVED_RUN_CARD: '1', FABRAIK_WORKFLOW_ROOT: '/x',
+    FABRAIK_QUEUE_NOTIFICATIONS: 'on', HC_TERMINAL_ID: 't1', HOME: '/home/a', PATH: '/bin', GITHUB_ACTIONS: 'true', GHOST: '1', HC_OTHER: '1', NOT_GIT_DIR: '1' };
+  assert.deepEqual(childEnvironment(env, 'linux'), { HOME: '/home/a', PATH: '/bin', GITHUB_ACTIONS: 'true', GHOST: '1', HC_OTHER: '1', NOT_GIT_DIR: '1' });
+  // Windows names are case-insensitive, so a lowercase spelling goes too; elsewhere it is another variable.
+  const lower = { git_dir: '/x', gh_repo: 'o/r', github_token: 't2', hc_terminal_id: 't1', fabraik_x: '1', Path: 'C:\\bin' };
+  assert.deepEqual(childEnvironment(lower, 'win32'), { Path: 'C:\\bin' });
+  assert.deepEqual(childEnvironment(lower, 'linux'), lower);
+});
+
+test('ANTI-REGRESSION: an approval write runs its git and writer under no inherited git, GitHub, run-mark, Fabraik or Herdr terminal variable', (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const ask = askApproval(fx, approvalQuestion('deferral', deferralLine()));
+  const body = approvalRecord(ask, DEFER_LABEL, 'coordinator');
+  const inherited = { GIT_DIR: join(fx.base, 'no-such-git-dir'), GH_REPO: 'other/repo', GITHUB_TOKEN: 'x', GITHUB_ENTERPRISE_TOKEN: 'y', PRE_APPROVED_RUN_REPO: 'R_x', FABRAIK_WORKFLOW_ROOT: '/x', HC_TERMINAL_ID: 't9', STANDIN_KEEP: '1' };
+  const done = approvalCommand(fx, ask, { record: body, env: { ...inherited, STANDIN_PROBE: Object.keys(inherited).join(',') } });
+  assert.deepEqual({ status: done.status, answered: readAnswer(ask), log: writerCalls(fx.log) }, {
+    status: 0, answered: body, log: [{ argv: deferralCall(fx.link).args, script: join(fx.link, 'scripts', 'owner-queue.mjs'), answered: false, seen: ['STANDIN_KEEP'] }],
+  }, done.stderr);
 });
 
 // new behaviour (card #393, claim F): a Codex job at a Home root records through the Home that enrolls the product's checkout.
@@ -19824,7 +19921,7 @@ test("ANTI-REGRESSION: the owner's pick to accept testing gaps records only the 
 
   // The panel's click sends the whole drawn question beside the last line.
   await t.test('the panel sends the whole drawn question as --shown beside --covers', async () => {
-    const item = waitingMenu(7, { questions: [question] });
+    const item = waitingMenu(7, { questions: [question], approvals: { [GAPS_LABEL]: null } });
     const host = await itemScene([item]);
     await selectCard(host, item.key);
     await host.click(named(host.render(), `${GAPS_LABEL} for card 5`));
@@ -19895,7 +19992,7 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
   const deferralLined = approvalQuestion('settings', deferralLine());
   rows.push(["a deferral's line on a settings question", ask({ questions: [deferralLined] }), { label: SETTINGS_LABEL, covers: lastLineOf(deferralLined), key: deferralLined.question }, () => refused('another refusal')]);
   const messages = await checkApprovalRows(rows);
-  assert.match(messages["a deferral's line on a settings question"], /the question is not one approval question of its card/);
+  assert.equal(refusalText(messages["a deferral's line on a settings question"]), 'the approval line covers a review, which does not approve a settings change');
   assert.match(messages['a failing writer answers nothing'], /the head moved/);
   assert.match(messages['a settings script that exits 2 answers nothing'], /its Fabraik release has no settings reader; update it to read its settings here/);
   });
@@ -19906,9 +20003,11 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
     const log = join(fx.base, 'settings-log.jsonl');
     const picked = ask();
     const body = approvalRecord(picked, SETTINGS_LABEL);
-    const done = approvalCommand(fx, picked, { record: body, log });
+    // GIT_AUTHOR_NAME stands for the inherited git names here: GIT_DIR would fail the checkout's own git call before the writer runs.
+    const inherited = { GIT_AUTHOR_NAME: 'x', GH_REPO: 'other/repo', PRE_APPROVED_RUN_REPO: 'R_x', FABRAIK_WORKFLOW_ROOT: '/x', STANDIN_KEEP: '1' };
+    const done = approvalCommand(fx, picked, { record: body, log, env: { ...inherited, STANDIN_PROBE: Object.keys(inherited).join(',') } });
     assert.deepEqual({ status: done.status, answered: readAnswer(picked), log: writerCalls(log) }, {
-      status: 0, answered: body, log: [{ argv: approvedSettingsCall(fx.link).args, script: join(fx.link, 'scripts', 'settings.mjs'), answered: false }],
+      status: 0, answered: body, log: [{ argv: approvedSettingsCall(fx.link).args, script: join(fx.link, 'scripts', 'settings.mjs'), answered: false, seen: ['STANDIN_KEEP'] }],
     }, done.stderr);
   });
 
@@ -19922,29 +20021,263 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
   });
 });
 
+// new behaviour (card #540, S3): the menu item of a waiting question that offers an approving choice says whether that pick can be
+// recorded, null or the refusal `answer-menu` gives the same pick on the same ask; an ask whose recorded cause is no text is a
+// problem line, never a menu item, and the asks beside it stay listed.
+test('ANTI-REGRESSION: each waiting menu item carries the recordability answer-menu gives its approving choice', async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const question = approvalQuestion('deferral', deferralLine());
+  const ask = (fields) => askApproval(fx, question, fields);
+  const crlf = { ...question, question: `${question.question}\r\n` };
+  const collision = { ...question, options: [...question.options, { label: 'Yes, deliver', description: 'Choose Yes, deliver' }] };
+  const rows = /** @type {[string, ReturnType<typeof askApproval>, string | null][]} */ ([
+    ['recordable', ask(), null],
+    ['a repository that could not be read', ask({ repository: undefined, repositoryUnread: 'the job folder is no git checkout' }),
+      UNRECORDABLE.unread('the job folder is no git checkout')],
+    ['a question ending in a Windows line break', ask({ questions: [crlf] }), UNRECORDABLE.crlf],
+    ['a question that also offers Yes, deliver', ask({ questions: [collision] }), UNRECORDABLE.delivery],
+    ["a worktree on another card's branch", ask({ worktree: fx.otherCard }), UNRECORDABLE.worktree(fx.otherCard, gitClone(fx), '857')],
+  ]);
+  const malformed = ask({ repositoryUnread: {} });
+
+  const listed = spawnSync(process.execPath, [QUEUE, 'menus', blockedAt(...[...rows.map(([, asked]) => asked), malformed].map(({ terminal: name }) => name)),
+    '--home', fx.home], { encoding: 'utf8' });
+  assert.equal(listed.status, 0, listed.stderr);
+  const printed = JSON.parse(listed.stdout);
+  assert.deepEqual(Object.fromEntries(rows.map(([name, asked]) => [name, menuItem(printed, asked.id)?.approvals])),
+    Object.fromEntries(rows.map(([name, , verdict]) => [name, { [DEFER_LABEL]: verdict }])), `the menus: ${listed.stdout}`);
+  assert.equal(menuItem(printed, malformed.id), undefined, 'the ask whose recorded cause is no text is not listed');
+  assert.deepEqual(printed.problems, [`Waiting menu ${malformed.terminal}/${malformed.id}: ask.json records why its repository was not read as no text`]);
+
+  // The same pick through answer-menu: the recordable one records, then answers; each other refuses with the item's text, unwritten.
+  const actual = {};
+  const expected = {};
+  for (const [name, asked, verdict] of rows) {
+    const { actual: result, message, body } = await pickApproval(asked);
+    actual[name] = { ...result, refusal: message === '' ? null : refusalText(message) };
+    expected[name] = verdict === null ? { ...recorded([deferralCall(fx.link)], body), refusal: null } : { cause: 'another refusal', calls: [], answered: null, refusal: verdict };
+  }
+  assert.deepEqual(actual, expected);
+  const refusal = await pickApproval(malformed);
+  assert.deepEqual({ ...refusal.actual, message: refusal.message }, { cause: 'another refusal', calls: [], answered: null,
+    message: `${malformed.terminal}/${malformed.id}: no such waiting ask: ask.json records why its repository was not read as no text` });
+});
+
+// new behaviour (card #540, review repair R2): a checkout diagnostic that looks like it holds a credential is withheld whole, as a
+// recorded repository cause is (owner decision O2), so neither the menus output nor an answer-menu refusal carries it.
+test('ANTI-REGRESSION: a checkout diagnostic that looks like it holds a credential reaches no menus output or answer-menu refusal', async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const SECRET = 's3cretvalue';
+  const question = approvalQuestion('deferral', deferralLine());
+  const unreadCause = `the folder /x/token=${SECRET} is no git checkout`;
+  const rows = /** @type {[string, ReturnType<typeof askApproval>, string][]} */ ([
+    ['a worktree whose name looks like a credential', askApproval(fx, question, { worktree: join(fx.base, `token=${SECRET}`) }), UNRECORDABLE.worktreeCredential],
+    ['a repository cause that looks like a credential', askApproval(fx, question, { repository: undefined, repositoryUnread: unreadCause }), UNRECORDABLE.unreadCredential],
+  ]);
+  const listed = spawnSync(process.execPath, [QUEUE, 'menus', blockedAt(...rows.map(([, asked]) => asked.terminal)), '--home', fx.home], { encoding: 'utf8' });
+  assert.equal(listed.status, 0, listed.stderr);
+  const printed = JSON.parse(listed.stdout);
+  assert.deepEqual(Object.fromEntries(rows.map(([name, asked]) => [name, menuItem(printed, asked.id)?.approvals])),
+    Object.fromEntries(rows.map(([name, , verdict]) => [name, { [DEFER_LABEL]: verdict }])), `the menus: ${listed.stdout}`);
+  assert.equal(menuItem(printed, rows[1][1].id)?.repositoryUnread, 'its recorded cause looks like it holds a credential, so it is not shown');
+  assert.equal(`${listed.stdout}${listed.stderr}`.includes(SECRET), false, 'the menus output holds no secret');
+
+  const refusals = [];
+  for (const [name, asked, verdict] of rows) {
+    const { actual, message } = await pickApproval(asked);
+    refusals.push(message);
+    assert.deepEqual({ ...actual, refusal: refusalText(message) }, { cause: 'another refusal', calls: [], answered: null, refusal: verdict }, name);
+  }
+  assert.equal(refusals.some((message) => message.includes(SECRET)), false, 'no refusal holds the secret');
+});
+
+// A stand-in `git` first on the child's PATH: it appends one JSON line per call, its argv and whether the cache write lock exists at
+// that moment, to a log, then runs the real git with the same argv and streams. Returns the PATH to run under and the calls so far.
+function gitSpy(t, fx) {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const folder = temporaryFolder(t, 'herdr-queue-git-');
+  const log = join(folder, 'git-log.jsonl');
+  const lock = join(fx.home, 'fabraik-queue', 'write.lock');
+  writeFileSync(join(folder, 'git'), [
+    '#!/usr/bin/env node',
+    "const { appendFileSync, existsSync } = require('node:fs');",
+    "const { spawnSync } = require('node:child_process');",
+    `appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), locked: existsSync(${JSON.stringify(lock)}) }) + '\\n');`,
+    `const result = spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { stdio: 'inherit' });`,
+    'process.exit(result.status ?? 1);',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return { path: `${folder}${delimiter}${process.env.PATH}`,
+    calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []) };
+}
+
+// new behaviour (card #540, review repair R3): the approval git reads of a waiting menu run before the cache write lock is taken, so a
+// slow git never holds the lock (the lock contract above `clearDigest`).
+test("ANTI-REGRESSION: a refresh runs a waiting approval's git reads before it takes the cache write lock", {
+  skip: process.platform === 'win32' && 'the stand-in git is a shebang script',
+}, async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const ask = askApproval(fx, approvalQuestion('deferral', deferralLine()));
+  const spy = gitSpy(t, fx);
+  const path = process.env.PATH;
+  process.env.PATH = spy.path;
+  t.after(() => { process.env.PATH = path; });
+  await refresh({ home: fx.home, runCollector: () => collectorDocument(), terminals: blockedAt(ask.terminal) });
+  process.env.PATH = path;
+  const saved = JSON.parse(readFileSync(join(fx.home, 'fabraik-queue', 'queue.json'), 'utf8'));
+  assert.deepEqual(menuItem(saved, ask.id)?.approvals, { [DEFER_LABEL]: null }, 'the saved menu item holds the verdict');
+  const calls = spy.calls();
+  assert.ok(calls.some(({ argv }) => argv.includes('worktree') && argv.includes('list')), `the approval read listed the worktrees: ${JSON.stringify(calls)}`);
+  assert.deepEqual(calls.filter(({ locked }) => locked), [], 'no git call ran while the lock was held');
+});
+
+// new behaviour (card #540, review repair R4): a menus read runs the approval checks only for an ask the owner can still answer, so a
+// delivered or dead ask costs no git call and carries no verdicts.
+test('ANTI-REGRESSION: a menus read checks recordability only for an ask the owner can still answer', {
+  skip: process.platform === 'win32' && 'the stand-in git is a shebang script',
+}, (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const question = approvalQuestion('deferral', deferralLine());
+  const delivered = askApproval(fx, question);
+  writeFileSync(join(delivered.folder, 'end.json'), JSON.stringify(DELIVERED));
+  const dead = askApproval(fx, question, { pid: GONE_PID });
+  const spy = gitSpy(t, fx);
+  const menus = (...asks) => {
+    const read = spawnSync(process.execPath, [QUEUE, 'menus', blockedAt(...asks.map(({ terminal: name }) => name)), '--home', fx.home],
+      { encoding: 'utf8', env: commandEnv({ PATH: spy.path }) });
+    assert.equal(read.status, 0, read.stderr);
+    return JSON.parse(read.stdout);
+  };
+
+  const printed = menus(delivered, dead);
+  assert.deepEqual({ delivered: menuItem(printed, delivered.id)?.delivery, hasApprovals: Object.hasOwn(menuItem(printed, delivered.id) ?? {}, 'approvals'), dead: menuItem(printed, dead.id) },
+    { delivered: 'delivered', hasApprovals: false, dead: undefined });
+  assert.deepEqual(spy.calls(), [], 'no git call ran for a delivered or dead ask');
+
+  const waiting = askApproval(fx, question);
+  assert.deepEqual(menuItem(menus(delivered, dead, waiting), waiting.id)?.approvals, { [DEFER_LABEL]: null }, 'a waiting ask carries its verdict');
+  assert.notDeepEqual(spy.calls(), [], 'the stand-in git ran for the waiting ask');
+});
+
+// Card #540, claim S4. The panel draws each approving choice from the queue's verdict `approvals[label]`: a string refuses it, null
+// records it, and a missing entry is read as a refusal.
+const PARK = 'Park the card';
+const CANNOT_RECORD = 'This approval cannot be recorded: ';
+const NO_VERDICT_CAUSE = 'the queue did not say whether it can record this approval';
+const parkFirst = (question) => ({ ...question, options: [...question.options.filter(({ label }) => label === PARK), ...question.options.filter(({ label }) => label !== PARK)] });
+const isSolidButton = (button) => called(button, 'bg').some(([role]) => role === 'solid');
+const isPreferredTile = (tile) => called(tile, 'border_color').at(-1)?.[0] === 'ansi5';
+const answerMenus = (host) => ran(host).filter(({ args }) => args[1] === 'answer-menu');
+// The item drawn in Decisions with its card selected and in the Inbox, each with how that view shows a preferred choice.
+async function approvalViews(item) {
+  const decisions = await selectedScene([item], item.key);
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [item], problems: [] }) });
+  return [{ view: 'Decisions', host: decisions, preferred: isSolidButton }, { view: 'the Inbox', host: inbox, preferred: isPreferredTile }];
+}
+
+// new behaviour (card #540, claim S4): the panel never offers a pick the queue cannot record, and says why.
+test('ANTI-REGRESSION: the panel draws an approval the queue cannot record off, with its cause, in Decisions and the Inbox', async () => {
+  const unread = "the job's repository could not be read, so the approval has nowhere to be recorded: the job folder is no git checkout";
+  const question = parkFirst(approvalQuestion('deferral', deferralLine()));
+  const approval = `${DEFER_LABEL} for card 5`;
+  const refused = /** @type {[string, object, string][]} */ ([
+    ['a refusal', { approvals: { [DEFER_LABEL]: unread }, repository: undefined, repositoryUnread: 'the job folder is no git checkout' }, `${CANNOT_RECORD}${unread}`],
+    ['a missing entry', { approvals: {} }, `${CANNOT_RECORD}${NO_VERDICT_CAUSE}`],
+    ['no verdicts at all', {}, `${CANNOT_RECORD}${NO_VERDICT_CAUSE}`],
+  ]);
+  for (const [why, fields, line] of refused) {
+    for (const { view, host, preferred } of await approvalViews(waitingMenu(1, { questions: [question], ...fields }))) {
+      const tree = host.render();
+      const control = named(tree, approval);
+      assert.ok(isDisabled(control), `${why}, ${view}: the approving choice is drawn off`);
+      assert.ok(!preferred(control), `${why}, ${view}: the approving choice is not the preferred one`);
+      const drawn = strings(tree);
+      assert.deepEqual(drawn.filter((text) => text.startsWith(CANNOT_RECORD)), [line], `${why}, ${view}: one line names the cause`);
+      assert.ok(drawn.indexOf('Other answer for card 5') > drawn.indexOf(line) && drawn.indexOf(line) >= 0, `${why}, ${view}: the line comes first in the footer`);
+      for (const other of [PARK, 'Run one more pass']) assert.ok(!preferred(named(tree, `${other} for card 5`)), `${why}, ${view}: ${other} is not promoted`);
+      await host.click(control);
+      assert.deepEqual(answerMenus(host), [], `${why}, ${view}: a press on it sends nothing`);
+    }
+  }
+  for (const { view, host, preferred } of await approvalViews(waitingMenu(1, { questions: [question], approvals: { [DEFER_LABEL]: null } }))) {
+    const tree = host.render();
+    const control = named(tree, approval);
+    assert.ok(!isDisabled(control) && preferred(control), `a recordable approval, ${view}: the approving choice is on and preferred`);
+    assert.ok(!preferred(named(tree, `${PARK} for card 5`)), `a recordable approval, ${view}: ${PARK} is not preferred`);
+    assert.deepEqual(strings(tree).filter((text) => text.startsWith(CANNOT_RECORD)), [], `a recordable approval, ${view}: no cause line`);
+  }
+});
+
+// existing behaviour (card #540, review repair R5): the grouped send already requires every question; the refused toggle is S4's
+test("ANTI-REGRESSION: a grouped question's refused approval toggle is off, and its answers send only once every question has one", async () => {
+  const deferral = approvalQuestion('deferral', deferralLine());
+  const cause = 'the approval is asked with 2 questions; it must be asked alone';
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)],
+    printed: () => ({ items: [waitingMenu(1, { questions: [deferral, COLOUR], approvals: { [DEFER_LABEL]: cause } })], problems: [] }) });
+  const toggle = (label) => nodesOf(host.render(), 'toggle').find((found) => labelOf(found) === `${label} for card 5`);
+  const pick = (label) => host.task((cx) => called(toggle(label), 'on_change').at(-1)[0](true, cx));
+  const sendControl = () => named(host.render(), 'Send answers');
+  assert.ok(isDisabled(toggle(DEFER_LABEL)), 'the refused approval toggle is drawn off');
+  assert.ok(!isDisabled(toggle('Blue')), 'the other answer stays on');
+  assert.deepEqual(strings(host.render()).filter((text) => text.startsWith(CANNOT_RECORD)), [`${CANNOT_RECORD}${cause}`], 'one line names the cause');
+  await pick('Blue');
+  assert.ok(isDisabled(sendControl()), 'Send answers is drawn off while a question has no answer');
+  await host.click(sendControl());
+  assert.deepEqual(answerMenus(host), [], 'a press on it sends nothing');
+  await pick(PARK);
+  await host.click(sendControl());
+  const sent = answerMenus(host);
+  assert.equal(sent.length, 1, 'one send');
+  assert.deepEqual(JSON.parse(sent[0].args[5]), { format: 1, askId: menuAskId(1), by: 'panel',
+    answers: { [deferral.question]: { choices: [PARK] }, [COLOUR.question]: { choices: ['Blue'] } } }, 'the answer holds every question');
+});
+
+// new behaviour (card #540, claim S4): each of the three approval choices is the preferred one of a Claude Code job's question.
+test("the panel prefers each approval choice of a Claude Code job's question", async () => {
+  const rows = /** @type {[string, object][]} */ ([
+    [DEFER_LABEL, approvalQuestion('deferral', deferralLine())],
+    [GAPS_LABEL, gapsQuestion()],
+    [SETTINGS_LABEL, approvalQuestion('settings', settingsLine())],
+  ]);
+  for (const [label, question] of rows) {
+    for (const { view, host, preferred } of await approvalViews(waitingMenu(1, { questions: [parkFirst(question)], approvals: { [label]: null } }))) {
+      const tree = host.render();
+      assert.ok(preferred(named(tree, `${label} for card 5`)), `${label}, ${view}: the approval is the preferred choice`);
+      assert.ok(!preferred(named(tree, `${PARK} for card 5`)), `${label}, ${view}: ${PARK} is not`);
+    }
+  }
+});
+
 // new behaviour (card #393, claim J): the panel sends the line it drew, so the pick is bound to that exact question.
 test('ANTI-REGRESSION: the panel sends an approval pick with the line it drew', async () => {
   const deferral = approvalQuestion('deferral', deferralLine());
   const settings = approvalQuestion('settings', settingsLine());
   const colour = { question: 'Which colour do you pick?', header: 'Colour', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] };
   const unlined = approvalQuestion('deferral', 'Merge and defer these findings?');
+  // The last field is whether the control is drawn off, which is where the queue's verdict on the pick is a refusal.
   const cases = [
-    ['a Codex deferral', waitingMenu(1, { toolName: 'request_user_input', role: 'job', questions: [{ id: 'approval', ...deferral }] }), DEFER_LABEL, 'approval', deferral],
-    ['a Claude Code deferral', waitingMenu(2, { questions: [deferral] }), DEFER_LABEL, deferral.question, deferral],
-    ['a Claude Code deferral, another option', waitingMenu(3, { questions: [deferral] }), 'Park the card', deferral.question, deferral],
-    ['a settings item', waitingMenu(4, { questions: [settings] }), SETTINGS_LABEL, settings.question, settings],
-    ['a deferral question whose last line is no approval line', waitingMenu(5, { questions: [unlined] }), DEFER_LABEL, unlined.question, undefined],
-    ['an ordinary question', waitingMenu(6, { questions: [colour] }), 'Blue', colour.question, undefined],
+    ['a Codex deferral', waitingMenu(1, { toolName: 'request_user_input', role: 'job', questions: [{ id: 'approval', ...deferral }], approvals: { [DEFER_LABEL]: null } }), DEFER_LABEL, 'approval', deferral, false],
+    ['a Claude Code deferral', waitingMenu(2, { questions: [deferral], approvals: { [DEFER_LABEL]: null } }), DEFER_LABEL, deferral.question, deferral, false],
+    ['a Claude Code deferral, another option', waitingMenu(3, { questions: [deferral], approvals: { [DEFER_LABEL]: null } }), 'Park the card', deferral.question, deferral, false],
+    ['a settings item', waitingMenu(4, { questions: [settings], approvals: { [SETTINGS_LABEL]: null } }), SETTINGS_LABEL, settings.question, settings, false],
+    ['a deferral question whose last line is no approval line', waitingMenu(5, { questions: [unlined], approvals: { [DEFER_LABEL]: UNRECORDABLE.noLine } }), DEFER_LABEL, unlined.question, undefined, true],
+    ['an ordinary question', waitingMenu(6, { questions: [colour] }), 'Blue', colour.question, undefined, false],
   ];
   const actual = {};
   const expected = {};
-  for (const [name, item, label, key, line] of cases) {
+  for (const [name, item, label, key, line, off] of cases) {
     const host = await itemScene([item]);
     await selectCard(host, item.key);
-    await host.click(named(host.render(), `${label} for card 5`));
+    const control = named(host.render(), `${label} for card 5`);
+    assert.equal(isDisabled(control), off, `${name}: the control is drawn ${off ? 'off' : 'on'}`);
+    await host.click(control);
     actual[name] = ran(host).filter(({ args }) => args[1] === 'answer-menu');
     const record = { format: 1, askId: item.askId, by: 'panel', answers: { [key]: { choices: [label] } } };
-    expected[name] = [queueCall('answer-menu', item.terminal, item.askId, '--answer', JSON.stringify(record), ...(line === undefined ? [] : [`--covers=${lastLineOf(line)}`]))];
+    expected[name] = off ? [] : [queueCall('answer-menu', item.terminal, item.askId, '--answer', JSON.stringify(record), ...(line === undefined ? [] : [`--covers=${lastLineOf(line)}`]))];
   }
   assert.deepEqual(actual, expected);
 });

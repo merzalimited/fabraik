@@ -11,6 +11,7 @@ project's Coordinator line.
 - `decisions.waiting`: each waiting card, how long it has waited and the agent that holds it.
 - `decisions.tabs`: the header's Decisions, Floor, Board and Settings tabs.
 - `decisions.deferral`: the pick that records the owner's approval of deferred findings, and its refusal.
+- `decisions.unrecordable`: an approving choice the queue cannot record, drawn off with its cause and never sent.
 - `decisions.settings`: an opened dock row's "Project settings", which opens Settings for that project and which Close
   and Esc there return from.
 
@@ -101,6 +102,16 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     the choices give way to "Sent; waiting for the job to take it"; capture as `<slice>-decisions-gaps-sent`. Both
     logged writes carry `--kind=testing-gaps` and `--shown` equal to the question text, with exactly the card, pull
     request, commit and review the line shows, and the folder then holds an `answer.json` written `by` `panel`.
+- Unrecordable approval (`decisions.unrecordable`), on the deferral stand-in scene above with two asks saved in place of
+  one: the first holds `repositoryUnread` in place of `repository`, and the second's one question ends with a line break
+  after its approval line. Both cards show in the rail, each with its approving choice. For each card, the frozen
+  observation: the approving choice, `<label> for card <n>`, is drawn off in `dim`, is neither solid nor the preferred
+  tile, and no other choice is solid or preferred in its place; the muted line `This approval cannot be recorded:
+  <cause>` is the first line in its footer. The cause is "the job's repository could not be read, so the approval has
+  nowhere to be recorded: <repositoryUnread text>" for the first ask and "the question ends with a line break after its
+  approval line" for the second. Capture the first card as `<slice>-decisions-unrecordable`. Press the drawn-off choice:
+  nothing is sent, no write is logged and the folder holds no `answer.json`. A press that writes, a choice drawn solid
+  or preferred, or a line that is missing or names another cause fails the proof.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
