@@ -49,7 +49,10 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   cause. An Inbox answer box and a waiting menu's choices exist only for a real session whose ask hook writes into the
   private home, so start one in the private core with the private environment:
   `hc run --bg --name paste-ask --cwd <worktree root> env HERDR_APP_HOME=$P/home FABRAIK_COORDINATED_JOB=1
-  PRE_APPROVED_RUN_CARD=<n> claude`. Before it is given anything to do, find its `claude` process and check that
+  PRE_APPROVED_RUN_CARD=<n> <marks> claude`, where `<marks>` writes out as `NAME=value` each of `FABRAIK_WORKFLOW_ROOT`,
+  `PRE_APPROVED_RUN_SESSION` and `PRE_APPROVED_RUN_REPO` that the launching session holds before `env.sh` clears it,
+  so the agent keeps the job's pinned hooks and run binding. Before it is given anything to do, find its `claude`
+  process and check that
   `/proc/<pid>/environ` holds `HERDR_APP_HOME=$P/home`; if it does not, kill it, since its ask would reach the owner's
   Queue. Then run `hc send paste-ask "Call AskUserQuestion once with two questions and do nothing else: 'Which colour
   do you pick?' with header Colour, single-select, options Red and Blue; and 'Which letters go in?' with header
