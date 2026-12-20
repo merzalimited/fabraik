@@ -392,12 +392,19 @@ test('the name scan admits Cloudflare in no shared file, and an integrity digest
   assert.equal(hit('docs-site/package-lock.json', '      "description": "Published to Cloudflare",'), true, 'a prose line in the lockfile is scanned');
 });
 
-// Mutation: admit the phrase in any case, or admit the bare token, and this goes red.
+// Mutation: admit the phrase in any case, beside a path or word character, or admit the bare token, and this goes red.
 // new behaviour
 test('the name scan admits the supabase test db command and no other spelling of the product name', () => {
   const hit = (path, line) => PRODUCT_TOKENS.some((token) => productScanLine(path, line).toLowerCase().includes(token.toLowerCase()));
   const path = 'scripts/run-log.mjs';
-  assert.equal(hit(path, 'or exactly npx supabase test db or supabase test db, the test file and --debug'), false, 'the command phrase is admitted');
+  for (const line of [
+    'or exactly npx supabase test db or supabase test db, the test file and --debug',
+    '`npx supabase test db tests/receipt_test.sql --debug`',
+    'run `supabase test db`',
+    'npx supabase test db',
+  ]) {
+    assert.equal(hit(path, line), false, `${line}: the command phrase is admitted`);
+  }
   for (const line of [
     'Captured from Supabase CLI 3.7.0',
     'Supabase test db',
@@ -405,6 +412,10 @@ test('the name scan admits the supabase test db command and no other spelling of
     'supabase/tests/receipt_test.sql',
     "['npx', 'supabase', 'test', 'db']",
     'supabase test db against Supabase',
+    // new behaviour: the phrase touched by a path or word character on either side is not the command.
+    'docs/supabase test db.md',
+    'supabase test dba',
+    'xsupabase test db',
   ]) {
     assert.equal(hit(path, line), true, `${line} still names the product`);
   }

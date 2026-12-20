@@ -1437,7 +1437,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "c8bc37ad505c3dd872bfc699ab59b496e9be91076dfcd1cad16ad126f6012bb7"
+      "sha256": "9e153279f390b22d8fc389dccb7d13ce551481c89fda24b0a35e378fcdcff05a"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1833,7 +1833,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "338522d26e74be79c16d47010a448066f6a7b532f3d75ee269b803c2fc34a8b3"
+      "sha256": "3894121e082b718f30f534b468f1ea0ae5cef0477169d1c4153eb0a21f2466d5"
     },
     {
       "path": "scripts/lib/run-marks.mjs",

@@ -3137,8 +3137,8 @@ test('pre-review proves a mutation from three run-log receipts of a pgTAP comman
   assert.equal(result.lines.at(-1), 'pre-review: ready', label);
 });
 
-// new behaviour: a pgTAP triplet whose red run is unread, or selects another assertion or file, is not proven, and a
-// pgTAP selection is named with its assertion number and plan.
+// new behaviour: a pgTAP triplet whose red run is unread, or selects another assertion, number, plan or file, is not
+// proven, and a pgTAP selection is named with its assertion number and plan.
 test('pre-review refuses a pgTAP mutation whose receipts did not record a checked selection', async (t) => {
   const OTHER_TITLE = 'add_one reaches forty-two';
   const OTHER_FILE = 'tests/other_test.sql';
@@ -3175,6 +3175,27 @@ test('pre-review refuses a pgTAP mutation whose receipts did not record a checke
 
   await t.test('a red run of another file', () => refused('pre-review-pgtap-other-file', (receipt) => receipt('red', PGTAP_FAILED, 1, PGTAP_TITLE, OTHER_FILE), PGTAP_TITLE, [
     `mutations[0].red.tests: the pgTAP run selected "${PGTAP_TITLE}" in ${OTHER_FILE} (assertion 2 of 3), not the pass run's`,
+  ]));
+
+  // new behaviour: the red run fails the same title in the same file, as assertion 1.
+  const firstFailed = PGTAP_FAILED
+    .replace('ok 1 - the database answers\nnot ok 2 - add_one adds one\n# Failed test 2: "add_one adds one"\n#         have: 3\n#         want: 2\n',
+      'not ok 1 - add_one adds one\n# Failed test 1: "add_one adds one"\n#         have: 3\n#         want: 2\nok 2 - the database answers\n')
+    .replace('  Failed test:  2', '  Failed test:  1');
+  await t.test('a red run of the title at another assertion number', () => refused('pre-review-pgtap-other-number', (receipt) => receipt('red', firstFailed, 1), PGTAP_TITLE, [
+    `mutations[0].red.tests: the pgTAP run selected "${PGTAP_TITLE}" in ${PGTAP_FILE} (assertion 1 of 3), not the pass run's`,
+  ]));
+
+  // new behaviour: the red run fails the same title as assertion 2 of a plan of four.
+  const planOfFour = PGTAP_FAILED
+    .replace('1..3', '1..4')
+    .replace('ok 3 - add_one reaches forty-two\n', 'ok 3 - add_one reaches forty-two\nok 4 - add_one stays whole\n')
+    .replace('failed 1 test of 3', 'failed 1 test of 4')
+    .replace('Failed 1/3 subtests', 'Failed 1/4 subtests')
+    .replace('Tests: 3 Failed: 1', 'Tests: 4 Failed: 1')
+    .replace('Tests=3,', 'Tests=4,');
+  await t.test('a red run of the title under another plan', () => refused('pre-review-pgtap-other-plan', (receipt) => receipt('red', planOfFour, 1), PGTAP_TITLE, [
+    `mutations[0].red.tests: the pgTAP run selected "${PGTAP_TITLE}" in ${PGTAP_FILE} (assertion 2 of 4), not the pass run's`,
   ]));
 });
 

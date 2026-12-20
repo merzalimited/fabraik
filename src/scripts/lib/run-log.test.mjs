@@ -2607,6 +2607,10 @@ test('run-log --exact-test records a pgTAP run whose lines disagree as unread', 
     ['a failing assertion whose continuation names another number', pgTapEdited(PGTAP_FAILED, { '# Failed test 2: "add_one adds one"': '# Failed test 3: "add_one adds one"' }), 1],
     ['a failing assertion whose continuation names another title', pgTapEdited(PGTAP_FAILED, { '# Failed test 2: "add_one adds one"': '# Failed test 2: "add_one adds two"' }), 1],
     ['Result: PASS under a failing run with its summary', pgTapEdited(PGTAP_FAILED, { 'Result: FAIL': 'Result: PASS' }), 1],
+    // new behaviour: a description continued by a line spelling its own failure header, before the real two-line header.
+    ['a failing assertion with more than one Failed test header', pgTapEdited(PGTAP_FAILED, {
+      '# Failed test 2: "add_one adds one"': ['# Failed test 2: "add_one adds one"', '# Failed test 2: "add_one adds one', '# Failed test 2: "add_one adds one""'],
+    }), 1],
     ["another file's header", PGTAP_PASSED.replace('{{P}} .. ', '/elsewhere/tests/receipt_test.sql .. '), 0],
     ['a 9000-byte title over the 8192-byte field bound', PGTAP_PASSED.replace('ok 2 - add_one adds one', `ok 2 - ${'a'.repeat(9000)}`), 0, 'a'.repeat(9000), 'run-log: exact test selection failed: the recorded outcomes are over 8192 bytes'],
   ];
@@ -2650,7 +2654,10 @@ test('run-log --exact-test stops retaining pgTAP output at the byte bound', asyn
     const fake = fakeSpawn({ child: () => ({ status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync npx ENOBUFS'), { code: 'ENOBUFS' }), stdout: Buffer.alloc(1048576, 'x') }) });
     const r = runMain(dir, ['--exact-test', PGTAP_TITLE, 'pgtap', '--', ...PGTAP_COMMAND], { spawnSync: fake.spawnSync, platform: 'linux' });
     const [receipt] = logLines(dir, 'detached.md');
-    assert.equal(receiptFields(receipt).outcome, 'killed by SIGTERM at the 1048576-byte output bound', receipt);
+    // new behaviour: the receipt keeps the standard killed outcome, which parseReceipt reads, and stderr names the bound.
+    assert.equal(receiptFields(receipt).outcome, 'killed by SIGTERM', receipt);
+    assert.ok(r.stderr.includes("run-log: the command's output passed the 1048576-byte bound, so run-log ended it"), r.stderr);
+    assert.notEqual(parseReceipt(receipt), null, receipt);
     assert.equal(r.exitCode, 1, r.stderr);
     assert.equal(testsField(receipt).text, 'unread', receipt);
   });
@@ -2669,19 +2676,91 @@ test('run-log --exact-test stops retaining pgTAP output at the byte bound', asyn
     assert.equal(Buffer.byteLength(output), 1048577);
     writeFileSync(join(bin, 'pgtap.out'), output);
     const marker = join(dir, 'drained.marker');
-    writeFileSync(join(bin, PGTAP_WORDS[0]), `#!/bin/sh\ncat ${JSON.stringify(join(bin, 'pgtap.out'))}\ntouch ${JSON.stringify(marker)}\n`, { mode: 0o755 });
+    // new behaviour: the command's error output is discarded on the bounded path too.
+    const held = 'PGTAP_STDERR_MARKER';
+    writeFileSync(join(bin, PGTAP_WORDS[0]), `#!/bin/sh\necho ${held} >&2\ncat ${JSON.stringify(join(bin, 'pgtap.out'))}\ntouch ${JSON.stringify(marker)}\n`, { mode: 0o755 });
     /** @type {NodeJS.ProcessEnv} */
     const env = envWithPath(`${bin}${delimiter}${process.env.PATH}`);
     delete env.NODE_TEST_CONTEXT;
     const r = run(dir, ['--timeout', '30', '--exact-test', PGTAP_TITLE, 'pgtap', '--', ...PGTAP_COMMAND.slice(1)], { env });
     assert.deepEqual(shownOutputLines(`${r.stdout}${r.stderr}`, output), [], 'run-log prints no line of the output');
     assert.ok(r.stderr.includes('run-log: test outcomes unread: the pgTAP output is over 1048576 bytes'), r.stderr);
-    const receipt = readFileSync(join(dir, '.claude', 'worklog', 'job_42.md'), 'utf8').trimEnd().split('\n').findLast((line) => line.startsWith('- ')) ?? '';
+    const log = readFileSync(join(dir, '.claude', 'worklog', 'job_42.md'), 'utf8');
+    for (const [where, text] of [['stdout', r.stdout], ['stderr', r.stderr], ['the log', log]]) {
+      assert.equal(text.includes(held), false, `the command's error output reached ${where}`);
+    }
+    const receipt = log.trimEnd().split('\n').findLast((line) => line.startsWith('- ')) ?? '';
     assert.equal(testsField(receipt).text, 'unread', receipt);
     assert.equal(r.status, 1, r.stderr);
     assert.equal(receiptFields(receipt).outcome, 'exit 1', receipt);
     assert.ok(existsSync(marker), 'the command is drained to its own end, not killed at the bound');
   });
+});
+
+// new behaviour: a valid pgTAP pass whose run folder fails strict cleanup records the failure run-log returns, with its
+// outcomes unread, in a receipt parseReceipt reads.
+test('run-log --exact-test records a pgTAP pass as unread when its run folder fails cleanup', (t) => {
+  const dir = freshDir(t, 'run-log-pgtap-');
+  mkdirSync(join(dir, 'tests'), { recursive: true });
+  const path = join(dir, PGTAP_FILE);
+  writeFileSync(path, '');
+  const leaves = (file, args, options) => {
+    writeFileSync(join(options.env.TMPDIR, 'left.txt'), 'x');
+    return { status: 0, stdout: Buffer.from(pgTapOutput(PGTAP_PASSED, path)) };
+  };
+  const r = runMain(dir, ['--exact-test', PGTAP_TITLE, 'pgtap', '--', ...PGTAP_COMMAND], {
+    spawnSync: fakeSpawn({ child: leaves }).spawnSync,
+    env: withoutHostNpm({ ...TEST_ENV, RUN_LOG_TEMP: 'strict' }),
+    platform: 'linux',
+  });
+  const [receipt] = logLines(dir, 'detached.md');
+  assert.match(r.stderr, /; left: left\.txt/);
+  assert.equal(r.exitCode, 1, r.stderr);
+  assert.equal(receiptFields(receipt).outcome, 'exit 1', receipt);
+  assert.equal(testsField(receipt).text, 'unread', receipt);
+  assert.notEqual(parseReceipt(receipt), null, receipt);
+});
+
+// new behaviour: a pgTAP command that has exited while a process it started still holds its standard output open past
+// the limit times out, and run-log signals no process by the exited command's ID. The observer is a preload in run-log's
+// own process that records every process.kill call, which endTree and the run-folder cleanup both make.
+test('run-log --timeout signals no process by the ID of a pgTAP command that already exited', { skip: NO_POSIX_SIGNALS }, (t) => {
+  const dir = freshDir(t, 'run-log-pgtap-');
+  spawnSync('git', ['init', '-q', '-b', 'job/42'], { cwd: dir });
+  writeFileSync(join(dir, '.gitignore'), '.claude/worklog/\n');
+  mkdirSync(join(dir, 'tests'), { recursive: true });
+  writeFileSync(join(dir, PGTAP_FILE), '');
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  const childPid = join(dir, 'child.pid');
+  const holderPid = join(dir, 'holder.pid');
+  // The command records its own ID, starts a holder of its standard output and exits at once.
+  writeFileSync(join(bin, PGTAP_WORDS[0]), `#!/bin/sh\necho $$ > ${JSON.stringify(childPid)}\nsleep 30 &\necho $! > ${JSON.stringify(holderPid)}\nexit 0\n`, { mode: 0o755 });
+  t.after(() => {
+    try {
+      process.kill(Number(readFileSync(holderPid, 'utf8')), 'SIGKILL');
+    } catch {
+      // The holder never started, or run-log's cleanup ended it.
+    }
+  });
+  const kills = join(dir, 'kills.txt');
+  const preload = join(dir, 'record-kills.mjs');
+  writeFileSync(preload, [
+    "import { appendFileSync } from 'node:fs';",
+    'const kill = process.kill.bind(process);',
+    `process.kill = (pid, signal) => { appendFileSync(${JSON.stringify(kills)}, \`\${pid} \${signal}\\n\`); return kill(pid, signal); };`,
+    '',
+  ].join('\n'));
+  /** @type {NodeJS.ProcessEnv} */
+  const env = envWithPath(`${bin}${delimiter}${process.env.PATH}`);
+  delete env.NODE_TEST_CONTEXT;
+  const r = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, SCRIPT, '--timeout', '1', '--exact-test', PGTAP_TITLE, 'pgtap', '--', ...PGTAP_COMMAND.slice(1)], { cwd: dir, encoding: 'utf8', env });
+  const [receipt] = logLines(dir);
+  assert.equal(r.status, 124, r.stderr);
+  assert.equal(receiptFields(receipt).outcome, 'timed out after 1s', receipt);
+  const exited = readFileSync(childPid, 'utf8').trim();
+  const signalled = existsSync(kills) ? readFileSync(kills, 'utf8').split('\n').filter((line) => line.split(' ')[0] === exited) : [];
+  assert.deepEqual(signalled, [], `run-log signalled the exited command ${exited}`);
 });
 
 // new behaviour: parseReceipt accepts a pgTAP `exact` only in the two shapes run-log writes, bound to the exit code and
