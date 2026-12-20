@@ -19540,12 +19540,31 @@ const APPROVAL_CAUSES = [
   'the approval was not recorded, so nothing was answered',
   'the approval was recorded, but the question no longer waits',
 ];
-// Which of the plan's sentences a refusal opens with, after the ask's name where it carries one; any other refusal is named
-// `another refusal`, as the plan fixes no sentence for the checks of the question's own shape.
+// A refusal's text after the ask's name it opens with, where it carries one.
+const refusalText = (message) => message.replace(/^[A-Za-z0-9_-]+\/[0-9a-f]{32}: /, '');
+// Which of the plan's sentences a refusal opens with; any other refusal is named `another refusal`, and the checks of the
+// question's own shape are pinned by their whole text (`UNRECORDABLE`).
 function causeOf(error) {
-  const cause = error.message.replace(/^[A-Za-z0-9_-]+\/[0-9a-f]{32}: /, '');
+  const cause = refusalText(error.message);
   return APPROVAL_CAUSES.find((known) => cause.startsWith(known)) ?? 'another refusal';
 }
+
+// Card #540: why an approving pick cannot be recorded, one text per check in the plan's order, spelled out from the plan, never
+// read off the code. The Yes, deliver collision keeps the text of card #522.
+const UNRECORDABLE = {
+  delivery: 'an approval is never picked from a question that also offers Yes, deliver, which the panel draws as a delivery: ask the approval alone',
+  questions: (n) => `the approval is asked with ${n} questions; it must be asked alone`,
+  multiSelect: 'the approval question allows more than one pick',
+  unread: (cause) => `the job's repository could not be read, so the approval has nowhere to be recorded: ${cause}`,
+  unreadCredential: "the job's repository could not be read, so the approval has nowhere to be recorded; its recorded cause looks like it holds a credential, so it is not shown",
+  crlf: 'the approval line ends in a Windows line break (CRLF)',
+  lineBreak: 'the question ends with a line break after its approval line',
+  noLine: 'the question\'s last line is not an "Approval covers card ..." line',
+  card: (named, card) => `the approval line names card ${named}, but this job is card ${card}`,
+  worktree: (worktree, checkout, card) => `${worktree} is no worktree of ${checkout} on job/${card}`,
+};
+// The registered clone as git spells it, the checkout a worktree refusal names.
+const gitClone = (fx) => approvalGit(fx.clone, 'rev-parse', '--show-toplevel');
 
 // Picks `label` on `ask` in process and returns what the pick did: how it ended, the writer calls and the answer it published,
 // with the refusal's whole message beside it for a failing run's report.
@@ -19635,11 +19654,23 @@ test("ANTI-REGRESSION: the owner's one pick to defer records the approval for th
     answers: { [question.question]: { choices: [DEFER_LABEL] }, [COLOUR.question]: { choices: ['Blue'] } } } }, () => shape);
   const multi = approvalQuestion('deferral', deferralLine(), { multiSelect: true });
   add('a multi-select question', ask({ questions: [multi] }), { key: multi.question }, () => shape);
+  const lineBreak = { ...question, question: `${question.question}\n` };
+  add('a question ending in a line break', ask({ questions: [lineBreak] }), { key: lineBreak.question }, () => shape);
+  const crlf = { ...question, question: `${question.question}\r\n` };
+  add('a question ending in a Windows line break', ask({ questions: [crlf] }), { key: crlf.question }, () => shape);
+  const carriage = approvalQuestion('deferral', deferralLine().replace(' and review', '\r and review'));
+  add('a carriage return inside the last line', ask({ questions: [carriage] }), { covers: lastLineOf(carriage), key: carriage.question }, () => shape);
+  const settingsLined = approvalQuestion('deferral', settingsLine());
+  add("a settings line under a deferral's pick", ask({ questions: [settingsLined] }), { covers: lastLineOf(settingsLined), key: settingsLined.question }, () => shape);
+  // Joined from parts, so no token-shaped string sits in this file.
+  const leaked = ['fatal: https://x-access-token:', 'ghs', '_', 'A1b2'.repeat(9), '@github.com'].join('');
+  add('a repository whose recorded cause holds a credential', ask({ repository: undefined, repositoryUnread: leaked }), {}, () => shape);
+  // A worktree the registered clone does not list on job/857 is refused before any write.
+  add("a folder whose .git file points at a registered clone that does not list it", ask({ worktree: fx.forged }), {}, () => shape);
+  add("a worktree on another card's branch", ask({ worktree: fx.otherCard }), {}, () => shape);
 
   const notRecorded = refused('the approval was not recorded, so nothing was answered');
   add('an unregistered checkout', ask({ worktree: fx.strayWorktree, repository: join(fx.base, 'stray') }), {}, () => notRecorded);
-  add("a folder whose .git file points at a registered clone that does not list it", ask({ worktree: fx.forged }), {}, () => notRecorded);
-  add("a worktree on another card's branch", ask({ worktree: fx.otherCard }), {}, () => notRecorded);
 
   // A failed write answers nothing; a question that ended during a write leaves the approval recorded and no answer.
   add('a failing writer', ask(), { writerOptions: { failWith: 'approve: GitHub refused the status write' } }, () => ({ ...notRecorded, calls: [deferralCall(fx.link)] }));
@@ -19655,9 +19686,23 @@ test("ANTI-REGRESSION: the owner's one pick to defer records the approval for th
   () => ({ cause: 'the approval was recorded, but the question no longer waits', calls: [deferralCall(fx.link)], answered: null }));
 
   const messages = await checkApprovalRows(rows);
-  for (const name of ['a question with no approval line', 'a malformed last line', "another card's line", 'a repository that could not be read', 'two questions', 'a multi-select question']) {
-    assert.match(messages[name], /the question is not one approval question of its card/, name);
-  }
+  const clone = gitClone(fx);
+  const texts = {
+    'a question with no approval line': UNRECORDABLE.noLine,
+    'a malformed last line': UNRECORDABLE.noLine,
+    "another card's line": UNRECORDABLE.card('858', '857'),
+    'a repository that could not be read': UNRECORDABLE.unread('the job folder is no git checkout'),
+    'two questions': UNRECORDABLE.questions(2),
+    'a multi-select question': UNRECORDABLE.multiSelect,
+    'a question ending in a line break': UNRECORDABLE.lineBreak,
+    'a question ending in a Windows line break': UNRECORDABLE.crlf,
+    'a carriage return inside the last line': UNRECORDABLE.noLine,
+    "a settings line under a deferral's pick": 'the approval line covers a settings policy, which does not approve deferred findings',
+    'a repository whose recorded cause holds a credential': UNRECORDABLE.unreadCredential,
+    "a folder whose .git file points at a registered clone that does not list it": UNRECORDABLE.worktree(fx.forged, clone, '857'),
+    "a worktree on another card's branch": UNRECORDABLE.worktree(fx.otherCard, clone, '857'),
+  };
+  assert.deepEqual(Object.fromEntries(Object.keys(texts).map((name) => [name, refusalText(messages[name])])), texts);
   assert.match(messages['an unregistered checkout'], /the machine record does not list/);
   assert.match(messages['a failing writer'], /GitHub refused the status write/);
   });
@@ -19895,7 +19940,7 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
   const deferralLined = approvalQuestion('settings', deferralLine());
   rows.push(["a deferral's line on a settings question", ask({ questions: [deferralLined] }), { label: SETTINGS_LABEL, covers: lastLineOf(deferralLined), key: deferralLined.question }, () => refused('another refusal')]);
   const messages = await checkApprovalRows(rows);
-  assert.match(messages["a deferral's line on a settings question"], /the question is not one approval question of its card/);
+  assert.equal(refusalText(messages["a deferral's line on a settings question"]), 'the approval line covers a review, which does not approve a settings change');
   assert.match(messages['a failing writer answers nothing'], /the head moved/);
   assert.match(messages['a settings script that exits 2 answers nothing'], /its Fabraik release has no settings reader; update it to read its settings here/);
   });
@@ -19920,6 +19965,49 @@ test("ANTI-REGRESSION: a settings pick records the approval only from the owner'
     assert.deepEqual({ status: command.status, answered: readAnswer(posed), log: writerCalls(fx.log) }, { status: 1, answered: null, log: [] }, command.stderr);
     assert.match(command.stderr, /a Herdr terminal cannot record the owner's panel answer/);
   });
+});
+
+// new behaviour (card #540, S3): the menu item of a waiting question that offers an approving choice says whether that pick can be
+// recorded, null or the refusal `answer-menu` gives the same pick on the same ask; an ask whose recorded cause is no text is a
+// problem line, never a menu item, and the asks beside it stay listed.
+test('ANTI-REGRESSION: each waiting menu item carries the recordability answer-menu gives its approving choice', async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const question = approvalQuestion('deferral', deferralLine());
+  const ask = (fields) => askApproval(fx, question, fields);
+  const crlf = { ...question, question: `${question.question}\r\n` };
+  const collision = { ...question, options: [...question.options, { label: 'Yes, deliver', description: 'Choose Yes, deliver' }] };
+  const rows = /** @type {[string, ReturnType<typeof askApproval>, string | null][]} */ ([
+    ['recordable', ask(), null],
+    ['a repository that could not be read', ask({ repository: undefined, repositoryUnread: 'the job folder is no git checkout' }),
+      UNRECORDABLE.unread('the job folder is no git checkout')],
+    ['a question ending in a Windows line break', ask({ questions: [crlf] }), UNRECORDABLE.crlf],
+    ['a question that also offers Yes, deliver', ask({ questions: [collision] }), UNRECORDABLE.delivery],
+    ["a worktree on another card's branch", ask({ worktree: fx.otherCard }), UNRECORDABLE.worktree(fx.otherCard, gitClone(fx), '857')],
+  ]);
+  const malformed = ask({ repositoryUnread: {} });
+
+  const listed = spawnSync(process.execPath, [QUEUE, 'menus', blockedAt(...[...rows.map(([, asked]) => asked), malformed].map(({ terminal: name }) => name)),
+    '--home', fx.home], { encoding: 'utf8' });
+  assert.equal(listed.status, 0, listed.stderr);
+  const printed = JSON.parse(listed.stdout);
+  assert.deepEqual(Object.fromEntries(rows.map(([name, asked]) => [name, menuItem(printed, asked.id)?.approvals])),
+    Object.fromEntries(rows.map(([name, , verdict]) => [name, { [DEFER_LABEL]: verdict }])), `the menus: ${listed.stdout}`);
+  assert.equal(menuItem(printed, malformed.id), undefined, 'the ask whose recorded cause is no text is not listed');
+  assert.deepEqual(printed.problems, [`Waiting menu ${malformed.terminal}/${malformed.id}: ask.json records why its repository was not read as no text`]);
+
+  // The same pick through answer-menu: the recordable one records, then answers; each other refuses with the item's text, unwritten.
+  const actual = {};
+  const expected = {};
+  for (const [name, asked, verdict] of rows) {
+    const { actual: result, message, body } = await pickApproval(asked);
+    actual[name] = { ...result, refusal: message === '' ? null : refusalText(message) };
+    expected[name] = verdict === null ? { ...recorded([deferralCall(fx.link)], body), refusal: null } : { cause: 'another refusal', calls: [], answered: null, refusal: verdict };
+  }
+  assert.deepEqual(actual, expected);
+  const refusal = await pickApproval(malformed);
+  assert.deepEqual({ ...refusal.actual, message: refusal.message }, { cause: 'another refusal', calls: [], answered: null,
+    message: `${malformed.terminal}/${malformed.id}: no such waiting ask: ask.json records why its repository was not read as no text` });
 });
 
 // new behaviour (card #393, claim J): the panel sends the line it drew, so the pick is bound to that exact question.
