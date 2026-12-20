@@ -5701,7 +5701,7 @@ test('waiting menus the queue cannot print are a problem line, and the blocked s
   assert.ok(strings(failed.render()).includes('Waiting menus unread: no home'), 'a failed run names its cause');
 });
 
-// existing behaviour (card #540, claim S4): a waiting menu whose `approvals` is not an object of string-or-null verdicts is unreadable where the
+// new behaviour (card #540, claim S4): a waiting menu whose `approvals` is not an object of string-or-null verdicts is unreadable where the
 // panel reads it, from `menus` and from the saved queue, and one whose verdicts are a null and a string is read.
 test('ANTI-REGRESSION: the panel reads a waiting menu whose approval verdicts are malformed as menus it cannot read', async () => {
   const unread = 'Waiting menus unread: the queue printed no list of waiting menus';
@@ -19582,6 +19582,7 @@ const UNRECORDABLE = {
   multiSelect: 'the approval question allows more than one pick',
   unread: (cause) => `the job's repository could not be read, so the approval has nowhere to be recorded: ${cause}`,
   unreadCredential: "the job's repository could not be read, so the approval has nowhere to be recorded; its recorded cause looks like it holds a credential, so it is not shown",
+  worktreeCredential: "the job's worktree could not be checked; its cause looks like it holds a credential, so it is not shown",
   crlf: 'the approval line ends in a Windows line break (CRLF)',
   lineBreak: 'the question ends with a line break after its approval line',
   noLine: 'the question\'s last line is not an "Approval covers card ..." line',
@@ -19765,11 +19766,11 @@ test("ANTI-REGRESSION: the owner's one pick to defer records the approval for th
 test("the queue's child environment drops git, GitHub, run-mark, Fabraik and Herdr terminal variables and keeps the rest", () => {
   const childEnvironment = /** @type {(env: Record<string, string>, platform: string) => Record<string, string>} */ (/** @type {unknown} */ (queueExports.childEnvironment));
   assert.equal(typeof childEnvironment, 'function', 'queue.mjs exports childEnvironment');
-  const env = { GIT_DIR: '/x', GIT_WORK_TREE: '/y', GH_TOKEN: 't', GH_REPO: 'o/r', PRE_APPROVED_RUN_REPO: 'R_x', PRE_APPROVED_RUN_CARD: '1', FABRAIK_WORKFLOW_ROOT: '/x',
+  const env = { GIT_DIR: '/x', GIT_WORK_TREE: '/y', GH_TOKEN: 't', GITHUB_TOKEN: 't2', GITHUB_ENTERPRISE_TOKEN: 't3', GH_REPO: 'o/r', PRE_APPROVED_RUN_REPO: 'R_x', PRE_APPROVED_RUN_CARD: '1', FABRAIK_WORKFLOW_ROOT: '/x',
     FABRAIK_QUEUE_NOTIFICATIONS: 'on', HC_TERMINAL_ID: 't1', HOME: '/home/a', PATH: '/bin', GITHUB_ACTIONS: 'true', GHOST: '1', HC_OTHER: '1', NOT_GIT_DIR: '1' };
   assert.deepEqual(childEnvironment(env, 'linux'), { HOME: '/home/a', PATH: '/bin', GITHUB_ACTIONS: 'true', GHOST: '1', HC_OTHER: '1', NOT_GIT_DIR: '1' });
   // Windows names are case-insensitive, so a lowercase spelling goes too; elsewhere it is another variable.
-  const lower = { git_dir: '/x', gh_repo: 'o/r', hc_terminal_id: 't1', fabraik_x: '1', Path: 'C:\\bin' };
+  const lower = { git_dir: '/x', gh_repo: 'o/r', github_token: 't2', hc_terminal_id: 't1', fabraik_x: '1', Path: 'C:\\bin' };
   assert.deepEqual(childEnvironment(lower, 'win32'), { Path: 'C:\\bin' });
   assert.deepEqual(childEnvironment(lower, 'linux'), lower);
 });
@@ -19779,7 +19780,7 @@ test('ANTI-REGRESSION: an approval write runs its git and writer under no inheri
   const fx = approvalFixture(t);
   const ask = askApproval(fx, approvalQuestion('deferral', deferralLine()));
   const body = approvalRecord(ask, DEFER_LABEL, 'coordinator');
-  const inherited = { GIT_DIR: join(fx.base, 'no-such-git-dir'), GH_REPO: 'other/repo', PRE_APPROVED_RUN_REPO: 'R_x', FABRAIK_WORKFLOW_ROOT: '/x', HC_TERMINAL_ID: 't9', STANDIN_KEEP: '1' };
+  const inherited = { GIT_DIR: join(fx.base, 'no-such-git-dir'), GH_REPO: 'other/repo', GITHUB_TOKEN: 'x', GITHUB_ENTERPRISE_TOKEN: 'y', PRE_APPROVED_RUN_REPO: 'R_x', FABRAIK_WORKFLOW_ROOT: '/x', HC_TERMINAL_ID: 't9', STANDIN_KEEP: '1' };
   const done = approvalCommand(fx, ask, { record: body, env: { ...inherited, STANDIN_PROBE: Object.keys(inherited).join(',') } });
   assert.deepEqual({ status: done.status, answered: readAnswer(ask), log: writerCalls(fx.log) }, {
     status: 0, answered: body, log: [{ argv: deferralCall(fx.link).args, script: join(fx.link, 'scripts', 'owner-queue.mjs'), answered: false, seen: ['STANDIN_KEEP'] }],
@@ -20063,6 +20064,105 @@ test('ANTI-REGRESSION: each waiting menu item carries the recordability answer-m
     message: `${malformed.terminal}/${malformed.id}: no such waiting ask: ask.json records why its repository was not read as no text` });
 });
 
+// new behaviour (card #540, review repair R2): a checkout diagnostic that looks like it holds a credential is withheld whole, as a
+// recorded repository cause is (owner decision O2), so neither the menus output nor an answer-menu refusal carries it.
+test('ANTI-REGRESSION: a checkout diagnostic that looks like it holds a credential reaches no menus output or answer-menu refusal', async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const SECRET = 's3cretvalue';
+  const question = approvalQuestion('deferral', deferralLine());
+  const unreadCause = `the folder /x/token=${SECRET} is no git checkout`;
+  const rows = /** @type {[string, ReturnType<typeof askApproval>, string][]} */ ([
+    ['a worktree whose name looks like a credential', askApproval(fx, question, { worktree: join(fx.base, `token=${SECRET}`) }), UNRECORDABLE.worktreeCredential],
+    ['a repository cause that looks like a credential', askApproval(fx, question, { repository: undefined, repositoryUnread: unreadCause }), UNRECORDABLE.unreadCredential],
+  ]);
+  const listed = spawnSync(process.execPath, [QUEUE, 'menus', blockedAt(...rows.map(([, asked]) => asked.terminal)), '--home', fx.home], { encoding: 'utf8' });
+  assert.equal(listed.status, 0, listed.stderr);
+  const printed = JSON.parse(listed.stdout);
+  assert.deepEqual(Object.fromEntries(rows.map(([name, asked]) => [name, menuItem(printed, asked.id)?.approvals])),
+    Object.fromEntries(rows.map(([name, , verdict]) => [name, { [DEFER_LABEL]: verdict }])), `the menus: ${listed.stdout}`);
+  assert.equal(menuItem(printed, rows[1][1].id)?.repositoryUnread, 'its recorded cause looks like it holds a credential, so it is not shown');
+  assert.equal(`${listed.stdout}${listed.stderr}`.includes(SECRET), false, 'the menus output holds no secret');
+
+  const refusals = [];
+  for (const [name, asked, verdict] of rows) {
+    const { actual, message } = await pickApproval(asked);
+    refusals.push(message);
+    assert.deepEqual({ ...actual, refusal: refusalText(message) }, { cause: 'another refusal', calls: [], answered: null, refusal: verdict }, name);
+  }
+  assert.equal(refusals.some((message) => message.includes(SECRET)), false, 'no refusal holds the secret');
+});
+
+// A stand-in `git` first on the child's PATH: it appends one JSON line per call, its argv and whether the cache write lock exists at
+// that moment, to a log, then runs the real git with the same argv and streams. Returns the PATH to run under and the calls so far.
+function gitSpy(t, fx) {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const folder = temporaryFolder(t, 'herdr-queue-git-');
+  const log = join(folder, 'git-log.jsonl');
+  const lock = join(fx.home, 'fabraik-queue', 'write.lock');
+  writeFileSync(join(folder, 'git'), [
+    '#!/usr/bin/env node',
+    "const { appendFileSync, existsSync } = require('node:fs');",
+    "const { spawnSync } = require('node:child_process');",
+    `appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), locked: existsSync(${JSON.stringify(lock)}) }) + '\\n');`,
+    `const result = spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { stdio: 'inherit' });`,
+    'process.exit(result.status ?? 1);',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return { path: `${folder}${delimiter}${process.env.PATH}`,
+    calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []) };
+}
+
+// new behaviour (card #540, review repair R3): the approval git reads of a waiting menu run before the cache write lock is taken, so a
+// slow git never holds the lock (the lock contract above `clearDigest`).
+test("ANTI-REGRESSION: a refresh runs a waiting approval's git reads before it takes the cache write lock", {
+  skip: process.platform === 'win32' && 'the stand-in git is a shebang script',
+}, async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const ask = askApproval(fx, approvalQuestion('deferral', deferralLine()));
+  const spy = gitSpy(t, fx);
+  const path = process.env.PATH;
+  process.env.PATH = spy.path;
+  t.after(() => { process.env.PATH = path; });
+  await refresh({ home: fx.home, runCollector: () => collectorDocument(), terminals: blockedAt(ask.terminal) });
+  process.env.PATH = path;
+  const saved = JSON.parse(readFileSync(join(fx.home, 'fabraik-queue', 'queue.json'), 'utf8'));
+  assert.deepEqual(menuItem(saved, ask.id)?.approvals, { [DEFER_LABEL]: null }, 'the saved menu item holds the verdict');
+  const calls = spy.calls();
+  assert.ok(calls.some(({ argv }) => argv.includes('worktree') && argv.includes('list')), `the approval read listed the worktrees: ${JSON.stringify(calls)}`);
+  assert.deepEqual(calls.filter(({ locked }) => locked), [], 'no git call ran while the lock was held');
+});
+
+// new behaviour (card #540, review repair R4): a menus read runs the approval checks only for an ask the owner can still answer, so a
+// delivered or dead ask costs no git call and carries no verdicts.
+test('ANTI-REGRESSION: a menus read checks recordability only for an ask the owner can still answer', {
+  skip: process.platform === 'win32' && 'the stand-in git is a shebang script',
+}, (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const question = approvalQuestion('deferral', deferralLine());
+  const delivered = askApproval(fx, question);
+  writeFileSync(join(delivered.folder, 'end.json'), JSON.stringify(DELIVERED));
+  const dead = askApproval(fx, question, { pid: GONE_PID });
+  const spy = gitSpy(t, fx);
+  const menus = (...asks) => {
+    const read = spawnSync(process.execPath, [QUEUE, 'menus', blockedAt(...asks.map(({ terminal: name }) => name)), '--home', fx.home],
+      { encoding: 'utf8', env: commandEnv({ PATH: spy.path }) });
+    assert.equal(read.status, 0, read.stderr);
+    return JSON.parse(read.stdout);
+  };
+
+  const printed = menus(delivered, dead);
+  assert.deepEqual({ delivered: menuItem(printed, delivered.id)?.delivery, hasApprovals: Object.hasOwn(menuItem(printed, delivered.id) ?? {}, 'approvals'), dead: menuItem(printed, dead.id) },
+    { delivered: 'delivered', hasApprovals: false, dead: undefined });
+  assert.deepEqual(spy.calls(), [], 'no git call ran for a delivered or dead ask');
+
+  const waiting = askApproval(fx, question);
+  assert.deepEqual(menuItem(menus(delivered, dead, waiting), waiting.id)?.approvals, { [DEFER_LABEL]: null }, 'a waiting ask carries its verdict');
+  assert.notDeepEqual(spy.calls(), [], 'the stand-in git ran for the waiting ask');
+});
+
 // Card #540, claim S4. The panel draws each approving choice from the queue's verdict `approvals[label]`: a string refuses it, null
 // records it, and a missing entry is read as a refusal.
 const PARK = 'Park the card';
@@ -20112,29 +20212,28 @@ test('ANTI-REGRESSION: the panel draws an approval the queue cannot record off, 
   }
 });
 
-// new behaviour (card #540, claim S4): a grouped question's toggle for a refused approval is drawn off and its pick, kept in a draft across a
-// read, is dropped from the answer, while the other questions still send.
-test("ANTI-REGRESSION: a grouped question's refused approval toggle is off and never sent, and its other answers still send", async () => {
+// existing behaviour (card #540, review repair R5): the grouped send already requires every question; the refused toggle is S4's
+test("ANTI-REGRESSION: a grouped question's refused approval toggle is off, and its answers send only once every question has one", async () => {
   const deferral = approvalQuestion('deferral', deferralLine());
   const cause = 'the approval is asked with 2 questions; it must be asked alone';
-  const ask = (approvals) => waitingMenu(1, { questions: [deferral, COLOUR], approvals });
-  let now = ask({ [DEFER_LABEL]: null });
-  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [now], problems: [] }) });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)],
+    printed: () => ({ items: [waitingMenu(1, { questions: [deferral, COLOUR], approvals: { [DEFER_LABEL]: cause } })], problems: [] }) });
   const toggle = (label) => nodesOf(host.render(), 'toggle').find((found) => labelOf(found) === `${label} for card 5`);
   const pick = (label) => host.task((cx) => called(toggle(label), 'on_change').at(-1)[0](true, cx));
-  await pick(DEFER_LABEL);
-  await pick('Blue');
-  now = ask({ [DEFER_LABEL]: cause });
-  await host.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/ask.json`]);
-  const tree = host.render();
+  const sendControl = () => named(host.render(), 'Send answers');
   assert.ok(isDisabled(toggle(DEFER_LABEL)), 'the refused approval toggle is drawn off');
   assert.ok(!isDisabled(toggle('Blue')), 'the other answer stays on');
-  assert.deepEqual(strings(tree).filter((text) => text.startsWith(CANNOT_RECORD)), [`${CANNOT_RECORD}${cause}`], 'one line names the cause');
-  await host.click(named(tree, 'Send answers'));
+  assert.deepEqual(strings(host.render()).filter((text) => text.startsWith(CANNOT_RECORD)), [`${CANNOT_RECORD}${cause}`], 'one line names the cause');
+  await pick('Blue');
+  assert.ok(isDisabled(sendControl()), 'Send answers is drawn off while a question has no answer');
+  await host.click(sendControl());
+  assert.deepEqual(answerMenus(host), [], 'a press on it sends nothing');
+  await pick(PARK);
+  await host.click(sendControl());
   const sent = answerMenus(host);
   assert.equal(sent.length, 1, 'one send');
-  assert.deepEqual(JSON.parse(sent[0].args[5]), { format: 1, askId: menuAskId(1), by: 'panel', answers: { [COLOUR.question]: { choices: ['Blue'] } } },
-    'the answer holds only Blue, never the refused approval');
+  assert.deepEqual(JSON.parse(sent[0].args[5]), { format: 1, askId: menuAskId(1), by: 'panel',
+    answers: { [deferral.question]: { choices: [PARK] }, [COLOUR.question]: { choices: ['Blue'] } } }, 'the answer holds every question');
 });
 
 // new behaviour (card #540, claim S4): each of the three approval choices is the preferred one of a Claude Code job's question.
