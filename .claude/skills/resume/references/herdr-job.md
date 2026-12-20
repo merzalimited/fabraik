@@ -219,8 +219,8 @@ fallback](review-routes.md#owner-approved-primary-fallback), which also governs 
 [review-routes.md](review-routes.md#repair-stop) lets the owner defer, the testing gaps of a review that defers
 nothing, or a settings change past Tier 2, needs his approving pick, as [A Herdr job](owner-answer.md#a-herdr-job)
 gives. The job holds no reservation while it waits. The direct route covers none of them, since each approval is a
-status on a pushed commit. Every Herdr merge of a body that defers nothing needs a valid Review block: one plain review
-line, first in its section, outside any collapsed block, with `rounds` at least 1 and `deferred` 0. Testing gaps also need both labels, no blank disclosure, no fallback or add-on owner skip line, and no HTML but whole `<details>`, `</details>` and plain `<summary>` lines before a blank line or tag, no `## ` line in a block; else clear the gaps or the owner merges by hand.
+status on a pushed commit. Every Herdr merge of a body that defers nothing needs its raw `Review:`, `Failed:` and
+`Untested:` lines, at every line break, fences and comments included, to equal the guard's reading, with one valid review line deferring nothing; the guard names a differing line to rewrite. Testing gaps also need that line first in its section, both labels, no blank disclosure, no line carrying a fallback or owner skip; else clear the gaps or the owner merges by hand.
 
 1. Settle every other finding and check, and file each follow-up card. Run the
    [route verdict](#choose-the-delivery-route). On `reserved`, hold no reservation, fetch and rebase now, and carry or
