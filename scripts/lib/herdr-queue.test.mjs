@@ -19869,7 +19869,7 @@ test("ANTI-REGRESSION: the owner's pick to accept testing gaps records only the 
 
   // The panel's click sends the whole drawn question beside the last line.
   await t.test('the panel sends the whole drawn question as --shown beside --covers', async () => {
-    const item = waitingMenu(7, { questions: [question] });
+    const item = waitingMenu(7, { questions: [question], approvals: { [GAPS_LABEL]: null } });
     const host = await itemScene([item]);
     await selectCard(host, item.key);
     await host.click(named(host.render(), `${GAPS_LABEL} for card 5`));
@@ -20010,29 +20010,122 @@ test('ANTI-REGRESSION: each waiting menu item carries the recordability answer-m
     message: `${malformed.terminal}/${malformed.id}: no such waiting ask: ask.json records why its repository was not read as no text` });
 });
 
+// Card #540, claim S4. The panel draws each approving choice from the queue's verdict `approvals[label]`: a string refuses it, null
+// records it, and a missing entry is read as a refusal.
+const PARK = 'Park the card';
+const CANNOT_RECORD = 'This approval cannot be recorded: ';
+const NO_VERDICT_CAUSE = 'the queue did not say whether it can record this approval';
+const parkFirst = (question) => ({ ...question, options: [...question.options.filter(({ label }) => label === PARK), ...question.options.filter(({ label }) => label !== PARK)] });
+const isSolidButton = (button) => called(button, 'bg').some(([role]) => role === 'solid');
+const isPreferredTile = (tile) => called(tile, 'border_color').at(-1)?.[0] === 'ansi5';
+const answerMenus = (host) => ran(host).filter(({ args }) => args[1] === 'answer-menu');
+// The item drawn in Decisions with its card selected and in the Inbox, each with how that view shows a preferred choice.
+async function approvalViews(item) {
+  const decisions = await selectedScene([item], item.key);
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [item], problems: [] }) });
+  return [{ view: 'Decisions', host: decisions, preferred: isSolidButton }, { view: 'the Inbox', host: inbox, preferred: isPreferredTile }];
+}
+
+// new behaviour (card #540, claim S4): the panel never offers a pick the queue cannot record, and says why.
+test('ANTI-REGRESSION: the panel draws an approval the queue cannot record off, with its cause, in Decisions and the Inbox', async () => {
+  const unread = "the job's repository could not be read, so the approval has nowhere to be recorded: the job folder is no git checkout";
+  const question = parkFirst(approvalQuestion('deferral', deferralLine()));
+  const approval = `${DEFER_LABEL} for card 5`;
+  const refused = /** @type {[string, object, string][]} */ ([
+    ['a refusal', { approvals: { [DEFER_LABEL]: unread }, repository: undefined, repositoryUnread: 'the job folder is no git checkout' }, `${CANNOT_RECORD}${unread}`],
+    ['a missing entry', { approvals: {} }, `${CANNOT_RECORD}${NO_VERDICT_CAUSE}`],
+    ['no verdicts at all', {}, `${CANNOT_RECORD}${NO_VERDICT_CAUSE}`],
+  ]);
+  for (const [why, fields, line] of refused) {
+    for (const { view, host, preferred } of await approvalViews(waitingMenu(1, { questions: [question], ...fields }))) {
+      const tree = host.render();
+      const control = named(tree, approval);
+      assert.ok(isDisabled(control), `${why}, ${view}: the approving choice is drawn off`);
+      assert.ok(!preferred(control), `${why}, ${view}: the approving choice is not the preferred one`);
+      const drawn = strings(tree);
+      assert.deepEqual(drawn.filter((text) => text.startsWith(CANNOT_RECORD)), [line], `${why}, ${view}: one line names the cause`);
+      assert.ok(drawn.indexOf('Other answer for card 5') > drawn.indexOf(line) && drawn.indexOf(line) >= 0, `${why}, ${view}: the line comes first in the footer`);
+      for (const other of [PARK, 'Run one more pass']) assert.ok(!preferred(named(tree, `${other} for card 5`)), `${why}, ${view}: ${other} is not promoted`);
+      await host.click(control);
+      assert.deepEqual(answerMenus(host), [], `${why}, ${view}: a press on it sends nothing`);
+    }
+  }
+  for (const { view, host, preferred } of await approvalViews(waitingMenu(1, { questions: [question], approvals: { [DEFER_LABEL]: null } }))) {
+    const tree = host.render();
+    const control = named(tree, approval);
+    assert.ok(!isDisabled(control) && preferred(control), `a recordable approval, ${view}: the approving choice is on and preferred`);
+    assert.ok(!preferred(named(tree, `${PARK} for card 5`)), `a recordable approval, ${view}: ${PARK} is not preferred`);
+    assert.deepEqual(strings(tree).filter((text) => text.startsWith(CANNOT_RECORD)), [], `a recordable approval, ${view}: no cause line`);
+  }
+});
+
+// new behaviour (card #540, claim S4): a grouped question's toggle for a refused approval is drawn off and its pick, kept in a draft across a
+// read, is dropped from the answer, while the other questions still send.
+test("ANTI-REGRESSION: a grouped question's refused approval toggle is off and never sent, and its other answers still send", async () => {
+  const deferral = approvalQuestion('deferral', deferralLine());
+  const cause = 'the approval is asked with 2 questions; it must be asked alone';
+  const ask = (approvals) => waitingMenu(1, { questions: [deferral, COLOUR], approvals });
+  let now = ask({ [DEFER_LABEL]: null });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [now], problems: [] }) });
+  const toggle = (label) => nodesOf(host.render(), 'toggle').find((found) => labelOf(found) === `${label} for card 5`);
+  const pick = (label) => host.task((cx) => called(toggle(label), 'on_change').at(-1)[0](true, cx));
+  await pick(DEFER_LABEL);
+  await pick('Blue');
+  now = ask({ [DEFER_LABEL]: cause });
+  await host.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/ask.json`]);
+  const tree = host.render();
+  assert.ok(isDisabled(toggle(DEFER_LABEL)), 'the refused approval toggle is drawn off');
+  assert.ok(!isDisabled(toggle('Blue')), 'the other answer stays on');
+  assert.deepEqual(strings(tree).filter((text) => text.startsWith(CANNOT_RECORD)), [`${CANNOT_RECORD}${cause}`], 'one line names the cause');
+  await host.click(named(tree, 'Send answers'));
+  const sent = answerMenus(host);
+  assert.equal(sent.length, 1, 'one send');
+  assert.deepEqual(JSON.parse(sent[0].args[5]), { format: 1, askId: menuAskId(1), by: 'panel', answers: { [COLOUR.question]: { choices: ['Blue'] } } },
+    'the answer holds only Blue, never the refused approval');
+});
+
+// new behaviour (card #540, claim S4): each of the three approval choices is the preferred one of a Claude Code job's question.
+test("the panel prefers each approval choice of a Claude Code job's question", async () => {
+  const rows = /** @type {[string, object][]} */ ([
+    [DEFER_LABEL, approvalQuestion('deferral', deferralLine())],
+    [GAPS_LABEL, gapsQuestion()],
+    [SETTINGS_LABEL, approvalQuestion('settings', settingsLine())],
+  ]);
+  for (const [label, question] of rows) {
+    for (const { view, host, preferred } of await approvalViews(waitingMenu(1, { questions: [parkFirst(question)], approvals: { [label]: null } }))) {
+      const tree = host.render();
+      assert.ok(preferred(named(tree, `${label} for card 5`)), `${label}, ${view}: the approval is the preferred choice`);
+      assert.ok(!preferred(named(tree, `${PARK} for card 5`)), `${label}, ${view}: ${PARK} is not`);
+    }
+  }
+});
+
 // new behaviour (card #393, claim J): the panel sends the line it drew, so the pick is bound to that exact question.
 test('ANTI-REGRESSION: the panel sends an approval pick with the line it drew', async () => {
   const deferral = approvalQuestion('deferral', deferralLine());
   const settings = approvalQuestion('settings', settingsLine());
   const colour = { question: 'Which colour do you pick?', header: 'Colour', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] };
   const unlined = approvalQuestion('deferral', 'Merge and defer these findings?');
+  // The last field is whether the control is drawn off, which is where the queue's verdict on the pick is a refusal.
   const cases = [
-    ['a Codex deferral', waitingMenu(1, { toolName: 'request_user_input', role: 'job', questions: [{ id: 'approval', ...deferral }] }), DEFER_LABEL, 'approval', deferral],
-    ['a Claude Code deferral', waitingMenu(2, { questions: [deferral] }), DEFER_LABEL, deferral.question, deferral],
-    ['a Claude Code deferral, another option', waitingMenu(3, { questions: [deferral] }), 'Park the card', deferral.question, deferral],
-    ['a settings item', waitingMenu(4, { questions: [settings] }), SETTINGS_LABEL, settings.question, settings],
-    ['a deferral question whose last line is no approval line', waitingMenu(5, { questions: [unlined] }), DEFER_LABEL, unlined.question, undefined],
-    ['an ordinary question', waitingMenu(6, { questions: [colour] }), 'Blue', colour.question, undefined],
+    ['a Codex deferral', waitingMenu(1, { toolName: 'request_user_input', role: 'job', questions: [{ id: 'approval', ...deferral }], approvals: { [DEFER_LABEL]: null } }), DEFER_LABEL, 'approval', deferral, false],
+    ['a Claude Code deferral', waitingMenu(2, { questions: [deferral], approvals: { [DEFER_LABEL]: null } }), DEFER_LABEL, deferral.question, deferral, false],
+    ['a Claude Code deferral, another option', waitingMenu(3, { questions: [deferral], approvals: { [DEFER_LABEL]: null } }), 'Park the card', deferral.question, deferral, false],
+    ['a settings item', waitingMenu(4, { questions: [settings], approvals: { [SETTINGS_LABEL]: null } }), SETTINGS_LABEL, settings.question, settings, false],
+    ['a deferral question whose last line is no approval line', waitingMenu(5, { questions: [unlined], approvals: { [DEFER_LABEL]: UNRECORDABLE.noLine } }), DEFER_LABEL, unlined.question, undefined, true],
+    ['an ordinary question', waitingMenu(6, { questions: [colour] }), 'Blue', colour.question, undefined, false],
   ];
   const actual = {};
   const expected = {};
-  for (const [name, item, label, key, line] of cases) {
+  for (const [name, item, label, key, line, off] of cases) {
     const host = await itemScene([item]);
     await selectCard(host, item.key);
-    await host.click(named(host.render(), `${label} for card 5`));
+    const control = named(host.render(), `${label} for card 5`);
+    assert.equal(isDisabled(control), off, `${name}: the control is drawn ${off ? 'off' : 'on'}`);
+    await host.click(control);
     actual[name] = ran(host).filter(({ args }) => args[1] === 'answer-menu');
     const record = { format: 1, askId: item.askId, by: 'panel', answers: { [key]: { choices: [label] } } };
-    expected[name] = [queueCall('answer-menu', item.terminal, item.askId, '--answer', JSON.stringify(record), ...(line === undefined ? [] : [`--covers=${lastLineOf(line)}`]))];
+    expected[name] = off ? [] : [queueCall('answer-menu', item.terminal, item.askId, '--answer', JSON.stringify(record), ...(line === undefined ? [] : [`--covers=${lastLineOf(line)}`]))];
   }
   assert.deepEqual(actual, expected);
 });
