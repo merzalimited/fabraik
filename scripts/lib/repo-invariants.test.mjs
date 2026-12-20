@@ -365,9 +365,9 @@ test('ANTI-REGRESSION: built-in Jira provider names do not relax shared-file nam
 });
 
 function productScanLine(path, line) {
-  // The supabase test db command, touching no letter or digit of any script, `_`, `\`, `/`, `.` or `-` on either side,
-  // is a supported runner; every other spelling of the name stays refused.
-  line = line.replace(/(?<![\p{L}\p{N}_\\/.-])supabase test db(?![\p{L}\p{N}_\\/.-])/gu, '');
+  // The supabase test db command, touching no letter, digit or combining mark of any script, `_`, `\`, `/`, `.` or `-`
+  // on either side, is a supported runner; every other spelling of the name stays refused.
+  line = line.replace(/(?<![\p{L}\p{N}\p{M}_\\/.-])supabase test db(?![\p{L}\p{N}\p{M}_\\/.-])/gu, '');
   // An integrity digest in the site lockfile is base64 that may spell any token by chance.
   if (path === 'docs-site/package-lock.json') {
     return line.replace(/^(\s*"integrity": "sha512-)[A-Za-z0-9+/]+={0,2}(",?\s*)$/, '$1$2');
