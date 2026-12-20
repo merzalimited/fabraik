@@ -2751,16 +2751,8 @@ test('run-log --timeout signals no process by the ID of a pgTAP command that alr
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   const childPid = join(dir, 'child.pid');
-  const holderPid = join(dir, 'holder.pid');
-  // The command records its own ID, starts a holder of its standard output and exits at once.
-  writeFileSync(join(bin, PGTAP_WORDS[0]), `#!/bin/sh\necho $$ > ${JSON.stringify(childPid)}\nsleep 30 &\necho $! > ${JSON.stringify(holderPid)}\nexit 0\n`, { mode: 0o755 });
-  t.after(() => {
-    try {
-      process.kill(Number(readFileSync(holderPid, 'utf8')), 'SIGKILL');
-    } catch {
-      // The holder never started, or run-log's cleanup ended it.
-    }
-  });
+  // The command records its own ID, starts a holder of its standard output that exits by itself after 3 seconds, and exits at once.
+  writeFileSync(join(bin, PGTAP_WORDS[0]), `#!/bin/sh\necho $$ > ${JSON.stringify(childPid)}\nsleep 3 &\nexit 0\n`, { mode: 0o755 });
   const kills = join(dir, 'kills.txt');
   const preload = join(dir, 'record-kills.mjs');
   writeFileSync(preload, [

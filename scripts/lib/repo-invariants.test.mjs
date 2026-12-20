@@ -421,6 +421,9 @@ test('the name scan admits the supabase test db command and no other spelling of
     'C:\\work\\supabase test db\\x.sql',
     'ésupabase test db',
     'supabase test dbé',
+    // new behaviour: a combining mark touching the phrase renders as part of the adjacent character, so it is not the command.
+    'supabase test db\u0301.sql',
+    ' \u0301supabase test db',
   ]) {
     assert.equal(hit(path, line), true, `${line} still names the product`);
   }
