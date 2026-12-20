@@ -365,6 +365,9 @@ test('ANTI-REGRESSION: built-in Jira provider names do not relax shared-file nam
 });
 
 function productScanLine(path, line) {
+  // The supabase test db command, touching no letter, digit or combining mark of any script, `_`, `\`, `/`, `.` or `-`
+  // on either side, is a supported runner; every other spelling of the name stays refused.
+  line = line.replace(/(?<![\p{L}\p{N}\p{M}_\\/.-])supabase test db(?![\p{L}\p{N}\p{M}_\\/.-])/gu, '');
   // An integrity digest in the site lockfile is base64 that may spell any token by chance.
   if (path === 'docs-site/package-lock.json') {
     return line.replace(/^(\s*"integrity": "sha512-)[A-Za-z0-9+/]+={0,2}(",?\s*)$/, '$1$2');
@@ -388,6 +391,42 @@ test('the name scan admits Cloudflare in no shared file, and an integrity digest
   assert.equal(hit('docs-site/package-lock.json', digest), false, 'the site lockfile may hold an integrity digest');
   assert.equal(hit('docs-site/package.json', digest), true, 'another path may not hold an integrity digest');
   assert.equal(hit('docs-site/package-lock.json', '      "description": "Published to Cloudflare",'), true, 'a prose line in the lockfile is scanned');
+});
+
+// Mutation: admit the phrase in any case, beside a path or word character, or admit the bare token, and this goes red.
+// new behaviour
+test('the name scan admits the supabase test db command and no other spelling of the product name', () => {
+  const hit = (path, line) => PRODUCT_TOKENS.some((token) => productScanLine(path, line).toLowerCase().includes(token.toLowerCase()));
+  const path = 'scripts/run-log.mjs';
+  for (const line of [
+    'or exactly npx supabase test db or supabase test db, the test file and --debug',
+    '`npx supabase test db tests/receipt_test.sql --debug`',
+    'run `supabase test db`',
+    'npx supabase test db',
+  ]) {
+    assert.equal(hit(path, line), false, `${line}: the command phrase is admitted`);
+  }
+  for (const line of [
+    'Captured from Supabase CLI 3.7.0',
+    'Supabase test db',
+    'SUPABASE TEST DB',
+    'supabase/tests/receipt_test.sql',
+    "['npx', 'supabase', 'test', 'db']",
+    'supabase test db against Supabase',
+    // new behaviour: the phrase touched by a path or word character on either side is not the command.
+    'docs/supabase test db.md',
+    'supabase test dba',
+    'xsupabase test db',
+    // new behaviour: a Windows path separator or a letter of any script touching the phrase is not the command either.
+    'C:\\work\\supabase test db\\x.sql',
+    'ésupabase test db',
+    'supabase test dbé',
+    // new behaviour: a combining mark touching the phrase renders as part of the adjacent character, so it is not the command.
+    'supabase test db\u0301.sql',
+    ' \u0301supabase test db',
+  ]) {
+    assert.equal(hit(path, line), true, `${line} still names the product`);
+  }
 });
 
 test('shared workflow files exclude the listed product-specific terms', () => {

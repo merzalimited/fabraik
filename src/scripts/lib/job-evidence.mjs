@@ -1485,8 +1485,8 @@ function readDeclaration(evidence, cwd) {
  * The owed fields of one mutation triplet, as [field, reason] pairs, and whether its test selection went unchecked.
  * An out-of-order triplet reports only its order, since the other fields compare the wrong receipts.
  * @param {string} test @param {ReceiptEntry} pass @param {ReceiptEntry} red @param {ReceiptEntry} restored
- * `redUnchecked` is set when the red run recorded only a nested failure sharing the declared test's leaf name. A Vitest
- * or Playwright triplet is checked by the `exact` selection run-log recorded instead: each receipt must carry one, red
+ * `redUnchecked` is set when the red run recorded only a nested failure sharing the declared test's leaf name. A Vitest,
+ * Playwright or pgTAP triplet is checked by the `exact` selection run-log recorded instead: each receipt must carry one, red
  * and restored the pass run's whole tuple, naming the declared test, so neither flag is set for it.
  * @returns {{ problems: [string, string][], unchecked: boolean, redUnchecked: boolean }}
  */
@@ -1516,8 +1516,12 @@ function mutationProblems(test, pass, red, restored) {
   const single = runner !== undefined;
   if (single) {
     const exactOf = (receipt) => (isRecord(receipt.tests) && Array.isArray(receipt.tests.exact) ? receipt.tests.exact : null);
-    // The file of an `exact` selection, with its project id when Playwright recorded one.
-    const fileOf = (exact) => (exact[4] === undefined ? exact[0] : `${exact[0]} (project ${exact[4]})`);
+    // The file of an `exact` selection, with its assertion number and plan for pgTAP, whose `exact` alone has six
+    // fields, or its project id when Playwright recorded one.
+    const fileOf = (exact) => {
+      if (exact.length === 6) return `${exact[0]} (assertion ${exact[4]} of ${exact[5]})`;
+      return exact[4] === undefined ? exact[0] : `${exact[0]} (project ${exact[4]})`;
+    };
     const passExact = exactOf(pass);
     for (const [name, receipt] of /** @type {const} */ ([['pass', pass], ['red', red], ['restored', restored]])) {
       const exact = exactOf(receipt);

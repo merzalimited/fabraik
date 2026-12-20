@@ -3021,6 +3021,184 @@ test('pre-review refuses a Playwright mutation whose receipts did not record a c
   assert.ok(malformed.stderr.includes(`malformed receipt at line ${red + 1}`), malformed.stderr);
 });
 
+// Fixtures for a pgTAP mutation: run-log's `main` writes each receipt in a `makeGitFixture` repository, with real Git and
+// a `supabase test db` child whose standard output is a capture.
+const PGTAP_TITLE = 'add_one adds one';
+const PGTAP_WORDS = 'supabase test db'.split(' ');
+const PGTAP_FILE = 'tests/receipt_test.sql';
+const PGTAP_COMMAND = ['npx', ...PGTAP_WORDS, PGTAP_FILE, '--debug'];
+// Captured from `supabase test db <file> --debug`, command line 3.7.0 with pg_prove 3.36, the test file's path written {{P}}: a copy of run-log.test.mjs's
+// captures, since a test file cannot be imported without running its tests. PGTAP_PASSED exited 0; PGTAP_FAILED,
+// assertion 2 failing, PGTAP_TWO_FAILED, assertions 2 and 3 failing, and PGTAP_OTHER_FAILED, assertion 3 failing alone,
+// exited 1.
+const PGTAP_PASSED = [
+  '{{P}} .. ',
+  '1..3',
+  'ok 1 - the database answers',
+  'ok 2 - add_one adds one',
+  'ok 3 - add_one reaches forty-two',
+  'ok',
+  'All tests successful.',
+  'Files=1, Tests=3,  0 wallclock secs ( 0.00 usr +  0.00 sys =  0.00 CPU)',
+  'Result: PASS',
+  '',
+].join('\n');
+const PGTAP_FAILED = [
+  '{{P}} .. ',
+  '1..3',
+  'ok 1 - the database answers',
+  'not ok 2 - add_one adds one',
+  '# Failed test 2: "add_one adds one"',
+  '#         have: 3',
+  '#         want: 2',
+  'ok 3 - add_one reaches forty-two',
+  '# Looks like you failed 1 test of 3',
+  'Failed 1/3 subtests ',
+  '',
+  'Test Summary Report',
+  '-------------------',
+  '{{P}} (Wstat: 0 Tests: 3 Failed: 1)',
+  '  Failed test:  2',
+  'Files=1, Tests=3,  0 wallclock secs ( 0.01 usr +  0.00 sys =  0.01 CPU)',
+  'Result: FAIL',
+  '',
+].join('\n');
+const PGTAP_TWO_FAILED = [
+  '{{P}} .. ',
+  '1..3',
+  'ok 1 - the database answers',
+  'not ok 2 - add_one adds one',
+  '# Failed test 2: "add_one adds one"',
+  '#         have: 2',
+  '#         want: 3',
+  'not ok 3 - add_one reaches forty-two',
+  '# Failed test 3: "add_one reaches forty-two"',
+  '#         have: 42',
+  '#         want: 0',
+  '# Looks like you failed 2 tests of 3',
+  'Failed 2/3 subtests ',
+  '',
+  'Test Summary Report',
+  '-------------------',
+  '{{P}} (Wstat: 0 Tests: 3 Failed: 2)',
+  '  Failed tests:  2-3',
+  'Files=1, Tests=3,  0 wallclock secs ( 0.01 usr +  0.00 sys =  0.01 CPU)',
+  'Result: FAIL',
+  '',
+].join('\n');
+const PGTAP_OTHER_FAILED = [
+  '{{P}} .. ',
+  '1..3',
+  'ok 1 - the database answers',
+  'ok 2 - add_one adds one',
+  'not ok 3 - add_one reaches forty-two',
+  '# Failed test 3: "add_one reaches forty-two"',
+  '#         have: 42',
+  '#         want: 0',
+  '# Looks like you failed 1 test of 3',
+  'Failed 1/3 subtests ',
+  '',
+  'Test Summary Report',
+  '-------------------',
+  '{{P}} (Wstat: 0 Tests: 3 Failed: 1)',
+  '  Failed test:  3',
+  'Files=1, Tests=3,  0 wallclock secs ( 0.01 usr +  0.00 sys =  0.01 CPU)',
+  'Result: FAIL',
+  '',
+].join('\n');
+
+// A capture with the test file's resolved path in place of {{P}}, at the header and Wstat lines only; a copy of
+// run-log.test.mjs's helper for the same reason.
+/** @param {string} capture @param {string} path */
+const pgTapOutput = (capture, path) => capture.split('\n').map((line) => /^\{\{P\}\} (?:\.\. |\(Wstat: )/.test(line) ? `${path}${line.slice('{{P}}'.length)}` : line).join('\n');
+
+// new behaviour: three real run-log receipts of one pgTAP assertion prove its mutation, its selection machine-checked.
+test('pre-review proves a mutation from three run-log receipts of a pgTAP command', () => {
+  const name = 'pre-review-pgtap-proven';
+  const fixture = { ...makeGitFixture(name, { mainFiles: { [PGTAP_FILE]: '' } }), evidence: join(scratch, `${name}-evidence.json`) };
+  /** @param {string} label @param {string} capture @param {number} status */
+  const pgTapReceipt = (label, capture, status) => {
+    const spawn = (file, args, options) => {
+      if (file === 'git') return spawnSync(file, args, options);
+      return { status, stdout: Buffer.from(pgTapOutput(capture, join(fixture.dir, PGTAP_FILE))) };
+    };
+    runLog(['--exact-test', PGTAP_TITLE, label, '--', ...PGTAP_COMMAND], { spawnSync: spawn, cwd: fixture.dir, env: RUN_LOG_ENV, platform: 'linux', output: { log: () => {}, error: () => {} } });
+  };
+  pgTapReceipt('pass', PGTAP_PASSED, 0);
+  mutated(fixture, () => pgTapReceipt('red', PGTAP_FAILED, 1));
+  pgTapReceipt('restored', PGTAP_PASSED, 0);
+  // vitestTriplet finds the labelled receipt lines of any runner.
+  const mutation = vitestTriplet(fixture, PGTAP_TITLE);
+  const result = runPreReview(fixture, { tests: [newTest(PGTAP_TITLE)], mutations: [mutation] });
+  const label = `${result.lines.join(' / ')} ${result.stderr}`;
+  assert.equal(result.status, EXIT_OK, label);
+  assert.ok(!result.lines.some((line) => line.endsWith('not machine-checked')), label);
+  assert.ok(result.lines.includes(`mutation "${PGTAP_TITLE}": proven (pass line ${mutation.pass}, red line ${mutation.red}, restored line ${mutation.restored})`), label);
+  assert.equal(result.lines.at(-1), 'pre-review: ready', label);
+});
+
+// new behaviour: a pgTAP triplet whose red run is unread, or selects another assertion, number, plan or file, is not
+// proven, and a pgTAP selection is named with its assertion number and plan.
+test('pre-review refuses a pgTAP mutation whose receipts did not record a checked selection', async (t) => {
+  const OTHER_TITLE = 'add_one reaches forty-two';
+  const OTHER_FILE = 'tests/other_test.sql';
+  /** @param {string} name @param {(receipt: (label: string, capture: string, status: number, title?: string, file?: string) => void) => void} record @param {string} test @param {string[]} expected */
+  const refused = (name, record, test, expected) => {
+    const fixture = { ...makeGitFixture(name, { mainFiles: { [PGTAP_FILE]: '', [OTHER_FILE]: '' } }), evidence: join(scratch, `${name}-evidence.json`) };
+    // A3's receipt writer with the title and test file as parameters.
+    const pgTapReceipt = (label, capture, status, title = PGTAP_TITLE, file = PGTAP_FILE) => {
+      const spawn = (program, args, options) => {
+        if (program === 'git') return spawnSync(program, args, options);
+        return { status, stdout: Buffer.from(pgTapOutput(capture, join(fixture.dir, file))) };
+      };
+      runLog(['--exact-test', title, label, '--', 'npx', ...PGTAP_WORDS, file, '--debug'], { spawnSync: spawn, cwd: fixture.dir, env: RUN_LOG_ENV, platform: 'linux', output: { log: () => {}, error: () => {} } });
+    };
+    pgTapReceipt('pass', PGTAP_PASSED, 0);
+    mutated(fixture, () => record(pgTapReceipt));
+    pgTapReceipt('restored', PGTAP_PASSED, 0);
+    const result = runPreReview(fixture, { tests: [newTest(test)], mutations: [vitestTriplet(fixture, test)] });
+    const label = `${name}: ${result.lines.join(' / ')} ${result.stderr}`;
+    assert.equal(result.status, EXIT_OWED, label);
+    for (const line of expected) assert.ok(result.lines.includes(line), `${line}\n${label}`);
+    assert.ok(!result.lines.some((line) => line.startsWith('mutation ')), label);
+  };
+
+  await t.test('an unread red run', () => refused('pre-review-pgtap-unread-red', (receipt) => receipt('red', PGTAP_TWO_FAILED, 1), PGTAP_TITLE, [
+    'mutations[0].red.tests: the pgTAP run did not record a checked exact selection (unread)',
+  ]));
+
+  // Pass and restored ran assertion 2 while red ran assertion 3; the declaration names assertion 3.
+  await t.test('a red run of another assertion', () => refused('pre-review-pgtap-other-assertion', (receipt) => receipt('red', PGTAP_OTHER_FAILED, 1, OTHER_TITLE), OTHER_TITLE, [
+    `mutations[0].red.tests: the pgTAP run selected "${OTHER_TITLE}" in ${PGTAP_FILE} (assertion 3 of 3), not the pass run's`,
+    `mutations[0].selection: the pgTAP runs selected "${PGTAP_TITLE}" in ${PGTAP_FILE} (assertion 2 of 3), not the declared test "${OTHER_TITLE}"`,
+  ]));
+
+  await t.test('a red run of another file', () => refused('pre-review-pgtap-other-file', (receipt) => receipt('red', PGTAP_FAILED, 1, PGTAP_TITLE, OTHER_FILE), PGTAP_TITLE, [
+    `mutations[0].red.tests: the pgTAP run selected "${PGTAP_TITLE}" in ${OTHER_FILE} (assertion 2 of 3), not the pass run's`,
+  ]));
+
+  // new behaviour: the red run fails the same title in the same file, as assertion 1.
+  const firstFailed = PGTAP_FAILED
+    .replace('ok 1 - the database answers\nnot ok 2 - add_one adds one\n# Failed test 2: "add_one adds one"\n#         have: 3\n#         want: 2\n',
+      'not ok 1 - add_one adds one\n# Failed test 1: "add_one adds one"\n#         have: 3\n#         want: 2\nok 2 - the database answers\n')
+    .replace('  Failed test:  2', '  Failed test:  1');
+  await t.test('a red run of the title at another assertion number', () => refused('pre-review-pgtap-other-number', (receipt) => receipt('red', firstFailed, 1), PGTAP_TITLE, [
+    `mutations[0].red.tests: the pgTAP run selected "${PGTAP_TITLE}" in ${PGTAP_FILE} (assertion 1 of 3), not the pass run's`,
+  ]));
+
+  // new behaviour: the red run fails the same title as assertion 2 of a plan of four.
+  const planOfFour = PGTAP_FAILED
+    .replace('1..3', '1..4')
+    .replace('ok 3 - add_one reaches forty-two\n', 'ok 3 - add_one reaches forty-two\nok 4 - add_one stays whole\n')
+    .replace('failed 1 test of 3', 'failed 1 test of 4')
+    .replace('Failed 1/3 subtests', 'Failed 1/4 subtests')
+    .replace('Tests: 3 Failed: 1', 'Tests: 4 Failed: 1')
+    .replace('Tests=3,', 'Tests=4,');
+  await t.test('a red run of the title under another plan', () => refused('pre-review-pgtap-other-plan', (receipt) => receipt('red', planOfFour, 1), PGTAP_TITLE, [
+    `mutations[0].red.tests: the pgTAP run selected "${PGTAP_TITLE}" in ${PGTAP_FILE} (assertion 2 of 4), not the pass run's`,
+  ]));
+});
+
 // new behaviour: an unread red run of a runner run-log cannot read names that runner; Node keeps its text.
 test('pre-review names the runner of an unread red run it cannot read', () => {
   /** @type {[string, string[], string][]} */

@@ -60,7 +60,19 @@ document is the one authority for the fail-loud invocation rule.
    test's outcome, with its project and describe titles, only when exactly that one test ran one attempt from that
    file, in the named project when one is named, and passed or failed; a flaky, retried or expected-to-fail test, more
    than one project, or a report over 1 MiB reads `tests=unread`. The refusal, unread and pre-review rules above for
-   Vitest apply to Playwright alike. Select any other runner's tests with its native exact selector and check the
+   Vitest apply to Playwright alike. Select one pgTAP assertion of the running local Supabase database with exactly
+   `node scripts/run-log.mjs --exact-test "<description>" <label> -- npx supabase test db <file> --debug`, or the same
+   without `npx`: one test file, and `--debug`, which makes the Supabase command line print every assertion. `<description>`
+   is the assertion's own description and holds no `#`. The whole file runs. Run-log reads the command's standard output,
+   which it does not print, discards the command's error output, and records the named assertion's outcome, with its
+   number and the file's plan, only when that output is one complete pg_prove run of that file: one plan matching the
+   assertions that ran and the summary's counts, numbered in order, no skip, todo, bail out or `#` in any assertion
+   line, exactly one assertion with that description and no comment line continuing it, and either no failure under
+   exit 0 or exactly one failure, the named assertion, under exit 1; otherwise, or when the output passes 1 MiB, the
+   receipt reads `tests=unread`. A database or runner that fails before printing that run reads `tests=unread` too; run
+   the command directly to see why. Supabase command line 3.7.0 with its pg_prove 3.36 image on Linux is the verified
+   form. The refusal, unread and pre-review rules above for Vitest apply to pgTAP alike. Select any other runner's tests
+   with its native exact selector and check the
    selection yourself: zero, missing, skipped, or unintended tests make the evidence
    incomplete and fail verification. Report each intended test's actual result. Whether a `strict-tdd` red run that
    selected unintended tests still shows its red came first is a question for the chronology audit in `resume`, never a
