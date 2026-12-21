@@ -2554,6 +2554,8 @@ test('herdr-check reports the panel unavailable where the repository\'s or its H
       adoptManifest(root);
     } },
     { cause: 'its release record is damaged (tag)', change: (root) => adopt(root, receiptOf('latest')) },
+    // A numbered tag one character over the 64 a comparison accepts, carrying the marker.
+    { cause: 'its release record is damaged (tag)', change: (root) => adopt(root, receiptOf(`v0.23.3-${MARKER}`.padEnd(65, 'x'))) },
     { cause: 'differs between the root checkout and fetched main', change: (root) => writeFileSync(join(root, MANIFEST), manifestText(receiptOf('v0.23.3'))) },
   ];
   for (const { cause, change } of rows) {
@@ -2571,6 +2573,16 @@ test('herdr-check reports the panel unavailable where the repository\'s or its H
   const { status, lines } = await check(unrecorded);
   assert.deepEqual(lines, ['core: done', `panel: done, release not compared (${unrecorded.repository} records no release; the update guide's first step says how a release is recorded)`, 'coordinator: done', 'notifications: on']);
   assert.equal(status, 0);
+});
+
+test('new behaviour: herdr-check reports the panel unavailable, echoing no tag, where the panel records a release tag longer than 64 characters', async (t) => {
+  const MARKER = 'panel-tag-marker-7d2e';
+  const f = fixture(t);
+  panelRecord(f, { release: receiptOf(`v0.23.1-${MARKER}`.padEnd(65, 'x')) });
+  const { status, lines } = await check(f);
+  assert.deepEqual(lines, ['core: done', 'panel: unavailable (a release tag must be a numbered release tag of at most 64 characters); check that the Herdr home is readable, then rerun herdr-check', 'coordinator: done', 'notifications: on']);
+  assert.equal(status, 4);
+  assert.ok(lines.every((line) => !line.includes(MARKER)), 'the panel\'s tag was echoed');
 });
 
 // Panel files a newer release carries, unlike the fixture's.
@@ -2691,4 +2703,53 @@ test('herdr-setup keeps a refreshed panel and reports incomplete when the coordi
   assert.ok(incomplete?.includes(cause), result.output);
   assert.ok(incomplete?.endsWith(`); the queue panel was refreshed to release ${receipt.tag} and is kept; nothing else was left; correct the cause, then rerun herdr-setup`), result.output);
   assertRefreshed(f, others, receipt);
+
+  // A coordinator command that cannot start at all leaves it unknown whether the tab opened; the refresh is kept.
+  const unstarted = staleFixture(t);
+  const spawnFailure = { status: null, error: new Error('spawnSync node ENOENT'), stdout: '', stderr: '' };
+  unstarted.f.opens = [spawnFailure];
+  const failed = await setup(unstarted.f, { exec: unstarted.exec });
+  assert.equal(failed.status, 4, failed.output);
+  assert.ok(failed.lines.includes(`herdr-setup: incomplete (scripts/coordinator.mjs open did not finish: ${quote('spawnSync node ENOENT')}); the queue panel was refreshed to release ${unstarted.receipt.tag} and is kept; nothing else was left; it is unknown whether the Coordinator tab opened, so read the project's Herdr space, then rerun herdr-setup`), failed.output);
+  assertRefreshed(unstarted.f, unstarted.others, unstarted.receipt);
+});
+
+test('new behaviour: herdr-setup reports incomplete, undoing nothing, when the panel refresh stops part way', async (t) => {
+  const { f, exec } = staleFixture(t);
+  const paths = panelPaths(f.home);
+  const [panelNew, , recordNew] = paths.staging;
+  const before = snapshot(f.record);
+  const result = await setupWithFailedWrite(t, f, recordNew, { exec });
+  assert.equal(result.status, 4, result.output);
+  assert.ok(result.lines.some((line) => line.startsWith('herdr: incomplete (')), result.output);
+  assert.ok(result.lines.includes('herdr-setup: incomplete (the panel refresh stopped part way as the herdr line says); follow that line, then rerun herdr-setup'), result.output);
+  // The installed panel and its record stay as they were, and the staged refresh the herdr line names stays for its owner.
+  assertUnchanged(f, before);
+  assert.deepEqual(readdirSync(paths.panel).sort(), Object.keys(PANEL_FILES).sort());
+  for (const [name, data] of Object.entries(PANEL_FILES)) assert.equal(readFileSync(join(paths.panel, name), 'utf8'), data, name);
+  for (const [name, data] of Object.entries(REFRESHED_PANEL)) assert.equal(readFileSync(join(panelNew, name), 'utf8'), data, `staged ${name}`);
+  assert.equal(existsSync(recordNew), true, 'the staged record was removed');
+});
+
+test('new behaviour: herdr-check reports the panel unavailable and herdr-setup refuses, changing nothing, where the project list of the Home that holds the repository cannot be read', async (t) => {
+  // A clone under its Home's projects folder, whose Home is the one repository the panel lists.
+  const f = setupFixture(t);
+  const clone = join(f.repository, 'projects', 'clone');
+  mkdirSync(clone, { recursive: true });
+  repositoryWith(clone, SETTINGS);
+  writeFileSync(join(f.repository, '.agents', 'home-projects.json'), '{"projects": [');
+  panelRecord(f, { repositories: [f.repository] });
+  const cause = 'the project list of the Home that holds that project cannot be read';
+  const { status, lines } = await checkAt(f, clone, { HERDR_APP_HOME: f.home });
+  assert.ok(lines.includes(`panel: unavailable (${cause}); correct the project list of the Home that enrolls this repository, then rerun herdr-check`), lines.join('\n'));
+  assert.equal(status, 4);
+
+  const before = snapshot(f.record);
+  const spaces = structuredClone(f.spaces);
+  const result = await setup(f, { target: clone });
+  assert.equal(result.status, 1, result.output);
+  assert.ok(result.lines.includes(`herdr-setup: refused (${quote(cause)}); nothing was changed; correct the project list of the Home that enrolls this repository, then rerun herdr-setup`), result.output);
+  assertUnchanged(f, before);
+  for (const [name, data] of Object.entries(PANEL_FILES)) assert.equal(readFileSync(join(f.home, 'mods', 'fabraik-queue', name), 'utf8'), data, name);
+  assert.deepEqual(f.spaces, spaces, 'a Coordinator tab was created');
 });
