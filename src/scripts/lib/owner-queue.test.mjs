@@ -3050,10 +3050,10 @@ test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval
   const PROSE_SECTION = reviewSection('The retry message names no cause; deferred to #214.', '\nThe retry note sits outside the block.\n');
   // The SHA-256 of `## Review` and `section` through its last non-empty line, each line followed by a line feed.
   const fingerprintOf = (section) => createHash('sha256').update(`## Review\n${section.replace(/\n+$/, '')}\n`).digest('hex');
-  /** @param {{ section?: string, receipt?: boolean, reviewed?: string, untested?: string, record?: string[] }} [fields] */
-  const bodyOf = ({ section = SECTION, receipt = true, reviewed = HEAD, untested = 'none', record = [] } = {}) => [
+  /** @param {{ section?: string, receipt?: boolean, reviewed?: string, passed?: string, untested?: string, record?: string[] }} [fields] */
+  const bodyOf = ({ section = SECTION, receipt = true, reviewed = HEAD, passed, untested = 'none', record = [] } = {}) => [
     '## Summary', '', 'Card 7 ships the retry.', '', '## Evidence', '', ...(receipt ? [RECEIPT] : []), `Reviewed commit: ${reviewed}`,
-    'Failed: none', `Untested: ${untested}`, ...record, 'Undo: easy', '', '## Not done', '', 'Nothing', '', '## Review',
+    ...(passed ? [passed] : []), 'Failed: none', `Untested: ${untested}`, ...record, 'Undo: easy', '', '## Not done', '', 'Nothing', '', '## Review',
   ].join('\n') + '\n' + section;
   const approve = (section = SECTION) => ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(section)}`, `--pull=${PULL_URL}`];
   const PENDING = ['Run-before-merge: Windows comparison | pending'];
@@ -3064,7 +3064,7 @@ test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval
     { row: 'a saved write-up ending in empty lines the published body lacks', args: approve(),
       fixture: { body: bodyOf().replace(/\n+$/, ''), saved: `${bodyOf().replace(/\n+$/, '')}\n\n\n` }, code: 0, writes: 1, errors: [] },
     { row: 'a valid pending Run-before-merge record identical in both bodies', args: approve(),
-      fixture: { body: bodyOf({ untested: 'run-before-merge', record: PENDING }) }, code: 0, writes: 1, errors: [] },
+      fixture: { body: bodyOf({ passed: 'Passed: focused tests.', untested: 'run-before-merge', record: PENDING }) }, code: 0, writes: 1, errors: [] },
     { row: 'a saved Review that differs', args: approve(), fixture: { body: bodyOf(), saved: bodyOf({ section: OTHER_SECTION }) }, code: 1, writes: 0,
       errors: ['owner-queue: the saved write-up and the pull request body of job/7 differ in their Review or disclosed Failed and Untested lines: publish the saved write-up again'] },
     { row: 'a published body without a run-log receipt', args: approve(), fixture: { body: bodyOf({ receipt: false }), saved: bodyOf() }, code: 1, writes: 0,
