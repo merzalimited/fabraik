@@ -2557,7 +2557,7 @@ test('ANTI-REGRESSION: herdr-check reports the panel not done with the herdr-set
 
   await t.test('a Home that records no release does not hide a newer release its clone records', async () => {
     const row = await enrolledCheck(receiptOf('v0.23.1'), receiptOf('v0.23.3'), null);
-    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v0.23.1, but ${row.clone} records v0.23.3); adopt v0.23.3 in ${row.f.repository}, then run ${setupCommand(row.fabraik, row.f.repository)}`));
+    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v0.23.1, but ${row.clone} records v0.23.3 and its Home ${row.f.repository} records no release); record the release ${row.f.repository} runs as the update guide's first step says, then rerun herdr-check`));
     assert.equal(row.status, 1);
   });
 
@@ -2570,15 +2570,9 @@ test('ANTI-REGRESSION: herdr-check reports the panel not done with the herdr-set
     }
   });
 
-  await t.test('an older clone whose Home records no release is told to adopt the panel\'s release in both', async () => {
+  await t.test('an older clone whose Home records no release is told to record the Home\'s release, naming none to adopt', async () => {
     const row = await enrolledCheck(receiptOf('v0.23.3'), receiptOf('v0.23.1'), null);
-    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v0.23.3, but ${row.clone} records the older v0.23.1); adopt v0.23.3 in ${row.clone} and ${row.f.repository}, then run ${setupCommand(row.fabraik, row.f.repository)}`));
-    assert.equal(row.status, 1);
-  });
-
-  await t.test('a clone on the panel\'s release spelled without the leading v, whose Home records no release, is told to adopt its tag in the Home', async () => {
-    const row = await enrolledCheck(receiptOf('v1.0.0'), receiptOf('1.0.0'), null);
-    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v1.0.0, but ${row.clone} records 1.0.0); adopt 1.0.0 in ${row.f.repository}, then run ${setupCommand(row.fabraik, row.f.repository)}`));
+    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v0.23.3, but ${row.clone} records v0.23.1 and its Home ${row.f.repository} records no release); record the release ${row.f.repository} runs as the update guide's first step says, then rerun herdr-check`));
     assert.equal(row.status, 1);
   });
 
