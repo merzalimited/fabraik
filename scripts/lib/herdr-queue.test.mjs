@@ -19918,6 +19918,13 @@ test('ANTI-REGRESSION: answer-menu refuses an option it does not know on a quest
   rows.push(['a newer-format line, typed text with no choices', typed,
     { record: { format: 1, askId: typed.id, by: 'panel', answers: { [newer.question]: { text: 'one more look first, please' } } } }, true]);
 
+  const multi = { ...newer, multiSelect: true };
+  for (const [name, choices] of [['Park the card, then the unknown option', ['Park the card', UNKNOWN_LABEL]], ['the unknown option, then Park the card', [UNKNOWN_LABEL, 'Park the card']]]) {
+    const picked = askApproval(fx, multi);
+    rows.push([`a multi-select newer-format line, picks of ${name}`, picked,
+      { record: { format: 1, askId: picked.id, by: 'panel', answers: { [multi.question]: { choices } } } }, false]);
+  }
+
   const actual = {};
   const expected = {};
   for (const [name, ask, options, sends] of rows) {
