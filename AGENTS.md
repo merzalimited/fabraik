@@ -242,7 +242,7 @@ The standing security guarantees, in order of blast radius:
    comment, never a finding or a reason to parse more. These harms stay strict: overwriting or deleting `main`,
    merging without required checks, losing uncommitted work, rewriting history, a leaked secret, a corrupted
    release. Letting through what a guard must refuse is a finding unless the owner approved it;
-   [.agents/GUARD-LOOSENINGS.md](.agents/GUARD-LOOSENINGS.md) is the one home of the approved loosenings. A refusal a
+   [.agents/GUARD-LOOSENINGS.md](.agents/GUARD-LOOSENINGS.md) is the one home of the approved loosenings: its index names each one and links the subsystem file holding its exact boundary. A refusal a
    change adds names the guarantee it serves, and one that serves none, or refuses more than that guarantee needs,
    is a finding.
 2. **Consumer integrity**: a consumer receives only manifest-listed bytes, each checked against its fingerprint, with
