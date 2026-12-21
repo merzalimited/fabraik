@@ -10,7 +10,7 @@ it states. Test files are under `scripts/lib/`.
 
 Each approved loosening has one index row and one `## L<n>` section in its subsystem file holding its exact boundary and test titles.
 A new approval adds both under the next unused ID, and a boundary cites another loosening only by its ID.
-Tightening or retiring a loosening removes both, once every boundary citing it states what it still needs; Git keeps the history.
+Narrowing a loosening keeps its ID, row and section, with the section stating the narrower boundary. Retiring one removes both, once every boundary citing it states what it still needs; Git keeps the history.
 
 ## Subsystems
 
