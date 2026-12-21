@@ -175,7 +175,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "cc95857d1f8bac505d38d1218b5c976bc0fbb93ba32e3d508a6063cefa1000b7"
+      "sha256": "c0ef13f3f10e8e7d00c7b8e376de052c352f8c2077015701e070339fe08b85b0"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": ".agents/skills/resume/references/release-update.md",
-      "sha256": "e21686f372c9da6f8f7a4bc6758d3585fb6f6fc1b89089887999a662a15536ed"
+      "sha256": "e0a53aaf6dced25d3e4acf0b85f99a676bc5ebfe0770325f5f8c510e1df3354f"
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
@@ -419,7 +419,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "b908dcdace427930c032a246edfe7ae6bbcfa0eaa696de5b038108ac5e9fa71d"
+      "sha256": "a859b0fc46215d95781a699f78df2827165dd5155574a6af6f8fc5f083fc45be"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -847,7 +847,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "cc95857d1f8bac505d38d1218b5c976bc0fbb93ba32e3d508a6063cefa1000b7"
+      "sha256": "c0ef13f3f10e8e7d00c7b8e376de052c352f8c2077015701e070339fe08b85b0"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
@@ -1051,7 +1051,7 @@
     },
     {
       "path": ".claude/skills/resume/references/release-update.md",
-      "sha256": "e21686f372c9da6f8f7a4bc6758d3585fb6f6fc1b89089887999a662a15536ed"
+      "sha256": "e0a53aaf6dced25d3e4acf0b85f99a676bc5ebfe0770325f5f8c510e1df3354f"
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
@@ -1091,7 +1091,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "b908dcdace427930c032a246edfe7ae6bbcfa0eaa696de5b038108ac5e9fa71d"
+      "sha256": "a859b0fc46215d95781a699f78df2827165dd5155574a6af6f8fc5f083fc45be"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",

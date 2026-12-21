@@ -23,10 +23,11 @@ On success, it prints `herdr: installed the queue panel from release <tag> at <p
 exits 0.
 
 The [`herdr-setup` skill](../.agents/skills/herdr-setup/SKILL.md) says when a machine runs the command. Its
-`herdr-setup` command registers the repository with the panel and opens the project's coordinator. For the
+`herdr-setup` command registers the repository with the panel, refreshes a panel on an older release to the release the
+repository records and opens the project's coordinator. For the
 derived Agents list on a machine with a registered panel, run the install command that opens this page with the selected verified
 tag. Omit `--repository` to keep the registered list. `herdr-check` reports whether the panel lists the
-repository and the coordinator is open. The install command
+repository, is on the repository's release and the coordinator is open. The install command
 writes outside any repository, under the Herdr home, `{{HERDR_HOME}}`. That is `HERDR_APP_HOME` where it is set, and
 `~/.config/herdr-app` otherwise. Explicit installation proves the release from the running distribution’s repository.
 Public downloads are anonymous, and private reads need signed-in `gh` with repository access. Both need `gh`

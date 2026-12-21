@@ -102,6 +102,14 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     the choices give way to "Sent; waiting for the job to take it"; capture as `<slice>-decisions-gaps-sent`. Both
     logged writes carry `--kind=testing-gaps` and `--shown` equal to the question text, with exactly the card, pull
     request, commit and review the line shows, and the folder then holds an `answer.json` written `by` `panel`.
+- Release warning (`decisions.release-warning`), on the deferral stand-in scene above with its stand-in reader reporting
+  a release newer than the installed panel's in the same format: read the `Problem:` line in Decisions and Floor. It
+  names both releases and says to rerun the Herdr add-on's setup, and the repository's items still show. Capture as
+  `<slice>-decisions-release-warning`. A missing line, or one that shows only one release, fails the proof.
+- Unknown approval option (`decisions.unknown-approval-option`), on the same scene with the ask offering `Merge and accept
+  these new findings` in place of its approving choice: press it. The panel shows the refusal that says the question
+  offers an option this Queue panel does not know, logs no write and leaves no `answer.json` in the folder. Capture as
+  `<slice>-decisions-unknown-option`. A press that sends, or a logged write, fails the proof.
 - Unrecordable approval (`decisions.unrecordable`), on the deferral stand-in scene above with two asks saved in place of
   one: the first holds `repositoryUnread` in place of `repository`, and the second's one question ends with a line break
   after its approval line. Both cards show in the rail, each with its approving choice. For each card, the frozen

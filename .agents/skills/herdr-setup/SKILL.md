@@ -85,7 +85,9 @@ The spaces list is derived from Herdr's own. A repository shows its logo there b
 light and dark themes. A repository without one keeps Herdr's letter tile. After adding or changing a logo, adding a
 repository or upgrading Herdr, run the command again.
 
-A later release replaces the panel: run the command again with its tag. `--repository` replaces the list of
+A later release replaces the panel: run the command again with its tag, or run step 4's `herdr-setup`, which
+refreshes a listed panel from the release the repository's fetched `main` records when that release is newer than the
+panel's. A repository adopting a release is not done until the machine's panel is on it. `--repository` replaces the list of
 repositories the panel reads, and leaving it out keeps the list the record holds. After each Herdr upgrade, run
 `herdr-app check <Herdr home>/mods/fabraik-queue`.
 
@@ -104,11 +106,15 @@ adds the repository to the queue panel's list, keeping the repositories already 
 coordinator through `scripts/coordinator.mjs open`. On Linux it writes and enables one unit in a Home, as
 [Coordinator startup in a Home](#coordinator-startup-in-a-home) says, and no service in any other repository; it starts none. On Windows it then
 writes one per-user Run value, so the coordinator comes back at each logon, as [references/windows.md](references/windows.md)
-says. On both it undoes its panel change when the coordinator does not open. Its exit codes are 0 set up, 1 refused or rolled back, 2 usage, 3 already set
+says. On both it undoes a first install's panel change when the coordinator does not open; a refresh to a newer release is
+kept and reported incomplete. It never moves a panel to an older release, and at an enrolled clone it refuses and names
+the Home, where machine setup runs. Its exit codes are 0 set up, 1 refused or rolled back, 2 usage, 3 already set
 up with nothing changed, and 4 incomplete, where a step failed or could not be read and the line names it.
 
 `herdr-check` changes nothing and prints one line per step, `core`, `panel`, `coordinator` and `notifications`, on Windows also `restart`, and in a Home on Linux also `startup`, each
-`done`, `not done (<cause>); <fix>` or `unavailable (<cause>); <fix>`. Notifications read `on` or `off`, and off is
+`done`, `not done (<cause>); <fix>` or `unavailable (<cause>); <fix>`. The `panel` line also compares the panel's release
+with the one the repository, and its Home where it is enrolled, record in fetched `main`, and names the runnable
+`herdr-setup` command where they differ. Notifications read `on` or `off`, and off is
 not a failure. Its exit codes are 0 every step done, 1 a step not done, 2 usage and 4 a step unavailable.
 
 ### Coordinator
