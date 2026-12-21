@@ -32,8 +32,10 @@
 // version <v> the board section drew and the move fits it. `show-first` writes the marker only where the board read again
 // holds card <n> in a column it applies to and the marker is not in that state already. `approve-deferral` writes the
 // fabraik/owner-deferral commit status on <head>, naming pull request <url> as its target, only where the one open pull
-// request from job/<n> is on main at <head> with that URL, its body's review fingerprint is <review> and its review line
-// balances and defers a finding, and not where that approval for that pull request is already the latest; the coordinator
+// request from job/<n> is on main at <head> with that URL and no auto-merge request or merge-queue entry, it and the
+// saved write-up at <head> in the job worktree git registers on job/<n> pass the shared approval readiness, its body's
+// review fingerprint is <review> and its review line balances and defers a finding, and not where that approval for that
+// pull request is already the latest; the coordinator
 // copies <head>, <review> and <url> from the question the owner answered. scripts/lib/owner-queue.mjs holds the reading and the
 // routes. Each verb but `report` and `approve-deferral` reads the GitHub account with `gh api user --jq .login`; a
 // failed read, or output that is not one login, leaves the account unknown, which the document tolerates, `act` and
@@ -262,7 +264,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       }, refuse);
     }
     if (verb === 'approve-deferral') {
-      approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec, repositoryName: enrolled?.repository });
+      approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec, repositoryName: enrolled?.repository, root: folder, run });
       return 0;
     }
     // The read verb on GitHub reads the login with the board's opening reads, started together through `ghStart`.

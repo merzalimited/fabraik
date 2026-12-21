@@ -2723,20 +2723,17 @@ test('the show-first command refuses any other argument shape with exit 2 before
 });
 
 // The fake `gh` the approve-deferral test reaches through BOARD_TOOLKIT_GH. It answers the open pull request read
-// of `job/<card>` in the configured repository, as the `gh pr list` and as the GraphQL read of the branch's open pull
-// requests naming the repository's owner and name, both from the same pull requests with the connection's `totalCount`,
-// and the commit status read of the pull request's head from the DEFERRAL_REPLIES JSON, answers a status write to that
+// of `job/<card>` in the configured repository, the GraphQL read of the branch's open pull requests naming the
+// repository's owner and name, from the pull requests with the connection's `totalCount`, and the commit status read of the pull request's head from the DEFERRAL_REPLIES JSON, answers a status write to that
 // repository, refuses any other call, a login read included, and records each call in DEFERRAL_CALLS as a read or a write.
 const DEFERRAL_GH = String.raw`
 const { appendFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 const { slug, repositoryId, card, head, pulls, totalCount, status } = JSON.parse(process.env.DEFERRAL_REPLIES);
-const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
 const query = args.find((arg) => arg.startsWith('query=')) || '';
 const field = (name) => (args.find((arg) => arg.startsWith(name + '=')) || '').slice(name.length + 1);
 let reply;
-if (args[0] === 'pr' && args[1] === 'list' && after('--repo') === slug && after('--head') === 'job/' + card && after('--state') === 'open') reply = JSON.stringify(pulls);
-else if (args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
+if (args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
   && field('owner') + '/' + field('name') === slug && field('branch') === 'job/' + card) {
   reply = JSON.stringify({ data: { repository: { id: repositoryId, pullRequests: { totalCount, nodes: pulls } } } });
 } else if (args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + slug + '/commits/' + head + '/status?per_page=100') reply = JSON.stringify(status);
@@ -2820,7 +2817,7 @@ function deferralHarness(t) {
 // line each exit 1 writing nothing; a repeat whose approval is already the latest writes nothing; a malformed argument
 // exits 2 before any read. The expected outcomes come from card #213's acceptance criteria 1 and 2 and the owner's answer
 // that the approval stamps the exact commit and review he was shown. The fixture fixes the pull request read as the
-// repository's open-branch read, `gh pr list --repo <repository> --head job/<card> --state open`.
+// repository's open-branch read, the GraphQL read of the open pull requests of `job/<card>` naming its owner and name.
 test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the exact head and review he was shown", async (t) => {
   const { HEAD, PULL_URL, otherStatus, run: runHarness } = deferralHarness(t);
   const STALE = 'e'.repeat(40);
@@ -4782,8 +4779,8 @@ const ENROLLED_TITLE = 'Enrolled card 27 read from its own board';
 const HOME_BOARD_TITLE = 'Home board card 27 the enrolled queue never shows';
 
 // The fake `gh` of a Home's owner queue: it records each call's arguments, a body file's path written `<file>` and its
-// text recorded beside them, answers card 27's open pull request read in the deferral's repository, as the `gh pr list`
-// and as the GraphQL read of the branch's open pull requests from the same pull requests, the status read and write of
+// text recorded beside them, answers card 27's open pull request read in the deferral's repository, the GraphQL read of
+// the branch's open pull requests, the status read and write of
 // its head, the account read, each board owner's type, each repository view, and the board
 // walk, issue walk, card details, merge pull requests, card read, edit history, Status field and item lookup of each
 // board or repository the replies file holds by its identity, answers every issue, item, REST and position write, and
@@ -4802,11 +4799,9 @@ const board = /\b(user|organization)\(login:"([^"]+)"\) \{ login projectV2\(numb
 const statusField = /\b(user|organization)\(login:"([^"]+)"\) \{ projectV2\(number:(\d+)\) \{ id field\(name:"Status"\)/.exec(query);
 const repository = /repository\(owner:"([^"]+)",? name:"([^"]+)"\)/.exec(query);
 const issue = /issue\(number:(\d+)\)/.exec(query);
-const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
 const deferral = replies.deferral;
 let reply;
-if (deferral && args[0] === 'pr' && args[1] === 'list' && after('--repo') === deferral.repository && after('--head') === 'job/27' && after('--state') === 'open') reply = deferral.pulls;
-else if (deferral && args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
+if (deferral && args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
   && field('owner') + '/' + field('name') === deferral.repository && field('branch') === 'job/27') {
   reply = { data: { repository: { id: deferral.repositoryId, pullRequests: { totalCount: deferral.pulls.length, nodes: deferral.pulls } } } };
 } else if (deferral && args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + deferral.repository + '/commits/' + deferral.head + '/status?per_page=100') reply = deferral.status;

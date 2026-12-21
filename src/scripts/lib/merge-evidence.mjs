@@ -2,7 +2,8 @@
 // consulting the card's marker. The guard's publishCheck keeps a run session's publish in its own checkout and origin,
 // its push on its own branch, and its ready and merge off a card carrying show-me-first; a Herdr job also readies, merges and pushes main
 // only at the head its review named. pullSettingsRefusal keeps every session's ready and merge off a pull request whose
-// settings change past Tier 2 the owner has not approved.
+// settings change past Tier 2 the owner has not approved. approvalReadiness is the write-up rule the guard and the owner's
+// approval writer share.
 // Git and GitHub reads are injected at the command boundary and default to SETTINGS_READ_TIMEOUT_MS per read.
 
 import { execFileSync } from 'node:child_process';
@@ -87,6 +88,20 @@ const POST_READY_PULL_QUERY = `query($owner: String!, $name: String!, $number: I
     pullRequest(number: $number) {
       number body headRefOid headRefName baseRefName state isDraft
       isCrossRepository headRepository { id } isInMergeQueue autoMergeRequest { enabledAt }
+    }
+  }
+}`;
+// The open pull requests of one branch, as the owner's approval writer reads them: the connection's totalCount shows a
+// reply that lists fewer than all of them.
+export const APPROVAL_PULLS_QUERY = `query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    id
+    pullRequests(headRefName: $branch, states: OPEN, first: 100) {
+      totalCount
+      nodes {
+        number url body state headRefName headRefOid baseRefName isCrossRepository
+        headRepository { id } isInMergeQueue autoMergeRequest { enabledAt }
+      }
     }
   }
 }`;
@@ -1521,7 +1536,7 @@ function boundedBytes(file) {
 
 // The saved write-up of card `card` at `head`, in the review folder of the job checkout `cwd`'s worklog, as text; a throw
 // names the folder where it holds no readable write-up.
-function savedWriteUp(card, cwd, head) {
+export function savedWriteUp(card, cwd, head) {
   const folder = jobReviewFolder(card, cwd, head);
   const bodyFile = join(folder, 'body.md');
   let bytes;
@@ -1645,6 +1660,193 @@ function readPinnedPull(number, origin, exec) {
   return pull;
 }
 
+/** @typedef {{ reason: string, detail: string }} ReadinessFinding */
+/** @typedef {{ count: bigint, fingerprint: string }} ProposedApproval */
+
+// The finding a ready, merge or approval meets on pull request `pull` of card `card`, or undefined where none: one that
+// is not open from job/<card> of the repository `repositoryId` into main, and one carrying an auto-merge request or a
+// merge-queue entry, which would merge it without the judgement this check guards. A field of the wrong type conflicts.
+/** @returns {ReadinessFinding | undefined} */
+export function pullDeliveryConflict(pull, card, repositoryId) {
+  if (pull.state !== 'OPEN' || pull.baseRefName !== 'main' || pull.headRefName !== `job/${card}` || pull.isCrossRepository !== false
+    || !isText(pull.headRepository?.id) || pull.headRepository.id !== repositoryId) {
+    return { reason: 'pull-request', detail: `acts only on an open pull request from job/${card} of origin into main: #${pull.number} is not one` };
+  }
+  if (pull.autoMergeRequest !== null || pull.isInMergeQueue !== false) {
+    return { reason: 'queued-delivery', detail: `acts only on a pull request with no auto-merge request or merge-queue entry: #${pull.number} has one; disable it first` };
+  }
+  return undefined;
+}
+
+const RUN_BEFORE_MERGE_SENTINEL = /^Untested:[ \t]*run-before-merge[ \t]*$/m;
+
+// The depth of the details blocks `text` opens and leaves unclosed, as activeDetailsTags reads its tags.
+const detailsDepth = (text) => {
+  let depth = 0;
+  for (const closing of activeDetailsTags(text)) depth += closing ? -1 : 1;
+  return depth;
+};
+
+// Whether the write-up's Review section holds a non-empty line after its first `<details>` line that is outside any
+// details block and opens none, so the review shows text no collapsed block holds.
+const reviewTextOutsideBlock = (text, source) => {
+  const lines = sectionLines(readable(text), 'Review', source) ?? [];
+  const first = lines.findIndex((line) => line.startsWith('<details>'));
+  if (first === -1) return false;
+  return lines.some((line, at) => {
+    if (at <= first || line.trim() === '') return false;
+    const before = detailsDepth(lines.slice(first, at).join('\n'));
+    return before <= 0 && detailsDepth(lines.slice(first, at + 1).join('\n')) <= before;
+  });
+};
+
+/**
+ * The findings that keep the saved write-up `saved` and the published body `published`, each [source, text], from a
+ * ready or merge of `head` (`stage` `ready` or `merge`) or from the owner's approval of them (`approval`). Pure: it
+ * reads nothing itself, and a reader's throw on a body passes to the caller.
+ *
+ * At `ready` and `merge` it runs a Herdr job's publication checks in order and returns the first finding alone, its
+ * detail the guard's refusal: both bodies name `head` as their reviewed commit, the published body carries a run-log
+ * receipt and, at `merge`, the deferral, label-line, Review block, testing-gaps approval and run-before-merge checks.
+ * `approval` and `staleApproval` are the caller's thunks giving the owner's approval for the head (deferralApprovalFor)
+ * and the approval status at the head (readDeferralApproval), each called only where the check reaches it, so a refusal
+ * before it reads no status.
+ *
+ * At `approval` it returns every finding, saved body before published within each check: reviewed-commit, receipt,
+ * review-unreadable (the assessor's throw), label-line, review-unsettled, review-layout, disclosure, body-drift,
+ * run-before-merge and not-approvable for `kind` `deferral` or `testing-gaps`. `approval` is then the proposed approval
+ * { count, fingerprint }, `policy` the { claudeReviewFallback, autoReviewFallback } the job's review policy authorizes,
+ * and the checks after review-unreadable read only the bodies the assessor could read.
+ * @param {{ stage: 'ready' | 'merge' | 'approval', head: string, saved: [string, string], published: [string, string],
+ *   policy?: { claudeReviewFallback?: ClaudeReviewFallback, autoReviewFallback?: boolean }, kind?: 'deferral' | 'testing-gaps',
+ *   approval: ProposedApproval | (() => ProposedApproval | null), staleApproval?: () => { count: bigint } | null }} inputs
+ * @returns {ReadinessFinding[]}
+ */
+export function approvalReadiness({ stage, head, saved, published, policy = {}, kind, approval, staleApproval }) {
+  const bodies = [saved, published];
+  if (stage !== 'approval') {
+    const found = publicationFinding(stage, head, bodies, approval, /** @type {NonNullable<typeof staleApproval>} */ (staleApproval));
+    return found === undefined ? [] : [found];
+  }
+  /** @type {ReadinessFinding[]} */
+  const findings = [];
+  const add = (reason, detail) => findings.push({ reason, detail });
+  for (const [source, text] of bodies) {
+    const lapse = reviewLapse(source, reviewedCommit(readable(text), source), head);
+    if (lapse) add('reviewed-commit', lapse);
+  }
+  for (const [source, text] of bodies) {
+    if (!hasPublishedReceipt(readable(text))) add('receipt', `publishes nothing: ${source} carries no run-log receipt`);
+  }
+  const assessed = bodies.map(([source, text]) => {
+    try {
+      return assessReviewBody(text, [], source, { head, beforeReady: true, deferralApproval: /** @type {ProposedApproval} */ (approval) });
+    } catch (error) {
+      add('review-unreadable', /** @type {Error} */ (error).message);
+      return undefined;
+    }
+  });
+  const read = bodies.filter((_, at) => assessed[at] !== undefined);
+  for (const [source, text] of read) {
+    const conflict = labelLineConflict(text, source);
+    if (conflict !== undefined) add('label-line', conflict);
+  }
+  for (const [source, text] of read) {
+    if (!reviewSettled(readable(text), source, undefined, policy.claudeReviewFallback, policy.autoReviewFallback, true).settled) {
+      add('review-unsettled', `${source} has a Review block that is unreadable, unbalanced or unsettled`);
+    }
+  }
+  for (const [source, text] of read) {
+    if (reviewTextOutsideBlock(text, source)) {
+      add('review-layout', `${source} has text after the first <details> of its ## Review section outside a collapsed block: move it inside the block`);
+    }
+  }
+  for (const [source, text] of read) {
+    if ([...readable(text).matchAll(/^(?:Failed|Untested):[ \t]*(.*?)[ \t]*$/gm)].some(([, value]) => blankValue(value))) {
+      add('disclosure', `${source} leaves its Failed or Untested line blank`);
+    }
+  }
+  const [[savedSource, savedText], [publishedSource, publishedText]] = bodies;
+  if (read.length === 2 && reviewFingerprint(savedText, savedSource) !== reviewFingerprint(publishedText, publishedSource)) {
+    add('body-drift', `${savedSource} and ${publishedSource} differ in their Review or disclosed Failed and Untested lines: publish the saved write-up again`);
+  }
+  // A pending record lets the approval be asked on the draft before Ready, where the declared check settles; merge
+  // still refuses any sentinel.
+  const unmatched = bodies.find(([, text], at) => {
+    if (assessed[at] === undefined || !RUN_BEFORE_MERGE_SENTINEL.test(readable(text))) return false;
+    const postReady = assessed[at].postReady;
+    return postReady?.status !== 'pending' || assessed[1 - at]?.postReady?.record !== postReady.record;
+  });
+  if (unmatched !== undefined) {
+    add('run-before-merge', `${unmatched[0]} reads Untested: run-before-merge without one valid pending Run-before-merge record matching the other body under ## Evidence`);
+  }
+  for (const [source, text] of read) {
+    if (kind === 'testing-gaps') {
+      if (!testingGapsEligible(text, source)) {
+        add('not-approvable', `${source} is not one valid review deferring nothing, first in its section, with disclosed testing gaps, no unclosed HTML comment and no fallback or owner skip line: an approval cannot cover it`);
+      }
+    } else if (kind === 'deferral') {
+      const deferred = balancedDeferred(text, source);
+      if (deferred === null) add('not-approvable', `${source} has no review line that balances`);
+      else if (deferred === 0n) add('not-approvable', `${source} defers no finding`);
+    }
+  }
+  return findings;
+}
+
+// The first finding a Herdr job's ready or merge of `head` meets on the saved write-up and the published body, its
+// detail the guard's refusal, or undefined where none holds.
+/** @returns {ReadinessFinding | undefined} */
+function publicationFinding(stage, head, bodies, approval, staleApproval) {
+  const [[savedSource, saved], [publishedSource, publishedText]] = bodies;
+  const finding = (reason, detail) => ({ reason, detail });
+  // The saved write-up and the published body each name the one commit their review covered, and it is HEAD.
+  const published = readable(publishedText);
+  const lapse = reviewLapse(savedSource, reviewedCommit(readable(saved), savedSource), head)
+    ?? reviewLapse(publishedSource, reviewedCommit(published, publishedSource), head);
+  if (lapse) return finding('reviewed-commit', lapse);
+  if (!hasPublishedReceipt(published)) return finding('receipt', `publishes nothing: ${publishedSource} carries no run-log receipt`);
+  if (stage !== 'merge') return undefined;
+  // A merge of owner-deferred findings needs both bodies' Failed and Untested lines and the owner's approval of the
+  // exact review and disclosed lines each body carries, at HEAD or carried to it for the identical change in this
+  // pull request, and no merge passes where every body leaves a Failed or Untested line blank; a blank in one body
+  // alone fails the approval, which both bodies must match. A merge deferring nothing needs each body's raw Review,
+  // Failed and Untested lines to read as the guard reads them, naming the first that differs by its place, and its
+  // Review block to be one plain review deferring nothing; its disclosed lines need the owner's approval of testing
+  // gaps at HEAD naming this pull request, and clear bodies refuse an approval of testing gaps left at HEAD, which no
+  // longer matches them. The run-before-merge sentinel never merges, approved or not.
+  const conflict = bodies.map(([source, body]) => labelLineConflict(body, source)).find((refusal) => refusal !== undefined);
+  if (bodies.some(([source, body]) => deferredFindings(readable(body), source) > 0n)) {
+    try {
+      for (const [source, body] of bodies) ['Failed', 'Untested'].forEach((label) => lineValues(readable(body), label, source));
+    } catch {
+      return finding('disclosure', 'merges nothing while a body deferring a finding lacks its Failed or Untested line');
+    }
+    if (bodies.every(([source, body]) => ['Failed', 'Untested'].some((label) => lineValues(readable(body), label, source).some(blankValue)))) {
+      return finding('disclosure', 'merges nothing while a body deferring a finding leaves its Failed or Untested line blank');
+    }
+    const approved = approval();
+    if (!bodies.every(([source, body]) => deferralCovered(body, source, approved))) {
+      return finding('approval', "merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD");
+    }
+  } else if (conflict) {
+    return finding('label-line', `merges nothing while ${conflict}`);
+  } else if (!bodies.every(([source, body]) => zeroDeferredReview(body, source))) {
+    return finding('review-unsettled', 'merges nothing while a Review block it must judge is unreadable, unbalanced or unsettled');
+  } else if (bodies.some(([source, body]) => disclosedLines(body, source).length > 0)) {
+    const approved = approval();
+    if (!bodies.every(([source, body]) => deferralCovered(body, source, approved))) {
+      return finding('approval', "merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD");
+    }
+  } else if (staleApproval()?.count === 0n) {
+    return finding('approval', "merges nothing while the owner's approval of testing gaps at HEAD no longer matches its review");
+  }
+  if (bodies.some(([, body]) => RUN_BEFORE_MERGE_SENTINEL.test(readable(body)))) {
+    return finding('run-before-merge', 'merges nothing while an Untested line still reads run-before-merge');
+  }
+  return undefined;
+}
+
 /** @typedef {{ worktree: string, card: number, repositoryId: string, runStart: string }} CodexDeliveryBinding */
 /** @typedef {{ env?: NodeJS.ProcessEnv, exec?, git?, platform?: NodeJS.Platform, exists?: typeof existsSync, executable?: (path: string) => boolean, listHooks?: (folder: string) => { name: string, file: boolean, executable?: boolean }[] }} PublicationObservations */
 /** @typedef {PublicationObservations & { boundCard?, coordinated?: boolean, appJob?, codexHerdr?: CodexDeliveryBinding, bound?: { repositoryId: string, worktree: () => string }, completeCard?: boolean, pinnedPull?: { number: string, head?: string }, pinnedSource?: string, undo?: boolean, cwd, repository?: string }} PublicationOptions */
@@ -1656,7 +1858,8 @@ function readPinnedPull(number, origin, exec) {
 // label lines read as plain text shows them and a valid Review block, the owner's approval of testing gaps at HEAD for
 // any disclosed line and none at HEAD for clear bodies, its merge no Untested line reading run-before-merge, and its
 // ready and merge of a settings change past Tier 2 the owner's approval at HEAD (pullSettingsRefusal judges every other
-// session's). `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
+// session's), and, judged last, its ready and merge a pinned pull request open from job/<card> of origin into main with
+// no auto-merge request or merge-queue entry (pullDeliveryConflict). The write-up checks are approvalReadiness's. `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
 // `repository`, the owner/name a home ready or merge names, gh acts on that repository and `cwd`'s origin must be it.
 // Withdrawal to draft, a ready whose `undo` is true as gh reads its final --undo, need not satisfy the publication policy.
 /** @type {(kind, segment, options: PublicationOptions) => string} */
@@ -1777,6 +1980,7 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
     // The saved write-up sits in the worklog of the worktree top, wherever in the worktree the publish runs.
     const reviewBase = () => (codexHerdr ? codexHerdr.worktree : runners.git(['rev-parse', '--show-toplevel']).replace(/\r?\n$/, ''));
     let heldAction = `${kind === 'ready' ? 'marks ready' : 'merges'} nothing while a wait reason holds for HEAD`;
+    let pinned;
     if (direct) {
       const shown = squashedVersion(runners.git);
       if ('why' in shown && shown.why !== undefined) return refuse(`pushes main only as the one commit deliver.md squashes from the version it showed: ${shown.why}`);
@@ -1792,60 +1996,21 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
     } else if (herdr) {
       const { number, head } = /** @type {NonNullable<typeof pinnedPull>} */ (pinnedPull);
       const pr = readPinnedPull(number, origin, runners.exec);
+      pinned = pr;
       if (!isText(pr.headRefOid) || !COMMIT.test(pr.headRefOid) || (head !== undefined && pr.headRefOid !== head)) {
         return refuse(`acts only on a pull request with a matching full head commit: #${number} has a different or unreadable head`);
       }
       const localHead = runners.git(['rev-parse', 'HEAD']).trim();
       if (pr.headRefOid !== localHead) throw new Error(`pull request #${number} head ${pr.headRefOid} does not match the checked HEAD ${localHead}`);
-      // The saved write-up and the published body each name the one commit their review covered, and it is HEAD.
-      const saved = savedWriteUp(card, reviewBase(), localHead);
       const publishedSource = `the published body of pull request #${number}`;
-      const publishedText = decodeReviewText(publishedBody(number, runners.exec).body, publishedSource);
-      const published = readable(publishedText);
-      const lapse = reviewLapse(SAVED_WRITE_UP, reviewedCommit(readable(saved), SAVED_WRITE_UP), localHead)
-        ?? reviewLapse(publishedSource, reviewedCommit(published, publishedSource), localHead);
-      if (lapse) return refuse(lapse);
-      if (!hasPublishedReceipt(published)) return refuse(`publishes nothing: ${publishedSource} carries no run-log receipt`);
-      // A merge of owner-deferred findings needs both bodies' Failed and Untested lines and the owner's approval of the
-      // exact review and disclosed lines each body carries, at HEAD or carried to it for the identical change in this
-      // pull request, and no merge passes where every body leaves a Failed or Untested line blank; a blank in one body
-      // alone fails the approval, which both bodies must match. A merge deferring nothing needs each body's raw Review,
-      // Failed and Untested lines to read as the guard reads them, naming the first that differs by its place, and its
-      // Review block to be one plain review deferring nothing; its disclosed lines need the owner's approval of testing
-      // gaps at HEAD naming this pull request, and clear bodies refuse an approval of testing gaps left at HEAD, which no
-      // longer matches them. The run-before-merge sentinel never merges, approved or not.
-      const bodies = [[SAVED_WRITE_UP, saved], [publishedSource, publishedText]];
-      if (kind === 'merge') {
-        const conflict = bodies.map(([source, body]) => labelLineConflict(body, source)).find((refusal) => refusal !== undefined);
-        if (bodies.some(([source, body]) => deferredFindings(readable(body), source) > 0n)) {
-          try {
-            for (const [source, body] of bodies) ['Failed', 'Untested'].forEach((label) => lineValues(readable(body), label, source));
-          } catch {
-            return refuse('merges nothing while a body deferring a finding lacks its Failed or Untested line');
-          }
-          if (bodies.every(([source, body]) => ['Failed', 'Untested'].some((label) => lineValues(readable(body), label, source).some(blankValue)))) {
-            return refuse('merges nothing while a body deferring a finding leaves its Failed or Untested line blank');
-          }
-          const approval = deferralApprovalFor(localHead, card, number, { git: runners.git, exec: runners.exec, repository: origin });
-          if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
-            return refuse("merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD");
-          }
-        } else if (conflict) {
-          return refuse(`merges nothing while ${conflict}`);
-        } else if (!bodies.every(([source, body]) => zeroDeferredReview(body, source))) {
-          return refuse('merges nothing while a Review block it must judge is unreadable, unbalanced or unsettled');
-        } else if (bodies.some(([source, body]) => disclosedLines(body, source).length > 0)) {
-          const approval = deferralApprovalFor(localHead, card, number, { git: runners.git, exec: runners.exec, repository: origin });
-          if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
-            return refuse("merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD");
-          }
-        } else if (readDeferralApproval(localHead, { exec: runners.exec, repository: origin })?.count === 0n) {
-          return refuse("merges nothing while the owner's approval of testing gaps at HEAD no longer matches its review");
-        }
-        if (bodies.some(([, body]) => /^Untested:[ \t]*run-before-merge[ \t]*$/m.test(readable(body)))) {
-          return refuse('merges nothing while an Untested line still reads run-before-merge');
-        }
-      }
+      const [finding] = approvalReadiness({
+        stage: /** @type {'ready' | 'merge'} */ (kind), head: localHead,
+        saved: [SAVED_WRITE_UP, savedWriteUp(card, reviewBase(), localHead)],
+        published: [publishedSource, decodeReviewText(publishedBody(number, runners.exec).body, publishedSource)],
+        approval: () => deferralApprovalFor(localHead, card, number, { git: runners.git, exec: runners.exec, repository: origin }),
+        staleApproval: () => readDeferralApproval(localHead, { exec: runners.exec, repository: origin }),
+      });
+      if (finding !== undefined) return refuse(finding.detail);
       // HEAD's settings change past Tier 2 needs the owner's approval at HEAD of fetched main's policy; the merge is
       // pinned to HEAD, so GitHub refuses it where the head has moved since this judgement.
       if (settingsOwed(localHead, { git: runners.git, exec: runners.exec, repository: () => origin })) {
@@ -1858,7 +2023,10 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
     } catch (error) {
       return refuse(`could not read card ${card}: ${/** @type {Error} */ (error).message}`);
     }
-    return cardMarked(card, read.issue) ? refuse(`${heldAction}: ${SHOW_FIRST}`) : '';
+    if (cardMarked(card, read.issue)) return refuse(`${heldAction}: ${SHOW_FIRST}`);
+    // Only after every other check passed: an open pull request of job/<card> into main with nothing set to merge it.
+    const conflict = pinned === undefined ? undefined : pullDeliveryConflict(pinned, card, origin.id);
+    return conflict === undefined ? '' : refuse(conflict.detail);
   } catch (error) {
     return refuse(`publishes nothing: ${/** @type {Error} */ (error).message}`);
   }
