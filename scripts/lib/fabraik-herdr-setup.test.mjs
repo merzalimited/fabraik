@@ -2576,6 +2576,12 @@ test('ANTI-REGRESSION: herdr-check reports the panel not done with the herdr-set
     assert.equal(row.status, 1);
   });
 
+  await t.test('a clone on the panel\'s release spelled without the leading v, whose Home records no release, is reported as drift', async () => {
+    const row = await enrolledCheck(receiptOf('v1.0.0'), receiptOf('1.0.0'), null);
+    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v1.0.0, but ${row.clone} records 1.0.0 and its Home ${row.f.repository} records no release); record the release ${row.f.repository} runs as the update guide's first step says, then rerun herdr-check`));
+    assert.equal(row.status, 1);
+  });
+
   await t.test('a clone that records no release while its Home matches the panel is done with the release not compared', async () => {
     const row = await enrolledCheck(receiptOf('v0.23.3'), null, receiptOf('v0.23.3'));
     assert.deepEqual(row.lines, row.panelLine(`panel: done, release not compared (${row.clone} records no release; the update guide's first step says how a release is recorded)`));

@@ -51,6 +51,7 @@ its context limit. Start the card in a fresh session.
    installed release. An install from a copy at a release tag records it, and so does every update. An older install
    holds none. Neither does an install from a copy at no release tag, which init reports with a `Release record: none`
    line. Without a record, the installed release is the tag you installed from, kept in your installation records.
+   An update to that same release, run as the steps below say with `--from` naming it, writes the record.
    [The installed release baseline](INSTALL-CHECK.md#the-installed-release-baseline) explains the record.
 2. Get the new release. Choose its tag explicitly, such as the release your update card names. Clone it beside your
    project, outside its repository, as
