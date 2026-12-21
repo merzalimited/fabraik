@@ -227,7 +227,7 @@ status on a pushed commit. Every Herdr merge of a body that defers nothing needs
    renew the review as step 1 of the merge route says. On `queue`, rebase only where GitHub reports a conflict. Push
    the draft with its final body and screenshots, before judging: the verdict on a deferral or on disclosed lines reads the pushed head. Testing gaps hold only on the exact head, so take any final rebase before asking. Publish as **Final rebase** in
    [Deliver](deliver.md#delivery) says, without its opening verdict recheck, which cannot read an unpushed head.
-2. Confirm the deferral, with any `Failed:` or `Untested:` line it discloses, or the disclosed lines of a review that defers nothing, is the only cause of `check`, or that the verdict names `settings`. Ask that one question. Do
+2. Confirm the deferral, with any `Failed:` or `Untested:` line it discloses, or the disclosed lines of a review that defers nothing, is the only cause of `check`, or that the verdict names `settings`. Run `prepare-approval` as **Prepare the approval** in [A Herdr job](owner-answer.md#a-herdr-job) says, and ask that one question only on `ready-to-ask`. Do
    not mark the card or move it to `Awaiting push`, where a restart would pass it by.
 3. On the approving answer, judge again with `node scripts/board.mjs --waits <card> --herdr`, or, with a declared
    check, the [Ready verdict](merge-on-evidence.md#before-ready) with `--before-ready --herdr`, since the bare verdict
