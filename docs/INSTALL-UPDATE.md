@@ -29,11 +29,12 @@ adopt and exits with a code that
 ## Herdr machines and the queue panel
 
 Read this before the update where the repository has the Herdr add-on on. On every Herdr machine, answer no approval
-question in the Queue panel between the update's merge and a passing check. Right after the merge, run this
-distribution's `fabraik.mjs herdr-setup --target "{{ROOT_CHECKOUT}}"` and then `fabraik.mjs herdr-check` with the same
-target, where `{{ROOT_CHECKOUT}}` is the repository's root checkout (an enrolled project's Home), and expect exit 0 from
-the check. Once the panel is current it refuses an approval option it does not know, but the panel still running during
-the first upgrade does not.
+question in the Queue panel between the update's merge and a passing check. Once the update is merged, fetch it and
+bring the root checkout's `main` up to it, so both hold the new release. Then run this distribution's
+`fabraik.mjs herdr-setup --target "{{ROOT_CHECKOUT}}"`, where `{{ROOT_CHECKOUT}}` is the repository's root checkout or,
+for an enrolled project, its Home, and then `fabraik.mjs herdr-check --target` with the repository's own root checkout,
+and expect exit 0 from the check. Once the panel is current it refuses an approval option it does not know, but the
+panel still running during the first upgrade does not.
 
 ## Run the update
 

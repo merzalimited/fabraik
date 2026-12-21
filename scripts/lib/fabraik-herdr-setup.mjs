@@ -235,11 +235,12 @@ function adoptedRelease(root, git) {
   return { canonical: manifest.canonical, receipt: validateReceipt(manifest.release) };
 }
 
-// How the panel's release `panelTag` stands against the release fetched main records at the root checkout `repository`
-// and, for a clone a Home enrolls, at that `home`: null where they match, `{ note }` where one records no release, else
-// the step's state, cause and fix, with the release to refresh to where the repository's is newer or spelled otherwise.
-// `command` is the command whose rerun a fix names.
-function releaseDrift({ repository, home, panelTag, machine, command }) {
+// How the panel's release record `panelRelease` stands against the release fetched main records at the root checkout
+// `repository` and, for a clone a Home enrolls, at that `home`: null where they match, `{ note }` where a root records no
+// release, else the step's state, cause and fix, with the release to refresh to where the source's is newer or spelled
+// otherwise. The source is the Home's release where there is a Home, else the repository's; a clone and its Home are in
+// step where their tags are equal. `command` is the command whose rerun a fix names.
+function releaseDrift({ repository, home, panelRelease, machine, command }) {
   const roots = home ? [repository, home] : [repository];
   const adopted = [];
   for (const root of roots) {
@@ -250,17 +251,32 @@ function releaseDrift({ repository, home, panelTag, machine, command }) {
     }
   }
   const unrecorded = roots.filter((_, index) => adopted[index].receipt === null);
-  if (unrecorded.length > 0) return { note: `release not compared (${unrecorded.join(' and ')} records no release; the update guide's first step says how a release is recorded)` };
+  const notCompared = { note: `release not compared (${unrecorded.join(' and ')} records no release; the update guide's first step says how a release is recorded)` };
   const setup = setupCommand(machine, home ?? repository);
-  const [{ canonical, receipt }, homeRelease] = adopted;
-  if (homeRelease && !isDeepStrictEqual(homeRelease, adopted[0])) {
-    return { state: 'not done', cause: `${repository} records release ${receipt.tag}, but its Home ${home} records ${homeRelease.receipt.tag}`, fix: `adopt one release in both, then run ${setup}` };
+  const [clone, homeRelease] = adopted;
+  if (homeRelease && clone.receipt && homeRelease.receipt && clone.receipt.tag !== homeRelease.receipt.tag) {
+    return { state: 'not done', cause: `${repository} records release ${clone.receipt.tag}, but its Home ${home} records ${homeRelease.receipt.tag}`, fix: `adopt one release in both, then run ${setup}` };
   }
-  if (receipt.tag === panelTag) return null;
-  if (compareReleaseTags(receipt.tag, panelTag) < 0) {
-    return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${repository} records the older ${receipt.tag}`, fix: `adopt ${panelTag} in ${repository}, then run ${setup}` };
+  const source = homeRelease ?? clone;
+  const sourceRoot = home ?? repository;
+  const panelTag = panelRelease.tag;
+  if (source.receipt) {
+    const { tag } = source.receipt;
+    if (tag === panelTag) {
+      if (!isDeepStrictEqual(panelRelease, source.receipt)) {
+        return { state: 'not done', cause: `the panel's release record differs from the release ${sourceRoot} records for ${tag}`, fix: `run ${setup}`, refresh: { canonical: source.canonical, receipt: source.receipt } };
+      }
+      return unrecorded.length > 0 ? notCompared : null;
+    }
+    if (compareReleaseTags(tag, panelTag) < 0) {
+      return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${sourceRoot} records the older ${tag}`, fix: `adopt ${panelTag} in ${sourceRoot}, then run ${setup}` };
+    }
+    return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${sourceRoot} records ${tag}`, fix: `run ${setup}`, refresh: { canonical: source.canonical, receipt: source.receipt } };
   }
-  return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${repository} records ${receipt.tag}`, fix: `run ${setup}`, refresh: { canonical, receipt } };
+  if (clone.receipt && clone.receipt.tag !== panelTag) {
+    return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${repository} records ${clone.receipt.tag}`, fix: `adopt ${clone.receipt.tag} in ${home}, then run ${setup}` };
+  }
+  return notCompared;
 }
 
 // The panel as the check reads it for the root checkout `repository`, whose membership is read at `root`, its Home where
@@ -273,7 +289,7 @@ function panelStep({ root, repository, enrollment, home, machine }) {
     if (!owned) return notDone('panel', `${quote(panel)} does not match the panel ${quote(record)} records`, 'move it aside, then run herdr-setup for this repository');
     if (enrollment) return unavailable('panel', enrollment, 'correct the project list of the Home that enrolls this repository, then rerun herdr-check');
     if (!owned.repositories.includes(root)) return notDone('panel', `the panel lists ${owned.repositories.map(quote).join(', ')} but not ${quote(root)}`, FIX_SETUP);
-    const drift = releaseDrift({ repository, home: root === repository ? null : root, panelTag: owned.release.tag, machine, command: 'herdr-check' });
+    const drift = releaseDrift({ repository, home: root === repository ? null : root, panelRelease: owned.release, machine, command: 'herdr-check' });
     if (drift === null) return done('panel');
     if ('note' in drift) return done('panel', `done, ${drift.note}`);
     return drift.state === 'unavailable' ? unavailable('panel', drift.cause, drift.fix) : notDone('panel', drift.cause, drift.fix);
@@ -741,7 +757,7 @@ function preflight({ root, env, machine }) {
       throw refusal(messageOf(error), 'correct the project list of the Home that enrolls this repository, then rerun herdr-setup');
     }
     if (enrolled) throw refusal(`${root} is enrolled in Home ${enrolled.home}; machine setup runs there`, `run ${setupCommand(machine, enrolled.home)}`);
-    const drift = releaseDrift({ repository: root, home: null, panelTag: owned.release.tag, machine, command: 'herdr-setup' });
+    const drift = releaseDrift({ repository: root, home: null, panelRelease: owned.release, machine, command: 'herdr-setup' });
     const listed = owned.repositories.includes(root);
     if (drift?.refresh) {
       const { canonical, receipt } = drift.refresh;

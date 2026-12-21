@@ -1252,9 +1252,11 @@ async function readCollector(repository, via, runCollector, tag, failed) {
   if (!isObject(document)) return failed(notDocument);
   const readable = typeof document.release === 'string' && document.release.length <= RELEASE_TAG_MAX && RELEASE_TAG.test(document.release);
   const newer = typeof tag === 'string' && readable && compareReleaseTags(document.release, tag) > 0;
-  const newerWarning = `on release ${document.release}, newer than this panel's release ${tag}: rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know`;
+  const newerWarning = newer
+    ? `reports release ${document.release}, newer than this panel's release ${tag}: confirm it with the Herdr add-on's check, then rerun the Herdr add-on's setup at ${via === undefined ? "this repository's" : "its Home's"} root checkout to refresh the panel; until then the panel refuses any approval option it does not know`
+    : null;
   if (document.format !== COLLECTOR_FORMAT) {
-    return failed(newer
+    return failed(newerWarning
       ? `${newerWarning}; its items are not shown`
       : `on release ${readable ? document.release : 'an unreadable release'}, panel on release ${tag ?? 'no release'}: its items are not shown`);
   }
@@ -1262,7 +1264,7 @@ async function readCollector(repository, via, runCollector, tag, failed) {
   return {
     fetchedAt: document.fetchedAt ?? null,
     problems: [
-      ...(newer ? [newerWarning] : []),
+      ...(newerWarning ? [newerWarning] : []),
       ...(typeof tag === 'string' && !readable ? [`its release is missing or is not a release tag, so the panel cannot tell whether it is newer than its own ${tag}`] : []),
       ...document.sources.filter((source) => !source.ok).flatMap((source) => [
         `${source.name} could not be read: ${source.error}`,
@@ -2902,7 +2904,7 @@ function refuseUnknownApprovalOption(ask, record) {
   for (const q of ask.questions) {
     if (!q.question.split('\n').at(-1).startsWith('Approval covers ')) continue;
     const choices = record.answers[menuQuestionKey(ask, q)].choices ?? [];
-    if (choices.some((choice) => !(choice in APPROVAL_LABELS) && !APPROVAL_DECLINES.includes(choice))) throw new Error(UNKNOWN_APPROVAL_OPTION);
+    if (choices.some((choice) => !Object.hasOwn(APPROVAL_LABELS, choice) && !APPROVAL_DECLINES.includes(choice))) throw new Error(UNKNOWN_APPROVAL_OPTION);
   }
 }
 

@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "572ff4f361580c0bf37155e93c016f8317ac5b3316c9bffb8c0fe1cdfb890f29"
+      "sha256": "f1f53867b4d13cd3c1cde6f93c2c88e58587178e771a45932c7fd08209194b7b"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -419,7 +419,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "a859b0fc46215d95781a699f78df2827165dd5155574a6af6f8fc5f083fc45be"
+      "sha256": "ebac771be771b7cc8e11d54dea4a6c3d4914d4021633573a5016b759ca528d5a"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -1091,7 +1091,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "a859b0fc46215d95781a699f78df2827165dd5155574a6af6f8fc5f083fc45be"
+      "sha256": "ebac771be771b7cc8e11d54dea4a6c3d4914d4021633573a5016b759ca528d5a"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",

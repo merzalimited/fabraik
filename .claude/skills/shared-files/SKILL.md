@@ -173,7 +173,7 @@ answer of `fabraik init`, off unless answered `true`; it is changed later the sa
 writes or removes the add-on's files to match, removing a file only where it still matches the trusted release and
 refusing an edited one. The steps each machine follows once to run the repository's work in Herdr are the `herdr-setup`
 skill's, which no install or update runs, so adopting any release in a repository with the add-on on is complete only
-after each Herdr machine reruns `herdr-setup` at the root checkout (an enrolled project's Home) and `herdr-check` exits 0;
+after each Herdr machine brings its root checkout's `main` up to the merged release, reruns `herdr-setup` at the root checkout (an enrolled project's Home) and `herdr-check` at the repository's own root checkout exits 0;
 a machine's unit and queue panel stay its owner's when the add-on is turned
 off, and the `herdr-setup` skill says how a machine stops listing the repository or removes the panel.
 
