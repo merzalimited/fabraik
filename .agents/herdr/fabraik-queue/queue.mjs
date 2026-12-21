@@ -222,7 +222,7 @@ const RELEASE_TAG = /^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?$/;
 const RELEASE_TAG_MAX = 64;
 const RELEASE_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const RELEASE_KEYS = ['assetId', 'digest', 'id', 'tag'];
-// Restates `compareReleaseTags` of scripts/lib/fabraik-release.mjs, because this file loads Node built-ins only: -1, 0 or 1
+// Restates the release script's `compareReleaseTags`, because this file loads Node built-ins only: -1, 0 or 1
 // for two tags that pass `RELEASE_TAG`; a leading `v` is ignored and a tag with no suffix is newer than one with a suffix.
 function compareReleaseTags(a, b) {
   const [aCore, aSuffix] = a.replace(/^v/, '').split(/-(.*)/s);
