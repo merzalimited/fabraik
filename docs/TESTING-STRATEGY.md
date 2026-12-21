@@ -258,7 +258,7 @@ read confirms usable receipts for the selected commands and no unresolved curren
 A passing command receipt records the executed command's exit code and starting Git state. Review, hosted
 checks and Run-before-merge checks retain their own evidence and timing.
 
-The [local-suite allocation](LOCAL-CI.md#bound-ordinary-local-suites) owns worker limits, separation from occupied CI
+The [local-suite allocation](LOCAL-CI.md#bound-ordinary-local-suites) owns worker limits, the `FABRAIK_TEST_CONCURRENCY` override, separation from occupied CI
 slots and representative resource verification. Changes to the installer, manifest-listed shared files, Git-hook wiring
 or installed-proof fixtures run applicable focused installed evidence locally before review. The required matrix
 supplies the configured per-platform installed proof; a pull request based on `main` and wholly on the Windows skip list
