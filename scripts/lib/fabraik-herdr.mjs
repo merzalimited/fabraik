@@ -892,8 +892,9 @@ export function writePanelRepositories({ home, repositories }) {
 }
 
 // `run(command, args, { env })` answers `{ status, stdout, stderr, error? }` as spawnSync does; it reaches `herdr-app`.
-// A tracked mod exposes its current directory and successful writes to setup's undo.
-export async function runHerdr({ tag, canonical = CANONICAL, expectedReceipt = /** @type {ReturnType<typeof validateReceipt> | undefined} */ (undefined), repositories, env, exec, run = herdrApp, log, onTrackedMod = /** @type {((mod: TrackedMod) => void) | undefined} */ (undefined) }) {
+// A tracked mod exposes its current directory and successful writes to setup's undo. `expectedRecord`, where given, is
+// the panel record setup decided on, which this command's own first read must equal.
+export async function runHerdr({ tag, canonical = CANONICAL, expectedReceipt = /** @type {ReturnType<typeof validateReceipt> | undefined} */ (undefined), expectedRecord = /** @type {object | undefined} */ (undefined), repositories, env, exec, run = herdrApp, log, onTrackedMod = /** @type {((mod: TrackedMod) => void) | undefined} */ (undefined) }) {
   if (!validReleaseTag(tag)) { log('usage: herdr TAG requires a numbered release tag'); return 2; }
   for (const dir of repositories) {
     if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) { log(`usage: herdr --repository ${quote(dir)} is not an existing folder`); return 2; }
@@ -918,6 +919,7 @@ export async function runHerdr({ tag, canonical = CANONICAL, expectedReceipt = /
   if (present(record) && !panelPresent) return refuse(`${record} records a panel that is not at ${panel}`, 'move the record aside, then retry');
   const owned = panelPresent ? ownedRecord(record, panel) : null;
   if (panelPresent && !owned) return refuse(`${panel} does not match the panel ${record} records`, 'move it aside, then retry');
+  if (expectedRecord && !isDeepStrictEqual(owned, expectedRecord)) return refuse('the panel record changed since setup read it', 'rerun herdr-setup');
   const unowned = unownedDerived(home, owned);
   if (unowned) return refuse(`${unowned} is not owned by the queue panel record ${record}`, 'move it aside, then retry');
   const list = repositories.length > 0 ? [...new Set(repositories.map((dir) => resolve(dir)))] : owned?.repositories ?? [];

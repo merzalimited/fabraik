@@ -1,11 +1,15 @@
 // The Herdr machine check and setup. The check reports whether this machine runs a Herdr core, lists the repository in
-// the queue panel, has the project's coordinator open in its Herdr space, and
+// the queue panel on the release fetched main records for it and, for a clone a Home enrolls, for that Home, has the
+// project's coordinator open in its Herdr space, and
 // has the notifications the scheduler accepts, on Windows whether its per-user Run value reopens the coordinator at
 // logon and, in a Home, no coordinated project keeps its own, and in a Home on Linux whether its one login unit is in
-// place and no coordinated project keeps its own; it only reads. Setup adds the repository to the panel and opens the project's coordinator through scripts/coordinator.mjs;
+// place and no coordinated project keeps its own; it only reads. A clone a Home enrolls is checked at that Home. Setup adds
+// the repository to the panel, refreshes a listed panel to the repository's newer release, and opens the project's coordinator through scripts/coordinator.mjs;
 // on Linux it writes, enables and starts no service outside a Home, where it writes and enables the Home's one unit and
 // disables the unit of each coordinated project, and on Windows it then writes that Run value and in a Home deletes the
-// Run value of each coordinated project. It refuses before any change, and where the coordinator does not open it undoes its panel change and a first install's layout switch.
+// Run value of each coordinated project. It refuses before any change, an older repository, a clone and Home that
+// disagree and a clone a Home enrolls included, and where the coordinator does not open it undoes its panel change and
+// a first install's layout switch, but keeps a refreshed panel and reports it.
 // Undo leaves Agents files in place if their ownership cannot be proved.
 // Every machine read and change goes through `machine` (`run`, `start` and `sleep`), so a test scripts
 // the machine.
@@ -16,12 +20,13 @@ import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, resolve, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { TextDecoder, isDeepStrictEqual } from 'node:util';
 import { COORDINATOR_TAB, coordinatorTerminals, listSpaces } from '../../src/scripts/lib/herdr-roster.mjs';
-import { MANIFEST_PATH, gitEnvironment, longRealpath, readManifest } from '../../src/scripts/lib/factory-sync.mjs';
+import { MANIFEST_PATH, gitEnvironment, longRealpath, parseManifest, readManifest } from '../../src/scripts/lib/factory-sync.mjs';
 import { ownedRecord, panelPaths, removeOwnedMod, runHerdr, writePanelRepositories, writeStaged } from './fabraik-herdr.mjs';
-import { quote, requireReleaseRepository, validateReceipt } from './fabraik-release.mjs';
+import { MAX_COMPARED_TAG, compareReleaseTags, quote, receiptProblem, requireReleaseRepository, validateReceipt } from './fabraik-release.mjs';
 import { isGitHubLogin } from '../../src/scripts/lib/gh-exec.mjs';
-import { coordinatedHomeProjects, homeRepositories, projectsFromListBytes } from '../../src/scripts/lib/home-project.mjs';
+import { coordinatedHomeProjects, enrollingHome, homeRepositories, projectsFromListBytes } from '../../src/scripts/lib/home-project.mjs';
 import { onPath } from './init-paths.mjs';
 import { sameDirectory } from './init.mjs';
 import { readCoordinator } from '../../src/scripts/lib/merge-evidence.mjs';
@@ -185,17 +190,124 @@ function windowsCoreStep(machine, env, account, command) {
   return unavailable('core', cause, `${FIX_HC} ${command}`);
 }
 
-function panelStep(root, home) {
+// The command that sets the machine up for the root checkout `root`, as a fix names it.
+const setupCommand = (machine, root) => `node ${quote(machine.fabraik)} herdr-setup --target ${quote(root)}`;
+
+// Git's id of a blob holding `bytes`, in the hash `id` is written in, so a file is compared with a commit's byte for byte.
+const blobId = (bytes, id) => createHash(id.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+
+// The release adopted at the root checkout `root`, read through `git`: `{ canonical, receipt }` from the manifest fetched
+// main holds, `receipt` null where it records no release. The root checkout's manifest must be the same bytes. Throws
+// one of a fixed set of causes, never the manifest's own text, since the repository is untrusted.
+function adoptedRelease(root, git) {
+  const file = join(root, MANIFEST_PATH);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) throw new Error('missing');
+  if (!stat.isFile()) throw new Error('not a regular file');
+  let listed;
+  try {
+    listed = git(['ls-tree', 'refs/remotes/origin/main', '--', MANIFEST_PATH]);
+  } catch {
+    throw new Error('missing');
+  }
+  const [mode, type, id] = listed.trim().split(/\s+/);
+  if (!id) throw new Error('missing');
+  if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) throw new Error('not a regular file');
+  const bytes = readFileSync(file);
+  if (blobId(bytes, id) !== id) throw new Error('differs between the root checkout and fetched main');
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    JSON.parse(text);
+  } catch {
+    throw new Error('not valid JSON');
+  }
+  let manifest;
+  try {
+    manifest = parseManifest(text, MANIFEST_PATH);
+    requireReleaseRepository(manifest.canonical);
+  } catch {
+    throw new Error('malformed');
+  }
+  if (!Object.hasOwn(manifest, 'release')) return { canonical: manifest.canonical, receipt: null };
+  const problem = receiptProblem(manifest.release) ?? (manifest.release.tag.length > MAX_COMPARED_TAG ? { field: 'tag' } : null);
+  if (problem) throw new Error(`its release record is damaged (${problem.field})`);
+  return { canonical: manifest.canonical, receipt: validateReceipt(manifest.release) };
+}
+
+// How the panel's release `panelTag` stands against the release fetched main records at the root checkout `repository`
+// and, for a clone a Home enrolls, at that `home`: null where they match, `{ note }` where one records no release, else
+// the step's state, cause and fix, with the release to refresh to where the repository's is newer or spelled otherwise.
+// `command` is the command whose rerun a fix names.
+function releaseDrift({ repository, home, panelTag, machine, command }) {
+  const roots = home ? [repository, home] : [repository];
+  const adopted = [];
+  for (const root of roots) {
+    try {
+      adopted.push(adoptedRelease(root, gitReader(gitRunner(machine), root)));
+    } catch (error) {
+      return { state: 'unavailable', cause: `the release record of ${root} cannot be read: ${messageOf(error)}`, fix: `repair it as the update guide says, then rerun ${command}` };
+    }
+  }
+  const unrecorded = roots.filter((_, index) => adopted[index].receipt === null);
+  if (unrecorded.length > 0) return { note: `release not compared (${unrecorded.join(' and ')} records no release; the update guide's first step says how a release is recorded)` };
+  const setup = setupCommand(machine, home ?? repository);
+  const [{ canonical, receipt }, homeRelease] = adopted;
+  if (homeRelease && !isDeepStrictEqual(homeRelease, adopted[0])) {
+    return { state: 'not done', cause: `${repository} records release ${receipt.tag}, but its Home ${home} records ${homeRelease.receipt.tag}`, fix: `adopt one release in both, then run ${setup}` };
+  }
+  if (receipt.tag === panelTag) return null;
+  if (compareReleaseTags(receipt.tag, panelTag) < 0) {
+    return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${repository} records the older ${receipt.tag}`, fix: `adopt ${panelTag} in ${repository}, then run ${setup}` };
+  }
+  return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${repository} records ${receipt.tag}`, fix: `run ${setup}`, refresh: { canonical, receipt } };
+}
+
+// The panel as the check reads it for the root checkout `repository`, whose membership is read at `root`, its Home where
+// a Home enrolls it; `enrollment` is why the Home that enrolls it could not be read.
+function panelStep({ root, repository, enrollment, home, machine }) {
   const { panel, record } = panelPaths(home);
   try {
     if (!present(panel)) return notDone('panel', `no queue panel at ${quote(panel)}`, FIX_SETUP);
     const owned = ownedRecord(record, panel);
     if (!owned) return notDone('panel', `${quote(panel)} does not match the panel ${quote(record)} records`, 'move it aside, then run herdr-setup for this repository');
+    if (enrollment) return unavailable('panel', enrollment, 'correct the project list of the Home that enrolls this repository, then rerun herdr-check');
     if (!owned.repositories.includes(root)) return notDone('panel', `the panel lists ${owned.repositories.map(quote).join(', ')} but not ${quote(root)}`, FIX_SETUP);
-    return done('panel');
+    const drift = releaseDrift({ repository, home: root === repository ? null : root, panelTag: owned.release.tag, machine, command: 'herdr-check' });
+    if (drift === null) return done('panel');
+    if ('note' in drift) return done('panel', `done, ${drift.note}`);
+    return drift.state === 'unavailable' ? unavailable('panel', drift.cause, drift.fix) : notDone('panel', drift.cause, drift.fix);
   } catch (error) {
     return unavailable('panel', messageOf(error), FIX_PANEL);
   }
+}
+
+// The folder whose panel membership, coordinator and startup the check reads for the root checkout `repository`: the
+// Home the panel lists that enrolls it, else itself; with `enrollment`, why that Home's list could not be read.
+function operationalRoot(repository, home) {
+  const { panel, record } = panelPaths(home);
+  let owned;
+  try {
+    owned = present(panel) ? ownedRecord(record, panel) : null;
+  } catch {
+    // The panel step reads the record again and reports why it cannot.
+    return { root: repository };
+  }
+  try {
+    return { root: (owned && enrollingHome(repository, owned.repositories)?.home) ?? repository };
+  } catch (error) {
+    return { root: repository, enrollment: messageOf(error) };
+  }
+}
+
+// The root checkout of the worktree whose top folder is `root`: the parent of its common git folder where it is a linked
+// worktree, else `root`.
+function rootCheckout(gitRun, root) {
+  const dirs = gitRun(['-C', root, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']);
+  if (dirs.status !== 0) throw new Error(dirs.stderr?.trim() || 'git did not name the repository folder');
+  const [gitDir, commonDir] = dirs.stdout.trim().split('\n');
+  // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, a plain resolution of Git output, as repositoryRoot's, which the panel lists
+  return gitDir === commonDir ? root : realpathSync(dirname(commonDir));
 }
 
 // `command` (`herdr-app` or `hc`) run through the machine under the caller's environment, as coordinator.mjs calls it.
@@ -525,13 +637,14 @@ async function startupStep({ root, env, machine, manager, managerFailure }) {
   }
 }
 
-// The check's step reports for the repository at `root`: four, on Windows five, and in a Home on Linux five.
-async function machineSteps({ root, env, machine }) {
+// The check's step reports for the root checkout `repository`, read at `root`, its Home where a Home enrolls it: four, on
+// Windows five, and in a Home on Linux five.
+async function machineSteps({ root, repository, enrollment, env, machine }) {
   const { account } = machine;
   if (machine.platform === 'win32') {
     return [
       windowsCoreStep(machine, env, account, 'herdr-check'),
-      panelStep(root, herdrHome(env, account)),
+      panelStep({ root, repository, enrollment, home: herdrHome(env, account), machine }),
       await coordinatorStep({ root, machine, env }),
       done('notifications', 'off (notifications run on Linux only)'),
       restartStep({ root, machine, env }),
@@ -548,7 +661,7 @@ async function machineSteps({ root, env, machine }) {
   const startup = await startupStep({ root, env, machine, manager, managerFailure });
   return [
     coreStep(machine, runEnvironment, account, 'herdr-check'),
-    panelStep(root, herdrHome(env, account)),
+    panelStep({ root, repository, enrollment, home: herdrHome(env, account), machine }),
     await coordinatorStep({ root, machine, env }),
     notificationsStep(manager, managerFailure, account),
     ...(startup ? [startup] : []),
@@ -562,14 +675,16 @@ const gitReader = (gitRun, root) => (args) => {
 };
 
 export async function runHerdrCheck({ target, env, machine = productionMachine, log }) {
-  let root;
+  const gitRun = gitRunner(machine);
+  let repository;
   try {
-    root = repositoryRoot(gitRunner(machine), target);
+    repository = rootCheckout(gitRun, repositoryRoot(gitRun, target));
   } catch (error) {
     log(`herdr-check: unavailable (${quote(messageOf(error))}); name the top folder of a repository with --target DIR`);
     return 4;
   }
-  const steps = await machineSteps({ root, env, machine });
+  const { root, enrollment } = operationalRoot(repository, herdrHome(env, machine.account));
+  const steps = await machineSteps({ root, repository, enrollment, env, machine });
   for (const step of steps) log(step.line);
   if (steps.some((step) => step.state === 'unavailable')) return 4;
   return steps.some((step) => step.state === 'not done') ? 1 : 0;
@@ -613,12 +728,29 @@ function preflight({ root, env, machine }) {
   }
 
   const { panel, record } = panelPaths(home);
-  /** @type {{ previous: string[] } | { canonical: string, expectedReceipt: ReturnType<typeof validateReceipt> } | null} */
+  /** @type {{ previous: string[] } | { refresh: true, canonical: string, expectedReceipt: ReturnType<typeof validateReceipt>, expectedRecord: object, repositories: string[] } | { canonical: string, expectedReceipt: ReturnType<typeof validateReceipt> } | null} */
   let panelChange = null;
   if (present(panel)) {
+    // The record is read once: the refresh is bound to the record this decision read.
     const owned = ownedRecord(record, panel);
     if (!owned) throw refusal(`${panel} does not match the panel ${record} records`, 'move it aside, then rerun herdr-setup');
-    if (!owned.repositories.includes(root)) panelChange = { previous: owned.repositories };
+    let enrolled;
+    try {
+      enrolled = enrollingHome(root, owned.repositories);
+    } catch (error) {
+      throw refusal(messageOf(error), 'correct the project list of the Home that enrolls this repository, then rerun herdr-setup');
+    }
+    if (enrolled) throw refusal(`${root} is enrolled in Home ${enrolled.home}; machine setup runs there`, `run ${setupCommand(machine, enrolled.home)}`);
+    const drift = releaseDrift({ repository: root, home: null, panelTag: owned.release.tag, machine, command: 'herdr-setup' });
+    const listed = owned.repositories.includes(root);
+    if (drift?.refresh) {
+      const { canonical, receipt } = drift.refresh;
+      panelChange = { refresh: true, canonical, expectedReceipt: receipt, expectedRecord: owned, repositories: listed ? owned.repositories : [...owned.repositories, root] };
+    } else if (drift && 'state' in drift) {
+      throw refusal(drift.cause, drift.fix);
+    } else if (!listed) {
+      panelChange = { previous: owned.repositories };
+    }
   } else {
     const fix = `run node <distribution>/scripts/fabraik.mjs herdr <tag> --repository ${quote(root)} with this repository's release, then rerun herdr-setup`;
     try {
@@ -757,6 +889,10 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
     return owned.repositories;
   };
   const withoutRoot = () => currentList().filter((listed) => listed !== root);
+  // The release a refresh installed, which no undo removes; null where this run refreshed nothing.
+  /** @type {string | null} */
+  let refreshed = null;
+  const keptRefresh = (remains) => `the queue panel was refreshed to release ${refreshed} and is kept; ${remains.length > 0 ? `the undo left in place ${remains.join(', ')}` : 'nothing else was left'}`;
   const undoAll = () => {
     const remains = [];
     for (const { leaves, revert } of undo.reverse()) {
@@ -771,6 +907,10 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
   };
   const rollBack = (step, cause, staged) => {
     const remains = [...(staged ? [staged] : []), ...undoAll()];
+    if (refreshed !== null) {
+      log(`herdr-setup: incomplete (${step} failed: ${quote(cause)}); ${keptRefresh(remains)}; ${FIX_RETRY}`);
+      return 4;
+    }
     if (remains.length > 0) {
       log(`herdr-setup: incomplete (${step} failed: ${quote(cause)}); the undo left in place ${remains.join(', ')}; undo those by hand, then rerun herdr-setup`);
       return 4;
@@ -783,6 +923,18 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
     if (panelChange && 'previous' in panelChange) {
       writePanelRepositories({ home, repositories: [...panelChange.previous, root] });
       undo.push({ leaves: `${root} in the queue panel's list`, revert: () => writePanelRepositories({ home, repositories: withoutRoot() }) });
+    } else if (panelChange && 'refresh' in panelChange) {
+      const { canonical, expectedReceipt, expectedRecord, repositories } = panelChange;
+      const status = await runHerdr({ tag: expectedReceipt.tag, canonical, expectedReceipt, expectedRecord, repositories, env: { ...env, HERDR_APP_HOME: home }, exec, run: machine.run, log });
+      if (status === 4) {
+        log('herdr-setup: incomplete (the panel refresh stopped part way as the herdr line says); follow that line, then rerun herdr-setup');
+        return 4;
+      }
+      if (status !== 0) {
+        log(`herdr-setup: refused (the panel refresh was refused as the herdr line says); nothing was changed; ${FIX_RETRY}`);
+        return 1;
+      }
+      refreshed = expectedReceipt.tag;
     } else if (panelChange) {
       const paths = panelPaths(home);
       const created = new Set([paths.panel, paths.record, paths.tabs, paths.spaces, paths.layout, ...paths.staging]
@@ -843,7 +995,7 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
   for (const line of (opened.stdout ?? '').split('\n')) if (line.trim()) log(line);
   if (opened.status === null) {
     const remains = undoAll();
-    const undone = remains.length > 0 ? `the undo left in place ${remains.join(', ')}` : 'the panel change was undone';
+    const undone = refreshed !== null ? keptRefresh(remains) : remains.length > 0 ? `the undo left in place ${remains.join(', ')}` : 'the panel change was undone';
     log(`herdr-setup: incomplete (scripts/coordinator.mjs open did not finish: ${quote(opened.error?.message ?? opened.signal ?? 'no exit status')}); ${undone}; it is unknown whether the Coordinator tab opened, so read the project's Herdr space, then rerun herdr-setup`);
     return 4;
   }
@@ -909,14 +1061,14 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
   }
 
   // Closing a coordinator that runs is not this command's, so a step the final check does not find leaves both effects.
-  const steps = await machineSteps({ root, env, machine });
+  const steps = await machineSteps({ root, repository: root, enrollment: undefined, env, machine });
   for (const { line } of steps) log(line);
   const failing = steps.filter((report) => report.step !== 'notifications' && report.state !== 'done');
   if (failing.length > 0) {
     log(`herdr-setup: incomplete (the final check reports ${failing.map((report) => `${report.step} ${report.state}`).join(', ')}); the panel entry and the coordinator's tab are left in place; correct each step the check reports, then rerun herdr-check`);
     return 4;
   }
-  if (undo.length === 0 && opened.status === 5 && !shimChanged && !writesRunValue && !startupChanged && retiring.length === 0) {
+  if (undo.length === 0 && refreshed === null && opened.status === 5 && !shimChanged && !writesRunValue && !startupChanged && retiring.length === 0) {
     log(`herdr-setup: already set up for ${quote(root)}; nothing changed`);
     return 3;
   }

@@ -872,6 +872,7 @@ test('ANTI-REGRESSION: automatic panel setup requires the installed release rece
     rmSync(paths.state, { recursive: true });
     herdrShipped(f.home);
     writeFileSync(join(f.repository, '.agents', 'factory-manifest.json'), JSON.stringify({ canonical, entries: [], release: example.onDisk }));
+    adoptManifest(f.repository);
     const legacyCalls = [];
     // Only the proof's own release is attested; every other call reaches the legacy decoy, which must stay unread.
     const result = await setup(f, { exec: (args) => { legacyCalls.push(args[1] === 'verify-asset' ? args.map((arg, at) => at === 3 ? '<asset>' : arg) : args); return args[0] === 'release' ? proof.exec(args) : legacy.exec(args); } });
