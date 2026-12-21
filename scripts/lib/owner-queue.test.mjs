@@ -3071,6 +3071,10 @@ test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval
   ].join('\n') + '\n' + section;
   const approve = (section = SECTION) => ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(section)}`, `--pull=${PULL_URL}`];
   const PENDING = ['Run-before-merge: Windows comparison | pending'];
+  const STRAY_UNCLOSED_SECTION = `\n</details>\n${UNCLOSED_SECTION}`;
+  const PASSED = 'Passed: focused tests and Windows comparison.';
+  const PASSED_RECORD = `Run-before-merge: Windows comparison | passed | ${HEAD} | https://github.com/example/project/actions/runs/123`;
+  const OTHER_URL = 'https://github.com/other-owner/other-repo/pull/913';
   const QUEUED = 'owner-queue: acts only on a pull request with no auto-merge request or merge-queue entry: #913 has one; disable it first';
 
   // Each row: its label, the command, the fixture, and the exit code, the number of status writes and the stderr lines.
@@ -3099,6 +3103,16 @@ test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval
     { row: 'both bodies with a record that has not passed and no sentinel', args: approve(),
       fixture: { body: bodyOf({ passed: 'Passed: focused tests.', record: ['Run-before-merge: Windows comparison | maybe'] }) }, code: 1, writes: 0,
       errors: ['owner-queue: the saved write-up carries a Run-before-merge record that has not passed while its Untested line does not read run-before-merge'] },
+    // Card #541 review repair R2: a stray </details> before an unclosed block, a passed record the published body drops,
+    // and a pull request whose URL names another repository, given as `--pull` too.
+    { row: 'both bodies with a stray closing details tag before an unclosed block', args: approve(STRAY_UNCLOSED_SECTION),
+      fixture: { body: bodyOf({ section: STRAY_UNCLOSED_SECTION }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up closes a <details> block of its ## Review section that it never opened: remove the stray </details>'] },
+    { row: 'a saved passed Run-before-merge record the published body drops', args: approve(),
+      fixture: { body: bodyOf({ passed: PASSED }), saved: bodyOf({ passed: PASSED, record: [PASSED_RECORD] }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up and the pull request body of job/7 carry different Run-before-merge records: publish the saved write-up again'] },
+    { row: 'a pull request whose URL names another repository', args: [...approve().slice(0, -1), `--pull=${OTHER_URL}`],
+      fixture: { body: bodyOf(), delivery: { url: OTHER_URL } }, code: 1, writes: 0, errors: ['owner-queue: the pull request of job/7 is malformed'] },
   ];
   const actual = {};
   const expected = {};
@@ -3169,7 +3183,18 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
   const SECOND_REVIEW_BODY = SETTINGS_BODY.replace('Undo: easy', `${SIGN_OFF_REVIEW}\nUndo: easy`);
   // A settings change whose fetched main and head set Greptile off, under a sign-off review with a primary review fallback.
   const greptileOff = deferralHarness(t, { settingsChange: true, settingsKeys: { greptile: false } });
-  const FALLBACK_BODY = bodyOf({ section: reviewSection('The retry message names no cause; fixed.', '', SIGN_OFF_DISABLED_REVIEW), head: greptileOff.HEAD });
+  const FALLBACK_SECTION = reviewSection('The retry message names no cause; fixed.', '', SIGN_OFF_DISABLED_REVIEW);
+  const FALLBACK_BODY = bodyOf({ section: FALLBACK_SECTION, head: greptileOff.HEAD });
+  // Card #541 review repair R2 fixtures. A Review section opening with a stray `</details>` before its Review line, its
+  // findings block closed or left open; passed Run-before-merge records, in merge-on-evidence.md's settled form, that
+  // one body drops or that name different checks; a fallback settings body disclosing a failure; and a body holding
+  // two Evidence sections.
+  const STRAY_CLOSED_SECTION = `\n</details>\n${SECTION}`;
+  const STRAY_UNCLOSED_SECTION = `\n</details>\n${UNCLOSED_SECTION}`;
+  const passedRecord = (check) => `Run-before-merge: ${check} | passed | ${HEAD} | https://github.com/example/project/actions/runs/123`;
+  const BOTH_PASSED = 'Passed: focused tests, Windows comparison and macOS comparison.';
+  const FALLBACK_FAILED_BODY = bodyOf({ section: FALLBACK_SECTION, head: greptileOff.HEAD, failed: 'Failed: the Windows comparison failed' });
+  const TWO_EVIDENCE_BODY = bodyOf().replace('\n## Not done', '\n## Evidence\n\nNo visual change.\n\n## Not done');
   const prepare = (kind) => ['prepare-approval', '--card=7', `--kind=${kind}`];
   const deferralStatus = { context: 'fabraik/owner-deferral', state: 'success', description: `Owner approved 1 deferred finding at review ${fingerprintOf(SECTION)}`, target_url: PULL_URL };
   const gapsStatus = { context: 'fabraik/owner-deferral', state: 'success', description: `Owner accepted disclosed testing gaps at review ${fingerprintOf(SETTLED_SECTION, [FAILED, UNTESTED])}`, target_url: PULL_URL };
@@ -3263,6 +3288,32 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
       fixture: { body: SETTINGS_BODY, statuses: [otherStatus, { ...settingsStatus, description: `Owner approved settings change at policy ${'0'.repeat(64)}` }] },
       code: 0, keys: READY, fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'settings', head: settings.HEAD,
         covers: `Approval covers card 7, ${PULL_URL}, commit ${settings.HEAD} and settings policy ${POLICY}.` } },
+    // Card #541 review repair R2. R6: a stray </details> neither cancels an unclosed block nor passes.
+    { row: 'both bodies with a stray closing details tag before an unclosed block', kind: 'deferral', fixture: { body: bodyOf({ section: STRAY_UNCLOSED_SECTION }) },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
+        ...[SAVED, PUBLISHED].map((source) => causeOf('review-layout', `${source} closes a <details> block of its ## Review section that it never opened: remove the stray </details>`)),
+        ...[SAVED, PUBLISHED].map((source) => causeOf('review-layout', `${source} leaves a <details> block of its ## Review section unclosed: close it`))] } },
+    { row: 'both bodies with a stray closing details tag and every block closed', kind: 'deferral', fixture: { body: bodyOf({ section: STRAY_CLOSED_SECTION }) },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-layout', `${source} closes a <details> block of its ## Review section that it never opened: remove the stray </details>`)) } },
+    // R8: publicationFinding's beforeMerge comparison of the two bodies' records (merge-evidence.mjs:1480).
+    { row: 'a saved passed Run-before-merge record the published body drops', kind: 'deferral',
+      fixture: { body: bodyOf({ passed: BOTH_PASSED }), saved: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('Windows comparison')] }) },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
+        causeOf('run-before-merge', `${SAVED} and ${PUBLISHED} carry different Run-before-merge records: publish the saved write-up again`)] } },
+    { row: 'two different passed Run-before-merge records', kind: 'deferral',
+      fixture: { body: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('macOS comparison')] }), saved: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('Windows comparison')] }) },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
+        causeOf('run-before-merge', `${SAVED} and ${PUBLISHED} carry different Run-before-merge records: publish the saved write-up again`)] } },
+    // R9: publicationFinding's merge-stage disclosure branch needs an approval of testing gaps for this body
+    // (merge-evidence.mjs:1879), which testingGapsEligible refuses for any fallback declaration (merge-evidence.mjs:1145).
+    { row: 'a sign-off settings change under the fallback whose bodies disclose a failure', harness: greptileOff, kind: 'settings', fixture: { body: FALLBACK_FAILED_BODY },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'settings', head: greptileOff.HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('not-approvable', `${source} discloses Failed or Untested lines that no approval of testing gaps can cover`)) } },
+    // R10: sectionLines' throw for a second section (merge-evidence.mjs:558) is a review-unreadable cause.
+    { row: 'both bodies with two Evidence sections', kind: 'deferral', fixture: { body: TWO_EVIDENCE_BODY }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-unreadable', `${source} has more than one Evidence section`)) } },
   ];
   const actual = {};
   const expected = {};
@@ -3277,11 +3328,16 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
   }
 
   // Card #541 review repair R3: a reply whose connection holds a node that is not a pull request, and one whose pull
-  // request's URL names another number, exit 1 with the one line naming the malformed reply, printing nothing.
+  // request's URL names another number, exit 1 with the one line naming the malformed reply, printing nothing; review
+  // repair R7 adds a URL naming another repository and one whose host carries user information.
   const replies = [
     { reply: 'a connection counting two with the own pull request and a null node', fixture: { body: bodyOf(), totalCount: 2, others: [null] },
       errors: ['owner-queue: the pull-request list for job/7 is malformed'] },
     { reply: 'a pull request whose URL names another number', fixture: { body: bodyOf(), delivery: { url: `https://github.com/${BOARD_SLUG}/pull/914` } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL names another repository', fixture: { body: bodyOf(), delivery: { url: 'https://github.com/other-owner/other-repo/pull/913' } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL carries user information in its host', fixture: { body: bodyOf(), delivery: { url: `https://user@github.com/${BOARD_SLUG}/pull/913` } },
       errors: ['owner-queue: the pull request of job/7 is malformed'] },
   ];
   const malformed = [];
