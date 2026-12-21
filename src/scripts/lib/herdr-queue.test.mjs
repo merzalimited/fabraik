@@ -358,7 +358,7 @@ test('an unreadable, readerless or incompatible repository is reported, adds no 
     'broken: the queue reader failed: owner-queue: board exploded',
     'broken: queue reader raw failure: Command failed: node scripts/owner-queue.mjs owner-queue: board exploded',
     `garbled: the queue reader failed: ${parseMessage('queue reader crashed')}`,
-    'newer: on release v9.0.0, panel on release v1.0.0: its items are not shown',
+    "newer: on release v9.0.0, newer than this panel's release v1.0.0: rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know; its items are not shown",
     'partial: details could not be read: card 4: comments unavailable',
   ]);
   const good = join(root, 'good');
@@ -400,7 +400,7 @@ test('an unreadable, readerless or incompatible repository is reported, adds no 
     {
       repository: join(root, 'newer'),
       folder: realpathSync(join(root, 'newer')),
-      unreadable: 'on release v9.0.0, panel on release v1.0.0: its items are not shown',
+      unreadable: "on release v9.0.0, newer than this panel's release v1.0.0: rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know; its items are not shown",
       merged: null,
     },
     {

@@ -219,8 +219,24 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 // The release receipt's patterns and keys restate the panel installer's `validateReceipt` check, because this file
 // loads Node built-ins only.
 const RELEASE_TAG = /^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?$/;
+const RELEASE_TAG_MAX = 64;
 const RELEASE_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const RELEASE_KEYS = ['assetId', 'digest', 'id', 'tag'];
+// Restates `compareReleaseTags` of scripts/lib/fabraik-release.mjs, because this file loads Node built-ins only: -1, 0 or 1
+// for two tags that pass `RELEASE_TAG`; a leading `v` is ignored and a tag with no suffix is newer than one with a suffix.
+function compareReleaseTags(a, b) {
+  const [aCore, aSuffix] = a.replace(/^v/, '').split(/-(.*)/s);
+  const [bCore, bSuffix] = b.replace(/^v/, '').split(/-(.*)/s);
+  const aParts = aCore.split('.').map(BigInt);
+  const bParts = bCore.split('.').map(BigInt);
+  for (let index = 0; index < 3; index += 1) {
+    if (aParts[index] !== bParts[index]) return aParts[index] < bParts[index] ? -1 : 1;
+  }
+  if (aSuffix === bSuffix) return 0;
+  if (aSuffix === undefined) return 1;
+  if (bSuffix === undefined) return -1;
+  return aSuffix < bSuffix ? -1 : 1;
+}
 // The panel reads no larger cache.
 const CACHE_MAX_BYTES = 1024 * 1024;
 // The most characters of a failed refresh's cause the recorder keeps, and the most bytes that `failedRead` key adds to a
@@ -1234,13 +1250,20 @@ async function readCollector(repository, via, runCollector, tag, failed) {
   }
   const notDocument = 'the queue reader failed: its output is not a queue document';
   if (!isObject(document)) return failed(notDocument);
+  const readable = typeof document.release === 'string' && document.release.length <= RELEASE_TAG_MAX && RELEASE_TAG.test(document.release);
+  const newer = typeof tag === 'string' && readable && compareReleaseTags(document.release, tag) > 0;
+  const newerWarning = `on release ${document.release}, newer than this panel's release ${tag}: rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know`;
   if (document.format !== COLLECTOR_FORMAT) {
-    return failed(`on release ${document.release ?? 'no release'}, panel on release ${tag ?? 'no release'}: its items are not shown`);
+    return failed(newer
+      ? `${newerWarning}; its items are not shown`
+      : `on release ${readable ? document.release : 'an unreadable release'}, panel on release ${tag ?? 'no release'}: its items are not shown`);
   }
   if (!isQueueDocument(document)) return failed(notDocument);
   return {
     fetchedAt: document.fetchedAt ?? null,
     problems: [
+      ...(newer ? [newerWarning] : []),
+      ...(typeof tag === 'string' && !readable ? [`its release is missing or is not a release tag, so the panel cannot tell whether it is newer than its own ${tag}`] : []),
       ...document.sources.filter((source) => !source.ok).flatMap((source) => [
         `${source.name} could not be read: ${source.error}`,
         ...(source.details === undefined ? [] : [`${source.name} raw failure: ${source.details}`]),
