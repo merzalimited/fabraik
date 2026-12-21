@@ -1057,7 +1057,8 @@ const prepared = ({ code, stdout, stderr }) => {
 // Only GitHub is faked. Oracle: the plan's C6 journey, the Design's verdicts and the Approval covers line of
 // merge-on-evidence.md.
 test("ANTI-REGRESSION: a Home job's deferral approval journey runs from prepare-approval through the owner-menu hook, answer-menu and approve-deferral to a publishCheck merge, from a Home subfolder and the enrolled clone", {
-  skip: withoutClaude || (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
+  skip: withoutClaude || withoutQueue ||
+    (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
 }, async (t) => {
   const journey = approvalJourney(t);
   const ready = { code: 0, stderr: '', lines: 1, verdict: 'ready-to-ask', covers: journey.covers, causes: undefined };
@@ -1082,7 +1083,8 @@ test("ANTI-REGRESSION: a Home job's deferral approval journey runs from prepare-
 // publishing no answer; and the guard refuses the merge for the missing approval. Oracle: the plan's C6 journey, the
 // Design's body-drift sentence and the guard's merge refusal for an owner-deferred finding.
 test('ANTI-REGRESSION: a broken Home approval journey fails closed at prepare-approval, approve-deferral and publishCheck', {
-  skip: withoutClaude || (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
+  skip: withoutClaude || withoutQueue ||
+    (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
 }, async (t) => {
   const journey = approvalJourney(t);
   assert.deepEqual(prepared(journey.prepare(journey.worktree)),
