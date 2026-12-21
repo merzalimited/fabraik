@@ -2108,6 +2108,38 @@ test('ANTI-REGRESSION: a run or Herdr job marks ready and merges nothing while i
   }
 });
 
+// new behaviour: card #541. Under either Herdr mark, a ready of the draft and the pinned merge refuse a pull request,
+// read from the pinned snapshot, that is closed, on a base other than main, from a branch other than job/7 or from
+// another repository, or that carries an auto-merge request or a merge-queue entry, after every existing check; the
+// unchanged pull request is admitted. Oracle: the plan's fixed refusal sentences and merge-on-evidence.md's requirement
+// of an open pull request from job/<card> into main with an empty merge queue and auto-merge off.
+test('ANTI-REGRESSION: a Herdr ready or merge refuses a pinned pull request that is not open from job/<card> of origin into main or carries an auto-merge request or merge-queue entry', () => {
+  const QUEUED = `${PRE_APPROVED}acts only on a pull request with no auto-merge request or merge-queue entry: #12 has one; disable it first`;
+  const FOREIGN = `${PRE_APPROVED}acts only on an open pull request from job/7 of origin into main: #12 is not one`;
+  const rows = /** @type {[string, object, string][]} */ ([
+    ['the unchanged pull request', {}, ''],
+    ['an auto-merge request', { autoMergeRequest: { enabledAt: '2026-11-04T12:00:00Z' } }, QUEUED],
+    ['a merge-queue entry', { isInMergeQueue: true }, QUEUED],
+    ['a closed pull request', { state: 'CLOSED' }, FOREIGN],
+    ['a base other than main', { baseRefName: 'release' }, FOREIGN],
+    ['another job branch', { headRefName: 'job/8' }, FOREIGN],
+    ['a cross-repository pull request', { isCrossRepository: true }, FOREIGN],
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [mark, options] of HERDR_MARKS) {
+    for (const [row, change, outcome] of rows) {
+      const pull = { ...PINNED_PULL, ...change };
+      const commands = /** @type {[string, PreApprovedFixture][]} */ ([[READY, { pinnedPull: { ...pull, isDraft: true } }], [PINNED_MERGE, { pinnedPull: pull }]]);
+      for (const [command, fixture] of commands) {
+        actual[`${mark}, ${row}: ${command}`] = pinnedDelivery(command, fixture, options).reason;
+        expected[`${mark}, ${row}: ${command}`] = outcome;
+      }
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
 // new behaviour: `--undo` takes a pull request back to draft only on `gh pr ready`; on a merge it is `-b`'s value or
 // an unknown flag and bypasses nothing, so the merge meets the show-me-first hold in a run session and the pin in a
 // Herdr job, while a ready taken back to draft still passes on a marked card.

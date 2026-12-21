@@ -2723,17 +2723,23 @@ test('the show-first command refuses any other argument shape with exit 2 before
 });
 
 // The fake `gh` the approve-deferral test reaches through BOARD_TOOLKIT_GH. It answers the open pull request read
-// of `job/<card>` in the configured repository and the commit status read of the pull request's head from the
-// DEFERRAL_REPLIES JSON, answers a status write to that repository, refuses any other call, a login read included, and
-// records each call in DEFERRAL_CALLS as a read or a write.
+// of `job/<card>` in the configured repository, as the `gh pr list` and as the GraphQL read of the branch's open pull
+// requests naming the repository's owner and name, both from the same pull requests with the connection's `totalCount`,
+// and the commit status read of the pull request's head from the DEFERRAL_REPLIES JSON, answers a status write to that
+// repository, refuses any other call, a login read included, and records each call in DEFERRAL_CALLS as a read or a write.
 const DEFERRAL_GH = String.raw`
 const { appendFileSync } = require('node:fs');
 const args = process.argv.slice(2);
-const { slug, card, head, pulls, status } = JSON.parse(process.env.DEFERRAL_REPLIES);
+const { slug, repositoryId, card, head, pulls, totalCount, status } = JSON.parse(process.env.DEFERRAL_REPLIES);
 const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+const query = args.find((arg) => arg.startsWith('query=')) || '';
+const field = (name) => (args.find((arg) => arg.startsWith(name + '=')) || '').slice(name.length + 1);
 let reply;
 if (args[0] === 'pr' && args[1] === 'list' && after('--repo') === slug && after('--head') === 'job/' + card && after('--state') === 'open') reply = JSON.stringify(pulls);
-else if (args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + slug + '/commits/' + head + '/status?per_page=100') reply = JSON.stringify(status);
+else if (args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
+  && field('owner') + '/' + field('name') === slug && field('branch') === 'job/' + card) {
+  reply = JSON.stringify({ data: { repository: { id: repositoryId, pullRequests: { totalCount, nodes: pulls } } } });
+} else if (args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + slug + '/commits/' + head + '/status?per_page=100') reply = JSON.stringify(status);
 const kind = reply === undefined ? 'write' : 'read';
 if (args[0] === 'api' && args.some((arg) => arg.startsWith('repos/' + slug + '/statuses/'))) reply = '{}';
 appendFileSync(process.env.DEFERRAL_CALLS, JSON.stringify({ kind, args }) + '\n');
@@ -2743,13 +2749,30 @@ if (reply === undefined) {
 } else process.stdout.write(reply);
 `;
 
-// The fake `gh` of DEFERRAL_GH installed for test `t`, the pull request head and URL it answers for card 7, a status
-// that is not the owner's approval, and `run`, which enters `args` with a pull request of `body` and the head's `statuses`
-// on `base` and reports the exit code, output, the number of calls and each status write as its endpoint and fields.
+// The fake `gh` of DEFERRAL_GH installed for test `t`, a repository whose origin is BOARD_SLUG with its settings committed
+// on fetched main and a worktree on job/7, the worktree's head, which the pull request answers as its head, the pull
+// request's URL for card 7, a status that is not the owner's approval, and `run`, which saves `saved` (the published body
+// unless given) as the write-up in the worktree's worklog review folder for that head and enters `args` from the
+// worktree with a pull request of `body`, changed by `delivery`, the connection's `totalCount` and the head's
+// `statuses` on `base`, and reports the exit code, output, the number of calls and each status write as its endpoint and fields.
 function deferralHarness(t) {
   const fake = installFakeGh('owner-queue-deferral-', DEFERRAL_GH);
   t.after(() => fake.cleanup());
-  const HEAD = 'd'.repeat(40);
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-deferral-repository-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const repository = join(folder, 'repository');
+  realGit(folder, 'init', '-q', '-b', 'main', repository);
+  realGit(repository, 'remote', 'add', 'origin', `https://github.com/${BOARD_SLUG}.git`);
+  mkdirSync(join(repository, '.agents'));
+  writeFileSync(join(repository, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner: 'when-needed' }));
+  realGit(repository, 'add', '.agents/factory-settings.json');
+  realGit(repository, 'commit', '-q', '-m', 'settings');
+  realGit(repository, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const worktree = join(folder, 'job-7');
+  realGit(repository, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  const HEAD = realGit(worktree, 'rev-parse', 'HEAD');
+  const review = join(worktree, '.claude', 'worklog', `job_7-review-${HEAD}`);
+  mkdirSync(review, { recursive: true });
   const PULL_URL = `https://github.com/${BOARD_SLUG}/pull/913`;
   const otherStatus = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
   const FIELD_FLAGS = ['-f', '-F', '--field', '--raw-field'];
@@ -2758,17 +2781,20 @@ function deferralHarness(t) {
     endpoint: args.find((arg) => arg.startsWith('repos/')),
     fields: Object.fromEntries(args.flatMap((arg, at) => (FIELD_FLAGS.includes(args[at - 1]) ? [arg.split(/=(.*)/s, 2)] : []))),
   });
-  /** @param {string[]} args @param {{ body: string, statuses?: object[], base?: string }} fixture */
-  const run = async (args, { body, statuses = [otherStatus], base = 'main' }) => {
+  /** @param {string[]} args @param {{ body: string, saved?: string, statuses?: object[], base?: string, delivery?: object, totalCount?: number }} fixture */
+  const run = async (args, { body, saved = body, statuses = [otherStatus], base = 'main', delivery = {}, totalCount = 1 }) => {
     const calls = fake.newCallsFile();
+    writeFileSync(join(review, 'body.md'), saved);
     const pull = {
-      number: 913, url: PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false,
-      headRefName: 'job/7', headRefOid: HEAD, baseRefName: base, body,
+      number: 913, url: PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false, headRepository: { id: 'R_board' },
+      headRefName: 'job/7', headRefOid: HEAD, baseRefName: base, body, isInMergeQueue: false, autoMergeRequest: null, ...delivery,
     };
-    const replies = { slug: BOARD_SLUG, card: 7, head: HEAD, pulls: [pull], status: { sha: HEAD, total_count: statuses.length, statuses } };
+    const replies = { slug: BOARD_SLUG, repositoryId: 'R_board', card: 7, head: HEAD, pulls: [pull], totalCount, status: { sha: HEAD, total_count: statuses.length, statuses } };
     const set = { BOARD_TOOLKIT_GH: fake.env().BOARD_TOOLKIT_GH, DEFERRAL_REPLIES: JSON.stringify(replies), DEFERRAL_CALLS: calls };
-    const saved = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]));
+    const environment = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]));
+    const back = process.cwd();
     Object.assign(process.env, set);
+    process.chdir(worktree);
     const logged = [];
     const errors = [];
     try {
@@ -2776,7 +2802,8 @@ function deferralHarness(t) {
       const recorded = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
       return { code, logged, errors, calls: recorded.length, writes: recorded.filter(({ kind }) => kind === 'write').map(({ args: written }) => statusWrite(written)) };
     } finally {
-      for (const [key, value] of Object.entries(saved)) {
+      process.chdir(back);
+      for (const [key, value] of Object.entries(environment)) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
@@ -2803,7 +2830,7 @@ test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the
   const settledSection = reviewSection('Review: tier=code rounds=1 raised=1 fixed=1 dismissed=0 deferred=0');
   // The fingerprint of a body that ends with `## Review` and then `section`, as `bodyWith` writes it.
   const fingerprintOf = (section) => createHash('sha256').update(`## Review\n${section}`).digest('hex');
-  const bodyWith = (section) => `## Summary\n\nCard 7 ships the retry.\n\n## Review\n${section}`;
+  const bodyWith = (section) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\n${RECEIPT}\nReviewed commit: ${HEAD}\nFailed: none\nUntested: none\nUndo: easy\n\n## Not done\n\nNothing\n\n## Review\n${section}`;
   // A second `## Review` line inside a fence after the findings, so the body's readers see one Review section.
   const fencedSecondSection = `${deferredSection}\n\`\`\`text\n## Review\n\`\`\`\n`;
   const description = `Owner approved 1 deferred finding at review ${fingerprintOf(deferredSection)}`;
@@ -2886,7 +2913,7 @@ test("ANTI-REGRESSION: approve-deferral records a zero-deferred review's testing
   const section = (...lines) => ['', ...lines].join('\n');
   const plain = section(ZERO, '', ...findings);
   const declaration = 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
-  const bodyOf = (reviewSection, lines = DISCLOSED) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\nPassed: focused tests.\n${lines.join('\n')}\n\n## Review\n${reviewSection}`;
+  const bodyOf = (reviewSection, lines = DISCLOSED) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\nPassed: focused tests.\n${lines.join('\n')}\n${RECEIPT}\nReviewed commit: ${HEAD}\nUndo: easy\n\n## Not done\n\nNothing\n\n## Review\n${reviewSection}`;
   // The SHA-256 of the disclosed lines, each then a line feed, and the body from its `## Review` line through its last
   // non-empty line, each line followed by a line feed.
   const fingerprintOf = (reviewSection, lines = DISCLOSED) => createHash('sha256').update(`${[...lines, `## Review\n${reviewSection}`].join('\n')}`).digest('hex');
@@ -2969,7 +2996,7 @@ test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed com
   const plain = ['', ZERO, '', ...findings].join('\n');
   const shownOf = (lines) => ['Card 7 is ready to merge, with these testing gaps accepted:', '', ...lines, '', 'Approval covers the review shown.'].join('\n');
   const fingerprintOf = (reviewSection, lines) => createHash('sha256').update([...lines, `## Review\n${reviewSection}`].join('\n')).digest('hex');
-  const bodyOf = (evidence, reviewSection) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\n${evidence}\n\n## Review\n${reviewSection}`;
+  const bodyOf = (evidence, reviewSection) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\n${evidence}\n${RECEIPT}\nReviewed commit: ${HEAD}\nUndo: easy\n\n## Not done\n\nNothing\n\n## Review\n${reviewSection}`;
   const mirrored = bodyOf(['Passed: focused tests.', FAILED, UNTESTED, '', '<details>', '', '<summary>Decision card</summary>', '', '**Checks:**',
     'Passed: focused tests.', FAILED, UNTESTED, '', '</details>'].join('\n'), plain);
   const unclosed = `${plain}<!-- trailing\n`;
@@ -3002,6 +3029,66 @@ test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed com
   const askedNumber = fencedShown.split(/\r\n|[\n\r\p{Zl}\p{Zp}]/u).indexOf('Untested: the macOS runner') + 1;
   const askedRefusal = refusals['a question showing a fenced extra Untested line'];
   assert.ok(askedNumber > 0 && askedRefusal.includes(`the question shown shows the Untested label at line ${askedNumber},`) && !askedRefusal.includes('macOS'), askedRefusal);
+});
+
+// new behaviour: card #541 acceptance criterion 3. approve-deferral passes the same approval readiness on the saved
+// write-up, the published body and the pull request's delivery state before it writes: a saved write-up whose only
+// difference is trailing empty lines, and a valid pending Run-before-merge record identical in both bodies, are written;
+// a saved Review that differs, a published body without a run-log receipt, a review naming a stale commit, an armed
+// auto-merge request or a merge-queue entry, prose after the Review block, a run-before-merge sentinel with no record and
+// an incomplete open pull request connection each exit 1 with one refusal and write nothing. `--review` is always the
+// published body's fingerprint, computed here by hand over its Review suffix, which discloses nothing. Oracle: the
+// plan's fixed sentences, today's head and receipt texts of publishCheck, and the `owner-queue: ` refusal prefix of
+// scripts/owner-queue.mjs; the record's form is merge-on-evidence.md's Pending evidence block.
+test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval readiness fails on the saved write-up, the published body or the pull request's delivery state", async (t) => {
+  const { HEAD, PULL_URL, run } = deferralHarness(t);
+  const STALE = 'e'.repeat(40);
+  const reviewSection = (finding, after = '') => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', '<details>', '<summary>Review findings</summary>', '',
+    `- ${finding}`, '', '</details>', after].join('\n');
+  const SECTION = reviewSection('The retry message names no cause; deferred to #214.');
+  const OTHER_SECTION = reviewSection('The retry message names no cause; deferred to #215.');
+  const PROSE_SECTION = reviewSection('The retry message names no cause; deferred to #214.', '\nThe retry note sits outside the block.\n');
+  // The SHA-256 of `## Review` and `section` through its last non-empty line, each line followed by a line feed.
+  const fingerprintOf = (section) => createHash('sha256').update(`## Review\n${section.replace(/\n+$/, '')}\n`).digest('hex');
+  /** @param {{ section?: string, receipt?: boolean, reviewed?: string, untested?: string, record?: string[] }} [fields] */
+  const bodyOf = ({ section = SECTION, receipt = true, reviewed = HEAD, untested = 'none', record = [] } = {}) => [
+    '## Summary', '', 'Card 7 ships the retry.', '', '## Evidence', '', ...(receipt ? [RECEIPT] : []), `Reviewed commit: ${reviewed}`,
+    'Failed: none', `Untested: ${untested}`, ...record, 'Undo: easy', '', '## Not done', '', 'Nothing', '', '## Review',
+  ].join('\n') + '\n' + section;
+  const approve = (section = SECTION) => ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(section)}`, `--pull=${PULL_URL}`];
+  const PENDING = ['Run-before-merge: Windows comparison | pending'];
+  const QUEUED = 'owner-queue: acts only on a pull request with no auto-merge request or merge-queue entry: #913 has one; disable it first';
+
+  // Each row: its label, the command, the fixture, and the exit code, the number of status writes and the stderr lines.
+  const rows = [
+    { row: 'a saved write-up ending in empty lines the published body lacks', args: approve(),
+      fixture: { body: bodyOf().replace(/\n+$/, ''), saved: `${bodyOf().replace(/\n+$/, '')}\n\n\n` }, code: 0, writes: 1, errors: [] },
+    { row: 'a valid pending Run-before-merge record identical in both bodies', args: approve(),
+      fixture: { body: bodyOf({ untested: 'run-before-merge', record: PENDING }) }, code: 0, writes: 1, errors: [] },
+    { row: 'a saved Review that differs', args: approve(), fixture: { body: bodyOf(), saved: bodyOf({ section: OTHER_SECTION }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up and the pull request body of job/7 differ in their Review or disclosed Failed and Untested lines: publish the saved write-up again'] },
+    { row: 'a published body without a run-log receipt', args: approve(), fixture: { body: bodyOf({ receipt: false }), saved: bodyOf() }, code: 1, writes: 0,
+      errors: ['owner-queue: publishes nothing: the pull request body of job/7 carries no run-log receipt'] },
+    { row: 'both bodies naming a stale reviewed commit', args: approve(), fixture: { body: bodyOf({ reviewed: STALE }) }, code: 1, writes: 0,
+      errors: [`owner-queue: publishes only the head its review named: the review covered ${STALE}, not ${HEAD}. Check the saved write-up.`] },
+    { row: 'an armed auto-merge request', args: approve(), fixture: { body: bodyOf(), delivery: { autoMergeRequest: { enabledAt: '2026-11-04T12:00:00Z' } } },
+      code: 1, writes: 0, errors: [QUEUED] },
+    { row: 'a merge-queue entry', args: approve(), fixture: { body: bodyOf(), delivery: { isInMergeQueue: true } }, code: 1, writes: 0, errors: [QUEUED] },
+    { row: 'both bodies with prose after the Review block', args: approve(PROSE_SECTION), fixture: { body: bodyOf({ section: PROSE_SECTION }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up has text after the first <details> of its ## Review section outside a collapsed block: move it inside the block'] },
+    { row: 'both bodies reading run-before-merge with no record', args: approve(), fixture: { body: bodyOf({ untested: 'run-before-merge' }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up reads Untested: run-before-merge without one valid pending Run-before-merge record matching the other body under ## Evidence'] },
+    { row: 'an open pull request connection counting two with one node', args: approve(), fixture: { body: bodyOf(), totalCount: 2 }, code: 1, writes: 0,
+      errors: ['owner-queue: the open pull requests of job/7 are unreadable'] },
+  ];
+  const actual = {};
+  const expected = {};
+  for (const { row, args, fixture, code, writes, errors } of rows) {
+    const outcome = await run(args, fixture);
+    actual[row] = { code: outcome.code, writes: outcome.writes.length, errors: outcome.errors };
+    expected[row] = { code, writes, errors };
+  }
+  assert.deepEqual(actual, expected);
 });
 
 // The wire pair runs the panel's real commands,`queue.mjs refresh` and then `queue.mjs act`, on a Herdr home whose
@@ -4695,7 +4782,9 @@ const ENROLLED_TITLE = 'Enrolled card 27 read from its own board';
 const HOME_BOARD_TITLE = 'Home board card 27 the enrolled queue never shows';
 
 // The fake `gh` of a Home's owner queue: it records each call's arguments, a body file's path written `<file>` and its
-// text recorded beside them, answers the account read, each board owner's type, each repository view, and the board
+// text recorded beside them, answers card 27's open pull request read in the deferral's repository, as the `gh pr list`
+// and as the GraphQL read of the branch's open pull requests from the same pull requests, the status read and write of
+// its head, the account read, each board owner's type, each repository view, and the board
 // walk, issue walk, card details, merge pull requests, card read, edit history, Status field and item lookup of each
 // board or repository the replies file holds by its identity, answers every issue, item, REST and position write, and
 // refuses any other call.
@@ -4717,7 +4806,10 @@ const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : un
 const deferral = replies.deferral;
 let reply;
 if (deferral && args[0] === 'pr' && args[1] === 'list' && after('--repo') === deferral.repository && after('--head') === 'job/27' && after('--state') === 'open') reply = deferral.pulls;
-else if (deferral && args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + deferral.repository + '/commits/' + deferral.head + '/status?per_page=100') reply = deferral.status;
+else if (deferral && args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
+  && field('owner') + '/' + field('name') === deferral.repository && field('branch') === 'job/27') {
+  reply = { data: { repository: { id: deferral.repositoryId, pullRequests: { totalCount: deferral.pulls.length, nodes: deferral.pulls } } } };
+} else if (deferral && args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + deferral.repository + '/commits/' + deferral.head + '/status?per_page=100') reply = deferral.status;
 else if (deferral && args[0] === 'api' && args[1] === 'repos/' + deferral.repository + '/statuses/' + deferral.head) reply = {};
 else if (/^(?:issue (?:comment|close|edit|reopen)|project item-edit|api -X) /.test(call)) reply = '';
 else if (query.includes('updateProjectV2ItemPosition')) reply = { data: { updateProjectV2ItemPosition: { clientMutationId: null } } };
@@ -4779,6 +4871,10 @@ const ENROLLED_DEFERRED_SECTION = ['', 'Review: tier=code rounds=1 raised=1 fixe
   '- The retry message names no cause; deferred to #214.', '', '</details>', ''].join('\n');
 const ENROLLED_DEFERRED_BODY = `## Summary\n\nCard 27 ships the retry.\n\n## Review\n${ENROLLED_DEFERRED_SECTION}`;
 const ENROLLED_REVIEW = createHash('sha256').update(`## Review\n${ENROLLED_DEFERRED_SECTION}`).digest('hex');
+// Card 27's write-up deferring that finding at `head`, saved and published alike when the owner approves it: its run-log
+// receipt, reviewed commit, clear Failed and Untested lines, undo and Not done section, and the same review.
+const enrolledApprovalBody = (head) => ['## Summary', '', 'Card 27 ships the retry.', '', '## Evidence', '', RECEIPT, `Reviewed commit: ${head}`, 'Failed: none',
+  'Untested: none', 'Undo: easy', '', '## Not done', '', 'Nothing', '', '## Review'].join('\n') + '\n' + ENROLLED_DEFERRED_SECTION;
 
 // A Home at `root` (a fresh folder unless given) whose list enrolls `enrolled`, a clone at projects/enrolled with no
 // scripts folder whose origin is ENROLLED_REPOSITORY and whose job/27 worktree is at worktrees/enrolled/job-27, and lists
@@ -4789,14 +4885,14 @@ const ENROLLED_REVIEW = createHash('sha256').update(`## Review\n${ENROLLED_DEFER
 // `relay` where given, `wire(args)` runs `root`'s scripts/owner-queue.mjs as a command from the Home; each gives the exit
 // code, what it printed and refused with, and every `gh` call but the account read as `reads`, and `read` also each body
 // file's text as `bodies`.
-/** @param {import('node:test').TestContext} t @param {string} [root] @param {{ waiting?: boolean, merging?: boolean }} [options] `waiting: false` leaves card 27 with no `Waiting for you:` comment; `merging: true` makes card 27 a complete merge in Awaiting push, claimed by this machine, its clear write-up saved in the Home's worklog for its worktree's head and the Home's fetched main waiting only when needed. */
-function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
+/** @param {import('node:test').TestContext} t @param {string} [root] @param {{ waiting?: boolean, merging?: boolean, approving?: boolean }} [options] `waiting: false` leaves card 27 with no `Waiting for you:` comment; `merging: true` makes card 27 a complete merge in Awaiting push, claimed by this machine, its clear write-up saved in the Home's worklog for its worktree's head and the Home's fetched main waiting only when needed; `approving: true` saves enrolledApprovalBody at that head there instead, publishes it as pull request 9's body and sets the same fetched main. */
+function enrolledHome(t, root, { waiting = true, merging = false, approving = false } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-enrolled-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const home = root ?? join(base, 'home');
   realGit(base, 'init', '-q', '-b', 'main', home);
   mkdirSync(join(home, '.agents'), { recursive: true });
-  if (merging) {
+  if (merging || approving) {
     writeFileSync(join(home, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner: 'when-needed' }));
     realGit(home, 'add', '.agents/factory-settings.json');
     realGit(home, 'commit', '-q', '-m', 'settings');
@@ -4813,10 +4909,10 @@ function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
   const worktree = join(home, 'worktrees', 'enrolled', 'job-27');
   realGit(clone, 'worktree', 'add', '-q', '-b', 'job/27', worktree);
   const head = realGit(worktree, 'rev-parse', 'HEAD');
-  if (merging) {
+  if (merging || approving) {
     const review = join(home, '.claude', 'worklog', 'enrolled', `job_27-review-${head}`);
     mkdirSync(review, { recursive: true });
-    writeFileSync(join(review, 'body.md'), ENROLLED_WRITE_UP);
+    writeFileSync(join(review, 'body.md'), approving ? enrolledApprovalBody(head) : ENROLLED_WRITE_UP);
   }
   writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [
     { name: 'enrolled', path: clone, repository: ENROLLED_REPOSITORY, repositoryId: 'R_enrolled',
@@ -4844,8 +4940,9 @@ function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
   const enrolledPulls = pullsRead('R_enrolled', [merged]);
   enrolledPulls.data.repository.nameWithOwner = ENROLLED_REPOSITORY;
   writeFileSync(replies, JSON.stringify({
-    deferral: { repository: ENROLLED_REPOSITORY, head, status: { sha: head, total_count: 0, statuses: [], },
-      pulls: [{ number: 9, url: ENROLLED_PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false, headRefName: 'job/27', headRefOid: head, baseRefName: 'main', body: ENROLLED_DEFERRED_BODY }] },
+    deferral: { repository: ENROLLED_REPOSITORY, repositoryId: 'R_enrolled', head, status: { sha: head, total_count: 0, statuses: [], },
+      pulls: [{ number: 9, url: ENROLLED_PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false, headRepository: { id: 'R_enrolled' }, headRefName: 'job/27',
+        headRefOid: head, baseRefName: 'main', body: approving ? enrolledApprovalBody(head) : ENROLLED_DEFERRED_BODY, isInMergeQueue: false, autoMergeRequest: null }] },
     types: { [ENROLLED_OWNER]: 'Organization\n', [BOARD_OWNER]: 'User\n' },
     repositories: {
       [ENROLLED_REPOSITORY]: { id: 'R_enrolled', nameWithOwner: ENROLLED_REPOSITORY },
@@ -5261,13 +5358,15 @@ test("home owner queue: relay given --project with --clone reads the enrolled bo
   assert.deepEqual(relayed.reads.filter((call) => call.join(' ').includes(BOARD_OWNER)), [], 'no read names the Home\'s own board or repository');
 });
 
-// new behaviour: card #393 claim E. Oracle: the plan's writer given --project with --clone, whose pull-request list, status
-// read and status write all name the enrolled repository and never the Home's own; a --pull naming another repository's pull
-// request is refused with nothing written.
+// new behaviour: card #393 claim E. Oracle: the plan's writer given --project with --clone, whose open pull request read,
+// status read and status write all name the enrolled repository and never the Home's own; a --pull naming another
+// repository's pull request is refused with nothing written. Card #541 moves the open pull request read to the GraphQL
+// read naming the repository's owner and name, the write-up saved and published alike.
 test("ANTI-REGRESSION: approve-deferral given --project with --clone approves only in the enrolled project's repository", (t) => {
   const copied = copyOwnerQueueToolkit();
   t.after(() => copied.cleanup());
-  const { clone, head, wire } = enrolledHome(t, copied.root);
+  const { clone, head, wire } = enrolledHome(t, copied.root, { approving: true });
+  const [enrolledOwner, enrolledName] = ENROLLED_REPOSITORY.split('/');
   const statusWrites = (reads) => reads.filter((args) => args[0] === 'api' && String(args[1]).includes('/statuses/'));
   const approve = (pull) => ['approve-deferral', '--card=27', `--head=${head}`, `--review=${ENROLLED_REVIEW}`, `--pull=${pull}`, '--project=enrolled', `--clone=${clone}`];
 
@@ -5277,7 +5376,8 @@ test("ANTI-REGRESSION: approve-deferral given --project with --clone approves on
   assert.deepEqual(statusWrites(approved.reads), [['api', `repos/${ENROLLED_REPOSITORY}/statuses/${head}`, '-f', 'state=success', '-f', 'context=fabraik/owner-deferral',
     '-f', `description=Owner approved 1 deferred finding at review ${ENROLLED_REVIEW}`, '-f', `target_url=${ENROLLED_PULL_URL}`]], 'E: the one write names the enrolled repository, the review and the pull request shown');
   assert.deepEqual(approved.reads.filter((args) => args.join(' ').includes(BOARD_OWNER)), [], 'E: no call names the Home\'s own repository');
-  assert.equal(approved.reads.some((args) => args[0] === 'pr' && args[1] === 'list' && args[3] === ENROLLED_REPOSITORY), true, 'E: the pull-request list names the enrolled repository');
+  assert.equal(approved.reads.some((args) => args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=') && /\bpullRequests\(/.test(arg))
+    && args.includes(`owner=${enrolledOwner}`) && args.includes(`name=${enrolledName}`)), true, 'E: the open pull request read names the enrolled repository');
 
   const other = wire(approve(`https://github.com/${BOARD_SLUG}/pull/9`));
   assert.deepEqual({ code: other.code, writes: statusWrites(other.reads) }, { code: 1, writes: [] }, 'E: another repository\'s pull request is refused with nothing written');

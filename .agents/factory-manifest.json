@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "b6bab4c23f15233466f9712e6884b3b16e1dcd2a67b9e4d770d37f165753c90b"
+      "sha256": "c3d3ab42a561c15f2f39567054841590cbf8904c75e1fe148c7f2601d2291c3e"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1905,7 +1905,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "643fb86e33990e68665066d2ec060daa376f3c85348a3eaf8aebc2d13bf9d95e"
+      "sha256": "799785c2af6488c8e262db8630ac31a34744b8be7a84f2d5ba2981640d01e83c"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
