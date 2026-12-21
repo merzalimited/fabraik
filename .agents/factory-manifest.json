@@ -287,11 +287,11 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "810a70f3ad283697ee5ebcecd79f80bd737081f1e15ee046dbe006cb5c51a27a"
+      "sha256": "1f6675858c11c5f3d1dffd920bc345900a83cbbe9d1446cd7097623a8de95ac1"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "3f828d0d08073e1d7b6b4bbe842060b664753ee1f3b47b712934d29ef4de2436"
+      "sha256": "ee13d0530ddd0815d822861f53a04a5883b59cec2ae0567104ce92fca9e9d2b6"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -327,11 +327,11 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "fa4d58e614d1dc375dfbede0bca8ebeb776c812bf43f2964df10d7a9f69592e2"
+      "sha256": "e845043a75469a1e12126465d6a8aa8ee0b136d1ab430a96dcc5dabe4dbea76f"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "dbf5289d2b0f12ef50318d4ad853b00cedb4890212e72eb828ca810f38b20b2c"
+      "sha256": "334f64569db7fc2d6a5161c2cb9899812eba7b69e064a87c597a30207668af31"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -959,11 +959,11 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "810a70f3ad283697ee5ebcecd79f80bd737081f1e15ee046dbe006cb5c51a27a"
+      "sha256": "1f6675858c11c5f3d1dffd920bc345900a83cbbe9d1446cd7097623a8de95ac1"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "3f828d0d08073e1d7b6b4bbe842060b664753ee1f3b47b712934d29ef4de2436"
+      "sha256": "ee13d0530ddd0815d822861f53a04a5883b59cec2ae0567104ce92fca9e9d2b6"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -999,11 +999,11 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "fa4d58e614d1dc375dfbede0bca8ebeb776c812bf43f2964df10d7a9f69592e2"
+      "sha256": "e845043a75469a1e12126465d6a8aa8ee0b136d1ab430a96dcc5dabe4dbea76f"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "dbf5289d2b0f12ef50318d4ad853b00cedb4890212e72eb828ca810f38b20b2c"
+      "sha256": "334f64569db7fc2d6a5161c2cb9899812eba7b69e064a87c597a30207668af31"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1441,7 +1441,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "50624555a994a4f1093c889a88a4444deb68328b4164869bf42bb85522cd0134"
+      "sha256": "45a5931d98a7318e603e31bbaae77655d6f9058bcedb6d21b9189c0b8fd8fbec"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1653,7 +1653,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "df4dd50cff4ed2b8f704daa1137241e26255215c61d74fa5dcabad90f62724e1"
+      "sha256": "70c7bb425c5651e83f7c72cd013d1f0d35a02a959e4a85e46d863709fb1f122a"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
@@ -1757,15 +1757,15 @@
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "60d7664c5da3575f76ed0f2cfe8f52c78a9f904878ef075c70a25ff545b21784"
+      "sha256": "746ac9a06b4bdd2cb0a6446a49dce70bb3f4190c72fdd291eb214339a9380ddf"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "f206591acafd74749b10901499c50a767c6469c1461dc6fc39ea9be463b0c151"
+      "sha256": "dd4235ee17421a3070bc1b19a884441a8a34b1fed36f73b2ee9580b6777bc8d6"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "b6bab4c23f15233466f9712e6884b3b16e1dcd2a67b9e4d770d37f165753c90b"
+      "sha256": "60d76dc7c85501ef44196b54b623b42e3e99928c24636ae0aedae8fe86a2093a"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1905,7 +1905,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "643fb86e33990e68665066d2ec060daa376f3c85348a3eaf8aebc2d13bf9d95e"
+      "sha256": "30e834f27f24a676f1df64e7f8c870085672842330bb781108f9ff45ca572f43"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -1942,7 +1942,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "3fc64ca321d7f9a64a69ea2a85b6d21f60d020f7127cdcd255964ec35556df54",
+      "sha256": "b1895f2136674fe00ce384343939f259f3afc20116c4dc3dcf4e2a63ce68f3b8",
       "executable": true
     },
     {

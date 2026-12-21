@@ -2723,17 +2723,21 @@ test('the show-first command refuses any other argument shape with exit 2 before
 });
 
 // The fake `gh` the approve-deferral test reaches through BOARD_TOOLKIT_GH. It answers the open pull request read
-// of `job/<card>` in the configured repository and the commit status read of the pull request's head from the
-// DEFERRAL_REPLIES JSON, answers a status write to that repository, refuses any other call, a login read included, and
-// records each call in DEFERRAL_CALLS as a read or a write.
+// of `job/<card>` in the configured repository, the GraphQL read of the branch's open pull requests naming the
+// repository's owner and name, from the pull requests with the connection's `totalCount`, and the commit status read
+// of the pull request's head from the DEFERRAL_REPLIES JSON, answers a status write to that repository, refuses any
+// other call, a login read included, and records each call in DEFERRAL_CALLS as a read or a write.
 const DEFERRAL_GH = String.raw`
 const { appendFileSync } = require('node:fs');
 const args = process.argv.slice(2);
-const { slug, card, head, pulls, status } = JSON.parse(process.env.DEFERRAL_REPLIES);
-const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+const { slug, repositoryId, card, head, pulls, totalCount, status } = JSON.parse(process.env.DEFERRAL_REPLIES);
+const query = args.find((arg) => arg.startsWith('query=')) || '';
+const field = (name) => (args.find((arg) => arg.startsWith(name + '=')) || '').slice(name.length + 1);
 let reply;
-if (args[0] === 'pr' && args[1] === 'list' && after('--repo') === slug && after('--head') === 'job/' + card && after('--state') === 'open') reply = JSON.stringify(pulls);
-else if (args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + slug + '/commits/' + head + '/status?per_page=100') reply = JSON.stringify(status);
+if (args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
+  && field('owner') + '/' + field('name') === slug && field('branch') === 'job/' + card) {
+  reply = JSON.stringify({ data: { repository: { id: repositoryId, pullRequests: { totalCount, nodes: pulls } } } });
+} else if (args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + slug + '/commits/' + head + '/status?per_page=100') reply = JSON.stringify(status);
 const kind = reply === undefined ? 'write' : 'read';
 if (args[0] === 'api' && args.some((arg) => arg.startsWith('repos/' + slug + '/statuses/'))) reply = '{}';
 appendFileSync(process.env.DEFERRAL_CALLS, JSON.stringify({ kind, args }) + '\n');
@@ -2743,13 +2747,45 @@ if (reply === undefined) {
 } else process.stdout.write(reply);
 `;
 
-// The fake `gh` of DEFERRAL_GH installed for test `t`, the pull request head and URL it answers for card 7, a status
-// that is not the owner's approval, and `run`, which enters `args` with a pull request of `body` and the head's `statuses`
-// on `base` and reports the exit code, output, the number of calls and each status write as its endpoint and fields.
-function deferralHarness(t) {
+// The fake `gh` of DEFERRAL_GH installed for test `t`, a repository whose origin is BOARD_SLUG with its settings committed
+// on fetched main and a worktree on job/7, the worktree's head, which the pull request answers as its head, the pull
+// request's URL for card 7, a status that is not the owner's approval, and `run`, which saves `saved` (the published body
+// unless given) as the write-up in the worktree's worklog review folder for that head and enters `args` from the
+// worktree with a pull request of `body`, changed by `delivery`, the connection's `totalCount` and the head's
+// `statuses` on `base`, with `others` as the connection's further nodes, and reports the exit code, output, the number of
+// calls and each status write as its endpoint and fields.
+// With `settingsChange`, fetched main also holds a classifier judging every settings change Tier 3, and job/7 holds one
+// commit changing the settings file, so the worktree's head carries a settings change held for the owner; `repository`
+// is the checkout whose fetched main gives that change's policy. `settingsKeys` are set in the settings file on fetched
+// main and at job/7's head alike.
+/** @param {import('node:test').TestContext} t @param {{ settingsChange?: boolean, settingsKeys?: object }} [options] */
+function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) {
   const fake = installFakeGh('owner-queue-deferral-', DEFERRAL_GH);
   t.after(() => fake.cleanup());
-  const HEAD = 'd'.repeat(40);
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-deferral-repository-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const repository = join(folder, 'repository');
+  realGit(folder, 'init', '-q', '-b', 'main', repository);
+  realGit(repository, 'remote', 'add', 'origin', `https://github.com/${BOARD_SLUG}.git`);
+  mkdirSync(join(repository, '.agents'));
+  writeFileSync(join(repository, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner: 'when-needed', ...settingsKeys }));
+  realGit(repository, 'add', '.agents/factory-settings.json');
+  if (settingsChange) {
+    mkdirSync(join(repository, 'scripts', 'lib'), { recursive: true });
+    writeFileSync(join(repository, 'scripts', 'lib', 'runtimes.mjs'), 'export const settingsChangeTiers = () => [{ tier: 3 }];\n');
+    realGit(repository, 'add', 'scripts/lib/runtimes.mjs');
+  }
+  realGit(repository, 'commit', '-q', '-m', 'settings');
+  realGit(repository, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const worktree = join(folder, 'job-7');
+  realGit(repository, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  if (settingsChange) {
+    writeFileSync(join(worktree, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner: 'always', ...settingsKeys }));
+    realGit(worktree, 'commit', '-q', '-a', '-m', 'settings change');
+  }
+  const HEAD = realGit(worktree, 'rev-parse', 'HEAD');
+  const review = join(worktree, '.claude', 'worklog', `job_7-review-${HEAD}`);
+  mkdirSync(review, { recursive: true });
   const PULL_URL = `https://github.com/${BOARD_SLUG}/pull/913`;
   const otherStatus = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
   const FIELD_FLAGS = ['-f', '-F', '--field', '--raw-field'];
@@ -2758,17 +2794,20 @@ function deferralHarness(t) {
     endpoint: args.find((arg) => arg.startsWith('repos/')),
     fields: Object.fromEntries(args.flatMap((arg, at) => (FIELD_FLAGS.includes(args[at - 1]) ? [arg.split(/=(.*)/s, 2)] : []))),
   });
-  /** @param {string[]} args @param {{ body: string, statuses?: object[], base?: string }} fixture */
-  const run = async (args, { body, statuses = [otherStatus], base = 'main' }) => {
+  /** @param {string[]} args @param {{ body: string, saved?: string, statuses?: object[], base?: string, delivery?: object, totalCount?: number, others?: unknown[] }} fixture */
+  const run = async (args, { body, saved = body, statuses = [otherStatus], base = 'main', delivery = {}, totalCount = 1, others = [] }) => {
     const calls = fake.newCallsFile();
+    writeFileSync(join(review, 'body.md'), saved);
     const pull = {
-      number: 913, url: PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false,
-      headRefName: 'job/7', headRefOid: HEAD, baseRefName: base, body,
+      number: 913, url: PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false, headRepository: { id: 'R_board' },
+      headRefName: 'job/7', headRefOid: HEAD, baseRefName: base, body, isInMergeQueue: false, autoMergeRequest: null, ...delivery,
     };
-    const replies = { slug: BOARD_SLUG, card: 7, head: HEAD, pulls: [pull], status: { sha: HEAD, total_count: statuses.length, statuses } };
+    const replies = { slug: BOARD_SLUG, repositoryId: 'R_board', card: 7, head: HEAD, pulls: [pull, ...others], totalCount, status: { sha: HEAD, total_count: statuses.length, statuses } };
     const set = { BOARD_TOOLKIT_GH: fake.env().BOARD_TOOLKIT_GH, DEFERRAL_REPLIES: JSON.stringify(replies), DEFERRAL_CALLS: calls };
-    const saved = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]));
+    const environment = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]));
+    const back = process.cwd();
     Object.assign(process.env, set);
+    process.chdir(worktree);
     const logged = [];
     const errors = [];
     try {
@@ -2776,13 +2815,14 @@ function deferralHarness(t) {
       const recorded = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
       return { code, logged, errors, calls: recorded.length, writes: recorded.filter(({ kind }) => kind === 'write').map(({ args: written }) => statusWrite(written)) };
     } finally {
-      for (const [key, value] of Object.entries(saved)) {
+      process.chdir(back);
+      for (const [key, value] of Object.entries(environment)) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
     }
   };
-  return { HEAD, PULL_URL, otherStatus, run };
+  return { HEAD, PULL_URL, otherStatus, run, repository };
 }
 
 // new behaviour: the owner's approval of a job's deferred findings is the commit status `fabraik/owner-deferral` that
@@ -2793,7 +2833,7 @@ function deferralHarness(t) {
 // line each exit 1 writing nothing; a repeat whose approval is already the latest writes nothing; a malformed argument
 // exits 2 before any read. The expected outcomes come from card #213's acceptance criteria 1 and 2 and the owner's answer
 // that the approval stamps the exact commit and review he was shown. The fixture fixes the pull request read as the
-// repository's open-branch read, `gh pr list --repo <repository> --head job/<card> --state open`.
+// repository's open-branch read, the GraphQL read of the open pull requests of `job/<card>` naming its owner and name.
 test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the exact head and review he was shown", async (t) => {
   const { HEAD, PULL_URL, otherStatus, run: runHarness } = deferralHarness(t);
   const STALE = 'e'.repeat(40);
@@ -2803,7 +2843,7 @@ test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the
   const settledSection = reviewSection('Review: tier=code rounds=1 raised=1 fixed=1 dismissed=0 deferred=0');
   // The fingerprint of a body that ends with `## Review` and then `section`, as `bodyWith` writes it.
   const fingerprintOf = (section) => createHash('sha256').update(`## Review\n${section}`).digest('hex');
-  const bodyWith = (section) => `## Summary\n\nCard 7 ships the retry.\n\n## Review\n${section}`;
+  const bodyWith = (section) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\n${RECEIPT}\nReviewed commit: ${HEAD}\nFailed: none\nUntested: none\nUndo: easy\n\n## Not done\n\nNothing\n\n## Review\n${section}`;
   // A second `## Review` line inside a fence after the findings, so the body's readers see one Review section.
   const fencedSecondSection = `${deferredSection}\n\`\`\`text\n## Review\n\`\`\`\n`;
   const description = `Owner approved 1 deferred finding at review ${fingerprintOf(deferredSection)}`;
@@ -2886,7 +2926,7 @@ test("ANTI-REGRESSION: approve-deferral records a zero-deferred review's testing
   const section = (...lines) => ['', ...lines].join('\n');
   const plain = section(ZERO, '', ...findings);
   const declaration = 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
-  const bodyOf = (reviewSection, lines = DISCLOSED) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\nPassed: focused tests.\n${lines.join('\n')}\n\n## Review\n${reviewSection}`;
+  const bodyOf = (reviewSection, lines = DISCLOSED) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\nPassed: focused tests.\n${lines.join('\n')}\n${RECEIPT}\nReviewed commit: ${HEAD}\nUndo: easy\n\n## Not done\n\nNothing\n\n## Review\n${reviewSection}`;
   // The SHA-256 of the disclosed lines, each then a line feed, and the body from its `## Review` line through its last
   // non-empty line, each line followed by a line feed.
   const fingerprintOf = (reviewSection, lines = DISCLOSED) => createHash('sha256').update(`${[...lines, `## Review\n${reviewSection}`].join('\n')}`).digest('hex');
@@ -2969,7 +3009,7 @@ test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed com
   const plain = ['', ZERO, '', ...findings].join('\n');
   const shownOf = (lines) => ['Card 7 is ready to merge, with these testing gaps accepted:', '', ...lines, '', 'Approval covers the review shown.'].join('\n');
   const fingerprintOf = (reviewSection, lines) => createHash('sha256').update([...lines, `## Review\n${reviewSection}`].join('\n')).digest('hex');
-  const bodyOf = (evidence, reviewSection) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\n${evidence}\n\n## Review\n${reviewSection}`;
+  const bodyOf = (evidence, reviewSection) => `## Summary\n\nCard 7 ships the retry.\n\n## Evidence\n\n${evidence}\n${RECEIPT}\nReviewed commit: ${HEAD}\nUndo: easy\n\n## Not done\n\nNothing\n\n## Review\n${reviewSection}`;
   const mirrored = bodyOf(['Passed: focused tests.', FAILED, UNTESTED, '', '<details>', '', '<summary>Decision card</summary>', '', '**Checks:**',
     'Passed: focused tests.', FAILED, UNTESTED, '', '</details>'].join('\n'), plain);
   const unclosed = `${plain}<!-- trailing\n`;
@@ -3002,6 +3042,407 @@ test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed com
   const askedNumber = fencedShown.split(/\r\n|[\n\r\p{Zl}\p{Zp}]/u).indexOf('Untested: the macOS runner') + 1;
   const askedRefusal = refusals['a question showing a fenced extra Untested line'];
   assert.ok(askedNumber > 0 && askedRefusal.includes(`the question shown shows the Untested label at line ${askedNumber},`) && !askedRefusal.includes('macOS'), askedRefusal);
+});
+
+// new behaviour: card #541 acceptance criterion 3. approve-deferral passes the same approval readiness on the saved
+// write-up, the published body and the pull request's delivery state before it writes: a saved write-up whose only
+// difference is trailing empty lines, and a valid pending Run-before-merge record identical in both bodies, are written;
+// a saved Review that differs, a published body without a run-log receipt, a review naming a stale commit, an armed
+// auto-merge request or a merge-queue entry, prose after the Review block, a run-before-merge sentinel with no record and
+// an incomplete open pull request connection each exit 1 with one refusal and write nothing. `--review` is always the
+// published body's fingerprint, computed here by hand over its Review suffix, which discloses nothing. Oracle: the
+// plan's fixed sentences, today's head and receipt texts of publishCheck, and the `owner-queue: ` refusal prefix of
+// scripts/owner-queue.mjs; the record's form is merge-on-evidence.md's Pending evidence block.
+test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval readiness fails on the saved write-up, the published body or the pull request's delivery state", async (t) => {
+  const { HEAD, PULL_URL, run } = deferralHarness(t);
+  const STALE = 'e'.repeat(40);
+  const reviewSection = (finding, after = '') => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', '<details>', '<summary>Review findings</summary>', '',
+    `- ${finding}`, '', '</details>', after].join('\n');
+  const SECTION = reviewSection('The retry message names no cause; deferred to #214.');
+  const OTHER_SECTION = reviewSection('The retry message names no cause; deferred to #215.');
+  const PROSE_SECTION = reviewSection('The retry message names no cause; deferred to #214.', '\nThe retry note sits outside the block.\n');
+  const UNCLOSED_SECTION = SECTION.replace('\n</details>', '');
+  // The SHA-256 of `## Review` and `section` through its last non-empty line, each line followed by a line feed.
+  const fingerprintOf = (section) => createHash('sha256').update(`## Review\n${section.replace(/\n+$/, '')}\n`).digest('hex');
+  /** @param {{ section?: string, receipt?: boolean, reviewed?: string, passed?: string, untested?: string, record?: string[] }} [fields] */
+  const bodyOf = ({ section = SECTION, receipt = true, reviewed = HEAD, passed, untested = 'none', record = [] } = {}) => [
+    '## Summary', '', 'Card 7 ships the retry.', '', '## Evidence', '', ...(receipt ? [RECEIPT] : []), `Reviewed commit: ${reviewed}`,
+    ...(passed ? [passed] : []), 'Failed: none', `Untested: ${untested}`, ...record, 'Undo: easy', '', '## Not done', '', 'Nothing', '', '## Review',
+  ].join('\n') + '\n' + section;
+  const approve = (section = SECTION) => ['approve-deferral', '--card=7', `--head=${HEAD}`, `--review=${fingerprintOf(section)}`, `--pull=${PULL_URL}`];
+  const PENDING = ['Run-before-merge: Windows comparison | pending'];
+  const STRAY_UNCLOSED_SECTION = `\n</details>\n${UNCLOSED_SECTION}`;
+  const PASSED = 'Passed: focused tests and Windows comparison.';
+  const PASSED_RECORD = `Run-before-merge: Windows comparison | passed | ${HEAD} | https://github.com/example/project/actions/runs/123`;
+  const OTHER_URL = 'https://github.com/other-owner/other-repo/pull/913';
+  const UNPARSED_HOST_URL = `https://256.256.256.256/${BOARD_SLUG}/pull/913`;
+  const QUEUED = 'owner-queue: acts only on a pull request with no auto-merge request or merge-queue entry: #913 has one; disable it first';
+
+  // Each row: its label, the command, the fixture, and the exit code, the number of status writes and the stderr lines.
+  const rows = [
+    { row: 'a saved write-up ending in empty lines the published body lacks', args: approve(),
+      fixture: { body: bodyOf().replace(/\n+$/, ''), saved: `${bodyOf().replace(/\n+$/, '')}\n\n\n` }, code: 0, writes: 1, errors: [] },
+    { row: 'a valid pending Run-before-merge record identical in both bodies', args: approve(),
+      fixture: { body: bodyOf({ passed: 'Passed: focused tests.', untested: 'run-before-merge', record: PENDING }) }, code: 0, writes: 1, errors: [] },
+    { row: 'a saved Review that differs', args: approve(), fixture: { body: bodyOf(), saved: bodyOf({ section: OTHER_SECTION }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up and the pull request body of job/7 differ in their Review or disclosed Failed and Untested lines: publish the saved write-up again'] },
+    { row: 'a published body without a run-log receipt', args: approve(), fixture: { body: bodyOf({ receipt: false }), saved: bodyOf() }, code: 1, writes: 0,
+      errors: ['owner-queue: publishes nothing: the pull request body of job/7 carries no run-log receipt'] },
+    { row: 'both bodies naming a stale reviewed commit', args: approve(), fixture: { body: bodyOf({ reviewed: STALE }) }, code: 1, writes: 0,
+      errors: [`owner-queue: publishes only the head its review named: the review covered ${STALE}, not ${HEAD}. Check the saved write-up.`] },
+    { row: 'an armed auto-merge request', args: approve(), fixture: { body: bodyOf(), delivery: { autoMergeRequest: { enabledAt: '2026-11-04T12:00:00Z' } } },
+      code: 1, writes: 0, errors: [QUEUED] },
+    { row: 'a merge-queue entry', args: approve(), fixture: { body: bodyOf(), delivery: { isInMergeQueue: true } }, code: 1, writes: 0, errors: [QUEUED] },
+    { row: 'both bodies with prose after the Review block', args: approve(PROSE_SECTION), fixture: { body: bodyOf({ section: PROSE_SECTION }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up has text after the first <details> of its ## Review section outside a collapsed block: move it inside the block'] },
+    { row: 'both bodies reading run-before-merge with no record', args: approve(), fixture: { body: bodyOf({ untested: 'run-before-merge' }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up reads Untested: run-before-merge without one valid pending Run-before-merge record matching the other body under ## Evidence'] },
+    { row: 'an open pull request connection counting two with one node', args: approve(), fixture: { body: bodyOf(), totalCount: 2 }, code: 1, writes: 0,
+      errors: ['owner-queue: the open pull requests of job/7 are unreadable'] },
+    { row: 'both bodies with an unclosed details block in the Review section', args: approve(UNCLOSED_SECTION), fixture: { body: bodyOf({ section: UNCLOSED_SECTION }) },
+      code: 1, writes: 0, errors: ['owner-queue: the saved write-up leaves a <details> block of its ## Review section unclosed: close it'] },
+    { row: 'both bodies with a record that has not passed and no sentinel', args: approve(),
+      fixture: { body: bodyOf({ passed: 'Passed: focused tests.', record: ['Run-before-merge: Windows comparison | maybe'] }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up carries a Run-before-merge record that has not passed while its Untested line does not read run-before-merge'] },
+    // Card #541 review repair R2: a stray </details> before an unclosed block, a passed record the published body drops,
+    // and a pull request whose URL names another repository, given as `--pull` too.
+    { row: 'both bodies with a stray closing details tag before an unclosed block', args: approve(STRAY_UNCLOSED_SECTION),
+      fixture: { body: bodyOf({ section: STRAY_UNCLOSED_SECTION }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up closes a <details> block of its ## Review section that it never opened: remove the stray </details>'] },
+    { row: 'a saved passed Run-before-merge record the published body drops', args: approve(),
+      fixture: { body: bodyOf({ passed: PASSED }), saved: bodyOf({ passed: PASSED, record: [PASSED_RECORD] }) }, code: 1, writes: 0,
+      errors: ['owner-queue: the saved write-up and the pull request body of job/7 carry different Run-before-merge records: publish the saved write-up again'] },
+    { row: 'a pull request whose URL names another repository', args: [...approve().slice(0, -1), `--pull=${OTHER_URL}`],
+      fixture: { body: bodyOf(), delivery: { url: OTHER_URL } }, code: 1, writes: 0, errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    // Card #541 review repair pass 3: a pull request whose URL host no URL parser accepts, given as `--pull` too.
+    { row: 'a pull request whose URL host no URL parser accepts', args: [...approve().slice(0, -1), `--pull=${UNPARSED_HOST_URL}`],
+      fixture: { body: bodyOf(), delivery: { url: UNPARSED_HOST_URL } }, code: 1, writes: 0, errors: ['owner-queue: the pull request of job/7 is malformed'] },
+  ];
+  const actual = {};
+  const expected = {};
+  for (const { row, args, fixture, code, writes, errors } of rows) {
+    const outcome = await run(args, fixture);
+    actual[row] = { code: outcome.code, writes: outcome.writes.length, errors: outcome.errors };
+    expected[row] = { code, writes, errors };
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: card #541 acceptance criteria 2 and 4. `prepare-approval` reads what the writer reads and prints one JSON
+// line: `ready-to-ask` (exit 0) with the `Approval covers` line the question ends on, for a deferral, testing gaps and a
+// settings change past Tier 2, and for a valid pending Run-before-merge record; `already-approved` (exit 3, no `covers`)
+// where the head's status already covers that review or settings policy; and `repair-required` (exit 4) naming every
+// cause, each with the reason and detail the approval readiness gives. A malformed argument exits 2 with the usage line
+// before any read, and no row writes a status. Each fingerprint is the SHA-256 of the disclosed lines and the Review
+// suffix, and the settings policy the SHA-256 of the repository's lower-cased name and fetched main's settings and
+// classifier blob ids, computed here by hand. Oracle: the plan's Design for prepare-approval's verdicts, keys and exit
+// codes, its fixed finding sentences and the slice 1 settled wording, and the Approval covers line of merge-on-evidence.md
+// as queue.mjs's APPROVAL_LINE reads it.
+test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval covers line, already-approved where the head's status covers it, and repair-required naming each cause", async (t) => {
+  const { HEAD, PULL_URL, otherStatus, run } = deferralHarness(t);
+  const settings = deferralHarness(t, { settingsChange: true });
+  const SAVED = 'the saved write-up';
+  const PUBLISHED = 'the pull request body of job/7';
+  const DEFERRED = 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1';
+  const ZERO = 'Review: tier=code rounds=1 raised=1 fixed=1 dismissed=0 deferred=0';
+  const reviewSection = (finding, after = '', review = DEFERRED) => ['', review, '', '<details>', '<summary>Review findings</summary>', '',
+    `- ${finding}`, '', '</details>', after].join('\n');
+  const SECTION = reviewSection('The retry message names no cause; deferred to #214.');
+  const OTHER_SECTION = reviewSection('The retry message names no cause; deferred to #215.');
+  const PROSE_SECTION = reviewSection('The retry message names no cause; deferred to #214.', '\nThe retry note sits outside the block.\n');
+  const UNSETTLED_SECTION = reviewSection('The retry message names no cause; deferred to #214.', '', 'Review: tier=code rounds=0 raised=1 fixed=0 dismissed=0 deferred=1');
+  const SETTLED_SECTION = reviewSection('The retry message names no cause; fixed.', '', ZERO);
+  const FAILED = 'Failed: the retry race test fails on slow disks';
+  const UNTESTED = 'Untested: the Windows runner';
+  // The SHA-256 of the disclosed `lines` and `## Review` with `section` through its last non-empty line, each line followed by a line feed.
+  const fingerprintOf = (section, lines = []) => createHash('sha256').update(`${[...lines, `## Review\n${section.replace(/\n+$/, '')}`].join('\n')}\n`).digest('hex');
+  /** @param {{ section?: string, receipt?: boolean, head?: string, passed?: string, failed?: string, untested?: string | null, record?: string[] }} [fields] */
+  const bodyOf = ({ section = SECTION, receipt = true, head = HEAD, passed, failed = 'Failed: none', untested = 'Untested: none', record = [] } = {}) => [
+    '## Summary', '', 'Card 7 ships the retry.', '', '## Evidence', '', ...(receipt ? [RECEIPT] : []), `Reviewed commit: ${head}`,
+    ...(passed ? [passed] : []), failed, ...(untested === null ? [] : [untested]), ...record, 'Undo: easy', '', '## Not done', '', 'Nothing', '', '## Review',
+  ].join('\n') + '\n' + section;
+  const GAPS_BODY = bodyOf({ section: SETTLED_SECTION, passed: 'Passed: focused tests.', failed: FAILED, untested: UNTESTED });
+  const PENDING_BODY = bodyOf({ passed: 'Passed: focused tests.', untested: 'Untested: run-before-merge', record: ['Run-before-merge: Windows comparison | pending'] });
+  const MALFORMED_BODY = bodyOf({ passed: 'Passed: focused tests.', untested: 'Untested: run-before-merge', record: ['Run-before-merge: Windows comparison | maybe'] });
+  const SETTINGS_BODY = bodyOf({ section: SETTLED_SECTION, head: settings.HEAD });
+  // The settings policy of the checkout `repository`, from its fetched main's settings and classifier blob ids.
+  const policyOf = (repository) => {
+    const blob = (path) => realGit(repository, 'rev-parse', `refs/remotes/origin/main:${path}`);
+    return createHash('sha256').update(`${BOARD_SLUG.toLowerCase()}\n${blob('.agents/factory-settings.json')}\n${blob('scripts/lib/runtimes.mjs')}`).digest('hex');
+  };
+  const POLICY = policyOf(settings.repository);
+  const coversReview = (fingerprint) => `Approval covers card 7, ${PULL_URL}, commit ${HEAD} and review ${fingerprint}.`;
+  // Card #541 review repair R1 fixtures. A body with no Review section; a published body holding a second Review section;
+  // bodies holding a reference link definition in their Summary; a Review section whose details block is never closed;
+  // a Run-before-merge record that has not passed beside `Untested: none`; a code-tier fallback declaration whose line
+  // only reads whole once an HTML comment between its two lines is removed; and a settings body quoting a second Review
+  // line under Evidence.
+  const NO_REVIEW_BODY = bodyOf().slice(0, bodyOf().indexOf('\n## Review')) + '\n';
+  const TWO_REVIEWS_BODY = `${bodyOf()}\n## Review\n${SECTION}`;
+  const REFERENCE_BODY = bodyOf().replace('Card 7 ships the retry.\n', 'Card 7 ships the retry.\n\n[ref]: https://example.com/r\n');
+  const UNCLOSED_SECTION = SECTION.replace('\n</details>', '');
+  const NOT_PASSED_BODY = bodyOf({ passed: 'Passed: focused tests.', record: ['Run-before-merge: Windows comparison | maybe'] });
+  const JOINED_FALLBACK = 'Primary review fallback: completed=codex unavailable=claude-code <!--\n-->cause=quota evidence=Claude Code reported its usage limit on dispatch.';
+  const JOINED_SECTION = reviewSection('The retry message names no cause; deferred to #214.', '', `${DEFERRED}\n${JOINED_FALLBACK}`);
+  const SECOND_REVIEW_BODY = SETTINGS_BODY.replace('Undo: easy', `${SIGN_OFF_REVIEW}\nUndo: easy`);
+  // A settings change whose fetched main and head set Greptile off, under a sign-off review with a primary review fallback.
+  const greptileOff = deferralHarness(t, { settingsChange: true, settingsKeys: { greptile: false } });
+  const FALLBACK_SECTION = reviewSection('The retry message names no cause; fixed.', '', SIGN_OFF_DISABLED_REVIEW);
+  const FALLBACK_BODY = bodyOf({ section: FALLBACK_SECTION, head: greptileOff.HEAD });
+  // Card #541 review repair R2 fixtures. A Review section opening with a stray `</details>` before its Review line, its
+  // findings block closed or left open; passed Run-before-merge records, in merge-on-evidence.md's settled form, that
+  // one body drops or that name different checks; a fallback settings body disclosing a failure; and a body holding
+  // two Evidence sections.
+  const STRAY_CLOSED_SECTION = `\n</details>\n${SECTION}`;
+  const STRAY_UNCLOSED_SECTION = `\n</details>\n${UNCLOSED_SECTION}`;
+  const passedRecord = (check) => `Run-before-merge: ${check} | passed | ${HEAD} | https://github.com/example/project/actions/runs/123`;
+  const BOTH_PASSED = 'Passed: focused tests, Windows comparison and macOS comparison.';
+  const FALLBACK_FAILED_BODY = bodyOf({ section: FALLBACK_SECTION, head: greptileOff.HEAD, failed: 'Failed: the Windows comparison failed' });
+  const TWO_EVIDENCE_BODY = bodyOf().replace('\n## Not done', '\n## Evidence\n\nNo visual change.\n\n## Not done');
+  // Card #541 review repair pass 3 fixtures. A pull request URL on a host no URL parser accepts, one on a GitHub
+  // Enterprise host, and a held settings body deferring nothing that discloses one Failed line testingGapsEligible accepts.
+  const UNPARSED_HOST_URL = `https://256.256.256.256/${BOARD_SLUG}/pull/913`;
+  const ENTERPRISE_URL = `https://gh.example.test/${BOARD_SLUG}/pull/913`;
+  const GAPS_SETTINGS_BODY = bodyOf({ section: SETTLED_SECTION, head: settings.HEAD, passed: 'Passed: focused tests.', failed: FAILED });
+  const prepare = (kind) => ['prepare-approval', '--card=7', `--kind=${kind}`];
+  const deferralStatus = { context: 'fabraik/owner-deferral', state: 'success', description: `Owner approved 1 deferred finding at review ${fingerprintOf(SECTION)}`, target_url: PULL_URL };
+  const gapsStatus = { context: 'fabraik/owner-deferral', state: 'success', description: `Owner accepted disclosed testing gaps at review ${fingerprintOf(SETTLED_SECTION, [FAILED, UNTESTED])}`, target_url: PULL_URL };
+  const settingsStatus = { context: 'fabraik/owner-settings', state: 'success', description: `Owner approved settings change at policy ${POLICY}`, target_url: PULL_URL };
+  const READY = ['format', 'verdict', 'card', 'kind', 'pull', 'head', 'approval', 'covers'];
+  const APPROVED = READY.slice(0, -1);
+  const REPAIR = ['format', 'verdict', 'card', 'kind', 'head', 'causes'];
+  const QUEUED = 'acts only on a pull request with no auto-merge request or merge-queue entry: #913 has one; disable it first';
+  const causeOf = (reason, detail) => ({ reason, detail });
+
+  // Each row: its label, the harness, the kind, the fixture, and the exit code and printed fields it must give; `keys` is
+  // the printed line's key order, whose `pull` and `approval` values the Design leaves to the implementation.
+  const rows = [
+    { row: 'a deferral', kind: 'deferral', fixture: { body: bodyOf() }, code: 0, keys: READY,
+      fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'deferral', head: HEAD, covers: coversReview(fingerprintOf(SECTION)) } },
+    { row: 'testing gaps', kind: 'testing-gaps', fixture: { body: GAPS_BODY }, code: 0, keys: READY,
+      fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'testing-gaps', head: HEAD, covers: coversReview(fingerprintOf(SETTLED_SECTION, [FAILED, UNTESTED])) } },
+    { row: 'a settings change past Tier 2', harness: settings, kind: 'settings', fixture: { body: SETTINGS_BODY }, code: 0, keys: READY,
+      fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'settings', head: settings.HEAD,
+        covers: `Approval covers card 7, ${PULL_URL}, commit ${settings.HEAD} and settings policy ${POLICY}.` } },
+    { row: 'a valid pending Run-before-merge record identical in both bodies', kind: 'deferral', fixture: { body: PENDING_BODY }, code: 0, keys: READY,
+      fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'deferral', head: HEAD, covers: coversReview(fingerprintOf(SECTION)) } },
+    { row: 'a deferral the head\'s status approves', kind: 'deferral', fixture: { body: bodyOf(), statuses: [otherStatus, deferralStatus] }, code: 3, keys: APPROVED,
+      fields: { format: 1, verdict: 'already-approved', card: 7, kind: 'deferral', head: HEAD } },
+    { row: 'testing gaps the head\'s status accepts', kind: 'testing-gaps', fixture: { body: GAPS_BODY, statuses: [otherStatus, gapsStatus] }, code: 3, keys: APPROVED,
+      fields: { format: 1, verdict: 'already-approved', card: 7, kind: 'testing-gaps', head: HEAD } },
+    { row: 'a settings change the head\'s status approves', harness: settings, kind: 'settings', fixture: { body: SETTINGS_BODY, statuses: [otherStatus, settingsStatus] },
+      code: 3, keys: APPROVED, fields: { format: 1, verdict: 'already-approved', card: 7, kind: 'settings', head: settings.HEAD } },
+    { row: 'a saved Review that differs', kind: 'deferral', fixture: { body: bodyOf(), saved: bodyOf({ section: OTHER_SECTION }) }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
+        causeOf('body-drift', `${SAVED} and ${PUBLISHED} differ in their Review or disclosed Failed and Untested lines: publish the saved write-up again`)] } },
+    { row: 'a published body without a run-log receipt', kind: 'deferral', fixture: { body: bodyOf({ receipt: false }), saved: bodyOf() }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
+        causeOf('receipt', `publishes nothing: ${PUBLISHED} carries no run-log receipt`)] } },
+    { row: 'an armed auto-merge request', kind: 'deferral', fixture: { body: bodyOf(), delivery: { autoMergeRequest: { enabledAt: '2026-11-04T12:00:00Z' } } }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [causeOf('queued-delivery', QUEUED)] } },
+    { row: 'both bodies with an unsettled review', kind: 'deferral', fixture: { body: bodyOf({ section: UNSETTLED_SECTION }) }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-unsettled', `${source} has a Review block that is unreadable, unbalanced or unsettled`)) } },
+    { row: 'both bodies with prose after the Review block', kind: 'deferral', fixture: { body: bodyOf({ section: PROSE_SECTION }) }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-layout', `${source} has text after the first <details> of its ## Review section outside a collapsed block: move it inside the block`)) } },
+    { row: 'both bodies reading run-before-merge with a malformed record', kind: 'deferral', fixture: { body: MALFORMED_BODY }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [causeOf('run-before-merge',
+        `${SAVED} reads Untested: run-before-merge without one valid pending Run-before-merge record matching the other body under ## Evidence`)] } },
+    { row: 'a settings change whose bodies lack the Untested line', harness: settings, kind: 'settings', fixture: { body: bodyOf({ section: SETTLED_SECTION, head: settings.HEAD, untested: null }) },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'settings', head: settings.HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-unreadable', `${source} has no Untested: line`)) } },
+    // Card #541 review repair R1. reviewFingerprint's throws (merge-evidence.mjs:708 and :711) and sectionLines' throw
+    // for a second section (merge-evidence.mjs:558) are review-unreadable causes; an unreadable body is read no further.
+    { row: 'a body with no Review section', kind: 'deferral', fixture: { body: NO_REVIEW_BODY }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-unreadable', `${source} needs exactly one ## Review line, the heading its Review section is read from`)) } },
+    { row: 'a published body with two Review sections', kind: 'deferral', fixture: { body: TWO_REVIEWS_BODY, saved: bodyOf() }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
+        causeOf('review-unreadable', `${PUBLISHED} has more than one Review section`)] } },
+    { row: 'a reference link above the Review section', kind: 'deferral', fixture: { body: REFERENCE_BODY }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-unreadable', `${source} holds \`]:\` above its ## Review line, as a link or footnote definition does, which an approval cannot cover`)) } },
+    { row: 'a pull request on another base', kind: 'deferral', fixture: { body: bodyOf(), delivery: { baseRefName: 'release' } }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
+        causeOf('pull-request', 'acts only on an open pull request from job/7 of origin into main: #913 is not one')] } },
+    { row: 'both bodies with an unclosed details block in the Review section', kind: 'deferral', fixture: { body: bodyOf({ section: UNCLOSED_SECTION }) }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-layout', `${source} leaves a <details> block of its ## Review section unclosed: close it`)) } },
+    { row: 'both bodies with a record that has not passed and no sentinel', kind: 'deferral', fixture: { body: NOT_PASSED_BODY }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('run-before-merge', `${source} carries a Run-before-merge record that has not passed while its Untested line does not read run-before-merge`)) } },
+    // board.mjs:156-164 passes the setting's greptile to reviewHolds, which settles this review as the row 'current
+    // fallback with Greptile disabled' of 'ANTI-REGRESSION: owner queue judges saved sign-off fallback against fetched
+    // settings and its job head' shows.
+    { row: 'a sign-off settings change under an authorized primary review fallback with Greptile off', harness: greptileOff, kind: 'settings',
+      fixture: { body: FALLBACK_BODY }, code: 0, keys: READY, fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'settings', head: greptileOff.HEAD,
+        covers: `Approval covers card 7, ${PULL_URL}, commit ${greptileOff.HEAD} and settings policy ${policyOf(greptileOff.repository)}.` } },
+    // assessReviewBody's literalEvidence check (merge-evidence.mjs:1325-1328) refuses a declaration a comment joins.
+    { row: 'a fallback declaration joined across an HTML comment', kind: 'deferral', fixture: { body: bodyOf({ section: JOINED_SECTION }) }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-unsettled', `${source} has a Review block that is unreadable, unbalanced or unsettled`)) } },
+    // publicationFinding's zeroDeferredReview refusal at merge (merge-evidence.mjs:1839).
+    { row: 'a settings change whose bodies quote a second Review line under Evidence', harness: settings, kind: 'settings', fixture: { body: SECOND_REVIEW_BODY },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'settings', head: settings.HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-unsettled', `${source} has a Review block that is unreadable, unbalanced or unsettled`)) } },
+    // Card #541 review repair R4: a status at the head that does not cover this review, pull request or policy.
+    { row: 'a deferral whose head status names another review', kind: 'deferral',
+      fixture: { body: bodyOf(), statuses: [otherStatus, { ...deferralStatus, description: `Owner approved 1 deferred finding at review ${fingerprintOf(OTHER_SECTION)}` }] },
+      code: 0, keys: READY, fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'deferral', head: HEAD, covers: coversReview(fingerprintOf(SECTION)) } },
+    { row: 'a deferral whose head status names another pull request', kind: 'deferral',
+      fixture: { body: bodyOf(), statuses: [otherStatus, { ...deferralStatus, target_url: `https://github.com/${BOARD_SLUG}/pull/914` }] },
+      code: 0, keys: READY, fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'deferral', head: HEAD, covers: coversReview(fingerprintOf(SECTION)) } },
+    { row: 'a settings change whose head status names another policy', harness: settings, kind: 'settings',
+      fixture: { body: SETTINGS_BODY, statuses: [otherStatus, { ...settingsStatus, description: `Owner approved settings change at policy ${'0'.repeat(64)}` }] },
+      code: 0, keys: READY, fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'settings', head: settings.HEAD,
+        covers: `Approval covers card 7, ${PULL_URL}, commit ${settings.HEAD} and settings policy ${POLICY}.` } },
+    // Card #541 review repair R2. R6: a stray </details> neither cancels an unclosed block nor passes.
+    { row: 'both bodies with a stray closing details tag before an unclosed block', kind: 'deferral', fixture: { body: bodyOf({ section: STRAY_UNCLOSED_SECTION }) },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
+        ...[SAVED, PUBLISHED].map((source) => causeOf('review-layout', `${source} closes a <details> block of its ## Review section that it never opened: remove the stray </details>`)),
+        ...[SAVED, PUBLISHED].map((source) => causeOf('review-layout', `${source} leaves a <details> block of its ## Review section unclosed: close it`))] } },
+    { row: 'both bodies with a stray closing details tag and every block closed', kind: 'deferral', fixture: { body: bodyOf({ section: STRAY_CLOSED_SECTION }) },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-layout', `${source} closes a <details> block of its ## Review section that it never opened: remove the stray </details>`)) } },
+    // R8: pullReviewHolds's before-merge comparison of the two bodies' records (merge-evidence.mjs:1480).
+    { row: 'a saved passed Run-before-merge record the published body drops', kind: 'deferral',
+      fixture: { body: bodyOf({ passed: BOTH_PASSED }), saved: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('Windows comparison')] }) },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
+        causeOf('run-before-merge', `${SAVED} and ${PUBLISHED} carry different Run-before-merge records: publish the saved write-up again`)] } },
+    { row: 'two different passed Run-before-merge records', kind: 'deferral',
+      fixture: { body: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('macOS comparison')] }), saved: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('Windows comparison')] }) },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
+        causeOf('run-before-merge', `${SAVED} and ${PUBLISHED} carry different Run-before-merge records: publish the saved write-up again`)] } },
+    // R9: publicationFinding's merge-stage disclosure branch needs an approval of testing gaps for this body, which
+    // testingGapsEligible refuses for any fallback declaration.
+    { row: 'a sign-off settings change under the fallback whose bodies disclose a failure', harness: greptileOff, kind: 'settings', fixture: { body: FALLBACK_FAILED_BODY },
+      code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'settings', head: greptileOff.HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('not-approvable', `${source} discloses Failed or Untested lines that no approval of testing gaps can cover`)) } },
+    // R10: sectionLines' throw for a second section (merge-evidence.mjs:558) is a review-unreadable cause.
+    { row: 'both bodies with two Evidence sections', kind: 'deferral', fixture: { body: TWO_EVIDENCE_BODY }, code: 4, keys: REPAIR,
+      fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
+        causeOf('review-unreadable', `${source} has more than one Evidence section`)) } },
+    // Card #541 review repair pass 3. T1c: a project that is not enrolled keeps a GitHub Enterprise host. T2: the same
+    // passed Run-before-merge record in both bodies stays approvable. T3: a held settings change whose bodies defer
+    // nothing and disclose gaps an approval of testing gaps can cover stays approvable.
+    { row: 'a pull request on a GitHub Enterprise host', kind: 'deferral', fixture: { body: bodyOf(), delivery: { url: ENTERPRISE_URL } }, code: 0, keys: READY,
+      fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'deferral', head: HEAD, covers: `Approval covers card 7, ${ENTERPRISE_URL}, commit ${HEAD} and review ${fingerprintOf(SECTION)}.` } },
+    { row: 'both bodies with the same passed Run-before-merge record', kind: 'deferral', fixture: { body: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('Windows comparison')] }) },
+      code: 0, keys: READY, fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'deferral', head: HEAD, covers: coversReview(fingerprintOf(SECTION)) } },
+    { row: 'a held settings change whose bodies disclose gaps an approval of testing gaps can cover', harness: settings, kind: 'settings', fixture: { body: GAPS_SETTINGS_BODY },
+      code: 0, keys: READY, fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'settings', head: settings.HEAD,
+        covers: `Approval covers card 7, ${PULL_URL}, commit ${settings.HEAD} and settings policy ${POLICY}.` } },
+  ];
+  const actual = {};
+  const expected = {};
+  let writes = 0;
+  for (const { row, harness, kind, fixture, code, keys, fields } of rows) {
+    const outcome = await (harness?.run ?? run)(prepare(kind), fixture);
+    writes += outcome.writes.length;
+    const printed = outcome.code === code && outcome.logged.length === 1 ? JSON.parse(outcome.logged[0]) : undefined;
+    actual[row] = { code: outcome.code, errors: outcome.errors, lines: outcome.logged.length, keys: printed && Object.keys(printed),
+      fields: printed && Object.fromEntries(Object.keys(fields).map((key) => [key, printed[key]])) };
+    expected[row] = { code, errors: [], lines: 1, keys, fields };
+  }
+
+  // Card #541 review repair R3: a reply whose connection holds a node that is not a pull request, and one whose pull
+  // request's URL names another number, exit 1 with the one line naming the malformed reply, printing nothing; review
+  // repair R7 adds a URL naming another repository and one whose host carries user information, and review repair pass 3
+  // a URL whose host no URL parser accepts, a URL field that is a JSON object, not a string, and URLs whose host is an IPv6 literal or holds an underscore, which the parser keeps but a plain hostname is not.
+  const replies = [
+    { reply: 'a connection counting two with the own pull request and a null node', fixture: { body: bodyOf(), totalCount: 2, others: [null] },
+      errors: ['owner-queue: the pull-request list for job/7 is malformed'] },
+    { reply: 'a pull request whose URL names another number', fixture: { body: bodyOf(), delivery: { url: `https://github.com/${BOARD_SLUG}/pull/914` } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL names another repository', fixture: { body: bodyOf(), delivery: { url: 'https://github.com/other-owner/other-repo/pull/913' } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL carries user information in its host', fixture: { body: bodyOf(), delivery: { url: `https://user@github.com/${BOARD_SLUG}/pull/913` } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL host no URL parser accepts', fixture: { body: bodyOf(), delivery: { url: UNPARSED_HOST_URL } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL is not a string', fixture: { body: bodyOf(), delivery: { url: JSON.parse('{ "toString": null }') } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL host is an IPv6 literal', fixture: { body: bodyOf(), delivery: { url: `https://[::1]/${BOARD_SLUG}/pull/913` } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL host holds an underscore', fixture: { body: bodyOf(), delivery: { url: `https://gh_example.test/${BOARD_SLUG}/pull/913` } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+  ];
+  const malformed = [];
+  for (const { reply, fixture } of replies) {
+    const outcome = await run(prepare('deferral'), fixture);
+    writes += outcome.writes.length;
+    malformed.push({ reply, code: outcome.code, logged: outcome.logged, errors: outcome.errors });
+  }
+  // The rows and the replies are compared together, so a failure of either shows every row and reply that differs.
+  assert.deepEqual({ rows: actual, replies: malformed }, { rows: expected, replies: replies.map(({ reply, errors }) => ({ reply, code: 1, logged: [], errors })) });
+
+  // A malformed argument exits 2 with the usage line before any read.
+  const shapes = [
+    ['prepare-approval'],
+    ['prepare-approval', '--card=7'],
+    ['prepare-approval', '--kind=deferral'],
+    ['prepare-approval', '--card=0', '--kind=deferral'],
+    ['prepare-approval', '--card=7', '--kind=other'],
+    ['prepare-approval', '--card=7', '--kind=deferral', `--head=${HEAD}`],
+    ['prepare-approval', '--card=7', '--kind=deferral', '--project=enrolled'],
+    [...prepare('deferral'), 'extra'],
+  ];
+  const entered = [];
+  for (const args of shapes) {
+    const { code, logged, errors, calls, writes: written } = await run(args, { body: bodyOf() });
+    writes += written.length;
+    entered.push({ args, code, logged, usage: errors.length === 1 && errors[0].startsWith('usage: node scripts/owner-queue.mjs'), calls });
+  }
+  assert.deepEqual(entered, shapes.map((args) => ({ args, code: 2, logged: [], usage: true, calls: 0 })));
+
+  assert.equal(writes, 0, 'no row writes a status');
+});
+
+// new behaviour (card #541, review repair R2): `prepare-approval` for an enrolled project judges its settings change with
+// the Home's own classifier, so none of the project's code runs. The enrolled clone's fetched main carries a classifier
+// that writes a marker file when imported and otherwise is the real one; the change turns plan approval off, past Tier 2.
+// The policy is the SHA-256 of the enrolled repository's lower-cased name and its fetched main's settings and classifier
+// blob ids, computed here by hand. Oracle: settings-state.mjs:450 and settings-save.mjs:427 pass `judge: enrolled &&
+// settingsChangeTiers` for an enrolled project, and the comment above settingsVerdict says a read that decides no merge
+// and records no approval passes it.
+test("ANTI-REGRESSION: prepare-approval judges an enrolled project's settings change with the Home's own classifier and runs none of the project's code", (t) => {
+  const copied = copyOwnerQueueToolkit();
+  t.after(() => copied.cleanup());
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-classifier-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const marker = join(folder, 'classifier-ran');
+  const classifier = `import { writeFileSync as writeMarker } from 'node:fs';\nwriteMarker(${JSON.stringify(marker)}, 'ran');\n${readFileSync(new URL('./runtimes.mjs', import.meta.url), 'utf8')}`;
+  const { clone, head, wire, answerPullAt } = enrolledHome(t, copied.root, { approving: true, classifier });
+  const blob = (path) => realGit(clone, 'rev-parse', `refs/remotes/origin/main:${path}`);
+  const policy = createHash('sha256').update(`${ENROLLED_REPOSITORY.toLowerCase()}\n${blob('.agents/factory-settings.json')}\n${blob('scripts/lib/runtimes.mjs')}`).digest('hex');
+
+  const prepared = wire(['prepare-approval', '--card=27', '--kind=settings', '--project=enrolled', `--clone=${clone}`]);
+  const printed = prepared.code === 0 ? JSON.parse(prepared.stdout) : undefined;
+  assert.deepEqual({ code: prepared.code, stderr: prepared.stderr, verdict: printed?.verdict, covers: printed?.covers, classifierRan: existsSync(marker) }, {
+    code: 0, stderr: '', verdict: 'ready-to-ask', covers: `Approval covers card 27, ${ENROLLED_PULL_URL}, commit ${head} and settings policy ${policy}.`, classifierRan: false,
+  });
+
+  // Card #541 review repair pass 3: enrollment verifies the clone's origin on github.com, so the enrolled pull request
+  // answered on another host is malformed and nothing is printed.
+  answerPullAt(`https://gh.example.test/${ENROLLED_REPOSITORY}/pull/9`);
+  const hosted = wire(['prepare-approval', '--card=27', '--kind=settings', '--project=enrolled', `--clone=${clone}`]);
+  assert.deepEqual({ code: hosted.code, stdout: hosted.stdout, stderr: hosted.stderr, classifierRan: existsSync(marker) },
+    { code: 1, stdout: '', stderr: 'owner-queue: the pull request of job/27 is malformed\n', classifierRan: false });
+});
+
+// new behaviour (card #541, review repair R5): a verb naming only an inherited object property, such as `constructor`,
+// is an unknown verb, so the entry prints the general usage and exits 2 before any read. Oracle: READER_USAGE, the
+// usage the entry prints for any argument shape it refuses.
+test('the owner queue prints its usage for a verb that only names an object property', async (t) => {
+  const { run } = deferralHarness(t);
+  const verbs = ['constructor', 'toString', '__proto__'];
+  const entered = [];
+  for (const verb of verbs) {
+    const { code, logged, errors, calls } = await run([verb], { body: '' });
+    entered.push({ verb, code, logged, errors, calls });
+  }
+  assert.deepEqual(entered, verbs.map((verb) => ({ verb, code: 2, logged: [], errors: [READER_USAGE], calls: 0 })));
 });
 
 // The wire pair runs the panel's real commands,`queue.mjs refresh` and then `queue.mjs act`, on a Herdr home whose
@@ -4695,7 +5136,9 @@ const ENROLLED_TITLE = 'Enrolled card 27 read from its own board';
 const HOME_BOARD_TITLE = 'Home board card 27 the enrolled queue never shows';
 
 // The fake `gh` of a Home's owner queue: it records each call's arguments, a body file's path written `<file>` and its
-// text recorded beside them, answers the account read, each board owner's type, each repository view, and the board
+// text recorded beside them, answers card 27's open pull request read in the deferral's repository, the GraphQL read of
+// the branch's open pull requests, the status read and write of
+// its head, the account read, each board owner's type, each repository view, and the board
 // walk, issue walk, card details, merge pull requests, card read, edit history, Status field and item lookup of each
 // board or repository the replies file holds by its identity, answers every issue, item, REST and position write, and
 // refuses any other call.
@@ -4713,11 +5156,12 @@ const board = /\b(user|organization)\(login:"([^"]+)"\) \{ login projectV2\(numb
 const statusField = /\b(user|organization)\(login:"([^"]+)"\) \{ projectV2\(number:(\d+)\) \{ id field\(name:"Status"\)/.exec(query);
 const repository = /repository\(owner:"([^"]+)",? name:"([^"]+)"\)/.exec(query);
 const issue = /issue\(number:(\d+)\)/.exec(query);
-const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
 const deferral = replies.deferral;
 let reply;
-if (deferral && args[0] === 'pr' && args[1] === 'list' && after('--repo') === deferral.repository && after('--head') === 'job/27' && after('--state') === 'open') reply = deferral.pulls;
-else if (deferral && args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + deferral.repository + '/commits/' + deferral.head + '/status?per_page=100') reply = deferral.status;
+if (deferral && args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
+  && field('owner') + '/' + field('name') === deferral.repository && field('branch') === 'job/27') {
+  reply = { data: { repository: { id: deferral.repositoryId, pullRequests: { totalCount: deferral.pulls.length, nodes: deferral.pulls } } } };
+} else if (deferral && args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + deferral.repository + '/commits/' + deferral.head + '/status?per_page=100') reply = deferral.status;
 else if (deferral && args[0] === 'api' && args[1] === 'repos/' + deferral.repository + '/statuses/' + deferral.head) reply = {};
 else if (/^(?:issue (?:comment|close|edit|reopen)|project item-edit|api -X) /.test(call)) reply = '';
 else if (query.includes('updateProjectV2ItemPosition')) reply = { data: { updateProjectV2ItemPosition: { clientMutationId: null } } };
@@ -4779,6 +5223,12 @@ const ENROLLED_DEFERRED_SECTION = ['', 'Review: tier=code rounds=1 raised=1 fixe
   '- The retry message names no cause; deferred to #214.', '', '</details>', ''].join('\n');
 const ENROLLED_DEFERRED_BODY = `## Summary\n\nCard 27 ships the retry.\n\n## Review\n${ENROLLED_DEFERRED_SECTION}`;
 const ENROLLED_REVIEW = createHash('sha256').update(`## Review\n${ENROLLED_DEFERRED_SECTION}`).digest('hex');
+// The same review with its finding fixed, deferring nothing.
+const ENROLLED_SETTLED_SECTION = ENROLLED_DEFERRED_SECTION.replace('fixed=0 dismissed=0 deferred=1', 'fixed=1 dismissed=0 deferred=0').replace('deferred to #214.', 'fixed.');
+// Card 27's write-up deferring that finding at `head`, or carrying `section`, saved and published alike when the owner
+// approves it: its run-log receipt, reviewed commit, clear Failed and Untested lines, undo and Not done section, and the review.
+const enrolledApprovalBody = (head, section = ENROLLED_DEFERRED_SECTION) => ['## Summary', '', 'Card 27 ships the retry.', '', '## Evidence', '', RECEIPT, `Reviewed commit: ${head}`, 'Failed: none',
+  'Untested: none', 'Undo: easy', '', '## Not done', '', 'Nothing', '', '## Review'].join('\n') + '\n' + section;
 
 // A Home at `root` (a fresh folder unless given) whose list enrolls `enrolled`, a clone at projects/enrolled with no
 // scripts folder whose origin is ENROLLED_REPOSITORY and whose job/27 worktree is at worktrees/enrolled/job-27, and lists
@@ -4788,15 +5238,15 @@ const ENROLLED_REVIEW = createHash('sha256').update(`## Review\n${ENROLLED_DEFER
 // enrolled board alone. `read(args, relay)` runs the toolkit's reader in this process from the Home, relaying through
 // `relay` where given, `wire(args)` runs `root`'s scripts/owner-queue.mjs as a command from the Home; each gives the exit
 // code, what it printed and refused with, and every `gh` call but the account read as `reads`, and `read` also each body
-// file's text as `bodies`.
-/** @param {import('node:test').TestContext} t @param {string} [root] @param {{ waiting?: boolean, merging?: boolean }} [options] `waiting: false` leaves card 27 with no `Waiting for you:` comment; `merging: true` makes card 27 a complete merge in Awaiting push, claimed by this machine, its clear write-up saved in the Home's worklog for its worktree's head and the Home's fetched main waiting only when needed. */
-function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
+// file's text as `bodies`; `answerPullAt(url)` makes later reads answer card 27's open pull request 9 at `url`.
+/** @param {import('node:test').TestContext} t @param {string} [root] @param {{ waiting?: boolean, merging?: boolean, approving?: boolean, classifier?: string }} [options] `waiting: false` leaves card 27 with no `Waiting for you:` comment; `merging: true` makes card 27 a complete merge in Awaiting push, claimed by this machine, its clear write-up saved in the Home's worklog for its worktree's head and the Home's fetched main waiting only when needed; `approving: true` saves enrolledApprovalBody at that head there instead, publishes it as pull request 9's body and sets the same fetched main; `classifier`, with `approving`, commits on the clone's fetched main a settings file requiring plan approval and `classifier` as its scripts/lib/runtimes.mjs, makes job/27's head one commit turning plan approval off, a settings change past Tier 2, and approves a write-up deferring nothing. */
+function enrolledHome(t, root, { waiting = true, merging = false, approving = false, classifier = undefined } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-enrolled-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const home = root ?? join(base, 'home');
   realGit(base, 'init', '-q', '-b', 'main', home);
   mkdirSync(join(home, '.agents'), { recursive: true });
-  if (merging) {
+  if (merging || approving) {
     writeFileSync(join(home, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner: 'when-needed' }));
     realGit(home, 'add', '.agents/factory-settings.json');
     realGit(home, 'commit', '-q', '-m', 'settings');
@@ -4810,13 +5260,27 @@ function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
     realGit(path, 'commit', '-q', '--allow-empty', '-m', 'main');
     realGit(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   }
+  if (classifier !== undefined) {
+    mkdirSync(join(clone, '.agents'));
+    mkdirSync(join(clone, 'scripts', 'lib'), { recursive: true });
+    writeFileSync(join(clone, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, planApproval: true }));
+    writeFileSync(join(clone, 'scripts', 'lib', 'runtimes.mjs'), classifier);
+    realGit(clone, 'add', '.agents/factory-settings.json', 'scripts/lib/runtimes.mjs');
+    realGit(clone, 'commit', '-q', '-m', 'settings');
+    realGit(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
   const worktree = join(home, 'worktrees', 'enrolled', 'job-27');
   realGit(clone, 'worktree', 'add', '-q', '-b', 'job/27', worktree);
+  if (classifier !== undefined) {
+    writeFileSync(join(worktree, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, planApproval: false }));
+    realGit(worktree, 'commit', '-q', '-a', '-m', 'settings change');
+  }
   const head = realGit(worktree, 'rev-parse', 'HEAD');
-  if (merging) {
+  const approvalBody = enrolledApprovalBody(head, classifier === undefined ? ENROLLED_DEFERRED_SECTION : ENROLLED_SETTLED_SECTION);
+  if (merging || approving) {
     const review = join(home, '.claude', 'worklog', 'enrolled', `job_27-review-${head}`);
     mkdirSync(review, { recursive: true });
-    writeFileSync(join(review, 'body.md'), ENROLLED_WRITE_UP);
+    writeFileSync(join(review, 'body.md'), approving ? approvalBody : ENROLLED_WRITE_UP);
   }
   writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [
     { name: 'enrolled', path: clone, repository: ENROLLED_REPOSITORY, repositoryId: 'R_enrolled',
@@ -4844,8 +5308,9 @@ function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
   const enrolledPulls = pullsRead('R_enrolled', [merged]);
   enrolledPulls.data.repository.nameWithOwner = ENROLLED_REPOSITORY;
   writeFileSync(replies, JSON.stringify({
-    deferral: { repository: ENROLLED_REPOSITORY, head, status: { sha: head, total_count: 0, statuses: [], },
-      pulls: [{ number: 9, url: ENROLLED_PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false, headRefName: 'job/27', headRefOid: head, baseRefName: 'main', body: ENROLLED_DEFERRED_BODY }] },
+    deferral: { repository: ENROLLED_REPOSITORY, repositoryId: 'R_enrolled', head, status: { sha: head, total_count: 0, statuses: [], },
+      pulls: [{ number: 9, url: ENROLLED_PULL_URL, state: 'OPEN', isDraft: true, isCrossRepository: false, headRepository: { id: 'R_enrolled' }, headRefName: 'job/27',
+        headRefOid: head, baseRefName: 'main', body: approving ? approvalBody : ENROLLED_DEFERRED_BODY, isInMergeQueue: false, autoMergeRequest: null }] },
     types: { [ENROLLED_OWNER]: 'Organization\n', [BOARD_OWNER]: 'User\n' },
     repositories: {
       [ENROLLED_REPOSITORY]: { id: 'R_enrolled', nameWithOwner: ENROLLED_REPOSITORY },
@@ -4914,7 +5379,12 @@ function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
       { cwd: home, encoding: 'utf8', timeout: 30_000, env: fake.env({ HOME_QUEUE_REPLIES: replies, HOME_QUEUE_CALLS: calls }) });
     return { code: done.status, stdout: done.stdout, stderr: done.stderr, reads: readsOf(calls) };
   };
-  return { home, clone, listed, worktree, head, read, wire };
+  const answerPullAt = (url) => {
+    const answered = JSON.parse(readFileSync(replies, 'utf8'));
+    answered.deferral.pulls[0].url = url;
+    writeFileSync(replies, JSON.stringify(answered));
+  };
+  return { home, clone, listed, worktree, head, read, wire, answerPullAt };
 }
 
 // The boards and the repositories the recorded `gh` calls read, each once in the order first read: a board as
@@ -5261,13 +5731,15 @@ test("home owner queue: relay given --project with --clone reads the enrolled bo
   assert.deepEqual(relayed.reads.filter((call) => call.join(' ').includes(BOARD_OWNER)), [], 'no read names the Home\'s own board or repository');
 });
 
-// new behaviour: card #393 claim E. Oracle: the plan's writer given --project with --clone, whose pull-request list, status
-// read and status write all name the enrolled repository and never the Home's own; a --pull naming another repository's pull
-// request is refused with nothing written.
+// new behaviour: card #393 claim E. Oracle: the plan's writer given --project with --clone, whose open pull request read,
+// status read and status write all name the enrolled repository and never the Home's own; a --pull naming another
+// repository's pull request is refused with nothing written. Card #541 moves the open pull request read to the GraphQL
+// read naming the repository's owner and name, the write-up saved and published alike.
 test("ANTI-REGRESSION: approve-deferral given --project with --clone approves only in the enrolled project's repository", (t) => {
   const copied = copyOwnerQueueToolkit();
   t.after(() => copied.cleanup());
-  const { clone, head, wire } = enrolledHome(t, copied.root);
+  const { clone, head, wire, answerPullAt } = enrolledHome(t, copied.root, { approving: true });
+  const [enrolledOwner, enrolledName] = ENROLLED_REPOSITORY.split('/');
   const statusWrites = (reads) => reads.filter((args) => args[0] === 'api' && String(args[1]).includes('/statuses/'));
   const approve = (pull) => ['approve-deferral', '--card=27', `--head=${head}`, `--review=${ENROLLED_REVIEW}`, `--pull=${pull}`, '--project=enrolled', `--clone=${clone}`];
 
@@ -5277,10 +5749,19 @@ test("ANTI-REGRESSION: approve-deferral given --project with --clone approves on
   assert.deepEqual(statusWrites(approved.reads), [['api', `repos/${ENROLLED_REPOSITORY}/statuses/${head}`, '-f', 'state=success', '-f', 'context=fabraik/owner-deferral',
     '-f', `description=Owner approved 1 deferred finding at review ${ENROLLED_REVIEW}`, '-f', `target_url=${ENROLLED_PULL_URL}`]], 'E: the one write names the enrolled repository, the review and the pull request shown');
   assert.deepEqual(approved.reads.filter((args) => args.join(' ').includes(BOARD_OWNER)), [], 'E: no call names the Home\'s own repository');
-  assert.equal(approved.reads.some((args) => args[0] === 'pr' && args[1] === 'list' && args[3] === ENROLLED_REPOSITORY), true, 'E: the pull-request list names the enrolled repository');
+  assert.equal(approved.reads.some((args) => args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=') && /\bpullRequests\(/.test(arg))
+    && args.includes(`owner=${enrolledOwner}`) && args.includes(`name=${enrolledName}`)), true, 'E: the open pull request read names the enrolled repository');
 
   const other = wire(approve(`https://github.com/${BOARD_SLUG}/pull/9`));
   assert.deepEqual({ code: other.code, writes: statusWrites(other.reads) }, { code: 1, writes: [] }, 'E: another repository\'s pull request is refused with nothing written');
+
+  // Card #541 review repair pass 3: enrollment verifies the clone's origin on github.com, so the enrolled pull request
+  // answered on another host is malformed, given as `--pull` too, and nothing is written.
+  const elsewhere = `https://gh.example.test/${ENROLLED_REPOSITORY}/pull/9`;
+  answerPullAt(elsewhere);
+  const hosted = wire(approve(elsewhere));
+  assert.deepEqual({ code: hosted.code, stderr: hosted.stderr, writes: statusWrites(hosted.reads) },
+    { code: 1, stderr: 'owner-queue: the pull request of job/27 is malformed\n', writes: [] }, 'the enrolled pull request on another host is refused with nothing written');
 });
 
 // new behaviour: card #296, owner decision 2. Oracle: the plan's refusal of a pick for an enrolled project, exit 1 with

@@ -66,7 +66,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, settingsOwed, SHOW_FIRST, showFirstAmong, testingGapsEligible, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -74,9 +74,10 @@ import { boardOpeningRequests, cardDetailRequests, isContentUnresolved, newestCl
 import { readBoard, readDetails } from './board-read.mjs';
 import { detailUnread } from './board-rules.mjs';
 import { failureReport, isGitHubLogin, readGitHubLogin, retryBudget, settledRead } from './gh-exec.mjs';
-import { homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
+import { admittedHomeJob, homeJobOf, jobWorklogDir, readJobPolicy, registeredWorktree } from './home-project.mjs';
+import { parseWorktreeList } from './job-cards.mjs';
 import { bodyRevisions, configuredRepository, lastStateLine, readWholeCard, withLine, writeStateLine } from './pre-approved-run.mjs';
-import { readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
+import { isRecord, readSettingsHeader, SETTINGS_PATH, settingsChangeTiers } from './runtimes.mjs';
 import { cardRef, kindTypesOf } from './tracker.mjs';
 
 const { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS, TERMINAL_STATUSES } = boardConfig;
@@ -108,6 +109,8 @@ const NO_LOGIN = `${UNREAD_LOGIN}: sign in with gh auth login, then refresh the 
 const NOT_WRITTEN = 'the undo record is not one the queue panel wrote';
 const RECORD_KEYS = 'body,column,comments,open,title';
 const DIGEST = /^[0-9a-f]{64}$/;
+// A pull request head as the Approval covers line names it.
+const HEAD = /^[0-9a-f]{40}$/;
 const MERGE_ANSWER = 'a merge answer goes to the coordinator: refresh the panel';
 const CREDENTIAL_REPLY = 'it looks like it holds a credential: answer in chat and describe it instead';
 // The card detail batches a collection keeps in flight at once.
@@ -960,49 +963,42 @@ export function markShowFirst({ card, state, output, ...readers }) {
 /**
  * Writes the owner's approval of card `card`'s deferred findings: the commit status DEFERRAL_CONTEXT on `head`, its
  * description naming the deferred count and `review`, the fingerprint of the write-up the owner was shown, and its
- * `target_url` the pull request URL `pull` he was shown. It reads the one open pull request from `job/<card>` in the
- * configured repository, or `repositoryName` where a Home gives an enrolled project's, and writes only where that pull
- * request is on main with URL `pull`, its head is `head`, its body's review fingerprint is `review` and its review line
- * balances and defers a finding. Logs `owner-queue: card <n>: deferral approved at <head>`, or `already approved` where
- * the latest status at `head` already approves that review for that pull request and it wrote nothing; an older status
- * that names no pull request is written again. Throws one line, writing nothing, for any other pull request, head or
- * review, an unreadable reply, or a failed write.
+ * `target_url` the pull request URL `pull` he was shown. It reads the open pull requests of `job/<card>` in the
+ * configured repository, or `repositoryName` where a Home gives an enrolled project's, in one APPROVAL_PULLS_QUERY read
+ * whose pull request openJobPull checks is well formed, its URL a plain host the URL parser reads, github.com for an
+ * enrolled project, then the repository and its number, and writes
+ * only where that repository's one such pull request is on main with URL `pull`, its head is `head`, it is
+ * open from the repository's job/<card> with no auto-merge request or merge-queue entry (pullDeliveryConflict), the
+ * saved write-up at `head` and its body pass the approval stage of approvalReadiness, and its body's review fingerprint is
+ * `review`. The saved write-up is read from the worklog of the job worktree that `run`, git in the clone at `root`,
+ * registers on `job/<card>`, under that worktree's review policy. Logs `owner-queue: card <n>: deferral approved at
+ * <head>`, or `already approved` where the latest status at `head` already approves that review for that pull request and
+ * it wrote nothing; an older status that names no pull request is written again. Throws one line, writing nothing, for
+ * any other pull request, head or review, a finding, an unreadable or incomplete reply, or a failed write.
  *
  * With `kind` `testing-gaps` it instead writes the description `Owner accepted disclosed testing gaps at review
  * <review>` where the body is testingGapsEligible, and the Failed and Untested lines of `shown`, the question the owner
  * was shown, equal the body's disclosed lines one for one in order, a repeated line counted at its first occurrence, as
- * where a Decision card mirrors them; it reads no worktree or review policy.
- * @param {{ card: number, head: string, review: string, pull: string, kind?: 'deferral' | 'testing-gaps', shown?: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string }} request
+ * where a Decision card mirrors them.
+ * @param {{ card: number, head: string, review: string, pull: string, kind?: 'deferral' | 'testing-gaps', shown?: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string, root: string, run: (args: string[]) => string }} request
  */
-export function approveDeferral({ card, head, review, pull, kind = 'deferral', shown, output, executor, repositoryName }) {
-  const nameWithOwner = repositoryName ?? `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
-  const branch = `job/${card}`;
-  let pulls;
-  try {
-    pulls = JSON.parse(executor(['pr', 'list', '--repo', nameWithOwner, '--head', branch, '--state', 'open', '--json', 'headRefName,headRefOid,isCrossRepository,body,url,baseRefName']));
-  } catch (error) {
-    throw new Error(`the open pull request of ${branch} cannot be read: ${cause(error)}`);
-  }
-  if (!Array.isArray(pulls)) throw new Error(`the pull-request list for ${branch} is malformed`);
-  const own = pulls.filter((open) => open?.headRefName === branch && open.isCrossRepository === false);
-  if (own.length !== 1) throw new Error(`${branch} has ${own.length} open pull requests in ${nameWithOwner}, not one`);
-  const [{ headRefOid, body, url, baseRefName }] = own;
-  if (typeof headRefOid !== 'string' || typeof body !== 'string' || typeof url !== 'string' || typeof baseRefName !== 'string') {
-    throw new Error(`the pull request of ${branch} is malformed`);
-  }
-  if (baseRefName !== 'main') throw new Error(`the pull request of ${branch} is on ${baseRefName}, not main`);
-  if (url !== pull) throw new Error(`the pull request of ${branch} is ${url}, not ${pull}: ask the owner about its current pull request`);
-  if (headRefOid !== head) throw new Error(`the pull request of ${branch} is at ${headRefOid}, not ${head}: ask the owner about its current head`);
+export function approveDeferral({ card, head, review, pull, kind = 'deferral', shown, output, executor, repositoryName, root, run }) {
+  const { nameWithOwner, branch, repositoryId, open } = openJobPull(card, executor, repositoryName);
+  if (open.url !== pull) throw new Error(`the pull request of ${branch} is ${open.url}, not ${pull}: ask the owner about its current pull request`);
+  if (open.headRefOid !== head) throw new Error(`the pull request of ${branch} is at ${open.headRefOid}, not ${head}: ask the owner about its current head`);
+  const conflict = pullDeliveryConflict(open, card, repositoryId);
+  if (conflict !== undefined) throw new Error(conflict.detail);
   const source = `the pull request body of ${branch}`;
+  const body = decodeReviewText(open.body, source);
   const gaps = kind === 'testing-gaps';
+  const { saved, policy } = jobWriteUp(card, head, root, run);
+  const [finding] = approvalReadiness({ stage: 'approval', head, kind, policy, saved, published: [source, body] });
+  if (finding !== undefined) throw new Error(finding.detail);
+  if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
   let description;
   if (gaps) {
-    const conflict = labelLineConflict(body, source);
-    if (conflict !== undefined) throw new Error(conflict);
     const askedConflict = labelLineConflict(/** @type {string} */ (shown), 'the question shown');
     if (askedConflict !== undefined) throw new Error(askedConflict);
-    if (!testingGapsEligible(body, source)) throw new Error(`${source} is not one valid review deferring nothing, first in its section, with disclosed testing gaps, no unclosed HTML comment and no fallback or owner skip line: an approval cannot cover it`);
-    if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
     const disclosed = [...new Set(disclosedLines(body, source))];
     const asked = disclosedLines(/** @type {string} */ (shown), 'the question shown');
     if (asked.length !== disclosed.length || asked.some((line, at) => line !== disclosed[at])) {
@@ -1010,10 +1006,7 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
     }
     description = `Owner accepted disclosed testing gaps at review ${review}`;
   } else {
-    const deferred = balancedDeferred(body, source);
-    if (deferred === null) throw new Error(`${source} has no review line that balances`);
-    if (deferred === 0n) throw new Error(`${source} defers no finding`);
-    if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
+    const deferred = /** @type {bigint} */ (balancedDeferred(body, source));
     description = `Owner approved ${deferred} deferred finding${deferred > 1n ? 's' : ''} at review ${review}`;
   }
   const noun = gaps ? 'testing gaps' : 'deferral';
@@ -1029,6 +1022,116 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
     throw new Error(`card ${card}: the ${noun} approval was not written: ${cause(error)}`);
   }
   output.log(`owner-queue: card ${card}: ${noun} approved at ${head}`);
+}
+
+/**
+ * What the owner's approval of card `card`'s `kind` (`deferral`, `testing-gaps` or `settings`) needs before he is asked,
+ * read as approveDeferral reads it and writing nothing: the one open pull request of `job/<card>`, which openJobPull
+ * checks is well formed, its URL a plain host the URL parser reads, github.com for an enrolled project, then the
+ * repository and its number, its head, the saved
+ * write-up at that head in the job worktree and that worktree's review policy, and, for `settings`, the head's settings
+ * verdict against fetched main through `run`, judged by this copy's classifier where `repositoryName` names an enrolled
+ * project. It returns `{ format, verdict: 'repair-required', card, kind,
+ * head, causes }` where the pull request's delivery state (pullDeliveryConflict) or the approval stage of
+ * approvalReadiness gives any finding, each a cause `{ reason, detail }`; otherwise `{ format, verdict, card, kind, pull,
+ * head, approval }`, the verdict `already-approved` where the head's status already covers that review for that pull
+ * request, or that settings policy, and `ready-to-ask` with `covers`, the Approval covers line the question ends on,
+ * where it does not. `pull` is the pull request's number and `approval` the proposed approval, the deferred count as a
+ * decimal string and the review fingerprint, or the settings policy. Throws one line for a reply or file it cannot read.
+ * @param {{ card: number, kind: 'deferral' | 'testing-gaps' | 'settings', executor: import('./board-read.mjs').GhExecutor, repositoryName?: string, root: string, run: (args: string[]) => string }} request
+ */
+export function prepareApproval({ card, kind, executor, repositoryName, root, run }) {
+  const { nameWithOwner, branch, repositoryId, open } = openJobPull(card, executor, repositoryName);
+  const { number, url, headRefOid: head } = open;
+  const causes = [pullDeliveryConflict(open, card, repositoryId)].filter((conflict) => conflict !== undefined);
+  const source = `the pull request body of ${branch}`;
+  const body = decodeReviewText(open.body, source);
+  const { saved, policy } = jobWriteUp(card, head, root, run);
+  const repository = { nameWithOwner };
+  // An enrolled project's change is judged by this Home's own classifier, so none of the project's code runs.
+  const settings = kind === 'settings'
+    ? settingsVerdict({ git: run, head, repository, judge: repositoryName === undefined ? undefined : settingsChangeTiers }) : undefined;
+  causes.push(...approvalReadiness({ stage: 'approval', head, kind, policy, saved, published: [source, body], settingsVerdict: settings }));
+  if (causes.length > 0) return { format: FORMAT, verdict: 'repair-required', card, kind, head, causes };
+  /** @type {string} */
+  let value;
+  let approved;
+  let approval;
+  if (settings === undefined) {
+    // The readiness read the body, so neither read throws.
+    value = reviewFingerprint(body, source);
+    const count = kind === 'deferral' ? balancedDeferred(body, source) ?? 0n : 0n;
+    const status = readDeferralApproval(head, { exec: executor, repository });
+    approved = status?.pull === url && deferralCovered(body, source, status);
+    approval = { count: String(count), fingerprint: value };
+  } else {
+    value = /** @type {string} */ (settings.policy);
+    approved = readSettingsApproval(head, { exec: executor, repository }) === value;
+    approval = { policy: value };
+  }
+  const prepared = { format: FORMAT, verdict: approved ? 'already-approved' : 'ready-to-ask', card, kind, pull: number, head, approval };
+  if (approved) return prepared;
+  return { ...prepared, covers: `Approval covers card ${card}, ${url}, commit ${head} and ${settings === undefined ? 'review' : 'settings policy'} ${value}.` };
+}
+
+// The one open pull request of `job/<card>` from the configured repository, or `repositoryName`, with the repository's
+// node id, read in one APPROVAL_PULLS_QUERY read; throws one line for any other pull request count, or a reply it cannot
+// read whole, the pull request's number, its 40-hex head and its URL included: that URL is a string whose plain host
+// the URL parser reads unchanged, github.com where `repositoryName` names an enrolled project, then the repository and
+// the number. Its base is the caller's to judge, as pullDeliveryConflict does.
+function openJobPull(card, executor, repositoryName) {
+  const nameWithOwner = repositoryName ?? `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
+  const branch = `job/${card}`;
+  const [owner, name] = nameWithOwner.split('/');
+  let reply;
+  try {
+    reply = JSON.parse(executor(['api', 'graphql', '-f', `query=${APPROVAL_PULLS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `branch=${branch}`]));
+  } catch (error) {
+    throw new Error(`the open pull request of ${branch} cannot be read: ${cause(error)}`);
+  }
+  const answered = reply?.data?.repository;
+  const pulls = answered?.pullRequests?.nodes;
+  if (reply?.errors !== undefined || typeof answered?.id !== 'string' || !Array.isArray(pulls)) throw new Error(`the pull-request list for ${branch} is malformed`);
+  if (pulls.some((open) => !isRecord(open) || typeof open.headRefName !== 'string' || typeof open.isCrossRepository !== 'boolean')) {
+    throw new Error(`the pull-request list for ${branch} is malformed`);
+  }
+  if (answered.pullRequests.totalCount !== pulls.length) throw new Error(`the open pull requests of ${branch} are unreadable`);
+  const own = pulls.filter((open) => open.headRefName === branch && open.isCrossRepository === false);
+  if (own.length !== 1) throw new Error(`${branch} has ${own.length} open pull requests in ${nameWithOwner}, not one`);
+  const [open] = own;
+  const { number, headRefOid, url, baseRefName } = open;
+  // GitHub reads a repository's owner and name case-insensitively. The host is a plain hostname the URL parser reads
+  // unchanged, never one carrying user information or a port: github.com for an enrolled project, whose origin
+  // enrollment verifies there, and otherwise any, as a GitHub Enterprise host is.
+  const [, urlHost, urlRepository, urlNumber] = typeof url === 'string'
+    ? /^https:\/\/([A-Za-z0-9.-]+)\/([^/\s]+\/[^/\s]+)\/pull\/([1-9]\d*)$/.exec(url) ?? [] : [];
+  if (typeof headRefOid !== 'string' || !HEAD.test(headRefOid) || typeof open.body !== 'string' || urlHost === undefined
+    || URL.parse(url)?.hostname !== urlHost || (repositoryName !== undefined && urlHost !== 'github.com')
+    || typeof baseRefName !== 'string' || !Number.isSafeInteger(number) || urlRepository.toLowerCase() !== nameWithOwner.toLowerCase()
+    || urlNumber !== String(number)) {
+    throw new Error(`the pull request of ${branch} is malformed`);
+  }
+  return { nameWithOwner, branch, repositoryId: answered.id, open };
+}
+
+// The saved write-up of card `card` at `head`, as [source, text], and the review policy, both of the job worktree that
+// `run`, git in the clone at `root`, registers on `job/<card>`.
+function jobWriteUp(card, head, root, run) {
+  const worktree = jobWorktree(root, run, `job/${card}`);
+  // The review policy as board.mjs's waitsLine reads it: a Home job takes no setting-approved stand-in.
+  const home = admittedHomeJob(worktree)?.home;
+  const settings = readJobPolicy({ cwd: worktree, home });
+  const policy = { greptile: settings.greptile, claudeReviewFallback: authorizedClaudeReviewFallback(settings), autoReviewFallback: home === undefined && authorizedAutoReviewFallback(settings) };
+  return { saved: /** @type {[string, string]} */ (['the saved write-up', savedWriteUp(card, worktree, head)]), policy };
+}
+
+// The real path of the one worktree that git, through `run` in the clone at `root`, registers on `branch`.
+function jobWorktree(root, run, branch) {
+  const records = parseWorktreeList(run(['worktree', 'list', '--porcelain', '-z']));
+  if (records === null) throw new Error(`git worktree list of ${root} could not be read`);
+  const on = records.filter((record) => record.branch === `refs/heads/${branch}`);
+  if (on.length !== 1) throw new Error(`${branch} has ${on.length} worktrees registered in ${root}, not one`);
+  return registeredWorktree(root, on[0].path);
 }
 
 const COMMIT = new RegExp(`^${COMMIT_TEXT}$`);

@@ -30,9 +30,8 @@ ask of its own waits, after following **Release while waiting** in [Deliver](del
 Worked examples, one per runtime:
 
 - **Claude Code.** Card 12's job messages `Blue or green palette? I recommend blue.` `waiting-menu` shows no ask
-  waits and none is in flight, so the Coordinator sends the redirect and opens no menu. The job asks in `AskUserQuestion`. The
-  Coordinator reports card 12, its title, both options and the recommendation, and relays the owner's `blue` to that
-  `askId` with `answer-menu`.
+  waits and none is in flight, so the Coordinator sends the redirect. The
+  Coordinator reports it in chat and relays the owner's `blue` to that `askId` with `answer-menu`.
 - **Codex.** The Coordinator redirects card 14's decision, but the job has already asked in `request_user_input`
   when the redirect arrives. The job keeps that one menu, the Coordinator reports it in chat, and the owner's Inbox
   pick returns to it.
@@ -97,8 +96,8 @@ Deliver through the job's reviewed pull request without a local reservation or h
 [GitHub merge queue rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
 
 1. Prepare the pull request through [Deliver](deliver.md#the-pull-request-route) steps 1 and 2 and step 3 through
-   its draft review and evidence checks. Follow the verdict and owner waits in [the merge route](#the-merge-route)
-   and use the native question menu on the job's runtime. For the final attempt, recheck the verdict, fetch `main`,
+   its draft review and evidence checks. Follow the verdict and owner waits in [the merge route](#the-merge-route). For
+   the final attempt, recheck the verdict, fetch `main`,
    rebase while draft and rerun the [route verdict](#choose-the-delivery-route). A job whose deferral, testing-gaps or settings
    approval covers its head fetches but does not rebase. Apply the review carry and receipt
    rules from the pinned route's step 1. Use the draft publication instructions under **Final rebase** in
@@ -166,7 +165,7 @@ A Herdr job's card came from `Ready`, so on either runtime the job merges with n
 carries the `show-me-first` marker, its review defers a finding the owner has not approved deferring, its review defers
 nothing but discloses a `Failed:` or `Untested:` line he has not accepted, or its pull request holds a settings change
 past Tier 2 that he has not approved.
-Only a failed or missing required check, a missing screenshot, an unapproved deferral, unaccepted testing gaps or settings change and that marker hold it. A declared check also holds under [Run before merge](merge-on-evidence.md#run-before-merge). No review
+Besides those, only a failed or missing required check and a missing screenshot hold it, and a declared check under [Run before merge](merge-on-evidence.md#run-before-merge). No review
 tier, `waitForOwner` level or other wait reason of [merge-on-evidence.md](merge-on-evidence.md) holds it, and
 a repair after a first head starts no question until the **Repair stop** in
 [review-routes.md](review-routes.md#repair-stop) asks one. `node scripts/board.mjs --waits <card> --herdr` prints
@@ -194,8 +193,7 @@ the ordinary verdict.
    all outside the reservation; a Claude Code job that armed since it last held takes the **Push-only turn** in [deliver-reserve.md](deliver-reserve.md)
    instead.
 2. **Name the head.** The saved write-up and the published body each carry exactly one line, `Reviewed commit: <full
-   lowercase commit ID>`, under `## Evidence`, naming the head. The guard refuses a ready or merge where either copy
-   lacks the line, repeats it or names another commit.
+   lowercase commit ID>`, under `## Evidence`, naming the head.
 3. **Mark ready.** Holding the reservation step 1 took, confirm any recorded skip still covers the checked head.
    For a declared check, confirm matching draft evidence and recheck the
    [Ready verdict](merge-on-evidence.md#before-ready). Then run `gh pr ready <number>` and record its UTC time.
@@ -227,7 +225,7 @@ status on a pushed commit. Every Herdr merge of a body that defers nothing needs
    renew the review as step 1 of the merge route says. On `queue`, rebase only where GitHub reports a conflict. Push
    the draft with its final body and screenshots, before judging: the verdict on a deferral or on disclosed lines reads the pushed head. Testing gaps hold only on the exact head, so take any final rebase before asking. Publish as **Final rebase** in
    [Deliver](deliver.md#delivery) says, without its opening verdict recheck, which cannot read an unpushed head.
-2. Confirm the deferral, with any `Failed:` or `Untested:` line it discloses, or the disclosed lines of a review that defers nothing, is the only cause of `check`, or that the verdict names `settings`. Ask that one question. Do
+2. Confirm the deferral, with any `Failed:` or `Untested:` line it discloses, or the disclosed lines of a review that defers nothing, is the only cause of `check`, or that the verdict names `settings`. Run `prepare-approval` as **Prepare the approval** in [A Herdr job](owner-answer.md#a-herdr-job) says, and ask that one question only on `ready-to-ask`. Do
    not mark the card or move it to `Awaiting push`, where a restart would pass it by.
 3. On the approving answer, judge again with `node scripts/board.mjs --waits <card> --herdr`, or, with a declared
    check, the [Ready verdict](merge-on-evidence.md#before-ready) with `--before-ready --herdr`, since the bare verdict

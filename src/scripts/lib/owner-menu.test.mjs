@@ -31,6 +31,8 @@ import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { installFakeGh } from './fake-gh.mjs';
+import { publishCheck } from './merge-evidence.mjs';
 import * as ownerMenuModule from './owner-menu.mjs';
 import { APPROVE_LABEL, ownerMenu } from './owner-menu.mjs';
 import { presentRuntimes } from './runtimes.mjs';
@@ -872,6 +874,242 @@ test("ANTI-REGRESSION: the Claude Code owner-menu hook resolves a Home job's che
   const record = fx.json(id, 'ask.json');
   assert.deepEqual({ worktree: realOf(record.worktree), repository: realOf(record.repository), repositoryUnread: record.repositoryUnread },
     { worktree: realOf(worktree), repository: realOf(clone), repositoryUnread: undefined });
+});
+
+// The enrolled repository and card 857's pull request number the approval journey's GitHub holds.
+const JOURNEY_REPOSITORY = 'enrolled-owner/enrolled';
+const JOURNEY_PULL = 12;
+const JOURNEY_RECEIPT = '- 2026-12-03T10:12:17.181Z | lint | `["npm","run","lint"]` | exit 0 | completed=2026-12-03T10:12:29.362Z | elapsedMs=12180.421109 | rerunReason=`null` | temp=cleared-1 | tests=unread | scope=root | head=b52a05635c722577f3b88e4786182737b665827f tree=dirty diff=6e4fc0cda26a1197';
+// A Review section deferring one finding, `finding`, with no trailing line break.
+const journeySection = (finding) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', '<details>', '<summary>Review findings</summary>', '',
+  `- ${finding}`, '', '</details>'].join('\n');
+const JOURNEY_SECTION = journeySection('The retry message names no cause; deferred to #214.');
+// Card 857's write-up at `head` with `section` as its Review: a run-log receipt, the reviewed commit, clear Failed and
+// Untested lines, an easy undo and nothing left undone.
+const journeyBody = (head, section) => ['## Summary', '', 'Card 857 ships the retry.', '', '## Evidence', '', JOURNEY_RECEIPT, `Reviewed commit: ${head}`,
+  'Failed: none', 'Untested: none', 'Undo: easy', '', '## Not done', '', 'Nothing', '', '## Review'].join('\n') + '\n' + section;
+
+// The fake `gh` of the approval journey, reached through BOARD_TOOLKIT_GH by every reader and writer and by the guard's
+// injected `exec`. From JOURNEY_FOLDER's facts.json, published.md and statuses.jsonl it answers the origin repository
+// view, the open pull request read of job/<card> the writer makes, the pinned pull request read, the pull request body
+// read, the deferral carry read, the head's commit status read and the card read, each naming the repository; it appends
+// a status write of the head to statuses.jsonl, refuses any other call, and logs every call to JOURNEY_CALLS.
+const JOURNEY_GH = String.raw`
+const { appendFileSync, existsSync, readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const args = process.argv.slice(2);
+const folder = process.env.JOURNEY_FOLDER;
+appendFileSync(process.env.JOURNEY_CALLS, JSON.stringify(args) + '\n');
+const { slug, repositoryId: id, card, head, number } = JSON.parse(readFileSync(join(folder, 'facts.json'), 'utf8'));
+const url = 'https://github.com/' + slug + '/pull/' + number;
+const body = readFileSync(join(folder, 'published.md'), 'utf8');
+const statusFile = join(folder, 'statuses.jsonl');
+const statuses = existsSync(statusFile) ? readFileSync(statusFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+const query = args.find((arg) => arg.startsWith('query=')) || '';
+const field = (name) => (args.find((arg) => arg.startsWith(name + '=')) || '').slice(name.length + 1);
+const named = args[0] === 'api' && args[1] === 'graphql' && field('owner') + '/' + field('name') === slug;
+const pull = { number, url, state: 'OPEN', isDraft: false, isCrossRepository: false, headRepository: { id }, headRefName: 'job/' + card, headRefOid: head,
+  baseRefName: 'main', isInMergeQueue: false, autoMergeRequest: null };
+let reply;
+if (args.join(' ') === 'repo view --json id,nameWithOwner,defaultBranchRef -- https://github.com/' + slug + '.git') {
+  reply = { id, nameWithOwner: slug, defaultBranchRef: { name: 'main' } };
+} else if (named && /\bpullRequests\(/.test(query) && query.includes('totalCount') && field('branch') === 'job/' + card) {
+  reply = { data: { repository: { id, pullRequests: { totalCount: 1, nodes: [{ ...pull, body }] } } } };
+} else if (named && /\bpullRequests\(/.test(query) && query.includes('timelineItems') && field('branch') === 'job/' + card) {
+  reply = { data: { repository: { id, pullRequests: { nodes: [{ number, url, baseRefName: 'main', headRefOid: head, isCrossRepository: false, timelineItems: { nodes: [] } }] } } } };
+} else if (named && /\bpullRequest\(number:/.test(query) && field('number') === String(number)) {
+  reply = { data: { repository: { id, pullRequest: { ...pull, baseRefOid: head, isMergeQueueEnabled: false } } } };
+} else if (named && query.includes('viewer { login }') && field('number') === card) {
+  reply = { data: { viewer: { login: 'owner' }, repository: { id, issue: { state: 'OPEN', title: 'Card ' + card + ' ships the retry', body: '', lastEditedAt: null,
+    comments: { pageInfo: { hasNextPage: false }, nodes: [] }, labels: { pageInfo: { hasNextPage: false }, nodes: [] } } } } };
+} else if (args.join(' ') === 'pr view ' + number + ' --json body') {
+  reply = { body };
+} else if (args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + slug + '/commits/' + head + '/status?per_page=100') {
+  reply = { sha: head, total_count: statuses.length, statuses };
+} else if (args[0] === 'api' && args[1] === 'repos/' + slug + '/statuses/' + head) {
+  const fields = Object.fromEntries(args.flatMap((arg, at) => (args[at - 1] === '-f' ? [arg.split(/=(.*)/s, 2)] : [])));
+  appendFileSync(statusFile, JSON.stringify({ context: fields.context, state: fields.state, description: fields.description, target_url: fields.target_url }) + '\n');
+  reply = {};
+}
+if (reply === undefined) {
+  process.stderr.write('fake gh: unexpected call ' + args.join(' '));
+  process.exitCode = 1;
+} else process.stdout.write(JSON.stringify(reply));
+`;
+
+// Card 857's approval journey in a Home job, with only GitHub faked. homeJobFixture's Home and enrolled clone, the clone's
+// origin the enrolled repository; the saved write-up deferring one finding in the Home worklog at the head, ending in two
+// empty lines its published copy lacks; the Home's scripts copied without tests, with the card kinds they read; the
+// owner-menu hook staged in the Home's pinned workflow store; and the Herdr home's machine record listing the Home. It
+// gives the pull request URL, the review fingerprint and the Approval covers line, computed here by hand;
+// `publish(section)`, which publishes the write-up with another Review; `prepare(cwd)`, the Home's `prepare-approval`
+// run from `cwd` naming the enrolled project; `ask(question)`, the real hook asking `question`, resolving once its ask is
+// stored; `answer(id, question, label)`, the Queue's `answer-menu` picking `label` with the covers line; `merge()`, the
+// guard's judgement of the pinned merge; `statuses()`, the status writes GitHub holds; and `callsOf(run)`, every gh call
+// a run made.
+function approvalJourney(t) {
+  const fx = menuFixture(t);
+  const { home, clone, worktree, head, realGit } = homeJobFixture(t);
+  realGit(clone, 'remote', 'add', 'origin', `https://github.com/${JOURNEY_REPOSITORY}.git`);
+  writeFileSync(join(home, '.claude', 'worklog', 'enrolled', `job_${CARD}-review-${head}`, 'body.md'), `${journeyBody(head, JOURNEY_SECTION)}\n\n`);
+  const tests = { recursive: true, filter: (source) => !source.endsWith('.test.mjs') };
+  cpSync(join(ROOT, 'scripts'), join(home, 'scripts'), tests);
+  // The board configuration those scripts load reads the card kinds beside them, where the tree has the file.
+  if (existsSync(join(ROOT, '.agents', 'card-kinds.json'))) cpSync(join(ROOT, '.agents', 'card-kinds.json'), join(home, '.agents', 'card-kinds.json'));
+  const pinned = join(home, '.git', 'fabraik-workflow', realGit(home, 'rev-parse', 'HEAD'));
+  const hook = join(pinned, '.claude', 'hooks', 'owner-menu.mjs');
+  mkdirSync(dirname(hook), { recursive: true });
+  cpSync(HOOK, hook);
+  cpSync(join(ROOT, 'scripts', 'lib'), join(pinned, 'scripts', 'lib'), tests);
+  mkdirSync(join(fx.home, 'fabraik-queue'), { recursive: true });
+  writeFileSync(join(fx.home, 'fabraik-queue', 'machine.json'), JSON.stringify({ format: 1, release: null, files: {}, repositories: [home] }));
+  // A stand-in hc reports the terminal blocked at the menu, should the hook look before it takes the answer.
+  const bin = join(dirname(fx.home), 'bin');
+  mkdirSync(bin);
+  const terminal = { address: TERMINAL, name: `fabraik-job-${CARD}`, state: 'live',
+    status: { app: 'claude-code', kind: 'question', msg: 'answer: a menu', state: 'blocked' } };
+  writeFileSync(join(bin, 'hc'), [
+    '#!' + process.execPath,
+    `if (process.argv.slice(2).join(' ') !== 'get ${TERMINAL} --json') process.exit(2);`,
+    `console.log(${JSON.stringify(JSON.stringify(terminal))});`,
+  ].join('\n'), { mode: 0o755 });
+
+  const fake = installFakeGh('owner-menu-journey-', JOURNEY_GH);
+  t.after(() => fake.cleanup());
+  const state = join(dirname(fx.home), 'github');
+  mkdirSync(state);
+  writeFileSync(join(state, 'facts.json'), JSON.stringify({ slug: JOURNEY_REPOSITORY, repositoryId: 'R_enrolled', card: CARD, head, number: JOURNEY_PULL }));
+  const publish = (section) => writeFileSync(join(state, 'published.md'), journeyBody(head, section));
+  publish(JOURNEY_SECTION);
+  const pullUrl = `https://github.com/${JOURNEY_REPOSITORY}/pull/${JOURNEY_PULL}`;
+  const review = createHash('sha256').update(`## Review\n${JOURNEY_SECTION}\n`).digest('hex');
+  const covers = `Approval covers card ${CARD}, ${pullUrl}, commit ${head} and review ${review}.`;
+  // The environment of one run logging its gh calls to `calls`, with no job marker and no variable steering git or gh elsewhere.
+  const environment = (calls) => Object.fromEntries(Object.entries(fake.env({ JOURNEY_FOLDER: state, JOURNEY_CALLS: calls }))
+    .filter(([name, value]) => value !== undefined && !/^(GIT_|GH_)/.test(name)));
+  const lines = (path) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+  // A command run with a fresh calls file, as its exit code, output and that file.
+  const command = (argv, cwd) => {
+    const calls = fake.newCallsFile();
+    const done = spawnSync(process.execPath, argv, { cwd, encoding: 'utf8', env: environment(calls), timeout: 60_000 });
+    return { code: done.status, stdout: done.stdout, stderr: done.stderr, calls };
+  };
+  const prepare = (cwd) => command([join(home, 'scripts', 'owner-queue.mjs'), 'prepare-approval', `--card=${CARD}`, '--kind=deferral', '--project=enrolled', `--clone=${clone}`], cwd);
+
+  const ask = async (question) => {
+    const env = { ...fx.seams(null).env, PRE_APPROVED_RUN_REPO: 'R_enrolled', PATH: `${bin}${delimiter}${process.env.PATH}` };
+    const child = spawn(process.execPath, [hook], { env: Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined)) });
+    // A hook that never takes an answer is stopped, so the test fails instead of hanging.
+    const timer = setTimeout(() => child.kill(), 120_000);
+    t.after(() => { clearTimeout(timer); child.kill(); });
+    let output = '';
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.stderr.on('data', (chunk) => { output += chunk; });
+    const exited = new Promise((resolve) => { child.on('close', resolve); });
+    child.stdin.end(JSON.stringify(permissionRequest(join(home, '.claude', 'worklog', 'enrolled'), 'AskUserQuestion', { questions: [question] })));
+    let id;
+    while ((id = fx.asks().find((name) => existsSync(fx.file(name, 'ask.json')))) === undefined) {
+      assert.ok(child.exitCode === null && child.signalCode === null, `the hook ended without publishing an ask: ${output}`);
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+    }
+    return { id, exited, output: () => output };
+  };
+  const answer = (id, question, label) => command([QUEUE, 'answer-menu', TERMINAL, id, '--answer',
+    JSON.stringify({ format: 1, askId: id, by: 'panel', answers: { [question.question]: { choices: [label] } } }), `--covers=${covers}`, '--home', fx.home], dirname(fx.home));
+  const merge = () => {
+    const calls = fake.newCallsFile();
+    const env = environment(calls);
+    const [shim, ...prefix] = JSON.parse(/** @type {string} */ (env.BOARD_TOOLKIT_GH));
+    const exec = (args) => {
+      const done = spawnSync(shim, [...prefix, ...args], { encoding: 'utf8', env });
+      if (done.status !== 0) throw new Error(done.stderr);
+      return done.stdout;
+    };
+    return publishCheck('merge', `gh pr merge --squash --delete-branch --match-head-commit ${head} ${JOURNEY_PULL}`,
+      { cwd: worktree, coordinated: true, pinnedPull: { number: String(JOURNEY_PULL), head }, repository: JOURNEY_REPOSITORY, exec, env });
+  };
+  return { fx, clone, worktree, pullUrl, review, covers, publish, prepare, ask, answer, merge,
+    statuses: () => lines(join(state, 'statuses.jsonl')), callsOf: (run) => lines(run.calls) };
+}
+
+// The deferral question card 857 asks, ending on the Approval covers line `covers`.
+const journeyQuestion = (covers) => ({ ...APPROVAL_QUESTIONS['the deferral question'], question: `Card ${CARD} merges with one deferred finding.\n${covers}` });
+
+// What one `prepare-approval` run printed: its exit code, stderr, the number of output lines, and the verdict and covers
+// line, or the causes, of its one JSON line.
+const prepared = ({ code, stdout, stderr }) => {
+  const lines = stdout.split('\n').filter(Boolean);
+  const printed = (() => {
+    try {
+      return JSON.parse(lines[0] ?? '');
+    } catch {
+      return {};
+    }
+  })();
+  return { code, stderr, lines: lines.length, verdict: printed.verdict, covers: printed.covers, causes: printed.causes };
+};
+
+// new behaviour: card #541 acceptance criteria 2 and 4. A Home job's deferral approval runs whole: `prepare-approval`
+// from the job worktree, a Home subfolder, and from the enrolled clone prints ready-to-ask with the covers line computed
+// here by hand; the question ending on it goes through the real owner-menu hook; the Queue's answer-menu, run as the
+// panel runs it, records the owner's approval through the Home's approve-deferral and publishes the answer, which the
+// hook takes; and the guard admits the pinned merge. The saved write-up ends in empty lines its published copy lacks.
+// Only GitHub is faked. Oracle: the plan's C6 journey, the Design's verdicts and the Approval covers line of
+// merge-on-evidence.md.
+test("ANTI-REGRESSION: a Home job's deferral approval journey runs from prepare-approval through the owner-menu hook, answer-menu and approve-deferral to a publishCheck merge, from a Home subfolder and the enrolled clone", {
+  skip: withoutClaude || withoutQueue ||
+    (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
+}, async (t) => {
+  const journey = approvalJourney(t);
+  const ready = { code: 0, stderr: '', lines: 1, verdict: 'ready-to-ask', covers: journey.covers, causes: undefined };
+  assert.deepEqual(prepared(journey.prepare(journey.worktree)), ready, 'prepare-approval from the job worktree');
+  assert.deepEqual(prepared(journey.prepare(journey.clone)), ready, 'prepare-approval from the enrolled clone');
+
+  const question = journeyQuestion(journey.covers);
+  const asked = await journey.ask(question);
+  const answered = journey.answer(asked.id, question, 'Merge and defer these findings');
+  assert.deepEqual({ code: answered.code, stderr: answered.stderr }, { code: 0, stderr: '' });
+  assert.deepEqual(journey.statuses(), [{ context: 'fabraik/owner-deferral', state: 'success',
+    description: `Owner approved 1 deferred finding at review ${journey.review}`, target_url: journey.pullUrl }], 'the approval is recorded at the head');
+  assert.ok(existsSync(journey.fx.file(asked.id, 'answer.json')), 'the Queue published the answer');
+  assert.equal(await asked.exited, 0, asked.output());
+  assert.ok(existsSync(journey.fx.file(asked.id, 'taken.json')), "the hook took the Queue's answer");
+  assert.equal(journey.merge(), '', 'the guard admits the pinned merge');
+});
+
+// new behaviour: card #541 acceptance criteria 2 and 4. Where the published Review changes after the clean question was
+// asked, the journey fails closed at every step: `prepare-approval` exits 4 naming body-drift; the Queue's answer-menu
+// exits non-zero with the writer's body-drift refusal after the writer's open pull request read, writing no status and
+// publishing no answer; and the guard refuses the merge for the missing approval. Oracle: the plan's C6 journey, the
+// Design's body-drift sentence and the guard's merge refusal for an owner-deferred finding.
+test('ANTI-REGRESSION: a broken Home approval journey fails closed at prepare-approval, approve-deferral and publishCheck', {
+  skip: withoutClaude || withoutQueue ||
+    (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
+}, async (t) => {
+  const journey = approvalJourney(t);
+  assert.deepEqual(prepared(journey.prepare(journey.worktree)),
+    { code: 0, stderr: '', lines: 1, verdict: 'ready-to-ask', covers: journey.covers, causes: undefined }, 'the clean question is minted');
+  const question = journeyQuestion(journey.covers);
+  const asked = await journey.ask(question);
+  journey.publish(journeySection('The retry message names no cause; deferred to #215.'));
+
+  const drift = 'the saved write-up and the pull request body of job/857 differ in their Review or disclosed Failed and Untested lines: publish the saved write-up again';
+  assert.deepEqual(prepared(journey.prepare(journey.worktree)),
+    { code: 4, stderr: '', lines: 1, verdict: 'repair-required', covers: undefined, causes: [{ reason: 'body-drift', detail: drift }] });
+
+  const answered = journey.answer(asked.id, question, 'Merge and defer these findings');
+  const calls = journey.callsOf(answered);
+  assert.notEqual(answered.code, 0);
+  assert.ok(answered.stderr.includes(`owner-queue: ${drift}`), answered.stderr);
+  assert.ok(calls.some((args) => args[0] === 'api' && args[1] === 'graphql' && args.includes(`branch=job/${CARD}`)
+    && args.some((arg) => arg.startsWith('query=') && /\bpullRequests\(/.test(arg) && arg.includes('totalCount'))), "the writer read the job's open pull requests");
+  assert.deepEqual({ writes: calls.filter((args) => args.some((arg) => String(arg).includes('/statuses/'))), statuses: journey.statuses() },
+    { writes: [], statuses: [] }, 'no status is written');
+  assert.ok(!existsSync(journey.fx.file(asked.id, 'answer.json')), 'no answer is published');
+
+  assert.match(journey.merge(), /merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD$/);
+  journey.fx.answer(asked.id, { format: 1, askId: asked.id, by: 'panel', answers: { [question.question]: { choices: ['Park the card'] } } });
+  assert.equal(await asked.exited, 0, asked.output());
 });
 
 const COORDINATOR_PID = 2401;

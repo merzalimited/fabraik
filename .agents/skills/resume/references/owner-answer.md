@@ -53,6 +53,13 @@ gone every later repair merges when its checks and review are clear, with no fur
 asks one, and adding it again holds again; a deferral, testing gaps or a settings change asks again where its approval does not cover
 the head.
 
+- **Prepare the approval.** Before asking a deferral, testing-gaps or settings question, and after publishing the draft's final
+  body, the job runs `node <home>/scripts/owner-queue.mjs prepare-approval --card=<card> --kind=<deferral|testing-gaps|settings>`,
+  where `<home>` is the checkout whose scripts serve the job, adding `--project=<name> --clone=<path>` under a Home
+  as [herdr-home.md](herdr-home.md) gives. On exit 0, `ready-to-ask`, it asks with the printed `covers` value as the
+  question's last line. On exit 3, `already-approved`, it asks nothing and acts as **What the job does with it** says.
+  On exit 4, `repair-required`, it repairs each listed cause, publishes again and reruns the command, and never asks
+  while it fails. Exit 1 names what it could not read.
 - **The marker question.** A job whose card still carries the marker asks one question through its question menu,
   AskUserQuestion on Claude Code and `request_user_input` on Codex, with the answer `I removed the marker` as its first
   choice. The answer admits nothing to the guard and only wakes the job.
@@ -69,15 +76,14 @@ the head.
 
   The URL is the one `gh pr view --json url` prints. Before the last line, each says: `Answer in the Queue panel or tell
   the Coordinator. An answer in this tab cannot record your approval.`
-- **The deferral approval.** The review value is the fingerprint the job prints from its saved write-up with
-  `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reviewFingerprint} from './scripts/lib/merge-evidence.mjs'; console.log(reviewFingerprint(readFileSync(process.argv[1], 'utf8'), 'body.md'))" <body.md>`:
+- **The deferral approval.** The review value is the fingerprint in the `covers` line `prepare-approval` prints:
   the lowercase 64 hex SHA-256 of those copied lines, and then the body's lines from its one `## Review` line through its last non-empty line, each followed by a line feed; empty lines ending the body change nothing, a body disclosing nothing keeps the digest of its Review alone, a blank line is never cleared, and a line an HTML comment changes or that follows a line break other than a line feed cannot be approved. Nothing checks that the question copied every disclosed line, so a question leaving one out is a review finding. The owner's pick in the Queue panel, or the coordinator's relay of his own message as
   [herdr-lead.md](herdr-lead.md) says under **A job that needs the owner**, records the approval and then answers the
   job. By hand the coordinator runs
   `node scripts/owner-queue.mjs approve-deferral --card=<card> --pull=<url> --head=<head> --review=<fingerprint>` with
   the values of the question the owner answered, never of the current draft. Each route writes the
   `fabraik/owner-deferral` status on that head, naming the pull request, and refuses another pull request, a stale head,
-  a changed review or a review with no deferral. The guard refuses a job's own plainly written attempt with `a Herdr job
+  a changed review or a review with no deferral. It also refuses whatever `prepare-approval` would report as `repair-required`. The guard refuses a job's own plainly written attempt with `a Herdr job
   never approves its own deferred findings: the owner does`. The approval follows a rebase only within its pull request
   and only for the identical change, as **The `check` contract** in
   [merge-on-evidence.md](merge-on-evidence.md#7-push-authorisation-merging-on-evidence) says; any other moved head or a
@@ -94,9 +100,9 @@ the head.
   panel refuses a job's own pick with `a Herdr job never approves its own testing gaps: the owner does`; Chief and the
   job never answer it. For an enrolled project under a Home, the coordinator adds `--project=<name> --clone=<path>`, as
   [herdr-home.md](herdr-home.md) gives.
-- **The settings approval.** The job reads the policy from the `settings` verdict of its pinned head with the invocation
-  under **A version held by `settings`** above. The owner's pick in the Queue panel records the approval with no
-  permission prompt and then answers the job. Through the coordinator, on the owner's own message,
+- **The settings approval.** The job reads the policy from the `covers` line `prepare-approval` prints, as **Prepare the
+  approval** says. The owner's pick in the Queue panel records the approval with no permission prompt and then answers
+  the job. Through the coordinator, on the owner's own message,
   `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` runs first with the values of
   the question he answered, never of the current draft, and he allows it at the runtime's permission prompt in the
   coordinator's pane; the relay, which records nothing itself, follows only after exit 0. For an enrolled project under a

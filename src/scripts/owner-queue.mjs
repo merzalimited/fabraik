@@ -3,14 +3,17 @@
 // with `act`, writes one queue panel answer to a card, with `relay`, sends the owner's answer to a waiting merge to the
 // project's coordinator, with `undo`, takes a put-aside, accepted or rejected card
 // back, with `move`, moves a card on the board, with `show-first`, sets or removes a card's show-me-first marker, with
-// `approve-deferral`, writes the owner's approval of a job's deferred findings, or, with `report`, prints the report of
+// `approve-deferral`, writes the owner's approval of a job's deferred findings, with `prepare-approval`, prints whether
+// that approval, or one of testing gaps or a settings change, can be asked, or, with `report`, prints the report of
 // one merge commit as one JSON document. Run from the repository root. Run from a Home root, `--projects` prints the
 // Home's coordinated projects as `{"format":1,"projects":[{"name","path"}]}`, and `--project=<name> --clone=<path>`,
 // alone or after `report --sha`, reads that enrolled project's queue or merge report from the board and repository the
 // Home lists for it, running git in its clone, so the product needs no script of its own; after `act`, `relay`, `undo`,
 // `move` or `show-first` it writes to that board and repository instead of the Home's own, `relay`'s line naming the
 // project and `act` refusing `pick`. The project must be listed, coordinated, its clone `<path>` and its origin the
-// listed repository, or the command refuses before any board read. `approve-deferral` takes the pair too.
+// listed repository, or the command refuses before any board read. `approve-deferral` takes the pair too, and so does
+// `prepare-approval`, which reads the project from the Home holding this script, so it runs from any folder of that Home
+// or from the enrolled clone; it refuses where this script's checkout is not a Home's top level holding its project list.
 //
 //   node scripts/owner-queue.mjs
 //   node scripts/owner-queue.mjs --projects
@@ -21,6 +24,7 @@
 //   node scripts/owner-queue.mjs move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--kind=<deferral|testing-gaps> --shown=<question text>] [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs prepare-approval --card=<n> --kind=<deferral|testing-gaps|settings> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]
 //
 // Without an argument, and with `report`, it writes nothing. `act` writes only the action's route, and only where the queue read again
@@ -32,31 +36,42 @@
 // version <v> the board section drew and the move fits it. `show-first` writes the marker only where the board read again
 // holds card <n> in a column it applies to and the marker is not in that state already. `approve-deferral` writes the
 // fabraik/owner-deferral commit status on <head>, naming pull request <url> as its target, only where the one open pull
-// request from job/<n> is on main at <head> with that URL, its body's review fingerprint is <review> and its review line
-// balances and defers a finding, and not where that approval for that pull request is already the latest; the coordinator
-// copies <head>, <review> and <url> from the question the owner answered. scripts/lib/owner-queue.mjs holds the reading and the
-// routes. Each verb but `report` and `approve-deferral` reads the GitHub account with `gh api user --jq .login`; a
-// failed read, or output that is not one login, leaves the account unknown, which the document tolerates, `act` and
-// `undo` refuse and `move` and `show-first` do not need.
+// request from job/<n> is on main at <head> with that URL and no auto-merge request or merge-queue entry, it and the
+// saved write-up at <head> in the job worktree git registers on job/<n> pass the shared approval readiness, its body's
+// review fingerprint is <review> and its review line balances and defers a finding, and not where that approval for that
+// pull request is already the latest; the coordinator
+// copies <head>, <review> and <url> from the question the owner answered. `prepare-approval` writes nothing: it reads what
+// `approve-deferral` reads, and for `settings` the head's settings verdict, and prints one JSON line,
+// `{"format":1,"verdict":"ready-to-ask","card","kind","pull","head","approval","covers"}` with `covers` the Approval covers
+// line the question ends on, the same without `covers` where `verdict` is `already-approved`, or
+// `{"format":1,"verdict":"repair-required","card","kind","head","causes":[{"reason","detail"}]}` naming every finding.
+// scripts/lib/owner-queue.mjs holds the reading and the routes. Each verb but `report`, `approve-deferral` and
+// `prepare-approval` reads the GitHub account with `gh api user --jq .login`; a failed read, or output that is not one
+// login, leaves the account unknown, which the document tolerates, `act` and `undo` refuse and `move` and `show-first`
+// do not need.
 //
 // Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker or approved the deferral. 1: it could not, or
-// `act`, `relay`, `undo`, `move`, `show-first` or `approve-deferral` refused (the reason is one line on stderr). 2: any other argument shape, refused before any read with
-// the usage line, `report`'s own for a `report` shape and the reads' own for a shape that opens with an option. The queue panel the Herdr add-on installs runs this command in
+// `act`, `relay`, `undo`, `move`, `show-first`, `approve-deferral` or `prepare-approval` refused (the reason is one line on
+// stderr). `prepare-approval` exits 0 on ready-to-ask, 3 on already-approved and 4 on repair-required. 2: any other
+// argument shape, refused before any read with the usage line, `report`'s and `prepare-approval`'s own for their shapes and the reads' own for a shape that opens with an option. The queue panel the Herdr add-on installs runs this command in
 // each repository it lists. The environment variable FABRAIK_QUEUE_NOTIFICATIONS steers only the queue document read, with no argument or with
 // `--project` and `--clone`: unset collects the document's `notifications` evidence and `omit` skips its reads and leaves the field out, as the
 // panel's refresh asks; any other value refuses that read with exit 2 and a usage line before any read. Every other command ignores it.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { configuredTracker } from './lib/board.mjs';
 import { ghExec, ghStart, readGitHubLogin } from './lib/gh-exec.mjs';
 import { herdrCommand } from './lib/board-claim.mjs';
 import { relayToCoordinator } from './lib/coordinator.mjs';
+import { gitEnvironment, longRealpath } from './lib/factory-sync.mjs';
 import { coordinatedHomeProjects, enrolledProject, workingHome } from './lib/home-project.mjs';
-import { PULL_URL, readCoordinator } from './lib/merge-evidence.mjs';
-import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } from './lib/owner-queue.mjs';
+import { defaultRunner, PULL_URL, readCoordinator } from './lib/merge-evidence.mjs';
+import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, prepareApproval, relayAnswer, report, undo } from './lib/owner-queue.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { coordinatorRuntimesOf } from './lib/runtimes.mjs';
 
@@ -66,8 +81,10 @@ const ENROLLED_OPTIONS = { project: { type: 'string' }, clone: { type: 'string' 
 const ACT_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, proposal: { type: 'string' }, ...ENROLLED_OPTIONS };
 const RELAY_OPTIONS = { card: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, ...ENROLLED_OPTIONS };
 const UNDO_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, record: { type: 'string' }, ...ENROLLED_OPTIONS };
-// A refused `report` shape prints its own usage line, so USAGE keeps the form the panel's other verbs are refused with.
+// A refused `report` or `prepare-approval` shape prints its own usage line, so USAGE keeps the form the panel's other
+// verbs are refused with.
 const REPORT_USAGE = 'usage: node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]';
+const PREPARE_APPROVAL_USAGE = 'usage: node scripts/owner-queue.mjs prepare-approval --card=<n> --kind=<deferral|testing-gaps|settings> [--project=<name> --clone=<path>]';
 const READ_USAGE = 'usage: node scripts/owner-queue.mjs [--projects | --project=<name> --clone=<path>]';
 const NOTIFICATIONS_USAGE = 'usage: FABRAIK_QUEUE_NOTIFICATIONS is unset (collect notification evidence) or omit (skip it)';
 const READ_OPTIONS = { projects: { type: 'boolean' }, ...ENROLLED_OPTIONS };
@@ -75,6 +92,10 @@ const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, versi
 const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, ...ENROLLED_OPTIONS };
 const APPROVE_DEFERRAL_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, review: { type: 'string' }, pull: { type: 'string' }, kind: { type: 'string' }, shown: { type: 'string' }, ...ENROLLED_OPTIONS };
 const REPORT_OPTIONS = { sha: { type: 'string' }, ...ENROLLED_OPTIONS };
+const PREPARE_APPROVAL_OPTIONS = { card: { type: 'string' }, kind: { type: 'string' }, ...ENROLLED_OPTIONS };
+const APPROVAL_KINDS = ['deferral', 'testing-gaps', 'settings'];
+// The exit code of each `prepare-approval` verdict.
+const PREPARED_EXITS = { 'ready-to-ask': 0, 'already-approved': 3, 'repair-required': 4 };
 const CARD = /^[1-9]\d*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const HEAD = /^[0-9a-f]{40}$/;
@@ -167,6 +188,30 @@ function readApproveDeferral(args) {
   return withEnrolled(values, { card: Number(card), head: /** @type {string} */ (head), review: /** @type {string} */ (review), pull: /** @type {string} */ (pull), kind: /** @type {'deferral' | 'testing-gaps'} */ (kind), shown });
 }
 
+// The `prepare-approval` request, or null for any other shape: a positive card number, an approval kind and optionally
+// one enrolled project, with no other option or operand.
+function readPrepareApproval(args) {
+  const values = strictValues(args, PREPARE_APPROVAL_OPTIONS);
+  if (values === null) return null;
+  const { card, kind } = values;
+  if (!CARD.test(card ?? '') || !APPROVAL_KINDS.includes(kind ?? '')) return null;
+  return withEnrolled(values, { card: Number(card), kind: /** @type {'deferral' | 'testing-gaps' | 'settings'} */ (kind) });
+}
+
+// The Home holding this script: its checkout, where its real path is that checkout's git top level and holds the
+// Home's project list.
+function scriptHome() {
+  const home = longRealpath(fileURLToPath(new URL('..', import.meta.url)));
+  let top;
+  try {
+    top = longRealpath(workingHome(defaultRunner(gitExecutable(), 'git.exe', { cwd: home, env: gitEnvironment() })));
+  } catch {
+    top = undefined;
+  }
+  if (top !== home || !existsSync(join(home, '.agents', 'home-projects.json'))) throw new Error('run the Home\'s own scripts/owner-queue.mjs');
+  return home;
+}
+
 // A Home's enrolled project as `--project` and `--clone` name it, `{}` where neither is given, or null where only one is
 // or either is empty.
 /** @param {{ project?: string, clone?: string }} values */
@@ -227,9 +272,12 @@ export function main(args = process.argv.slice(2), output = console, relay = und
   else if (verb === 'move') request = readMove(args.slice(1));
   else if (verb === 'show-first') request = readShowFirst(args.slice(1));
   else if (verb === 'approve-deferral') request = readApproveDeferral(args.slice(1));
+  else if (verb === 'prepare-approval') request = readPrepareApproval(args.slice(1));
   else if (verb === 'report') request = readReport(args.slice(1));
   if (request === null) {
-    output.error(verb === 'report' ? REPORT_USAGE : verb?.startsWith('--') ? READ_USAGE : USAGE);
+    const usages = { report: REPORT_USAGE, 'prepare-approval': PREPARE_APPROVAL_USAGE };
+    // Only the object's own keys name a verb, never an inherited property such as `constructor`.
+    output.error(Object.hasOwn(usages, verb) ? usages[verb] : verb?.startsWith('--') ? READ_USAGE : USAGE);
     return 2;
   }
   // The read verb collects the queue document; `--projects` lists the Home's projects instead.
@@ -247,7 +295,9 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     }
     // An enrolled project is read from its clone, and read and written on the GitHub board its Home lists.
     const { project, clone, ...fields } = /** @type {{ project?: string, clone?: string }} */ (request);
-    const enrolled = project === undefined ? null : enrolledProject({ project, clone: /** @type {string} */ (clone) });
+    // `prepare-approval` reads the Home holding this script, so it runs from the enrolled clone too.
+    const home = project !== undefined && verb === 'prepare-approval' ? scriptHome() : undefined;
+    const enrolled = project === undefined ? null : enrolledProject({ project, clone: /** @type {string} */ (clone), home });
     // The configured tracker is read unless the request names an enrolled project, so a retired one is refused.
     if (enrolled === null) configuredTracker();
     const folder = enrolled?.root ?? root;
@@ -262,8 +312,13 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       }, refuse);
     }
     if (verb === 'approve-deferral') {
-      approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec, repositoryName: enrolled?.repository });
+      approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec, repositoryName: enrolled?.repository, root: folder, run });
       return 0;
+    }
+    if (verb === 'prepare-approval') {
+      const prepared = prepareApproval({ .../** @type {NonNullable<ReturnType<typeof readPrepareApproval>>} */ (fields), executor: ghExec, repositoryName: enrolled?.repository, root: folder, run });
+      output.log(JSON.stringify(prepared));
+      return PREPARED_EXITS[prepared.verdict];
     }
     // The read verb on GitHub reads the login with the board's opening reads, started together through `ghStart`.
     const readers = {
