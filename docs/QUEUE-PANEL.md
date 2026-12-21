@@ -31,6 +31,10 @@ A deliver menu offers its Yes only where the saved queue holds the decision card
 Where it holds none or an older one, the menu offers "No, put aside" and the control "Read it in Decisions". That
 control opens Decisions to make the read.
 
+For an approval question (deferring findings, accepting disclosed testing gaps or approving a settings change past Tier
+2), the panel checks whether the approval can be recorded before offering the approving button. Where it cannot be
+recorded, that choice stays disabled in Inbox and Decisions and the footer shows `This approval cannot be recorded: <cause>`.
+
 Decisions, Floor, Board and Settings open over the window and close with Esc or Close. Each view's header has the tabs Decisions, Floor, Board and Settings, which switch between the views, and shows when it read,
 as "Read at 14:02", with Refresh and Close. Decisions lists the waiting cards in a rail, split into "Holding up work"
 and "When you can", with the projects and their Coordinators in a dock at its foot. It shows the selected card
