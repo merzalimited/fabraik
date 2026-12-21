@@ -5,7 +5,7 @@
 // The oracles are the manifest's fingerprints and modes and the path lists written by hand below. Nothing here imports
 // the composer or a module it uses, so a wrong mapping there cannot agree with itself here.
 //
-// Price tag: one shared local clone of this repository, twelve small repositories, and six runs of npm's install
+// Price tag: one shared local clone of this repository, fourteen small repositories, and seven runs of npm's install
 // and script commands with no dependency and no network.
 
 import { test } from 'node:test';
@@ -24,6 +24,7 @@ const COMPOSER = 'scripts/gates/candidate.mjs';
 // What the composer loads: the layout rule, and the shared modules that rule's file imports.
 const COMPOSER_MODULES = [
   'scripts/lib/factory-commit.mjs',
+  'scripts/lib/test-workers.mjs',
   ...['check-agents.mjs', 'factory-sync.mjs', 'posix-shell.mjs', 'runtimes.mjs', 'seat-settings.mjs'].map((name) => `src/scripts/lib/${name}`),
 ];
 const MANIFEST = '.agents/factory-manifest.json';

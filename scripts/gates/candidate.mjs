@@ -1,15 +1,16 @@
 // candidate.mjs here | run <name> [arguments]: lay the installed layout from src/ over this checkout (GitHub Actions only), or run `tree:<name>` in a temporary composed copy of it.
-// Exits with the command's own status; 1 when a clone or install fails, 2 for a usage error or a refused composition, 128 plus the signal number when interrupted.
+// Exits with the command's own status; 1 when a clone or install fails, 2 for a usage error, a refused composition, an invalid FABRAIK_TEST_CONCURRENCY or a test command that is not the shape candidate can set workers on, 128 plus the signal number when interrupted.
 // Recurring cost: every `run` pays for one local clone, one copy of the worktree and one npm install, two for a site command.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { constants, tmpdir } from 'node:os';
+import { availableParallelism, constants, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitEnvironment, longRealpath, readManifest, REGION_END, REGION_START, regionText, replaceRegion } from '../../src/scripts/lib/factory-sync.mjs';
 import { checkContained, kindOf } from '../../src/scripts/lib/runtimes.mjs';
 import { sourcePath } from '../lib/factory-commit.mjs';
+import { testWorkers } from '../lib/test-workers.mjs';
 
 const CHECKOUT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const USAGE = 'usage: candidate.mjs here | candidate.mjs run <name> [arguments], where package.json holds a tree:<name> script';
@@ -28,6 +29,10 @@ const POINTERS = new Set([
 ]);
 const INSTALL = ['ci', '--ignore-scripts', '--prefer-offline'];
 const SITE_COMMANDS = new Set(['docs:build', 'docs:preview', 'lint:site']);
+// The suites whose test files candidate runs through node directly, so it can set how many run at once.
+/** @type {Map<string, 'standalone' | 'installed'>} */
+const TEST_SUITES = new Map([['test:scripts', 'standalone'], ['test:installed', 'installed']]);
+const TEST_COMMAND = /^node --test --test-concurrency=2 "([^"]+)"$/;
 const WINDOWS = process.platform === 'win32';
 const KILL_AFTER_MS = 5000;
 
@@ -126,7 +131,26 @@ function commandEnvironment() {
 
 const signalStatus = (signal) => 128 + constants.signals[signal];
 
-async function runCheck(name, args) {
+// The node arguments that run a test suite with the worker count this machine allows, or undefined for any other check.
+function testCommand(name, committed, args) {
+  const kind = TEST_SUITES.get(name);
+  if (kind === undefined) return undefined;
+  const processors = availableParallelism();
+  let workers;
+  try {
+    workers = testWorkers(kind, process.env, processors);
+  } catch (error) {
+    throw new Refusal(/** @type {Error} */ (error).message, { cause: error });
+  }
+  const pattern = TEST_COMMAND.exec(committed)?.[1];
+  if (pattern === undefined) throw new Refusal(`tree:${name} must read node --test --test-concurrency=2 "<pattern>" for candidate to set its test workers`);
+  const override = process.env.FABRAIK_TEST_CONCURRENCY;
+  console.error(`candidate: tree:${name} runs up to ${workers} test files at once (${override === undefined ? `${processors} logical processors` : `FABRAIK_TEST_CONCURRENCY=${override}`})`);
+  return ['--test', `--test-concurrency=${workers}`, pattern, ...args];
+}
+
+async function runCheck(name, committed, args) {
+  const testArgs = testCommand(name, committed, args);
   let interruptedBy;
   let endCommand = (/** @type {NodeJS.Signals} */ _signal) => {};
   for (const signal of /** @type {NodeJS.Signals[]} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) {
@@ -136,13 +160,9 @@ async function runCheck(name, args) {
     });
   }
 
-  // The command leads a process group of its own, so an interrupt ends npm, its shell and what they started. npm.cmd
-  // needs a shell on Windows, so npm's script runs under this Node there.
-  const npm = (npmArgs, options) => new Promise((settle, reject) => {
-    const [command, prefix] = WINDOWS
-      ? [process.execPath, [process.env.npm_execpath ?? join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')]]
-      : ['npm', []];
-    const child = spawn(command, [...prefix, ...npmArgs], { ...options, stdio: 'inherit', detached: !WINDOWS });
+  // The command leads a process group of its own, so an interrupt ends it, its shell and what they started.
+  const start = (command, commandArgs, options) => new Promise((settle, reject) => {
+    const child = spawn(command, commandArgs, { ...options, stdio: 'inherit', detached: !WINDOWS });
     const end = (signal) => {
       if (WINDOWS) {
         // Once npm has exited, Windows may give its process number to another process.
@@ -157,7 +177,7 @@ async function runCheck(name, args) {
       }
     };
     let timer;
-    child.once('error', (error) => reject(new Error(`npm could not be started: ${error.message}`)));
+    child.once('error', (error) => reject(new Error(`${command} could not be started: ${error.message}`)));
     child.once('spawn', () => {
       endCommand = (signal) => {
         end(signal);
@@ -171,6 +191,11 @@ async function runCheck(name, args) {
     });
   });
 
+  // npm.cmd needs a shell on Windows, so npm's script runs under this Node there.
+  const npm = (npmArgs, options) => WINDOWS
+    ? start(process.execPath, [process.env.npm_execpath ?? join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'), ...npmArgs], options)
+    : start('npm', npmArgs, options);
+
   const folder = mkdtempSync(join(longRealpath(tmpdir()), 'fabraik-candidate-'));
   try {
     const tree = join(folder, 'tree');
@@ -182,7 +207,7 @@ async function runCheck(name, args) {
       if (interruptedBy) return status;
       if (status !== 0) throw new Error(`npm ${install.join(' ')} failed with exit ${status}, so tree:${name} did not run`);
     }
-    return await npm(['run', `tree:${name}`, '--', ...args], options);
+    return await (testArgs ? start(process.execPath, testArgs, options) : npm(['run', `tree:${name}`, '--', ...args], options));
   } finally {
     // A process ended a moment ago can still hold a file.
     rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -198,7 +223,7 @@ async function main(/** @type {string[]} */ [command, ...args]) {
   const [name, ...passedOn] = args;
   const { scripts = {} } = JSON.parse(readFileSync(join(CHECKOUT, 'package.json'), 'utf8'));
   if (command !== 'run' || !Object.hasOwn(scripts, `tree:${name}`)) throw new Refusal(USAGE);
-  return runCheck(name, passedOn);
+  return runCheck(name, scripts[`tree:${name}`], passedOn);
 }
 
 try {
