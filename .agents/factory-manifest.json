@@ -1761,7 +1761,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "b61b22969182a6a3c770e605b7d9ad31ca2436cebce8ad88f37c23e25c7236c8"
+      "sha256": "dd4235ee17421a3070bc1b19a884441a8a34b1fed36f73b2ee9580b6777bc8d6"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",

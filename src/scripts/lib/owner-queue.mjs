@@ -965,7 +965,8 @@ export function markShowFirst({ card, state, output, ...readers }) {
  * description naming the deferred count and `review`, the fingerprint of the write-up the owner was shown, and its
  * `target_url` the pull request URL `pull` he was shown. It reads the open pull requests of `job/<card>` in the
  * configured repository, or `repositoryName` where a Home gives an enrolled project's, in one APPROVAL_PULLS_QUERY read
- * whose pull request openJobPull checks is well formed, its URL a plain host, the repository and its number, and writes
+ * whose pull request openJobPull checks is well formed, its URL a plain host the URL parser reads, github.com for an
+ * enrolled project, then the repository and its number, and writes
  * only where that repository's one such pull request is on main with URL `pull`, its head is `head`, it is
  * open from the repository's job/<card> with no auto-merge request or merge-queue entry (pullDeliveryConflict), the
  * saved write-up at `head` and its body pass the approval stage of approvalReadiness, and its body's review fingerprint is
@@ -1026,7 +1027,8 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
 /**
  * What the owner's approval of card `card`'s `kind` (`deferral`, `testing-gaps` or `settings`) needs before he is asked,
  * read as approveDeferral reads it and writing nothing: the one open pull request of `job/<card>`, which openJobPull
- * checks is well formed, its URL a plain host, the repository and its number, its head, the saved
+ * checks is well formed, its URL a plain host the URL parser reads, github.com for an enrolled project, then the
+ * repository and its number, its head, the saved
  * write-up at that head in the job worktree and that worktree's review policy, and, for `settings`, the head's settings
  * verdict against fetched main through `run`, judged by this copy's classifier where `repositoryName` names an enrolled
  * project. It returns `{ format, verdict: 'repair-required', card, kind,
@@ -1074,8 +1076,9 @@ export function prepareApproval({ card, kind, executor, repositoryName, root, ru
 
 // The one open pull request of `job/<card>` from the configured repository, or `repositoryName`, with the repository's
 // node id, read in one APPROVAL_PULLS_QUERY read; throws one line for any other pull request count, or a reply it cannot
-// read whole, the pull request's number, its 40-hex head and its URL included: that URL is a plain host, then the
-// repository and the number. Its base is the caller's to judge, as pullDeliveryConflict does.
+// read whole, the pull request's number, its 40-hex head and its URL included: that URL is a string whose plain host
+// the URL parser reads unchanged, github.com where `repositoryName` names an enrolled project, then the repository and
+// the number. Its base is the caller's to judge, as pullDeliveryConflict does.
 function openJobPull(card, executor, repositoryName) {
   const nameWithOwner = repositoryName ?? `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
   const branch = `job/${card}`;
@@ -1097,11 +1100,14 @@ function openJobPull(card, executor, repositoryName) {
   if (own.length !== 1) throw new Error(`${branch} has ${own.length} open pull requests in ${nameWithOwner}, not one`);
   const [open] = own;
   const { number, headRefOid, url, baseRefName } = open;
-  // GitHub reads a repository's owner and name case-insensitively. The host is any plain hostname, as a GitHub Enterprise
-  // host is, never one carrying user information or a port.
-  const [, urlRepository, urlNumber] = /^https:\/\/[A-Za-z0-9.-]+\/([^/\s]+\/[^/\s]+)\/pull\/([1-9]\d*)$/.exec(url) ?? [];
-  if (typeof headRefOid !== 'string' || !HEAD.test(headRefOid) || typeof open.body !== 'string' || typeof url !== 'string'
-    || typeof baseRefName !== 'string' || !Number.isSafeInteger(number) || urlRepository?.toLowerCase() !== nameWithOwner.toLowerCase()
+  // GitHub reads a repository's owner and name case-insensitively. The host is a plain hostname the URL parser reads
+  // unchanged, never one carrying user information or a port: github.com for an enrolled project, whose origin
+  // enrollment verifies there, and otherwise any, as a GitHub Enterprise host is.
+  const [, urlHost, urlRepository, urlNumber] = typeof url === 'string'
+    ? /^https:\/\/([A-Za-z0-9.-]+)\/([^/\s]+\/[^/\s]+)\/pull\/([1-9]\d*)$/.exec(url) ?? [] : [];
+  if (typeof headRefOid !== 'string' || !HEAD.test(headRefOid) || typeof open.body !== 'string' || urlHost === undefined
+    || URL.parse(url)?.hostname !== urlHost || (repositoryName !== undefined && urlHost !== 'github.com')
+    || typeof baseRefName !== 'string' || !Number.isSafeInteger(number) || urlRepository.toLowerCase() !== nameWithOwner.toLowerCase()
     || urlNumber !== String(number)) {
     throw new Error(`the pull request of ${branch} is malformed`);
   }
