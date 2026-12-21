@@ -861,6 +861,57 @@ test('a cache too large to show is replaced by a problem', async (t) => {
   assert.deepEqual(cache().items, []);
 });
 
+// new behaviour: a repository on a newer release than the panel's, in the panel's own format, still shows its items
+// and is reported with both releases and the remedy; an equal, older or equally ordered release is quiet.
+test('ANTI-REGRESSION: a repository on a newer release than the panel is reported with both releases and the setup remedy', async (t) => {
+  const root = temporaryFolder(t, 'herdr-queue-repos-');
+  const item = { card: 7, title: 'n7', category: 'merge', decisionCard: 'Ship it.', visual: 'none' };
+  const warning = (name, release, panel) => `${name}: on release ${release}, newer than this panel's release ${panel}: rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know`;
+  const rows = [
+    { panel: 'v1.0.0', release: 'v1.1.0', warns: true },
+    { panel: 'v1.9.0', release: 'v1.10.0', warns: true },
+    { panel: 'v1.0.0', release: 'v1.0.0', warns: false },
+    { panel: 'v1.0.0', release: 'v0.9.0', warns: false },
+    { panel: 'v1.0.0', release: '1.0.0', warns: false },
+  ];
+  for (const { panel, release, warns } of rows) {
+    const repository = join(root, 'newer');
+    mkdirSync(repository, { recursive: true });
+    const { home, cache } = releasedHome(t, [repository], { release: { ...RELEASE, tag: panel } });
+    await refresh({ home, runCollector: () => collectorDocument({ release, items: [item] }), terminals: NO_TERMINALS });
+    assert.deepEqual(cache().problems, warns ? [warning('newer', release, panel)] : [], `${release} against ${panel}`);
+    assert.deepEqual(cache().items.map((shown) => shown.key), [`${repository}#7`], `${release} against ${panel}: items still show`);
+  }
+
+  // The Home is a source like any repository.
+  const route = homeRoute(t);
+  const { home, cache } = releasedHome(t, [route.homeRepository]);
+  await refresh({
+    home,
+    runCollector: (repository, via) => (repository === route.homeRepository && via === undefined
+      ? { ...route.documents.own, release: 'v1.1.0' }
+      : route.runCollector(repository, via)),
+    runRoster: () => structuredClone(route.roster),
+  });
+  assert.deepEqual(cache().problems, [warning('home', 'v1.1.0', 'v1.0.0')]);
+});
+
+// new behaviour: a release the panel cannot read as a short release tag is never shown, only reported in fixed words.
+test('a repository whose release is missing, not a release tag or over 64 characters is reported and its text is never shown', async (t) => {
+  const repository = join(temporaryFolder(t, 'herdr-queue-repos-'), 'odd');
+  mkdirSync(repository);
+  const rows = [null, 42, {}, 'v9.0.0\nForged', `v1.0.${'9'.repeat(80)}`];
+  for (const release of rows) {
+    const { home, cache } = releasedHome(t, [repository]);
+    await refresh({ home, runCollector: () => collectorDocument({ release }), terminals: NO_TERMINALS });
+    const { problems } = cache();
+    assert.deepEqual(problems, ['odd: its release is missing or is not a release tag, so the panel cannot tell whether it is newer than its own v1.0.0'], JSON.stringify(release));
+    for (const shown of [typeof release === 'string' ? release : JSON.stringify(release), 'Forged', '9'.repeat(80)]) {
+      assert.ok(!problems.join('\n').includes(shown), `${JSON.stringify(release)} is never shown`);
+    }
+  }
+});
+
 // The cache's `fetchedAt` is the oldest fetch time among the repositories whose collector document was read and
 // accepted, so the panel can say how stale the merge digest may be; null where any of them reports null or none was read.
 test('the cache carries the oldest fetch time of the repositories that were read', async (t) => {

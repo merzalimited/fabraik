@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "31542d8d4818183c109dab253d8ecf32333ef2c74f7eb1f0d145d4dae177f5ab"
+      "sha256": "542962440880a49ea5f11e66dc02f00591630be3b7d5245b4e0694d1b1b4c629"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
