@@ -14,7 +14,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -446,10 +446,11 @@ writeFileSync(process.argv[2], JSON.stringify({ installed: said('installed-tool'
   assert.deepEqual(world.reported({ [name]: path }), { installed: '', ordinary: 'ran' });
 });
 
-// A check file of the worker-count fixture. It marks itself live, waits until three files are live or every file has
-// been live and finished, records the most it saw live, then marks itself done. The ceiling fails a run that no worker
-// count could satisfy, so a wrong count never waits for ever.
-const barrierCheck = (marks) => `import { mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+// A check file of the worker-count fixture. It marks itself live, waits until `target` files are live or every one of
+// the `total` files has been live and finished, keeps sampling the live count for a further half second so a runner
+// that starts more files than the target is seen, records the most it saw live, then marks itself done. The ceiling
+// fails a run that no worker count could satisfy, so a wrong count never waits for ever.
+const barrierCheck = (marks, target, total) => `import { mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const [live, done, seen] = ['live', 'done', 'seen'].map((name) => join(${JSON.stringify(marks)}, name));
 for (const folder of [live, done, seen]) mkdirSync(folder, { recursive: true });
@@ -460,8 +461,13 @@ const started = Date.now();
 for (;;) {
   const [alive, finished] = [readdirSync(live).length, readdirSync(done).length];
   most = Math.max(most, alive);
-  if (alive >= 3 || alive + finished === 4) break;
+  if (alive >= ${target} || alive + finished === ${total}) break;
   if (Date.now() - started > 20_000) throw new Error('the barrier was never met: ' + alive + ' live, ' + finished + ' done');
+  await new Promise((settle) => setTimeout(settle, 10));
+}
+const held = Date.now();
+while (Date.now() - held < 500) {
+  most = Math.max(most, readdirSync(live).length);
   await new Promise((settle) => setTimeout(settle, 10));
 }
 writeFileSync(join(seen, me), String(most));
@@ -470,43 +476,65 @@ renameSync(join(live, me), join(done, me));
 
 // new behaviour. The time limit only ends a run that would otherwise wait for ever.
 test('candidate: a test suite runs the worker count FABRAIK_TEST_CONCURRENCY names, placed before its file pattern', { timeout: 120_000 }, (t) => {
+  // Never 2, the fixture command's own count, and never Node's default of one fewer than the processors.
+  const workers = availableParallelism() - 1 === 3 ? 4 : 3;
+  const files = workers + 1;
   const world = smallRepository(t, [{ path: 'docs/shared.md', text: 'shared\n' }], {
     '.gitignore': 'node_modules\n',
     ...packageFiles({ 'tree:test:scripts': 'node --test --test-concurrency=2 "checks/*.test.mjs"' }),
   });
   const marks = join(world.base, 'marks');
-  for (const name of ['a', 'b', 'c', 'd']) put(world.repo, `checks/${name}.test.mjs`, barrierCheck(marks));
+  for (let n = 0; n < files; n += 1) put(world.repo, `checks/c${n}.test.mjs`, barrierCheck(marks, workers, files));
   world.commit();
+  const mostAtOnce = () => readdirSync(join(marks, 'seen')).map((name) => Number(readFileSync(join(marks, 'seen', name), 'utf8')));
 
-  const run = world.candidate(['run', 'test:scripts'], { ...OUTSIDE_TEST_RUN, FABRAIK_TEST_CONCURRENCY: '3' });
-  assert.equal(run.status, 0, said(run));
-  const seen = readdirSync(join(marks, 'seen')).map((name) => Number(readFileSync(join(marks, 'seen', name), 'utf8')));
-  assert.equal(seen.length, 4, `every check file ran: ${said(run)}`);
-  assert.equal(Math.max(...seen), 3, `three files ran at once: ${said(run)}`);
-  assert.ok(run.stderr.includes('candidate: tree:test:scripts runs up to 3 test files at once (FABRAIK_TEST_CONCURRENCY=3)'), said(run));
+  const scripts = world.candidate(['run', 'test:scripts'], { ...OUTSIDE_TEST_RUN, FABRAIK_TEST_CONCURRENCY: String(workers) });
+  assert.equal(scripts.status, 0, said(scripts));
+  assert.equal(mostAtOnce().length, files, `every check file ran: ${said(scripts)}`);
+  assert.equal(Math.max(...mostAtOnce()), workers, `${workers} files ran at once: ${said(scripts)}`);
+  assert.ok(scripts.stderr.includes(`candidate: tree:test:scripts runs up to ${workers} test files at once (FABRAIK_TEST_CONCURRENCY=${workers})`), said(scripts));
+
+  put(world.repo, 'package.json', packageFiles({
+    'tree:test:scripts': 'node --test --test-concurrency=2 "checks/*.test.mjs"',
+    'tree:test:installed': 'node --test --test-concurrency=2 "checks/*.test.mjs"',
+  })['package.json']);
+  world.commit();
+  rmSync(marks, { recursive: true });
+  const installed = world.candidate(['run', 'test:installed'], { ...OUTSIDE_TEST_RUN, FABRAIK_TEST_CONCURRENCY: String(2 * workers) });
+  assert.equal(installed.status, 0, said(installed));
+  assert.equal(mostAtOnce().length, files, `every check file ran: ${said(installed)}`);
+  assert.equal(Math.max(...mostAtOnce()), workers, `${workers} files ran at once: ${said(installed)}`);
+  assert.ok(installed.stderr.includes(`candidate: tree:test:installed runs up to ${workers} test files at once (FABRAIK_TEST_CONCURRENCY=${2 * workers})`), said(installed));
 });
 
 // new behaviour
 test('candidate: an invalid FABRAIK_TEST_CONCURRENCY or an unplaceable test command stops before any copy', (t) => {
+  const command = 'node --test --test-concurrency=2 "checks/*.test.mjs"';
   const world = smallRepository(t, [{ path: 'docs/shared.md', text: 'shared\n' }], {
     '.gitignore': 'node_modules\n',
-    ...packageFiles({ 'tree:test:scripts': 'node --test --test-concurrency=2 "checks/*.test.mjs"' }),
+    ...packageFiles({ 'tree:test:scripts': command }),
   });
   const ranMarker = join(world.base, 'ran');
   put(world.repo, 'checks/ran.test.mjs', `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(ranMarker)}, '');\n`);
   world.commit();
+  // A temporary root that is a file, so a runner that made its temporary folder before validating would exit 1, not 2.
+  const unusable = join(world.base, 'not-a-folder');
+  writeFileSync(unusable, '');
+  const refuse = (concurrency) => world.candidate(['run', 'test:scripts'], { ...OUTSIDE_TEST_RUN, FABRAIK_TEST_CONCURRENCY: concurrency, TMPDIR: unusable, TMP: unusable, TEMP: unusable });
 
-  const invalid = world.candidate(['run', 'test:scripts'], { ...OUTSIDE_TEST_RUN, FABRAIK_TEST_CONCURRENCY: 'abc' });
+  const invalid = refuse('abc');
   assert.equal(invalid.status, 2, said(invalid));
   assert.ok(invalid.stderr.includes('FABRAIK_TEST_CONCURRENCY must be a whole number from 2 to 32, not "abc"'), said(invalid));
   assert.deepEqual(readdirSync(world.temporary), [], 'nothing was copied');
   assert.equal(existsSync(ranMarker), false, 'the check never ran');
 
-  put(world.repo, 'package.json', packageFiles({ 'tree:test:scripts': 'node --test "checks/*.test.mjs"' })['package.json']);
-  world.commit();
-  const unplaceable = world.candidate(['run', 'test:scripts'], { ...OUTSIDE_TEST_RUN, FABRAIK_TEST_CONCURRENCY: '3' });
-  assert.equal(unplaceable.status, 2, said(unplaceable));
-  assert.ok(unplaceable.stderr.includes('tree:test:scripts'), said(unplaceable));
-  assert.deepEqual(readdirSync(world.temporary), [], 'nothing was copied');
-  assert.equal(existsSync(ranMarker), false, 'the check never ran');
+  for (const [label, scripts] of [['a command without the flag', 'node --test "checks/*.test.mjs"'], ['a command held in an array', [command]]]) {
+    put(world.repo, 'package.json', packageFiles({ 'tree:test:scripts': scripts })['package.json']);
+    world.commit();
+    const unplaceable = refuse('3');
+    assert.equal(unplaceable.status, 2, `${label}: ${said(unplaceable)}`);
+    assert.ok(unplaceable.stderr.includes('tree:test:scripts'), `${label}: ${said(unplaceable)}`);
+    assert.deepEqual(readdirSync(world.temporary), [], `${label}: nothing was copied`);
+    assert.equal(existsSync(ranMarker), false, `${label}: the check never ran`);
+  }
 });

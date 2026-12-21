@@ -12,7 +12,7 @@ const OVERRIDE = 'FABRAIK_TEST_CONCURRENCY';
 
 // new behaviour
 test('test workers: a standalone script-suite run takes max(2, min(6, floor(processors / 4)))', () => {
-  for (const [processors, workers] of [[1, 2], [4, 2], [8, 2], [12, 3], [24, 6], [64, 6]]) {
+  for (const [processors, workers] of [[1, 2], [4, 2], [11, 2], [12, 3], [24, 6], [64, 6]]) {
     assert.equal(testWorkers('standalone', {}, processors), workers, `${processors} processors`);
   }
 });
@@ -22,7 +22,7 @@ test('test workers: an installed-suite run takes max(2, floor(slots / 2))', () =
   for (const [processors, workers] of [[4, 2], [12, 2], [24, 3]]) {
     assert.equal(testWorkers('installed', {}, processors), workers, `${processors} processors`);
   }
-  for (const [value, workers] of [['10', 5], ['32', 16], ['2', 2]]) {
+  for (const [value, workers] of [['7', 3], ['32', 16], ['2', 2]]) {
     assert.equal(testWorkers('installed', { [OVERRIDE]: value }, 24), workers, `override ${value}`);
   }
 });
