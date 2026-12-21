@@ -275,8 +275,9 @@ export function main(args = process.argv.slice(2), output = console, relay = und
   else if (verb === 'prepare-approval') request = readPrepareApproval(args.slice(1));
   else if (verb === 'report') request = readReport(args.slice(1));
   if (request === null) {
-    const usage = { report: REPORT_USAGE, 'prepare-approval': PREPARE_APPROVAL_USAGE }[verb];
-    output.error(usage ?? (verb?.startsWith('--') ? READ_USAGE : USAGE));
+    const usages = { report: REPORT_USAGE, 'prepare-approval': PREPARE_APPROVAL_USAGE };
+    // Only the object's own keys name a verb, never an inherited property such as `constructor`.
+    output.error(Object.hasOwn(usages, verb) ? usages[verb] : verb?.startsWith('--') ? READ_USAGE : USAGE);
     return 2;
   }
   // The read verb collects the queue document; `--projects` lists the Home's projects instead.

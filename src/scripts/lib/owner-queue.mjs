@@ -66,7 +66,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, PULL_URL, pullDeliveryConflict, readable, readCard, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -77,7 +77,7 @@ import { failureReport, isGitHubLogin, readGitHubLogin, retryBudget, settledRead
 import { admittedHomeJob, homeJobOf, jobWorklogDir, readJobPolicy, registeredWorktree } from './home-project.mjs';
 import { parseWorktreeList } from './job-cards.mjs';
 import { bodyRevisions, configuredRepository, lastStateLine, readWholeCard, withLine, writeStateLine } from './pre-approved-run.mjs';
-import { readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
+import { isRecord, readSettingsHeader, SETTINGS_PATH, settingsChangeTiers } from './runtimes.mjs';
 import { cardRef, kindTypesOf } from './tracker.mjs';
 
 const { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS, TERMINAL_STATUSES } = boardConfig;
@@ -990,10 +990,7 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
   const body = decodeReviewText(open.body, source);
   const gaps = kind === 'testing-gaps';
   const { saved, policy } = jobWriteUp(card, head, root, run);
-  const [finding] = approvalReadiness({
-    stage: 'approval', head, kind, policy, saved, published: [source, body],
-    approval: { count: gaps ? 0n : balancedDeferred(body, source) ?? 0n, fingerprint: review },
-  });
+  const [finding] = approvalReadiness({ stage: 'approval', head, kind, policy, saved, published: [source, body] });
   if (finding !== undefined) throw new Error(finding.detail);
   if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
   let description;
@@ -1027,9 +1024,10 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
 
 /**
  * What the owner's approval of card `card`'s `kind` (`deferral`, `testing-gaps` or `settings`) needs before he is asked,
- * read as approveDeferral reads it and writing nothing: the one open pull request of `job/<card>` on main, its head, the
- * saved write-up at that head in the job worktree and that worktree's review policy, and, for `settings`, the head's
- * settings verdict against fetched main through `run`. It returns `{ format, verdict: 'repair-required', card, kind,
+ * read as approveDeferral reads it and writing nothing: the one open pull request of `job/<card>`, its head, the saved
+ * write-up at that head in the job worktree and that worktree's review policy, and, for `settings`, the head's settings
+ * verdict against fetched main through `run`, judged by this copy's classifier where `repositoryName` names an enrolled
+ * project. It returns `{ format, verdict: 'repair-required', card, kind,
  * head, causes }` where the pull request's delivery state (pullDeliveryConflict) or the approval stage of
  * approvalReadiness gives any finding, each a cause `{ reason, detail }`; otherwise `{ format, verdict, card, kind, pull,
  * head, approval }`, the verdict `already-approved` where the head's status already covers that review for that pull
@@ -1041,40 +1039,45 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
 export function prepareApproval({ card, kind, executor, repositoryName, root, run }) {
   const { nameWithOwner, branch, repositoryId, open } = openJobPull(card, executor, repositoryName);
   const { number, url, headRefOid: head } = open;
-  if (!Number.isSafeInteger(number) || !PULL_URL.test(url) || !HEAD.test(head)) throw new Error(`the pull request of ${branch} is malformed`);
+  // GitHub reads a repository's owner and name case-insensitively.
+  const [, urlRepository, urlNumber] = /^https:\/\/[^/\s]+\/([^/\s]+\/[^/\s]+)\/pull\/([1-9]\d*)$/.exec(url) ?? [];
+  if (!Number.isSafeInteger(number) || urlRepository?.toLowerCase() !== nameWithOwner.toLowerCase() || urlNumber !== String(number) || !HEAD.test(head)) {
+    throw new Error(`the pull request of ${branch} is malformed`);
+  }
   const causes = [pullDeliveryConflict(open, card, repositoryId)].filter((conflict) => conflict !== undefined);
   const source = `the pull request body of ${branch}`;
   const body = decodeReviewText(open.body, source);
   const { saved, policy } = jobWriteUp(card, head, root, run);
   const repository = { nameWithOwner };
-  const settings = kind === 'settings' ? settingsVerdict({ git: run, head, repository }) : undefined;
-  const fingerprint = settings === undefined ? reviewFingerprint(body, source) : undefined;
-  const count = kind === 'deferral' ? balancedDeferred(body, source) ?? 0n : 0n;
-  causes.push(...approvalReadiness({
-    stage: 'approval', head, kind, policy, saved, published: [source, body], settingsVerdict: settings,
-    approval: fingerprint === undefined ? null : { count, fingerprint },
-  }));
+  // An enrolled project's change is judged by this Home's own classifier, so none of the project's code runs.
+  const settings = kind === 'settings'
+    ? settingsVerdict({ git: run, head, repository, judge: repositoryName === undefined ? undefined : settingsChangeTiers }) : undefined;
+  causes.push(...approvalReadiness({ stage: 'approval', head, kind, policy, saved, published: [source, body], settingsVerdict: settings }));
   if (causes.length > 0) return { format: FORMAT, verdict: 'repair-required', card, kind, head, causes };
   /** @type {string} */
   let value;
   let approved;
+  let approval;
   if (settings === undefined) {
-    value = /** @type {string} */ (fingerprint);
+    // The readiness read the body, so neither read throws.
+    value = reviewFingerprint(body, source);
+    const count = kind === 'deferral' ? balancedDeferred(body, source) ?? 0n : 0n;
     const status = readDeferralApproval(head, { exec: executor, repository });
     approved = status?.pull === url && deferralCovered(body, source, status);
+    approval = { count: String(count), fingerprint: value };
   } else {
     value = /** @type {string} */ (settings.policy);
     approved = readSettingsApproval(head, { exec: executor, repository }) === value;
+    approval = { policy: value };
   }
-  const approval = settings === undefined ? { count: String(count), fingerprint } : { policy: value };
   const prepared = { format: FORMAT, verdict: approved ? 'already-approved' : 'ready-to-ask', card, kind, pull: number, head, approval };
   if (approved) return prepared;
   return { ...prepared, covers: `Approval covers card ${card}, ${url}, commit ${head} and ${settings === undefined ? 'review' : 'settings policy'} ${value}.` };
 }
 
-// The one open pull request of `job/<card>` from the configured repository, or `repositoryName`, on main, with the
-// repository's node id, read in one APPROVAL_PULLS_QUERY read; throws one line for any other pull request count or base,
-// or a reply it cannot read whole.
+// The one open pull request of `job/<card>` from the configured repository, or `repositoryName`, with the repository's
+// node id, read in one APPROVAL_PULLS_QUERY read; throws one line for any other pull request count, or a reply it cannot
+// read whole. Its base is the caller's to judge, as pullDeliveryConflict does.
 function openJobPull(card, executor, repositoryName) {
   const nameWithOwner = repositoryName ?? `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
   const branch = `job/${card}`;
@@ -1088,15 +1091,17 @@ function openJobPull(card, executor, repositoryName) {
   const answered = reply?.data?.repository;
   const pulls = answered?.pullRequests?.nodes;
   if (reply?.errors !== undefined || typeof answered?.id !== 'string' || !Array.isArray(pulls)) throw new Error(`the pull-request list for ${branch} is malformed`);
+  if (pulls.some((open) => !isRecord(open) || typeof open.headRefName !== 'string' || typeof open.isCrossRepository !== 'boolean')) {
+    throw new Error(`the pull-request list for ${branch} is malformed`);
+  }
   if (answered.pullRequests.totalCount !== pulls.length) throw new Error(`the open pull requests of ${branch} are unreadable`);
-  const own = pulls.filter((open) => open?.headRefName === branch && open.isCrossRepository === false);
+  const own = pulls.filter((open) => open.headRefName === branch && open.isCrossRepository === false);
   if (own.length !== 1) throw new Error(`${branch} has ${own.length} open pull requests in ${nameWithOwner}, not one`);
   const [open] = own;
   const { headRefOid, url, baseRefName } = open;
   if (typeof headRefOid !== 'string' || typeof open.body !== 'string' || typeof url !== 'string' || typeof baseRefName !== 'string') {
     throw new Error(`the pull request of ${branch} is malformed`);
   }
-  if (baseRefName !== 'main') throw new Error(`the pull request of ${branch} is on ${baseRefName}, not main`);
   return { nameWithOwner, branch, repositoryId: answered.id, open };
 }
 
@@ -1107,7 +1112,7 @@ function jobWriteUp(card, head, root, run) {
   // The review policy as board.mjs's waitsLine reads it: a Home job takes no setting-approved stand-in.
   const home = admittedHomeJob(worktree)?.home;
   const settings = readJobPolicy({ cwd: worktree, home });
-  const policy = { claudeReviewFallback: authorizedClaudeReviewFallback(settings), autoReviewFallback: home === undefined && authorizedAutoReviewFallback(settings) };
+  const policy = { greptile: settings.greptile, claudeReviewFallback: authorizedClaudeReviewFallback(settings), autoReviewFallback: home === undefined && authorizedAutoReviewFallback(settings) };
   return { saved: /** @type {[string, string]} */ (['the saved write-up', savedWriteUp(card, worktree, head)]), policy };
 }
 

@@ -32,7 +32,9 @@ session follows as a written rule:
 
 **A version held by `settings`.** Such a version is shown only once its draft pull request exists, because the owner
 approves one pull request at one head. Its decision card names the pull request, its full head and the base policy,
-which `approve-settings` needs and which the `covers` line of `prepare-approval` gives, as **Prepare the approval** below says. On the owner's yes the session
+which `approve-settings` needs and the session reads with
+`node --input-type=module -e "import {execFileSync} from 'node:child_process'; import {originRepository, settingsVerdict} from './scripts/lib/merge-evidence.mjs'; const run = (command) => (args) => execFileSync(command, args, {encoding: 'utf8'}); const git = run('git'); console.log(JSON.stringify(settingsVerdict({git, head: process.argv[1], repository: originRepository({git, exec: run('gh')})})))" <head>`,
+which prints `{"change":"held","policy":"<64 hex>"}` and nothing of the settings file. On the owner's yes the session
 runs `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` with those values, and the
 owner approves the command at the runtime's permission prompt; the session then judges the pull request again before
 ready and merges with `--match-head-commit <head>`, as [Deliver](deliver.md) says. A fixed head or a moved policy is
@@ -98,9 +100,9 @@ the head.
   panel refuses a job's own pick with `a Herdr job never approves its own testing gaps: the owner does`; Chief and the
   job never answer it. For an enrolled project under a Home, the coordinator adds `--project=<name> --clone=<path>`, as
   [herdr-home.md](herdr-home.md) gives.
-- **The settings approval.** The job reads the policy from the `settings` verdict of its pinned head with the invocation
-  under **A version held by `settings`** above. The owner's pick in the Queue panel records the approval with no
-  permission prompt and then answers the job. Through the coordinator, on the owner's own message,
+- **The settings approval.** The job reads the policy from the `covers` line `prepare-approval` prints, as **Prepare the
+  approval** says. The owner's pick in the Queue panel records the approval with no permission prompt and then answers
+  the job. Through the coordinator, on the owner's own message,
   `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` runs first with the values of
   the question he answered, never of the current draft, and he allows it at the runtime's permission prompt in the
   coordinator's pane; the relay, which records nothing itself, follows only after exit 0. For an enrolled project under a

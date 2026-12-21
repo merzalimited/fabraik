@@ -950,8 +950,8 @@ const settingsPolicy = (repository, { settings, classifier }) =>
 
 // The settings verdict of `head` in `repository`: its raw change, as judgeSettingsChange gives it against fetched main
 // or `baseline`, and the policy an owner's approval of it must name, null where nothing changed. A Home's settings
-// command passes `judge`, its own copy of the classifier, for an enrolled project, so that none of the project's code
-// runs; the policy still names main's classifier. No caller that decides a merge or records an approval passes it: where
+// command and its owner queue's prepare-approval read pass `judge`, the Home's own copy of the classifier, for an
+// enrolled project, so that none of the project's code runs; the policy still names main's classifier. No caller that decides a merge or records an approval passes it: where
 // the Home's release and the project's judge a change differently, the merge path still decides by main's copy, so the
 // difference can delay a merge and never let one through.
 /** @param {{ git: (args: string[]) => string, head: string, repository: { nameWithOwner: string }, baseline?: string, judge?: SettingsJudge }} input */
@@ -1298,8 +1298,9 @@ export function waitReasons(body, screenshots, source = SAVED_WRITE_UP) {
 // A fallback without a known delivery head is a historical candidate whose delivery eligibility is unproven.
 // `claudeReviewFallback` is the eligible setting from validated repository settings, and `autoReviewFallback` whether
 // they authorize a setting-approved stand-in, as authorizedAutoReviewFallback reads them; a Home job's caller passes false.
-// `deferralApproval` is the owner's approval deferralApprovalFor read for the head, which lifts only the deferral cause
-// and the disclosed Failed and Untested lines its fingerprint covers.
+// `deferralApproval` is the owner's approval deferralApprovalFor read for the head, or the one approvalReadiness proposes
+// for the body's own review, which lifts only the deferral cause and the disclosed Failed and Untested lines its
+// fingerprint covers. `settled` is whether the Review block settles under that approval and the fallback policy.
 /** @typedef {{ signOffFallback?: SignOffFallback, head?: string, beforeReady?: boolean, claudeReviewFallback?: ClaudeReviewFallback,
  *   autoReviewFallback?: boolean, deferralApproval?: { count: bigint, fingerprint: string } | null }} ReviewAssessment */
 /** @param {ReviewAssessment} options */
@@ -1341,7 +1342,7 @@ export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, opt
   if (notDone.join('\n').trim() !== 'Nothing') held.add('beyond-card');
   if (/^Review: tier=sign-off /m.test(text)) held.add('sign-off');
   if (undo.some((value) => value.startsWith('hard'))) held.add('hard-to-undo');
-  return { reasons: WAIT_REASONS.filter((reason) => held.has(reason)), reviewLine, fallback, greptileSkip, onScreen, reviewed, postReady,
+  return { reasons: WAIT_REASONS.filter((reason) => held.has(reason)), settled, reviewLine, fallback, greptileSkip, onScreen, reviewed, postReady,
     acceptedSignOffFallback, unprovenSignOffFallback: historical && acceptedSignOffFallback === true };
 }
 
@@ -1703,7 +1704,7 @@ const reviewTextOutsideBlock = (text, source) => {
 /**
  * The findings that keep the saved write-up `saved` and the published body `published`, each [source, text], from a
  * ready or merge of `head` (`stage` `ready` or `merge`) or from the owner's approval of them (`approval`). Pure: it
- * reads nothing itself, and a reader's throw on a body passes to the caller.
+ * reads nothing itself. At `ready` and `merge` a reader's throw on a body passes to the caller; at `approval` none does.
  *
  * At `ready` and `merge` it runs a Herdr job's publication checks in order and returns the first finding alone, its
  * detail the guard's refusal: both bodies name `head` as their reviewed commit, the published body carries a run-log
@@ -1713,14 +1714,18 @@ const reviewTextOutsideBlock = (text, source) => {
  * before it reads no status.
  *
  * At `approval` it returns every finding, saved body before published within each check: reviewed-commit, receipt,
- * review-unreadable (the assessor's throw), label-line, review-unsettled, review-layout, disclosure, body-drift,
- * run-before-merge and not-approvable for `kind` `deferral`, `testing-gaps` or `settings`, the last where
- * `settingsVerdict`, the settings verdict of `head`, is not a held change. `approval` is then the proposed approval
- * { count, fingerprint }, null for `settings`, `policy` the { claudeReviewFallback, autoReviewFallback } the job's review
- * policy authorizes, and the checks after review-unreadable read only the bodies the assessor could read.
+ * review-unreadable (the first throw of the assessor, then the review fingerprint), label-line, review-unsettled,
+ * review-layout (text outside the collapsed block, then a details block left open), disclosure, body-drift,
+ * run-before-merge (the sentinel without a matching pending record, then a record that has not passed without the
+ * sentinel) and not-approvable for `kind` `deferral`, `testing-gaps` or `settings`, the last where `settingsVerdict`,
+ * the settings verdict of `head`, is not a held change. Each body is judged as the owner's approval of its own review
+ * would settle it, so review-unsettled is the assessor's settlement under that approval and, for a body deferring
+ * nothing, also the plain review delivery's merge requires (zeroDeferredReview). `policy` is the review policy of the
+ * job, { greptile, claudeReviewFallback, autoReviewFallback }, and the checks after review-unreadable read only the
+ * bodies both readers could read.
  * @param {{ stage: 'ready' | 'merge' | 'approval', head: string, saved: [string, string], published: [string, string],
- *   policy?: { claudeReviewFallback?: ClaudeReviewFallback, autoReviewFallback?: boolean }, kind?: 'deferral' | 'testing-gaps' | 'settings',
- *   approval: ProposedApproval | null | (() => ProposedApproval | null), staleApproval?: () => { count: bigint } | null,
+ *   policy?: { greptile?: boolean, claudeReviewFallback?: ClaudeReviewFallback, autoReviewFallback?: boolean }, kind?: 'deferral' | 'testing-gaps' | 'settings',
+ *   approval?: () => ProposedApproval | null, staleApproval?: () => { count: bigint } | null,
  *   settingsVerdict?: { change: 'none' | 'clear' | 'held', policy: string | null } }} inputs
  * @returns {ReadinessFinding[]}
  */
@@ -1734,33 +1739,59 @@ export function approvalReadiness({ stage, head, saved, published, policy = {}, 
   const findings = [];
   const add = (reason, detail) => findings.push({ reason, detail });
   for (const [source, text] of bodies) {
-    const lapse = reviewLapse(source, reviewedCommit(readable(text), source), head);
+    // A section the reader cannot read is left to the assessor, which names it as review-unreadable.
+    let reviewed;
+    try {
+      reviewed = reviewedCommit(readable(text), source);
+    } catch {
+      continue;
+    }
+    const lapse = reviewLapse(source, reviewed, head);
     if (lapse) add('reviewed-commit', lapse);
   }
   for (const [source, text] of bodies) {
     if (!hasPublishedReceipt(readable(text))) add('receipt', `publishes nothing: ${source} carries no run-log receipt`);
   }
-  const assessed = bodies.map(([source, text]) => {
+  const { greptile, claudeReviewFallback, autoReviewFallback } = policy;
+  const signOffFallback = greptile === undefined ? undefined : { greptile, head };
+  const reads = bodies.map(([source, text]) => {
+    /** @type {string | undefined} */
+    let fingerprint;
+    let unreadable;
     try {
-      return assessReviewBody(text, [], source, { head, beforeReady: true, deferralApproval: /** @type {ProposedApproval | null} */ (approval) });
+      fingerprint = reviewFingerprint(text, source);
+    } catch (error) {
+      unreadable = error;
+    }
+    try {
+      const own = fingerprint === undefined ? null : { count: deferredFindings(readable(text), source), fingerprint };
+      const assessed = assessReviewBody(text, [], source, { signOffFallback, head, beforeReady: true, claudeReviewFallback, autoReviewFallback, deferralApproval: own });
+      if (unreadable !== undefined) throw unreadable;
+      return { assessed, fingerprint };
     } catch (error) {
       add('review-unreadable', /** @type {Error} */ (error).message);
       return undefined;
     }
   });
-  const read = bodies.filter((_, at) => assessed[at] !== undefined);
+  const read = bodies.filter((_, at) => reads[at] !== undefined);
   for (const [source, text] of read) {
     const conflict = labelLineConflict(text, source);
     if (conflict !== undefined) add('label-line', conflict);
   }
-  for (const [source, text] of read) {
-    if (!reviewSettled(readable(text), source, undefined, policy.claudeReviewFallback, policy.autoReviewFallback, true).settled) {
+  bodies.forEach(([source, text], at) => {
+    const settled = reads[at]?.assessed.settled;
+    if (settled === false || (settled && deferredFindings(readable(text), source) === 0n && !zeroDeferredReview(text, source))) {
       add('review-unsettled', `${source} has a Review block that is unreadable, unbalanced or unsettled`);
     }
-  }
+  });
   for (const [source, text] of read) {
     if (reviewTextOutsideBlock(text, source)) {
       add('review-layout', `${source} has text after the first <details> of its ## Review section outside a collapsed block: move it inside the block`);
+    }
+  }
+  for (const [source, text] of read) {
+    if (detailsDepth((sectionLines(readable(text), 'Review', source) ?? []).join('\n')) > 0) {
+      add('review-layout', `${source} leaves a <details> block of its ## Review section unclosed: close it`);
     }
   }
   for (const [source, text] of read) {
@@ -1768,20 +1799,27 @@ export function approvalReadiness({ stage, head, saved, published, policy = {}, 
       add('disclosure', `${source} leaves its Failed or Untested line blank`);
     }
   }
-  const [[savedSource, savedText], [publishedSource, publishedText]] = bodies;
-  if (read.length === 2 && reviewFingerprint(savedText, savedSource) !== reviewFingerprint(publishedText, publishedSource)) {
+  const [[savedSource], [publishedSource]] = bodies;
+  if (read.length === 2 && reads[0]?.fingerprint !== reads[1]?.fingerprint) {
     add('body-drift', `${savedSource} and ${publishedSource} differ in their Review or disclosed Failed and Untested lines: publish the saved write-up again`);
   }
   // A pending record lets the approval be asked on the draft before Ready, where the declared check settles; merge
   // still refuses any sentinel.
+  const sentinel = (text) => RUN_BEFORE_MERGE_SENTINEL.test(readable(text));
   const unmatched = bodies.find(([, text], at) => {
-    if (assessed[at] === undefined || !RUN_BEFORE_MERGE_SENTINEL.test(readable(text))) return false;
-    const postReady = assessed[at].postReady;
-    return postReady?.status !== 'pending' || assessed[1 - at]?.postReady?.record !== postReady.record;
+    if (reads[at] === undefined || !sentinel(text)) return false;
+    const postReady = reads[at].assessed.postReady;
+    return postReady?.status !== 'pending' || reads[1 - at]?.assessed.postReady?.record !== postReady.record;
   });
   if (unmatched !== undefined) {
     add('run-before-merge', `${unmatched[0]} reads Untested: run-before-merge without one valid pending Run-before-merge record matching the other body under ## Evidence`);
   }
+  bodies.forEach(([source, text], at) => {
+    const postReady = reads[at]?.assessed.postReady;
+    if (reads[at] !== undefined && !sentinel(text) && postReady !== undefined && postReady?.status !== 'passed') {
+      add('run-before-merge', `${source} carries a Run-before-merge record that has not passed while its Untested line does not read run-before-merge`);
+    }
+  });
   for (const [source, text] of read) {
     if (kind === 'testing-gaps') {
       if (!testingGapsEligible(text, source)) {
