@@ -358,7 +358,7 @@ test('an unreadable, readerless or incompatible repository is reported, adds no 
     'broken: the queue reader failed: owner-queue: board exploded',
     'broken: queue reader raw failure: Command failed: node scripts/owner-queue.mjs owner-queue: board exploded',
     `garbled: the queue reader failed: ${parseMessage('queue reader crashed')}`,
-    "newer: on release v9.0.0, newer than this panel's release v1.0.0: rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know; its items are not shown",
+    "newer: reports release v9.0.0, newer than this panel's release v1.0.0: confirm it with the Herdr add-on's check, then rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know; its items are not shown",
     'partial: details could not be read: card 4: comments unavailable',
   ]);
   const good = join(root, 'good');
@@ -400,7 +400,7 @@ test('an unreadable, readerless or incompatible repository is reported, adds no 
     {
       repository: join(root, 'newer'),
       folder: realpathSync(join(root, 'newer')),
-      unreadable: "on release v9.0.0, newer than this panel's release v1.0.0: rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know; its items are not shown",
+      unreadable: "reports release v9.0.0, newer than this panel's release v1.0.0: confirm it with the Herdr add-on's check, then rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know; its items are not shown",
       merged: null,
     },
     {
@@ -866,7 +866,7 @@ test('a cache too large to show is replaced by a problem', async (t) => {
 test('ANTI-REGRESSION: a repository on a newer release than the panel is reported with both releases and the setup remedy', async (t) => {
   const root = temporaryFolder(t, 'herdr-queue-repos-');
   const item = { card: 7, title: 'n7', category: 'merge', decisionCard: 'Ship it.', visual: 'none' };
-  const warning = (name, release, panel) => `${name}: on release ${release}, newer than this panel's release ${panel}: rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know`;
+  const warning = (name, release, panel, checkout = "this repository's root checkout") => `${name}: reports release ${release}, newer than this panel's release ${panel}: confirm it with the Herdr add-on's check, then rerun the Herdr add-on's setup at ${checkout} to refresh the panel; until then the panel refuses any approval option it does not know`;
   const rows = [
     { panel: 'v1.0.0', release: 'v1.1.0', warns: true },
     { panel: 'v1.9.0', release: 'v1.10.0', warns: true },
@@ -894,6 +894,16 @@ test('ANTI-REGRESSION: a repository on a newer release than the panel is reporte
     runRoster: () => structuredClone(route.roster),
   });
   assert.deepEqual(cache().problems, [warning('home', 'v1.1.0', 'v1.0.0')]);
+
+  // An enrolled clone, read through its Home, is refreshed at its Home's root checkout.
+  const enrolled = homeRoute(t);
+  const read = releasedHome(t, [enrolled.homeRepository]);
+  await refresh({
+    home: read.home,
+    runCollector: (repository, via) => (via?.name === ENROLLED ? { ...enrolled.documents.enrolled, release: 'v1.1.0' } : enrolled.runCollector(repository, via)),
+    runRoster: () => structuredClone(enrolled.roster),
+  });
+  assert.deepEqual(read.cache().problems, [warning(ENROLLED, 'v1.1.0', 'v1.0.0', "its Home's root checkout")]);
 });
 
 // new behaviour: a release the panel cannot read as a short release tag is never shown, only reported in fixed words.
@@ -910,6 +920,20 @@ test('a repository whose release is missing, not a release tag or over 64 charac
       assert.ok(!problems.join('\n').includes(shown), `${JSON.stringify(release)} is never shown`);
     }
   }
+
+  // A release with no usable string form never breaks the refresh: the other repository is still read.
+  const root = temporaryFolder(t, 'herdr-queue-repos-');
+  const [first, second] = ['first', 'second'].map((name) => join(root, name));
+  for (const folder of [first, second]) mkdirSync(folder);
+  const item = { card: 7, title: 'n7', category: 'merge', decisionCard: 'Ship it.', visual: 'none' };
+  const { home, cache } = releasedHome(t, [first, second]);
+  await refresh({
+    home,
+    runCollector: (repository) => collectorDocument(repository === first ? { release: JSON.parse('{"toString":null}'), items: [item] } : { items: [item] }),
+    terminals: NO_TERMINALS,
+  });
+  assert.deepEqual(cache().problems, ['first: its release is missing or is not a release tag, so the panel cannot tell whether it is newer than its own v1.0.0']);
+  assert.deepEqual(cache().items.map((shown) => shown.key), [`${first}#7`, `${second}#7`]);
 });
 
 // The cache's `fetchedAt` is the oldest fetch time among the repositories whose collector document was read and
@@ -19923,6 +19947,12 @@ test('ANTI-REGRESSION: answer-menu refuses an option it does not know on a quest
     const picked = askApproval(fx, multi);
     rows.push([`a multi-select newer-format line, picks of ${name}`, picked,
       { record: { format: 1, askId: picked.id, by: 'panel', answers: { [multi.question]: { choices } } } }, false]);
+  }
+
+  // A name every object inherits is no more a known option than any other unknown label.
+  for (const inherited of ['toString', 'constructor']) {
+    const offered = approvalQuestion('deferral', newerLine, { options: [inherited, 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) });
+    rows.push([`a newer-format line, a panel pick of the inherited name ${inherited}`, askApproval(fx, offered), { label: inherited }, false]);
   }
 
   const actual = {};

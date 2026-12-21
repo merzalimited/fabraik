@@ -2534,6 +2534,63 @@ test('ANTI-REGRESSION: herdr-check reports the panel not done with the herdr-set
   result = await checkAt(home, clone, home.env);
   assert.deepEqual(result.lines, ['core: done', `panel: not done (${clone} records release v0.23.1, but its Home ${home.repository} records v0.23.3); adopt one release in both, then run ${setupCommand(fabraik, home.repository)}`, 'coordinator: done', 'notifications: on', 'startup: done']);
   assert.equal(result.status, 1);
+
+  // The check of the clone in a fresh Home whose panel is on `panel`; `cloneRelease` and `homeRelease` are what each records.
+  const enrolledCheck = async (panel, cloneRelease, homeRelease) => {
+    const fresh = enrolledFixture(t);
+    mkdirSync(fresh.f.wants, { recursive: true });
+    writeFileSync(join(fresh.f.unitFolder, 'home-coordinator.service'), homeUnitBytes(fresh.f));
+    writeFileSync(join(fresh.f.wants, 'home-coordinator.service'), '');
+    panelRecord(fresh.f, { release: panel });
+    adopt(fresh.clone, cloneRelease);
+    adopt(fresh.f.repository, homeRelease);
+    const read = await checkAt(fresh.f, fresh.clone, fresh.f.env);
+    const panelLine = (line) => ['core: done', line, 'coordinator: done', 'notifications: on', 'startup: done'];
+    return { ...fresh, ...read, panelLine };
+  };
+
+  await t.test('a clone that records no release does not hide a newer release its Home records', async () => {
+    const row = await enrolledCheck(receiptOf('v0.23.1'), null, receiptOf('v0.23.3'));
+    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v0.23.1, but ${row.f.repository} records v0.23.3); run ${setupCommand(row.fabraik, row.f.repository)}`));
+    assert.equal(row.status, 1);
+  });
+
+  await t.test('a Home that records no release does not hide a newer release its clone records', async () => {
+    const row = await enrolledCheck(receiptOf('v0.23.1'), receiptOf('v0.23.3'), null);
+    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v0.23.1, but ${row.clone} records v0.23.3); adopt v0.23.3 in ${row.f.repository}, then run ${setupCommand(row.fabraik, row.f.repository)}`));
+    assert.equal(row.status, 1);
+  });
+
+  await t.test('a clone and its Home that record the same tag with another id, asset or digest are in step, and the panel is judged against the Home', async () => {
+    const home = receiptOf('v0.23.3');
+    for (const change of [{ id: 11 }, { assetId: 101 }, { digest: `sha256:${sha256('other')}` }]) {
+      const row = await enrolledCheck(home, { ...home, ...change }, home);
+      assert.deepEqual(row.lines, row.panelLine('panel: done'), JSON.stringify(change));
+      assert.equal(row.status, 0, JSON.stringify(change));
+    }
+  });
+
+  await t.test('a repository whose receipt for the panel\'s tag is another release is not done until setup refreshes the panel', async () => {
+    const { f, others } = staleFixture(t);
+    const fabraik = distribution(f);
+    f.spaces = [space('s1', f.repository, [SHELL_TAB, COORDINATOR_TAB])];
+    // The panel is on v0.23.3 as release 10; the repository records v0.23.3 as release 11, which `exec` serves.
+    panelRecord(f, { release: receiptOf('v0.23.3') });
+    const served = { tag: 'v0.23.3', id: 11, assetId: 100 };
+    const { digest, exec: serve } = panelReleaseExec(served, { panel: REFRESHED_PANEL });
+    const adopted = { ...served, digest };
+    adopt(f.repository, adopted);
+    const before = await check(f);
+    assert.deepEqual(before.lines, ['core: done', `panel: not done (the panel's release record differs from the release ${f.repository} records for v0.23.3); run ${setupCommand(fabraik, f.repository)}`, 'coordinator: done', 'notifications: on']);
+    assert.equal(before.status, 1);
+
+    const result = await setup(f, { exec: serve });
+    assert.equal(result.status, 0, result.output);
+    assertRefreshed(f, others, adopted);
+    const after = await check(f);
+    assert.deepEqual(after.lines, ['core: done', 'panel: done', 'coordinator: done', 'notifications: on']);
+    assert.equal(after.status, 0);
+  });
 });
 
 test('herdr-check reports the panel unavailable where the repository\'s or its Home\'s release record cannot be read, naming a fixed cause', async (t) => {
@@ -2621,9 +2678,21 @@ test('ANTI-REGRESSION: herdr-setup refreshes a listed panel to the repository\'s
   const after = await check(f);
   assert.deepEqual(after.lines, ['core: done', 'panel: done', 'coordinator: done', 'notifications: on']);
   assert.equal(after.status, 0);
+
+  // A receipt the repository adopts that is not the verified release the panel would be refreshed to refuses the refresh.
+  for (const change of [{ id: 24 }, { digest: `sha256:${sha256('other')}` }]) {
+    const stale = staleFixture(t);
+    adopt(stale.f.repository, { ...stale.receipt, ...change });
+    const before = snapshot(stale.f.record);
+    const refused = await setup(stale.f, { exec: stale.exec });
+    assert.equal(refused.status, 1, `${JSON.stringify(change)}: ${refused.output}`);
+    assert.ok(refused.output.includes('the installed release receipt differs from the verified release metadata'), refused.output);
+    assertUnchanged(stale.f, before);
+    for (const [name, data] of Object.entries(PANEL_FILES)) assert.equal(readFileSync(join(stale.f.home, 'mods', 'fabraik-queue', name), 'utf8'), data, `${JSON.stringify(change)}: ${name}`);
+  }
 });
 
-test('herdr-setup refuses, changing nothing, an older repository, a clone and Home that disagree, a clone whose Home owns machine setup, and a panel record that changed after setup read it', async (t) => {
+test('herdr-setup refuses, changing nothing, an older repository, a clone whose Home owns machine setup, and a panel record that changed after setup read it', async (t) => {
   // Exit 1 with no release fetched, the panel files and record as they were, no coordinator opened, no Coordinator
   // tab and no startup entry created.
   const refusedUnchanged = async (f, target, env, label) => {
@@ -2648,12 +2717,6 @@ test('herdr-setup refuses, changing nothing, an older repository, a clone and Ho
   panelRecord(older, { release: receiptOf('v0.23.3'), repositories: [...OTHER_REPOSITORIES, older.repository] });
   adopt(older.repository, receiptOf('v0.23.1'));
   await refusedUnchanged(older, older.repository, { HERDR_APP_HOME: older.home }, 'older repository');
-
-  const disagree = enrolledFixture(t);
-  adopt(disagree.clone, receiptOf('v0.23.1'));
-  adopt(disagree.f.repository, receiptOf('v0.23.3'));
-  await refusedUnchanged(disagree.f, disagree.clone, disagree.f.env, 'clone and Home disagree');
-  assert.deepEqual(systemctlChanges(disagree.f), [], 'clone and Home disagree: a startup entry was changed');
 
   const { f: home, clone, fabraik } = enrolledFixture(t);
   const routed = await refusedUnchanged(home, clone, home.env, 'enrolled clone');
