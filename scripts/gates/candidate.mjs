@@ -142,7 +142,7 @@ function testCommand(name, committed, args) {
   } catch (error) {
     throw new Refusal(/** @type {Error} */ (error).message, { cause: error });
   }
-  const pattern = TEST_COMMAND.exec(committed)?.[1];
+  const pattern = typeof committed === 'string' ? TEST_COMMAND.exec(committed)?.[1] : undefined;
   if (pattern === undefined) throw new Refusal(`tree:${name} must read node --test --test-concurrency=2 "<pattern>" for candidate to set its test workers`);
   const override = process.env.FABRAIK_TEST_CONCURRENCY;
   console.error(`candidate: tree:${name} runs up to ${workers} test files at once (${override === undefined ? `${processors} logical processors` : `FABRAIK_TEST_CONCURRENCY=${override}`})`);
