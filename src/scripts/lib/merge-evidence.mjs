@@ -1688,6 +1688,19 @@ const detailsDepth = (text) => {
   return depth;
 };
 
+// The closing tags `text` holds with no details block open, each stray and leaving the depth at zero, and the depth of
+// the blocks it leaves unclosed, its tags read in order as activeDetailsTags reads them.
+const detailsBalance = (text) => {
+  let depth = 0;
+  let stray = 0;
+  for (const closing of activeDetailsTags(text)) {
+    if (!closing) depth += 1;
+    else if (depth > 0) depth -= 1;
+    else stray += 1;
+  }
+  return { stray, depth };
+};
+
 // Whether the write-up's Review section holds a non-empty line after its first `<details>` line that is outside any
 // details block and opens none, so the review shows text no collapsed block holds.
 const reviewTextOutsideBlock = (text, source) => {
@@ -1715,10 +1728,12 @@ const reviewTextOutsideBlock = (text, source) => {
  *
  * At `approval` it returns every finding, saved body before published within each check: reviewed-commit, receipt,
  * review-unreadable (the first throw of the assessor, then the review fingerprint), label-line, review-unsettled,
- * review-layout (text outside the collapsed block, then a details block left open), disclosure, body-drift,
- * run-before-merge (the sentinel without a matching pending record, then a record that has not passed without the
- * sentinel) and not-approvable for `kind` `deferral`, `testing-gaps` or `settings`, the last where `settingsVerdict`,
- * the settings verdict of `head`, is not a held change. Each body is judged as the owner's approval of its own review
+ * review-layout (text outside the collapsed block, then a stray closing details tag, then a details block left open),
+ * disclosure, body-drift, run-before-merge (the sentinel without a matching pending record, then a record that has not
+ * passed without the sentinel, then records the two bodies carry differently where neither reads the sentinel) and
+ * not-approvable for `kind` `deferral`, `testing-gaps` or `settings`, the last where a body deferring nothing
+ * discloses lines testingGapsEligible refuses and where `settingsVerdict`, the settings verdict of `head`, is not a held
+ * change. Each body is judged as the owner's approval of its own review
  * would settle it, so review-unsettled is the assessor's settlement under that approval and, for a body deferring
  * nothing, also the plain review delivery's merge requires (zeroDeferredReview). `policy` is the review policy of the
  * job, { greptile, claudeReviewFallback, autoReviewFallback }, and the checks after review-unreadable read only the
@@ -1789,10 +1804,12 @@ export function approvalReadiness({ stage, head, saved, published, policy = {}, 
       add('review-layout', `${source} has text after the first <details> of its ## Review section outside a collapsed block: move it inside the block`);
     }
   }
-  for (const [source, text] of read) {
-    if (detailsDepth((sectionLines(readable(text), 'Review', source) ?? []).join('\n')) > 0) {
-      add('review-layout', `${source} leaves a <details> block of its ## Review section unclosed: close it`);
-    }
+  const balances = read.map(([source, text]) => ({ source, ...detailsBalance((sectionLines(readable(text), 'Review', source) ?? []).join('\n')) }));
+  for (const { source, stray } of balances) {
+    if (stray > 0) add('review-layout', `${source} closes a <details> block of its ## Review section that it never opened: remove the stray </details>`);
+  }
+  for (const { source, depth } of balances) {
+    if (depth > 0) add('review-layout', `${source} leaves a <details> block of its ## Review section unclosed: close it`);
   }
   for (const [source, text] of read) {
     if ([...readable(text).matchAll(/^(?:Failed|Untested):[ \t]*(.*?)[ \t]*$/gm)].some(([, value]) => blankValue(value))) {
@@ -1820,6 +1837,11 @@ export function approvalReadiness({ stage, head, saved, published, policy = {}, 
       add('run-before-merge', `${source} carries a Run-before-merge record that has not passed while its Untested line does not read run-before-merge`);
     }
   });
+  // Merge holds records that differ between the bodies, as pullReviewHolds compares them before merge.
+  if (read.length === 2 && !bodies.some(([, text]) => sentinel(text))
+    && reads[0]?.assessed.postReady?.record !== reads[1]?.assessed.postReady?.record) {
+    add('run-before-merge', `${savedSource} and ${publishedSource} carry different Run-before-merge records: publish the saved write-up again`);
+  }
   for (const [source, text] of read) {
     if (kind === 'testing-gaps') {
       if (!testingGapsEligible(text, source)) {
@@ -1829,6 +1851,11 @@ export function approvalReadiness({ stage, head, saved, published, policy = {}, 
       const deferred = balancedDeferred(text, source);
       if (deferred === null) add('not-approvable', `${source} has no review line that balances`);
       else if (deferred === 0n) add('not-approvable', `${source} defers no finding`);
+    } else if (kind === 'settings') {
+      // Merging a body that defers nothing and discloses a line needs an approval of testing gaps.
+      if (deferredFindings(readable(text), source) === 0n && disclosedLines(text, source).length > 0 && !testingGapsEligible(text, source)) {
+        add('not-approvable', `${source} discloses Failed or Untested lines that no approval of testing gaps can cover`);
+      }
     }
   }
   if (kind === 'settings' && settingsVerdict?.change !== 'held') {
