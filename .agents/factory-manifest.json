@@ -1905,7 +1905,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "799785c2af6488c8e262db8630ac31a34744b8be7a84f2d5ba2981640d01e83c"
+      "sha256": "30e834f27f24a676f1df64e7f8c870085672842330bb781108f9ff45ca572f43"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

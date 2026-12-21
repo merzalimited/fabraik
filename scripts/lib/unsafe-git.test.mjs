@@ -2109,10 +2109,11 @@ test('ANTI-REGRESSION: a run or Herdr job marks ready and merges nothing while i
 });
 
 // new behaviour: card #541. Under either Herdr mark, a ready of the draft and the pinned merge refuse a pull request,
-// read from the pinned snapshot, that is closed, on a base other than main, from a branch other than job/7 or from
-// another repository, or that carries an auto-merge request or a merge-queue entry, after every existing check; the
-// unchanged pull request is admitted. Oracle: the plan's fixed refusal sentences and merge-on-evidence.md's requirement
-// of an open pull request from job/<card> into main with an empty merge queue and auto-merge off.
+// read from the pinned snapshot, that is closed, on a base other than main, from a branch other than job/7, or whose
+// head repository is not origin (another id, or none), or that carries an auto-merge request or a merge-queue entry,
+// after every existing check; the unchanged pull request is admitted. Oracle: the plan's fixed refusal sentences and
+// merge-on-evidence.md's requirement of an open pull request from job/<card> into main with an empty merge queue and
+// auto-merge off.
 test('ANTI-REGRESSION: a Herdr ready or merge refuses a pinned pull request that is not open from job/<card> of origin into main or carries an auto-merge request or merge-queue entry', () => {
   const QUEUED = `${PRE_APPROVED}acts only on a pull request with no auto-merge request or merge-queue entry: #12 has one; disable it first`;
   const FOREIGN = `${PRE_APPROVED}acts only on an open pull request from job/7 of origin into main: #12 is not one`;
@@ -2124,6 +2125,8 @@ test('ANTI-REGRESSION: a Herdr ready or merge refuses a pinned pull request that
     ['a base other than main', { baseRefName: 'release' }, FOREIGN],
     ['another job branch', { headRefName: 'job/8' }, FOREIGN],
     ['a cross-repository pull request', { isCrossRepository: true }, FOREIGN],
+    ['a head repository other than origin', { headRepository: { id: 'R_other' } }, FOREIGN],
+    ['no head repository', { headRepository: null }, FOREIGN],
   ]);
   const actual = {};
   const expected = {};
