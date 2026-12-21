@@ -2570,6 +2570,24 @@ test('ANTI-REGRESSION: herdr-check reports the panel not done with the herdr-set
     }
   });
 
+  await t.test('an older clone whose Home records no release is told to adopt the panel\'s release in both', async () => {
+    const row = await enrolledCheck(receiptOf('v0.23.3'), receiptOf('v0.23.1'), null);
+    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v0.23.3, but ${row.clone} records the older v0.23.1); adopt v0.23.3 in ${row.clone} and ${row.f.repository}, then run ${setupCommand(row.fabraik, row.f.repository)}`));
+    assert.equal(row.status, 1);
+  });
+
+  await t.test('a clone that records no release while its Home matches the panel is done with the release not compared', async () => {
+    const row = await enrolledCheck(receiptOf('v0.23.3'), null, receiptOf('v0.23.3'));
+    assert.deepEqual(row.lines, row.panelLine(`panel: done, release not compared (${row.clone} records no release; the update guide's first step says how a release is recorded)`));
+    assert.equal(row.status, 0);
+  });
+
+  await t.test('a clone that matches the panel while its Home records no release is done with the release not compared', async () => {
+    const row = await enrolledCheck(receiptOf('v0.23.3'), receiptOf('v0.23.3'), null);
+    assert.deepEqual(row.lines, row.panelLine(`panel: done, release not compared (${row.f.repository} records no release; the update guide's first step says how a release is recorded)`));
+    assert.equal(row.status, 0);
+  });
+
   await t.test('a repository whose receipt for the panel\'s tag is another release is not done until setup refreshes the panel', async () => {
     const { f, others } = staleFixture(t);
     const fabraik = distribution(f);
