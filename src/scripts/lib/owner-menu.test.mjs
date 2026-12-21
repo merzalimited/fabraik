@@ -954,8 +954,8 @@ function approvalJourney(t) {
   writeFileSync(join(home, '.claude', 'worklog', 'enrolled', `job_${CARD}-review-${head}`, 'body.md'), `${journeyBody(head, JOURNEY_SECTION)}\n\n`);
   const tests = { recursive: true, filter: (source) => !source.endsWith('.test.mjs') };
   cpSync(join(ROOT, 'scripts'), join(home, 'scripts'), tests);
-  // The board configuration those scripts load reads the card kinds beside them.
-  cpSync(join(ROOT, '.agents', 'card-kinds.json'), join(home, '.agents', 'card-kinds.json'));
+  // The board configuration those scripts load reads the card kinds beside them, where the tree has the file.
+  if (existsSync(join(ROOT, '.agents', 'card-kinds.json'))) cpSync(join(ROOT, '.agents', 'card-kinds.json'), join(home, '.agents', 'card-kinds.json'));
   const pinned = join(home, '.git', 'fabraik-workflow', realGit(home, 'rev-parse', 'HEAD'));
   const hook = join(pinned, '.claude', 'hooks', 'owner-menu.mjs');
   mkdirSync(dirname(hook), { recursive: true });
