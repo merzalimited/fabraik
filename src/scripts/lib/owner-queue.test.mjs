@@ -3075,6 +3075,7 @@ test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval
   const PASSED = 'Passed: focused tests and Windows comparison.';
   const PASSED_RECORD = `Run-before-merge: Windows comparison | passed | ${HEAD} | https://github.com/example/project/actions/runs/123`;
   const OTHER_URL = 'https://github.com/other-owner/other-repo/pull/913';
+  const UNPARSED_HOST_URL = `https://256.256.256.256/${BOARD_SLUG}/pull/913`;
   const QUEUED = 'owner-queue: acts only on a pull request with no auto-merge request or merge-queue entry: #913 has one; disable it first';
 
   // Each row: its label, the command, the fixture, and the exit code, the number of status writes and the stderr lines.
@@ -3113,6 +3114,9 @@ test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval
       errors: ['owner-queue: the saved write-up and the pull request body of job/7 carry different Run-before-merge records: publish the saved write-up again'] },
     { row: 'a pull request whose URL names another repository', args: [...approve().slice(0, -1), `--pull=${OTHER_URL}`],
       fixture: { body: bodyOf(), delivery: { url: OTHER_URL } }, code: 1, writes: 0, errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    // Card #541 review repair pass 3: a pull request whose URL host no URL parser accepts, given as `--pull` too.
+    { row: 'a pull request whose URL host no URL parser accepts', args: [...approve().slice(0, -1), `--pull=${UNPARSED_HOST_URL}`],
+      fixture: { body: bodyOf(), delivery: { url: UNPARSED_HOST_URL } }, code: 1, writes: 0, errors: ['owner-queue: the pull request of job/7 is malformed'] },
   ];
   const actual = {};
   const expected = {};
@@ -3195,6 +3199,11 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
   const BOTH_PASSED = 'Passed: focused tests, Windows comparison and macOS comparison.';
   const FALLBACK_FAILED_BODY = bodyOf({ section: FALLBACK_SECTION, head: greptileOff.HEAD, failed: 'Failed: the Windows comparison failed' });
   const TWO_EVIDENCE_BODY = bodyOf().replace('\n## Not done', '\n## Evidence\n\nNo visual change.\n\n## Not done');
+  // Card #541 review repair pass 3 fixtures. A pull request URL on a host no URL parser accepts, one on a GitHub
+  // Enterprise host, and a held settings body deferring nothing that discloses one Failed line testingGapsEligible accepts.
+  const UNPARSED_HOST_URL = `https://256.256.256.256/${BOARD_SLUG}/pull/913`;
+  const ENTERPRISE_URL = `https://gh.example.test/${BOARD_SLUG}/pull/913`;
+  const GAPS_SETTINGS_BODY = bodyOf({ section: SETTLED_SECTION, head: settings.HEAD, passed: 'Passed: focused tests.', failed: FAILED });
   const prepare = (kind) => ['prepare-approval', '--card=7', `--kind=${kind}`];
   const deferralStatus = { context: 'fabraik/owner-deferral', state: 'success', description: `Owner approved 1 deferred finding at review ${fingerprintOf(SECTION)}`, target_url: PULL_URL };
   const gapsStatus = { context: 'fabraik/owner-deferral', state: 'success', description: `Owner accepted disclosed testing gaps at review ${fingerprintOf(SETTLED_SECTION, [FAILED, UNTESTED])}`, target_url: PULL_URL };
@@ -3296,7 +3305,7 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
     { row: 'both bodies with a stray closing details tag and every block closed', kind: 'deferral', fixture: { body: bodyOf({ section: STRAY_CLOSED_SECTION }) },
       code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
         causeOf('review-layout', `${source} closes a <details> block of its ## Review section that it never opened: remove the stray </details>`)) } },
-    // R8: publicationFinding's beforeMerge comparison of the two bodies' records (merge-evidence.mjs:1480).
+    // R8: pullReviewHolds's before-merge comparison of the two bodies' records (merge-evidence.mjs:1480).
     { row: 'a saved passed Run-before-merge record the published body drops', kind: 'deferral',
       fixture: { body: bodyOf({ passed: BOTH_PASSED }), saved: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('Windows comparison')] }) },
       code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
@@ -3305,8 +3314,8 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
       fixture: { body: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('macOS comparison')] }), saved: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('Windows comparison')] }) },
       code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [
         causeOf('run-before-merge', `${SAVED} and ${PUBLISHED} carry different Run-before-merge records: publish the saved write-up again`)] } },
-    // R9: publicationFinding's merge-stage disclosure branch needs an approval of testing gaps for this body
-    // (merge-evidence.mjs:1879), which testingGapsEligible refuses for any fallback declaration (merge-evidence.mjs:1145).
+    // R9: publicationFinding's merge-stage disclosure branch needs an approval of testing gaps for this body, which
+    // testingGapsEligible refuses for any fallback declaration.
     { row: 'a sign-off settings change under the fallback whose bodies disclose a failure', harness: greptileOff, kind: 'settings', fixture: { body: FALLBACK_FAILED_BODY },
       code: 4, keys: REPAIR, fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'settings', head: greptileOff.HEAD, causes: [SAVED, PUBLISHED].map((source) =>
         causeOf('not-approvable', `${source} discloses Failed or Untested lines that no approval of testing gaps can cover`)) } },
@@ -3314,6 +3323,16 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
     { row: 'both bodies with two Evidence sections', kind: 'deferral', fixture: { body: TWO_EVIDENCE_BODY }, code: 4, keys: REPAIR,
       fields: { format: 1, verdict: 'repair-required', card: 7, kind: 'deferral', head: HEAD, causes: [SAVED, PUBLISHED].map((source) =>
         causeOf('review-unreadable', `${source} has more than one Evidence section`)) } },
+    // Card #541 review repair pass 3. T1c: a project that is not enrolled keeps a GitHub Enterprise host. T2: the same
+    // passed Run-before-merge record in both bodies stays approvable. T3: a held settings change whose bodies defer
+    // nothing and disclose gaps an approval of testing gaps can cover stays approvable.
+    { row: 'a pull request on a GitHub Enterprise host', kind: 'deferral', fixture: { body: bodyOf(), delivery: { url: ENTERPRISE_URL } }, code: 0, keys: READY,
+      fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'deferral', head: HEAD, covers: `Approval covers card 7, ${ENTERPRISE_URL}, commit ${HEAD} and review ${fingerprintOf(SECTION)}.` } },
+    { row: 'both bodies with the same passed Run-before-merge record', kind: 'deferral', fixture: { body: bodyOf({ passed: BOTH_PASSED, record: [passedRecord('Windows comparison')] }) },
+      code: 0, keys: READY, fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'deferral', head: HEAD, covers: coversReview(fingerprintOf(SECTION)) } },
+    { row: 'a held settings change whose bodies disclose gaps an approval of testing gaps can cover', harness: settings, kind: 'settings', fixture: { body: GAPS_SETTINGS_BODY },
+      code: 0, keys: READY, fields: { format: 1, verdict: 'ready-to-ask', card: 7, kind: 'settings', head: settings.HEAD,
+        covers: `Approval covers card 7, ${PULL_URL}, commit ${settings.HEAD} and settings policy ${POLICY}.` } },
   ];
   const actual = {};
   const expected = {};
@@ -3329,7 +3348,8 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
 
   // Card #541 review repair R3: a reply whose connection holds a node that is not a pull request, and one whose pull
   // request's URL names another number, exit 1 with the one line naming the malformed reply, printing nothing; review
-  // repair R7 adds a URL naming another repository and one whose host carries user information.
+  // repair R7 adds a URL naming another repository and one whose host carries user information, and review repair pass 3
+  // a URL whose host no URL parser accepts and a URL field that is a JSON object, not a string.
   const replies = [
     { reply: 'a connection counting two with the own pull request and a null node', fixture: { body: bodyOf(), totalCount: 2, others: [null] },
       errors: ['owner-queue: the pull-request list for job/7 is malformed'] },
@@ -3338,6 +3358,10 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
     { reply: 'a pull request whose URL names another repository', fixture: { body: bodyOf(), delivery: { url: 'https://github.com/other-owner/other-repo/pull/913' } },
       errors: ['owner-queue: the pull request of job/7 is malformed'] },
     { reply: 'a pull request whose URL carries user information in its host', fixture: { body: bodyOf(), delivery: { url: `https://user@github.com/${BOARD_SLUG}/pull/913` } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL host no URL parser accepts', fixture: { body: bodyOf(), delivery: { url: UNPARSED_HOST_URL } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL is not a string', fixture: { body: bodyOf(), delivery: { url: JSON.parse('{ "toString": null }') } },
       errors: ['owner-queue: the pull request of job/7 is malformed'] },
   ];
   const malformed = [];
@@ -3385,7 +3409,7 @@ test("ANTI-REGRESSION: prepare-approval judges an enrolled project's settings ch
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const marker = join(folder, 'classifier-ran');
   const classifier = `import { writeFileSync as writeMarker } from 'node:fs';\nwriteMarker(${JSON.stringify(marker)}, 'ran');\n${readFileSync(new URL('./runtimes.mjs', import.meta.url), 'utf8')}`;
-  const { clone, head, wire } = enrolledHome(t, copied.root, { approving: true, classifier });
+  const { clone, head, wire, answerPullAt } = enrolledHome(t, copied.root, { approving: true, classifier });
   const blob = (path) => realGit(clone, 'rev-parse', `refs/remotes/origin/main:${path}`);
   const policy = createHash('sha256').update(`${ENROLLED_REPOSITORY.toLowerCase()}\n${blob('.agents/factory-settings.json')}\n${blob('scripts/lib/runtimes.mjs')}`).digest('hex');
 
@@ -3394,6 +3418,13 @@ test("ANTI-REGRESSION: prepare-approval judges an enrolled project's settings ch
   assert.deepEqual({ code: prepared.code, stderr: prepared.stderr, verdict: printed?.verdict, covers: printed?.covers, classifierRan: existsSync(marker) }, {
     code: 0, stderr: '', verdict: 'ready-to-ask', covers: `Approval covers card 27, ${ENROLLED_PULL_URL}, commit ${head} and settings policy ${policy}.`, classifierRan: false,
   });
+
+  // Card #541 review repair pass 3: enrollment verifies the clone's origin on github.com, so the enrolled pull request
+  // answered on another host is malformed and nothing is printed.
+  answerPullAt(`https://gh.example.test/${ENROLLED_REPOSITORY}/pull/9`);
+  const hosted = wire(['prepare-approval', '--card=27', '--kind=settings', '--project=enrolled', `--clone=${clone}`]);
+  assert.deepEqual({ code: hosted.code, stdout: hosted.stdout, stderr: hosted.stderr, classifierRan: existsSync(marker) },
+    { code: 1, stdout: '', stderr: 'owner-queue: the pull request of job/27 is malformed\n', classifierRan: false });
 });
 
 // new behaviour (card #541, review repair R5): a verb naming only an inherited object property, such as `constructor`,
@@ -5203,7 +5234,7 @@ const enrolledApprovalBody = (head, section = ENROLLED_DEFERRED_SECTION) => ['##
 // enrolled board alone. `read(args, relay)` runs the toolkit's reader in this process from the Home, relaying through
 // `relay` where given, `wire(args)` runs `root`'s scripts/owner-queue.mjs as a command from the Home; each gives the exit
 // code, what it printed and refused with, and every `gh` call but the account read as `reads`, and `read` also each body
-// file's text as `bodies`.
+// file's text as `bodies`; `answerPullAt(url)` makes later reads answer card 27's open pull request 9 at `url`.
 /** @param {import('node:test').TestContext} t @param {string} [root] @param {{ waiting?: boolean, merging?: boolean, approving?: boolean, classifier?: string }} [options] `waiting: false` leaves card 27 with no `Waiting for you:` comment; `merging: true` makes card 27 a complete merge in Awaiting push, claimed by this machine, its clear write-up saved in the Home's worklog for its worktree's head and the Home's fetched main waiting only when needed; `approving: true` saves enrolledApprovalBody at that head there instead, publishes it as pull request 9's body and sets the same fetched main; `classifier`, with `approving`, commits on the clone's fetched main a settings file requiring plan approval and `classifier` as its scripts/lib/runtimes.mjs, makes job/27's head one commit turning plan approval off, a settings change past Tier 2, and approves a write-up deferring nothing. */
 function enrolledHome(t, root, { waiting = true, merging = false, approving = false, classifier = undefined } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-enrolled-')));
@@ -5344,7 +5375,12 @@ function enrolledHome(t, root, { waiting = true, merging = false, approving = fa
       { cwd: home, encoding: 'utf8', timeout: 30_000, env: fake.env({ HOME_QUEUE_REPLIES: replies, HOME_QUEUE_CALLS: calls }) });
     return { code: done.status, stdout: done.stdout, stderr: done.stderr, reads: readsOf(calls) };
   };
-  return { home, clone, listed, worktree, head, read, wire };
+  const answerPullAt = (url) => {
+    const answered = JSON.parse(readFileSync(replies, 'utf8'));
+    answered.deferral.pulls[0].url = url;
+    writeFileSync(replies, JSON.stringify(answered));
+  };
+  return { home, clone, listed, worktree, head, read, wire, answerPullAt };
 }
 
 // The boards and the repositories the recorded `gh` calls read, each once in the order first read: a board as
@@ -5698,7 +5734,7 @@ test("home owner queue: relay given --project with --clone reads the enrolled bo
 test("ANTI-REGRESSION: approve-deferral given --project with --clone approves only in the enrolled project's repository", (t) => {
   const copied = copyOwnerQueueToolkit();
   t.after(() => copied.cleanup());
-  const { clone, head, wire } = enrolledHome(t, copied.root, { approving: true });
+  const { clone, head, wire, answerPullAt } = enrolledHome(t, copied.root, { approving: true });
   const [enrolledOwner, enrolledName] = ENROLLED_REPOSITORY.split('/');
   const statusWrites = (reads) => reads.filter((args) => args[0] === 'api' && String(args[1]).includes('/statuses/'));
   const approve = (pull) => ['approve-deferral', '--card=27', `--head=${head}`, `--review=${ENROLLED_REVIEW}`, `--pull=${pull}`, '--project=enrolled', `--clone=${clone}`];
@@ -5714,6 +5750,14 @@ test("ANTI-REGRESSION: approve-deferral given --project with --clone approves on
 
   const other = wire(approve(`https://github.com/${BOARD_SLUG}/pull/9`));
   assert.deepEqual({ code: other.code, writes: statusWrites(other.reads) }, { code: 1, writes: [] }, 'E: another repository\'s pull request is refused with nothing written');
+
+  // Card #541 review repair pass 3: enrollment verifies the clone's origin on github.com, so the enrolled pull request
+  // answered on another host is malformed, given as `--pull` too, and nothing is written.
+  const elsewhere = `https://gh.example.test/${ENROLLED_REPOSITORY}/pull/9`;
+  answerPullAt(elsewhere);
+  const hosted = wire(approve(elsewhere));
+  assert.deepEqual({ code: hosted.code, stderr: hosted.stderr, writes: statusWrites(hosted.reads) },
+    { code: 1, stderr: 'owner-queue: the pull request of job/27 is malformed\n', writes: [] }, 'the enrolled pull request on another host is refused with nothing written');
 });
 
 // new behaviour: card #296, owner decision 2. Oracle: the plan's refusal of a pick for an enrolled project, exit 1 with
