@@ -19891,6 +19891,43 @@ test('ANTI-REGRESSION: a Herdr job never approves its own deferral through answe
   });
 });
 
+// new behaviour (card #542, claim C10): a question whose last line starts `Approval covers ` is an approval question to this panel, whatever
+// its format; a pick of an option the panel does not know on it is refused, never forwarded as a chat reply with no GitHub status, while the
+// decline options of the owner-answer reference and typed text still send.
+test('ANTI-REGRESSION: answer-menu refuses an option it does not know on a question ending in an approval line and writes no answer, while its decline options and a typed answer still send', async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const UNKNOWN_LABEL = 'Merge and accept these new findings';
+  const refusal = "this approval question offers an option this Queue panel does not know, so it cannot record or forward it: rerun the Herdr add-on's setup to refresh the panel, then answer again";
+  const newerLine = `Approval covers card 857, ${APPROVAL_PULL}, commit ${APPROVED_COMMIT} and verdict ${'e1'.repeat(32)}.`;
+  const offering = (line) => approvalQuestion('deferral', line, { options: [UNKNOWN_LABEL, 'Run one more pass', 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) });
+  const current = offering(deferralLine());
+  const newer = offering(newerLine);
+
+  const rows = /** @type {[string, ReturnType<typeof askApproval>, PickOptions, boolean][]} */ ([
+    ['a current-format line, a panel pick of the unknown option', askApproval(fx, current), { label: UNKNOWN_LABEL }, false],
+    ['a current-format line, a Coordinator relay of the unknown option', askApproval(fx, current), { label: UNKNOWN_LABEL, by: 'coordinator', caller: 't9' }, false],
+    ['a newer-format line, a panel pick of the unknown option', askApproval(fx, newer), { label: UNKNOWN_LABEL }, false],
+    ['a newer-format line, a Coordinator relay of the unknown option', askApproval(fx, newer), { label: UNKNOWN_LABEL, by: 'coordinator', caller: 't9' }, false],
+    ['a newer-format line, a panel pick of Park the card', askApproval(fx, newer), { label: 'Park the card' }, true],
+    ['a newer-format line, a Coordinator relay of Park the card', askApproval(fx, newer), { label: 'Park the card', by: 'coordinator', caller: 't9' }, true],
+    ['a newer-format line, a panel pick of Run one more pass', askApproval(fx, newer), { label: 'Run one more pass' }, true],
+    ['a current-format line, a panel pick of Park the card', askApproval(fx, current), { label: 'Park the card' }, true],
+  ]);
+  const typed = askApproval(fx, newer);
+  rows.push(['a newer-format line, typed text with no choices', typed,
+    { record: { format: 1, askId: typed.id, by: 'panel', answers: { [newer.question]: { text: 'one more look first, please' } } } }, true]);
+
+  const actual = {};
+  const expected = {};
+  for (const [name, ask, options, sends] of rows) {
+    const { actual: result, message } = await pickApproval(ask, options);
+    actual[name] = { sent: result.answered !== null, refusal: sends ? null : refusalText(message) };
+    expected[name] = { sent: sends, refusal: sends ? null : refusal };
+  }
+  assert.deepEqual(actual, expected);
+});
+
 // new behaviour (card #522, claim C4): the one pick of `Merge and accept these testing gaps` records the testing-gaps approval with
 // `--shown` equal to the question, through argv, before the job is answered; only the owner's panel pick or the Coordinator's relay does.
 test("ANTI-REGRESSION: the owner's one pick to accept testing gaps records the approval for the commit and review shown before the job is answered", async (t) => {
