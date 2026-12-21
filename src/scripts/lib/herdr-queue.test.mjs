@@ -873,6 +873,8 @@ test('ANTI-REGRESSION: a repository on a newer release than the panel is reporte
     { panel: 'v1.0.0', release: 'v1.0.0', warns: false },
     { panel: 'v1.0.0', release: 'v0.9.0', warns: false },
     { panel: 'v1.0.0', release: '1.0.0', warns: false },
+    { panel: 'v1.0.0-rc.1', release: 'v1.0.0', warns: true },
+    { panel: 'v1.0.0', release: 'v1.0.0-rc.1', warns: false },
   ];
   for (const { panel, release, warns } of rows) {
     const repository = join(root, 'newer');
