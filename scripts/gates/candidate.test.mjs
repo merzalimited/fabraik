@@ -487,9 +487,18 @@ test('candidate: a test suite runs the worker count FABRAIK_TEST_CONCURRENCY nam
   for (let n = 0; n < files; n += 1) put(world.repo, `checks/c${n}.test.mjs`, barrierCheck(marks, workers, files));
   world.commit();
   const mostAtOnce = () => readdirSync(join(marks, 'seen')).map((name) => Number(readFileSync(join(marks, 'seen', name), 'utf8')));
+  // A preload records the arguments of the Node test runner, the one process whose own options include --test. It is CommonJS
+  // and loaded by --require because the runner process does not run an --import preload.
+  const runners = join(world.base, 'runners.jsonl');
+  const preload = join(world.base, 'record-runner.cjs');
+  writeFileSync(preload, `if (process.execArgv.includes('--test')) require('node:fs').appendFileSync(${JSON.stringify(runners)}, JSON.stringify([...process.execArgv, ...process.argv.slice(1)]) + '\\n');
+`);
+  const recorded = { NODE_OPTIONS: `--require=${preload}` };
+  const runnerArguments = () => readFileSync(runners, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
 
-  const scripts = world.candidate(['run', 'test:scripts'], { ...OUTSIDE_TEST_RUN, FABRAIK_TEST_CONCURRENCY: String(workers) });
+  const scripts = world.candidate(['run', 'test:scripts'], { ...OUTSIDE_TEST_RUN, ...recorded, FABRAIK_TEST_CONCURRENCY: String(workers) });
   assert.equal(scripts.status, 0, said(scripts));
+  assert.deepEqual(runnerArguments(), [['--test', `--test-concurrency=${workers}`, 'checks/*.test.mjs']], said(scripts));
   assert.equal(mostAtOnce().length, files, `every check file ran: ${said(scripts)}`);
   assert.equal(Math.max(...mostAtOnce()), workers, `${workers} files ran at once: ${said(scripts)}`);
   assert.ok(scripts.stderr.includes(`candidate: tree:test:scripts runs up to ${workers} test files at once (FABRAIK_TEST_CONCURRENCY=${workers})`), said(scripts));
@@ -500,8 +509,10 @@ test('candidate: a test suite runs the worker count FABRAIK_TEST_CONCURRENCY nam
   })['package.json']);
   world.commit();
   rmSync(marks, { recursive: true });
-  const installed = world.candidate(['run', 'test:installed'], { ...OUTSIDE_TEST_RUN, FABRAIK_TEST_CONCURRENCY: String(2 * workers) });
+  rmSync(runners);
+  const installed = world.candidate(['run', 'test:installed'], { ...OUTSIDE_TEST_RUN, ...recorded, FABRAIK_TEST_CONCURRENCY: String(2 * workers) });
   assert.equal(installed.status, 0, said(installed));
+  assert.deepEqual(runnerArguments(), [['--test', `--test-concurrency=${workers}`, 'checks/*.test.mjs']], said(installed));
   assert.equal(mostAtOnce().length, files, `every check file ran: ${said(installed)}`);
   assert.equal(Math.max(...mostAtOnce()), workers, `${workers} files ran at once: ${said(installed)}`);
   assert.ok(installed.stderr.includes(`candidate: tree:test:installed runs up to ${workers} test files at once (FABRAIK_TEST_CONCURRENCY=${2 * workers})`), said(installed));
