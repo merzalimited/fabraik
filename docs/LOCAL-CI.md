@@ -311,12 +311,12 @@ their singleton labels, so a lane's two shards queue one after the other on a si
 first Linux registration because the quality shards and the Linux installed shards all wait for it. Run ordinary local suites separately from occupied Fabraik CI slots; the
 [local-suite allocation](#bound-ordinary-local-suites) below governs their test-file workers.
 
-The generated `test:scripts` command inside the Windows `existing-manual` child suite stays at two test files at once:
-with the installed suite's outer limit at two throughout, that command at four measured slower on a Windows 11
+In the CI installed shards, the generated `test:scripts` command inside the Windows `existing-manual` child suite stays
+at two test files at once: with the installed suite's outer limit at two throughout, that command at four measured slower on a Windows 11
 stand-in machine with four logical processors (median 210 s against 187 s over three runs each). No antivirus
 exclusion is configured: on that stand-in with real-time protection on, scanning summed to about 30 s in a run of about
 5 minutes. The guest's own figure is unmeasured, because its `ci` user cannot elevate and the golden is
-never booted.
+never booted. The local candidate runner's count is set in the section below.
 
 Linux reuses the existing Fabraik bridge and fence unchanged. The network uses bridge `br-fbci`, subnet
 `172.30.98.0/24`, disabled container-to-container communication and disabled Internet Protocol version 6 (IPv6).
@@ -326,16 +326,29 @@ fence, not proof of the live host's topology, privileged firewall state or effec
 
 ## Bound ordinary local suites
 
-The [package commands](../package.json) route `npm test` through `npm run test:scripts`, which composes the installed
-layout from `src/` in a temporary copy of the checkout with `scripts/gates/candidate.mjs` and there runs the full
-`scripts/lib/*.test.mjs` selection with `--test-concurrency=2`. Freshly generated package commands receive this
-default; existing customer-owned scripts retain their values under the [installer's ownership rules](INSTALL.md#what-it-writes).
+The [package commands](../package.json) route `npm test` and `npm run test:installed` through
+`scripts/gates/candidate.mjs`, which composes the installed layout from `src/` in a temporary copy of the checkout. There
+it runs the file pattern of the committed `tree:` command with node directly and sets the test-file workers itself:
+
+- The standalone script suite takes max(2, min(6, floor(logical processors / 4))): 2 to 11 processors stay at 2, and
+  24 give 6.
+- The installed suite takes half of that, never below 2, because each of its test files runs a child suite. The child
+  suite's generated `test:scripts` stays at 2, so the worst nested case is the outer count times 2.
+- `FABRAIK_TEST_CONCURRENCY` replaces the computed count with a whole number from 2 to 32. Any other value, an empty
+  one included, stops the run with exit 2 before anything is copied.
+- The committed `tree:test:scripts` and `tree:test:installed` keep the shape
+  `node --test --test-concurrency=2 "<pattern>"`, or the runner refuses. The 2 there is what CI and generated adopter
+  commands run; existing customer-owned scripts retain their values under the
+  [installer's ownership rules](INSTALL.md#what-it-writes).
+- The runner prints one line, `candidate: tree:<name> runs up to <n> test files at once (...)`, naming the count and
+  its source; `run-log` captures it.
 
 [Node's test-file limit](https://nodejs.org/download/release/latest-jod/docs/api/cli.html#--test-concurrency) applies
-to each invocation. With the default process isolation, it permits at most two concurrent test-file child processes.
-It imposes no global limit across independent commands or subprocesses a test starts. The installed suite's outer
-limit of two can run two child suites, each with its own two-file limit. These limits preserve the full test selection;
-they guarantee neither a CPU quota nor a temperature. Container CPU quotas remain the separate allocation above.
+to each invocation. With the default process isolation, it permits at most that many concurrent test-file child
+processes. It imposes no global limit across independent commands or subprocesses a test starts, so the installed
+suite's outer count can run that many child suites, each with its own two-file limit. These limits preserve the full
+test selection; they guarantee neither a CPU quota nor a temperature. Container CPU quotas remain the separate
+allocation above.
 
 To verify representative overlap with another project's local suite:
 
@@ -349,7 +362,8 @@ To verify representative overlap with another project's local suite:
    process IDs and their confirmed descendants; exclude unrelated processes and redact credentials or opaque configuration.
 3. Run `node scripts/run-log.mjs concurrent-resource-sample -- npm test` once while the other session owns its confirmed
    command. Identify Fabraik's npm-launched Node runner and direct test-file workers separately from deeper subprocesses.
-   At least one common-window observation must show two live Fabraik file workers and actual workers from the other suite.
+   At least one common-window observation must show the announced number of live Fabraik file workers, the number the
+   runner's line prints, and actual workers from the other suite.
 4. Retain Coordinated Universal Time (UTC) start/end, commit and tree state, versions, raw output, both suites' test totals
    and exit codes, and CPU temperature (`Tctl`). Report sampled worker counts and resource ranges, not continuous peaks.
    Keep raw evidence in the job worklog and results in delivery evidence. Missing overlap requires rescheduling; missing
