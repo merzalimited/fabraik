@@ -239,8 +239,9 @@ function adoptedRelease(root, git) {
 // `repository` and, for a clone a Home enrolls, at that `home`: null where they match, `{ note }` where a root records no
 // release, else the step's state, cause and fix, with the release to refresh to where the source's is newer or spelled
 // otherwise. The source is the Home's release where there is a Home, else the repository's; a clone and its Home are in
-// step where their tags are equal; a clone older than the panel whose Home records no release is told to adopt the
-// panel's release in both. `command` is the command whose rerun a fix names.
+// step where their tags are equal; where the Home records no release, a clone whose release differs from the panel's is
+// told to record the Home's release, never which release to adopt, since only its operator knows what the Home runs.
+// `command` is the command whose rerun a fix names.
 function releaseDrift({ repository, home, panelRelease, machine, command }) {
   const roots = home ? [repository, home] : [repository];
   const adopted = [];
@@ -275,10 +276,7 @@ function releaseDrift({ repository, home, panelRelease, machine, command }) {
     return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${sourceRoot} records ${tag}`, fix: `run ${setup}`, refresh: { canonical: source.canonical, receipt: source.receipt } };
   }
   if (clone.receipt && clone.receipt.tag !== panelTag) {
-    if (compareReleaseTags(clone.receipt.tag, panelTag) < 0) {
-      return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${repository} records the older ${clone.receipt.tag}`, fix: `adopt ${panelTag} in ${repository} and ${home}, then run ${setup}` };
-    }
-    return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${repository} records ${clone.receipt.tag}`, fix: `adopt ${clone.receipt.tag} in ${home}, then run ${setup}` };
+    return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${repository} records ${clone.receipt.tag} and its Home ${home} records no release`, fix: `record the release ${home} runs as the update guide's first step says, then rerun ${command}` };
   }
   return notCompared;
 }
