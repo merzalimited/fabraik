@@ -26,6 +26,10 @@ entry by asking for a job, which applies it through the route its `Apply it thro
 the manifest names, and **Repair** under "6. Verify and review" says how it is filed and recorded and whether it holds
 the update.
 
+Where fetched `main` turns the Herdr add-on on, the update is reported complete only after the machine steps that
+[`shared-files`](../../shared-files/SKILL.md) names under the Herdr add-on pass, with their lines quoted; any other
+outcome goes on `Failed:`.
+
 Where a release update's `check` receipt that this rule accepts exits 1 or 4, pass
 `--release-check '{"receipt":<line>,"drift":"drift: healthy; no action needed"}'` with that receipt's worklog line
 and the drift line copied from that run's output, when reading and rendering under **Receipt reuse** in

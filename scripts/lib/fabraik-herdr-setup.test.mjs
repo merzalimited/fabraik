@@ -43,10 +43,16 @@ function git(cwd, ...args) {
   assert.equal(done.status, 0, done.stderr);
 }
 
-// A repository whose fetched main carries `settings`, with the coordinator's command in place.
+// The release the fixture's panel record and each repository's manifest record, so a fresh machine is in step.
+const FIXTURE_RECEIPT = { tag: '0.1.0-fixture.1', id: 10, assetId: 100, digest: `sha256:${sha256('release')}` };
+const MANIFEST = join('.agents', 'factory-manifest.json');
+const manifestText = (release) => `${JSON.stringify({ canonical: CANONICAL, entries: [], ...(release && { release }) }, null, 2)}\n`;
+
+// A repository whose fetched main carries `settings` and the fixture's release record, with the coordinator's command in place.
 function repositoryWith(folder, settings) {
   mkdirSync(join(folder, '.agents'), { recursive: true });
   writeFileSync(join(folder, '.agents', 'factory-settings.json'), `${JSON.stringify(settings, null, 2)}\n`);
+  writeFileSync(join(folder, MANIFEST), manifestText(FIXTURE_RECEIPT));
   mkdirSync(join(folder, 'scripts'));
   writeFileSync(join(folder, 'scripts', 'coordinator.mjs'), '');
   git(folder, 'init', '--quiet');
@@ -70,8 +76,7 @@ function fixture(t, /** @type {{ settings?: object, repositories?: string[], not
   mkdirSync(panel, { recursive: true });
   mkdirSync(join(home, 'fabraik-queue'));
   for (const [name, data] of Object.entries(PANEL_FILES)) writeFileSync(join(panel, name), data);
-  const release = { tag: '0.1.0-fixture.1', id: 10, assetId: 100, digest: `sha256:${sha256('release')}` };
-  const record = { format: 1, release, files: Object.fromEntries(Object.entries(PANEL_FILES).map(([name, data]) => [name, sha256(data)])), repositories: repositories ?? [repository] };
+  const record = { format: 1, release: FIXTURE_RECEIPT, files: Object.fromEntries(Object.entries(PANEL_FILES).map(([name, data]) => [name, sha256(data)])), repositories: repositories ?? [repository] };
   writeFileSync(join(home, 'fabraik-queue', 'machine.json'), `${JSON.stringify(record, null, 2)}\n`);
 
   const file = join(config, 'fabraik', 'notifications.json');
@@ -867,6 +872,7 @@ test('ANTI-REGRESSION: automatic panel setup requires the installed release rece
     rmSync(paths.state, { recursive: true });
     herdrShipped(f.home);
     writeFileSync(join(f.repository, '.agents', 'factory-manifest.json'), JSON.stringify({ canonical, entries: [], release: example.onDisk }));
+    adoptManifest(f.repository);
     const legacyCalls = [];
     // Only the proof's own release is attested; every other call reaches the legacy decoy, which must stay unread.
     const result = await setup(f, { exec: (args) => { legacyCalls.push(args[1] === 'verify-asset' ? args.map((arg, at) => at === 3 ? '<asset>' : arg) : args); return args[0] === 'release' ? proof.exec(args) : legacy.exec(args); } });
@@ -2438,4 +2444,399 @@ test('herdr-setup on Windows in a Home keeps its own Run value where the list na
   assert.deepEqual(deletes, [], 'the Home\'s own Run value was deleted');
   const { lines } = await windowsCheck({ f, win });
   assert.equal(lines.find((line) => line.startsWith('restart:')), 'restart: done', lines.join('\n'));
+});
+
+// Commits the manifest folder as it stands as the repository's fetched main, as adopting a release leaves it.
+function adoptManifest(folder) {
+  git(folder, 'add', '--all', '--', '.agents');
+  git(folder, 'commit', '--quiet', '-m', 'release');
+  git(folder, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+}
+
+// Adopts `release` in the repository at `folder`: its manifest records it at the root checkout and on fetched main.
+function adopt(folder, release) {
+  writeFileSync(join(folder, MANIFEST), manifestText(release));
+  adoptManifest(folder);
+}
+
+const receiptOf = (tag) => ({ ...FIXTURE_RECEIPT, tag });
+
+// Rewrites fields of the panel record, which stays owned.
+function panelRecord(f, changes) {
+  const path = join(f.home, 'fabraik-queue', 'machine.json');
+  writeFileSync(path, `${JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), ...changes }, null, 2)}\n`);
+}
+
+// Gives the machine a distribution whose path holds a space, so the command a fix names must quote it.
+const distribution = (f) => Object.assign(f.machine, { fabraik: join(f.root, 'fabraik distribution', 'scripts', 'fabraik.mjs') }).fabraik;
+const setupCommand = (fabraik, root) => `node ${quote(fabraik)} herdr-setup --target ${quote(root)}`;
+
+async function checkAt(f, target, env) {
+  const lines = [];
+  const status = await runHerdrCheck({ target, env, machine: f.machine, log: (line) => lines.push(line) });
+  return { status, lines };
+}
+
+// A Home on Linux that coordinates one enrolled clone, `clone`, whose panel lists only the Home, with the Home's
+// Coordinator open.
+function enrolledFixture(t) {
+  const f = homeFixture(t, [{ folder: 'clone', coordinated: true }]);
+  const [{ path: clone }] = f.projects;
+  repositoryWith(clone, SETTINGS);
+  panelRecord(f, { repositories: [f.repository] });
+  f.spaces = [space('s1', f.repository, [SHELL_TAB, COORDINATOR_TAB])];
+  return { f, clone, fabraik: distribution(f) };
+}
+
+test('ANTI-REGRESSION: herdr-check reports the panel not done with the herdr-setup command while its release differs from the repository\'s or its Home\'s', async (t) => {
+  // Each repository tag is newer than the panel's by number, by its missing suffix, or the same release spelled with a
+  // leading v, except the one marked older.
+  const rows = [
+    { panel: 'v0.23.1', repository: 'v0.23.3' },
+    { panel: 'v0.23.3', repository: 'v0.23.1', older: true },
+    { panel: 'v1.9.0', repository: 'v1.10.0' },
+    { panel: '1.0.0-rc.1', repository: '1.0.0' },
+    { panel: 'v1.0.0', repository: '1.0.0' },
+  ];
+  for (const { panel, repository, older } of rows) {
+    const f = fixture(t);
+    const fabraik = distribution(f);
+    panelRecord(f, { release: receiptOf(panel) });
+    adopt(f.repository, receiptOf(repository));
+    const { status, lines } = await check(f);
+    const line = older
+      ? `panel: not done (the panel is on release ${panel}, but ${f.repository} records the older ${repository}); adopt ${panel} in ${f.repository}, then run ${setupCommand(fabraik, f.repository)}`
+      : `panel: not done (the panel is on release ${panel}, but ${f.repository} records ${repository}); run ${setupCommand(fabraik, f.repository)}`;
+    assert.deepEqual(lines, ['core: done', line, 'coordinator: done', 'notifications: on'], `${panel} to ${repository}`);
+    assert.equal(status, 1, `${panel} to ${repository}`);
+  }
+
+  // A linked worktree is judged, and its fix named, at its root checkout.
+  const linked = fixture(t);
+  const linkedFabraik = distribution(linked);
+  panelRecord(linked, { release: receiptOf('v0.23.1') });
+  adopt(linked.repository, receiptOf('v0.23.3'));
+  const worktree = join(linked.root, 'linked');
+  git(linked.repository, 'worktree', 'add', '--quiet', '--detach', worktree);
+  let result = await checkAt(linked, worktree, { HERDR_APP_HOME: linked.home });
+  assert.deepEqual(result.lines, ['core: done', `panel: not done (the panel is on release v0.23.1, but ${linked.repository} records v0.23.3); run ${setupCommand(linkedFabraik, linked.repository)}`, 'coordinator: done', 'notifications: on']);
+  assert.equal(result.status, 1);
+
+  // An enrolled clone in step with the panel is still not done while its Home records another release; the Home's unit
+  // is in place, so every other step of the Home reads done.
+  const { f: home, clone, fabraik } = enrolledFixture(t);
+  mkdirSync(home.wants, { recursive: true });
+  writeFileSync(join(home.unitFolder, 'home-coordinator.service'), homeUnitBytes(home));
+  writeFileSync(join(home.wants, 'home-coordinator.service'), '');
+  panelRecord(home, { release: receiptOf('v0.23.1') });
+  adopt(clone, receiptOf('v0.23.1'));
+  adopt(home.repository, receiptOf('v0.23.3'));
+  result = await checkAt(home, clone, home.env);
+  assert.deepEqual(result.lines, ['core: done', `panel: not done (${clone} records release v0.23.1, but its Home ${home.repository} records v0.23.3); adopt one release in both, then run ${setupCommand(fabraik, home.repository)}`, 'coordinator: done', 'notifications: on', 'startup: done']);
+  assert.equal(result.status, 1);
+
+  // The check of the clone in a fresh Home whose panel is on `panel`; `cloneRelease` and `homeRelease` are what each records.
+  const enrolledCheck = async (panel, cloneRelease, homeRelease) => {
+    const fresh = enrolledFixture(t);
+    mkdirSync(fresh.f.wants, { recursive: true });
+    writeFileSync(join(fresh.f.unitFolder, 'home-coordinator.service'), homeUnitBytes(fresh.f));
+    writeFileSync(join(fresh.f.wants, 'home-coordinator.service'), '');
+    panelRecord(fresh.f, { release: panel });
+    adopt(fresh.clone, cloneRelease);
+    adopt(fresh.f.repository, homeRelease);
+    const read = await checkAt(fresh.f, fresh.clone, fresh.f.env);
+    const panelLine = (line) => ['core: done', line, 'coordinator: done', 'notifications: on', 'startup: done'];
+    return { ...fresh, ...read, panelLine };
+  };
+
+  await t.test('a clone that records no release does not hide a newer release its Home records', async () => {
+    const row = await enrolledCheck(receiptOf('v0.23.1'), null, receiptOf('v0.23.3'));
+    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v0.23.1, but ${row.f.repository} records v0.23.3); run ${setupCommand(row.fabraik, row.f.repository)}`));
+    assert.equal(row.status, 1);
+  });
+
+  await t.test('a Home that records no release does not hide a newer release its clone records', async () => {
+    const row = await enrolledCheck(receiptOf('v0.23.1'), receiptOf('v0.23.3'), null);
+    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v0.23.1, but ${row.clone} records v0.23.3 and its Home ${row.f.repository} records no release); update ${row.f.repository} as the update guide says, which records its release, then run node ${quote(row.fabraik)} herdr-check --target ${quote(row.clone)}`));
+    assert.equal(row.status, 1);
+  });
+
+  await t.test('a clone and its Home that record the same tag with another id, asset or digest are in step, and the panel is judged against the Home', async () => {
+    const home = receiptOf('v0.23.3');
+    for (const change of [{ id: 11 }, { assetId: 101 }, { digest: `sha256:${sha256('other')}` }]) {
+      const row = await enrolledCheck(home, { ...home, ...change }, home);
+      assert.deepEqual(row.lines, row.panelLine('panel: done'), JSON.stringify(change));
+      assert.equal(row.status, 0, JSON.stringify(change));
+    }
+  });
+
+  await t.test('an older clone whose Home records no release is told to update its Home, naming no release to adopt', async () => {
+    const row = await enrolledCheck(receiptOf('v0.23.3'), receiptOf('v0.23.1'), null);
+    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v0.23.3, but ${row.clone} records v0.23.1 and its Home ${row.f.repository} records no release); update ${row.f.repository} as the update guide says, which records its release, then run node ${quote(row.fabraik)} herdr-check --target ${quote(row.clone)}`));
+    assert.equal(row.status, 1);
+  });
+
+  await t.test('a clone on the panel\'s release spelled without the leading v, whose Home records no release, is reported as drift', async () => {
+    const row = await enrolledCheck(receiptOf('v1.0.0'), receiptOf('1.0.0'), null);
+    assert.deepEqual(row.lines, row.panelLine(`panel: not done (the panel is on release v1.0.0, but ${row.clone} records 1.0.0 and its Home ${row.f.repository} records no release); update ${row.f.repository} as the update guide says, which records its release, then run node ${quote(row.fabraik)} herdr-check --target ${quote(row.clone)}`));
+    assert.equal(row.status, 1);
+  });
+
+  await t.test('a clone that records no release while its Home matches the panel is done with the release not compared', async () => {
+    const row = await enrolledCheck(receiptOf('v0.23.3'), null, receiptOf('v0.23.3'));
+    assert.deepEqual(row.lines, row.panelLine(`panel: done, release not compared (${row.clone} records no release; the update guide's first step says how a release is recorded)`));
+    assert.equal(row.status, 0);
+  });
+
+  await t.test('a clone that matches the panel while its Home records no release is done with the release not compared', async () => {
+    const row = await enrolledCheck(receiptOf('v0.23.3'), receiptOf('v0.23.3'), null);
+    assert.deepEqual(row.lines, row.panelLine(`panel: done, release not compared (${row.f.repository} records no release; the update guide's first step says how a release is recorded)`));
+    assert.equal(row.status, 0);
+  });
+
+  await t.test('a repository whose receipt for the panel\'s tag is another release is not done until setup refreshes the panel', async () => {
+    const { f, others } = staleFixture(t);
+    const fabraik = distribution(f);
+    f.spaces = [space('s1', f.repository, [SHELL_TAB, COORDINATOR_TAB])];
+    // The panel is on v0.23.3 as release 10; the repository records v0.23.3 as release 11, which `exec` serves.
+    panelRecord(f, { release: receiptOf('v0.23.3') });
+    const served = { tag: 'v0.23.3', id: 11, assetId: 100 };
+    const { digest, exec: serve } = panelReleaseExec(served, { panel: REFRESHED_PANEL });
+    const adopted = { ...served, digest };
+    adopt(f.repository, adopted);
+    const before = await check(f);
+    assert.deepEqual(before.lines, ['core: done', `panel: not done (the panel's release record differs from the release ${f.repository} records for v0.23.3); run ${setupCommand(fabraik, f.repository)}`, 'coordinator: done', 'notifications: on']);
+    assert.equal(before.status, 1);
+
+    const result = await setup(f, { exec: serve });
+    assert.equal(result.status, 0, result.output);
+    assertRefreshed(f, others, adopted);
+    const after = await check(f);
+    assert.deepEqual(after.lines, ['core: done', 'panel: done', 'coordinator: done', 'notifications: on']);
+    assert.equal(after.status, 0);
+  });
+});
+
+test('herdr-check reports the panel unavailable where the repository\'s or its Home\'s release record cannot be read, naming a fixed cause', async (t) => {
+  const MARKER = 'manifest-text-marker-5f1c';
+  const rows = [
+    { cause: 'missing', change: (root) => {
+      rmSync(join(root, MANIFEST));
+      adoptManifest(root);
+    } },
+    { cause: 'not a regular file', change: (root) => {
+      writeFileSync(join(root, '.agents', 'release-copy.json'), manifestText(FIXTURE_RECEIPT));
+      rmSync(join(root, MANIFEST));
+      symlinkSync('release-copy.json', join(root, MANIFEST));
+      adoptManifest(root);
+    } },
+    { cause: 'not valid JSON', change: (root) => {
+      writeFileSync(join(root, MANIFEST), `{"canonical": "${MARKER}", "release": `);
+      adoptManifest(root);
+    } },
+    { cause: 'its release record is damaged (tag)', change: (root) => adopt(root, receiptOf('latest')) },
+    // A numbered tag one character over the 64 a comparison accepts, carrying the marker.
+    { cause: 'its release record is damaged (tag)', change: (root) => adopt(root, receiptOf(`v0.23.3-${MARKER}`.padEnd(65, 'x'))) },
+    { cause: 'differs between the root checkout and fetched main', change: (root) => writeFileSync(join(root, MANIFEST), manifestText(receiptOf('v0.23.3'))) },
+  ];
+  for (const { cause, change } of rows) {
+    const f = fixture(t);
+    change(f.repository);
+    const { status, lines } = await check(f);
+    assert.deepEqual(lines, ['core: done', `panel: unavailable (the release record of ${f.repository} cannot be read: ${cause}); repair it as the update guide says, then rerun herdr-check`, 'coordinator: done', 'notifications: on'], cause);
+    assert.equal(status, 4, cause);
+    assert.ok(lines.every((line) => !line.includes(MARKER)), `${cause}: the manifest's text was echoed`);
+  }
+
+  // A manifest that records no release is an older install: the panel is not compared, and the check still passes.
+  const unrecorded = fixture(t);
+  adopt(unrecorded.repository, null);
+  const { status, lines } = await check(unrecorded);
+  assert.deepEqual(lines, ['core: done', `panel: done, release not compared (${unrecorded.repository} records no release; the update guide's first step says how a release is recorded)`, 'coordinator: done', 'notifications: on']);
+  assert.equal(status, 0);
+});
+
+test('new behaviour: herdr-check reports the panel unavailable, echoing no tag, where the panel records a release tag longer than 64 characters', async (t) => {
+  const MARKER = 'panel-tag-marker-7d2e';
+  const f = fixture(t);
+  panelRecord(f, { release: receiptOf(`v0.23.1-${MARKER}`.padEnd(65, 'x')) });
+  const { status, lines } = await check(f);
+  assert.deepEqual(lines, ['core: done', 'panel: unavailable (a release tag must be a numbered release tag of at most 64 characters); check that the Herdr home is readable, then rerun herdr-check', 'coordinator: done', 'notifications: on']);
+  assert.equal(status, 4);
+  assert.ok(lines.every((line) => !line.includes(MARKER)), 'the panel\'s tag was echoed');
+});
+
+// Panel files a newer release carries, unlike the fixture's.
+const REFRESHED_PANEL = { ...PANEL_FILES, 'queue.mjs': 'export const COLLECTOR_FORMAT = 2;\n' };
+
+// A machine whose panel, on release v0.23.1, lists two other existing folders and the repository, which has adopted
+// v0.23.3, the attested release `exec` serves with REFRESHED_PANEL.
+function staleFixture(t) {
+  const others = [temporaryRoot(t), temporaryRoot(t)];
+  const f = setupFixture(t);
+  panelRecord(f, { release: receiptOf('v0.23.1'), repositories: [...others, f.repository] });
+  herdrShipped(f.home);
+  const release = { tag: 'v0.23.3', id: 23, assetId: 230 };
+  const { digest, exec } = panelReleaseExec(release, { panel: REFRESHED_PANEL });
+  const receipt = { ...release, digest };
+  adopt(f.repository, receipt);
+  return { f, others, receipt, exec };
+}
+
+// The panel holds the refreshed release's files, its record that release's receipt, and its list as it was.
+function assertRefreshed(f, others, receipt) {
+  const { panel, record } = panelPaths(f.home);
+  assert.deepEqual(readdirSync(panel).sort(), Object.keys(REFRESHED_PANEL).sort());
+  for (const [name, data] of Object.entries(REFRESHED_PANEL)) assert.equal(readFileSync(join(panel, name), 'utf8'), data, name);
+  const written = JSON.parse(readFileSync(record, 'utf8'));
+  assert.deepEqual(written.release, receipt);
+  assert.deepEqual(written.repositories, [...others, f.repository]);
+}
+
+test('ANTI-REGRESSION: herdr-setup refreshes a listed panel to the repository\'s newer verified release and herdr-check then passes', async (t) => {
+  const { f, others, receipt, exec } = staleFixture(t);
+  f.spaces = [space('s1', f.repository, [SHELL_TAB, COORDINATOR_TAB])];
+  const result = await setup(f, { exec });
+  assert.equal(result.status, 0, result.output);
+  assertRefreshed(f, others, receipt);
+  const after = await check(f);
+  assert.deepEqual(after.lines, ['core: done', 'panel: done', 'coordinator: done', 'notifications: on']);
+  assert.equal(after.status, 0);
+
+  // A receipt the repository adopts that is not the verified release the panel would be refreshed to refuses the refresh.
+  for (const change of [{ id: 24 }, { digest: `sha256:${sha256('other')}` }]) {
+    const stale = staleFixture(t);
+    adopt(stale.f.repository, { ...stale.receipt, ...change });
+    const before = snapshot(stale.f.record);
+    const refused = await setup(stale.f, { exec: stale.exec });
+    assert.equal(refused.status, 1, `${JSON.stringify(change)}: ${refused.output}`);
+    assert.ok(refused.output.includes('the installed release receipt differs from the verified release metadata'), refused.output);
+    assertUnchanged(stale.f, before);
+    for (const [name, data] of Object.entries(PANEL_FILES)) assert.equal(readFileSync(join(stale.f.home, 'mods', 'fabraik-queue', name), 'utf8'), data, `${JSON.stringify(change)}: ${name}`);
+  }
+});
+
+test('herdr-setup refuses, changing nothing, an older repository, a clone whose Home owns machine setup, and a panel record that changed after setup read it', async (t) => {
+  // Exit 1 with no release fetched, the panel files and record as they were, no coordinator opened, no Coordinator
+  // tab and no startup entry created.
+  const refusedUnchanged = async (f, target, env, label) => {
+    const before = snapshot(f.record);
+    const spaces = structuredClone(f.spaces);
+    const fetched = [];
+    const result = await setup(f, { target, env, exec: (args) => {
+      fetched.push(args);
+      throw new Error('herdr-setup fetched a release');
+    } });
+    assert.equal(result.status, 1, `${label}: ${result.output}`);
+    assert.match(result.output, /nothing was changed/, label);
+    assertUnchanged(f, before);
+    for (const [name, data] of Object.entries(PANEL_FILES)) assert.equal(readFileSync(join(f.home, 'mods', 'fabraik-queue', name), 'utf8'), data, `${label}: ${name}`);
+    assert.deepEqual(f.spaces, spaces, `${label}: a Coordinator tab was created`);
+    assert.deepEqual(fetched, [], `${label}: a release was fetched`);
+    return result;
+  };
+
+  const older = setupFixture(t);
+  distribution(older);
+  panelRecord(older, { release: receiptOf('v0.23.3'), repositories: [...OTHER_REPOSITORIES, older.repository] });
+  adopt(older.repository, receiptOf('v0.23.1'));
+  await refusedUnchanged(older, older.repository, { HERDR_APP_HOME: older.home }, 'older repository');
+
+  const { f: home, clone, fabraik } = enrolledFixture(t);
+  const routed = await refusedUnchanged(home, clone, home.env, 'enrolled clone');
+  assert.ok(routed.lines.includes(`herdr-setup: refused (${quote(`${clone} is enrolled in Home ${home.repository}; machine setup runs there`)}); nothing was changed; run ${setupCommand(fabraik, home.repository)}`), routed.output);
+  assert.deepEqual(systemctlChanges(home), [], 'enrolled clone: a startup entry was changed');
+
+  // Another run lists one more repository between setup's read of the record and the refresh: the record stays owned
+  // but is not the one setup decided on. Resyncing the builtin's named exports makes the modules' own `readFileSync`
+  // imports see the mock.
+  const stale = staleFixture(t);
+  const added = temporaryRoot(t);
+  let rewritten;
+  const read = fileSystem.readFileSync;
+  const reading = t.mock.method(fileSystem, 'readFileSync', (file, options) => {
+    const data = read(file, options);
+    if (rewritten === undefined && String(file) === stale.f.record) {
+      rewritten = `${JSON.stringify({ ...JSON.parse(String(data)), repositories: [...stale.others, stale.f.repository, added] }, null, 2)}\n`;
+      writeFileSync(stale.f.record, rewritten);
+    }
+    return data;
+  });
+  syncBuiltinESMExports();
+  const spaces = structuredClone(stale.f.spaces);
+  let result;
+  try {
+    result = await setup(stale.f, { exec: stale.exec });
+  } finally {
+    reading.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(result.status, 1, `changed record: ${result.output}`);
+  assert.ok(result.output.includes('the panel record changed since setup read it'), result.output);
+  assert.match(result.output, /nothing was changed/);
+  assert.equal(readFileSync(stale.f.record, 'utf8'), rewritten, 'changed record: the record was not left as the other run wrote it');
+  for (const [name, data] of Object.entries(PANEL_FILES)) assert.equal(readFileSync(join(stale.f.home, 'mods', 'fabraik-queue', name), 'utf8'), data, `changed record: ${name}`);
+  assert.deepEqual(stale.f.spaces, spaces, 'changed record: a Coordinator tab was created');
+  assert.deepEqual(opensOf(stale.f), [], 'changed record: the coordinator was opened');
+});
+
+test('herdr-setup keeps a refreshed panel and reports incomplete when the coordinator does not open', async (t) => {
+  const { f, others, receipt, exec } = staleFixture(t);
+  const cause = 'Coordinator not opened: herdr-app could not open it: no space s1';
+  f.opens = [{ status: 1, stdout: `${cause}\n`, stderr: '' }];
+  const result = await setup(f, { exec });
+  assert.equal(result.status, 4, result.output);
+  const incomplete = result.lines.find((line) => line.startsWith('herdr-setup: incomplete (opening the coordinator failed: '));
+  assert.ok(incomplete?.includes(cause), result.output);
+  assert.ok(incomplete?.endsWith(`); the queue panel was refreshed to release ${receipt.tag} and is kept; nothing else was left; correct the cause, then rerun herdr-setup`), result.output);
+  assertRefreshed(f, others, receipt);
+
+  // A coordinator command that cannot start at all leaves it unknown whether the tab opened; the refresh is kept.
+  const unstarted = staleFixture(t);
+  const spawnFailure = { status: null, error: new Error('spawnSync node ENOENT'), stdout: '', stderr: '' };
+  unstarted.f.opens = [spawnFailure];
+  const failed = await setup(unstarted.f, { exec: unstarted.exec });
+  assert.equal(failed.status, 4, failed.output);
+  assert.ok(failed.lines.includes(`herdr-setup: incomplete (scripts/coordinator.mjs open did not finish: ${quote('spawnSync node ENOENT')}); the queue panel was refreshed to release ${unstarted.receipt.tag} and is kept; nothing else was left; it is unknown whether the Coordinator tab opened, so read the project's Herdr space, then rerun herdr-setup`), failed.output);
+  assertRefreshed(unstarted.f, unstarted.others, unstarted.receipt);
+});
+
+test('new behaviour: herdr-setup reports incomplete, undoing nothing, when the panel refresh stops part way', async (t) => {
+  const { f, exec } = staleFixture(t);
+  const paths = panelPaths(f.home);
+  const [panelNew, , recordNew] = paths.staging;
+  const before = snapshot(f.record);
+  const result = await setupWithFailedWrite(t, f, recordNew, { exec });
+  assert.equal(result.status, 4, result.output);
+  assert.ok(result.lines.some((line) => line.startsWith('herdr: incomplete (')), result.output);
+  assert.ok(result.lines.includes('herdr-setup: incomplete (the panel refresh stopped part way as the herdr line says); follow that line, then rerun herdr-setup'), result.output);
+  // The installed panel and its record stay as they were, and the staged refresh the herdr line names stays for its owner.
+  assertUnchanged(f, before);
+  assert.deepEqual(readdirSync(paths.panel).sort(), Object.keys(PANEL_FILES).sort());
+  for (const [name, data] of Object.entries(PANEL_FILES)) assert.equal(readFileSync(join(paths.panel, name), 'utf8'), data, name);
+  for (const [name, data] of Object.entries(REFRESHED_PANEL)) assert.equal(readFileSync(join(panelNew, name), 'utf8'), data, `staged ${name}`);
+  assert.equal(existsSync(recordNew), true, 'the staged record was removed');
+});
+
+test('new behaviour: herdr-check reports the panel unavailable and herdr-setup refuses, changing nothing, where the project list of the Home that holds the repository cannot be read', async (t) => {
+  // A clone under its Home's projects folder, whose Home is the one repository the panel lists.
+  const f = setupFixture(t);
+  const clone = join(f.repository, 'projects', 'clone');
+  mkdirSync(clone, { recursive: true });
+  repositoryWith(clone, SETTINGS);
+  writeFileSync(join(f.repository, '.agents', 'home-projects.json'), '{"projects": [');
+  panelRecord(f, { repositories: [f.repository] });
+  const cause = 'the project list of the Home that holds that project cannot be read';
+  const { status, lines } = await checkAt(f, clone, { HERDR_APP_HOME: f.home });
+  assert.ok(lines.includes(`panel: unavailable (${cause}); correct the project list of the Home that enrolls this repository, then rerun herdr-check`), lines.join('\n'));
+  assert.equal(status, 4);
+
+  const before = snapshot(f.record);
+  const spaces = structuredClone(f.spaces);
+  const result = await setup(f, { target: clone });
+  assert.equal(result.status, 1, result.output);
+  assert.ok(result.lines.includes(`herdr-setup: refused (${quote(cause)}); nothing was changed; correct the project list of the Home that enrolls this repository, then rerun herdr-setup`), result.output);
+  assertUnchanged(f, before);
+  for (const [name, data] of Object.entries(PANEL_FILES)) assert.equal(readFileSync(join(f.home, 'mods', 'fabraik-queue', name), 'utf8'), data, name);
+  assert.deepEqual(f.spaces, spaces, 'a Coordinator tab was created');
 });

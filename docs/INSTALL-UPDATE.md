@@ -26,6 +26,17 @@ Update prints the release's decisions, writes the verified shared files, prints 
 adopt and exits with a code that
 [Results and recovery](#results-and-recovery) explains.
 
+## Herdr machines and the queue panel
+
+Read this before the update where the repository has the Herdr add-on on. On every Herdr machine, answer no approval
+question in the Queue panel between the update's merge and a passing check. Once the update is merged, fetch it and
+bring the root checkout's `main` up to it, so both hold the new release. An enrolled project and its Home adopt the same
+release, so update the Home the same way first and bring its root checkout's `main` up to it too. Then run this
+distribution's `fabraik.mjs herdr-setup --target "{{ROOT_CHECKOUT}}"`, where `{{ROOT_CHECKOUT}}` is the repository's
+root checkout or, for an enrolled project, its Home, and then `fabraik.mjs herdr-check --target` with the repository's
+own root checkout, and expect exit 0 from the check. Once the panel is current it refuses an approval option it does not
+know, but the panel still running during the first upgrade does not.
+
 ## Run the update
 
 Run an update as its own job, on an update card picked like any other card. Publishing a release approves no update,
@@ -293,10 +304,11 @@ Other project-file changes and GitHub settings follow by hand:
 - **The Greptile add-on turned off.** Disconnect the repository in Greptile's own dashboard before you merge the
   update. The update removes the reviewer's configuration that keeps Greptile to the reviews a session requests.
   Greptile then reviews every pull request of a repository still connected.
-- **The Herdr add-on turned on.** Follow the `herdr-setup` skill once on each machine that works on the repository. Its
+- **The Herdr add-on turned on.** Do [Herdr machines and the queue panel](#herdr-machines-and-the-queue-panel) first, then
+  follow the `herdr-setup` skill once on each machine that works on the repository. Its
   step 4 runs `fabraik.mjs herdr-setup --target "{{ROOT_CHECKOUT}}"`, where `{{ROOT_CHECKOUT}}` is the path of the
-  repository's root checkout. That command adds the repository to the machine's [queue panel](INSTALL-QUEUE-PANEL.md)
-  and opens the project's coordinator. The `herdr-check` command reports whether each step is done. An agent may run both.
+  repository's root checkout. That command adds the repository to the machine's [queue panel](INSTALL-QUEUE-PANEL.md),
+  refreshes a panel on an older release and opens the project's coordinator. The `herdr-check` command reports whether each step is done. An agent may run both.
 - **The Herdr add-on turned off.** The update removes the `herdr-setup` skill and the repository's queue reader. The
   queue panel on each machine then lists the repository as having no queue reader. To stop listing it, rerun
   [the `herdr` command](INSTALL-QUEUE-PANEL.md) on each machine with the tag the machine's record holds. Name every
@@ -326,7 +338,8 @@ docs/DIAGRAMS.md that still holds its starter marker, since `fabraik check` now 
 For a page you delete, also delete its row in `docs/README.md` and every other link to it; `npm run lint:docs` names any left.
 Record the documentation routines row of `.agents/REPOSITORY.md` with only the routines still scheduled. On each
 machine whose Herdr queue panel reads the repository, install the panel from this release before the update, as
-[Install the queue panel](INSTALL-QUEUE-PANEL.md) says; an older panel refuses the updated repository's settings.
+[Install the queue panel](INSTALL-QUEUE-PANEL.md) says; an older panel refuses the updated repository's settings. After
+the update's merge, follow [Herdr machines and the queue panel](#herdr-machines-and-the-queue-panel).
 
 #### Remove the sweep-scope requirement
 

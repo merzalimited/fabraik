@@ -358,7 +358,7 @@ test('an unreadable, readerless or incompatible repository is reported, adds no 
     'broken: the queue reader failed: owner-queue: board exploded',
     'broken: queue reader raw failure: Command failed: node scripts/owner-queue.mjs owner-queue: board exploded',
     `garbled: the queue reader failed: ${parseMessage('queue reader crashed')}`,
-    'newer: on release v9.0.0, panel on release v1.0.0: its items are not shown',
+    "newer: reports release v9.0.0, newer than this panel's release v1.0.0: confirm it with the Herdr add-on's check, then rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know; its items are not shown",
     'partial: details could not be read: card 4: comments unavailable',
   ]);
   const good = join(root, 'good');
@@ -400,7 +400,7 @@ test('an unreadable, readerless or incompatible repository is reported, adds no 
     {
       repository: join(root, 'newer'),
       folder: realpathSync(join(root, 'newer')),
-      unreadable: 'on release v9.0.0, panel on release v1.0.0: its items are not shown',
+      unreadable: "reports release v9.0.0, newer than this panel's release v1.0.0: confirm it with the Herdr add-on's check, then rerun the Herdr add-on's setup at this repository's root checkout to refresh the panel; until then the panel refuses any approval option it does not know; its items are not shown",
       merged: null,
     },
     {
@@ -859,6 +859,83 @@ test('a cache too large to show is replaced by a problem', async (t) => {
     'The queue is too large to show: its cache would be over 1 MiB.',
   ]);
   assert.deepEqual(cache().items, []);
+});
+
+// new behaviour: a repository on a newer release than the panel's, in the panel's own format, still shows its items
+// and is reported with both releases and the remedy; an equal, older or equally ordered release is quiet.
+test('ANTI-REGRESSION: a repository on a newer release than the panel is reported with both releases and the setup remedy', async (t) => {
+  const root = temporaryFolder(t, 'herdr-queue-repos-');
+  const item = { card: 7, title: 'n7', category: 'merge', decisionCard: 'Ship it.', visual: 'none' };
+  const warning = (name, release, panel, checkout = "this repository's root checkout") => `${name}: reports release ${release}, newer than this panel's release ${panel}: confirm it with the Herdr add-on's check, then rerun the Herdr add-on's setup at ${checkout} to refresh the panel; until then the panel refuses any approval option it does not know`;
+  const rows = [
+    { panel: 'v1.0.0', release: 'v1.1.0', warns: true },
+    { panel: 'v1.9.0', release: 'v1.10.0', warns: true },
+    { panel: 'v1.0.0', release: 'v1.0.0', warns: false },
+    { panel: 'v1.0.0', release: 'v0.9.0', warns: false },
+    { panel: 'v1.0.0', release: '1.0.0', warns: false },
+    { panel: 'v1.0.0-rc.1', release: 'v1.0.0', warns: true },
+    { panel: 'v1.0.0', release: 'v1.0.0-rc.1', warns: false },
+  ];
+  for (const { panel, release, warns } of rows) {
+    const repository = join(root, 'newer');
+    mkdirSync(repository, { recursive: true });
+    const { home, cache } = releasedHome(t, [repository], { release: { ...RELEASE, tag: panel } });
+    await refresh({ home, runCollector: () => collectorDocument({ release, items: [item] }), terminals: NO_TERMINALS });
+    assert.deepEqual(cache().problems, warns ? [warning('newer', release, panel)] : [], `${release} against ${panel}`);
+    assert.deepEqual(cache().items.map((shown) => shown.key), [`${repository}#7`], `${release} against ${panel}: items still show`);
+  }
+
+  // The Home is a source like any repository.
+  const route = homeRoute(t);
+  const { home, cache } = releasedHome(t, [route.homeRepository]);
+  await refresh({
+    home,
+    runCollector: (repository, via) => (repository === route.homeRepository && via === undefined
+      ? { ...route.documents.own, release: 'v1.1.0' }
+      : route.runCollector(repository, via)),
+    runRoster: () => structuredClone(route.roster),
+  });
+  assert.deepEqual(cache().problems, [warning('home', 'v1.1.0', 'v1.0.0')]);
+
+  // An enrolled clone, read through its Home, is refreshed at its Home's root checkout.
+  const enrolled = homeRoute(t);
+  const read = releasedHome(t, [enrolled.homeRepository]);
+  await refresh({
+    home: read.home,
+    runCollector: (repository, via) => (via?.name === ENROLLED ? { ...enrolled.documents.enrolled, release: 'v1.1.0' } : enrolled.runCollector(repository, via)),
+    runRoster: () => structuredClone(enrolled.roster),
+  });
+  assert.deepEqual(read.cache().problems, [warning(ENROLLED, 'v1.1.0', 'v1.0.0', "its Home's root checkout")]);
+});
+
+// new behaviour: a release the panel cannot read as a short release tag is never shown, only reported in fixed words.
+test('a repository whose release is missing, not a release tag or over 64 characters is reported and its text is never shown', async (t) => {
+  const repository = join(temporaryFolder(t, 'herdr-queue-repos-'), 'odd');
+  mkdirSync(repository);
+  const rows = [null, 42, {}, 'v9.0.0\nForged', `v1.0.${'9'.repeat(80)}`];
+  for (const release of rows) {
+    const { home, cache } = releasedHome(t, [repository]);
+    await refresh({ home, runCollector: () => collectorDocument({ release }), terminals: NO_TERMINALS });
+    const { problems } = cache();
+    assert.deepEqual(problems, ['odd: its release is missing or is not a release tag, so the panel cannot tell whether it is newer than its own v1.0.0'], JSON.stringify(release));
+    for (const shown of [typeof release === 'string' ? release : JSON.stringify(release), 'Forged', '9'.repeat(80)]) {
+      assert.ok(!problems.join('\n').includes(shown), `${JSON.stringify(release)} is never shown`);
+    }
+  }
+
+  // A release with no usable string form never breaks the refresh: the other repository is still read.
+  const root = temporaryFolder(t, 'herdr-queue-repos-');
+  const [first, second] = ['first', 'second'].map((name) => join(root, name));
+  for (const folder of [first, second]) mkdirSync(folder);
+  const item = { card: 7, title: 'n7', category: 'merge', decisionCard: 'Ship it.', visual: 'none' };
+  const { home, cache } = releasedHome(t, [first, second]);
+  await refresh({
+    home,
+    runCollector: (repository) => collectorDocument(repository === first ? { release: JSON.parse('{"toString":null}'), items: [item] } : { items: [item] }),
+    terminals: NO_TERMINALS,
+  });
+  assert.deepEqual(cache().problems, ['first: its release is missing or is not a release tag, so the panel cannot tell whether it is newer than its own v1.0.0']);
+  assert.deepEqual(cache().items.map((shown) => shown.key), [`${first}#7`, `${second}#7`]);
 });
 
 // The cache's `fetchedAt` is the oldest fetch time among the repositories whose collector document was read and
@@ -17472,7 +17549,7 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
     'a settings approval under B scope': single(chiefQuestion('B scope', ['Keep the settings', 'Approve this settings change'])),
     'a purchase choice under B scope offering an owner-only option':
       single(chiefQuestion('B scope', ['Approve purchase', 'Merge and defer these findings'], 'B scope: buy the paid tier?')),
-    'an Approval covers line under B plan': single(chiefQuestion('B plan', ['Option A', 'Option B'], covers)),
+    'an Approval covers line under B plan': single(chiefQuestion('B plan', ['Park the card', 'Option B'], covers)),
     'a version on a B plan ask': { ...single(PLAN), fields: { questions: [PLAN], version: { head: '1'.repeat(40), identity: '2'.repeat(40) } }, hooked: false },
     'one option': single(chiefQuestion('B plan', ['Option A'])),
     'five options': single(chiefQuestion('B plan', ['Option A', 'Option B', 'Option C', 'Option D', 'Option E'])),
@@ -19838,6 +19915,56 @@ test('ANTI-REGRESSION: a Herdr job never approves its own deferral through answe
     assert.deepEqual({ status: result.status, answered: readAnswer(marked), log: writerCalls(fx.log) }, { status: 1, answered: null, log: [] }, result.stderr);
     assert.match(result.stderr, /a Herdr job never approves its own deferred findings: the owner does/);
   });
+});
+
+// new behaviour (card #542, claim C10): a question whose last line starts `Approval covers ` is an approval question to this panel, whatever
+// its format; a pick of an option the panel does not know on it is refused, never forwarded as a chat reply with no GitHub status, while the
+// decline options of the owner-answer reference and typed text still send.
+test('ANTI-REGRESSION: answer-menu refuses an option it does not know on a question ending in an approval line and writes no answer, while its decline options and a typed answer still send', async (t) => {
+  clearHerdrMarks(t);
+  const fx = approvalFixture(t);
+  const UNKNOWN_LABEL = 'Merge and accept these new findings';
+  const refusal = "this approval question offers an option this Queue panel does not know, so it cannot record or forward it: rerun the Herdr add-on's setup to refresh the panel, then answer again";
+  const newerLine = `Approval covers card 857, ${APPROVAL_PULL}, commit ${APPROVED_COMMIT} and verdict ${'e1'.repeat(32)}.`;
+  const offering = (line) => approvalQuestion('deferral', line, { options: [UNKNOWN_LABEL, 'Run one more pass', 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) });
+  const current = offering(deferralLine());
+  const newer = offering(newerLine);
+
+  const rows = /** @type {[string, ReturnType<typeof askApproval>, PickOptions, boolean][]} */ ([
+    ['a current-format line, a panel pick of the unknown option', askApproval(fx, current), { label: UNKNOWN_LABEL }, false],
+    ['a current-format line, a Coordinator relay of the unknown option', askApproval(fx, current), { label: UNKNOWN_LABEL, by: 'coordinator', caller: 't9' }, false],
+    ['a newer-format line, a panel pick of the unknown option', askApproval(fx, newer), { label: UNKNOWN_LABEL }, false],
+    ['a newer-format line, a Coordinator relay of the unknown option', askApproval(fx, newer), { label: UNKNOWN_LABEL, by: 'coordinator', caller: 't9' }, false],
+    ['a newer-format line, a panel pick of Park the card', askApproval(fx, newer), { label: 'Park the card' }, true],
+    ['a newer-format line, a Coordinator relay of Park the card', askApproval(fx, newer), { label: 'Park the card', by: 'coordinator', caller: 't9' }, true],
+    ['a newer-format line, a panel pick of Run one more pass', askApproval(fx, newer), { label: 'Run one more pass' }, true],
+    ['a current-format line, a panel pick of Park the card', askApproval(fx, current), { label: 'Park the card' }, true],
+  ]);
+  const typed = askApproval(fx, newer);
+  rows.push(['a newer-format line, typed text with no choices', typed,
+    { record: { format: 1, askId: typed.id, by: 'panel', answers: { [newer.question]: { text: 'one more look first, please' } } } }, true]);
+
+  const multi = { ...newer, multiSelect: true };
+  for (const [name, choices] of [['Park the card, then the unknown option', ['Park the card', UNKNOWN_LABEL]], ['the unknown option, then Park the card', [UNKNOWN_LABEL, 'Park the card']]]) {
+    const picked = askApproval(fx, multi);
+    rows.push([`a multi-select newer-format line, picks of ${name}`, picked,
+      { record: { format: 1, askId: picked.id, by: 'panel', answers: { [multi.question]: { choices } } } }, false]);
+  }
+
+  // A name every object inherits is no more a known option than any other unknown label.
+  for (const inherited of ['toString', 'constructor']) {
+    const offered = approvalQuestion('deferral', newerLine, { options: [inherited, 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) });
+    rows.push([`a newer-format line, a panel pick of the inherited name ${inherited}`, askApproval(fx, offered), { label: inherited }, false]);
+  }
+
+  const actual = {};
+  const expected = {};
+  for (const [name, ask, options, sends] of rows) {
+    const { actual: result, message } = await pickApproval(ask, options);
+    actual[name] = { sent: result.answered !== null, refusal: sends ? null : refusalText(message) };
+    expected[name] = { sent: sends, refusal: sends ? null : refusal };
+  }
+  assert.deepEqual(actual, expected);
 });
 
 // new behaviour (card #522, claim C4): the one pick of `Merge and accept these testing gaps` records the testing-gaps approval with

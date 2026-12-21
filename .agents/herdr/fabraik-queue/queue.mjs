@@ -219,8 +219,24 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 // The release receipt's patterns and keys restate the panel installer's `validateReceipt` check, because this file
 // loads Node built-ins only.
 const RELEASE_TAG = /^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?$/;
+const RELEASE_TAG_MAX = 64;
 const RELEASE_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const RELEASE_KEYS = ['assetId', 'digest', 'id', 'tag'];
+// Restates the release script's `compareReleaseTags`, because this file loads Node built-ins only: -1, 0 or 1
+// for two tags that pass `RELEASE_TAG`; a leading `v` is ignored and a tag with no suffix is newer than one with a suffix.
+function compareReleaseTags(a, b) {
+  const [aCore, aSuffix] = a.replace(/^v/, '').split(/-(.*)/s);
+  const [bCore, bSuffix] = b.replace(/^v/, '').split(/-(.*)/s);
+  const aParts = aCore.split('.').map(BigInt);
+  const bParts = bCore.split('.').map(BigInt);
+  for (let index = 0; index < 3; index += 1) {
+    if (aParts[index] !== bParts[index]) return aParts[index] < bParts[index] ? -1 : 1;
+  }
+  if (aSuffix === bSuffix) return 0;
+  if (aSuffix === undefined) return 1;
+  if (bSuffix === undefined) return -1;
+  return aSuffix < bSuffix ? -1 : 1;
+}
 // The panel reads no larger cache.
 const CACHE_MAX_BYTES = 1024 * 1024;
 // The most characters of a failed refresh's cause the recorder keeps, and the most bytes that `failedRead` key adds to a
@@ -1234,13 +1250,22 @@ async function readCollector(repository, via, runCollector, tag, failed) {
   }
   const notDocument = 'the queue reader failed: its output is not a queue document';
   if (!isObject(document)) return failed(notDocument);
+  const readable = typeof document.release === 'string' && document.release.length <= RELEASE_TAG_MAX && RELEASE_TAG.test(document.release);
+  const newer = typeof tag === 'string' && readable && compareReleaseTags(document.release, tag) > 0;
+  const newerWarning = newer
+    ? `reports release ${document.release}, newer than this panel's release ${tag}: confirm it with the Herdr add-on's check, then rerun the Herdr add-on's setup at ${via === undefined ? "this repository's" : "its Home's"} root checkout to refresh the panel; until then the panel refuses any approval option it does not know`
+    : null;
   if (document.format !== COLLECTOR_FORMAT) {
-    return failed(`on release ${document.release ?? 'no release'}, panel on release ${tag ?? 'no release'}: its items are not shown`);
+    return failed(newerWarning
+      ? `${newerWarning}; its items are not shown`
+      : `on release ${readable ? document.release : 'an unreadable release'}, panel on release ${tag ?? 'no release'}: its items are not shown`);
   }
   if (!isQueueDocument(document)) return failed(notDocument);
   return {
     fetchedAt: document.fetchedAt ?? null,
     problems: [
+      ...(newerWarning ? [newerWarning] : []),
+      ...(typeof tag === 'string' && !readable ? [`its release is missing or is not a release tag, so the panel cannot tell whether it is newer than its own ${tag}`] : []),
       ...document.sources.filter((source) => !source.ok).flatMap((source) => [
         `${source.name} could not be read: ${source.error}`,
         ...(source.details === undefined ? [] : [`${source.name} raw failure: ${source.details}`]),
@@ -2782,6 +2807,9 @@ const APPROVAL_LABELS = { 'Merge and defer these findings': 'deferral', 'Merge a
 // The last line of an approval question: the card, pull request, commit and review or settings policy its pick covers.
 const APPROVAL_LINE = /^Approval covers card ([1-9]\d*), (https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
 const APPROVAL_LINE_KINDS = { review: ['deferral', 'testing-gaps'], 'settings policy': ['settings'] };
+// The declining options of an approval question, as the resume skill's owner-answer reference lists them.
+const APPROVAL_DECLINES = ['Run one more pass', 'Park the card'];
+const UNKNOWN_APPROVAL_OPTION = "this approval question offers an option this Queue panel does not know, so it cannot record or forward it: rerun the Herdr add-on's setup to refresh the panel, then answer again";
 const APPROVAL_WRITERS = { deferral: runReader, settings: runSettings };
 // What each approval kind approves, as its refusals name it.
 const APPROVED = { deferral: 'deferred findings', 'testing-gaps': 'testing gaps', settings: 'a settings change' };
@@ -2871,6 +2899,15 @@ function publishAnswer(folder, record, refuse) {
   }
 }
 
+// Throws where a question whose last line starts `Approval covers ` has a pick this panel neither records nor declines with.
+function refuseUnknownApprovalOption(ask, record) {
+  for (const q of ask.questions) {
+    if (!q.question.split('\n').at(-1).startsWith('Approval covers ')) continue;
+    const choices = record.answers[menuQuestionKey(ask, q)].choices ?? [];
+    if (choices.some((choice) => !Object.hasOwn(APPROVAL_LABELS, choice) && !APPROVAL_DECLINES.includes(choice))) throw new Error(UNKNOWN_APPROVAL_OPTION);
+  }
+}
+
 /**
  * Writes `payload`, the answer record as JSON, as the `answer.json` of the ask `askId` of `terminal`, only where that exact ask
  * still waits, as `waitingAsk` checks. The answer is checked as the hook checks it, then created where none is, by a link from
@@ -2908,6 +2945,7 @@ export function answerMenu({ home, terminal, askId, payload, covers, shown, call
   }
   try {
     menuAnswerWords(ask, record);
+    if (ask.kind === 'question') refuseUnknownApprovalOption(ask, record);
     if (record.by === 'chief') return relayChief({ home, folder, ask, record, caller, readTerminal, processOf, now, seams });
     // Refused so Chief cannot pass its own pick off as the owner's or the Coordinator's, open window or closed: the caller is
     // the recorded Chief terminal at its address and creation time. An unreadable record or terminal refuses too, while a

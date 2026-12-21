@@ -40,6 +40,30 @@ export function validReleaseTag(tag) {
   return typeof tag === 'string' && TAG.test(tag);
 }
 
+// The longest tag compareReleaseTags orders, so an untrusted tag cannot make the comparison costly.
+export const MAX_COMPARED_TAG = 64;
+
+// A tag's major, minor and patch numbers and its suffix, undefined where it has none; throws where it is no numbered
+// release tag of at most MAX_COMPARED_TAG characters.
+function tagOrder(tag) {
+  if (!validReleaseTag(tag) || tag.length > MAX_COMPARED_TAG) throw new Error(`a release tag must be a numbered release tag of at most ${MAX_COMPARED_TAG} characters`);
+  const [version, ...suffix] = tag.replace(/^v/, '').split('-');
+  return { numbers: version.split('.').map(BigInt), suffix: suffix.length > 0 ? suffix.join('-') : undefined };
+}
+
+/** -1, 0 or 1 as release tag `a` is older than, the same release as, or newer than `b`. A leading v is ignored, and on
+ * equal numbers a tag with no suffix is newer than one with a suffix, two suffixes ordering by code unit. */
+export function compareReleaseTags(a, b) {
+  const left = tagOrder(a);
+  const right = tagOrder(b);
+  const differing = left.numbers.findIndex((number, index) => number !== right.numbers[index]);
+  if (differing !== -1) return left.numbers[differing] < right.numbers[differing] ? -1 : 1;
+  if (left.suffix === right.suffix) return 0;
+  if (left.suffix === undefined) return 1;
+  if (right.suffix === undefined) return -1;
+  return left.suffix < right.suffix ? -1 : 1;
+}
+
 function api(exec, endpoint, extra = []) {
   return exec(['api', `repos/${CANONICAL}/${endpoint}`, '--hostname', 'github.com', '--method', 'GET', '-H', `X-GitHub-Api-Version: ${API_VERSION}`, ...extra]);
 }

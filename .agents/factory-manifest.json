@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "250156ce10b46540129220e4b53bad68667fed2c75e25627eedc3e783fd91ad2"
+      "sha256": "f1f53867b4d13cd3c1cde6f93c2c88e58587178e771a45932c7fd08209194b7b"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -175,7 +175,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "cc95857d1f8bac505d38d1218b5c976bc0fbb93ba32e3d508a6063cefa1000b7"
+      "sha256": "c0ef13f3f10e8e7d00c7b8e376de052c352f8c2077015701e070339fe08b85b0"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": ".agents/skills/resume/references/release-update.md",
-      "sha256": "e21686f372c9da6f8f7a4bc6758d3585fb6f6fc1b89089887999a662a15536ed"
+      "sha256": "e0a53aaf6dced25d3e4acf0b85f99a676bc5ebfe0770325f5f8c510e1df3354f"
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
@@ -419,7 +419,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "b908dcdace427930c032a246edfe7ae6bbcfa0eaa696de5b038108ac5e9fa71d"
+      "sha256": "e423d9f89e8b892754499dafc8cbf9f377cf62867ea2524e6bd7c52e170dd12e"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -847,7 +847,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "cc95857d1f8bac505d38d1218b5c976bc0fbb93ba32e3d508a6063cefa1000b7"
+      "sha256": "c0ef13f3f10e8e7d00c7b8e376de052c352f8c2077015701e070339fe08b85b0"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
@@ -1051,7 +1051,7 @@
     },
     {
       "path": ".claude/skills/resume/references/release-update.md",
-      "sha256": "e21686f372c9da6f8f7a4bc6758d3585fb6f6fc1b89089887999a662a15536ed"
+      "sha256": "e0a53aaf6dced25d3e4acf0b85f99a676bc5ebfe0770325f5f8c510e1df3354f"
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
@@ -1091,7 +1091,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "b908dcdace427930c032a246edfe7ae6bbcfa0eaa696de5b038108ac5e9fa71d"
+      "sha256": "e423d9f89e8b892754499dafc8cbf9f377cf62867ea2524e6bd7c52e170dd12e"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "31542d8d4818183c109dab253d8ecf32333ef2c74f7eb1f0d145d4dae177f5ab"
+      "sha256": "79a2fa39275cc89a3f311ab21c04f11995fc3f85ab97b7f8730f6b7de9f30917"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
