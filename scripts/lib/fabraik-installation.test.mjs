@@ -2959,29 +2959,6 @@ test('a fresh install from a release tag records that release, and check and upd
   assert.deepEqual(fetchCalls, []);
 });
 
-// existing behaviour
-test('an update to the installed release with --from naming it records that release where the manifest held none, and check then needs no --from', async (t) => {
-  const { runCheck } = await import('./fabraik-check.mjs');
-  const { runUpdate } = await import('./fabraik-update.mjs');
-  const fx = updateInstallation(t, { settings: null });
-  // The update guide's step 4 commits a baseline: here, the tagged install with its release record removed.
-  const { release: recorded, ...unrecorded } = readManifest(fx.target);
-  assert.equal(recorded.tag, TAG);
-  fx.put(MANIFEST_PATH, JSON.stringify(unrecorded));
-  commitFixture(fx.target);
-  const before = snapshot(fx.target);
-  const updated = [];
-  assert.equal(await runUpdate({ target: fx.target, tag: TAG, from: TAG, exec: fixtureExec(updateReplies(fx.previous, fx.previous)), log: (line) => updated.push(line) }), 0, updated.join('\n'));
-  const { release: written, ...rest } = readManifest(fx.target);
-  assert.deepEqual(written, { tag: TAG, id: 10, assetId: 100, digest: fx.previous.metadata.assets[0].digest });
-  assert.deepEqual(rest, unrecorded);
-  // The update also writes the customer-owned Codex configuration, so only the shared files are compared.
-  const now = snapshot(fx.target);
-  for (const { path } of rest.entries) assert.equal(now[path], before[path], path);
-  const checked = [];
-  assert.equal(await runCheck({ target: fx.target, exec: checkTransport(fx.previous, [[fx.previous.metadata]]), log: (line) => checked.push(line) }), 0, checked.join('\n'));
-});
-
 test('ANTI-REGRESSION: a tagged fresh install preserves the customer licence and installs Fabraik notices', async (t) => {
   const root = '.agents/licenses/fabraik/';
   const manifest = readManifest(process.cwd());

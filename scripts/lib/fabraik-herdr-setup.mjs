@@ -240,8 +240,8 @@ function adoptedRelease(root, git) {
 // release, else the step's state, cause and fix, with the release to refresh to where the source's is newer or spelled
 // otherwise. The source is the Home's release where there is a Home, else the repository's; a clone and its Home are in
 // step where their tags are equal; where the Home records no release, a clone whose release differs from the panel's is
-// told to record the Home's release, never which release to adopt, since only its operator knows what the Home runs.
-// `command` is the command whose rerun a fix names.
+// told to update the Home, which records its release, never which release to adopt, since only its operator knows what
+// the Home runs. `command` is the command whose rerun a fix names.
 function releaseDrift({ repository, home, panelRelease, machine, command }) {
   const roots = home ? [repository, home] : [repository];
   const adopted = [];
@@ -276,7 +276,7 @@ function releaseDrift({ repository, home, panelRelease, machine, command }) {
     return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${sourceRoot} records ${tag}`, fix: `run ${setup}`, refresh: { canonical: source.canonical, receipt: source.receipt } };
   }
   if (clone.receipt && clone.receipt.tag !== panelTag) {
-    return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${repository} records ${clone.receipt.tag} and its Home ${home} records no release`, fix: `record the release ${home} runs as the update guide's first step says, then rerun ${command}` };
+    return { state: 'not done', cause: `the panel is on release ${panelTag}, but ${repository} records ${clone.receipt.tag} and its Home ${home} records no release`, fix: `update ${home} as the update guide says, which records its release, then run node ${quote(machine.fabraik)} herdr-check --target ${quote(repository)}` };
   }
   return notCompared;
 }

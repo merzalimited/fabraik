@@ -30,13 +30,12 @@ adopt and exits with a code that
 
 Read this before the update where the repository has the Herdr add-on on. On every Herdr machine, answer no approval
 question in the Queue panel between the update's merge and a passing check. Once the update is merged, fetch it and
-bring the root checkout's `main` up to it, so both hold the new release. An enrolled project and its Home adopt the
-same release, so update the Home the same way first and bring its root checkout's `main` up to it too. Then run this
+bring the root checkout's `main` up to it, so both hold the new release. An enrolled project and its Home adopt the same
+release, so update the Home the same way first and bring its root checkout's `main` up to it too. Then run this
 distribution's `fabraik.mjs herdr-setup --target "{{ROOT_CHECKOUT}}"`, where `{{ROOT_CHECKOUT}}` is the repository's
 root checkout or, for an enrolled project, its Home, and then `fabraik.mjs herdr-check --target` with the repository's
-own root checkout, and expect exit 0 from the check. After an update to the release already installed, which only
-writes its record, run that `herdr-check` first and follow what it reports. Once the panel is current it refuses an
-approval option it does not know, but the panel still running during the first upgrade does not.
+own root checkout, and expect exit 0 from the check. Once the panel is current it refuses an approval option it does not
+know, but the panel still running during the first upgrade does not.
 
 ## Run the update
 
@@ -52,8 +51,6 @@ its context limit. Start the card in a fresh session.
    installed release. An install from a copy at a release tag records it, and so does every update. An older install
    holds none. Neither does an install from a copy at no release tag, which init reports with a `Release record: none`
    line. Without a record, the installed release is the tag you installed from, kept in your installation records.
-   Where the installed shared files are a published release's, an update to that same release, run as the steps below
-   say with `--from` naming it, writes the record.
    [The installed release baseline](INSTALL-CHECK.md#the-installed-release-baseline) explains the record.
 2. Get the new release. Choose its tag explicitly, such as the release your update card names. Clone it beside your
    project, outside its repository, as
