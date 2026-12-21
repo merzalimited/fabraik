@@ -303,10 +303,10 @@ If your Coordinator predates automatic root updates, follow the
 To adopt the supervised job watch, follow the
 [verified Coordinator handoff](../.agents/skills/resume/references/herdr-lead.md#first-activation).
 
-Its jobs ignore `waitForOwner`. They wait for the owner if the card carries `show-me-first`, or if a deferred finding or
-a settings change past Tier 2 needs his approval. The owner can remove the
-marker or tell the coordinator to remove it. That clears the marker's hold. A deferral or settings change clears when he
-picks its approving answer in the Queue panel or through the coordinator.
+Its jobs ignore `waitForOwner`. They wait for the owner if the card carries `show-me-first`, or if a deferred finding,
+disclosed `Failed` or `Untested` testing gaps, or a settings change past Tier 2 needs his approval. The owner can remove
+the marker or tell the coordinator to remove it. That clears the marker's hold. A deferral, testing-gaps or settings
+approval clears when he picks its approving answer in the Queue panel or through the coordinator.
 
 On the [pinned route](../.agents/skills/resume/references/herdr-job.md#the-merge-route), the job submits a squash merge
 for the exact reviewed head. When the product directs it, the job submits that head to
