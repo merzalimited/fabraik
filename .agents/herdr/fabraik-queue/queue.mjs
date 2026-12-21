@@ -2805,6 +2805,9 @@ const APPROVAL_LABELS = { 'Merge and defer these findings': 'deferral', 'Merge a
 // The last line of an approval question: the card, pull request, commit and review or settings policy its pick covers.
 const APPROVAL_LINE = /^Approval covers card ([1-9]\d*), (https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
 const APPROVAL_LINE_KINDS = { review: ['deferral', 'testing-gaps'], 'settings policy': ['settings'] };
+// The declining options of an approval question, as the resume skill's owner-answer reference lists them.
+const APPROVAL_DECLINES = ['Run one more pass', 'Park the card'];
+const UNKNOWN_APPROVAL_OPTION = "this approval question offers an option this Queue panel does not know, so it cannot record or forward it: rerun the Herdr add-on's setup to refresh the panel, then answer again";
 const APPROVAL_WRITERS = { deferral: runReader, settings: runSettings };
 // What each approval kind approves, as its refusals name it.
 const APPROVED = { deferral: 'deferred findings', 'testing-gaps': 'testing gaps', settings: 'a settings change' };
@@ -2894,6 +2897,15 @@ function publishAnswer(folder, record, refuse) {
   }
 }
 
+// Throws where a question whose last line starts `Approval covers ` has a pick this panel neither records nor declines with.
+function refuseUnknownApprovalOption(ask, record) {
+  for (const q of ask.questions) {
+    if (!q.question.split('\n').at(-1).startsWith('Approval covers ')) continue;
+    const choices = record.answers[menuQuestionKey(ask, q)].choices ?? [];
+    if (choices.some((choice) => !(choice in APPROVAL_LABELS) && !APPROVAL_DECLINES.includes(choice))) throw new Error(UNKNOWN_APPROVAL_OPTION);
+  }
+}
+
 /**
  * Writes `payload`, the answer record as JSON, as the `answer.json` of the ask `askId` of `terminal`, only where that exact ask
  * still waits, as `waitingAsk` checks. The answer is checked as the hook checks it, then created where none is, by a link from
@@ -2931,6 +2943,7 @@ export function answerMenu({ home, terminal, askId, payload, covers, shown, call
   }
   try {
     menuAnswerWords(ask, record);
+    if (ask.kind === 'question') refuseUnknownApprovalOption(ask, record);
     if (record.by === 'chief') return relayChief({ home, folder, ask, record, caller, readTerminal, processOf, now, seams });
     // Refused so Chief cannot pass its own pick off as the owner's or the Coordinator's, open window or closed: the caller is
     // the recorded Chief terminal at its address and creation time. An unreadable record or terminal refuses too, while a

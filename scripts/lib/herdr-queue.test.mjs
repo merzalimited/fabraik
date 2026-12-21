@@ -17523,7 +17523,7 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
     'a settings approval under B scope': single(chiefQuestion('B scope', ['Keep the settings', 'Approve this settings change'])),
     'a purchase choice under B scope offering an owner-only option':
       single(chiefQuestion('B scope', ['Approve purchase', 'Merge and defer these findings'], 'B scope: buy the paid tier?')),
-    'an Approval covers line under B plan': single(chiefQuestion('B plan', ['Option A', 'Option B'], covers)),
+    'an Approval covers line under B plan': single(chiefQuestion('B plan', ['Park the card', 'Option B'], covers)),
     'a version on a B plan ask': { ...single(PLAN), fields: { questions: [PLAN], version: { head: '1'.repeat(40), identity: '2'.repeat(40) } }, hooked: false },
     'one option': single(chiefQuestion('B plan', ['Option A'])),
     'five options': single(chiefQuestion('B plan', ['Option A', 'Option B', 'Option C', 'Option D', 'Option E'])),
