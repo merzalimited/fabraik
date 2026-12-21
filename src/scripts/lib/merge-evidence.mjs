@@ -2,8 +2,8 @@
 // consulting the card's marker. The guard's publishCheck keeps a run session's publish in its own checkout and origin,
 // its push on its own branch, and its ready and merge off a card carrying show-me-first; a Herdr job also readies, merges and pushes main
 // only at the head its review named. pullSettingsRefusal keeps every session's ready and merge off a pull request whose
-// settings change past Tier 2 the owner has not approved. approvalReadiness is the write-up rule the guard and the owner's
-// approval writer share.
+// settings change past Tier 2 the owner has not approved. approvalReadiness is the write-up rule the guard, the owner's
+// approval writer and its preflight share.
 // Git and GitHub reads are injected at the command boundary and default to SETTINGS_READ_TIMEOUT_MS per read.
 
 import { execFileSync } from 'node:child_process';
@@ -1714,15 +1714,17 @@ const reviewTextOutsideBlock = (text, source) => {
  *
  * At `approval` it returns every finding, saved body before published within each check: reviewed-commit, receipt,
  * review-unreadable (the assessor's throw), label-line, review-unsettled, review-layout, disclosure, body-drift,
- * run-before-merge and not-approvable for `kind` `deferral` or `testing-gaps`. `approval` is then the proposed approval
- * { count, fingerprint }, `policy` the { claudeReviewFallback, autoReviewFallback } the job's review policy authorizes,
- * and the checks after review-unreadable read only the bodies the assessor could read.
+ * run-before-merge and not-approvable for `kind` `deferral`, `testing-gaps` or `settings`, the last where
+ * `settingsVerdict`, the settings verdict of `head`, is not a held change. `approval` is then the proposed approval
+ * { count, fingerprint }, null for `settings`, `policy` the { claudeReviewFallback, autoReviewFallback } the job's review
+ * policy authorizes, and the checks after review-unreadable read only the bodies the assessor could read.
  * @param {{ stage: 'ready' | 'merge' | 'approval', head: string, saved: [string, string], published: [string, string],
- *   policy?: { claudeReviewFallback?: ClaudeReviewFallback, autoReviewFallback?: boolean }, kind?: 'deferral' | 'testing-gaps',
- *   approval: ProposedApproval | (() => ProposedApproval | null), staleApproval?: () => { count: bigint } | null }} inputs
+ *   policy?: { claudeReviewFallback?: ClaudeReviewFallback, autoReviewFallback?: boolean }, kind?: 'deferral' | 'testing-gaps' | 'settings',
+ *   approval: ProposedApproval | null | (() => ProposedApproval | null), staleApproval?: () => { count: bigint } | null,
+ *   settingsVerdict?: { change: 'none' | 'clear' | 'held', policy: string | null } }} inputs
  * @returns {ReadinessFinding[]}
  */
-export function approvalReadiness({ stage, head, saved, published, policy = {}, kind, approval, staleApproval }) {
+export function approvalReadiness({ stage, head, saved, published, policy = {}, kind, approval, staleApproval, settingsVerdict }) {
   const bodies = [saved, published];
   if (stage !== 'approval') {
     const found = publicationFinding(stage, head, bodies, approval, /** @type {NonNullable<typeof staleApproval>} */ (staleApproval));
@@ -1740,7 +1742,7 @@ export function approvalReadiness({ stage, head, saved, published, policy = {}, 
   }
   const assessed = bodies.map(([source, text]) => {
     try {
-      return assessReviewBody(text, [], source, { head, beforeReady: true, deferralApproval: /** @type {ProposedApproval} */ (approval) });
+      return assessReviewBody(text, [], source, { head, beforeReady: true, deferralApproval: /** @type {ProposedApproval | null} */ (approval) });
     } catch (error) {
       add('review-unreadable', /** @type {Error} */ (error).message);
       return undefined;
@@ -1790,6 +1792,9 @@ export function approvalReadiness({ stage, head, saved, published, policy = {}, 
       if (deferred === null) add('not-approvable', `${source} has no review line that balances`);
       else if (deferred === 0n) add('not-approvable', `${source} defers no finding`);
     }
+  }
+  if (kind === 'settings' && settingsVerdict?.change !== 'held') {
+    add('not-approvable', `the pull request holds no settings change past Tier 2 at ${head}`);
   }
   return findings;
 }

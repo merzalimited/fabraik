@@ -2724,8 +2724,9 @@ test('the show-first command refuses any other argument shape with exit 2 before
 
 // The fake `gh` the approve-deferral test reaches through BOARD_TOOLKIT_GH. It answers the open pull request read
 // of `job/<card>` in the configured repository, the GraphQL read of the branch's open pull requests naming the
-// repository's owner and name, from the pull requests with the connection's `totalCount`, and the commit status read of the pull request's head from the DEFERRAL_REPLIES JSON, answers a status write to that
-// repository, refuses any other call, a login read included, and records each call in DEFERRAL_CALLS as a read or a write.
+// repository's owner and name, from the pull requests with the connection's `totalCount`, and the commit status read
+// of the pull request's head from the DEFERRAL_REPLIES JSON, answers a status write to that repository, refuses any
+// other call, a login read included, and records each call in DEFERRAL_CALLS as a read or a write.
 const DEFERRAL_GH = String.raw`
 const { appendFileSync } = require('node:fs');
 const args = process.argv.slice(2);
