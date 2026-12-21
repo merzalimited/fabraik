@@ -3349,7 +3349,7 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
   // Card #541 review repair R3: a reply whose connection holds a node that is not a pull request, and one whose pull
   // request's URL names another number, exit 1 with the one line naming the malformed reply, printing nothing; review
   // repair R7 adds a URL naming another repository and one whose host carries user information, and review repair pass 3
-  // a URL whose host no URL parser accepts, a URL field that is a JSON object, not a string, and a URL whose host is an IPv6 literal the parser keeps but a plain hostname is not.
+  // a URL whose host no URL parser accepts, a URL field that is a JSON object, not a string, and URLs whose host is an IPv6 literal or holds an underscore, which the parser keeps but a plain hostname is not.
   const replies = [
     { reply: 'a connection counting two with the own pull request and a null node', fixture: { body: bodyOf(), totalCount: 2, others: [null] },
       errors: ['owner-queue: the pull-request list for job/7 is malformed'] },
@@ -3364,6 +3364,8 @@ test("ANTI-REGRESSION: prepare-approval prints ready-to-ask with the Approval co
     { reply: 'a pull request whose URL is not a string', fixture: { body: bodyOf(), delivery: { url: JSON.parse('{ "toString": null }') } },
       errors: ['owner-queue: the pull request of job/7 is malformed'] },
     { reply: 'a pull request whose URL host is an IPv6 literal', fixture: { body: bodyOf(), delivery: { url: `https://[::1]/${BOARD_SLUG}/pull/913` } },
+      errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { reply: 'a pull request whose URL host holds an underscore', fixture: { body: bodyOf(), delivery: { url: `https://gh_example.test/${BOARD_SLUG}/pull/913` } },
       errors: ['owner-queue: the pull request of job/7 is malformed'] },
   ];
   const malformed = [];
