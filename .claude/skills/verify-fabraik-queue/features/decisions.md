@@ -12,14 +12,16 @@ project's Coordinator line.
 - `decisions.tabs`: the header's Decisions, Floor, Board and Settings tabs.
 - `decisions.deferral`: the pick that records the owner's approval of deferred findings, and its refusal.
 - `decisions.unrecordable`: an approving choice the queue cannot record, drawn off with its cause and never sent.
+- `decisions.in-review-merge`: an In review card's show-me-first merge item, answered at its job's waiting menu.
 - `decisions.settings`: an opened dock row's "Project settings", which opens Settings for that project and which Close
   and Esc there return from.
 
 ## How to get to it (user POV)
 
 - The Decisions control in the Inbox header.
-- "Read it in Decisions" on a deliver menu that holds no decision card. Unverified here: the private core runs no
-  agent, so no deliver menu waits.
+- "Read it in Decisions" on a deliver menu or a Show me first marker question that holds no decision card. The marker
+  question's is driven on the Show me first scene below; a deliver menu's is unverified here, since the private core runs
+  no agent.
 - "<n> more →" at the end of the Board's "Also waiting on you" strip, shown when more than three items from other
   projects wait on the owner and are not yet handled, waiting menus left out. The stand-in boards in
   [board.md](board.md) show the strip and reach Decisions through it.
@@ -120,6 +122,23 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   approval line" for the second. Capture the first card as `<slice>-decisions-unrecordable`. Press the drawn-off choice:
   nothing is sent, no write is logged and the folder holds no `answer.json`. A press that writes, a choice drawn solid
   or preferred, or a line that is missing or names another cause fails the proof.
+- In review merge (`decisions.in-review-merge`), on the Show me first scene, the deferral stand-in scene above with card
+  951 on `job/951` and these changes:
+  - Its stand-in reader prints `release` as the installed tag and reads a phase file. Before, 951 is In progress with no
+    merge item. After, 951 is In review and, while the marker is on, has a merge item with `column` `In review`,
+    `reason` `show-me-first`, a decision card and one screenshot. Card 952 sits in Awaiting push with `showFirst` true
+    and a merge item with `reason` `show-me-first` and `visual` `none`. 951's `showFirst` reads a marker file.
+  - Its write `show-first --card=951 --state=<on|off>` writes the marker file, appends a line with a sequence number,
+    the time in milliseconds and its arguments to a write log, and exits 0.
+  - The saved ask's one question follows the marker form in
+    [the owner-answer reference](../../../../src/.agents/skills/resume/references/owner-answer.md): "Card 951 is marked
+    show-me-first. Did you remove the marker?", the header `Show me first`, and the options `I removed the marker` and
+    `Park the card`.
+  - With the phase set to after, reach Decisions through the Inbox's "Read it in Decisions" as [inbox.md](inbox.md)
+    drives. The rail holds 951's merge and the menu "Show me first". Select the merge: its `show-me-first` reason, its
+    decision card and its screenshot show, and its footer reads "Answer this card at its waiting menu, where the job waits
+    for your answer", with no Put aside. Capture as `<slice>-decisions-in-review-merge`. A missing merge item or a Put
+    aside fails the proof.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
