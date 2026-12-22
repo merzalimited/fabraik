@@ -116,6 +116,8 @@ const MENU_SEND_ALL = "Send answers";
 const MENU_SEVERAL = "You may pick more than one";
 const MENU_NOT_WHOLE = "The panel does not show this call whole, so it cannot allow it: deny it here, or answer in the job's tab";
 const MERGE_AT_MENU = "Answer this card at its waiting menu, where the job waits for your answer";
+// The line of an In review merge with no waiting menu: it waits on Show me first, which only the Board turns off.
+const SHOW_FIRST_AT_BOARD = "Turn Show me first off on the Board to let its job finish its merge.";
 // Why a deliver menu offers no yes: the decision card it shows is of another version than the one its job
 // asked about, or the job could not read that version.
 const MENU_OTHER_VERSION = "The decision card shown is not the version the job asked about";
@@ -418,13 +420,14 @@ const localDate = () => new Date().toDateString();
 const menuForm = (item) => (item.kind === "question" ? item.questions
   : [{ question: item.kind, header: item.kind, multiSelect: false, options: MENU_LABELS[item.kind]
     .filter((label) => !(item.kind === "permission" && item.whole !== true && label === "Allow once")).map((label) => ({ label })) }]);
-// A Claude job's deliver question needs a matching delivery version before the yes is offered.
-const isJobQuestion = (item, label) => item.category === "menu" && !isCoordinatorMenu(item) && !isHeldMenu(item) && item.kind === "question"
+// A job's question, held or not, offering `label`.
+const asksJob = (item, label) => item.category === "menu" && !isCoordinatorMenu(item) && item.kind === "question"
   && item.questions.some((q) => q.options.some((option) => option.label === label));
-const isDeliver = (item) => isJobQuestion(item, DELIVER_APPROVE);
-// A Claude job's marker question, which waits for its card's show-me-first marker to be removed, shows its merge as a
-// deliver question does.
-const isMarkerQuestion = (item) => isJobQuestion(item, MARKER_REMOVED);
+// A Claude job's deliver question needs a matching delivery version before the yes is offered.
+const isDeliver = (item) => asksJob(item, DELIVER_APPROVE) && !isHeldMenu(item);
+// A job's marker question, held or not, which waits for its card's show-me-first marker to be removed, shows its merge as
+// a deliver question does.
+const isMarkerQuestion = (item) => asksJob(item, MARKER_REMOVED);
 const showsMerge = (item) => isDeliver(item) || isMarkerQuestion(item);
 // A menu with one single-select question is answered by one press on a choice; any other is answered by one send.
 const isSimple = (item) => menuForm(item).length === 1 && !menuForm(item)[0].multiSelect;
@@ -457,9 +460,9 @@ const mergeOf = (items, menu) => (isCoordinatorMenu(menu) || menu.repository ===
 // Whether a deliver menu's job asked about the version `merge` shows: its head and its saved files' identities.
 const askedAbout = (merge, menu) => merge !== undefined && menu.version !== undefined
   && merge.head === menu.version.head && merge.identity === menu.version.identity;
-// A matching Claude job menu takes the place of the merge's answer controls.
-const hasMenu = (items, merge) => items.some((found) => found.category === "menu" && !isCoordinatorMenu(found) && !isHeldMenu(found)
-  && found.repository === merge.repository && Number(found.card) === merge.card);
+// A matching Claude job menu, or a job's held marker question, takes the place of the merge's answer controls.
+const hasMenu = (items, merge) => items.some((found) => found.category === "menu" && !isCoordinatorMenu(found)
+  && (!isHeldMenu(found) || isMarkerQuestion(found)) && found.repository === merge.repository && Number(found.card) === merge.card);
 // Why the queue cannot record the choice `label` of the waiting menu `item`, or undefined where it can or `label` is no approval.
 // A missing verdict is a refusal.
 function unrecordable(item, label) {
@@ -476,10 +479,10 @@ function menuAnswer(item, entries) {
   const [{ choices, text }] = entries;
   return { ...base, ...(text === undefined ? { choice: choices[0] } : { text }) };
 }
-// The keys of the drafts an item holds: one answer box for a merge or an answerable question, one for each question of an
-// answerable waiting menu.
+// The keys of the drafts an item holds: one answer box for a merge not In review or an answerable question, one for each
+// question of an answerable waiting menu.
 const draftKeys = (item) => (item.category === "menu" ? (item.answerable ? menuForm(item).map((_, index) => menuDraftKey(item, index)) : [])
-  : item.category === "merge" || (item.category === "question" && item.answerable === true) ? [versioned(item)] : []);
+  : (item.category === "merge" && item.column !== "In review") || (item.category === "question" && item.answerable === true) ? [versioned(item)] : []);
 const digestOf = (cache) => cache.items.filter((item) => item.category === "digest");
 const problemTexts = ({ problems, items }) => [
   ...problems,
@@ -3281,6 +3284,9 @@ export default class Queue extends View {
     const act = (action) => ["act", item.key, action, item.version];
     if (item.category === "menu") return this.menuResponses(item, t, local, fromSheet);
     if (item.category === "merge" && hasMenu(this.state.cache.items, item)) return { lines: [mutedLine(t, MERGE_AT_MENU)], buttons: [] };
+    if (item.category === "merge" && item.column === "In review") {
+      return { lines: [mutedLine(t, item.missing === undefined ? SHOW_FIRST_AT_BOARD : UNREAD_VERSION_LINE)], buttons: [] };
+    }
     if (item.category === "merge") {
       const lines = item.missing === undefined
         ? [this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet), mutedLine(t, CARRY_LINE)]

@@ -115,10 +115,11 @@
 // enrolled clone in the Home with `--project=<name> --clone=<repository>`, with no shell and the collector's timeout,
 // never handing it the terminal list. A refusal there exits 1 with the reason, answering nothing. `on` prints nothing.
 // Only once `off` is written, it reads the waiting menus against `<terminals>` as `menus` does and answers, by panel, the
-// one answerable question of a Claude job (no Coordinator's and no held one) of that repository and card offering
+// one answerable question of a job (no Coordinator's), held or not, of that repository and card offering
 // `I removed the marker`; it writes nothing else local and prints one last line, then exits 0: `wake: answered
-// <terminal>/<askId>`, `wake: none waiting`, or `wake: not answered: <cause>` where several such questions wait, the
-// terminal list or the ask store cannot be read, or the answer is refused.
+// <terminal>/<askId>`, `wake: none waiting`, or `wake: not answered: <cause>` where several such questions wait, the one
+// that waits is asked with other choices or as a multi-select, the only one was set aside undelivered, the terminal list
+// or an ask of the store cannot be read, or the answer is refused.
 //
 // The settings commands, `settings-read`, `settings-cap`, `settings-save`, `settings-pull`, `settings-undo` and
 // `settings-pulls`, run the settings reader of the repository, or of the registered Home that enrolls it with `--project`
@@ -1298,12 +1299,12 @@ function readShot(source) {
 
 // Herdr's image() draws nothing outside the Herdr home, so each screenshot is copied into `shots/`, named by the
 // sha256 of its bytes, and the item names the copy relative to the Herdr home with `/` separators. An item with an
-// unreadable screenshot becomes missing proof naming it, and none of its screenshots is copied.
+// unreadable screenshot becomes missing proof naming it, keeping its column, and none of its screenshots is copied.
 function withShotCopies(item, shots) {
   if (item.screenshots === undefined) return item;
   const shotBytes = item.screenshots.map(readShot);
   if (shotBytes.includes(undefined)) {
-    return { card: item.card, title: item.title, category: 'merge', missing: SHOT_UNREADABLE };
+    return { card: item.card, title: item.title, category: 'merge', ...(item.column !== undefined && { column: item.column }), missing: SHOT_UNREADABLE };
   }
   mkdirSync(shots, { recursive: true });
   return {
@@ -2085,22 +2086,29 @@ async function markCard({ home, key, state, terminals }) {
 }
 
 // What turning Show me first off did to the job of the card in `key`: `answered <terminal>/<askId>` where it answered, by
-// panel, the one answerable Claude job question of that repository and card offering MARKER_REMOVED; `none waiting` where
-// none waits, no ask store included; `not answered: <cause>` where more than one waits, the menus or terminal list cannot
-// be read, or `answerMenu` refuses.
+// panel, the one answerable job question, held or not, of that repository and card offering MARKER_REMOVED alone;
+// `none waiting` where none waits and every menu was read, no ask store included; `not answered: <cause>` where more than
+// one waits, the one that waits is asked with other choices or as a multi-select, the only one was set aside undelivered,
+// the menus or terminal list cannot be read, or `answerMenu` refuses.
 async function wakeJob(home, key, terminals) {
   const [, repository, card] = /** @type {RegExpExecArray} */ (CARD_KEY.exec(key));
   try {
     const { items, problems } = readMenus(home, terminals);
     if (problems.includes(MENUS_TERMINALS_UNREAD)) return `not answered: ${TERMINALS_UNREAD}`;
     const offers = (question) => question.options.some((option) => option.label === MARKER_REMOVED);
-    const waiting = items.filter((item) => item.answerable === true && item.delivery === undefined && item.kind === 'question'
-      && !isHeldMenu(item) && item.role !== 'coordinator' && item.card === card && isString(item.repository)
-      && pathIdentity(item.repository) === pathIdentity(repository) && item.questions.some(offers));
-    if (waiting.length === 0) return 'none waiting';
+    const markers = items.filter((item) => item.answerable === true && item.kind === 'question' && item.role !== 'coordinator'
+      && item.card === card && isString(item.repository) && pathIdentity(item.repository) === pathIdentity(repository)
+      && item.questions.some(offers));
+    const waiting = markers.filter((item) => item.delivery === undefined);
     if (waiting.length > 1) return `not answered: ${waiting.length} questions of ${key} offer ${MARKER_REMOVED}; answer in the job's tab`;
-    const [{ terminal, askId, questions }] = waiting;
-    const answers = Object.fromEntries(questions.map((question) => [question.question, { choices: [MARKER_REMOVED] }]));
+    if (waiting.length === 0) {
+      if (markers.length > 0) return `not answered: the marker question of ${key} was set aside undelivered; answer in the job's tab`;
+      return problems.length > 0 ? `not answered: the waiting menus were not all read: ${problems[0]}` : 'none waiting';
+    }
+    const [item] = waiting;
+    const { terminal, askId, questions: [question, ...others] } = item;
+    if (others.length > 0 || question.multiSelect === true) return `not answered: the marker question of ${key} is asked with other choices; answer in the job's tab`;
+    const answers = { [menuQuestionKey(item, question)]: { choices: [MARKER_REMOVED] } };
     await answerMenu({ home, terminal, askId, payload: JSON.stringify({ format: 1, askId, by: 'panel', answers }), covers: undefined, shown: undefined });
     return `answered ${terminal}/${askId}`;
   } catch (error) {

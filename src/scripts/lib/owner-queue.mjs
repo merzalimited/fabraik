@@ -208,6 +208,9 @@ function mergeItem({ number, title, labels, status }, { comments, body: cardBody
       return missing(cause(error), 'Open its pull request, then refresh the queue.');
     }
     if (pull.headRefOid !== head) return missing('its open pull request\'s head is not its worktree\'s head', 'Push the job, then refresh the queue.');
+    if (pull.isInMergeQueue === true || isRecord(pull.autoMergeRequest)) {
+      return missing('its merge is already queued, and Show me first does not stop it', 'Use Disable auto-merge on its pull request, then refresh the queue.');
+    }
   }
   let worklog;
   try {
@@ -680,7 +683,7 @@ function replyWords(reply) {
   return words;
 }
 
-// Whether `action` answers `item` from the panel: park a merge item, complete or missing; keep a suggestion whose scope the panel showed; drop a suggestion; pick a weekly retro proposal with an unfiled
+// Whether `action` answers `item` from the panel: park a merge item, complete or missing, but not an In review one; keep a suggestion whose scope the panel showed; drop a suggestion; pick a weekly retro proposal with an unfiled
 // card draft.
 const ROUTES = {
   park: (item) => item.category === 'merge' && item.column !== IN_REVIEW,
@@ -790,7 +793,7 @@ const panelAnswerLine = (card, head, identity, words, project) =>
 /**
  * Sends the owner's `reply` to card `card`'s waiting merge to the coordinator as `panelAnswerLine`, at the head and
  * identity the queue read again with the readers `collect` takes drew it from, only where that read holds the card at
- * `version` as a complete merge item, with or without a login. `relay(line)` resolves the relay's
+ * `version` as a complete merge item not in In review, with or without a login. `relay(line)` resolves the relay's
  * `{ code, message }`. Writes nothing to the card, logs `owner-queue: card <ref>: answer sent to the coordinator` to
  * `output`, and throws one line, sending nothing, for any other card, reply, version or item, and the relay's message
  * where it sent nothing.
@@ -799,6 +802,7 @@ export async function relayAnswer({ card, version, reply, relay, output, ...read
   const words = replyWords(reply);
   const { item, shown } = drawnItem(card, version, readers);
   if (item.category !== 'merge') throw new Error(`card ${card}'s ${item.category} item takes no coordinator answer: answer in chat`);
+  if (item.column === IN_REVIEW) throw new Error(`card ${card}'s merge waits on Show me first: turn it off on the Board`);
   const proof = shown.get(card);
   if (proof === undefined) throw new Error(`card ${card}'s merge shows no waiting version: answer in your coordinator chat`);
   const { code, message } = await relay(panelAnswerLine(card, proof.head, proof.identity, words, readers.project));

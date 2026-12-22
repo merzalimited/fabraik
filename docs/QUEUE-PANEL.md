@@ -35,7 +35,8 @@ A job whose card carries `show-me-first` waits on its question `I removed the ma
 In review or Awaiting push. Its Needs you card shows that card's saved decision card and screenshots, as a deliver
 ask's does, and Decisions lists it as a merge. Turning Show me first off for that card on the Board removes the marker
 and then answers that question, which wakes the job to finish its merge; the Board line says whether a question was
-answered.
+answered. An In review merge with no waiting question offers no answer box and no Put aside; its card says to turn Show
+me first off on the Board. A merge already queued is listed as missing proof, since Show me first does not stop it.
 
 For an approval question (deferring findings, accepting disclosed testing gaps or approving a settings change past Tier
 2), the panel checks whether the approval can be recorded before offering the approving button. Where it cannot be
