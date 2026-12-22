@@ -3868,9 +3868,7 @@ test("ANTI-REGRESSION evaluateChecks judges a pull-request-carry check by fetche
 // new behaviour
 test("ANTI-REGRESSION evaluateChecks refuses a carry when a requires or focused vector's latest clean run on the head failed after an earlier pass", () => {
   const judge = /** @type {(input: Parameters<typeof evaluateChecks>[0] & { baseline: object }) => ReturnType<typeof evaluateChecks>} */ (evaluateChecks);
-  const pass = (command, head, n = 0) => makeReceipt({
-    label: 'check', command, head, started: `2026-12-01T10:0${n}:00.000Z`, completed: `2026-12-01T10:0${n}:01.000Z`,
-  });
+  const pass = (command, head) => makeReceipt({ label: 'check', command, head });
   const failure = (command) => makeReceipt({ label: 'check', command, head: HEAD_B, outcome: 'exit 1', started: '2026-12-01T10:09:00.000Z', completed: '2026-12-01T10:09:01.000Z' });
   const lintDocs = ['npm', 'run', 'lint:docs'];
   const settled = [
