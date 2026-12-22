@@ -1,8 +1,9 @@
-// coordinator-fixtures.mjs: fixtures shared by coordinator.test.mjs and coordinator-sweep.test.mjs.
+// coordinator-fixtures.mjs: fixtures shared by the coordinator and coordinator sweep test files.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -11,6 +12,7 @@ import { main as mergeWatch } from '../merge-watch.mjs';
 import { issuesPage, leanBoardPage } from './board-fixtures.mjs';
 import * as coordinator from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { repairWorkflowSnapshot } from './workflow-pin.mjs';
 
 export const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const COMMAND = join(SCRIPTS, 'coordinator.mjs');
@@ -916,3 +918,573 @@ export const codexProcessProof = (passes = Infinity) => {
   };
   return { calls, prove };
 };
+
+export const WAKE_RECEIPT = '- 2026-12-03T10:13:43.514Z | job-cards | `["node","--test","scripts/lib/coordinator.test.mjs"]` | exit 0 | completed=2026-12-03T10:14:51.141Z | elapsedMs=67626.25972 | rerunReason=`null` | temp=empty | tests=unread | scope=root | head=b52a05635c722577f3b88e4786182737b665827f tree=dirty diff=6e4fc0cda26a1197';
+export const WAKE_REPORT = 'The fixture job delivered and verified its change.';
+export const WAKE_PARENT = 't99';
+export const wakeHash = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
+export const wakeBytes = (path) => existsSync(path) ? readFileSync(path, 'utf8') : null;
+export const wakeCoordinatorTab = (id) => ({ id, name: 'Coordinator', terminals: [{ terminal: WAKE_PARENT, pane: `p-${WAKE_PARENT}` }] });
+
+export function wakeCoordinatorRecord(root) {
+  const record = agyRecord('working');
+  return { ...record, address: WAKE_PARENT, name: 'Coordinator', cwd: root, parent: null, created_ms: 1795089982000,
+    foreground: { ...record.foreground, cwd: root, argv: ['agy'] } };
+}
+
+export function wakeIdentity(path) {
+  const { dev, ino, birthtimeNs } = lstatSync(path, { bigint: true });
+  return { path, dev: String(dev), ino: String(ino), birthtimeNs: birthtimeNs > 0n ? String(birthtimeNs) : null };
+}
+
+// Only the external command boundaries are doubled. The checkout, branch and administration identities come from real Git.
+// With `survivor`, the base commit holds the shared contracts and the settled-root-advance marker and its snapshot is the
+// pin of every live job: each card of `merges`, in order, is a live Claude job done at the root whose squash merge
+// `tips` records on top of the one before, not yet on main or the bare origin, and the survivor works in its worktree.
+// With `homeLaunch`, the Home's fetched main enables Herdr and its list coordinates `enrolled`, whose clone is at the Home's
+// projects/<enrolled>, records R_<enrolled> and keeps no settings or list of its own; each job terminal is launched at
+// the Home, carries that ID in its fabraik.repository label, and its witness names the Home as its launch folder.
+// `cloneFolder`, a path relative to the Home, moves that clone there before any job worktree is added, and the Home's list
+// entry names it there with its repositoryId and `coordinated: true` unchanged. With `codexJob` and `homeLaunch` too, the
+// selected Codex job works at the Home's worktrees/<enrolled>/job-<card> and its version 2 binding, kept under the Home,
+// names the clone, its space, tab and the workflow label's commit.
+export function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', foreground = 'claude', cascade = false,
+  enrolled = '', addressPrefix = 't', lastTab = local[0] === 9, finished = false, codexJob = false, survivor = /** @type {number | undefined} */ (undefined), merges = /** @type {number[]} */ ([]),
+  homeLaunch = false, cloneFolder = '', captured = /** @type {{ binding?: Record<string, unknown>, witness?: Record<string, unknown> } | undefined} */ (undefined) } = {}) {
+  const { root: launchRoot, realGit, git, fake, calls, run } = wireFixture(t, {
+    listing: () => ({ spaces: [] }), projects: enrolled ? [enrolled] : [], enrolled: homeLaunch, privateCommands: true,
+  });
+  const scratch = dirname(launchRoot);
+  const placed = enrolled ? projectFolder(launchRoot, enrolled, homeLaunch) : launchRoot;
+  const root = cloneFolder ? join(launchRoot, cloneFolder) : placed;
+  if (cloneFolder) {
+    mkdirSync(dirname(root), { recursive: true });
+    renameSync(placed, root);
+  }
+  // The folder each job terminal is launched in.
+  const launchFolder = homeLaunch ? launchRoot : root;
+  const repository = enrolled ? `${ENROLLED_OWNER}/${enrolled}` : DELIVERY_REPO;
+  const origin = `https://github.com/${repository}.git`;
+  const spaceId = enrolled ? `sp-${enrolled}` : 'spproject1';
+  const addressOf = (card) => `${addressPrefix}${card}`;
+  const tabOf = (card) => enrolled ? `tb-${enrolled}-${card}` : `tbjob${card}`;
+  const paneOf = (card) => `p-${addressOf(card)}`;
+  const state = join(scratch, 'state');
+  const temporary = join(scratch, 'tmp');
+  const home = join(scratch, 'home');
+  const codex = join(scratch, 'codex');
+  for (const path of [state, temporary, home, codex]) mkdirSync(path, { mode: 0o700 });
+  const folder = join(state, 'fabraik-lead', 'cleanup', wakeHash(root));
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const lock = join(folder, 'cleanup.lock');
+  const bytes = (card) => ({
+    checkpoint: join(folder, `card-${card}.json`),
+    witness: join(folder, `witness-${generation(card)}.json`),
+  });
+  const generation = (card) => wakeHash(JSON.stringify([addressOf(card), 1795089982434 + card, WAKE_PARENT, launchFolder]));
+  const inRoot = (...args) => git(root, ...args);
+  const selected = local[0];
+  const isCodex = (card) => codexJob && card === selected;
+  const checkout = (card) => !isCodex(card) ? join(root, '.claude', 'worktrees', `job-${card}`)
+    : homeLaunch ? join(launchRoot, 'worktrees', enrolled, `job-${card}`) : join(dirname(root), 'jobs', String(card));
+  const branch = (card) => `job/${card}`;
+  const reads = [[['api', 'user', '--jq', '.login'], 'octocat\n']];
+  const pulls = new Map();
+  const heads = new Map();
+  const admins = new Map();
+  const selectedAddress = addressOf(selected);
+  const provider = `github.com/${repository}`;
+  const issueRead = (card) => ['issue', 'view', String(card), '--repo', provider, '--json', 'state,stateReason'];
+  const pullRead = (card) => ['pr', 'list', '--repo', provider, '--head', branch(card), '--state', 'merged', '--json',
+    'url,number,state,headRefName,headRefOid,mergeCommit,isCrossRepository,baseRefName,mergedAt,body'];
+  if (homeLaunch) {
+    writeCoordinatedList(launchRoot, [enrolled], true);
+    if (cloneFolder) {
+      const list = join(launchRoot, '.agents', 'home-projects.json');
+      const { projects } = JSON.parse(readFileSync(list, 'utf8'));
+      writeFileSync(list, JSON.stringify({ projects: projects.map((entry) => ({ ...entry, path: root })) }));
+    }
+    writeFileSync(join(launchRoot, '.agents', 'factory-settings.json'), settingsText());
+    git(launchRoot, 'add', '--', '.agents');
+    git(launchRoot, 'commit', '-qm', 'enroll the fixture project');
+    git(launchRoot, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  } else {
+    writeCoordinatedList(root, []);
+    writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText());
+  }
+  if (survivor) {
+    for (const [path, text] of [['.claude/settings.json', '{"hooks":{}}\n'], ['scripts/lib/workflow-pin.mjs', '// pin\n'], [LANE_CONTRACT, '// lane\n'],
+      [WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES]]) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    // A project ignores its job worktrees, so the root checkout stays clean while they exist.
+    writeFileSync(join(root, '.git', 'info', 'exclude'), '/.claude/worktrees/\n');
+  }
+  if (!homeLaunch) {
+    inRoot('add', '--', ...(survivor ? ['.'] : ['.agents']));
+    inRoot('commit', '-qm', 'fixture main settings');
+  }
+  if (survivor) repairWorkflowSnapshot({ cwd: root, commit: inRoot('rev-parse', 'main') });
+  const tips = new Map();
+  let mergeTip = inRoot('rev-parse', 'main');
+  for (const card of local) {
+    const worktree = checkout(card);
+    const name = branch(card);
+    inRoot('worktree', 'add', '-q', ...(card === 8 ? ['--detach'] : ['-b', name]), worktree, merges.includes(card) ? mergeTip : 'main');
+    if (merges.includes(card)) {
+      writeFileSync(join(worktree, `delivered-${card}.txt`), 'The job change.\n');
+      git(worktree, 'add', '--', `delivered-${card}.txt`);
+      git(worktree, 'commit', '-qm', 'job change before squash');
+      const head = git(worktree, 'rev-parse', 'HEAD');
+      mergeTip = inRoot('commit-tree', `${head}^{tree}`, '-p', mergeTip, '-m', 'delivery squash');
+      tips.set(card, mergeTip);
+      const number = card === 5 ? 40 : 40 + card;
+      pulls.set(card, [{ url: `https://github.com/${repository}/pull/${number}`, number, state: 'MERGED',
+        headRefName: name, headRefOid: head, mergeCommit: { oid: mergeTip }, isCrossRepository: false, baseRefName: 'main',
+        mergedAt: '2026-12-03T10:16:00Z', body: `## Verification\n\n${WAKE_RECEIPT}\n` }]);
+    } else if (card === 5 || card === 8) {
+      writeFileSync(join(worktree, 'delivered.txt'), 'The job change.\n');
+      git(worktree, 'add', '--', 'delivered.txt');
+      git(worktree, 'commit', '-qm', 'job change before squash');
+      const head = git(worktree, 'rev-parse', 'HEAD');
+      inRoot('merge', '--squash', head);
+      inRoot('commit', '-qm', 'delivery squash');
+      const merged = inRoot('rev-parse', 'main');
+      assert.equal(inRoot('rev-parse', `${head}^{tree}`), inRoot('rev-parse', `${merged}^{tree}`));
+      assert.equal(inRoot('rev-parse', `${head}^`), inRoot('rev-parse', `${merged}^`));
+      assert.notEqual(head, merged);
+      const number = card === 5 ? 40 : 48;
+      pulls.set(card, [{ url: `https://github.com/${repository}/pull/${number}`, number, state: 'MERGED',
+        headRefName: name, headRefOid: head, mergeCommit: { oid: merged }, isCrossRepository: false, baseRefName: 'main',
+        mergedAt: '2026-12-03T10:16:00Z', body: `## Verification\n\n${WAKE_RECEIPT}\n` }]);
+    }
+    if (card === 8) inRoot('worktree', 'lock', worktree, '--reason', 'retained fixture checkout');
+    if (card === 9) {
+      git(worktree, 'commit', '--allow-empty', '-qm', `Deliver the job\n\n${WAKE_RECEIPT}\nPushed checks: npm run lint\n\nCloses #9`);
+      inRoot('merge', '--ff-only', name);
+    }
+    heads.set(card, git(worktree, 'rev-parse', 'HEAD'));
+    admins.set(card, git(worktree, 'rev-parse', '--absolute-git-dir'));
+  }
+  for (const card of visible) {
+    reads.push([issueRead(card), JSON.stringify(card === 7 || card === survivor || !local.includes(card)
+      ? { state: 'OPEN', stateReason: 'REOPENED' } : { state: 'CLOSED', stateReason: 'COMPLETED' })],
+    [pullRead(card), JSON.stringify(pulls.get(card) ?? [])]);
+  }
+  const bare = join(scratch, 'origin.git');
+  inRoot('clone', '-q', '--bare', root, bare);
+  if (!enrolled) inRoot('remote', 'add', 'origin', origin);
+  const rewrite = ['-c', `url.${bare}.insteadOf=${origin}`];
+  inRoot(...rewrite, 'fetch', '--no-prune', 'origin', 'main');
+  const fetched = inRoot('rev-parse', 'refs/remotes/origin/main');
+  assert.equal(fetched, inRoot('rev-parse', 'main'));
+  assert.equal(inRoot('remote', 'get-url', 'origin'), origin);
+
+  const records = Object.fromEntries(visible.map((card) => {
+    const address = addressOf(card);
+    const labels = { ...keptLabels(card), 'fabraik.workflow': fetched, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high',
+      'fabraik.space': spaceId, 'herdr.space': spaceId, 'herdr.tab': tabOf(card),
+      ...(card === 7 ? { 'fabraik.stopped': 'limit' } : {}), ...(homeLaunch && { 'fabraik.repository': `R_${enrolled}` }) };
+    const live = survivor ? merges.includes(card) || card === survivor : card === 5;
+    const { record } = keptTerminal(address, card, live && !finished ? 'live' : 'finished', labels);
+    if (isCodex(card)) {
+      const { 'fabraik.session': _session, ...nativeLabels } = labels;
+      Object.assign(record, { argv: ['codex'], labels: { ...nativeLabels, 'fabraik.runtime': 'codex' } });
+    }
+    Object.assign(record, { cwd: launchFolder, created_ms: 1795089982434 + card, parent: WAKE_PARENT,
+      ...(enrolled && { name: `${enrolled}-job-${card}` }) });
+    if (record.state === 'live' && survivor) {
+      // Each live job has its own process and retains the launch mark of the base commit's snapshot.
+      const pid = 3853800 + card;
+      const program = ['claude', '--resume', KEPT_SESSION];
+      Object.assign(record, { pid, argv: ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${KEPT_RUN}`, `PRE_APPROVED_RUN_CARD=${card}`,
+        'FABRAIK_COORDINATED_JOB=1', pinMark(root, fetched), 'ANTHROPIC_MODEL=sonnet', 'CLAUDE_CODE_EFFORT_LEVEL=high', 'claude',
+        '--permission-mode', 'auto', '--resume', KEPT_SESSION, '--', RESUME_PROMPT(card)],
+      foreground: { name: 'claude', pid, cwd: card === survivor ? checkout(card) : root, argv: program },
+      status: { app: 'claude-code', state: card === survivor ? 'working' : 'done' } });
+    } else if (record.state === 'live' && (foreground === 'claude' || foreground === 'active')) {
+      const argv = ['claude', '--session-id', KEPT_SESSION];
+      Object.assign(record, { argv: ['/usr/bin/env', ...argv], foreground: { name: 'claude', pid: record.pid, cwd: homeLaunch ? launchRoot : checkout(card), argv },
+        status: { app: 'claude-code', state: foreground === 'active' ? 'working' : 'done' } });
+    } else if (record.state === 'live' && 'foreground' in record) {
+      record.foreground.cwd = checkout(card);
+      if (foreground === 'unsafe-shell') record.foreground.argv.push('-c', 'fixture-command');
+    }
+    if (local.includes(card) && card !== 7) {
+      const identity = { version: 1, root, card, terminalAddress: address, terminalCreatedMs: record.created_ms,
+        parentAddress: WAKE_PARENT, runStart: KEPT_RUN };
+      if (isCodex(card)) {
+        const delivery = join(state, 'fabraik-lead', 'codex-delivery');
+        mkdirSync(delivery, { mode: 0o700 });
+        const fixtureBinding = homeLaunch ? { ...identity, version: 2, root: launchFolder, repositoryId: `R_${enrolled}`, threadId: SESSION,
+          projectRoot: root, spaceId, tabId: tabOf(card), workflow: labels['fabraik.workflow'] } : { ...identity, repositoryId: 'R_1', threadId: SESSION };
+        const binding = captured?.binding ? capturedShape(captured.binding, fixtureBinding, CAPTURED_KEPT) : fixtureBinding;
+        const key = wakeHash(`${launchFolder}\0${address}`);
+        writeFileSync(join(delivery, `bind-${key}.json`), `${JSON.stringify(binding)}\n`, { mode: 0o600 });
+      }
+      const fixtureWitness = { ...identity, origin: repository, launchFolder, runtime: isCodex(card) ? 'codex' : 'claude',
+        sessionId: isCodex(card) ? SESSION : KEPT_SESSION,
+        worktree: wakeIdentity(checkout(card)), gitAdmin: wakeIdentity(admins.get(card)) };
+      const witness = captured?.witness ? capturedShape(captured.witness, fixtureWitness, CAPTURED_KEPT) : fixtureWitness;
+      writeFileSync(bytes(card).witness, `${JSON.stringify(witness)}\n`, { mode: 0o600 });
+    }
+    return [address, record];
+  }));
+  const coordinatorTab = wakeCoordinatorTab('tb1');
+  const shell = { ...liveRecord({ foregroundPid: 101 }), address: 't1', name: 'Shell', cwd: root, parent: null };
+  const keeper = enrolled ? { id: `tb-${enrolled}-shell`, name: 'Shell', terminals: [{ terminal: 't1', pane: 'p-t1' }] } : coordinatorTab;
+  const project = { ...space(spaceId, enrolled || 'project', [], null, root), tabs: [
+    ...(lastTab ? [] : [keeper]),
+    ...visible.map((card) => ({ id: tabOf(card), name: `job ${card}`, terminals: [{ terminal: addressOf(card), pane: paneOf(card) }] })),
+  ] };
+  const listings = { spaces: [project,
+    ...(lastTab || enrolled ? [{ ...space('other', 'other', [], null, enrolled ? launchRoot : home), tabs: [coordinatorTab] }] : [])] };
+  const native = join(scratch, 'native.json');
+  const readNative = () => JSON.parse(readFileSync(native, 'utf8'));
+  const writeNative = (next) => writeFileSync(native, JSON.stringify(next));
+  writeNative({ listings, records: { [WAKE_PARENT]: wakeCoordinatorRecord(launchRoot), ...(enrolled && { t1: shell }), ...records },
+    help: {}, behavior: {} });
+  const replies = join(scratch, 'provider.json');
+  const writeReplies = () => writeFileSync(replies, JSON.stringify(reads));
+  writeReplies();
+  const providerReply = (args, stdout) => {
+    const index = reads.findIndex(([command]) => JSON.stringify(command) === JSON.stringify(args));
+    if (index === -1) reads.push([args, stdout]);
+    else reads[index] = [args, stdout];
+    writeReplies();
+  };
+  const primary = bytes(selected);
+  const observation = `
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const tool = require('node:path').basename(process.argv[1]);
+const read = (path) => fs.existsSync(path) ? fs.readFileSync(path, 'utf8') : null;
+const paths = ${JSON.stringify({ ...primary, worktree: checkout(selected), admin: admins.get(selected) })};
+const publishReopenedIssue = () => {
+  const providerFile = ${JSON.stringify(replies)};
+  const reads = JSON.parse(fs.readFileSync(providerFile, 'utf8'));
+  const issue = reads.find(([command]) => JSON.stringify(command) === ${JSON.stringify(JSON.stringify(issueRead(selected)))});
+  issue[1] = JSON.stringify({ state: 'OPEN', stateReason: 'REOPENED' });
+  fs.writeFileSync(providerFile, JSON.stringify(reads));
+};
+const snapshot = (probe) => {
+  const observed = probe && spawnSync(process.execPath, ['--input-type=module', '-e', ${JSON.stringify(lockProbeCode(lock))}], { encoding: 'utf8' });
+  return { checkpoint: read(paths.checkpoint), witness: read(paths.witness),
+    checkout: fs.existsSync(paths.worktree), admin: fs.existsSync(paths.admin),
+    ...(observed && { lock: observed.status === 0 ? observed.stdout.trim() : observed.stderr.trim() }) };
+};
+`;
+  fake('git', observation + `
+const command = args[0] === '-C' ? args.slice(2) : args;
+const localEffect = command[0] === 'worktree' && command[1] === 'remove';
+if (localEffect && !${JSON.stringify(local.map(checkout))}.includes(command.at(-1))) throw new Error('outside fixture worktree');
+record({ tool, args, command, cwd: process.cwd(), ...(localEffect && { before: snapshot(command.at(-1) === paths.worktree) }) });
+const forward = command[0] === 'fetch' ? [...${JSON.stringify(rewrite)}, ...args] : args;
+const result = spawnSync(${JSON.stringify(realGit)}, forward, { input: fs.readFileSync(0), maxBuffer: 64 * 1024 * 1024 });
+process.stdout.write(result.stdout);
+process.stderr.write(result.stderr);
+process.exit(result.status ?? 1);
+`, false);
+  fake('gh', `
+const fs = require('node:fs');
+const reads = JSON.parse(fs.readFileSync(${JSON.stringify(replies)}, 'utf8'));
+const reply = reads.find(([command]) => JSON.stringify(command) === JSON.stringify(args));
+let changed;
+if (JSON.stringify(args) === ${JSON.stringify(JSON.stringify(issueRead(selected)))}) {
+  const file = ${JSON.stringify(native)};
+  const world = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const { backgroundReads, changeOnBackgroundIssueRead } = world.behavior;
+  if (backgroundReads === 2 && changeOnBackgroundIssueRead) {
+    const git = (...args) => require('node:child_process').execFileSync(${JSON.stringify(realGit)}, args,
+      { cwd: ${JSON.stringify(checkout(selected))}, encoding: 'utf8' }).trim();
+    const beforeHead = git('rev-parse', 'HEAD');
+    if (changeOnBackgroundIssueRead === 'checkout') git('switch', '--quiet', '--detach', ${JSON.stringify(fetched)});
+    else world.behavior.holderReplaced = true;
+    delete world.behavior.changeOnBackgroundIssueRead;
+    fs.writeFileSync(file, JSON.stringify(world));
+    changed = { kind: changeOnBackgroundIssueRead, beforeHead, afterHead: git('rev-parse', 'HEAD') };
+  }
+}
+record({ tool: 'gh', args, ...(args[0] === 'issue' && { issueReply: reply?.[1] }), ...(changed && { changed }) });
+if (!reply || reply[1] === null) { process.stderr.write('unavailable fixture gh read'); process.exit(1); }
+process.stdout.write(reply[1]);
+`, false);
+  const holderPid = join(scratch, 'delivery-holder');
+  const signals = join(scratch, 'delivery-holder-signals');
+  const backgroundHolder = (pid) => writeFileSync(holderPid, String(pid));
+  const observeSignal = 'data:text/javascript,' + encodeURIComponent(`
+import { appendFileSync, readFileSync } from 'node:fs';
+if (process.argv[1] === ${JSON.stringify(COMMAND)}) {
+  const kill = process.kill.bind(process);
+  process.kill = (pid, signal) => {
+    appendFileSync(${JSON.stringify(signals)}, JSON.stringify([pid, signal]) + '\\n');
+    if (pid !== Number(readFileSync(${JSON.stringify(holderPid)}, 'utf8'))) throw new Error('signal outside the fixture holder');
+    return kill(pid, signal);
+  };
+}
+`);
+  fake('ps', observation + `
+const background = args.join(' ') === '-A -o pid=,ppid=,lstart=,args=';
+if (!background && args.join(' ') !== '-ww -A -o pid= -o ppid= -o pgid= -o tpgid= -o tty= -o args=') process.exit(1);
+const pid = Number(read(${JSON.stringify(holderPid)}));
+if (!background || !pid) {
+  record({ tool, args });
+} else {
+  const file = ${JSON.stringify(native)};
+  const world = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const stopped = world.records[${JSON.stringify(selectedAddress)}].state === 'finished';
+  const readNumber = (world.behavior.backgroundReads ?? 0) + 1;
+  const reopened = stopped && readNumber === 2 && world.behavior.reopenOnBackgroundRead === true;
+  if (reopened) publishReopenedIssue();
+  world.behavior.backgroundReads = readNumber;
+  fs.writeFileSync(file, JSON.stringify(world));
+  const holder = fs.existsSync('/proc/' + pid + '/cwd');
+  const started = world.behavior.holderReplaced ? 'Tue Dec 1 11:00:00 2026' : 'Tue Dec 1 10:00:00 2026';
+  record({ tool, args, stopped, reopened, holder, readNumber, before: snapshot(false), ...(holder && { pid, started }) });
+  if (holder) process.stdout.write(pid + ' 1 ' + started + ' node /fixture/scripts/merge-watch.mjs --hold-delivery\\n');
+}
+`, false);
+  fake('lsof', `process.exit(JSON.stringify(args.slice(0, -1)) === '["-nP","-Fpcfn","-x","f","+D"]' && ${JSON.stringify(local.map(checkout))}.includes(args.at(-1)) ? 1 : 2);`);
+  fake('cat', `if (args.length !== 1 || args[0] !== '/proc/self/mountinfo') process.exit(1);
+process.stdout.write(require('node:fs').readFileSync(args[0]));`);
+  const nativeCommands = observation + `
+const file = ${JSON.stringify(native)};
+const world = JSON.parse(fs.readFileSync(file, 'utf8'));
+const { listings, records, rows = {}, help, behavior } = world;
+const save = () => {
+  const temporary = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify(world));
+  fs.renameSync(temporary, file);
+};
+const reply = (value, before, reopened = false) => {
+  record({ tool, args, value, before, ...(reopened && { reopened }) });
+  process.stdout.write(JSON.stringify(value));
+};
+const refuse = (reason, before) => { record({ tool, args, before, reason }); process.stderr.write(reason); process.exit(1); };
+const [verb, address, option, limit] = args;
+const terminal = records[address];
+const all = args.includes('--all');
+const selected = ${JSON.stringify(selectedAddress)};
+const inApp = listings.spaces.some(({ tabs }) => tabs.some(({ terminals }) => terminals.some(({ terminal }) => terminal === selected)));
+const final = !inApp && !records[selected];
+const reopenIssue = () => {
+  publishReopenedIssue();
+  delete behavior.reopenOnGet;
+  save();
+};
+const secondRetirementRead = () => {
+  behavior.retirementReads = (behavior.retirementReads ?? 0) + 1;
+  save();
+  return behavior.retirementReads === 2;
+};
+const finish = (record) => {
+  delete record.foreground;
+  Object.assign(record, { state: 'finished', status: null, reason: 'killed', signal: 1 });
+};
+if (tool === 'hc' && verb === 'ls' && args.includes('--json')) {
+  if (all && records[selected] && behavior.stopReads !== undefined) {
+    behavior.stopReads += 1;
+    if (behavior.stopReads === 2 && behavior.stopReadback === 'replacement') {
+      finish(records[selected]);
+      // Keep the generation key so only the saved session identifies the replacement.
+      records[selected].labels['fabraik.session'] = ${JSON.stringify(SESSION)};
+    }
+    if (behavior.stopReads === 3 && behavior.childAfterStop) {
+      records[behavior.childAfterStop.address] = behavior.childAfterStop;
+    }
+    save();
+  }
+  const filters = args.filter((_, index) => args[index - 1] === '--label');
+  const terminals = Object.values(records).filter(({ state, labels }) => (all || state === 'live') &&
+    filters.every((filter) => Object.entries(labels ?? {}).some(([key, value]) => key + '=' + value === filter))
+  ).map(({ address, name, cwd, parent, state, created_ms }) => state === 'live' && rows[address] ? rows[address] : { address, name, cwd, parent, state, created_ms });
+  const hidden = all ? Number(behavior.coreIncomplete === 'always' || (final && behavior.coreIncomplete === 'final')
+    || (behavior.stopReadback === 'incomplete' && behavior.stopReads === 2))
+    : Object.values(records).filter(({ state }) => state === 'finished').length;
+  reply({ hidden_finished: hidden, machines: [], terminals }, snapshot(all && final));
+} else if (tool === 'hc' && verb === 'get' && option === '--json' && args.length === 3 && terminal) {
+  // The first matching read is setup or readback. The second is the inspection that authorizes the next effect.
+  const retirementRead = behavior.reopenOnGet === 'before-pane' && inApp || behavior.reopenOnGet === 'before-record' && !inApp;
+  const reopen = address === selected && (behavior.reopenOnGet === 'first-save' ||
+    (behavior.reopenOnGet === 'before-stop' && behavior.reportRead) || (retirementRead && secondRetirementRead()));
+  if (reopen) reopenIssue();
+  if (address === selected && behavior.stopReads === 2 && ['settled', 'late-descendant'].includes(behavior.stopReadback)) {
+    finish(terminal);
+    save();
+  }
+  reply(terminal, reopen ? snapshot(false) : undefined, reopen);
+} else if (tool === 'hc' && verb === 'read' && terminal && option === '--lines' && (limit === '5' || limit === '40')) {
+  if (address === selected && limit === '40' && behavior.reopenOnGet === 'before-stop') {
+    behavior.reportRead = true;
+    save();
+  }
+  if (address === selected && limit === '40' && behavior.childAtReport) {
+    finish(terminal);
+    records[behavior.childAtReport.address] = behavior.childAtReport;
+    save();
+  }
+  record({ tool, args });
+  process.stdout.write(address === 't5' ? ${JSON.stringify(`${WAKE_REPORT}\nCard 5 merged.\n`)} : '');
+} else if (tool === 'hc' && verb === 'kill' && args.length === 2 && terminal) {
+  const before = snapshot(address === 't5');
+  const stop = ${JSON.stringify(stop)};
+  if (stop === 'error') refuse('native stop failed', before);
+  const prior = { ...terminal };
+  if (address === selected && behavior.stopReadback) {
+    behavior.stopReads = 0;
+    for (const space of listings.spaces) {
+      space.tabs = space.tabs.filter(({ terminals }) => !terminals.some(({ terminal }) => terminal === address));
+    }
+    if (behavior.stopReadback === 'immediate') finish(terminal);
+    save();
+  } else if (stop !== 'still-live') {
+    finish(terminal);
+    if (stop === 'replacement') terminal.created_ms += 1;
+    save();
+  }
+  // The acknowledgement always claims the original stop. Readback proves what the stop actually did.
+  reply({ ...prior, state: 'finished' }, before);
+} else if (tool === 'herdr-app' && verb === 'ls' && args.length === 1) {
+  const reopen = behavior.reopenOnGet === 'before-clear' && final && secondRetirementRead();
+  if (reopen) reopenIssue();
+  if (behavior.appIncomplete) {
+    const incomplete = structuredClone(listings);
+    delete incomplete.spaces[0].tabs[0].terminals;
+    reply(incomplete, snapshot(final));
+  } else reply(listings, snapshot(final), reopen);
+} else if (tool === 'herdr-app' && verb === 'do' && address === 'pane.close' && args.length === 3) {
+  const { pane } = JSON.parse(option);
+  const before = snapshot(pane === 'p-' + selected);
+  const space = listings.spaces.find(({ tabs }) => tabs.some(({ terminals }) => terminals.some((entry) => entry.pane === pane)));
+  const tab = space?.tabs.find(({ terminals }) => terminals.some((entry) => entry.pane === pane));
+  if (!tab || space.tabs.length === 1 || (behavior.close ?? (pane === 'p-t6' ? 'error' : 'pane')) === 'error') {
+    refuse('native pane close failed', before);
+  }
+  if (behavior.close !== 'noop') {
+    const removed = tab.terminals.find((entry) => entry.pane === pane).terminal;
+    tab.terminals = tab.terminals.filter((entry) => entry.pane !== pane);
+    if (!tab.terminals.length && !help[tab.id]) space.tabs = space.tabs.filter(({ id }) => id !== tab.id);
+    if (${cascade} || behavior.close === 'both') delete records[removed];
+    save();
+  }
+  reply({}, before);
+} else if (tool === 'herdr-app' && verb === 'do' && address === 'tab.close' && option === '--id' && args.length === 4) {
+  const before = snapshot(false);
+  const space = listings.spaces.find(({ tabs }) => tabs.some(({ id }) => id === limit));
+  if (!space || space.tabs.length === 1) refuse('native tab close failed', before);
+  const tab = space.tabs.find(({ id }) => id === limit);
+  for (const { terminal } of tab.terminals) delete records[terminal];
+  delete help[limit];
+  space.tabs = space.tabs.filter(({ id }) => id !== limit);
+  save();
+  reply({}, before);
+} else if (tool === 'hc' && verb === 'rm' && args.length === 2 && terminal) {
+  const before = snapshot(false);
+  if (behavior.remove === 'error') refuse('native record removal failed', before);
+  if (behavior.remove !== 'noop') {
+    delete records[address];
+    save();
+  }
+  reply({}, before);
+} else refuse('unexpected private native command');
+`;
+  for (const name of ['hc', 'herdr-app']) fake(name, nativeCommands, false);
+
+  const original = new Map(local.map((card) => [card, wakeBytes(bytes(card).witness)]));
+  const targets = (card) => ({
+    checkout: existsSync(checkout(card)), admin: admins.has(card) && existsSync(admins.get(card)),
+    registered: inRoot('worktree', 'list', '--porcelain').split('\n').includes(`worktree ${checkout(card)}`),
+    branch: inRoot('for-each-ref', '--format=%(objectname)', `refs/heads/${branch(card)}`),
+  });
+  const before = new Map(visible.map((card) => [card, targets(card)]));
+  const effect = (args = ['sweep'], command = COMMAND, env = {}) => {
+    const first = calls().length;
+    const result = run(args, { HC_TERMINAL_ID: WAKE_PARENT, HOME: home, USERPROFILE: home, CODEX_HOME: codex, XDG_STATE_HOME: state,
+      XDG_CONFIG_HOME: join(scratch, 'config'), XDG_CACHE_HOME: join(scratch, 'cache'),
+      TMPDIR: temporary, TMP: temporary, TEMP: temporary,
+      ...(existsSync(holderPid) && { NODE_OPTIONS: `--import=${observeSignal}` }), ...env }, launchRoot, command, 60_000);
+    const trace = calls().slice(first);
+    const said = result.stdout + result.stderr;
+    const writes = trace.filter(({ tool, args }) => (tool === 'hc' && !['get', 'ls', 'read'].includes(args[0]))
+      || (tool === 'herdr-app' && args[0] !== 'ls'));
+    return { result, said, trace, writes: writes.map(({ tool, args }) => [tool, ...args]),
+      after: readNative() };
+  };
+  return { root, launchRoot, checkout, fetched, heads, pulls, tips, bare, coordinates: { lock, generation, bytes }, original, records, before,
+    issueRead, pullRead, providerReply, targets, effect, inRoot, git, readNative, writeNative, spaceId, tabOf, paneOf, addressOf,
+    backgroundHolder, signals: () => (wakeBytes(signals) ?? '').split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
+}
+
+// These inputs are the reviewed saved proof, assembled from the original files and commits before real local removal.
+export function wakePending(f, card) {
+  const { checkpoint, witness } = f.coordinates.bytes(card);
+  const original = JSON.parse(f.original.get(card));
+  const branchLog = f.inRoot('rev-parse', '--path-format=absolute', '--git-path', `logs/refs/heads/job/${card}`);
+  const commit = f.heads.get(card);
+  const [pr] = f.pulls.get(card) ?? [];
+  const selector = pr ? { cls: 'merged-pr', url: pr.url, number: pr.number, headRefName: `job/${card}`, headRefOid: commit,
+    baseRefName: 'main', mergeCommit: pr.mergeCommit.oid, mergedAt: pr.mergedAt }
+    : card === 9 ? { cls: 'direct', commit } : { cls: 'nothing-own' };
+  const pending = { version: 1, root: wakeIdentity(f.root), origin: original.origin, card, generation: f.coordinates.generation(card),
+    placement: { space: f.spaceId, tab: f.tabOf(card), pane: f.paneOf(card) },
+    commits: { head: commit, tip: commit, temporary: [] }, selector,
+    targets: { worktree: original.worktree, gitAdmin: original.gitAdmin,
+      branch: { identity: wakeIdentity(branchLog), digest: wakeHash(readFileSync(branchLog, 'utf8')) }, paths: [] } };
+  const bytes = `${JSON.stringify(pending)}\n`;
+  writeFileSync(checkpoint, bytes, { mode: 0o600 });
+  return { checkpoint, witness, bytes, original, branchLog, commit };
+}
+
+export const wakeAbsent = { checkout: false, admin: false, registered: false, branch: '' };
+export const wakeClose = (pane) => ['herdr-app', 'do', 'pane.close', JSON.stringify({ pane })];
+export const wakeAppList = (entry) => JSON.stringify([entry.tool, ...entry.args]) === '["herdr-app","ls"]';
+export const wakeCoreList = (entry) => JSON.stringify([entry.tool, ...entry.args]) === '["hc","ls","--all","--json"]';
+export const wakeAppMembership = (listings) => listings.spaces.flatMap(({ tabs }) => tabs.flatMap(({ terminals }) => terminals));
+export const wakePane = (listings, address, pane) => wakeAppMembership(listings).some((entry) => entry.terminal === address && entry.pane === pane);
+export const wakeGitEffect = ({ tool, command }) => tool === 'git' && (
+  command[0] === 'worktree' && command[1] === 'remove' || command[0] === 'branch' && ['-d', '-D', '--delete'].includes(command[1]));
+export const wakeSameArgs = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
+
+export function wakeOutcome(observed) {
+  assert.ifError(observed.result.error);
+  // On the job base the installed command rejects this operation before it can reach the external contracts.
+  assert.notEqual(observed.result.status, 2, observed.said);
+  return observed;
+}
+
+export function wakeChangeNative(f, change) {
+  const world = f.readNative();
+  change(world);
+  f.writeNative(world);
+}
+
+export function wakeRemoveLocal(f, card) {
+  f.inRoot('worktree', 'remove', f.checkout(card));
+  f.inRoot('branch', '-D', '--', `job/${card}`);
+  assert.deepEqual(f.targets(card), wakeAbsent);
+}
+
+export function wakeProofBytes(proof) {
+  return { checkpoint: wakeBytes(proof.checkpoint), witness: wakeBytes(proof.witness) };
+}
+
+export function wakeHeld(observed, address) {
+  assert.equal(observed.result.status, 4, observed.said);
+  assert.ok(observed.said.split('\n').some((line) => line.startsWith(`sweep record ${address}: held: `) &&
+    line.slice(`sweep record ${address}: held: `.length).trim()), observed.said);
+}
+
+export function assertWakeInventories(trace, address, pane, { panePresent, record, hidden = 0 }) {
+  assert.ok(trace.some((entry) => {
+    if (!wakeAppList(entry) || !entry.value.spaces.every(({ tabs }) => tabs.every(({ terminals }) => Array.isArray(terminals)))) return false;
+    const matches = wakeAppMembership(entry.value).filter((item) => item.terminal === address || item.pane === pane);
+    return panePresent ? matches.length === 1 && matches[0].terminal === address && matches[0].pane === pane : matches.length === 0;
+  }), `app readback records pane ${pane} ${panePresent ? 'present' : 'absent'}`);
+  assert.ok(trace.some((entry) => {
+    if (!wakeCoreList(entry) || entry.value.hidden_finished !== hidden) return false;
+    const listed = entry.value.terminals.find((item) => item.address === address);
+    return record ? listed?.created_ms === record.created_ms && listed.state === 'finished' &&
+      listed.parent === record.parent && listed.cwd === record.cwd : listed === undefined;
+  }), `core readback records ${address} ${record ? 'present at its original generation' : 'absent'} with ${hidden} hidden`);
+}

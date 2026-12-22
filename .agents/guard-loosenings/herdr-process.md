@@ -60,10 +60,10 @@ orphan still hold.
 
 Guard test:
 
-- `ANTI-REGRESSION: coordinator sweep retires past a live orphan held only in another local space` in `scripts/lib/coordinator-sweep.test.mjs`
-- `ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still belong to the job` in `scripts/lib/coordinator-sweep.test.mjs`
-- `ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a missing parent` in `scripts/lib/coordinator-sweep.test.mjs`
-- `ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without admitting live descendants` in `scripts/lib/coordinator-sweep.test.mjs`
+- `ANTI-REGRESSION: coordinator sweep retires past a live orphan held only in another local space` in `scripts/lib/coordinator-sweep-orphans.test.mjs`
+- `ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still belong to the job` in `scripts/lib/coordinator-sweep-orphans.test.mjs`
+- `ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a missing parent` in `scripts/lib/coordinator-sweep-orphans.test.mjs`
+- `ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without admitting live descendants` in `scripts/lib/coordinator-sweep-orphans.test.mjs`
 
 ## L49
 

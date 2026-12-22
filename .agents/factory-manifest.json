@@ -1565,11 +1565,31 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "b12be3a8d79d045cfbe8b0a7f02e7f9cafcf61f6a2bb8fc7308035c51388d742"
+      "sha256": "befca3a64b81a83db930f34eaf5406ae9d6f7c500f794eab3b60a090b1d9697e"
+    },
+    {
+      "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
+      "sha256": "4de2235378a76f8bf3cc7c36b02e01c3e23cf80750d03d1624145e11c1f87fcc"
+    },
+    {
+      "path": "scripts/lib/coordinator-sweep-generation.test.mjs",
+      "sha256": "03152b301bf056c61f37dbd6a3f56d1a4eefbfee86457e6ae7d90108b17a2947"
+    },
+    {
+      "path": "scripts/lib/coordinator-sweep-home.test.mjs",
+      "sha256": "9f4944bf5983c561fdf3339298d167831d743796c6d223f1310264c3f7dd5841"
+    },
+    {
+      "path": "scripts/lib/coordinator-sweep-native.test.mjs",
+      "sha256": "c247af60e1bad1764fa0c7cfba26259f4fcbba30031f244e902e78b2be53d194"
+    },
+    {
+      "path": "scripts/lib/coordinator-sweep-orphans.test.mjs",
+      "sha256": "375eb6aee1516ab7a66959ed2f259a669d3b4ead88e4d0ca4635e8204dcfcdca"
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
-      "sha256": "da3afeecbf412b323362bc99734a88120bf17ef1c78a51bc27b9d6b4c7fb42e3"
+      "sha256": "c6c97907ce94cec0c9136a66bd8c93546f6080c9d1cbe44d0da0ee4a58ec0984"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
@@ -1849,11 +1869,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "9c1c90ba14959d3259b04e617a31955253741240477db1a88e040ab2497e804b"
+      "sha256": "f75943901d8f1a04f7aa74c73f444f74f35a651382e88476d82701cbdf0f2eeb"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "df484e00ebd1a1448e996ebd766a8dc3d7a17b45459dd186b380ec82048a63d2"
+      "sha256": "08a30f9e06d7ad87bd05869802be0b80200084a377c557a9dc6bb1916f4122ba"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",

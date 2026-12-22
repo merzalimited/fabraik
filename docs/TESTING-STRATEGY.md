@@ -111,7 +111,7 @@ stamped with the Herdr version, runtime and runtime version it came from, with i
 It holds Codex 0.177.4 records on Herdr 0.1.23, working, idle and done, each with no foreground as Herdr printed it, and
 Claude Code 2.1.328 records on Herdr 0.1.21, done and blocked at a question menu. The root-update table in
 `scripts/lib/coordinator.test.mjs` runs on every Codex entry and the sweep table in
-`scripts/lib/coordinator-sweep.test.mjs` on every entry; an entry whose runtime and status a table holds no expected
+`scripts/lib/coordinator-sweep-codex.test.mjs` on every entry; an entry whose runtime and status a table holds no expected
 outcome for fails it. The Antigravity Coordinator's record is not captured, so its classification is tested on a record
 the tests build.
 

@@ -72,7 +72,7 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L45](guard-loosenings/gates.md#l45) | `gates` | Private identities removed from name-test data | #1022, #1124 | None recorded |
 | [L46](guard-loosenings/review-holds.md#l46) | `review-holds` | Claude Code fallback for a Codex outage | #95 | merge-evidence.test.mjs |
 | [L47](guard-loosenings/herdr-process.md#l47) | `herdr-process` | Root update advances past a settled Linux Claude job | #80, #108 | coordinator.test.mjs |
-| [L48](guard-loosenings/herdr-process.md#l48) | `herdr-process` | Coordinator sweep passes a foreign-space orphan terminal | #82 | coordinator-sweep.test.mjs |
+| [L48](guard-loosenings/herdr-process.md#l48) | `herdr-process` | Coordinator sweep passes a foreign-space orphan terminal | #82 | coordinator-sweep-orphans.test.mjs |
 | [L49](guard-loosenings/herdr-process.md#l49) | `herdr-process` | Root update advances past a settled Windows Claude job | #107 | coordinator.test.mjs |
 | [L50](guard-loosenings/herdr-process.md#l50) | `herdr-process` | Home root update past sandboxed or non-dumpable children | #160 | coordinator.test.mjs |
 | [L51](guard-loosenings/git-delivery.md#l51) | `git-delivery` | Tier 2 settings push to `main` by administrator bypass | PR #211 | lane-settings.test.mjs, lane-fabraik.test.mjs, settings-save.test.mjs, workflow-contract.test.mjs |
