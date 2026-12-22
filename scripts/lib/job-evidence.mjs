@@ -1973,7 +1973,7 @@ function readCarryPolicy(root, gitEnv, productMain) {
   const listing = gitRun(root, gitEnv, ['ls-tree', productMain, '--', STRATEGY_PATH]);
   if (listing === null) throw new InputError(`testing strategy ${spec} is unreadable`);
   if (listing.trim() === '') return [];
-  if (listing.split(/\s+/)[1] !== 'blob') throw new InputError(`testing strategy ${spec} is not a file`);
+  if (!['100644', '100755'].includes(listing.split(/\s+/)[0])) throw new InputError(`testing strategy ${spec} is not a file`);
   const strategy = gitRun(root, gitEnv, ['show', spec]);
   if (strategy === null) throw new InputError(`testing strategy ${spec} is unreadable`);
   return parseCarryPolicy(strategy);
