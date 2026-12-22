@@ -2501,9 +2501,33 @@ test("a Show me first press runs queue show-first with the card's key and the st
     assert.ok(trackedFocused(titleOf(host.render(), card)), `card ${card}: the press moves the keyboard to its title`);
     release();
     await pressing;
-    assert.deepEqual(ran(host), [queueCall('show-first', keyOf(card), state), queueCall('refresh', terminalList([]))],
+    assert.deepEqual(ran(host), [queueCall('show-first', keyOf(card), state, ...(state === 'off' ? [terminalList([])] : [])), queueCall('refresh', terminalList([]))],
       `card ${card}: the press writes ${state} with its own key, then a refresh`);
     assert.ok(trackedFocused(titleOf(host.render(), card)), `card ${card}: its title keeps the keyboard through the refresh`);
+  }
+});
+
+// new behaviour: Show me first off hands the queue the terminal list its refresh reads, so it can answer the job's marker
+// question, and the card shows the queue's `wake:` outcome. The saved queue holds no question: the job asked after that
+// read, so only the queue's own outcome tells the Board. The last row is a handoff answer-menu refused.
+test('Show me first off on the Board runs one show-first with the terminal list, then one refresh, and shows the wake outcome the queue printed', async () => {
+  const terminals = [{ address: 't1', report: { state: 'blocked' } }];
+  const ask = `t1/${'0'.repeat(31)}2`;
+  for (const [printed, line] of [
+    [`wake: answered ${ask}`, "Show me first turned off; its job's question was answered"],
+    ['wake: none waiting', 'Show me first turned off; no question of its job was waiting'],
+    [`wake: not answered: ${ask}: it is already answered`, `Show me first turned off; its job's question was not answered: ${ask}: it is already answered`],
+    // A success that printed no outcome is never drawn as a quiet success.
+    ['', "Show me first turned off; the queue did not say whether its job's question was answered"],
+  ]) {
+    const host = await boardScene('/repos/a', moveCache(SHOW_CARDS), () => (lastCommand(host) === 'show-first' ? { code: 0, stdout: printed && `${printed}\n`, stderr: '' } : OK));
+    host.terminalList = terminals;
+    await pressSwitch(host, switchOf(host.render(), 8));
+    assert.deepEqual(ran(host), [queueCall('show-first', keyOf(8), 'off', terminalList(terminals)), queueCall('refresh', terminalList(terminals))],
+      `${printed}: one show-first with the terminal list, then one refresh with the same list`);
+    const tree = host.render();
+    assert.ok(strings(boardCardOf(tree, 8)).includes(line), `${printed}: card 8 shows the outcome: ${strings(tree).join(' | ')}`);
+    assert.equal(strings(tree).filter((text) => text === line).length, 1, `${printed}: the outcome is drawn once`);
   }
 });
 
@@ -2598,7 +2622,7 @@ test('a refused Show me first names its reason on its card', async () => {
     await pressSwitch(host, switchOf(host.render(), card));
     const tree = host.render();
     const line = `Show me first failed: ${refusal}`;
-    assert.deepEqual(showFirstCalls(host), [queueCall('show-first', keyOf(card), state)], `card ${card}: the press wrote ${state}`);
+    assert.deepEqual(showFirstCalls(host), [queueCall('show-first', keyOf(card), state, ...(state === 'off' ? [terminalList([])] : []))], `card ${card}: the press wrote ${state}`);
     assert.ok(strings(boardCardOf(tree, card)).includes(line), `card ${card} names the refusal: ${strings(tree).join(' | ')}`);
     assert.equal(colourOf(boardCardOf(tree, card), line), 'foreground', `card ${card}: the refusal is a problem line`);
     assert.equal(strings(tree).filter((text) => text === line).length, 1, `card ${card}: the refusal is drawn once, on its card`);

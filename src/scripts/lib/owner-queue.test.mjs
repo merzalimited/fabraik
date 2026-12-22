@@ -14,6 +14,7 @@ import { hostname, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
+import { NO_TERMINALS } from './coordinator-fixtures.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { jobWorklogDir, readJobPolicy } from './home-project.mjs';
@@ -1614,6 +1615,102 @@ test('ANTI-REGRESSION: a merge card carrying show-me-first waits naming it, and 
   });
 });
 
+// An In review card's queue: the model's card 7 sits in In review carrying show-me-first with its saved write-up naming
+// H7 as the reviewed commit, and card 10, the same without the label. `pulls` answers the open pull request read of a
+// branch by its own nodes, and no pull request for a branch it does not hold.
+const H10 = 'a'.repeat(40);
+const pullOf = (number, head, over = {}) => ({
+  number: 700 + number, url: `https://github.com/${BOARD_SLUG}/pull/${700 + number}`, body: '', state: 'OPEN', headRefName: `job/${number}`,
+  headRefOid: head, baseRefName: 'main', isCrossRepository: false, headRepository: { id: 'R_act' }, isInMergeQueue: false, autoMergeRequest: null, ...over,
+});
+const inReviewModel = ({ reviewed = H7, comments = /** @type {ModelComment[]} */ ([]) } = {}) => {
+  const model = actModel();
+  const claim = (number, id) => comment(number, id, 'Claim: machine-a, Claude Code, 2026-11-02T09:00Z');
+  model.heads[10] = H10;
+  model.cards[7] = { title: 'A draft in review', status: 'In review', body: 'Scope of card 7.', labels: ['show-me-first'],
+    comments: [claim(7, 3007), ...comments] };
+  model.cards[10] = { title: 'An unmarked draft in review', status: 'In review', body: 'Scope of card 10.', comments: [claim(10, 3010)] };
+  model.files[join(reviewFolder(7, H7), 'body.md')] = writeUp('Card 7 ships the panel.', `Before and after.\n\nReviewed commit: ${reviewed}`);
+  model.files[join(reviewFolder(10, H10), 'body.md')] = writeUp('Card 10 ships the panel.', `Before and after.\n\nReviewed commit: ${H10}`);
+  model.files[join(reviewFolder(10, H10), 'screenshot-1.png')] = '';
+  return model;
+};
+const inReviewExec = (model, pulls) => {
+  const { exec, writes } = actExec(model);
+  const executor = (args) => {
+    if (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=') && /\bpullRequests\(/.test(arg))) {
+      const nodes = pulls[args.find((arg) => arg.startsWith('branch='))?.slice('branch='.length)] ?? [];
+      return JSON.stringify({ data: { repository: { id: 'R_act', pullRequests: { totalCount: nodes.length, nodes } } } });
+    }
+    return exec(args);
+  };
+  return { executor, writes };
+};
+const inReviewQueue = async (model, pulls) => ({
+  document: await collect({ ...modelReaders(model), hostname: HOST, executor: inReviewExec(model, pulls).executor, login: 'owner' }),
+});
+const bothPulls = { 'job/7': [pullOf(7, H7)], 'job/10': [pullOf(10, H10)] };
+
+// new behaviour: an In review card is a display-only merge item for a card carrying show-me-first whose one open pull
+// request and settled saved review both name the worktree head; park refuses it and the card without the marker has none.
+test('an In review card carrying show-me-first whose open pull request and settled review name its worktree head becomes a merge item that park refuses, and one without the marker none', async () => {
+  const model = inReviewModel();
+  const { document } = await inReviewQueue(model, bothPulls);
+
+  assert.deepEqual(shown(document.items).filter((item) => [7, 10].includes(item.card)), [
+    { card: 7, title: 'A draft in review', category: 'merge', column: 'In review', decisionCard: 'Card 7 ships the panel.',
+      screenshots: [join(reviewFolder(7, H7), 'screenshot-1.png')], reason: 'show-me-first', head: H7, identity: ids(7, H7, ['body.md', 'screenshot-1.png']) },
+  ]);
+
+  const { executor, writes } = inReviewExec(model, bothPulls);
+  const version = document.items.find((item) => item.card === 7)?.version;
+  await assert.rejects(async () => act({ ...modelReaders(model), executor, login: 'owner', output: { log: () => {}, error: () => {} },
+    card: 7, action: 'park', version }), /^Error: park does not answer card 7's merge item: answer in chat$/);
+  assert.deepEqual(writes, []);
+});
+
+// new behaviour: each fact that fails leaves a merge item naming it in place of the write-up, never a decision card.
+test('an In review show-me-first card is a missing merge item where its pull request is closed, its open pull request\'s head differs, or its saved review names another commit', async () => {
+  const rows = [
+    { label: 'its pull request is closed', model: inReviewModel(), pulls: { 'job/7': [] }, named: /0 open pull requests/ },
+    { label: 'its open pull request\'s head differs', model: inReviewModel(), pulls: { 'job/7': [pullOf(7, 'd'.repeat(40))] }, named: /pull request's head is not/ },
+    { label: 'its saved review names another commit', model: inReviewModel({ reviewed: H8 }), pulls: { 'job/7': [pullOf(7, H7)] }, named: /does not settle a review/ },
+  ];
+  const outcomes = [];
+  for (const { label, model, pulls } of rows) {
+    const item = (await inReviewQueue(model, pulls)).document.items.find((each) => each.card === 7);
+    outcomes.push({ label, category: item?.category, shows: item && 'decisionCard' in item, fact: item?.missing?.fact });
+  }
+  assert.deepEqual(outcomes.map(({ label, category, shows }) => ({ label, category, shows })), rows.map(({ label }) => ({ label, category: 'merge', shows: false })));
+  assert.deepEqual(outcomes.map(({ fact }, at) => typeof fact === 'string' && rows[at].named.test(fact)), rows.map(() => true));
+});
+
+// existing behaviour: a `Needs owner:` comment keeps its precedence over the merge item, as it does for Awaiting push.
+test('an In review show-me-first card with a Needs owner comment shows its question', async () => {
+  const question = 'Needs owner: Pick the panel colours. Job: job/7 on machine-a.';
+  const model = inReviewModel({ comments: [comment(7, 3107, question)] });
+  const { document } = await inReviewQueue(model, bothPulls);
+
+  assert.deepEqual(shown(document.items).filter((item) => item.card === 7),
+    [{ card: 7, title: 'A draft in review', category: 'question', question, heldOn: 'machine-a' }]);
+});
+
+// new behaviour (card #515, review repair 1): a merge already in the merge queue, or set to merge automatically, goes
+// ahead whatever Show me first says, so its In review card is missing proof naming that, never a held merge item.
+test('an In review show-me-first card whose pull request\'s merge is already queued is a missing merge item naming it', async () => {
+  const QUEUED = 'its merge is already queued, and Show me first does not stop it';
+  const rows = [
+    { label: 'in the merge queue', pull: pullOf(7, H7, { isInMergeQueue: true }) },
+    { label: 'set to merge automatically', pull: pullOf(7, H7, { autoMergeRequest: { enabledAt: '2026-11-02T10:00:00Z' } }) },
+  ];
+  const outcomes = [];
+  for (const { label, pull } of rows) {
+    const item = (await inReviewQueue(inReviewModel(), { 'job/7': [pull] })).document.items.find((each) => each.card === 7);
+    outcomes.push({ label, category: item?.category, fact: item?.missing?.fact });
+  }
+  assert.deepEqual(outcomes, rows.map(({ label }) => ({ label, category: 'merge', fact: QUEUED })));
+});
+
 // new behaviour: a job whose head changes the settings file past Tier 2 against fetched main, with no owner approval at
 // that head, waits naming settings among the holds of every route, as show-me-first does; a Tier 2 tightening holds
 // nothing. Both jobs are real worktrees of one throwaway repository whose main waits only when needed and holds the
@@ -2124,6 +2221,23 @@ test('ANTI-REGRESSION: a merge answer relays the panel line and writes nothing t
   ]);
 });
 
+// new behaviour (card #515, review repair 1): an In review merge waits on Show me first, which only the Board turns off,
+// so the panel's answer to it is refused before anything reaches the coordinator.
+test('a panel answer to an In review merge item is refused and relays nothing', async () => {
+  const model = inReviewModel();
+  const { document } = await inReviewQueue(model, bothPulls);
+  const version = document.items.find((item) => item.card === 7)?.version;
+  const { executor, writes } = inReviewExec(model, bothPulls);
+  const sent = relayer();
+  let refused;
+  try {
+    await relayAnswer({ ...modelReaders(model), hostname: HOST, executor, login: 'owner', card: 7, version, reply: 'merge it', relay: sent.relay, output: QUIET });
+  } catch (error) {
+    refused = /** @type {Error} */ (error).message;
+  }
+  assert.deepEqual({ refused, sends: sent.sends, writes }, { refused: "card 7's merge waits on Show me first: turn it off on the Board", sends: [], writes: [] });
+});
+
 test('ANTI-REGRESSION: Undo takes back park, keep and drop while the card is as the action left it, and names what moved', async () => {
   const moved = (args) => ({ args });
   const statusTo = (number, option) => moved(['project', 'item-edit', '--id', `PVTI_${number}`, '--project-id', 'PVT_act', '--field-id', 'PVTSSF_status', '--single-select-option-id', option]);
@@ -2623,7 +2737,7 @@ function marking(model, request, { change, failing } = {}) {
   }
 }
 
-test('ANTI-REGRESSION: show-first writes the marker only where the card is in Ready or In progress and its state differs, and writes nothing where the card, state, board, column, suggestion or labels refuse it', () => {
+test('ANTI-REGRESSION: show-first writes only where the card is in Ready, In progress, In review or Awaiting push', () => {
   const ADD = '--add-label';
   const REMOVE = '--remove-label';
   const MARKER = 'show-me-first';
@@ -2648,10 +2762,10 @@ test('ANTI-REGRESSION: show-first writes the marker only where the card is in Re
     { row: 'a card not on the board', request: { card: 99, state: 'on' }, refused: 'card 99 is not on the board now: refresh the queue' },
     { row: 'a suggestion in Ready', request: { card: 33, state: 'on' }, refused: 'card 33 is a suggestion: accept it first' },
     { row: 'a suggestion in Backlog', request: { card: 38, state: 'off' }, refused: 'card 38 is a suggestion: accept it first' },
-    { row: 'Backlog', request: { card: 31, state: 'on' }, refused: 'card 31 is in Backlog, not Ready or In progress' },
-    { row: 'no column', request: { card: 37, state: 'off' }, refused: 'card 37 is in no column, not Ready or In progress' },
+    { row: 'Backlog', request: { card: 31, state: 'on' }, refused: 'card 31 is in Backlog, not Ready, In progress, In review or Awaiting push' },
+    { row: 'no column', request: { card: 37, state: 'off' }, refused: 'card 37 is in no column, not Ready, In progress, In review or Awaiting push' },
     { row: 'labels that are not text', request: { card: 32, state: 'on' }, labels: [7], refused: 'the labels of card 32 were not read: unreadable labels on card 32' },
-    { row: 'Backlog with labels that are not text', request: { card: 31, state: 'off' }, labels: [7], refused: 'card 31 is in Backlog, not Ready or In progress' },
+    { row: 'Backlog with labels that are not text', request: { card: 31, state: 'off' }, labels: [7], refused: 'card 31 is in Backlog, not Ready, In progress, In review or Awaiting push' },
   ];
   const observed = [];
   for (const { row, request, labels = [], change } of rows) {
@@ -3835,8 +3949,8 @@ test("the real show-first command chain turns a building card's marker on and of
   assert.deepEqual(wire.writes(), [labelled('--add-label')]);
 
   wire.building(['show-me-first']);
-  const off = wire.queue('show-first', key, 'off');
-  assert.deepEqual({ status: off.status, stdout: off.stdout }, { status: 0, stdout: '' }, off.stderr);
+  const off = wire.queue('show-first', key, 'off', NO_TERMINALS);
+  assert.deepEqual({ status: off.status, stdout: off.stdout }, { status: 0, stdout: 'wake: none waiting\n' }, off.stderr);
   assert.deepEqual(wire.writes(), [labelled('--add-label'), labelled('--remove-label')]);
 });
 

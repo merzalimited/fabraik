@@ -86,6 +86,7 @@ export { REPLY_MAX, redact };
 export const FORMAT = 1;
 const CAUSE_LIMIT = 2000;
 const AWAITING_PUSH = 'Awaiting push';
+const IN_REVIEW = 'In review';
 const PROPOSED = 'Proposed: ';
 const CLOUD_RUNTIME = 'Claude Code cloud';
 const DECISION_CARD_OPEN = '<summary>Decision card</summary>';
@@ -186,8 +187,9 @@ function recordedVersion(number, cardBody) {
 // proof it was judged on: the job worktree's head and, once the saved write-up passed, the `git hash-object
 // --no-filters` identities of its body.md and then each screenshot in numeric order, comma-separated as a waiting line
 // names them. A complete item carries that proof as its `head` and `identity`.
-function mergeItem({ number, title, labels }, { comments, body: cardBody }, { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings, executor, repository }) {
-  const item = { card: number, title, category: 'merge' };
+function mergeItem({ number, title, labels, status }, { comments, body: cardBody }, { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings, executor, repository, repositoryName }) {
+  const inReview = status === IN_REVIEW;
+  const item = { card: number, title, category: 'merge', ...inReview && { column: IN_REVIEW } };
   const proof = {};
   const missing = (fact, next) => ({ item: { ...item, missing: { fact, next } }, proof });
   const { machine, runtime } = newestClaim(comments);
@@ -198,6 +200,18 @@ function mergeItem({ number, title, labels }, { comments, body: cardBody }, { wo
   const head = run(['-C', worktree, 'rev-parse', 'HEAD']).trim();
   proof.head = head;
   if (run(['-C', worktree, 'status', '--porcelain', '--untracked-files=normal']) !== '') return missing('its job worktree has uncommitted changes', REOPEN);
+  if (inReview) {
+    let pull;
+    try {
+      pull = openJobPull(number, executor, repositoryName).open;
+    } catch (error) {
+      return missing(cause(error), 'Open its pull request, then refresh the queue.');
+    }
+    if (pull.headRefOid !== head) return missing('its open pull request\'s head is not its worktree\'s head', 'Push the job, then refresh the queue.');
+    if (pull.isInMergeQueue === true || isRecord(pull.autoMergeRequest)) {
+      return missing('its merge is already queued, and Show me first does not stop it', 'Use Disable auto-merge on its pull request, then refresh the queue.');
+    }
+  }
   let worklog;
   try {
     worklog = jobWorklogDir(worktree);
@@ -229,6 +243,9 @@ function mergeItem({ number, title, labels }, { comments, body: cardBody }, { wo
     if (reviewBody.acceptedSignOffFallback) decodeReviewText(saved, 'the saved write-up');
   } catch (error) {
     return missing(cause(error), REOPEN);
+  }
+  if (inReview && !(reviewBody.settled && reviewBody.reviewed === head)) {
+    return missing('its saved write-up does not settle a review of its worktree\'s head', REOPEN);
   }
   if (settings.error !== undefined) return missing(settings.error, 'Fetch origin, then refresh the queue.');
   let marked;
@@ -515,7 +532,7 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
   };
   let repository;
   const repositoryOf = () => (repository ??= queueRepository(executor, repositoryName));
-  const context = { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings, executor, repository: repositoryOf };
+  const context = { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings, executor, repository: repositoryOf, repositoryName };
   const items = [];
   const facts = new Map();
   const shown = new Map();
@@ -528,7 +545,7 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
     if (question !== undefined) {
       const heldOn = holdingComputer(question, card.number);
       items.push({ ...item, category: 'question', question, ...(heldOn === undefined ? {} : { heldOn }) });
-    } else if (card.status === AWAITING_PUSH) {
+    } else if (card.status === AWAITING_PUSH || (card.status === IN_REVIEW && showFirstOf(card) !== false)) {
       if (worktrees !== undefined) {
         const merge = mergeItem(card, details.get(card.number), context);
         Object.assign(facts.get(card.number), merge.proof);
@@ -666,10 +683,10 @@ function replyWords(reply) {
   return words;
 }
 
-// Whether `action` answers `item` from the panel: park a merge item, complete or missing; keep a suggestion whose scope the panel showed; drop a suggestion; pick a weekly retro proposal with an unfiled
+// Whether `action` answers `item` from the panel: park a merge item, complete or missing, but not an In review one; keep a suggestion whose scope the panel showed; drop a suggestion; pick a weekly retro proposal with an unfiled
 // card draft.
 const ROUTES = {
-  park: (item) => item.category === 'merge',
+  park: (item) => item.category === 'merge' && item.column !== IN_REVIEW,
   keep: (item) => item.category === 'suggested' && typeof item.scope === 'string',
   drop: (item) => item.category === 'suggested',
   pick: (item, proposal) => item.category === 'suggested' && item.proposals?.some(({ n, card }) => n === proposal && card === undefined) === true,
@@ -776,7 +793,7 @@ const panelAnswerLine = (card, head, identity, words, project) =>
 /**
  * Sends the owner's `reply` to card `card`'s waiting merge to the coordinator as `panelAnswerLine`, at the head and
  * identity the queue read again with the readers `collect` takes drew it from, only where that read holds the card at
- * `version` as a complete merge item, with or without a login. `relay(line)` resolves the relay's
+ * `version` as a complete merge item not in In review, with or without a login. `relay(line)` resolves the relay's
  * `{ code, message }`. Writes nothing to the card, logs `owner-queue: card <ref>: answer sent to the coordinator` to
  * `output`, and throws one line, sending nothing, for any other card, reply, version or item, and the relay's message
  * where it sent nothing.
@@ -785,6 +802,7 @@ export async function relayAnswer({ card, version, reply, relay, output, ...read
   const words = replyWords(reply);
   const { item, shown } = drawnItem(card, version, readers);
   if (item.category !== 'merge') throw new Error(`card ${card}'s ${item.category} item takes no coordinator answer: answer in chat`);
+  if (item.column === IN_REVIEW) throw new Error(`card ${card}'s merge waits on Show me first: turn it off on the Board`);
   const proof = shown.get(card);
   if (proof === undefined) throw new Error(`card ${card}'s merge shows no waiting version: answer in your coordinator chat`);
   const { code, message } = await relay(panelAnswerLine(card, proof.head, proof.identity, words, readers.project));
@@ -943,7 +961,7 @@ export function markShowFirst({ card, state, output, ...readers }) {
   const entry = board.cards.find((each) => each.card === card);
   if (entry === undefined) throw new Error(`card ${card} is not on the board now: refresh the queue`);
   if (entry.title.startsWith(PROPOSED)) throw new Error(`card ${card} is a suggestion: accept it first`);
-  if (!SHOW_FIRST_COLUMNS.includes(entry.column)) throw new Error(`card ${card} is in ${entry.column ?? 'no column'}, not Ready or In progress`);
+  if (!SHOW_FIRST_COLUMNS.includes(entry.column)) throw new Error(`card ${card} is in ${entry.column ?? 'no column'}, not Ready, In progress, In review or Awaiting push`);
   if (entry.showFirst.unread !== undefined) throw new Error(`the labels of card ${card} were not read: ${entry.showFirst.unread}`);
   if (entry.showFirst === (state === 'on')) {
     output.log(`owner-queue: card ${card}: show-me-first already ${state}`);

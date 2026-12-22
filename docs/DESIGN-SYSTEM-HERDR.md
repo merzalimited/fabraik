@@ -171,10 +171,10 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 - A Needs you card is a `raised` box with a `border` outline, a 10 radius and a 3 wide bar at its left in its kind's
   role, as the mapping below gives. A body of 12 by 10 holds, in order, the head row, the title, the meta line and
   the detail well. The head row holds the kind's pill, then the anchors, then a ghost "Open" named "Open <program> in
-  <space>, <tab>" at the right. The pill is the chip with a 6 wide dot in the role before its label, which is in the role's text shade. The anchors are in monospace 11: the recipient in `muted` and the wait time in `dim`, or a permission's tool name in `muted` and the wait time in `dim`. The title is 14 semibold: a deliver ask's merge title where the saved queue holds that merge, or a
+  <space>, <tab>" at the right. The pill is the chip with a 6 wide dot in the role before its label, which is in the role's text shade. The anchors are in monospace 11: the recipient in `muted` and the wait time in `dim`, or a permission's tool name in `muted` and the wait time in `dim`. The title is 14 semibold: a deliver ask's or a marker question's merge title where the saved queue holds that merge, or a
   single question's own text, and none for any other ask. The meta line is "<space>, <tab>, <program>" in `muted`, the
   recipient replacing the space and tab for a Coordinator question. The well sits on `background` in a `border`
-  outline: a deliver ask's decision card, a permission's input in monospace with a "$ " in the text shade of `working` before a Bash command,
+  outline: a deliver ask's or a marker question's decision card, a permission's input in monospace with a "$ " in the text shade of `working` before a Bash command,
   or a plan as Markdown; a question has none, since its text is the title. Under the body a footer band on `popover`
   under a `border` top edge holds the ask's answers as the patterns below draw them, and a card with no answers has
   no footer. For a single-question menu or an undelivered handoff the footer's row comes first, then any problem line,

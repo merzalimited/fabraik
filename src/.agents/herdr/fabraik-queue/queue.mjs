@@ -21,8 +21,10 @@
 //   node queue.mjs answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir>
 //                                                write the answer record `<json>` into the waiting menu ask `askId` of `terminal`,
 //                                                after recording the owner's approval where it picks an approving option
-//   node queue.mjs show-first <key> <on|off> --home <dir>
-//                                                hand a card's Show me first state on the cached item `key` to its repository
+//   node queue.mjs show-first <key> on --home <dir>
+//   node queue.mjs show-first <key> off <terminals> --home <dir>
+//                                                hand a card's Show me first state on the cached item `key` to its repository;
+//                                                `off` then answers its job's marker question and prints one `wake:` line
 //
 //   node queue.mjs open-coordinator <repository> <claude|codex|antigravity> --home <dir>
 //                                                ask a registered project to open its Coordinator for this session
@@ -108,10 +110,16 @@
 // `--to=<place>` for `place`, there, or for an enrolled clone in the Home with `--project=<name> --clone=<repository>`,
 // with no shell and the collector's timeout, and prints nothing. A refusal there exits 1 with the reason.
 //
-// `show-first <key> <on|off>` hands the Show me first state of the card in `key` to its repository, and writes nothing
-// local. It runs `node <repository>/scripts/owner-queue.mjs show-first --card=<n> --state=<on|off>` there, or for an
-// enrolled clone in the Home with `--project=<name> --clone=<repository>`, with no shell and the collector's timeout, and
-// prints nothing. A refusal there exits 1 with the reason.
+// `show-first <key> on` and `show-first <key> off <terminals>` hand the Show me first state of the card in `key` to its
+// repository. Each runs `node <repository>/scripts/owner-queue.mjs show-first --card=<n> --state=<on|off>` there, or for an
+// enrolled clone in the Home with `--project=<name> --clone=<repository>`, with no shell and the collector's timeout,
+// never handing it the terminal list. A refusal there exits 1 with the reason, answering nothing. `on` prints nothing.
+// Only once `off` is written, it reads the waiting menus against `<terminals>` as `menus` does and answers, by panel, the
+// one answerable question of a job (no Coordinator's), held or not, of that repository and card offering
+// `I removed the marker`; it writes nothing else local and prints one last line, then exits 0: `wake: answered
+// <terminal>/<askId>`, `wake: none waiting`, or `wake: not answered: <cause>` where several such questions wait, the one
+// that waits is asked with other choices or as a multi-select, the only one was set aside undelivered, the terminal list
+// or an ask of the store cannot be read, or the answer is refused.
 //
 // The settings commands, `settings-read`, `settings-cap`, `settings-save`, `settings-pull`, `settings-undo` and
 // `settings-pulls`, run the settings reader of the repository, or of the registered Home that enrolls it with `--project`
@@ -244,7 +252,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> <on|off> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -1291,12 +1299,12 @@ function readShot(source) {
 
 // Herdr's image() draws nothing outside the Herdr home, so each screenshot is copied into `shots/`, named by the
 // sha256 of its bytes, and the item names the copy relative to the Herdr home with `/` separators. An item with an
-// unreadable screenshot becomes missing proof naming it, and none of its screenshots is copied.
+// unreadable screenshot becomes missing proof naming it, keeping its column, and none of its screenshots is copied.
 function withShotCopies(item, shots) {
   if (item.screenshots === undefined) return item;
   const shotBytes = item.screenshots.map(readShot);
   if (shotBytes.includes(undefined)) {
-    return { card: item.card, title: item.title, category: 'merge', missing: SHOT_UNREADABLE };
+    return { card: item.card, title: item.title, category: 'merge', ...(item.column !== undefined && { column: item.column }), missing: SHOT_UNREADABLE };
   }
   mkdirSync(shots, { recursive: true });
   return {
@@ -2069,10 +2077,43 @@ async function moveCard({ home, key, move, version, place }) {
  * Hands the Show me first `state` of the card in `key`, `<repository>#<card>`, to the repository's
  * `scripts/owner-queue.mjs show-first`, run in the Home with `--project` and `--clone` for a clone a registered Home
  * enrolls. It throws, running no reader but the registered Homes' roster reads, as `readerSource` says, where the machine record does not list the repository, the source is withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's cause) or it has no queue reader, and throws the reader's reason where it refuses or fails.
+ * Only after an `off` is written, it returns the `wake:` line `wakeJob` gives for the waiting menus read against `terminals`.
  */
-async function markCard({ home, key, state }) {
+async function markCard({ home, key, state, terminals }) {
   const { folder, card, pair } = await listedCard(home, key);
   await runReader(key, folder, [...['show-first', `--card=${card}`, `--state=${state}`], ...pair]);
+  if (state === 'off') return `wake: ${await wakeJob(home, key, terminals)}`;
+}
+
+// What turning Show me first off did to the job of the card in `key`: `answered <terminal>/<askId>` where it answered, by
+// panel, the one answerable job question, held or not, of that repository and card offering MARKER_REMOVED alone;
+// `none waiting` where none waits and every menu was read, no ask store included; `not answered: <cause>` where more than
+// one waits, the one that waits is asked with other choices or as a multi-select, the only one was set aside undelivered,
+// the menus or terminal list cannot be read, or `answerMenu` refuses.
+async function wakeJob(home, key, terminals) {
+  const [, repository, card] = /** @type {RegExpExecArray} */ (CARD_KEY.exec(key));
+  try {
+    const { items, problems } = readMenus(home, terminals);
+    if (problems.includes(MENUS_TERMINALS_UNREAD)) return `not answered: ${TERMINALS_UNREAD}`;
+    const offers = (question) => question.options.some((option) => option.label === MARKER_REMOVED);
+    const markers = items.filter((item) => item.answerable === true && item.kind === 'question' && item.role !== 'coordinator'
+      && item.card === card && isString(item.repository) && pathIdentity(item.repository) === pathIdentity(repository)
+      && item.questions.some(offers));
+    const waiting = markers.filter((item) => item.delivery === undefined);
+    if (waiting.length > 1) return `not answered: ${waiting.length} questions of ${key} offer ${MARKER_REMOVED}; answer in the job's tab`;
+    if (waiting.length === 0) {
+      if (markers.length > 0) return `not answered: the marker question of ${key} was set aside undelivered; answer in the job's tab`;
+      return problems.length > 0 ? `not answered: the waiting menus were not all read: ${problems[0]}` : 'none waiting';
+    }
+    const [item] = waiting;
+    const { terminal, askId, questions: [question, ...others] } = item;
+    if (others.length > 0 || question.multiSelect === true) return `not answered: the marker question of ${key} is asked with other choices; answer in the job's tab`;
+    const answers = { [menuQuestionKey(item, question)]: { choices: [MARKER_REMOVED] } };
+    await answerMenu({ home, terminal, askId, payload: JSON.stringify({ format: 1, askId, by: 'panel', answers }), covers: undefined, shown: undefined });
+    return `answered ${terminal}/${askId}`;
+  } catch (error) {
+    return `not answered: ${oneLine(/** @type {NodeJS.ErrnoException} */ (error).message)}`;
+  }
 }
 
 const SHOT_TYPES = ['png', 'jpeg', 'gif', 'webp'];
@@ -2210,6 +2251,10 @@ const MENU_NOT_WHOLE = 'the panel did not show this call whole, so it cannot all
 const MENU_TERMINAL = /^[A-Za-z0-9_-]+$/;
 const MENU_ASK_ID = /^[0-9a-f]{32}$/;
 const HELD_MENU_NEWER = 'a newer ask replaced the question';
+const MENUS_TERMINALS_UNREAD = `Waiting menus: ${TERMINALS_UNREAD}, so pending questions cannot be answered`;
+// The marker question's releasing choice, which Show me first off answers; OWNER_ONLY_LABELS mirrors owner-menu.mjs's list
+// word for word, so it keeps its own copy.
+const MARKER_REMOVED = 'I removed the marker';
 const HELD_MENU_TIE = 'another ask has the same timestamp as the question; answer in the original tab';
 const MENU_LABELS = { permission: ['Allow once', 'Deny'], plan: ['Approve plan', 'Keep planning'] };
 const CREDENTIALS = [
@@ -2634,7 +2679,7 @@ function readMenus(home, terminals) {
   const names = menuNames(root);
   if (names.length === 0) return { items, problems };
   const live = menuTerminals(terminals);
-  if (live === undefined) problems.push(`Waiting menus: ${TERMINALS_UNREAD}, so pending questions cannot be answered`);
+  if (live === undefined) problems.push(MENUS_TERMINALS_UNREAD);
   for (const terminal of names.filter((name) => MENU_TERMINAL.test(name))) {
     const asks = [];
     const failed = new Map();
@@ -3573,7 +3618,7 @@ const COMMANDS = {
   undo: ({ home, operands: [key, action, record] }) => undo({ home, key, action, record }),
   move: ({ home, operands: [key, move, version, place] }) => moveCard({ home, key, move, version, place }),
   report: ({ home, operands: [key] }) => report({ home, key }),
-  'show-first': ({ home, operands: [key, state] }) => markCard({ home, key, state }),
+  'show-first': ({ home, operands: [key, state, terminals] }) => markCard({ home, key, state, terminals }),
   'waiting-menu': ({ home, operands: [terminal] }) => waitingMenu({ home, terminal }),
   'answer-menu': ({ home, operands: [terminal, askId, , payload, covers, shown] }) => answerMenu({
     home, terminal, askId, payload, covers: covers?.slice(COVERS_FLAG.length), shown: shown?.slice(SHOWN_FLAG.length) }),
@@ -3598,7 +3643,7 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // required; `undo` a `<repository>#<card>` key, an action
 // that can be taken back and a non-empty record; `move` a `<repository>#<card>` key, a Board move, a version of
 // 64 lowercase hex and, for `place` only, a place number; `report` a `<repository>@<sha>` key, the sha 40 or 64 lowercase hex; `show-first` a
-// `<repository>#<card>` key and `on` or `off`; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
+// `<repository>#<card>` key and `on`, or `off` and the terminal list; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
 // name, a 32-hex ask id, `--answer` with the answer record as JSON, optionally `--covers=<line>` and after it optionally one
 // last `--shown=<question>`; `notify` only an optional `--initialize`;
 // `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
@@ -3621,7 +3666,8 @@ const OPERANDS = {
     && SHA256_HEX.test(version ?? '')
     && (move === 'place' ? place.length === 1 && POSITIVE_WHOLE.test(place[0]) : place.length === 0),
   report: ([key, ...extra]) => REPORT_KEY.test(key ?? '') && extra.length === 0,
-  'show-first': ([key, state, ...extra]) => CARD_KEY.test(key ?? '') && SHOW_FIRST_STATES.includes(state) && extra.length === 0,
+  'show-first': ([key, state, ...extra]) => CARD_KEY.test(key ?? '') && SHOW_FIRST_STATES.includes(state)
+    && (state === 'off' ? extra.length === 1 && !extra[0].startsWith('-') : extra.length === 0),
   'waiting-menu': ([terminal, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && extra.length === 0,
   'answer-menu': ([terminal, askId, flag, payload, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && MENU_ASK_ID.test(askId ?? '')
     && flag === '--answer' && isString(payload)

@@ -824,6 +824,31 @@ test('a merge whose repository and card have a waiting menu draws no answer box 
   assert.deepEqual(itemButtons(decisions, mergeA.key).map(controlName).sort(), ['Put aside', 'Send'], 'the other merge keeps its controls there');
 });
 
+// new behaviour (card #515, review repair 1): an In review merge waits on Show me first, which only the Board turns off,
+// so the panel offers it no answer box and no Put aside: it says where to turn it off, or, where the job's Codex marker
+// question waits, sends the owner to that question.
+test('an In review merge with no waiting menu draws no answer box and no Put aside and says to turn Show me first off on the Board, and one whose Codex marker question waits sends the owner to it', async () => {
+  const SHOW_FIRST_AT_BOARD = 'Turn Show me first off on the Board to let its job finish its merge.';
+  const MERGE_AT_MENU = 'Answer this card at its waiting menu, where the job waits for your answer';
+  const MARKER = { id: 'marker', question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
+    options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
+  const inReview = (fields) => queueItem('merge', 5, { column: 'In review', ...fields });
+  const rows = [
+    { why: 'a complete In review merge, no menu', merge: inReview(), beside: [], line: SHOW_FIRST_AT_BOARD },
+    { why: 'a missing In review merge, no menu', merge: inReview({ decisionCard: undefined, missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }),
+      beside: [], line: UNREAD_VERSION_LINE },
+    { why: 'a complete In review merge whose Codex marker question waits', merge: inReview(),
+      beside: [waitingMenu(1, { toolName: 'request_user_input', role: 'job', questions: [MARKER] })], line: MERGE_AT_MENU },
+  ];
+  const observed = [];
+  for (const { why, merge, beside } of rows) {
+    const tree = (await decisionsScene(panelCache([merge, ...beside]))).render();
+    observed.push({ why, controls: itemNames(tree, merge.key), answerBoxes: nodesOf(tree, 'input').filter((box) => labelOf(box) === 'Answer to card 5').length,
+      lines: [SHOW_FIRST_AT_BOARD, UNREAD_VERSION_LINE, MERGE_AT_MENU].filter((line) => strings(tree).includes(line)) });
+  }
+  assert.deepEqual(observed, rows.map(({ why, line }) => ({ why, controls: [], answerBoxes: 0, lines: [line] })));
+});
+
 test('the Decisions view counts and lists waiting menus', async () => {
   const menu = waitingMenu(3, { card: '9' });
   const decisions = (await decisionsScene(panelCache([menu, queueItem('failure', 10)]))).render();

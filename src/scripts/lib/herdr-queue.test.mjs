@@ -21,7 +21,7 @@ import { FORMAT } from './owner-queue.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, RELEASE, sha256, releaseReceipt, writePanelFiles, temporaryFolder, temporaryHome, releasedHome, collectorDocument,
   terminal, terminalList, NO_TERMINALS, PULLS_REPOSITORY, pullUrl, pullDoc, MERGE_SHA, reportDocument, fnv1a32, keptNameOf, ENROLLED, ENROLLED_CARD,
   HOME_OWN_TITLE, ENROLLED_TITLE, PRODUCT_TITLE, OTHER_TITLE, homeRoute, recordingReader, loadPanel, textOf, buttonsIn, DECISIONS, blockedAt,
-  writeAsk } from './herdr-queue-fixtures.mjs';
+  writeAsk, askFolder, askIdOf, menuItem, codexAnswerCommand } from './herdr-queue-fixtures.mjs';
 
 const merge = (sha, at) => ({ sha, at, subject: `merge ${sha}` });
 
@@ -770,6 +770,29 @@ test('an unreadable screenshot is named on its card', async (t) => {
   })));
   const shots = join(state, 'shots');
   assert.deepEqual(existsSync(shots) ? readdirSync(shots) : [], []);
+});
+
+// new behaviour (card #515, review repair 1): the panel tells an In review merge, which waits on Show me first, from an
+// Awaiting push one by its column, so the missing item an unreadable screenshot leaves keeps that column.
+test('an In review merge item whose screenshot is unreadable keeps its column', async (t) => {
+  const repository = temporaryFolder(t, 'herdr-queue-repo-');
+  const review = temporaryFolder(t, 'herdr-queue-review-');
+  const { home, cache } = releasedHome(t, [repository]);
+  const oversized = join(review, 'screenshot-1.png');
+  writeFileSync(oversized, Buffer.alloc(8 * 1024 * 1024 + 1));
+  const items = [{ card: 5, title: 'a5', category: 'merge', column: 'In review', decisionCard: 'Ship it.', screenshots: [oversized] }];
+
+  await refresh({ home, runCollector: () => collectorDocument({ items }) });
+
+  assert.deepEqual(cache().items, [{
+    card: 5,
+    title: 'a5',
+    category: 'merge',
+    column: 'In review',
+    missing: { fact: 'screenshot unreadable', next: "Reopen the job's session on this machine." },
+    repository,
+    key: `${repository}#5`,
+  }]);
 });
 
 test('a cache too large to show is replaced by a problem', async (t) => {
@@ -1608,13 +1631,14 @@ test('queue move runs only in a listed repository and refuses any other argument
   assert.deepEqual(forwarded(), [], 'a refused shape runs no queue reader');
 });
 
-// `show-first <key> <on|off>` hands a card's Show me first state to the repository's own queue reader and prints nothing.
-test("queue show-first forwards its card and state to the listed repository's reader and prints nothing", (t) => {
+// `show-first <key> on` and `show-first <key> off <terminals>` hand a card's Show me first state to the repository's own
+// queue reader, never the terminal list; `on` prints nothing and `off` its one wake line, here with no ask store.
+test("queue show-first forwards its card and state to the listed repository's reader, printing nothing for on and its wake line for off", (t) => {
   const { repository, queue, forwarded } = moveReaders(t);
 
-  for (const [card, state] of [[5, 'on'], [6, 'off']]) {
-    const marked = queue('show-first', `${repository}#${card}`, state);
-    assert.deepEqual({ status: marked.status, stdout: marked.stdout }, { status: 0, stdout: '' }, `${state}: ${marked.stderr}`);
+  for (const { card, state, list, stdout } of [{ card: 5, state: 'on', list: [], stdout: '' }, { card: 6, state: 'off', list: [NO_TERMINALS], stdout: 'wake: none waiting\n' }]) {
+    const marked = queue('show-first', `${repository}#${card}`, state, ...list);
+    assert.deepEqual({ status: marked.status, stdout: marked.stdout }, { status: 0, stdout }, `${state}: ${marked.stderr}`);
   }
   assert.deepEqual(forwarded().map(({ args, cwd }) => ({ args, cwd: realpathSync(cwd) })), [
     { args: ['show-first', '--card=5', '--state=on'], cwd: realpathSync(repository) },
@@ -1642,6 +1666,8 @@ test('queue show-first runs only in a listed repository and refuses any other ar
     ['show-first', key, 'ready'],
     ['show-first', 'nokey', 'on'],
     ['show-first', key, 'on', 'extra'],
+    ['show-first', key, 'off'],
+    ['show-first', key, 'off', NO_TERMINALS, 'extra'],
   ]) {
     const refused = queue(...shape);
     assert.deepEqual({ status: refused.status, stderr: refused.stderr }, { status: 2, stderr: QUEUE_USAGE }, JSON.stringify(shape));
@@ -1654,6 +1680,143 @@ test('queue show-first runs only in a listed repository and refuses any other ar
     assert.deepEqual({ status: refused.status, stderr: refused.stderr }, { status: 2, stderr: QUEUE_USAGE }, JSON.stringify(shape));
   }
   assert.deepEqual(forwarded(), [], 'a refused shape runs no queue reader');
+});
+
+// The marker question owner-answer.md names, its panel answer, and the ask a scene answers where it answers one.
+const MARKER = { question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
+  options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
+const MARKER_REMOVED = { [MARKER.question]: { choices: ['I removed the marker'] } };
+const CURRENT = { at: 't1', n: 2 };
+// A Home listing one repository whose stand-in reader records each run with whether the current question already holds
+// an answer, and refuses the label write where `refuse` is set; then `asks` are written, each a marker question of
+// card 5 of that repository unless its fields say otherwise, and `show-first off` runs against `terminals` under `env`.
+function markerScene(t, asks, { refuse = false, terminals = blockedAt('t1', 't2', 't3'), env = process.env } = {}) {
+  const repository = temporaryFolder(t, 'herdr-queue-repo-');
+  const record = join(repository, 'marks.jsonl');
+  const { home } = releasedHome(t, [repository]);
+  const answerOf = ({ at, n }) => join(askFolder(home, at, askIdOf(n)), 'answer.json');
+  mkdirSync(join(repository, 'scripts'));
+  writeFileSync(join(repository, 'scripts', 'owner-queue.mjs'), [
+    "import { appendFileSync, existsSync } from 'node:fs';",
+    `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args: process.argv.slice(2), answered: existsSync(${JSON.stringify(answerOf(CURRENT))}) }) + '\\n');`,
+    refuse ? "process.stderr.write('card 5: show-me-first was not turned off: label not found\\n'); process.exit(1);"
+      : "process.stdout.write('owner-queue: card 5: show-me-first off written\\n');",
+    '',
+  ].join('\n'));
+  for (const { at, n, fields = {}, files } of asks) writeAsk(home, at, n, { fields: { repository, card: '5', questions: [MARKER], ...fields }, files });
+  const run = spawnSync(process.execPath, [QUEUE, 'show-first', `${repository}#5`, 'off', terminals, '--home', home], { encoding: 'utf8', env });
+  const lines = run.stdout.split('\n').filter(Boolean);
+  const answer = (ask) => (existsSync(answerOf(ask)) ? JSON.parse(readFileSync(answerOf(ask), 'utf8')) : undefined);
+  const marks = existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+  return { home, repository, run, lines, wakes: lines.filter((line) => line.startsWith('wake:')), answer, marks };
+}
+const MARKER_WRITTEN = [{ args: ['show-first', '--card=5', '--state=off'], answered: false }];
+
+// new behaviour: the owner's Show me first off is the marker question's answer (owner-answer.md, "The marker question"):
+// only once the label write succeeded, the command answers, by panel, the one current answerable question of the key's
+// repository and card offering `I removed the marker`, and prints one final `wake:` line saying what it did.
+test('show-first off answers the one current marker question of its repository and card after the label is written, and answers none where the write fails, none waits, or two compete', (t) => {
+  const removed = MARKER_REMOVED;
+  const scene = (asks, options) => markerScene(t, asks, options);
+  const WRITTEN = MARKER_WRITTEN;
+  const earlier = { format: 1, askId: askIdOf(1), by: 'panel', answers: removed };
+  // The older question of the same job holds an answer the job never took, so a newer ask replaced it undelivered; the
+  // other card's question waits at its own terminal.
+  const OLDER = { at: 't1', n: 1, files: { answer: earlier } };
+  const OTHER_CARD = { at: 't2', n: 3, fields: { card: '6' } };
+
+  const answered = scene([OLDER, CURRENT, OTHER_CARD]);
+  assert.equal(answered.run.status, 0, answered.run.stderr);
+  assert.deepEqual(answered.marks, WRITTEN, 'the label was written once, before any answer');
+  assert.deepEqual(answered.wakes, [`wake: answered t1/${askIdOf(2)}`], 'one wake line names the answered question');
+  assert.equal(answered.lines.at(-1), `wake: answered t1/${askIdOf(2)}`, 'the wake line is the last line printed');
+  assert.deepEqual(answered.answer(CURRENT), { format: 1, askId: askIdOf(2), by: 'panel', answers: removed }, 'the current marker question is answered by panel');
+  assert.equal(answered.answer(OTHER_CARD), undefined, "another card's question is not answered");
+  assert.deepEqual(answered.answer(OLDER), earlier, 'the older undelivered question keeps its own answer');
+
+  const failed = scene([OLDER, CURRENT, OTHER_CARD], { refuse: true });
+  assert.equal(failed.run.status, 1, 'a refused label write fails the command');
+  assert.match(failed.run.stderr, /label not found/, "the reader's refusal is named");
+  assert.deepEqual(failed.marks, WRITTEN, 'the refused write ran once');
+  assert.deepEqual(failed.wakes, [], 'a refused write prints no wake line');
+  assert.equal(failed.answer(CURRENT), undefined, 'a refused write answers nothing');
+  assert.equal(failed.answer(OTHER_CARD), undefined, "a refused write answers no other card's question");
+
+  const none = scene([OTHER_CARD]);
+  assert.equal(none.run.status, 0, none.run.stderr);
+  assert.deepEqual(none.marks, WRITTEN, 'the label was written');
+  assert.deepEqual(none.wakes, ['wake: none waiting'], 'one wake line says no question of the card waits');
+  assert.equal(none.lines.at(-1), 'wake: none waiting', 'the wake line is the last line printed');
+  assert.equal(none.answer(OTHER_CARD), undefined, "another card's question is not answered");
+
+  const RIVAL = { at: 't3', n: 4 };
+  const compete = scene([CURRENT, RIVAL]);
+  assert.equal(compete.run.status, 0, `the marker is off, so the command succeeds: ${compete.run.stderr}`);
+  assert.deepEqual(compete.marks, WRITTEN, 'the label was written');
+  assert.equal(compete.wakes.length, 1, 'one wake line');
+  assert.match(compete.lines.at(-1) ?? '', /^wake: not answered: \S/, 'the last line says no question was answered, and why');
+  assert.equal(compete.answer(CURRENT), undefined, 'neither competing question is answered');
+  assert.equal(compete.answer(RIVAL), undefined, 'neither competing question is answered');
+});
+
+// new behaviour (card #515, review repair 1): a Codex job asks the marker question through request_user_input, which its
+// hook holds; Show me first off answers that held question too, keyed by its question id as the held route records it.
+test("show-first off answers a Codex job's held marker question by its question id", {
+  skip: process.platform === 'win32' && 'the stand-in hc that a held question reads its terminal through is a shebang script',
+}, (t) => {
+  const home = temporaryFolder(t, 'herdr-queue-hc-');
+  const { showTerminal, env } = codexAnswerCommand(t, home);
+  showTerminal({ address: 't1', state: 'live', pid: 2401, created_ms: 1_794_999_999_000, foreground: { name: 'codex', pid: 2401 }, status: { state: 'working', app: 'codex' } });
+  const terminals = terminalList([{ ...terminal('t1', { state: 'working', app: 'codex' }, '/jobs/job-5'), pid: 2401, created_ms: 1_794_999_999_000 }]);
+  const now = Date.now();
+  const HELD = { ...CURRENT, fields: { role: 'job', toolName: 'request_user_input', terminalPid: 2401, terminalCreatedMs: 1_794_999_999_000,
+    askedAt: now - 1000, deadline: now + 60_000, questions: [{ id: 'marker', ...MARKER }] } };
+
+  const held = markerScene(t, [HELD], { terminals, env });
+  assert.equal(held.run.status, 0, held.run.stderr);
+  assert.deepEqual(held.marks, MARKER_WRITTEN, 'the label was written once, before any answer');
+  assert.equal(held.lines.at(-1), `wake: answered t1/${askIdOf(2)}`, 'the wake line names the answered held question');
+  assert.deepEqual(held.answer(HELD), { format: 1, askId: askIdOf(2), by: 'panel', answers: { marker: { choices: ['I removed the marker'] } } },
+    'the held question is answered by panel under its question id');
+});
+
+// new behaviour (card #515, review repair 1): a wake that cannot answer the marker question alone says why, and never
+// that none waits: the question is asked beside other choices, its one question is multi-select, its answer was set aside
+// undelivered, or an ask of the store could not be read.
+test('show-first off answers no marker question it cannot answer alone, and says why: asked with other choices, set aside, or an unreadable ask', (t) => {
+  const OTHER = { question: 'Which colour do you pick?', header: 'Colour', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] };
+  const withOthers = (key) => `wake: not answered: the marker question of ${key} is asked with other choices; answer in the job's tab`;
+  const PREFIX = 'wake: not answered: the waiting menus were not all read: ';
+  // Each scene's ask and the last line expected of it; an unreadable ask's line ends with the read's own problem, so only
+  // its prefix is fixed.
+  const rows = [
+    { scene: 'asked beside another question', ask: { ...CURRENT, fields: { questions: [MARKER, OTHER] } },
+      last: withOthers },
+    { scene: 'asked as a multi-select', ask: { ...CURRENT, fields: { questions: [{ ...MARKER, multiSelect: true }] } },
+      last: withOthers },
+    // The job's hook set the card's only marker answer aside as rejected.json and wrote no answer.json, so the question is
+    // still answerable and reads undelivered; a wake must not send it, and says the owner answers it in the job's tab.
+    { scene: 'set aside', ask: { ...CURRENT, files: { rejected: { format: 1, reason: 'the answer names another ask' } } },
+      last: (key) => `wake: not answered: the marker question of ${key} was set aside undelivered; answer in the job's tab` },
+    // An ask record cut short cannot be read, so the wake cannot tell whether it was the card's marker question.
+    { scene: 'an unreadable ask', ask: { ...CURRENT, files: { ask: '{"format": 1,' } }, last: () => PREFIX },
+  ];
+  const observed = [];
+  const expected = [];
+  for (const { scene, ask, last } of rows) {
+    const ran = markerScene(t, [ask]);
+    if (scene === 'set aside') {
+      const listed = JSON.parse(spawnSync(process.execPath, [QUEUE, 'menus', blockedAt('t1', 't2', 't3'), '--home', ran.home], { encoding: 'utf8' }).stdout);
+      const item = menuItem(listed, askIdOf(2));
+      assert.equal(item?.answerable, true, 'the set-aside question is answerable');
+      assert.equal(item?.delivery, 'undelivered', 'and reads undelivered');
+    }
+    const printed = ran.lines.at(-1);
+    observed.push({ scene, status: ran.run.status, marks: ran.marks, last: scene === 'an unreadable ask' && printed?.startsWith(PREFIX) ? PREFIX : printed,
+      answered: ran.answer(ask) });
+    expected.push({ scene, status: 0, marks: MARKER_WRITTEN, last: last(`${ran.repository}#5`), answered: undefined });
+  }
+  assert.deepEqual(observed, expected);
 });
 
 // --- Settings routes: `settings-read`, `settings-cap` and `settings-save` ---

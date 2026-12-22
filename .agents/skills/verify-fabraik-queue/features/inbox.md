@@ -11,6 +11,7 @@ flat rows. Its header holds the Decisions, Floor and Settings controls that open
 - `inbox.needs`: the Needs you cards, each with its kind's coloured bar and pill, or "Nobody needs you. N running."
   when no session waits.
 - `inbox.unrecordable`: an approving tile of a Needs you card the queue cannot record, drawn off with its cause.
+- `inbox.marker`: a Show me first marker question's Needs you card, before and after a read draws its card's merge.
 - `inbox.handled`: the Handled section. Answer a card, see it leave Needs you and appear under Handled with its
   receipt, and press its Undo where one is offered.
 - `inbox.problems`: a problem line for each read that failed, such as "Queue cache unreadable: ..." or "Waiting menus
@@ -48,6 +49,13 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   the drawn-off tile: nothing happens, and the folder holds no `answer.json`. Capture the card as
   `<slice>-inbox-unrecordable`. The card of the question that ends with a newline is checked the same way, without a
   capture.
+- Marker question (`inbox.marker`), on the Show me first scene of [decisions.md](decisions.md) with its phase file at
+  before: the card shows the Question pill, card 951 with no title, the well "No decision card is shown here for card
+  951", the tiles `I removed the marker` and `Park the card`, and "Read it in Decisions". Capture as
+  `<slice>-inbox-marker-before`. Set the phase to after and press "Read it in Decisions": Decisions opens and reads, as
+  [decisions.md](decisions.md) checks. Close it: the card now shows the title, the `show-me-first` reason, the decision
+  card and the screenshot in its well, and no "Read it in Decisions". Capture as `<slice>-inbox-marker-after`. A merge
+  drawn before the read, or "Read it in Decisions" still drawn after it, fails the proof.
 - Handled, where a session waits: press an answer, then take a fresh `shot`. The card has left Needs you, the hero no
   longer counts it, and its Handled row shows the receipt with no Undo, since a sent answer cannot be taken back.
 - Dismiss, where an undelivered handoff waits: press Dismiss, then take a fresh `shot`. The card has left Needs you
