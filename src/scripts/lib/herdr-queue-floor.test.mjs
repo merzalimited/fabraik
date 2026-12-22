@@ -1,0 +1,1625 @@
+// herdr-queue-floor.test.mjs: the panel's Floor view: its stage cells, sheets, focus, paste and runtime icons. Fixtures shared with the other Herdr queue test files are in herdr-queue-fixtures.mjs.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { terminalList, element, called, isDisabled, loadPanel, flatText, walk, buttonsIn, labelOf, OK, CHANGED, keyOf, versionOf, queueItem,
+  panelCache, reload, nameOf, strings, nodesOf, queueCall, ran, named, sendName, heldLine, HELD_UNREAD_LINE, LIFECYCLE_VIEWS, refreshesOf, heldReads,
+  nextTurn, readOfAge, refreshControl, readHeader, DECISIONS, inRepository, decisionsScene, itemButtons, buttonOf, boxOf, hasCard, cardOf,
+  selectCard, itemScene, selectedScene, DELIVER_VERSION, waitingMenu, SINGLE_QUESTION, MULTI_QUESTION, herdrAgent, READ_IN_DECISIONS, commandsRun,
+  inboxScene, FLOOR, FLOOR_ID, UNREADABLE_ENTRY, floorBoard, floorCard, herdrTab, herdrSpace, herdrPane, localTime, NOON_12TH, floorScene,
+  inColumnOrder, floorRows, floorGrid, floorTileFace, floorTiles, tooltipOf, colourOf, sizeOf, SHEET_ID, SHEET_CLOSE_ID, SHEET_PANEL_ID, SHEET_CARDS,
+  sheetCache, nodeWithId, cardTileOf, hasShade, trackedFocused, onlyRefreshes, pressOutsideSheet, sheetLines, assertLines, SHEET_END_ID, CLAUDE,
+  CODEX, KNOWN_AGENTS, decisionsAgentScene, boardCard, titleOf, boardScene, lastCall, declared, MOVED_TO_READY, moveCache, MOCKUP, MOCKUP_SHADES,
+  GRAPHITE_SCENE, SHOW_CARDS, switchOf, sheetSwitchOf, MERGES, mergeCache, reportRead, digestOpener, SHEET_BODY_ID } from './herdr-queue-fixtures.mjs';
+/** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
+/** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
+
+// The card of `key` as the detail pane draws it once its rail row is pressed.
+async function selectedCardOf(host, key) {
+  await selectCard(host, key);
+  return cardOf(host.render(), key);
+}
+
+const STAGE_NAMES = ['Suggested', 'Ready to build', 'Building', 'Awaiting your yes', 'Merged today'];
+
+const floorHeads = (tree) => inColumnOrder(nodesOf(tree, 'table-header').flatMap((header) => nodesOf(header, 'table-head')));
+
+function floorStageBoards() {
+  return [
+    floorBoard('a', {
+      cards: [
+        floorCard(1, 'Proposed: Add a thing', 'Backlog', { waitsOn: 'suggested' }),
+        floorCard(2, 'Build it', 'Ready', { blockers: [1] }),
+        floorCard(3, 'Running', 'In progress', { waitsOn: 'usage-limit' }),
+        floorCard(4, 'Merging one', 'In review'),
+        floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' }),
+        floorCard(6, 'Later', 'Backlog'),
+        floorCard(7, 'Unsorted', null),
+        floorCard(8, 'Ready two', 'Ready'),
+        floorCard(9, 'Asked', 'In progress', { blockers: [2, 3], waitsOn: 'question' }),
+      ],
+      merged: [
+        { sha: 'm2', at: localTime(12, 0, 1), subject: 'Merged one (#10)' },
+        { sha: 'm1', at: localTime(11, 23, 59), subject: 'Old one (#11)' },
+      ],
+    }),
+    floorBoard('b', { cards: [floorCard(4, 'Keyed', 'Ready', { blockers: [2] })] }),
+  ];
+}
+
+const staleFloorCache = () => ({
+  ...panelCache([]),
+  refreshedAt: localTime(11, 12),
+  boards: [floorBoard('k', { merged: [{ sha: 'k1', at: localTime(11, 8), subject: 'Merged yesterday (#3)' }] })],
+});
+
+test('the Floor places every card of every project in the cell of its stage', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await floorScene({ ...panelCache([]), boards: floorStageBoards() });
+  const tree = host.render();
+  assert.deepEqual(floorGrid(tree), [
+    [
+      ['a', '4 need you', 'Open board →'],
+      ['Suggested card', '#1', 'Add a thing'],
+      ['#2', 'Build it', 'Blocked: waits for 1', '#8', 'Ready two'],
+      ['Stopped at a usage limit', '#3', 'Running', '#4', 'Merging one', 'Merging', 'Blocking question', '#9', 'Asked', 'Blocked: waits for 2, 3'],
+      ['Merge awaiting your yes', '#5', 'Ship it'],
+      ['New', '00:01', 'Merged one (#10)'],
+    ],
+    [['b', 'Nothing for you', 'Open board →'], [], ['#4', 'Keyed', 'Blocked: waits for 2'], [], [], []],
+  ], "each card in its project's row and its stage's cell in board order; Backlog, a null column and yesterday's merge are not drawn");
+
+  const tiles = floorTiles(tree);
+  const ids = ['/repos/a#1', '/repos/a#2', '/repos/a#8', '/repos/a#3', '/repos/a#4', '/repos/a#9', '/repos/a#5', '/repos/a@m2', '/repos/b#4'];
+  assert.deepEqual(tiles.map((tile) => tile.elementId).sort(), ids.map((id) => `${FLOOR_ID}${id}`).sort(), 'every tile has its id, once');
+  const tileOf = (id) => tiles.find((tile) => tile.elementId === `${FLOOR_ID}${id}`);
+  for (const [id, tooltip] of [
+    ['/repos/a#1', '#1 Add a thing'],
+    ['/repos/a#2', '#2 Build it. Blocked: waits for 1'],
+    ['/repos/a#9', '#9 Asked. Blocked: waits for 2, 3'],
+    ['/repos/a@m2', '00:01 Merged one (#10)'],
+  ]) {
+    assert.equal(tooltipOf(tileOf(id)), tooltip, `${id} carries its tooltip`);
+  }
+  const [projectA] = floorRows(tree)[0];
+  assert.ok([...walk(projectA)].some(([node]) => tooltipOf(node) === 'a'), "the project's name carries its full name as a tooltip");
+  const lit = { '/repos/a#1': 'accent', '/repos/a#3': 'working', '/repos/a#9': 'ansi5', '/repos/a#5': 'ansi2' };
+  for (const tile of tiles) {
+    const role = lit[tile.elementId.slice(FLOOR_ID.length)];
+    assert.deepEqual([called(floorTileFace(tile), 'border_color').at(-1)?.[0], called(floorTileFace(tile), 'bg').at(-1)?.[0]], role ? [role, `${role}14`] : ['border', 'raised'],
+      `${tile.elementId} is ${role ? `lit in ${role}` : 'plain'}`);
+  }
+
+  const tables = nodesOf(tree, 'table');
+  assert.equal(tables.length, 1, 'the Floor is one table');
+  assert.equal(labelOf(tables[0]), 'Floor', 'the table root is named Floor');
+  const heads = floorHeads(tree);
+  assert.deepEqual(heads.map((head) => head.index), [1, 2, 3, 4, 5, 6], 'six header columns');
+  assert.equal(labelOf(heads[0]), 'Project', 'column 1 is labelled Project');
+  assert.deepEqual(heads.slice(1).map((head) => strings(head)[0]), STAGE_NAMES.map((name) => name.toUpperCase()),
+    'columns 2 to 6 hold the five stage names');
+  assert.deepEqual(buttonsIn(tree).map((button) => button.elementId).sort(),
+    [...ids.map((id) => `${FLOOR_ID}${id}`), `${FLOOR_ID}open-0`, `${FLOOR_ID}open-1`, 'fabraik-queue-view-refresh',
+      ...['decisions', 'floor', 'board', 'settings'].map((view) => `fabraik-queue-view-tab-${view}`)].sort(),
+    "the Floor's buttons are exactly its card and merged tiles, each project's Open board control and its header's tabs and Refresh");
+  assert.equal(tileOf('/repos/a@m2').kind, 'button', 'a merged tile is a button');
+  assert.deepEqual([...walk(tree)].filter(([node]) => node.keyDown).map(([node]) => node), [tree], "the Floor's one key handler is its root's");
+  assert.deepEqual(host.runs, [], 'the Floor runs no Herdr command');
+  assert.deepEqual(host.calls, [], 'the Floor runs no queue command');
+});
+
+test('Floor stage chips count the displayed tiles and expose incomplete reads', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const boards = floorStageBoards();
+  const stageChips = (tree) => floorHeads(tree).slice(1).map((head) => strings(head).slice(1));
+
+  const complete = await floorScene({ ...panelCache([]), boards });
+  assert.deepEqual(stageChips(complete.render()), [1, 3, 3, 1, 1].map((count) => [String(count)]),
+    'the five stage headings show the hand-counted totals from both projects');
+
+  const unread = await floorScene({
+    ...panelCache([]),
+    boards: [boards[0], { repository: '/repos/b', folder: '/repos/b', unreadable: 'the board read failed' }],
+  });
+  const unreadTree = unread.render();
+  assert.ok(floorGrid(unreadTree)[1].flat().includes('Board unreadable: the board read failed'),
+    'the second project names its board read failure');
+  assert.deepEqual(stageChips(unreadTree), [[], [], [], [], []], 'an unread project leaves all five stage totals unknown');
+
+  const malformed = await floorScene({ ...panelCache([]), boards: [...boards, null] });
+  const malformedTree = malformed.render();
+  assert.ok(strings(malformedTree).includes('Problem: board entry 3 is not one this view can read'),
+    'the unreadable entry is named');
+  assert.deepEqual(stageChips(malformedTree), [[], [], [], [], []], 'an unreadable entry leaves all five stage totals unknown');
+
+  const stale = await floorScene(staleFloorCache());
+  const staleTree = stale.render();
+  assert.ok(floorGrid(staleTree)[0][5].includes('Not read today'), 'the merge cell names the stale read');
+  assert.deepEqual(stageChips(staleTree).slice(0, 4), [['0'], ['0'], ['0'], ['0']], 'the four known empty stages show zero');
+  assert.deepEqual(stageChips(staleTree).at(-1), [], 'the Merged today heading omits the stale total');
+});
+
+test('a Floor card is a button that opens its sheet over a shade', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await floorScene(sheetCache(SHEET_CARDS));
+  await host.click(cardTileOf(host.render(), 2));
+  const tree = host.render();
+  const sheet = nodeWithId(tree, SHEET_ID);
+  assert.ok(sheet, 'a click on a card tile draws its sheet');
+  assert.equal(called(sheet, 'role').at(-1)?.[0], 'dialog', 'the sheet is a dialog');
+  assert.equal(labelOf(sheet), 'a card #2', 'the sheet is named by its folder and card');
+  assert.ok(hasShade(tree), 'a chrome shade at a 99 alpha is drawn behind the sheet');
+  assert.ok(trackedFocused(sheet), 'focus moves into the sheet');
+  assert.equal(called(sheet, 'bg').length, 0, 'the clipping sheet itself has no fill');
+  assert.equal(lastCall(nodeWithId(tree, SHEET_BODY_ID), 'bg'), 'canvas', 'the sheet body fill is canvas');
+  const cardTiles = floorTiles(tree).filter((tile) => tile.elementId.includes('#'));
+  assert.equal(cardTiles.length, 2, 'both card tiles are drawn');
+  for (const tile of cardTiles) {
+    assert.equal(tile.click, null, `${tile.elementId} takes no press while the sheet is open`);
+    assert.equal(called(tile, 'tab_stop').at(-1)?.[0], false, `${tile.elementId} is no tab stop while the sheet is open`);
+  }
+  assert.ok(called(cardTileOf(tree, 2), 'track_focus').at(-1)?.[0], 'the opening tile tracks a handle');
+  assert.deepEqual(host.runs, [], 'opening runs no Herdr command');
+  assert.ok(onlyRefreshes(host), 'opening runs no queue command but a refresh');
+});
+
+test('Esc, Close and a press outside each close the Floor sheet and give focus back to the card that opened it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await floorScene(sheetCache(SHEET_CARDS));
+  const closers = /** @type {[string, () => unknown][]} */ ([
+    ['Esc', () => host.press('escape')],
+    ['Close', () => host.click(nodeWithId(host.render(), SHEET_CLOSE_ID))],
+    ['a press outside', () => pressOutsideSheet(host)],
+  ]);
+  for (const [name, close] of closers) {
+    await host.click(cardTileOf(host.render(), 2));
+    await host.press('c');
+    assert.ok(nodeWithId(host.render(), SHEET_ID), `before ${name}, c leaves the sheet open`);
+    await close();
+    const tree = host.render();
+    assert.equal(nodeWithId(tree, SHEET_ID), undefined, `${name} closes the sheet`);
+    assert.ok(!hasShade(tree), `${name} removes the shade`);
+    assert.ok(trackedFocused(cardTileOf(tree, 2)), `${name} gives focus back to the card that opened the sheet`);
+  }
+  assert.deepEqual(host.runs, [], 'the sheet runs no Herdr command');
+  assert.ok(onlyRefreshes(host), 'the sheet runs no queue command but a refresh');
+});
+
+test('a Floor sheet whose card is no longer drawn gives focus back to the Floor when it closes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await floorScene(sheetCache(SHEET_CARDS));
+  await host.click(cardTileOf(host.render(), 2));
+  host.setCache(sheetCache(SHEET_CARDS.filter((card) => card.card !== 2)));
+  await host.panel.load();
+  await host.press('escape');
+  assert.ok(trackedFocused(host.render()), 'the handle the Floor page tracks is focused');
+});
+
+// The sheet's content tests: every expected line is written by hand from the plan's S6 "Lines" list for each fixture,
+// never read off the panel, and each is read from the sheet's own strings. Opening a sheet clicks its card's tile.
+const sheetKey = (card, project = 'a') => `/repos/${project}#${card}`;
+const sheetTileOf = (host, key) => floorTiles(host.render()).find((tile) => tile.elementId === `${FLOOR_ID}${key}`);
+
+const putAside = (host, card) => itemButtons(host.render(), keyOf(card)).filter((button) => nameOf(button) === 'Put aside');
+
+// existing behaviour: a view reads when a press, a card sheet or Read it in Decisions asks, however young and clean the saved read.
+test('a Refresh press, a card sheet opening and Read it in Decisions each run a read even over a young clean snapshot', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const young = () => ({ ...panelCache([]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress', { order: 1 })] })], readStartedAt: new Date(Date.now() - 1000).toISOString() });
+  const refreshes = (host) => commandsRun(host).filter((command) => command === 'refresh');
+
+  const pressed = await floorScene(young());
+  await pressed.click(named(pressed.render(), 'Refresh'));
+  assert.deepEqual(refreshes(pressed), ['refresh'], 'a Refresh press runs one refresh');
+
+  const opened = await floorScene(young());
+  await opened.click(sheetTileOf(opened, sheetKey(5)));
+  assert.deepEqual(refreshes(opened), ['refresh'], "a card's sheet opening runs one refresh");
+
+  const deliver = waitingMenu(1, { version: DELIVER_VERSION });
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [deliver], problems: [] }), cache: null });
+  await inbox.click(buttonOf(inbox.render(), deliver.key, READ_IN_DECISIONS));
+  assert.equal(inbox.overlays.length, 1, 'Read it in Decisions opens the view');
+  const decisions = await loadPanel(OK, inbox.overlays[0].props, { lifecycle: true });
+  decisions.setCache(young());
+  await decisions.started();
+  assert.deepEqual(refreshes(decisions), ['refresh'], 'the view Read it in Decisions opens runs one refresh');
+});
+
+// new behaviour: a view reuses a clean read begun under 30 seconds ago, and a Board so opened still reads its merge
+// reports. Expectations from card #327's narrowed criterion 2, "reuses a clean snapshot whose read began under 30 seconds
+// ago and shows its read time".
+test('a view opening within 30 seconds of a clean read draws it with its read time and reads nothing, and a Board so opened still reads its merge reports', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const sha = 'a'.repeat(40);
+  const merged = [{ sha, at: localTime(12, 9, 5), subject: 'Merged one (#10)' }];
+  const read = (age) => readOfAge(age, { boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress', { order: 1 })], merged })] });
+  for (const view of LIFECYCLE_VIEWS) {
+    const young = await loadPanel(OK, view.props, { lifecycle: true });
+    young.setCache(read(29_999));
+    await young.started();
+    assert.equal(refreshesOf(young).length, 0, `${view.name}: a clean read begun 29 999 ms ago is drawn and nothing is read`);
+    assert.ok([...walk(young.render())].some(([node]) => flatText(node) === 'Read at 12:00'), `${view.name}: the read time is drawn`);
+    if (view.props.view === 'board') {
+      assert.deepEqual(ran(young).filter(({ args }) => args[1] === 'report'), [queueCall('report', `/repos/a@${sha}`)], `${view.name}: its merge's report is read`);
+    }
+    const old = await loadPanel(OK, view.props, { lifecycle: true });
+    old.setCache(read(30_000));
+    await old.started();
+    assert.equal(refreshesOf(old).length, 1, `${view.name}: a clean read begun 30 000 ms ago is read again`);
+  }
+});
+
+// new behaviour: only a read with nothing unread, repeated or failed since is reused, and any order not read is unread.
+// Expectations from card #327's narrowed criterion 2, "a snapshot with any problem is
+// never treated as clean", and the plan's clean-read rules.
+test('a read with any problem, unread or repeated part, malformed boards, a recorded failure, or no trusted start is read again on opening', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const BOARD_A = { view: 'board', repository: '/repos/a' };
+  const ready = (orders) => orders.map((order, index) => boardCard(index + 4, `Work ${index + 1}`, 'Ready', order));
+  const building = () => floorCard(5, 'Ship it', 'In progress', { order: 1 });
+  const withBoard = (fields) => readOfAge(1000, { boards: [floorBoard('a', { cards: [building()], ...fields })] });
+  const withCard = (fields) => withBoard({ cards: [floorCard(5, 'Ship it', 'In progress', { order: 1, ...fields })] });
+  const ORDER_UNREAD = 'the order file was not readable';
+  const { worktree, ...unmatched } = building();
+  const { merged, ...unmerged } = floorBoard('a', { cards: [building()] });
+  for (const [why, cache, reads, unreadable = false] of [
+    ['nothing unread', withBoard({}), 0],
+    ['a problem line', readOfAge(1000, { problems: ['the machine record is unreadable'] }), 1],
+    ['a machine-wide problem alone', readOfAge(1000, { machineProblems: ['Machine record unreadable'] }), 1],
+    ['a problem entry with no repository', readOfAge(1000, { items: [{ category: 'problem', problem: 'Collector failed' }] }), 1, true],
+    ['a digest it could not read', readOfAge(1000, { digestUnread: ['/repos/a'] }), 1],
+    ['boards that are not a list', readOfAge(1000, { boards: {} }), 1],
+    ['an unreadable board', withBoard({ unreadable: 'the board read failed' }), 1],
+    ['a repeated card', withBoard({ cards: [floorCard(1, 'Twice', 'Ready', { order: 1 }), floorCard(1, 'Twice', 'Ready', { order: 2 })] }), 1],
+    ['Ready orders that skip a place where cards take places', withBoard({ cards: ready([1, 3]), places: true }), 1],
+    ['Ready orders that skip a place from a reader that writes no places', withBoard({ cards: ready([1, 3]) }), 1],
+    ['Ready orders that skip a place where cards take no places', withBoard({ cards: ready([1, 3]), places: false }), 1],
+    ['an order it could not read where cards take places', withBoard({ cards: ready([1, 2]), places: true, orderUnread: ORDER_UNREAD }), 1],
+    ['an order it could not read where cards take no places', withBoard({ cards: ready([1, 2]), places: false, orderUnread: ORDER_UNREAD }), 1],
+    ['a card outcome it could not read', withCard({ outcome: { unread: 'a code fence is left open' } }), 1],
+    ['a card it could not read', withCard({ unread: 'its labels are not text' }), 1],
+    ['a Show me first marker it could not read', withCard({ showFirst: { unread: 'its labels are not text' } }), 1],
+    ['a card with no worktree field', withBoard({ cards: [unmatched] }), 1],
+    ['a card in a column the Board does not draw', withBoard({ cards: [floorCard(5, 'Ship it', 'Elsewhere', { order: 1 })] }), 1],
+    ['waits it could not read', withBoard({ waitsOnUnread: ['approvals'] }), 1],
+    ['a merge entry that is not a merge', withBoard({ merged: [{ sha: 'a'.repeat(40) }] }), 1],
+    ['no merges in the read', readOfAge(1000, { boards: [unmerged] }), 1],
+    ['two boards for one project', readOfAge(1000, { boards: [floorBoard('a', { cards: [building()] }), floorBoard('a')] }), 1],
+    ['a waiting key repeated in its items', readOfAge(1000, { items: [queueItem('merge', 5), queueItem('merge', 5)] }), 1],
+    ['a board that takes moves with no Coordinator setting', withBoard({ moves: true }), 1],
+    ['a board problem line', withBoard({ problems: ['x'] }), 1],
+    ['a recorded failed read', readOfAge(1000, { failedRead: 'x' }), 1],
+    ['a recorded failed read that is not text', readOfAge(1000, { failedRead: 5 }), 1, true],
+    ['a read identifier that is not text', readOfAge(1000, { readId: 5 }), 1, true],
+    ['no read start', readOfAge(null), 1],
+    ['a read start later than now', readOfAge(-1000), 1],
+  ]) {
+    const host = await loadPanel(OK, BOARD_A, { lifecycle: true });
+    host.setCache(cache);
+    await host.started();
+    assert.equal(refreshesOf(host).length, reads, `a young read with ${why}: ${reads} read as the view opens`);
+    if (unreadable) {
+      assert.ok(strings(host.render()).some((line) => line.startsWith('Queue cache unreadable')), `a young read with ${why}: the view says the saved queue is unreadable`);
+    }
+  }
+});
+
+// new behaviour: a card sheet or a Board write is confirmed only by a read begun after it, or by its own read begun in the
+// same millisecond, which the read identifier its refresh printed names; a read that began beside it, or another view's
+// read saved last, confirms nothing. Expectations from card #327's narrowed criterion 2, "card sheets and post-write
+// confirmations still take a fresh read", and the plan's `load()` and `readLine` rules.
+test('a sheet opened or a Board write made during or beside a read is confirmed only by a read begun after it or by its own read, and says so if that read fails', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const at = new Date(NOON_12TH).toISOString();
+  const CAUSE = 'the tracker could not be reached';
+  const reading = "Reading this card's current state. Until that read lands, this is the earlier read.";
+  const BOARD_A = { view: 'board', repository: '/repos/a' };
+  const earlier = (fields) => ({
+    ...panelCache([queueItem('merge', 5)]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })] })], ...fields,
+  });
+  const drawn = ['Move card 1 to Ready', 'Move card 4 back to Backlog', 'Move card 6 back to Backlog', 'Move card 6 up to place 1'];
+  const assertOff = (tree, off, why) => {
+    for (const name of drawn) assert.equal(isDisabled(named(tree, name)), off, `${why}: ${name} is ${off ? 'off' : 'on'}`);
+  };
+  const shows = (host, line) => strings(host.render()).includes(line);
+  // A view whose opening read the test holds as read 1.
+  const heldScene = async (props, cache) => {
+    /** @type {PanelHost} */
+    let host;
+    const reads = heldReads((written) => host.setCache(written));
+    host = await loadPanel((program, args) => reads.exec(program, args), props, { lifecycle: true });
+    host.setCache(cache);
+    const tasks = [host.started()];
+    await reads.reached(1);
+    return { host, reads, tasks };
+  };
+
+  // (a) Read 1 is held as the sheet opens or the write ends, and lands begun in that same millisecond: it began first.
+  const floor = await heldScene(FLOOR, earlier());
+  floor.tasks.push(floor.host.click(sheetTileOf(floor.host, sheetKey(5))));
+  await nextTurn();
+  floor.reads.release(1, earlier({ readStartedAt: at }));
+  await nextTurn();
+  assertLines(sheetLines(floor.host), [reading, 'Awaiting your yes'], [], '(a) Floor: read 1, begun in the millisecond the sheet opened, leaves the sheet reading');
+  await floor.reads.reached(2);
+  floor.reads.release(2, earlier({ readStartedAt: at }));
+  await Promise.all(floor.tasks);
+
+  const board = await heldScene(BOARD_A, moveCache());
+  board.tasks.push(board.host.click(named(board.host.render(), 'Move card 1 to Ready')));
+  await nextTurn();
+  assert.ok(shows(board.host, MOVED_TO_READY), "(a) Board: the write's receipt shows");
+  board.reads.release(1, { ...moveCache(), readStartedAt: at });
+  await nextTurn();
+  assert.ok(shows(board.host, MOVED_TO_READY), "(a) Board: read 1, begun in the millisecond the write ended, keeps the receipt");
+  assertOff(board.host.render(), true, '(a) Board: with the receipt');
+  await board.reads.reached(2);
+  board.reads.release(2, { ...moveCache(), readStartedAt: at });
+  await Promise.all(board.tasks);
+
+  // (b) Each refresh saves this view's read, `own`, then another view's read begun in the same millisecond replaces it,
+  // and the refresh prints `own`.
+  const replacedBy = (scene, own) => (/** @type {string} */ _program, /** @type {string[]} */ args) => {
+    if (args[1] !== 'refresh') return OK;
+    const begun = new Date().toISOString();
+    scene.host.setCache({ ...scene.read, readStartedAt: begun, readId: own });
+    scene.host.setCache({ ...scene.read, readStartedAt: begun, readId: 'other' });
+    return { ...OK, stdout: `${own}\n` };
+  };
+  const sheetScene = { read: earlier(), host: /** @type {PanelHost} */ (null) };
+  sheetScene.host = await loadPanel(replacedBy(sheetScene, 'own'), FLOOR, { lifecycle: true });
+  sheetScene.host.setCache(earlier());
+  await sheetScene.host.started();
+  await sheetScene.host.click(sheetTileOf(sheetScene.host, sheetKey(5)));
+  assert.ok(sheetLines(sheetScene.host).includes('Current state not confirmed: the read that finished last may have begun before this sheet opened. Reopen the sheet to read again; this is the earlier read.'),
+    `(b) Floor: another view's read saved last says so: ${sheetLines(sheetScene.host).join(' | ')}`);
+
+  const writeScene = { read: moveCache(), host: /** @type {PanelHost} */ (null) };
+  let stub = replacedBy(writeScene, 'own');
+  writeScene.host = await loadPanel((program, args) => stub(program, args), BOARD_A, { lifecycle: true });
+  writeScene.host.setCache(moveCache());
+  await writeScene.host.started();
+  const opened = refreshesOf(writeScene.host).length;
+  await writeScene.host.click(named(writeScene.host.render(), 'Move card 1 to Ready'));
+  for (let turns = 0; readHeader(writeScene.host.render()).before[0] === 'Reading'; turns += 1) {
+    assert.ok(turns < 100, "(b) Board: the write's read never landed");
+    await nextTurn();
+  }
+  assert.equal(refreshesOf(writeScene.host).length - opened, 1, "(b) Board: the write's own read ran and landed");
+  assert.ok(shows(writeScene.host, MOVED_TO_READY), "(b) Board: another view's read saved last keeps the receipt");
+  assertOff(writeScene.host.render(), true, "(b) Board: another view's read saved last");
+  stub = (_program, args) => {
+    if (args[1] !== 'refresh') return OK;
+    writeScene.host.setCache({ ...moveCache(), readStartedAt: new Date().toISOString(), readId: 'own-2' });
+    return { ...OK, stdout: 'own-2\n' };
+  };
+  await nextTurn();
+  await writeScene.host.click(refreshControl(writeScene.host.render()));
+  assert.ok(!shows(writeScene.host, MOVED_TO_READY), "(b) Board: a Refresh whose own read is saved clears the receipt");
+  assertOff(writeScene.host.render(), false, '(b) Board: once its own read landed');
+
+  // (c) Read 1 fails while the write's read is queued, then the write's own read fails.
+  const failing = await heldScene(BOARD_A, moveCache());
+  failing.tasks.push(failing.host.click(named(failing.host.render(), 'Move card 1 to Ready')));
+  await nextTurn();
+  failing.reads.fail(1, CAUSE);
+  await nextTurn();
+  assert.ok(shows(failing.host, MOVED_TO_READY), "(c) Board: read 1 fails while the write's read is queued, and the receipt stays");
+  await failing.reads.reached(2);
+  failing.reads.fail(2, CAUSE);
+  await nextTurn();
+  assert.ok(!shows(failing.host, MOVED_TO_READY), "(c) Board: the write's own read fails, and the receipt clears");
+  assert.ok(shows(failing.host, `Refresh failed: ${CAUSE}`), `(c) Board: the failure shows: ${strings(failing.host.render()).join(' | ')}`);
+  await Promise.all(failing.tasks);
+});
+
+// new behaviour: every view's header shows a running, queued or failed read beside its read time, and a failure stays
+// until a read succeeds, also in a view opened over a failure the saved queue recorded. Expectations from card #327's
+// narrowed criteria 1 and 3, "clear active and failed states" and "a failed read stays visible until a read succeeds,
+// also in a view opened during the retry", and the plan's Visual direction, drawn on the graphite scene.
+test('every view shows a running, queued or failed read beside the read time and keeps Refresh failed until a read succeeds, also when it opens over a recorded failure or meets a host rejection', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const STAMP = 'Read at 12:00';
+  const CAUSE = 'the tracker could not be reached';
+  const REJECTION = 'spawn node ENOENT';
+  const shades = MOCKUP_SHADES.graphite;
+  const RUNNING = { icon: shades.working, label: 'Refresh, reading now' };
+  const QUEUED = { icon: shades.working, label: 'Refresh, one more read queued' };
+  const FAILED = { icon: shades.blocked, label: 'Refresh, the last read failed' };
+  const IDLE = { icon: MOCKUP.graphite.muted, label: 'Refresh' };
+  const assertHeader = (view, before, state, failure, why) => {
+    const tree = view.render();
+    const header = readHeader(tree);
+    assert.deepEqual(header.before, before, `${why}: the texts before Refresh`);
+    if (before.length > 0 && before[0] !== STAMP) assert.equal(colourOf(header.row, before[0]), shades.working, `${why}: ${before[0]} is in working's text shade`);
+    assert.deepEqual({ icon: header.icon, label: header.label }, state, `${why}: the Refresh icon's colour and label`);
+    assert.equal(header.off, false, `${why}: Refresh is on`);
+    assert.deepEqual(strings(tree).filter((line) => line.startsWith('Refresh failed: ')), failure === null ? [] : [`Refresh failed: ${failure}`],
+      `${why}: the Refresh failed line`);
+  };
+  for (const view of LIFECYCLE_VIEWS) {
+    let rejecting = false;
+    /** @type {PanelHost} */
+    let host;
+    const reads = heldReads((cache) => host.setCache(cache));
+    host = await loadPanel((program, args) => {
+      if (rejecting && args[1] === 'refresh') throw new Error(REJECTION);
+      return reads.exec(program, args);
+    }, view.props, { lifecycle: true });
+    Object.assign(host, GRAPHITE_SCENE);
+    host.setCache(readOfAge(null));
+    const tasks = [host.started()];
+    await reads.reached(1);
+    assertHeader(host, ['Reading', STAMP], RUNNING, null, `${view.name}, running`);
+    tasks.push(host.click(refreshControl(host.render())));
+    assertHeader(host, ['Reading, one more queued', STAMP], QUEUED, null, `${view.name}, one more queued`);
+    reads.release(1, readOfAge(0));
+    await nextTurn();
+    await reads.reached(2);
+    assertHeader(host, ['Reading', STAMP], RUNNING, null, `${view.name}, the queued read running`);
+    reads.fail(2, CAUSE);
+    await nextTurn();
+    assertHeader(host, [STAMP], FAILED, CAUSE, `${view.name}, its own read failed`);
+    await Promise.all(tasks);
+    rejecting = true;
+    await host.click(refreshControl(host.render()));
+    assertHeader(host, [STAMP], FAILED, REJECTION, `${view.name}, Herdr rejected the refresh`);
+
+    // A view opened over a failure the saved queue recorded shows it while its own read runs, until that read lands.
+    /** @type {PanelHost} */
+    let opened;
+    const openedReads = heldReads((cache) => opened.setCache(cache));
+    opened = await loadPanel((program, args) => openedReads.exec(program, args), view.props, { lifecycle: true });
+    Object.assign(opened, GRAPHITE_SCENE);
+    opened.setCache(readOfAge(1000, { failedRead: CAUSE }));
+    const opening = opened.started();
+    await openedReads.reached(1);
+    assertHeader(opened, ['Reading', STAMP], RUNNING, CAUSE, `${view.name}, opened over a recorded failure, its read running`);
+    openedReads.release(1, readOfAge(0));
+    await opening;
+    assertHeader(opened, [STAMP], IDLE, null, `${view.name}, opened over a recorded failure, its read landed`);
+  }
+});
+
+// new behaviour: a view's loads of the saved queue can end out of order, and the one begun last is the one drawn.
+// Expectation from the plan's `load()` rule: a load begun before a later one assigns nothing once that later one began.
+test('a load begun before a later one never replaces what the later one drew', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  /** @type {PanelHost} */
+  let host;
+  const reads = heldReads((cache) => host.setCache(cache));
+  host = await loadPanel((program, args) => reads.exec(program, args), DECISIONS, { lifecycle: true });
+  // The opening load's cache gate: a thenable that records the load reached it and holds that load until `openLoad` runs.
+  let gateReached = false;
+  let openLoad = () => {};
+  host.cacheGate = { then: (resolve) => { gateReached = true; openLoad = () => resolve(undefined); } };
+  host.setCache(readOfAge(null, { items: [queueItem('merge', 5)] }));
+  const tasks = [host.started()];
+  for (let turns = 0; !gateReached; turns += 1) {
+    assert.ok(turns < 100, 'the opening load never read the saved queue');
+    await nextTurn();
+  }
+  host.cacheGate = null;
+  // A read with no trusted start, which an opening never reuses.
+  const later = readOfAge(null, { items: [queueItem('merge', 6)] });
+  host.setCache(later);
+  tasks.push(host.click(refreshControl(host.render())));
+  await reads.reached(1);
+  reads.release(1, later);
+  await nextTurn();
+  assert.ok(hasCard(host.render(), 6), 'the load after the Refresh draws card 6');
+  openLoad();
+  await nextTurn();
+  assert.equal(refreshesOf(host).length, 1, "the press's read, ended before the opening load, answers the opening, which starts no read of its own");
+  const tree = host.render();
+  assert.ok(hasCard(tree, 6) && !hasCard(tree, 5), 'the opening load, ending last, leaves the later load drawn and not the old card 5');
+  await Promise.all(tasks);
+});
+
+test('ANTI-REGRESSION: a question names its holding computer when readable and routes its answer to chat', async () => {
+  const views = {
+    'the Decisions view': async (item) => {
+      const panel = await loadPanel(OK);
+      await panel.click(named(panel.render(), 'Decisions'));
+      const host = await loadPanel(OK, panel.overlays[0].props);
+      await reload(host, [item]);
+      return host.render();
+    },
+    'the Floor side sheet': async (item) => {
+      const host = await floorScene({ ...panelCache([item]), boards: [floorBoard('a', { cards: [floorCard(item.card, 'Held card', 'In progress')] })] });
+      await host.click(sheetTileOf(host, sheetKey(item.card)));
+      return nodeWithId(host.render(), SHEET_ID);
+    },
+  };
+  const holder = 'machine-b';
+  const sentences = new Set([
+    heldLine(holder),
+    HELD_UNREAD_LINE,
+    `This question is held by the lead on ${holder}, so it is answered in chat, not here.`,
+    'The computer whose lead holds this question could not be read, so it is answered in chat, not here.',
+  ]);
+  const questionLines = (tree) => strings(tree).filter((line) => sentences.has(line));
+  for (const [view, render] of Object.entries(views)) {
+    for (const [why, fields, line] of [
+      ['waiting on another computer', { heldOn: holder }, heldLine(holder)],
+      ['whose holding computer was not read', undefined, HELD_UNREAD_LINE],
+      ['whose saved computer name is blank', { heldOn: '   ' }, HELD_UNREAD_LINE],
+      ['whose saved computer name is not text', { heldOn: {} }, HELD_UNREAD_LINE],
+    ]) {
+      const tree = await render(queueItem('question', 7, fields));
+      assert.deepEqual(questionLines(tree), [line], `a question ${why}, in ${view}`);
+      assert.deepEqual(nodesOf(tree, 'input'), [], `a question ${why} is answered in chat, in ${view}`);
+    }
+    const answerable = await render(queueItem('question', 6, { answerable: true, heldOn: holder }));
+    assert.deepEqual(questionLines(answerable), [], `a legacy answerable question, in ${view}`);
+    assert.deepEqual(nodesOf(answerable, 'input').map((box) => box.state.placeholder), ['Your answer for a'],
+      `the legacy answer box, in ${view}`);
+    assert.ok(buttonsIn(answerable).some((button) => labelOf(button) === sendName(6)), `Send answer, in ${view}`);
+  }
+});
+
+test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and what it waits on from the latest read', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const boards = [
+    floorBoard('a', {
+      cards: [
+        floorCard(2, 'Build it', 'Ready', { blockers: [1], outcome: { text: 'Show the sheet.', more: true } }),
+        floorCard(3, 'Review it', 'In review', { claim: { machine: 'omarchy', runtime: 'Codex' }, outcome: null }),
+        floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge', outcome: { unread: 'a code fence is left open' } }),
+        floorCard(9, 'Plain card', 'In progress'),
+        floorCard(4, 'Unsure', 'Ready', { unread: 'comments unavailable' }),
+      ],
+    }),
+    floorBoard('b', { waitsOnUnread: ['worktrees'], cards: [floorCard(7, 'Partly read', 'In progress', { worktree: undefined })] }),
+  ];
+  const host = await floorScene({ ...panelCache([queueItem('merge', 5)]), boards });
+  const predates = "Outcome not read: this project's queue reader predates it";
+  for (const { key, lines, absent = [] } of [
+    { key: sheetKey(2), lines: ['Build it', 'Show the sheet.', 'The card text goes on past this paragraph.', 'Ready to build', 'Blocked: waits for 1',
+      'No Herdr space for this project', 'Not claimed', 'Nothing here waits on you'], absent: [predates] },
+    { key: sheetKey(3), lines: ['Review it', 'No What to build section in the card text', 'Building, merging', 'No open blockers',
+      'No Herdr space for this project', 'Claimed on omarchy in Codex', 'Nothing here waits on you'], absent: [predates, 'Not claimed'] },
+    { key: sheetKey(5), lines: ['Ship it', 'Outcome not read: a code fence is left open', 'Awaiting your yes', 'No open blockers',
+      'No Herdr space for this project', 'Not claimed', 'Merge awaiting your yes'], absent: ['Nothing here waits on you'] },
+    { key: sheetKey(9), lines: ['Plain card', predates, 'Building', 'No open blockers', 'No Herdr space for this project', 'Not claimed', 'Nothing here waits on you'] },
+    { key: sheetKey(4), lines: ['Unsure', 'Details not read: comments unavailable', 'Ready to build', 'No open blockers', 'No Herdr space for this project'],
+      absent: [predates, 'Not claimed', 'Nothing here waits on you'] },
+    { key: sheetKey(7, 'b'), lines: ['Partly read', 'Building', 'What cards wait on not read: worktrees', 'Agent not matched: the worktree list was not read'],
+      absent: ['Nothing here waits on you'] },
+  ]) {
+    await host.click(sheetTileOf(host, key));
+    assertLines(sheetLines(host), lines, absent, key);
+    if (key === sheetKey(5)) buttonOf(host.render(), keyOf(5), 'Put aside');
+    await host.press('escape');
+  }
+
+  const worktree = worktreeIn('a', 6);
+  const working = await agentScene([floorBoard('a', { cards: [floorCard(6, 'Building card', 'In progress', { worktree })] })],
+    [agentTerminal('t1', { live: worktree, state: 'working' })]);
+  await working.click(sheetTileOf(working, sheetKey(6)));
+  assertLines(sheetLines(working), ['Building card', 'Building', 'Claude: Building now', 'Nothing here waits on you'], ['Not claimed'], 'card 6');
+});
+
+test('a Floor sheet follows its card to the latest read and names a card that left the Floor or the board', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const read = (cards, items = [], fields) => ({ ...panelCache(items), boards: [floorBoard('a', { cards, ...fields })] });
+  const host = await floorScene(read([floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })], [queueItem('merge', 5)]));
+  await host.click(sheetTileOf(host, sheetKey(5)));
+  assertLines(sheetLines(host), ['Awaiting your yes', 'Merge awaiting your yes'], ['Nothing here waits on you'], 'at the opening read');
+  assert.equal(putAside(host, 5).length, 1, 'at the opening read the sheet draws Put aside');
+
+  const hasStage = () => sheetLines(host).includes('Stage');
+  host.setCache(read([floorCard(5, 'Ship it', 'In progress')]));
+  await host.panel.load();
+  assertLines(sheetLines(host), ['Building', 'Nothing here waits on you'], ['Awaiting your yes', 'Merge awaiting your yes'], 'in progress with no item');
+  assert.equal(putAside(host, 5).length, 0, 'a card with no item has no Put aside');
+
+  const quiet = 'Nothing here waits on you';
+  for (const [why, cache, line, waitsOnNothing = false] of [
+    ['in Backlog', read([floorCard(5, 'Ship it', 'Backlog')]), 'Not on the Floor now: the card is in Backlog', true],
+    ['gone from the board', read([floorCard(2, 'Build it', 'Ready')]), 'Not on the board now: this read lists no open card #5 in a, so it has closed or left the board'],
+    ['on an unreadable board', read([], [], { unreadable: 'the board read failed' }), 'Board unreadable: the board read failed'],
+    ['in a format 1 cache', { ...read([floorCard(5, 'Ship it', 'Awaiting push')]), format: 1 }, 'Card not shown: the queue cache is unreadable: it is not a format 2 queue cache'],
+  ]) {
+    host.setCache(cache);
+    await host.panel.load();
+    assertLines(sheetLines(host), waitsOnNothing ? [line, quiet] : [line], waitsOnNothing ? [] : [quiet], why);
+    assert.equal(hasStage(), waitsOnNothing, `${why}: only a card still on the board names its unavailable stage`);
+    assert.equal(putAside(host, 5).length, 0, `${why}: no Put aside is drawn`);
+  }
+
+  // Opening a sheet reads the card's current state: the loaded read counts as current only where it began at or after the
+  // opening. EARLIER is before any run of the suite; a newer cache arrives only from the exec stub standing in for the
+  // queue.mjs refresh, never from the test once the Floor is drawn.
+  const EARLIER = '2026-11-01T00:00:00.000Z';
+  const reading = "Reading this card's current state. Until that read lands, this is the earlier read.";
+  const refreshCall = queueCall('refresh', terminalList([]));
+  const cacheA = { ...read([floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })], [queueItem('merge', 5)]), readStartedAt: EARLIER };
+  const cacheB = (fields) => ({ ...read([floorCard(5, 'Ship it', 'In progress')]), readStartedAt: new Date().toISOString(), readId: 'own', ...fields });
+  const openCard5 = (scene) => scene.click(sheetTileOf(scene, sheetKey(5)));
+
+  // 1. The read lands after the opening: the sheet says it is reading over the earlier read, then follows the new one.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const changed = await floorScene(cacheA, async () => { await gate; changed.setCache(cacheB()); return { ...OK, stdout: 'own\n' }; });
+  const opening = openCard5(changed);
+  assertLines(sheetLines(changed), [reading, 'Awaiting your yes'], [], 'changed before opening, while it reads');
+  release();
+  await opening;
+  assertLines(sheetLines(changed), ['Building', quiet], [reading, 'Awaiting your yes'], 'changed before opening, once it landed');
+  assert.equal(putAside(changed, 5).length, 0, 'changed before opening: no Put aside is drawn');
+  assert.deepEqual(ran(changed), [refreshCall], 'changed before opening: opening runs one refresh');
+
+  // 2. A refresh already running at the opening is not the read that was asked for, so one more runs.
+  let calls = 0;
+  const running = await floorScene(cacheA, async () => {
+    calls += 1;
+    if (calls === 2) running.setCache(cacheB());
+    return { ...OK, stdout: 'own\n' };
+  });
+  await running.task((cx) => {
+    running.panel.refresh(cx);
+    sheetTileOf(running, sheetKey(5)).click({}, cx);
+  });
+  assert.deepEqual(ran(running), [refreshCall, refreshCall], 'a refresh running at opening: a second refresh runs');
+  assertLines(sheetLines(running), ['Building', quiet], [reading], 'a refresh running at opening');
+
+  // 3. A failed read says so, above the earlier read.
+  const failed = await floorScene(cacheA, { code: 1, stdout: '', stderr: 'the tracker could not be reached\n' });
+  await openCard5(failed);
+  assertLines(sheetLines(failed), ['Current state not read: the tracker could not be reached. This is the earlier read.', 'Awaiting your yes'], [reading], 'a failed read');
+
+  // 4. A read begun before the opening and written after this copy's is not current.
+  const older = await floorScene(cacheA, async () => {
+    older.setCache(cacheB());
+    older.setCache(cacheA);
+    return OK;
+  });
+  await openCard5(older);
+  assertLines(sheetLines(older), [
+    'Current state not confirmed: the read that finished last may have begun before this sheet opened. Reopen the sheet to read again; this is the earlier read.',
+    'Awaiting your yes',
+  ], [reading], 'an older read lands last');
+  assert.deepEqual(ran(older), [refreshCall], 'an older read lands last: one refresh runs');
+
+  // 5. A read time the panel cannot trust: none, or one later than now.
+  for (const [why, fields] of [['with no read start', { readStartedAt: undefined }], ['with a read start later than now', { readStartedAt: '2999-01-01T00:00:00.000Z' }]]) {
+    const untrusted = await floorScene(cacheA, async () => { untrusted.setCache(cacheB(fields)); return OK; });
+    await openCard5(untrusted);
+    assertLines(sheetLines(untrusted), ['Current state not confirmed: this read gives no start time the panel can trust.', 'Building'], [reading], `a read ${why}`);
+  }
+});
+
+test('a Floor sheet answers through the same command as the queue and names a refusal', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const refusal = 'card 5 changed since the panel drew it: refresh the queue';
+  /** @type {ExecResult | Promise<ExecResult>} */
+  let answer = OK;
+  const cache = { ...panelCache([queueItem('merge', 5)]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })] })] };
+  const host = await floorScene(cache, () => answer);
+  await host.click(sheetTileOf(host, sheetKey(5)));
+  answer = { code: 1, stdout: '', stderr: `${refusal}\n` };
+  await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+  assert.deepEqual(ran(host).filter(({ args }) => args[1] === 'act'), [queueCall('act', keyOf(5), 'park', versionOf(5))], 'the sheet runs the queue command');
+  const shown = sheetLines(host);
+  assert.ok(shown.includes(`Put aside failed: ${refusal}`), `the refusal names its button: ${shown.join(' | ')}`);
+  assert.ok(!shown.includes('Put aside; the queue confirms on its next read'), 'a refused answer leaves no receipt');
+});
+
+test('the open Floor sheet keeps Tab and Shift-Tab inside itself, wrapping at its ends, whatever its body', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  /** @type {ExecResult | Promise<ExecResult>} */
+  let answer = OK;
+  const cache = { ...panelCache([queueItem('merge', 5)]), boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })] })] };
+  const host = await floorScene(cache, () => answer);
+
+  // The scripted window: each move records its direction and where focus was, then focus goes where `lands` says.
+  /** @type {{ focus: () => void } | null} */
+  let lands = null;
+  const moves = [];
+  const moveTo = (direction) => () => { moves.push([direction, focusedName()]); assert.ok(lands, 'the test says where focus lands'); lands.focus(); };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = { focus_next: moveTo('next'), focus_prev: moveTo('prev') };
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+
+  await host.click(sheetTileOf(host, sheetKey(5)));
+  const opened = host.render();
+  const handleOf = (node, why) => {
+    const handle = called(node, 'track_focus').at(-1)?.[0];
+    assert.ok(handle && typeof handle.focus === 'function', `${why} tracks a focus handle`);
+    return handle;
+  };
+  const sheet = handleOf(nodeWithId(opened, SHEET_ID), 'the sheet');
+  const close = handleOf(nodeWithId(opened, SHEET_CLOSE_ID), 'Close');
+  const end = handleOf(nodeWithId(opened, SHEET_END_ID), 'the end stop');
+  const control = host.cx.focus_handle();
+  const handleNames = new Map([[sheet, 'sheet'], [close, 'Close'], [end, 'end stop'], [control, 'control']]);
+  assert.equal(handleNames.size, 4, 'the sheet, Close, the end stop and a body control are four handles');
+  const focusedName = () => {
+    const focused = host.handles.filter((handle) => handle.is_focused());
+    assert.ok(focused.length <= 1, `at most one handle holds focus, found ${focused.length}`);
+    return focused.length === 0 ? 'none' : handleNames.get(focused[0]) ?? 'another handle';
+  };
+
+  // The end stop is the last child of the panel, drawn after whatever the body draws, and Close tracks its handle.
+  const ends = (why) => {
+    const tree = host.render();
+    assert.equal(called(nodeWithId(tree, SHEET_CLOSE_ID), 'track_focus').at(-1)?.[0], close, `${why}: Close tracks its handle`);
+    const last = nodeWithId(tree, SHEET_PANEL_ID).kids.at(-1);
+    assert.equal(last?.elementId, SHEET_END_ID, `${why}: the last child of the panel is the end stop`);
+    assert.equal(called(last, 'track_focus').at(-1)?.[0], end, `${why}: the end stop tracks its handle`);
+    assert.deepEqual(called(last, 'tab_stop').at(-1), [true], `${why}: the end stop is a tab stop`);
+    assert.deepEqual(last.kids, [], `${why}: the end stop draws nothing`);
+  };
+
+  // A press of Tab or Shift+Tab reaches the sheet as the action its binding names.
+  const tab = (keystroke) => {
+    const action = keystroke === 'shift-tab' ? 'fabraik-queue-sheet-prev' : 'fabraik-queue-sheet-next';
+    const found = called(nodeWithId(host.render(), SHEET_ID), 'on_action').find(([name]) => name === action);
+    assert.ok(found, `the sheet handles ${action}`);
+    found[1]({ action }, host.cx);
+  };
+  const press = (start, landsOn, keystroke) => {
+    start.focus();
+    moves.length = 0;
+    lands = landsOn;
+    tab(keystroke);
+    return { moves: [...moves], focused: focusedName() };
+  };
+
+  // 1. Body one, the decision card.
+  buttonOf(host.render(), keyOf(5), 'Put aside');
+  ends('the decision card');
+  assert.equal(focusedName(), 'sheet', 'opening puts focus on the sheet');
+  for (const [number, start, landsOn, keystroke, asked, after] of [
+    [1, sheet, close, 'tab', [['next', 'sheet']], 'Close'],
+    [2, close, control, 'tab', [['next', 'Close']], 'control'],
+    [3, control, end, 'tab', [['next', 'control']], 'Close'],
+    [4, close, control, 'shift-tab', [['prev', 'end stop']], 'control'],
+    [5, control, close, 'shift-tab', [['prev', 'control']], 'Close'],
+    [6, sheet, control, 'shift-tab', [['prev', 'end stop']], 'control'],
+    [7, end, control, 'tab', [], 'Close'],
+  ]) {
+    assert.deepEqual(press(start, landsOn, keystroke), { moves: asked, focused: after }, `step ${number}: ${keystroke} from ${handleNames.get(start)}`);
+  }
+  assert.equal(host.stopped, 7, 'each press stops there, so Herdr takes no step of its own');
+  assert.deepEqual(host.bindings.filter(({ context }) => context === 'FabraikQueueSheet'), [
+    { keystroke: 'tab', action: 'fabraik-queue-sheet-next', context: 'FabraikQueueSheet' },
+    { keystroke: 'shift-tab', action: 'fabraik-queue-sheet-prev', context: 'FabraikQueueSheet' },
+  ], 'the sheet binds Tab and Shift+Tab to its own actions');
+  assert.deepEqual(called(nodeWithId(host.render(), SHEET_ID), 'key_context').at(-1), ['FabraikQueueSheet'], 'the sheet is the context those bindings name');
+
+  // 2 to 6. Each later body draws its line and the same end stop.
+  const lineIs = (line, why) => assert.ok(sheetLines(host).includes(line), `${why}: ${line} is drawn: ${sheetLines(host).join(' | ')}`);
+  const refusal = 'card 5 changed since the panel drew it: refresh the queue';
+  answer = { code: 1, stdout: '', stderr: `${refusal}\n` };
+  await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+  lineIs(`Put aside failed: ${refusal}`, 'a refusal');
+  ends('a refusal');
+
+  answer = OK;
+  await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+  lineIs('Put aside; the queue confirms on its next read', 'a receipt');
+  ends('a receipt');
+
+  const read = (cards, fields) => ({ ...panelCache([]), boards: [floorBoard('a', { cards })], ...fields });
+  host.setCache(read([floorCard(5, 'Ship it', 'In progress')]));
+  await host.panel.load();
+  lineIs('Building', 'no decision card');
+  assert.equal(putAside(host, 5).length, 0, 'no decision card: no Put aside is drawn');
+  ends('no decision card');
+
+  // Close is the only control of a card that is gone or not shown, so each press leaves focus on it.
+  const gone = 'Not on the board now: this read lists no open card #5 in a, so it has closed or left the board';
+  const notShown = 'Card not shown: the queue cache is unreadable: it is not a format 2 queue cache';
+  for (const [why, shown, line] of [['gone', read([]), gone], ['not shown', read([], { format: 1 }), notShown]]) {
+    host.setCache(shown);
+    await host.panel.load();
+    lineIs(line, why);
+    ends(why);
+    assert.deepEqual(press(close, close, 'shift-tab'), { moves: [['prev', 'end stop']], focused: 'Close' }, `${why}: Shift+Tab from Close`);
+    assert.deepEqual(press(close, end, 'tab'), { moves: [['next', 'Close']], focused: 'Close' }, `${why}: Tab from Close`);
+  }
+});
+
+// A press of a paste shortcut reaches the view's root as the action its binding names, in the context the root draws; with no
+// binding for it the press does nothing, as the host's own Input takes it.
+const PASTE_KEYS = ['ctrl-shift-v', 'shift-insert'];
+function pasteWith(host, keystroke) {
+  const binding = host.bindings.find((found) => found.keystroke === keystroke);
+  if (!binding) return;
+  const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
+  assert.ok(root, 'the panel root handles key presses');
+  assert.equal(called(root, 'key_context').at(-1)?.[0], binding.context, `${keystroke}: the root is the context its binding names`);
+  const handler = called(root, 'on_action').find(([action]) => action === binding.action)?.[1];
+  assert.ok(handler, `${keystroke}: the root handles ${binding.action}`);
+  handler({ action: binding.action }, host.cx);
+}
+
+// The steps and strings are written by hand from card #334's criteria: a paste shortcut puts the clipboard's text where the
+// cursor or selection of the box holding the keyboard is, as typing would, and is taken so Herdr does nothing else with it.
+// new behaviour
+test('Ctrl+Shift+V and Shift+Insert paste the clipboard text into the focused answer box at its cursor or selection, as typing does', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const menu = waitingMenu(1, { card: '7', questions: [SINGLE_QUESTION] });
+  const several = waitingMenu(4, { card: '6', questions: [SINGLE_QUESTION, MULTI_QUESTION] });
+  for (const keystroke of PASTE_KEYS) {
+    // Presses the shortcut and gives the check that it was taken, run once the draft's text is checked.
+    const press = (host, clipboard) => {
+      host.clipboard = clipboard;
+      const before = host.stopped;
+      pasteWith(host, keystroke);
+      return () => {
+        assert.equal(host.stopped, before + 1, `${keystroke}: the press is taken`);
+        assert.ok(!host.bindings.some((binding) => binding.keystroke === 'ctrl-v'), 'plain Ctrl+V stays the host Input\'s');
+      };
+    };
+
+    // The Inbox's live waiting menu: the text goes in at the cursor.
+    const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [menu], problems: [] }) });
+    const [box] = nodesOf(inbox.render(), 'input');
+    assert.ok(box, `${keystroke}: the Inbox draws the menu's answer box`);
+    inbox.emit(box, 'focus');
+    inbox.type(box, 'ab');
+    box.state.set_selected_range({ start: 1, end: 1 });
+    const pastedInbox = press(inbox, 'XY');
+    assert.equal(box.state.value(), 'aXYb', `${keystroke}: the Inbox box takes the text at its cursor`);
+    pastedInbox();
+
+    // The Decisions view: the paste runs the draft's change, which takes the picked choice of a single-select question back.
+    const decisions = await selectedScene([several], several.key);
+    const toggle = (label) => nodesOf(decisions.render(), 'toggle').find((found) => labelOf(found) === `${label} for card 6`);
+    await decisions.task((cx) => called(toggle('Red'), 'on_change').at(-1)[0](true, cx));
+    assert.equal(called(toggle('Red'), 'pressed').at(-1)[0], true, `${keystroke}: Red is picked`);
+    const other = boxOf(decisions.render(), 'Other answer to Colour');
+    decisions.emit(other, 'focus');
+    const pastedDecisions = press(decisions, 'Green');
+    assert.equal(other.state.value(), 'Green', `${keystroke}: the Decisions box takes the text`);
+    assert.equal(called(toggle('Red'), 'pressed').at(-1)[0], false, `${keystroke}: the paste took the picked choice back, as typing does`);
+    pastedDecisions();
+
+    // The open Floor sheet's draft: a selected range is replaced.
+    const floor = await floorScene({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5)] });
+    await floor.click(sheetTileOf(floor, sheetKey(5)));
+    const [draft] = nodesOf(nodeWithId(floor.render(), SHEET_ID), 'input');
+    assert.ok(draft, `${keystroke}: the open sheet draws the card's draft`);
+    floor.emit(draft, 'focus');
+    floor.type(draft, 'abcd');
+    draft.state.set_selected_range({ start: 1, end: 3 });
+    const pastedSheet = press(floor, 'XY');
+    assert.equal(draft.state.value(), 'aXYd', `${keystroke}: the sheet's draft has its selection replaced`);
+    pastedSheet();
+
+    // An eligible press is taken even where the clipboard holds no text, and leaves the draft as it was.
+    const empty = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [menu], problems: [] }) });
+    const [kept] = nodesOf(empty.render(), 'input');
+    empty.emit(kept, 'focus');
+    empty.type(kept, 'ab');
+    for (const clipboard of [undefined, '']) {
+      const pasted = press(empty, clipboard);
+      assert.equal(kept.state.value(), 'ab', `${keystroke}: a clipboard of ${JSON.stringify(clipboard)} leaves the draft`);
+      pasted();
+    }
+  }
+});
+
+// existing behaviour: every case already leaves the draft unchanged where nothing is bound, so each passes first; each keeps
+// its draft focused, so that only the one guard named holds the press.
+test('Ctrl+Shift+V and Shift+Insert leave the answer box untouched on an empty or non-text clipboard, with no box focused, under an open sheet or while its answer sends', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const menu = waitingMenu(1, { card: '7', questions: [SINGLE_QUESTION] });
+  const inboxBox = async () => {
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [menu], problems: [] }) });
+    return { host, box: nodesOf(host.render(), 'input')[0] };
+  };
+  for (const keystroke of PASTE_KEYS) {
+    const leaves = (host, box, text, why) => {
+      host.clipboard = 'X';
+      const before = host.stopped;
+      const reads = host.clipboardReads;
+      pasteWith(host, keystroke);
+      assert.equal(host.clipboardReads, reads, `${keystroke}, ${why}: the clipboard is not read`);
+      assert.equal(box.state.value(), text, `${keystroke}, ${why}: the draft is untouched`);
+      assert.equal(host.stopped, before, `${keystroke}, ${why}: the press is not taken`);
+    };
+
+    // No box focused.
+    const blurred = await inboxBox();
+    blurred.host.emit(blurred.box, 'focus');
+    blurred.host.type(blurred.box, 'ab');
+    blurred.host.emit(blurred.box, 'blur');
+    leaves(blurred.host, blurred.box, 'ab', 'no box focused');
+
+    // Beneath the open Decisions sheet.
+    const decisions = await decisionsScene(mergeCache(MERGES, [queueItem('merge', 5)]), () => reportRead(MERGES[0]));
+    const [beneath] = nodesOf(decisions.render(), 'input');
+    decisions.emit(beneath, 'focus');
+    decisions.type(beneath, 'abc');
+    await decisions.click(digestOpener(decisions.render(), MERGES[0]));
+    assert.ok(nodeWithId(decisions.render(), SHEET_ID), `${keystroke}: the Decisions sheet is open`);
+    leaves(decisions, beneath, 'abc', 'under the open sheet');
+
+    // During a Floor sheet's exit.
+    const floor = await floorScene({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5)] });
+    /** @type {(() => void)[]} */
+    const releases = [];
+    floor.cx.sleep = () => new Promise((resolve) => { releases.push(() => resolve(undefined)); });
+    const opening = floor.click(cardTileOf(floor.render(), 5));
+    releases.shift()?.();
+    await opening;
+    const [exiting] = nodesOf(nodeWithId(floor.render(), SHEET_ID), 'input');
+    floor.emit(exiting, 'focus');
+    floor.type(exiting, 'Not yet');
+    const closing = floor.click(nodeWithId(floor.render(), SHEET_CLOSE_ID));
+    assert.ok(nodeWithId(floor.render(), SHEET_ID), `${keystroke}: the sheet is still drawn while it exits`);
+    leaves(floor, exiting, 'Not yet', 'during the sheet exit');
+    releases.shift()?.();
+    await closing;
+
+    // While its answer sends.
+    /** @type {(result: ExecResult) => void} */
+    let release = () => {};
+    const held = new Promise((resolve) => { release = resolve; });
+    const sending = await itemScene([queueItem('merge', 5)], () => held);
+    const [sent] = nodesOf(sending.render(), 'input');
+    sending.emit(sent, 'focus');
+    sending.type(sent, 'yes');
+    const pressed = sending.click(named(sending.render(), sendName(5)));
+    leaves(sending, sent, 'yes', 'while its answer sends');
+    release(OK);
+    await pressed;
+
+    // An empty or non-text clipboard.
+    const { host, box } = await inboxBox();
+    host.emit(box, 'focus');
+    host.type(box, 'abc');
+    box.state.set_selected_range({ start: 0, end: 3 });
+    for (const clipboard of [undefined, '']) {
+      host.clipboard = clipboard;
+      pasteWith(host, keystroke);
+      assert.equal(box.state.value(), 'abc', `${keystroke}: a clipboard of ${JSON.stringify(clipboard)} leaves the draft`);
+    }
+  }
+});
+
+// The steps are written by hand from the plan's S11 section, card #668's AC 2 and AC 4 and the drive in which Undo
+// stranded the keyboard. The stand-in handle is the control a press replaces; the sheet's own handle is where opening
+// leaves the keyboard, from which the drives showed Esc and Tab work.
+test('the open Floor sheet takes the keyboard when a press replaces the control holding it, unless Close holds it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  /** @type {ExecResult | Promise<ExecResult>} */
+  let answer = OK;
+  const waiting = (version) => ({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5, { version })] });
+  const host = await floorScene({ ...sheetCache(SHEET_CARDS), items: [queueItem('failure', 5)] }, () => answer);
+  await host.click(cardTileOf(host.render(), 5));
+  const close = called(nodeWithId(host.render(), SHEET_CLOSE_ID), 'track_focus').at(-1)[0];
+  const control = host.cx.focus_handle();
+  const holder = () => {
+    const tree = host.render();
+    const holds = [['sheet', trackedFocused(nodeWithId(tree, SHEET_ID))], ['Close', trackedFocused(nodeWithId(tree, SHEET_CLOSE_ID))], ['control', control.is_focused()]];
+    return holds.find(([, held]) => held)?.[0] ?? 'none';
+  };
+
+  const refusal = 'card 5 changed since the panel drew it: refresh the queue';
+  const refused = { code: 1, stdout: '', stderr: `${refusal}\n` };
+  const line = (text) => () => assert.ok(sheetLines(host).includes(text), `${text} is drawn: ${sheetLines(host).join(' | ')}`);
+  const button = (name) => () => buttonOf(host.render(), keyOf(5), name);
+  const starts = { control, Close: close };
+
+  // 1 to 6. Each press starts with the keyboard on one handle and ends with it where the press leaves it. Steps 1 to 4
+  // press a failure's Dismiss, whose receipt replaces it with Undo; a read then swaps the failure for a merge, whose
+  // Put aside steps 5 and 6 press.
+  const pressFrom = async (/** @type {[number, 'control' | 'Close', string, ExecResult, string, () => void]} */ [number, start, name, result, after, drawn]) => {
+    answer = result;
+    starts[start].focus();
+    await host.click(buttonOf(host.render(), keyOf(5), name));
+    assert.equal(holder(), after, `step ${number}: ${name} with the keyboard on ${start}`);
+    drawn();
+  };
+  for (const step of /** @type {Parameters<typeof pressFrom>[0][]} */ ([
+    [1, 'control', 'Dismiss', OK, 'sheet', line('Dismissed')],
+    [2, 'control', 'Undo', OK, 'sheet', button('Dismiss')],
+    [3, 'Close', 'Dismiss', OK, 'Close', line('Dismissed')],
+    [4, 'Close', 'Undo', OK, 'Close', button('Dismiss')],
+  ])) await pressFrom(step);
+  host.setCache(waiting(versionOf(5)));
+  await host.panel.load();
+  for (const step of /** @type {Parameters<typeof pressFrom>[0][]} */ ([
+    [5, 'control', 'Put aside', refused, 'sheet', line(`Put aside failed: ${refusal}`)],
+    [6, 'control', 'Put aside', OK, 'sheet', line('Put aside; the queue confirms on its next read')],
+  ])) await pressFrom(step);
+
+  // An answer that lands after its press: `meanwhile` runs between the press and the answer.
+  const lands = async (meanwhile) => {
+    let land;
+    answer = new Promise((resolve) => { land = resolve; });
+    const pressed = host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+    answer = OK;
+    await meanwhile();
+    land(OK);
+    await pressed;
+  };
+
+  // 7. The sheet is closed when the answer lands: the keyboard stays on the tile Esc gave it to.
+  host.setCache(waiting(CHANGED));
+  await host.panel.load();
+  await lands(() => host.press('escape'));
+  assert.ok(trackedFocused(cardTileOf(host.render(), 5)), 'step 7: an answer landing after the sheet closed leaves the keyboard on the tile');
+
+  // 8. The sheet shows another card when the answer lands: the keyboard stays where the test put it.
+  host.setCache(waiting('e'.repeat(64)));
+  await host.panel.load();
+  await host.click(cardTileOf(host.render(), 5));
+  await lands(async () => {
+    await host.press('escape');
+    await host.click(cardTileOf(host.render(), 2));
+    control.focus();
+  });
+  assert.equal(holder(), 'control', 'step 8: an answer landing after the sheet moved to another card leaves the keyboard alone');
+
+  // The Decisions view has no sheet: a press there moves no keyboard.
+  const decisions = await decisionsScene(panelCache([queueItem('failure', 5)]));
+  await decisions.click(buttonOf(decisions.render(), keyOf(5), 'Dismiss'));
+  assert.ok(strings(decisions.render()).includes('Dismissed'), 'the Decisions view draws the receipt');
+  await decisions.click(buttonOf(decisions.render(), keyOf(5), 'Undo'));
+  buttonOf(decisions.render(), keyOf(5), 'Dismiss');
+  assert.ok(decisions.handles.every((handle) => !handle.is_focused()), 'the Decisions view gives the keyboard to no handle');
+});
+
+// The steps are written by hand from the plan's S12 section and card #668's AC 2. A read replaces the controls of the
+// sheet's card exactly as a press does, without a press: a version that left the cache releases the change box, and a
+// removed item drops every body control, so the keyboard is stranded unless the sheet takes it.
+test('the open Floor sheet takes the keyboard when a read changes or removes the answers of its card, unless Close holds it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const waiting = (version, ...others) => ({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5, { version }), ...others] });
+  const host = await floorScene(waiting(versionOf(5)));
+  await host.click(cardTileOf(host.render(), 5));
+  const close = called(nodeWithId(host.render(), SHEET_CLOSE_ID), 'track_focus').at(-1)[0];
+  const control = host.cx.focus_handle();
+  const holder = () => {
+    const tree = host.render();
+    const holds = [['sheet', trackedFocused(nodeWithId(tree, SHEET_ID))], ['Close', trackedFocused(nodeWithId(tree, SHEET_CLOSE_ID))], ['control', control.is_focused()]];
+    return holds.find(([, held]) => held)?.[0] ?? 'none';
+  };
+  const second = 'e'.repeat(64);
+  const third = 'd'.repeat(64);
+
+  // 1 to 5. Each read starts with the keyboard on one handle and ends with it where the read leaves it.
+  for (const [number, start, cache, after, why] of [
+    [1, control, waiting(CHANGED), 'sheet', 'a new version of the sheet card item'],
+    [2, close, waiting(second), 'Close', 'a new version of the sheet card item, with Close holding'],
+    [3, control, waiting(second), 'control', 'the same cache again'],
+    [4, control, waiting(second, queueItem('merge', 2, { version: versionOf(2) })), 'control', 'an item added for another card'],
+    [5, control, { ...sheetCache(SHEET_CARDS), items: [] }, 'sheet', 'no item for the sheet card'],
+  ]) {
+    start.focus();
+    host.setCache(cache);
+    await host.panel.load();
+    assert.equal(holder(), after, `step ${number}: ${why}`);
+  }
+
+  // 6. A read while the sheet is closed leaves the keyboard on the tile Esc gave it to.
+  host.setCache(waiting(second));
+  await host.panel.load();
+  await host.press('escape');
+  assert.ok(trackedFocused(cardTileOf(host.render(), 5)), 'step 6: Esc gives the keyboard to the tile');
+  host.setCache(waiting(third));
+  await host.panel.load();
+  assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, 'step 6: the closed sheet is not drawn again by a read');
+  assert.ok(trackedFocused(cardTileOf(host.render(), 5)), 'step 6: a read while the sheet is closed leaves the keyboard on the tile');
+});
+
+test('a focused tile or outlined control gains a foreground border and a focused solid button turns to the accent fill', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const sets =(calls, name, value) => calls.some(([found, args]) => found === name && args[0] === value);
+  const host = await floorScene(sheetCache(SHEET_CARDS));
+  await host.click(cardTileOf(host.render(), 2));
+  const tree = host.render();
+  // The Inbox's send control is the outlined square; the Decisions view's is a solid button (plan S3, `solidButton`), checked below.
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: false });
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  for (const [name, node] of [['the tile of card 2', cardTileOf(tree, 2)], ["the sheet's Close", nodeWithId(tree, SHEET_CLOSE_ID)], ['the send control', named(inbox.render(), sendName(7))]]) {
+    assert.ok(sets(declared(node), 'border_color', 'foreground'), `${name} gains a foreground border when focused`);
+    assert.notEqual(called(node, 'border_color').at(-1)?.[0], 'foreground', `${name} rests without a foreground border`);
+  }
+
+  // Show me first is a kit Toggle, which honours state styles: its focus border draws, and its hover tint only while the
+  // control is off and enabled.
+  const board = await boardScene('/repos/a', moveCache(SHOW_CARDS));
+  const boardTree = board.render();
+  const hovered = (node) => called(node, 'hover').flatMap(([declare]) => {
+    const style = element('div');
+    declare(style);
+    return style.calls;
+  });
+  await board.click(titleOf(boardTree, 6));
+  for (const [name, node] of [["card 6's Board control", switchOf(boardTree, 6)], ["card 6's sheet control", sheetSwitchOf(board.render())]]) {
+    assert.ok(sets(declared(node), 'border_color', 'foreground'), `${name} gains a foreground border when focused`);
+    assert.notEqual(called(node, 'border_color').at(-1)?.[0], 'foreground', `${name} rests without a foreground border`);
+  }
+  assert.ok(sets(hovered(switchOf(boardTree, 6)), 'bg', 'hover'), "card 6's control, off and enabled, tints to the hover fill");
+  assert.deepEqual(hovered(switchOf(boardTree, 4)), [], "card 4's control, on, declares no hover");
+
+  const decisions = await decisionsScene(panelCache([queueItem('failure', 5)]));
+  const answers = await decisionsScene(panelCache([queueItem('merge', 5)]));
+  for (const [name, solid] of [['Dismiss', buttonOf(decisions.render(), keyOf(5), 'Dismiss')], ['the Decisions Send', named(answers.render(), sendName(5))]]) {
+    assert.deepEqual([called(solid, 'bg').at(-1)?.[0], called(solid, 'border_color').at(-1)?.[0]], ['solid', 'solid'], `${name} rests solid, its outline included`);
+    const focused = declared(solid);
+    for (const [style, value] of [['bg', 'accent'], ['border_color', 'accent'], ['text_color', 'accent_foreground']]) {
+      assert.ok(sets(focused, style, value), `${name}, focused, sets ${style} to ${value}`);
+    }
+  }
+});
+
+test('the Floor draws an unreadable project as its own row with its cause, never an empty row, and names each part it could not read', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const boards = [
+    { repository: '/repos/c', folder: '/repos/c', unreadable: 'the board read failed' },
+    floorBoard('d', { cards: 'none' }),
+    floorBoard('e', { cards: [floorCard(1, 5, 'Ready')] }),
+    null,
+    floorBoard('f', {
+      orderUnread: 'a card was recovered from the issue list',
+      waitsOnUnread: ['approvals'],
+      merged: null,
+      cards: [
+        floorCard(1, 'Odd', 'Triage'),
+        { card: 2, title: 'Half', column: 'Ready', blockers: [], worktree: null, unread: 'comments unavailable' },
+        floorCard(3, 'Asked', 'In progress', { waitsOn: 'question' }),
+      ],
+    }),
+    // The cache text leaves an undefined key out, so g has no `merged`.
+    floorBoard('g', { merged: undefined }),
+    floorBoard('h', { merged: [{ sha: 5 }] }),
+    // A repeated card identity, as a number or as its text, makes the board unreadable rather than counting one card twice.
+    floorBoard('i', { cards: [floorCard(1, 'Twice', 'Ready', { waitsOn: 'question' }), floorCard(1, 'Twice', 'Ready', { waitsOn: 'question' })] }),
+    floorBoard('j', { cards: [floorCard(1, 'Twice', 'Ready', { waitsOn: 'question' }), floorCard('1', 'Twice', 'Ready', { waitsOn: 'question' })] }),
+    floorBoard('k', { cards: [floorCard(1, 'Odd outcome', 'Ready', { outcome: { text: 7, more: false } })] }),
+  ];
+  const host = await floorScene({ ...panelCache([]), boards });
+  const tree = host.render();
+  assert.deepEqual(floorGrid(tree), [
+    [['c', 'Open board →'], ['Board unreadable: the board read failed']],
+    [['d', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['e', 'Open board →'], [UNREADABLE_ENTRY]],
+    [
+      ['f', 'At least 1 need you', 'Order not read: a card was recovered from the issue list', 'What cards wait on not read: approvals',
+        'Details not read: cards #2', 'Card #1 is in Triage, which has no stage here', 'Open board →'],
+      [],
+      ['#2', 'Half'],
+      ['Blocking question', '#3', 'Asked'],
+      [],
+      ['Merges not read'],
+    ],
+    [['g', 'Nothing for you', 'Open board →'], [], [], [], [], ['Merges not in this read']],
+    [['h', 'Nothing for you', 'Open board →'], [], [], [], [], ['Merges unreadable: an entry is not one this view can read']],
+    [['i', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['j', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['k', 'Open board →'], [UNREADABLE_ENTRY]],
+  ], 'an unreadable project is its name and its cause, and a readable one names each part it could not read');
+  const entryProblem = 'Problem: board entry 4 is not one this view can read';
+  assert.ok(strings(tree).includes(entryProblem), `an entry with no project is a problem line: ${strings(tree).join(' | ')}`);
+  assert.ok(!nodesOf(tree, 'table').some((table) => strings(table).includes(entryProblem)), 'the problem line is above the grid, not in it');
+
+  const stale = await floorScene(staleFloorCache());
+  assert.deepEqual(floorGrid(stale.render()), [[['k', 'Nothing for you', 'Open board →'], [], [], [], [], ['Not read today']]], 'a read from another day does not say what merged today');
+  const none = await floorScene({ ...panelCache([]), boards: [] });
+  assert.ok(strings(none.render()).includes('No projects in this read'), 'a read with no projects says so');
+  for (const [why, shape] of [['absent', undefined], ['null', null], ['text', 'boards']]) {
+    const unread = await floorScene({ ...panelCache([]), boards: shape });
+    assert.ok(strings(unread.render()).includes('Problem: this read has no boards this view can read'), `boards ${why}: the read's boards are a problem line`);
+  }
+  const formatOne = await floorScene({ ...panelCache([]), format: 1, boards });
+  assert.ok(strings(formatOne.render()).some((line) => line.startsWith('Queue cache unreadable:')), 'a format 1 cache is unreadable');
+});
+
+test("the Floor names a project's Coordinator only where its state is not read", async () => {
+  const boards = [
+    floorBoard('p1'),
+    // Two of Herdr's spaces open p6's folder, so whose Coordinator it is cannot be read.
+    floorBoard('p6'),
+  ];
+  const host = await floorScene({ ...panelCache([]), boards });
+  host.spaceList = [herdrSpace('s1', '/repos/p6', [herdrTab('s1-coordinator', 'Coordinator')]), herdrSpace('s2', '/repos/p6', [])];
+  host.paneList = [herdrPane('p1', 's1-coordinator', 'working')];
+  const tree = host.render();
+  const unread = 'Coordinator state unread: two spaces open this folder';
+  assert.deepEqual(floorGrid(tree).map(([project]) => project), [
+    ['p1', 'Nothing for you', 'Open board →'],
+    ['p6', unread, 'Nothing for you', 'Open board →'],
+  ], 'a project with no Herdr space has no line; a Coordinator not read has one, between the name and the count');
+  const [project] = floorRows(tree)[1];
+  assert.equal(colourOf(project, unread), 'muted', 'a Coordinator line not read is muted');
+});
+
+test("a board card's answered is ignored whatever its value, and nothing draws You answered this version", async () => {
+  const answered = (value) => floorBoard('a', { cards: [floorCard(1, 'Answered merge', 'Awaiting push', { waitsOn: 'merge', answered: value })] });
+  for (const value of [true, 'yes', false]) {
+    const tree = (await floorScene({ ...panelCache([]), boards: [answered(value)] })).render();
+    assert.deepEqual(floorGrid(tree), [[['a', '1 need you', 'Open board →'], [], [], [], ['Merge awaiting your yes', '#1', 'Answered merge'], []]],
+      `answered: ${JSON.stringify(value)} is ignored and the merge still awaits the owner's yes`);
+    assert.ok(!strings(tree).includes('You answered this version'), `answered: ${JSON.stringify(value)} draws no answered line`);
+  }
+});
+
+// The agent on a Floor card: Herdr's live terminal list ties an agent to a card by the card's job worktree holding the
+// terminal's live folder, then its launch folder; a card no terminal ties shows the program its claim's runtime names. The expected marks, lines, colours and counts are worked
+// by hand from the plan's "Agent on a card" table and lighting rule for each fixture, never read off the panel.
+const SPINNER = 'mods/workspace-chrome/spinner.svg';
+
+const SHELL = { key: 'shell', name: 'zsh', icon: 'icons/shell.svg', tint: true, agent: false };
+
+const CLAUDE_MARK = { kind: 'svg', path: 'icons/claude.svg', label: 'Claude' };
+const CODEX_MARK = { kind: 'image', path: 'icons/codex.svg', label: 'Codex' };
+// A Decisions card's icon is unlabelled because its name stands beside it.
+const CLAUDE_ICON = { ...CLAUDE_MARK, label: undefined };
+const CODEX_ICON = { ...CODEX_MARK, label: undefined };
+const PLAIN = ['border', 'raised'];
+const litIn = (role) => [role, `${role}14`];
+const worktreeIn = (project, card) => `/repos/${project}/.claude/worktrees/job-${card}`;
+// A terminal as Herdr's terminals() gives it: `cwd` is the folder it was launched in, `live` its running program's folder,
+// and a null `state` is no report.
+const agentTerminal = (address, /** @type {{ name?: string | null, cwd?: string | null, live?: string | null, state?: string | null, app?: string, program?: typeof CLAUDE }} */ { name = null, cwd = null, live = null, state = null, app = 'claude-code', program = CLAUDE } = {}) => ({
+  address, name, cwd, foreground: live === null ? null : { cwd: live }, report: state === null ? null : { state, app }, program,
+});
+
+// floorScene loads at once, and the Floor asks knownAgents() as it loads, so Herdr's two lists are set first here.
+async function agentScene(boards, terminalList, /** @type {unknown} */ agentPrograms = KNOWN_AGENTS) {
+  const host = await loadPanel(OK, FLOOR);
+  host.terminalList = terminalList;
+  host.agentPrograms = agentPrograms;
+  host.setCache({ ...panelCache([]), boards });
+  await host.panel.load();
+  return host;
+}
+
+// Each mark under a node: an svg or image other than the spinner, with the label on it or around it.
+function marksIn(node) {
+  const marks = [];
+  const visit = (found, label) => {
+    const own = labelOf(found) ?? label;
+    if (['svg', 'image'].includes(found.kind) && found.path !== SPINNER) marks.push({ kind: found.kind, path: found.path, label: own });
+    for (const kid of found.kids.filter((part) => typeof part !== 'string')) visit(kid, own);
+  };
+  visit(node, undefined);
+  return marks;
+}
+
+// What a card's tile shows: its strings in order; its marks; the turn time of each spinner; and its border and fill.
+function tileView(tree, id) {
+  const tile = floorTiles(tree).find((found) => found.elementId === `${FLOOR_ID}${id}`);
+  assert.ok(tile, `${id} is drawn`);
+  const marks = marksIn(tile);
+  const spins = nodesOf(tile, 'svg').filter((node) => node.path === SPINNER).map((node) => called(node, 'spin').at(-1)?.[0]);
+  return { strings: strings(tile), marks, spins, lit: [called(floorTileFace(tile), 'border_color').at(-1)?.[0], called(floorTileFace(tile), 'bg').at(-1)?.[0]] };
+}
+
+// The agent mark of a Decisions card: the runtime its card's newest claim names, joined through the cache's boards. The
+// expected marks, sizes and words are worked by hand from card 689's acceptance text and the design handoff's DecisionCard
+// (agent icon 18px + title), never read off the panel.
+// A card's agent marks: Herdr's program icons, not the glyphs of its controls.
+const agentMarksIn = (node) => marksIn(node).filter((mark) => mark.path.startsWith('icons/'));
+
+test("a Decisions card leads its title with the icon of the runtime its card's claim names", async () => {
+  const claimed = (runtime) => ({ machine: 'omarchy', runtime });
+  const boards = [floorBoard('a', { cards: [
+    floorCard(5, 'Claude card', 'In review', { claim: claimed('Claude Code') }),
+    floorCard(6, 'Codex card', 'In review', { claim: claimed('Codex') }),
+    floorCard(7, 'Gemini card', 'In review', { claim: claimed('Gemini') }),
+    floorCard(8, 'Menu card', 'In review', { claim: claimed('Claude Code') }),
+  ] })];
+  const merge = queueItem('merge', 5);
+  const codex = queueItem('question', 6, { answerable: true });
+  const gemini = queueItem('question', 7, { answerable: true });
+  const menu = waitingMenu(1, { card: '8' });
+  const host = await decisionsAgentScene([merge, codex, gemini, menu], boards);
+  // Each card as the detail pane draws it once selected.
+  const cards = new Map();
+  for (const item of [merge, codex, gemini, menu]) cards.set(item, await selectedCardOf(host, item.key));
+  const marks = (item) => agentMarksIn(cards.get(item));
+  assert.deepEqual(marks(merge), [CLAUDE_ICON], 'the merge of card 5 shows the Claude mark alone');
+  assert.deepEqual(marks(codex), [CODEX_ICON], 'the question of card 6 shows the Codex mark alone');
+  assert.deepEqual(marks(menu), [CLAUDE_ICON], 'the menu, whose card is the text 8, shows the Claude mark alone');
+  assert.deepEqual(marks(gemini), [], 'Herdr gives Gemini no icon, so no mark is drawn');
+  assert.ok(strings(cards.get(gemini)).includes('Gemini'), `the Gemini card says its runtime: ${strings(cards.get(gemini)).join(' | ')}`);
+  assert.ok(![...cards.values()].some((card) => strings(card).includes('Agent unknown')), 'no card says its agent is unknown');
+  const svg = nodesOf(cards.get(merge), 'svg').find((node) => node.path === CLAUDE_MARK.path);
+  assert.deepEqual(svg && called(svg, 'size'), [[18]], 'the Claude icon is 18');
+  const image = nodesOf(cards.get(codex), 'image').find((node) => node.path === CODEX_MARK.path);
+  assert.deepEqual(image && [called(image, 'w'), called(image, 'h')], [[[18]], [[18]]], 'the Codex icon is 18 by 18');
+
+  host.agentPrograms = new Error('herdr is starting');
+  await host.panel.load();
+  const unread = await selectedCardOf(host, codex.key);
+  assert.deepEqual(agentMarksIn(unread), [], 'with Herdr unread, the Codex card draws no icon');
+  assert.ok(strings(unread).includes('Codex'), 'with Herdr unread, the Codex card says its runtime by name');
+});
+
+test("a Decisions card names its agent beside the agent's icon", async () => {
+  const claimed = (runtime) => ({ machine: 'omarchy', runtime });
+  const boards = [floorBoard('a', { cards: [
+    floorCard(5, 'Claude card', 'In review', { claim: claimed('Claude Code') }),
+    floorCard(6, 'Codex card', 'In review', { claim: claimed('Codex') }),
+  ] })];
+  const merge = queueItem('merge', 5);
+  const codex = queueItem('question', 6, { answerable: true });
+  const host = await decisionsAgentScene([merge, codex], boards);
+  for (const [item, mark, name] of [[merge, CLAUDE_ICON, 'Claude'], [codex, CODEX_ICON, 'Codex']]) {
+    const card = await selectedCardOf(host, item.key);
+    assert.deepEqual(agentMarksIn(card), [mark], `${name}: the icon is still drawn`);
+    assert.equal(strings(card).filter((line) => line === name).length, 1, `${name}: the card names its agent once: ${strings(card).join(' | ')}`);
+    assert.ok(![...walk(card)].some(([node]) => labelOf(node) === name), `${name}: no node is labelled with the name, which the word already gives`);
+    const [titleNode, row] = [...walk(card)].find(([node]) => node.kids.includes(item.title));
+    const within = (kid) => [...walk(kid)].map(([node]) => node);
+    const place = (found) => row.kids.findIndex((kid) => typeof kid !== 'string' && within(kid).includes(found));
+    const markNode = within(row).find((node) => node.kind === 'svg' || node.kind === 'image');
+    assert.ok(place(markNode) < place(titleNode), `${name}: the agent mark comes before the title in its row`);
+  }
+  const unnamed = KNOWN_AGENTS.map((program) => (program.key === 'claude' ? { ...program, name: '' } : program));
+  const blank = cardOf((await decisionsAgentScene([merge], boards, unnamed)).render(), merge.key);
+  assert.deepEqual(agentMarksIn(blank), [CLAUDE_ICON], 'a program with no name still draws its icon');
+  assert.equal(strings(blank).filter((line) => line === 'Claude Code').length, 1, `a program with no name is named by its runtime: ${strings(blank).join(' | ')}`);
+});
+
+test('a Decisions card says its agent is unknown where its board is ambiguous or its card unread', async () => {
+  const claim = (runtime) => ({ machine: 'omarchy', runtime });
+  const boards = [
+    floorBoard('d', { cards: [floorCard(30, 'Twice read', 'In progress', { claim: claim('Claude Code') })] }),
+    floorBoard('d', { cards: [floorCard(30, 'Twice read', 'In progress', { claim: claim('Codex') })] }),
+    floorBoard('e', { cards: [floorCard(31, 'Details unread', 'In progress', { unread: 'a code fence is left open', claim: claim('Claude Code') })] }),
+    floorBoard('f', { cards: [floorCard(32, 'Blank runtime', 'In progress', { claim: claim('  ') })] }),
+  ];
+  const items = [30, 31, 32].map((card, at) => inRepository(['d', 'e', 'f'][at], 'question', card, { answerable: true }));
+  const host = await decisionsAgentScene(items, boards);
+  for (const item of items) {
+    const card = await selectedCardOf(host, item.key);
+    assert.ok(strings(card).includes('Agent unknown'), `${item.key} says its agent is unknown: ${strings(card).join(' | ')}`);
+    assert.deepEqual(agentMarksIn(card), [], `${item.key} draws no agent mark`);
+  }
+});
+
+test('a Decisions card says its agent is unknown where the read gives no runtime for it, and still draws', async () => {
+  const boards = [
+    floorBoard('a', { cards: [
+      floorCard(10, 'No claim', 'Ready', { claim: null }),
+      floorCard(11, 'Claim without runtime', 'In progress', { claim: { machine: 'omarchy' } }),
+      floorCard(12, 'Claim with empty runtime', 'In progress', { claim: { machine: 'omarchy', runtime: '' } }),
+      { ...floorCard(14, 'Details unread', 'In progress', { unread: 'a code fence is left open' }), claim: undefined },
+    ] }),
+    floorBoard('u', { unreadable: 'folder unreadable' }),
+    floorBoard('x', { cards: 'not a list' }),
+  ];
+  const items = [10, 11, 12, 13, 14].map((card) => queueItem('question', card, { answerable: true }));
+  items.push(
+    inRepository('u', 'question', 20, { answerable: true }),
+    inRepository('x', 'question', 21, { answerable: true }),
+    inRepository('none', 'question', 22, { answerable: true }),
+    waitingMenu(2, { repository: undefined }),
+  );
+  const host = await decisionsAgentScene(items, boards);
+  // Each card as the detail pane draws it once selected.
+  const drawn = [];
+  for (const item of items) {
+    const card = await selectedCardOf(host, item.key);
+    drawn.push(...strings(host.render()));
+    assert.ok(strings(card).includes('Agent unknown'), `${item.key} says its agent is unknown: ${strings(card).join(' | ')}`);
+    if (item.title !== undefined) assert.ok(strings(card).includes(item.title), `${item.key} still draws its title: ${strings(card).join(' | ')}`);
+    assert.deepEqual(agentMarksIn(card), [],`${item.key} draws no agent mark`);
+  }
+  assert.ok(!drawn.some((line) => line.includes('cannot be read')), `no card falls back to its problem line: ${drawn.join(' | ')}`);
+});
+
+test("a Decisions card takes its agent from its own project's board, not another project's card of the same number", async () => {
+  const claimed = (runtime) => ({ machine: 'omarchy', runtime });
+  const boards = [
+    floorBoard('b', { cards: [floorCard(5, 'Codex card of b', 'In review', { claim: claimed('Codex') })] }),
+    floorBoard('a', { cards: [floorCard(5, 'Claude card of a', 'In review', { claim: claimed('Claude Code') })] }),
+  ];
+  const ofA = queueItem('question', 5, { answerable: true });
+  const ofB = inRepository('b', 'question', 5, { answerable: true });
+  const host = await decisionsAgentScene([ofA, ofB], boards);
+  const cardA = await selectedCardOf(host, ofA.key);
+  assert.deepEqual(agentMarksIn(cardA), [CLAUDE_ICON], "a's card 5 shows the Claude mark, though b's card 5 is listed first");
+  assert.deepEqual(agentMarksIn(await selectedCardOf(host, ofB.key)), [CODEX_ICON], "b's card 5 shows the Codex mark");
+  const svg = nodesOf(cardA, 'svg').find((node) => node.path === CLAUDE_MARK.path);
+  assert.equal(svg && called(svg, 'text_color').at(-1)?.[0], 'muted', 'the Claude mark is drawn in the muted colour');
+});
+
+test('a Floor tile draws its agent mark at 13', async () => {
+  const boards = [floorBoard('p', { cards: [floorCard(20, 'Card 20', 'In progress', { claim: { machine: 'omarchy', runtime: 'Claude Code' } })] })];
+  const tree = (await agentScene(boards, [])).render();
+  const tile = floorTiles(tree).find((found) => found.elementId === `${FLOOR_ID}/repos/p#20`);
+  assert.ok(tile, 'the tile of card 20 is drawn');
+  const svg = nodesOf(tile, 'svg').find((node) => node.path === CLAUDE_MARK.path);
+  assert.deepEqual(svg && called(svg, 'size'), [[13]], 'the Claude mark on a tile is 13');
+});
+
+// A line above the grid: drawn, and not inside the table.
+function assertProblemLine(tree, line) {
+  assert.ok(strings(tree).includes(line), `${line} is drawn: ${strings(tree).join(' | ')}`);
+  assert.ok(!nodesOf(tree, 'table').some((table) => strings(table).includes(line)), `${line} is above the grid, not in it`);
+}
+
+// Test D's projects p and q and Herdr's terminals beside them.
+function agentFloor() {
+  const W = (card) => worktreeIn('p', card);
+  const card = (id, column, fields) => floorCard(id, `Card ${id}`, column, fields);
+  const boards = [
+    floorBoard('p', {
+      cards: [
+        card(20, 'In progress', { worktree: W(20), claim: { machine: 'vps', runtime: 'Codex' } }),
+        card(21, 'Awaiting push', { waitsOn: 'merge', worktree: '/jobs/21' }),
+        card(22, 'In progress', { worktree: W(22) }),
+        card(23, 'In progress', { worktree: W(23) }),
+        card(24, 'Ready', { worktree: W(24), claim: { machine: 'vps', runtime: 'Codex' } }),
+        card(25, 'Ready', { claim: { machine: 'vps', runtime: 'Claude Code cloud' } }),
+        card(26, 'In progress', { claim: { machine: 'm' } }),
+        card(27, 'In progress', { worktree: W(27) }),
+        card(28, 'In progress', { claim: { machine: 'vps', runtime: 'Claude Code' }, unread: 'comments unavailable' }),
+        card(29, 'In review', { worktree: W(29) }),
+        card(30, 'In progress', { claim: { machine: 'vps', runtime: 'Gemini CLI' } }),
+        floorCard(31, 'Proposed: Idea', 'Backlog', { waitsOn: 'suggested', worktree: W(31), claim: { machine: 'vps', runtime: 'Claude Code' } }),
+      ],
+    }),
+    floorBoard('q', { cards: [card(22, 'In progress', { worktree: worktreeIn('q', 22) })] }),
+  ];
+  const terminals = [
+    agentTerminal('t1', { cwd: '/jobs/21', live: `${W(20)}/src`, state: 'working' }),
+    agentTerminal('t2', { cwd: '/jobs/21', live: '/srv/o', state: 'idle', app: 'codex', program: CODEX }),
+    agentTerminal('t3', { live: W(22), state: 'blocked' }),
+    agentTerminal('t4', { live: W(23), state: 'done' }),
+    agentTerminal('t5', { cwd: W(23), state: 'working' }),
+    agentTerminal('t6', { live: W(23), state: 'error' }),
+    agentTerminal('t7', { live: W(27), program: SHELL }),
+    agentTerminal('remote/t8', { live: W(27), state: 'working' }),
+    agentTerminal('t9', { live: W(270), state: 'working' }),
+    agentTerminal('t10', { cwd: worktreeIn('q', 22), state: 'working' }),
+    agentTerminal('t12', { live: W(29) }),
+    agentTerminal('t13', { live: W(31), state: 'working' }),
+  ];
+  return { boards, terminals };
+}
+
+const AGENT_PROBLEMS = /^(Problem:|Agent state not read|Agent icons not read|Sessions not matched|Agents in job worktrees not matched)/;
+
+test('each Floor card shows the agent Herdr shows on it and whether it works now, else the agent its claim names, and no agent it cannot read', async () => {
+  const { boards, terminals } = agentFloor();
+  const host = await agentScene(boards, terminals);
+  const tree = host.render();
+  const shows = (lines, marks, spins, lit) => ({ strings: lines, marks, spins, lit });
+  for (const [id, expected, why] of [
+    ['/repos/p#20', shows(['#20', 'Card 20', 'Building now'], [CLAUDE_MARK], [900], PLAIN), "its live folder under the worktree ties t1 before its launch folder in #21's, and Herdr beats the claim"],
+    ['/repos/p#21', shows(['Merge awaiting your yes', '#21', 'Card 21', 'Agent idle'], [CODEX_MARK], [], litIn('ansi2')), 'its launch folder ties t2 where its live folder does not'],
+    ['/repos/p#22', shows(['Agent waiting on you', '#22', 'Card 22'], [CLAUDE_MARK], [], litIn('blocked')), 'its live folder in the worktree ties t3'],
+    ['/repos/p#23', shows(['#23', 'Card 23', 'Building now'], [CLAUDE_MARK], [900], PLAIN), 'working outranks done and error'],
+    ['/repos/p#24', shows(['#24', 'Card 24'], [CODEX_MARK], [], PLAIN), "no terminal is in its worktree, so its claim names Codex"],
+    ['/repos/p#25', shows(['#25', 'Card 25'], [CLAUDE_MARK], [], PLAIN), 'Claude Code cloud is the Claude program'],
+    ['/repos/p#26', shows(['#26', 'Card 26'], [], [], PLAIN), 'a claim without a runtime names no agent'],
+    ['/repos/p#27', shows(['#27', 'Card 27'], [], [], PLAIN), "a shell, another machine's terminal and a folder beside the worktree tie nothing"],
+    ['/repos/p#28', shows(['#28', 'Card 28'], [], [], PLAIN), 'an unread card shows no agent'],
+    ['/repos/p#29', shows(['#29', 'Card 29', 'Merging', 'Agent state not reported'], [CLAUDE_MARK], [], PLAIN), 'a terminal with no report'],
+    ['/repos/p#30', shows(['Gemini CLI', '#30', 'Card 30'], [], [], PLAIN), 'a runtime Herdr has no program for is its name'],
+    ['/repos/p#31', shows(['Suggested card', '#31', 'Idea'], [], [], litIn('accent')), 'a Suggested card shows no agent'],
+    ['/repos/q#22', shows(['#22', 'Card 22', 'Building now'], [CLAUDE_MARK], [900], PLAIN), "its launch folder in q's worktree ties t10, never t3 in p's"],
+  ]) {
+    assert.deepEqual(tileView(tree, id), expected, `${id}: ${why}`);
+  }
+  assert.equal(sizeOf(floorTiles(tree).find((tile) => tile.elementId === `${FLOOR_ID}/repos/p#30`), 'Gemini CLI'), 11, 'a runtime word is 11 px');
+  assert.deepEqual(strings(tree).filter((line) => AGENT_PROBLEMS.test(line)), [], 'every agent fact was read, so no line names one unread');
+});
+
+test('the Floor names every agent fact it could not read instead of showing a card without one', async () => {
+  const { boards, terminals } = agentFloor();
+  for (const [why, list, line] of [
+    ['a terminal list that throws', new Error('herdr is starting'), 'Agent state not read: herdr is starting'],
+    ['a terminal list holding a state it does not know', [...terminals, agentTerminal('t99', { live: '/srv/o', state: 'busy' })],
+      'Agent state not read: the terminal list is not one this view can read'],
+  ]) {
+    const tree = (await agentScene(boards, list)).render();
+    assertProblemLine(tree, line);
+    assert.deepEqual(tileView(tree, '/repos/p#20'), { strings: ['#20', 'Card 20'], marks: [CODEX_MARK], spins: [], lit: PLAIN }, `${why}: #20 falls back to its claim`);
+  }
+  for (const [why, programs, line] of [
+    ['a program table that rejects', new Error('shell timed out'), 'Agent icons not read: shell timed out'],
+    ['a program table that is not a list', {}, 'Agent icons not read: it is not a program list'],
+  ]) {
+    const tree = (await agentScene(boards, terminals, programs)).render();
+    assertProblemLine(tree, line);
+    assert.deepEqual(tileView(tree, '/repos/p#24'), { strings: ['Codex', '#24', 'Card 24'], marks: [], spins: [], lit: PLAIN }, `${why}: #24 shows its claim's runtime word`);
+  }
+  // A report's app is a field no tie reads, so a sibling's malformed one leaves the terminal list readable.
+  const odd = { ...agentTerminal('t14', { live: '/srv/o', state: 'idle' }), report: { state: 'idle', app: 7 } };
+  const oddTree = (await agentScene(boards, [...terminals, odd])).render();
+  assert.ok(!strings(oddTree).some((line) => line.startsWith('Agent state not read')), `a malformed app is not an unread terminal list: ${strings(oddTree).join(' | ')}`);
+  assert.deepEqual(tileView(oddTree, '/repos/p#20'), { strings: ['#20', 'Card 20', 'Building now'], marks: [CLAUDE_MARK], spins: [900], lit: PLAIN },
+    "a sibling's malformed app leaves #20 tied to t1");
+
+  const asked = (card, fields) => [floorCard(card, 'Asks', 'In progress', { waitsOn: 'question', ...fields })];
+  // The cache text leaves an undefined key out, so w1's and w2's cards have no `worktree` key.
+  const rows = [
+    floorBoard('w1', { waitsOnUnread: ['worktrees'], cards: asked(51, { worktree: undefined }) }),
+    floorBoard('w2', { cards: asked(52, { worktree: undefined }) }),
+    floorBoard('x1', { cards: [floorCard(53, 'Odd', 'In progress', { worktree: 7 })] }),
+    floorBoard('x2', { cards: [floorCard(54, 'Odd', 'In progress', { claim: 'omarchy' })] }),
+  ];
+  const tree = (await agentScene(rows, [])).render();
+  const building = (card) => [[], [], ['Blocking question', `#${card}`, 'Asks'], [], []];
+  assert.deepEqual(floorGrid(tree), [
+    [['w1', 'At least 1 need you', 'What cards wait on not read: worktrees', 'Agents in job worktrees not matched to cards: the worktree list was not read', 'Open board →'], ...building(51)],
+    [['w2', 'At least 1 need you', "Agents in job worktrees not matched to cards: its queue reader's release predates worktree reading", 'Open board →'], ...building(52)],
+    [['x1', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['x2', 'Open board →'], [UNREADABLE_ENTRY]],
+  ], 'a worktree list not read is named and makes the count a floor; a worktree or claim the view cannot read makes the board unreadable');
+});
+
+test('the Floor lights a card whose agent waits on you and counts it once', async () => {
+  const R = (card) => worktreeIn('r', card);
+  const cards = [
+    floorCard(40, 'Waits alone', 'In progress', { worktree: R(40) }),
+    floorCard(41, 'Asks too', 'In progress', { waitsOn: 'question', worktree: R(41) }),
+    floorCard(42, 'Builds', 'In progress', { worktree: R(42) }),
+    floorCard(43, 'Paused', 'In progress', { waitsOn: 'usage-limit', worktree: R(43) }),
+  ];
+  // t19 comes first, so a card whose first tied terminal wins would read as building.
+  const terminals = [
+    agentTerminal('t19', { cwd: R(40), state: 'working' }),
+    agentTerminal('t15', { live: R(40), state: 'blocked' }),
+    agentTerminal('t16', { live: R(41), state: 'blocked' }),
+    agentTerminal('t17', { live: R(42), state: 'working' }),
+    agentTerminal('t18', { live: R(43), state: 'blocked' }),
+  ];
+  const tilesOf = (tree) => [40, 41, 42, 43].map((card) => tileView(tree, `/repos/r#${card}`));
+  const view = (lines, spins, lit, marks) => ({ strings: lines, marks, spins, lit });
+  const read = [
+    view(['Agent waiting on you', '#40', 'Waits alone'], [], litIn('blocked'), [CLAUDE_MARK]),
+    view(['Blocking question', '#41', 'Asks too', 'Agent waiting on you'], [], litIn('ansi5'), [CLAUDE_MARK]),
+    view(['#42', 'Builds', 'Building now'], [900], PLAIN, [CLAUDE_MARK]),
+    view(['Stopped at a usage limit', '#43', 'Paused', 'Agent waiting on you'], [], litIn('working'), [CLAUDE_MARK]),
+  ];
+  const projectCell = (tree) => floorGrid(tree)[0][0];
+
+  const tree = (await agentScene([floorBoard('r', { cards })], terminals)).render();
+  assert.deepEqual(tilesOf(tree), read, 'blocked outranks working; an agent waiting lights an unlit card in blocked and adds its line to a lit one, which keeps its kind');
+  assert.deepEqual(projectCell(tree), ['r', '3 need you', 'Open board →'], 'three lit tiles, each counted once');
+
+  const unread = (await agentScene([floorBoard('r', { cards })], new Error('herdr is starting'))).render();
+  assert.deepEqual(tilesOf(unread), [
+    view(['#40', 'Waits alone'], [], PLAIN, []),
+    view(['Blocking question', '#41', 'Asks too'], [], litIn('ansi5'), []),
+    view(['#42', 'Builds'], [], PLAIN, []),
+    view(['Stopped at a usage limit', '#43', 'Paused'], [], litIn('working'), []),
+  ], 'with no terminal list each card shows only its own kind, and no claim names an agent');
+  assert.deepEqual(projectCell(unread), ['r', 'At least 2 need you', 'Open board →'], 'a terminal list not read makes the count a floor');
+
+  const folderless = (await agentScene([floorBoard('r', { folder: null, cards })], terminals)).render();
+  assert.deepEqual(tilesOf(folderless), read, 'the worktree ties hold without the folder');
+  assert.deepEqual(projectCell(folderless), ['r', '3 need you', 'Open board →'],
+    'no tie rule reads the folder, so a folder not read leaves the count exact and adds no line');
+});
+
+// new behaviour: a merge answer goes to the coordinator chat, so a merge awaiting push waits on the owner until it merges.
+// Card 60 carries `answered: true`, the marker an older reader still sends where a card comment recorded the answer.
+test('the Floor lights and counts a waiting merge whose answer was relayed', async () => {
+  const cards = [
+    floorCard(60, 'Relayed merge', 'Awaiting push', { waitsOn: 'merge', answered: true, worktree: worktreeIn('r', 60) }),
+    floorCard(61, 'Waiting merge', 'Awaiting push', { waitsOn: 'merge' }),
+  ];
+  const terminals = [agentTerminal('t1', { live: worktreeIn('r', 60), state: 'working' })];
+  const tree = (await agentScene([floorBoard('r', { cards })], terminals)).render();
+  assert.deepEqual(floorGrid(tree), [[
+    ['r', '2 need you', 'Open board →'],
+    [],
+    [],
+    [],
+    ['Merge awaiting your yes', '#60', 'Relayed merge', 'Building now', 'Merge awaiting your yes', '#61', 'Waiting merge'],
+    [],
+  ]], 'both merges stay in Awaiting your yes and both are counted');
+  assert.deepEqual(tileView(tree, '/repos/r#60'), {
+    strings: ['Merge awaiting your yes', '#60', 'Relayed merge', 'Building now'], marks: [CLAUDE_MARK], spins: [900], lit: litIn('ansi2'),
+  }, 'the relayed merge is lit as a merge and keeps its agent line');
+  assert.deepEqual(tileView(tree, '/repos/r#61'), {
+    strings: ['Merge awaiting your yes', '#61', 'Waiting merge'], marks: [], spins: [], lit: litIn('ansi2'),
+  }, 'the other merge is lit as before');
+});

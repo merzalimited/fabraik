@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, win32 } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -218,7 +218,7 @@ test('307 refuses a native Codex executable rewritten in place since the preflig
   const file = (ctimeMs, size) => ({ dev: 1n, ino: 7n, size, ctimeMs, ctimeNs: ctimeMs * 1000000n, isFile: () => true });
   const rewritten = (later) => {
     let current = file(1795090122648n, 4096n);
-    const lstat = /** @type {typeof lstatSync} */ (/** @type {unknown} */ (() => current));
+    const lstat = /** @type {typeof import('node:fs').lstatSync} */ (/** @type {unknown} */ (() => current));
     const pin = pinCodexExecutable(executable, '0.177.3', { lstat, realpath: (path) => path, native: () => true });
     assert.equal(pin.verifyExecutable(), undefined, 'the pinned file verifies before it is rewritten');
     current = later;

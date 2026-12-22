@@ -2195,7 +2195,7 @@ async function report({ home, key }) {
 // The limits, labels and answer checks below, the refusal of an allow on a call not shown whole included, repeat
 // `scripts/lib/owner-menu.mjs` (its NOT_WHOLE among them) and `scripts/lib/owner-queue.mjs` (its REPLY_MAX, CREDENTIALS and
 // `redact`), because this file runs outside any repository with Node built-ins only;
-// `scripts/lib/herdr-queue.test.mjs` pins the answer checks to the hook's.
+// `scripts/lib/herdr-queue-menus.test.mjs` pins the answer checks to the hook's.
 
 const MENU_ASK_MAX = 1024 * 1024;
 const MENU_ANSWER_MAX = 64 * 1024;

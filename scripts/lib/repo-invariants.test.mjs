@@ -467,6 +467,8 @@ const GREPTILE_NAMING_PATHS = [
   '.github/pull_request_template.md',
   '.agents/herdr/fabraik-queue/queue.mjs',
   '.agents/herdr/fabraik-queue/main.js',
+  'scripts/lib/herdr-queue-fixtures.mjs',
+  'scripts/lib/herdr-queue-settings.test.mjs',
   'scripts/lib/herdr-queue.test.mjs',
   'scripts/lib/doc-lint-links.test.mjs',
   'scripts/lib/runtimes.mjs',

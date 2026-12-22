@@ -82,16 +82,16 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L55](guard-loosenings/gates.md#l55) | `gates` | Required check fast path for `inert` changes | #351 | ci-gate.test.mjs |
 | [L56](guard-loosenings/review-holds.md#l56) | `review-holds` | `owner-approved` reviewer fallback cause | #168 | merge-evidence.test.mjs, board-cli.test.mjs |
 | [L57](guard-loosenings/review-holds.md#l57) | `review-holds` | Owner deferral approval follows a rebase | #393 | merge-evidence.test.mjs, unsafe-git.test.mjs |
-| [L58](guard-loosenings/settings-approvals.md#l58) | `settings-approvals` | Queue panel pick records a settings approval | #393 | herdr-queue.test.mjs |
+| [L58](guard-loosenings/settings-approvals.md#l58) | `settings-approvals` | Queue panel pick records a settings approval | #393 | herdr-queue-approvals.test.mjs |
 | [L59](guard-loosenings/gates.md#l59) | `gates` | Required check notes route for release notes | #419 | ci-gate.test.mjs |
 | [L60](guard-loosenings/herdr-process.md#l60) | `herdr-process` | Codex child thread passes the Home binding guard | card 437, PR #444 | codex-hook-adapters.test.mjs, workflow-contract.test.mjs |
 | [L61](guard-loosenings/herdr-process.md#l61) | `herdr-process` | Restricted floor for an unproven home Codex caller | #460 | unsafe-git.test.mjs, workflow-contract.test.mjs |
 | [L62](guard-loosenings/review-holds.md#l62) | `review-holds` | `setting-approved` reviewer fallback cause | #406 | merge-evidence.test.mjs, board-cli.test.mjs, owner-queue.test.mjs |
 | [L63](guard-loosenings/cloud-review.md#l63) | `cloud-review` | Direct reviewer shell policy admits `npm_config_ignore_scripts` | #434 | review-pair.test.mjs |
-| [L64](guard-loosenings/chief.md#l64) | `chief` | Chief answers listed ordinary job checkpoints | #464 | herdr-queue.test.mjs, owner-menu.test.mjs |
+| [L64](guard-loosenings/chief.md#l64) | `chief` | Chief answers listed ordinary job checkpoints | #464 | herdr-queue-chief.test.mjs, owner-menu.test.mjs |
 | [L65](guard-loosenings/review-holds.md#l65) | `review-holds` | Deferral approval clears disclosed testing-gap lines | #486 | merge-evidence.test.mjs, unsafe-git.test.mjs |
 | [L66](guard-loosenings/gates.md#l66) | `gates` | Name scan admits `supabase test db` | #509, PR #537 | repo-invariants.test.mjs |
-| [L67](guard-loosenings/review-holds.md#l67) | `review-holds` | Owner approval of testing gaps with nothing deferred | #522 | merge-evidence.test.mjs, unsafe-git.test.mjs, board-cli.test.mjs, owner-queue.test.mjs, herdr-queue.test.mjs, owner-menu.test.mjs |
+| [L67](guard-loosenings/review-holds.md#l67) | `review-holds` | Owner approval of testing gaps with nothing deferred | #522 | merge-evidence.test.mjs, unsafe-git.test.mjs, board-cli.test.mjs, owner-queue.test.mjs, herdr-queue-approvals.test.mjs, owner-menu.test.mjs |
 | [L68](guard-loosenings/review-holds.md#l68) | `review-holds` | Review fingerprint ignores trailing empty lines | #532 | merge-evidence.test.mjs |
 | [L69](guard-loosenings/git-delivery.md#l69) | `git-delivery` | Unprompted `gh pr ready` and `gh pr merge` allow-list entries | Predates public history (60def4f) | unsafe-git.test.mjs |
 | [L70](guard-loosenings/gates.md#l70) | `gates` | Script-suite baseline carry on pull request routes | #550 | job-evidence.test.mjs, review-pair.test.mjs |

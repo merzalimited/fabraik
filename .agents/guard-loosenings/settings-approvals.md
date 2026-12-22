@@ -169,4 +169,4 @@ request, commit and policy.
 
 Guard test:
 
-- `ANTI-REGRESSION: a settings pick records the approval only from the owner's panel` in `scripts/lib/herdr-queue.test.mjs`
+- `ANTI-REGRESSION: a settings pick records the approval only from the owner's panel` in `scripts/lib/herdr-queue-approvals.test.mjs`

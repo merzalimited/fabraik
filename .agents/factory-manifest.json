@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "f1f53867b4d13cd3c1cde6f93c2c88e58587178e771a45932c7fd08209194b7b"
+      "sha256": "dd4e2bd053178036015fe29da2c2640c923c7940e82a3f8da74fb8714e664e3c"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -1432,6 +1432,46 @@
       "sha256": "cbe31a517b0ac56d292c97709322238ebc75a71e60a6c0944d4244ba2d4b4c1e"
     },
     {
+      "path": "scripts/lib/herdr-queue-approvals.test.mjs",
+      "sha256": "0d0c0111579e6a8fc4bb783cbfb4a5ade7c310e618b6fe8022c2d4942770176e"
+    },
+    {
+      "path": "scripts/lib/herdr-queue-board.test.mjs",
+      "sha256": "1d330ad4caf6a85cfa8da5ec4fb34502bd6daf20b93d5bb66844ea561b15deed"
+    },
+    {
+      "path": "scripts/lib/herdr-queue-chief.test.mjs",
+      "sha256": "a4ca53f062159e6c96389d095ab89fc2b24fbf7dbaf47b6f38887d0ee2f2a3bd"
+    },
+    {
+      "path": "scripts/lib/herdr-queue-decisions.test.mjs",
+      "sha256": "775fcc1cf569a3ad6d95fd96c7f6809ff5c8720ffc5dbf76d2a5c98ab2bb157f"
+    },
+    {
+      "path": "scripts/lib/herdr-queue-fixtures.mjs",
+      "sha256": "755ddca7ae838a7474faf8688269d8535256491d700315e56566c928b696d10f"
+    },
+    {
+      "path": "scripts/lib/herdr-queue-floor.test.mjs",
+      "sha256": "f7e9886a9a00e65237c2a23fbeee19e48931b4e7a440ca407acf27d1ddda77ca"
+    },
+    {
+      "path": "scripts/lib/herdr-queue-menus.test.mjs",
+      "sha256": "076025adee00d51523b4c029648f6bd4d7426d0fee913e4a3c38044ebbdd2d33"
+    },
+    {
+      "path": "scripts/lib/herdr-queue-merges.test.mjs",
+      "sha256": "2ebdb6f3d0b0694f2f0e2c78e83bb0e347430f400aaf93bb12499963c94dfc2f"
+    },
+    {
+      "path": "scripts/lib/herdr-queue-settings.test.mjs",
+      "sha256": "b96fb6105233d8d1bcc2d356aed3c4529d229b8854316f09441cd6989dfe46ac"
+    },
+    {
+      "path": "scripts/lib/herdr-queue.test.mjs",
+      "sha256": "294db62c1bc77fc39a62ce150acaf7e8eb7f583e0cb2f548b9a25a1d447fbdc4"
+    },
+    {
       "path": "scripts/lib/job-evidence.mjs",
       "sha256": "fbcdf648a6b0999fd017292d1e38c9742226e1b468ab376ba97e4d6ddc36cc93"
     },
@@ -1593,7 +1633,7 @@
     },
     {
       "path": "scripts/lib/coordinator-runtime.test.mjs",
-      "sha256": "4aa8314a75f30c5f200749dbd324e58b6f815f5ca670d45cf3661eb1587ba40b"
+      "sha256": "e6094ed8c5fa4265ca65e85cebb6d101a35702aae72c4b427009b594bdf2a58a"
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
@@ -1694,10 +1734,6 @@
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
       "sha256": "823b20b8e2f86eb90f4d2a7b07568d1fba3a236dcf07bd6c46223becc2ac4bc3"
-    },
-    {
-      "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "79a2fa39275cc89a3f311ab21c04f11995fc3f85ab97b7f8730f6b7de9f30917"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1901,11 +1937,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "b706dc9c30cf3cedcf03759960155b06187134809e12c6b95f6cce509a5251f5"
+      "sha256": "b755bd968bd0b8fa2142ed94226492f05c1c4e390d17c4a27910bf29fd21cb96"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "efd7d6999cb59ce60a10880324a31ad32fa4b047dcdcd6e58146e3935ace703a"
+      "sha256": "26a2c31e6561000e744418db149e42135a4e54df90a2ae89b412d34e4be0d8aa"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
