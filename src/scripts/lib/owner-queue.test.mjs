@@ -2703,7 +2703,7 @@ function marking(model, request, { change, failing } = {}) {
   }
 }
 
-test('ANTI-REGRESSION: show-first writes the marker only where the card is in Ready or In progress and its state differs, and writes nothing where the card, state, board, column, suggestion or labels refuse it', () => {
+test('ANTI-REGRESSION: show-first writes only where the card is in Ready, In progress, In review or Awaiting push', () => {
   const ADD = '--add-label';
   const REMOVE = '--remove-label';
   const MARKER = 'show-me-first';
@@ -2728,10 +2728,10 @@ test('ANTI-REGRESSION: show-first writes the marker only where the card is in Re
     { row: 'a card not on the board', request: { card: 99, state: 'on' }, refused: 'card 99 is not on the board now: refresh the queue' },
     { row: 'a suggestion in Ready', request: { card: 33, state: 'on' }, refused: 'card 33 is a suggestion: accept it first' },
     { row: 'a suggestion in Backlog', request: { card: 38, state: 'off' }, refused: 'card 38 is a suggestion: accept it first' },
-    { row: 'Backlog', request: { card: 31, state: 'on' }, refused: 'card 31 is in Backlog, not Ready or In progress' },
-    { row: 'no column', request: { card: 37, state: 'off' }, refused: 'card 37 is in no column, not Ready or In progress' },
+    { row: 'Backlog', request: { card: 31, state: 'on' }, refused: 'card 31 is in Backlog, not Ready, In progress, In review or Awaiting push' },
+    { row: 'no column', request: { card: 37, state: 'off' }, refused: 'card 37 is in no column, not Ready, In progress, In review or Awaiting push' },
     { row: 'labels that are not text', request: { card: 32, state: 'on' }, labels: [7], refused: 'the labels of card 32 were not read: unreadable labels on card 32' },
-    { row: 'Backlog with labels that are not text', request: { card: 31, state: 'off' }, labels: [7], refused: 'card 31 is in Backlog, not Ready or In progress' },
+    { row: 'Backlog with labels that are not text', request: { card: 31, state: 'off' }, labels: [7], refused: 'card 31 is in Backlog, not Ready, In progress, In review or Awaiting push' },
   ];
   const observed = [];
   for (const { row, request, labels = [], change } of rows) {

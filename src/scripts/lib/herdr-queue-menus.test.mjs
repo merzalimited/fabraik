@@ -11,7 +11,8 @@ import { refresh, waitingMenu as waitingMenuIn } from '../../.agents/herdr/fabra
 import { ownerMenu } from './owner-menu.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, sha256, temporaryFolder, releasedHome, collectorDocument, terminal, terminalList, ENROLLED, textOf, labelOf, OK,
   queueItem, nodesOf, queueCall, ran, itemButtons, buttonOf, itemNames, cardOf, selectCard, itemScene, DELIVER_VERSION, DELIVER_QUESTION,
-  decisionCards, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID, blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem } from './herdr-queue-fixtures.mjs';
+  decisionCards, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID, blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, strings,
+  panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec } from './herdr-queue-fixtures.mjs';
 
 // One public initialization per group supplies the opaque source fingerprint; the remaining cases clone its
 // valid journal and inject only the clock, collectors and native command boundary. No account or network is used.
@@ -1562,4 +1563,31 @@ test('1126 the queue answers a cardless Claude Coordinator question without deli
   assert.deepEqual(ran(host).filter(({ args }) => args[1] === 'answer-menu'), [queueCall('answer-menu', 't1', id, '--answer', JSON.stringify(answer(id)))]);
   assert.deepEqual(JSON.parse(readFileSync(join(askFolder(home, 't1', id), 'answer.json'), 'utf8')), answer(id));
   assert.deepEqual(itemButtons(host.render(), item.key), [], 'the question no longer offers answer controls');
+});
+
+// new behaviour: the marker question asks the owner to release a card he has not yet seen, so its Needs you card shows
+// what a deliver ask shows (the existing deliver-ask rendering): the merge title, decision card and screenshots the saved
+// queue holds for its repository and card, or, where that queue was read before the merge, the line saying none is shown
+// here and the control that opens Decisions to read it.
+test('a Needs you marker question draws its card\'s merge title, decision card and screenshot from the saved queue, and Read it in Decisions where that queue predates it', async () => {
+  const MARKER = { question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
+    options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
+  const ask = waitingMenuItem(1, { questions: [MARKER] });
+  const merge = queueItem('merge', 5, { title: 'Release the marker panel', decisionCard: 'Ship the marker panel.', visual: undefined, screenshots: ['/shots/marker.png'] });
+  const agents = [herdrAgent('t1', 'blocked', 1)];
+  const printed = () => ({ items: [ask], problems: [] });
+
+  const saved = await inboxScene({ agents, printed, cache: panelCache([merge]) });
+  const card = cardOf(saved.render(), ask.key);
+  assert.ok(strings(card).includes('Release the marker panel'), `the card is titled with its merge's title: ${strings(card).join(' | ')}`);
+  assert.deepEqual(decisionCards(card), ['Ship the marker panel.'], "the card draws its merge's decision card");
+  assert.deepEqual(nodesOf(card, 'image').map((node) => node.path), ['/shots/marker.png'], "the card draws its merge's screenshot");
+  assert.ok(!strings(card).includes(READ_IN_DECISIONS), 'with the merge drawn, nothing sends the owner to Decisions');
+
+  const older = await inboxScene({ agents, printed, cache: panelCache([queueItem('merge', 6, { title: 'Another card' })]) });
+  const before = cardOf(older.render(), ask.key);
+  assert.ok(strings(before).includes('No decision card is shown here for card 5'), `the card says no decision card is shown: ${strings(before).join(' | ')}`);
+  assert.deepEqual(decisionCards(before), [], "no other card's decision card is drawn");
+  await older.click(buttonOf(older.render(), ask.key, READ_IN_DECISIONS));
+  assert.deepEqual(older.overlays, [viewSpec('decisions', undefined, { fresh: true })], 'Read it in Decisions opens Decisions over the window');
 });
