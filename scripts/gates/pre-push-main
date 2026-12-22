@@ -9,4 +9,4 @@ if ! command -v node >/dev/null 2>&1; then
   echo "lane: Node.js is required; install it and retry or use the pull request route." >&2
   exit 1
 fi
-exec node scripts/lane.mjs gate "$1" "$2"
+exec node src/scripts/lane.mjs gate "$1" "$2"
