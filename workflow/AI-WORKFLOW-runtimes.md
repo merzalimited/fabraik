@@ -103,14 +103,14 @@ records the upstream pins, licences and copy rules.
 ### How shared files travel
 
 The canonical repository is the one the manifest names as `canonical`, and the only place anyone authors a shared
-file. Each original lives under `src/`. The repository copies it whole to its installed path, and a skill also to its
+file. Each original lives under `src/`. An install copies it whole to its installed path, and a skill also to its
 `.claude/skills/` copy. `AGENTS.md` shares only the text between its `factory-shared` markers. The repository's own text
 around them stays local.
 
 The manifest, `.agents/factory-manifest.json`, records each shared file's fingerprint: its hash and its mode. In
 `scripts/lib/factory-sync.mjs`, `computeEntries` records them and `verifyManifest` compares each installed file or
-marked region with its record. The canonical repository commits the original, its copy and the manifest together, and a
-test refuses a difference. In the canonical repository, `node scripts/factory-sync.mjs --write` records the
+marked region with its record. The canonical repository commits the original and the manifest together, with installed copies of only ten retained
+root files, and a test refuses a difference. In the canonical repository, `node src/scripts/factory-sync.mjs --write` records the
 fingerprints. It refuses to run anywhere whose `origin` is not the canonical repository, so an adopter cannot record its
 own changes as the shared text.
 

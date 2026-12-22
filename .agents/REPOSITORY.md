@@ -5,8 +5,8 @@ and seats read the Conventions table below by row name.
 
 ## Product
 
-`src/` is the authored source; the same files at the repository root are the installed copy this repository's own
-sessions run. The public canonical repository is `merzalimited/fabraik`. `scripts/fabraik.mjs` installs the workflow,
+`src/` is the authored source; the installed layout is composed from it and never committed, except the ten root
+files `scripts/gates/pointers.test.mjs` names. The public canonical repository is `merzalimited/fabraik`. `scripts/fabraik.mjs` installs the workflow,
 checks an installed copy and updates it to a named release. [docs/INSTALL.md](../docs/INSTALL.md) owns these commands
 and their ownership boundary.
 
@@ -51,14 +51,16 @@ The test `ANTI-REGRESSION: the adopter manifest excludes Fabraik guides and refe
 
 The optional gates under `scripts/gates/` are a seam a consumer may fill. This repository fills
 `scripts/gates/pre-commit` with `scripts/lib/factory-commit.mjs`, and `scripts/gates/pre-push-main` with
-the starter gate over the shared `node scripts/lane.mjs gate`, both outside the manifest; `.agents/lane-policy.json`
-holds this repository's lane policy. Fabraik's push gate admits only a settings save, a Tier 2 settings change or a
-setting-only change of Fabraik's own seats, so documentation reaches `main` through a pull request, at the `document`
-tier where `job-evidence` reports its lane route as `inert`. A release's notes, the lane policy's `releaseNotes`
+the starter gate run on the engine at its source, `node src/scripts/lane.mjs gate`, both outside the manifest; `.agents/lane-policy.json`
+holds this repository's lane policy. Every change reaches `main` through a pull request, a settings save and a seat
+retune included, documentation at the `document` tier where `job-evidence` reports its lane route as `inert`. A release's notes, the lane policy's `releaseNotes`
 location `docs/releases/`, take the pull request route, as
 [the release step](../docs/INSTALL-RELEASE-REFERENCE.md#release-notes-template) says, and a change of them alone is
-route `release-notes`: one primary pass. There is no turn-end gate. The local commit gate records
-canonical fingerprints; [shared-files](skills/shared-files/SKILL.md#canonical-recording) owns staging, commit order and recovery.
+route `release-notes`: one primary pass. There is no turn-end gate. The local commit gate records canonical
+fingerprints. Here installed copies are not tracked, except the ten files `scripts/gates/pointers.test.mjs` names:
+stage the authored sources under `src/`, with the root copy of any of the ten whose source changes, and no other
+installed copy. Where [shared-files](skills/shared-files/SKILL.md#canonical-recording) says to stage installed
+copies, this rule takes their place; its commit order and recovery still apply.
 
 At install an existing shared file must be identical, including when a stopped install is finished. Release updates
 verify the trusted previous release before replacing or removing shared files. Customer-owned files stay intact except for the bounded Codex configuration merge, exact stock index-row retirement and writing an absent lane policy in [the ownership table](../docs/INSTALL-INIT-REFERENCE.md#what-it-writes).
@@ -74,7 +76,7 @@ referenced in [the extraction record](../docs/EXTRACTION-RECORD.md) for what the
 
 | Convention | Fabraik |
 |---|---|
-| generated artifacts | The installed copy of each shared file and `.agents/factory-manifest.json`, derived from `src/` as Hard constraints in `AGENTS.md` says and committed with the `src/` change, the manifest recorded by `node scripts/factory-sync.mjs --write`; the suite refuses a difference |
+| generated artifacts | `.agents/factory-manifest.json`, whose fingerprints the local commit gate records from the staged `src/` sources; the installed layout is composed from `src/` by `scripts/gates/candidate.mjs` and never committed, except the ten retained root files |
 | visual verification | The documentation rendering pilot uses the native preview at desktop and narrow widths, with changed interactions driven and current screenshots displayed inline, under [AGENTS.md](../AGENTS.md#review-and-visual-verification) and [resume](skills/resume/SKILL.md#6-verify-and-review), including its accessibility review. The Queue panel and its Decisions, Floor, Board and Settings views are driven with [verify-fabraik-queue](skills/verify-fabraik-queue/SKILL.md); the documentation site keeps the native preview above. No browser rule file is installed |
 | fixtures | Synthetic fixtures its tests build for themselves, and the captured runtime records in `scripts/lib/coordinator-fixtures.mjs`, as [Captured runtime records](../docs/TESTING-STRATEGY.md#captured-runtime-records) says |
 | documentation routines | Active: the weekly retro is a cloud routine on the owner's account, run on Friday at 10:07 UTC in the environment `fabraik-weekly-retro`. Its manual is `docs/WEEKLY-RETRO.md` |

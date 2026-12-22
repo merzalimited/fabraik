@@ -49,7 +49,7 @@ only once its `/proc/<pid>/environ` holds `XDG_RUNTIME_DIR=$P`.
    `node scripts/fabraik.mjs herdr <tag> --repository <worktree root>`, with `<tag>` the latest release that
    `gh release list --limit 1` names. It prints `herdr: installed the queue panel from release <tag> ...` and exits 0.
    Its layout switch reaches only the private window. Require private `status` layout `fabraik` with no errors.
-   - A job that changes the panel copies the worktree's `.agents/herdr/fabraik-queue/` files over
+   - A job that changes the panel copies the worktree's `src/.agents/herdr/fabraik-queue/` files over
      `$P/home/mods/fabraik-queue/`. It then expects exactly the machine problem "files differ from release <tag>",
      which is not a tracker read failure.
 

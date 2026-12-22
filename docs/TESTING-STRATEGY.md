@@ -535,7 +535,7 @@ reference reads this table on the new base.
 
 | Generated file | Rebuild command |
 |---|---|
-| `.agents/factory-manifest.json` | `node scripts/factory-sync.mjs --write` |
+| `.agents/factory-manifest.json` | `node src/scripts/factory-sync.mjs --write` |
 
 ## 7. What this authority does not do
 

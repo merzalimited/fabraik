@@ -154,7 +154,7 @@ repository and retain its proof, baseline references and recovery records in ope
 required baseline or proof is unavailable.
 
 Prepare an isolated public candidate with the reviewed tree, public manifest identity and matching origin. Run
-`node scripts/factory-sync.mjs --write`, commit with candidate release notes, and build the asset from that exact commit.
+`node src/scripts/factory-sync.mjs --write`, commit with candidate release notes, and build the asset from that exact commit.
 Record its tag, commit and digest. Locally tag that commit for fresh tagged init and serve those exact asset bytes through
 a public response double. Exercise fresh init, both copied adopter migrations and check. After a disposable commit,
 repeat the update at the same release. Compare receipts, affected files, modes, index and customer bytes. This proves

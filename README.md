@@ -63,7 +63,8 @@ Report a bug or propose a change through a
 To set up a checkout, run `npm ci`. It installs the dependencies and turns on the git hooks, as
 [the git hooks manual](.githooks/README.md#activation) explains.
 
-Maintainers author each shared file under `src/`, and a copy step installs it at the matching path outside `src/`.
+Maintainers author and track each shared file only under `src/`; the installed layout is composed from it and never
+committed, except ten retained root files.
 [How shared files travel](workflow/AI-WORKFLOW-runtimes.md#how-shared-files-travel) explains that layout, and
 [`AGENTS.md`](AGENTS.md#hard-constraints) holds its rules under "Hard constraints".
 

@@ -22,14 +22,6 @@ The command copies your working files to one temporary folder, composes the inst
 `scripts/gates/candidate.mjs`, installs the lockfile dependencies, then builds and serves the site from it. To check only that
 the site builds, run `npm run docs:build`. It works in a temporary copy the same way and keeps no output.
 
-To keep the built site in `docs-site/build/`, install the dependencies and build in your own checkout:
-
-```sh title="Terminal"
-npm ci --ignore-scripts
-npm ci --ignore-scripts --prefix docs-site
-npm --prefix docs-site run docs:build
-```
-
 A local build needs no GitHub account or credential. It reads no published release, so its pages name only the
 commit they were built from and link no release site or hosted page. To build with the release facts a published site
 shows, set `FABRAIK_DOCS_PUBLISHED` to a JSON list of release tags, as the publishing workflow does. With that set, a
