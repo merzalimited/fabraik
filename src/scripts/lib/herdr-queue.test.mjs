@@ -21,7 +21,7 @@ import { FORMAT } from './owner-queue.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, RELEASE, sha256, releaseReceipt, writePanelFiles, temporaryFolder, temporaryHome, releasedHome, collectorDocument,
   terminal, terminalList, NO_TERMINALS, PULLS_REPOSITORY, pullUrl, pullDoc, MERGE_SHA, reportDocument, fnv1a32, keptNameOf, ENROLLED, ENROLLED_CARD,
   HOME_OWN_TITLE, ENROLLED_TITLE, PRODUCT_TITLE, OTHER_TITLE, homeRoute, recordingReader, loadPanel, textOf, buttonsIn, DECISIONS, blockedAt,
-  writeAsk, askFolder, askIdOf } from './herdr-queue-fixtures.mjs';
+  writeAsk, askFolder, askIdOf, menuItem } from './herdr-queue-fixtures.mjs';
 
 const merge = (sha, at) => ({ sha, at, subject: `merge ${sha}` });
 
@@ -1688,7 +1688,7 @@ test('show-first off answers the one current marker question of its repository a
     const lines = run.stdout.split('\n').filter(Boolean);
     const answer = (ask) => (existsSync(answerOf(ask)) ? JSON.parse(readFileSync(answerOf(ask), 'utf8')) : undefined);
     const marks = existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
-    return { run, lines, wakes: lines.filter((line) => line.startsWith('wake:')), answer, marks };
+    return { home, run, lines, wakes: lines.filter((line) => line.startsWith('wake:')), answer, marks };
   };
   const WRITTEN = [{ args: ['show-first', '--card=5', '--state=off'], answered: false }];
   const earlier = { format: 1, askId: askIdOf(1), by: 'panel', answers: removed };
@@ -1729,6 +1729,20 @@ test('show-first off answers the one current marker question of its repository a
   assert.match(compete.lines.at(-1) ?? '', /^wake: not answered: \S/, 'the last line says no question was answered, and why');
   assert.equal(compete.answer(CURRENT), undefined, 'neither competing question is answered');
   assert.equal(compete.answer(RIVAL), undefined, 'neither competing question is answered');
+
+  // The job's hook set the card's only marker answer aside as rejected.json and wrote no answer.json, so the question is
+  // still answerable and reads undelivered; a wake must not send it.
+  const SET_ASIDE = { at: 't1', n: 2, files: { rejected: { format: 1, reason: 'the answer names another ask' } } };
+  const setAside = scene([SET_ASIDE]);
+  const listed = JSON.parse(spawnSync(process.execPath, [QUEUE, 'menus', blockedAt('t1', 't2', 't3'), '--home', setAside.home], { encoding: 'utf8' }).stdout);
+  const item = menuItem(listed, askIdOf(2));
+  assert.equal(item?.answerable, true, 'the set-aside question is answerable');
+  assert.equal(item?.delivery, 'undelivered', 'and reads undelivered');
+  assert.equal(setAside.run.status, 0, setAside.run.stderr);
+  assert.deepEqual(setAside.marks, WRITTEN, 'the label was written');
+  assert.deepEqual(setAside.wakes, ['wake: none waiting'], 'one wake line says no question of the card waits');
+  assert.equal(setAside.lines.at(-1), 'wake: none waiting', 'the wake line is the last line printed');
+  assert.equal(setAside.answer(SET_ASIDE), undefined, 'no new panel answer is written');
 });
 
 // --- Settings routes: `settings-read`, `settings-cap` and `settings-save` ---
