@@ -240,7 +240,7 @@ On lane route `release-notes`, where the convergence block exempts the suite, th
 trial build because its command names the head.
 Documentation changes also run the stable `npm run lint:docs` command. Supply the applicable commands to
 `node scripts/job-evidence.mjs --checks-only` as exact vectors under the [receipt reuse rule](../src/.agents/skills/resume/references/deliver.md#receipt-reuse).
-The shared `node scripts/job-evidence.mjs` command defines pull request Evidence formatting. Use the [publication instructions](../src/.agents/skills/resume/references/deliver.md#evidence-for-publication).
+In this repository `scripts/run-log.mjs` and `scripts/job-evidence.mjs` are the Home installation's copies, run from the job worktree as [Job under a home](../src/.agents/skills/resume/references/home-job.md) says. The shared `node scripts/job-evidence.mjs` command defines pull request Evidence formatting. Use the [publication instructions](../src/.agents/skills/resume/references/deliver.md#evidence-for-publication).
 For a documentation job on the pull request route, the vectors are:
 
 ```sh title="Terminal"
@@ -535,7 +535,7 @@ reference reads this table on the new base.
 
 | Generated file | Rebuild command |
 |---|---|
-| `.agents/factory-manifest.json` | `node src/scripts/factory-sync.mjs --write` |
+| `.agents/factory-manifest.json` | stage the changed `src/` sources, then `node scripts/lib/factory-commit.mjs` |
 
 ## 7. What this authority does not do
 

@@ -483,7 +483,7 @@ test('a push whose commits rewrite the gate and the classifier to admit everythi
     const before = remoteMain();
     const rewritten = commitEntries([
       { path: 'scripts/gates/pre-push-main', mode: '100755', content: '#!/bin/sh\necho setting-only\nexit 0\n' },
-      { path: 'scripts/lib/lane/classify.mjs', mode: '100644', content: "console.log('setting-only');\n" },
+      { path: 'src/scripts/lib/lane/classify.mjs', mode: '100644', content: "console.log('setting-only');\n" },
       { path: MANIFEST_PATH, mode: '100644', content: '{"entries":[]}\n' },
       { path: 'src/x.js', mode: '100644', content: 'src/x.js\n' },
     ]);

@@ -32,19 +32,19 @@ every install.
 ```mermaid
 flowchart LR
     accTitle: How a shared file reaches an adopting repository
-    accDescr: An authored original is copied whole and recorded in the manifest, a named release publishes it, and an adopter takes it only by running a release update.
-    A["Authored original"] -->|copied whole| B["Installed copy"]
-    A -->|fingerprint recorded| M["Manifest"]
-    B -->|fingerprint recorded| M
+    accDescr: An original authored under src/ has its fingerprint recorded in the manifest, installed copies are composed from it for checks and built into a named release, and an adopter takes it only by running a release update.
+    A["Original authored under src/"] -->|fingerprint recorded, committed together| M["Manifest"]
+    A -->|composed for checks, never committed| B["Installed copy"]
     M -->|published in| R["Named release"]
+    B -->|built into| R
     R -->|release update the adopter runs| C["Adopter's pinned copy"]
     S["Adopter's settings file"] -.->|chooses runtimes, add-ons and seat values| C
 ```
 
 The preceding diagram follows one shared file from its author to an adopting repository. Each relationship, in order:
 
-1. The canonical repository authors the original and copies it whole to its installed path.
-2. The manifest records a fingerprint of the original and of the copy, committed with both.
+1. The canonical repository authors the original under `src/`.
+2. The manifest records the original's fingerprint, committed with it. Installed copies are composed from `src/` for checks and built into the release, and never committed, except the ten retained root files.
 3. A named release publishes the manifest-listed bytes.
 4. An adopter takes those bytes only when it runs a release update to that release.
 5. The adopter's own settings file, shown dotted, chooses which files it carries and which seat values differ.
@@ -110,9 +110,10 @@ around them stays local.
 The manifest, `.agents/factory-manifest.json`, records each shared file's fingerprint: its hash and its mode. In
 `scripts/lib/factory-sync.mjs`, `computeEntries` records them and `verifyManifest` compares each installed file or
 marked region with its record. The canonical repository commits the original and the manifest together, with installed copies of only ten retained
-root files, and a test refuses a difference. In the canonical repository, `node src/scripts/factory-sync.mjs --write` records the
-fingerprints. It refuses to run anywhere whose `origin` is not the canonical repository, so an adopter cannot record its
-own changes as the shared text.
+root files, and a test refuses a difference.
+In the canonical repository, the commit gate's recorder, `node scripts/lib/factory-commit.mjs`, records the fingerprints
+from the staged `src/` sources. It records nothing where `origin` is not the canonical repository, so an adopter cannot
+record its own changes as the shared text.
 
 Publishing a release changes what adopters can take. Each adopter keeps a pinned copy at the release it installed or
 last updated to. Its copy moves only when it runs a release update to a named release. That update installs the

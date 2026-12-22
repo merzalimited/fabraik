@@ -250,9 +250,10 @@ request; never edit the asset or the release by hand to make a comparison pass.
    bytes, shared region or mode differ from its source refuses the build with a line naming both paths. A source whose
    mode differs from the manifest's, a source that is absent and a source or copy that is not a regular file refuse it
    with a line naming that one path. An absent copy is not refused: the asset takes the file from its source. A current release commit
-   holds installed copies only of the ten files `scripts/gates/pointers.test.mjs` names. The workflow that judges a
-   release candidate is the Home's last approved release, as Architecture seams in [AGENTS.md](../AGENTS.md) says,
-   never the candidate's own copy. Its printed line
+   holds installed copies only of the ten files `scripts/gates/pointers.test.mjs` names. A contributor job's review
+   and delivery run under the Home's last approved release, as Architecture seams in [AGENTS.md](../AGENTS.md) says,
+   while the candidate itself is certified by the release candidate workflow on reviewed `main`, which step 5 of the
+   numbered notes procedure above runs against the release commit that step 1 here pins. Its printed line
    gives the file, the commit, the size, the digest, the decision count, the adoptable count and the required
    settings. The decision count must equal the entries of `decisions` in the notes' front matter, the adoptable
    count the entries of `adoptable`, and the settings must equal its `requiredSettings`. Fix a refusal through a pull request.
