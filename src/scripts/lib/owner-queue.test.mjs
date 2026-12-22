@@ -1671,9 +1671,9 @@ test('an In review card carrying show-me-first whose open pull request and settl
 // new behaviour: each fact that fails leaves a merge item naming it in place of the write-up, never a decision card.
 test('an In review show-me-first card is a missing merge item where its pull request is closed, its open pull request\'s head differs, or its saved review names another commit', async () => {
   const rows = [
-    { label: 'its pull request is closed', model: inReviewModel(), pulls: { 'job/7': [] }, named: /open pull request/ },
-    { label: 'its open pull request\'s head differs', model: inReviewModel(), pulls: { 'job/7': [pullOf(7, 'd'.repeat(40))] }, named: /head/ },
-    { label: 'its saved review names another commit', model: inReviewModel({ reviewed: H8 }), pulls: { 'job/7': [pullOf(7, H7)] }, named: /review/i },
+    { label: 'its pull request is closed', model: inReviewModel(), pulls: { 'job/7': [] }, named: /0 open pull requests/ },
+    { label: 'its open pull request\'s head differs', model: inReviewModel(), pulls: { 'job/7': [pullOf(7, 'd'.repeat(40))] }, named: /pull request's head is not/ },
+    { label: 'its saved review names another commit', model: inReviewModel({ reviewed: H8 }), pulls: { 'job/7': [pullOf(7, H7)] }, named: /does not settle a review/ },
   ];
   const outcomes = [];
   for (const { label, model, pulls } of rows) {
@@ -1684,7 +1684,7 @@ test('an In review show-me-first card is a missing merge item where its pull req
   assert.deepEqual(outcomes.map(({ fact }, at) => typeof fact === 'string' && rows[at].named.test(fact)), rows.map(() => true));
 });
 
-// new behaviour: a `Needs owner:` comment keeps its precedence over the merge item, as it does for Awaiting push.
+// existing behaviour: a `Needs owner:` comment keeps its precedence over the merge item, as it does for Awaiting push.
 test('an In review show-me-first card with a Needs owner comment shows its question', async () => {
   const question = 'Needs owner: Pick the panel colours. Job: job/7 on machine-a.';
   const model = inReviewModel({ comments: [comment(7, 3107, question)] });
