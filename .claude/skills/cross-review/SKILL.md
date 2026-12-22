@@ -57,7 +57,8 @@ numbers,
 `{"tests":[{"title":"<full title>","label":"new behaviour"}],"mutations":[{"test":"<full title>","pass":<line>,"red":<line>,"restored":<line>}]}`,
 or reads `none` when the job declares neither; before freezing anything the runner prints the
 `node scripts/job-evidence.mjs --pre-review` report and refuses with exit 2 while a declaration is mismatched or a
-check is owed that `--pending` does not name in backticks. It freezes the base, head, plan,
+check is owed that `--pending` does not name in backticks or that [Receipt reuse](../resume/references/deliver.md#receipt-reuse) says
+it cannot defer. It freezes the base, head, plan,
 pending list, settled list and card once, starts selected seats independently and waits for all selected attempts
 before reading any result. It writes the snapshot and private seat outcomes under
 `.claude/worklog/<branch>-cross-review/<attempt>/`, or under the Home's `.claude/worklog/<name>/` with
@@ -67,6 +68,10 @@ failure; exit 2 refuses the inputs or starting state.
 A throwaway check deleted under the `tdd` skill's "Throwaway proof" is still declared under `tests` with its label. Give
 its proof record to every reviewer, in the `--context` file or, for a seat run by hand or natively, in its frozen
 prompt, because the final tree no longer holds the check.
+
+Where the evidence file holds a `focused` list, give every reviewer the list with each listed test's receipt line, in
+the `--context` file or, for a seat run by hand or natively, in its frozen prompt, so the reviewers judge whether the
+list covers the change.
 
 A card snapshot passed with `--card` is read once without a GitHub lookup. To retry one failed seat, use a
 new attempt name, the original attempt's `card.md`, `plan.md` and `settled.md`, the same pending text, context,
@@ -124,7 +129,8 @@ For a Codex seat run by hand, use the [named read-only seat launcher](../resume/
 seat; it refuses an encrypted child assignment as [Codex review routes](../resume/references/codex.md#codex-review-routes) say. Use the private `<seat-out>` folder for the separate frozen child assignment and the launcher's `prompt.md`,
 `review.md` and `events.jsonl`.
 Give each child the frozen base, head, issue, pending list, card/comments snapshot and settled list plus any frozen
-plan material. Tell each child that both reviewers hold the same settled list, that it comes from earlier passes and
+plan material. Give it the focused test list
+[Run the pair](#run-the-pair) describes. Tell each child that both reviewers hold the same settled list, that it comes from earlier passes and
 holds no finding of this one, and that it raises a settled finding again only on evidence that changed after the
 settlement. Scope it to those inputs and exclude the peer's private folder and findings to preserve independence.
 Require the full review output contract in the primary charter. The named seat loads its own charter.

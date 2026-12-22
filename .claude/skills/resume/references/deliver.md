@@ -82,6 +82,9 @@ settle each reported failure under the strategy, then rerun the reader. A receip
 declared vector it matches. Drop carry or invalidation for a fresh receipt that settles the check. For exit 2,
 correct the reported input or read failure and rerun the reader.
 
+A check the strategy's `Pull request carry` block names takes no carry form: it follows **A baseline carried on the
+pull request route** below.
+
 Use the applicable carry form with the actual IDs and path set. `from` names the receipt head and `to` the current head.
 
 ```sh
@@ -90,6 +93,13 @@ node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint"
 node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint"],"carry":{"kind":"rebase-then-commit","from":"1111111111111111111111111111111111111111","via":"2222222222222222222222222222222222222222","to":"3333333333333333333333333333333333333333","changedPaths":["fixture-notes.md"]}}'
 ```
 
+- **A baseline carried on the pull request route.** For a check the testing strategy's `Pull request carry` block
+  names on the fetched `main`, supply its plain vector with no carry record, and pass with `--evidence` the private
+  evidence file whose `focused` key lists the repair's focused tests, each copied as the argument vector its run-log
+  receipt records. The reader owes that check even where it is not supplied, carries its latest receipt from an
+  earlier head on which the review runner recorded a launch, under the conditions the strategy states, and names the
+  reason when it refuses. `--pending` cannot defer such a check. A repair reruns the focused installed evidence the
+  strategy names where it changes what that evidence drives. Record a carry as any other.
 - **A commit added on top.** Verify `git merge-base --is-ancestor <earlier-commit> HEAD` exits 0. From the root list
   all changed paths with `git -c core.quotePath=false diff --name-only --no-renames --ignore-submodules=none <earlier-commit> HEAD`.
   Decode any quoted path and judge a deletion by the deleted path. Use the receipt's own head as `<earlier-commit>`

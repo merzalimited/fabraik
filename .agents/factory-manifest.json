@@ -107,7 +107,7 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "f7e4eb070df149e4e4f458d305fa4b5a48dd23464f2a60f7f4c7797a67fbdcc7"
+      "sha256": "6cff89585f7321908430998b322e33c735717ee5a71ac5c07acd9e3029ed2504"
     },
     {
       "path": ".agents/skills/cross-review/references/run-plan-review.md",
@@ -235,7 +235,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "fe3dd3534b2e7293c8072dbd0ffc6a8442dc36492dd80c3a9c429bbdac8b8b13"
+      "sha256": "97331aac58409708b79fba947eccc9f32d6a95ae12935856fbb3953b45815ebb"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -271,7 +271,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "5a3be33f6fdc56d6e95db0a4840d6e09c4d201f3776306511bd201b00ce8b5fe"
+      "sha256": "21f5ad931909bfe4f9de95aa5f6aa92ae6d3e967ff4c4fdf0d3a7b81f3f65c3c"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "e845043a75469a1e12126465d6a8aa8ee0b136d1ab430a96dcc5dabe4dbea76f"
+      "sha256": "c0a8d8bfa4ddaec05d189b66bb3d621e27f69e25596d07168953c0dd35a51e20"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -779,7 +779,7 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "f7e4eb070df149e4e4f458d305fa4b5a48dd23464f2a60f7f4c7797a67fbdcc7"
+      "sha256": "6cff89585f7321908430998b322e33c735717ee5a71ac5c07acd9e3029ed2504"
     },
     {
       "path": ".claude/skills/cross-review/references/run-plan-review.md",
@@ -907,7 +907,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "fe3dd3534b2e7293c8072dbd0ffc6a8442dc36492dd80c3a9c429bbdac8b8b13"
+      "sha256": "97331aac58409708b79fba947eccc9f32d6a95ae12935856fbb3953b45815ebb"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
@@ -943,7 +943,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "5a3be33f6fdc56d6e95db0a4840d6e09c4d201f3776306511bd201b00ce8b5fe"
+      "sha256": "21f5ad931909bfe4f9de95aa5f6aa92ae6d3e967ff4c4fdf0d3a7b81f3f65c3c"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "e845043a75469a1e12126465d6a8aa8ee0b136d1ab430a96dcc5dabe4dbea76f"
+      "sha256": "c0a8d8bfa4ddaec05d189b66bb3d621e27f69e25596d07168953c0dd35a51e20"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
@@ -1413,7 +1413,7 @@
     },
     {
       "path": "scripts/job-evidence.mjs",
-      "sha256": "44c6e1324f7e58b7f8a0212daaa30200fe6f5936c23d6dfbd706006772d354e0"
+      "sha256": "1c58e8371b89b39ed08e6f7ab56f0f0b978d80c4fda0d107cbbace4a1646d710"
     },
     {
       "path": "scripts/lane.mjs",
@@ -1433,11 +1433,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "b9ca12a7314dc91bbc1ca48732fb94fdd6b66bfebcc7502f35d4b73e7177ea0a"
+      "sha256": "fbcdf648a6b0999fd017292d1e38c9742226e1b468ab376ba97e4d6ddc36cc93"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "9e153279f390b22d8fc389dccb7d13ce551481c89fda24b0a35e378fcdcff05a"
+      "sha256": "53dcf53ca1ea4bfda7cae93bdcc7ebd5445f85f6a9d22c9f79ac38b1ac57bfcf"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1817,7 +1817,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "33f741ea89a11d550c2a517870ce722c06acf01a94051b44131808a5695f6ae1"
+      "sha256": "34e8570bcd1dea890d7f1f8cffb693b58bfab962f02a9a41e01817f0ad0fa9eb"
     },
     {
       "path": "scripts/lib/review-result.mjs",

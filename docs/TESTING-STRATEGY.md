@@ -259,8 +259,19 @@ A passing command receipt records the executed command's exit code and starting 
 checks and Run-before-merge checks retain their own evidence and timing.
 
 The [local-suite allocation](LOCAL-CI.md#bound-ordinary-local-suites) owns worker limits, the `FABRAIK_TEST_CONCURRENCY` override, separation from occupied CI
-slots and representative resource verification. Changes to the installer, manifest-listed shared files, Git-hook wiring
-or installed-proof fixtures run applicable focused installed evidence locally before review. The required matrix
+slots and representative resource verification. Changes to the
+installer, manifest-listed shared files, Git-hook wiring or installed-proof fixtures run focused installed evidence
+locally before the first review: the narrowest existing observer of what they change. Installed bytes of a shared
+file are the claim of the contract tests, `scripts/lib/repo-invariants.test.mjs` and
+`scripts/lib/workflow-contract.test.mjs`, and need no installed run. Git-hook wiring takes
+`installed Git hooks permit and refuse real commits and local pushes` in `scripts/integration/init-hooks.test.mjs`.
+An install or update behaviour no unit test observes takes the one named test of `scripts/integration/` that
+drives it, run as
+`node scripts/run-log.mjs --exact-test "<title>" <label> -- node --test scripts/integration/<file>.test.mjs` on the
+clean committed head. A repair head reruns it only where the repair changes what it drives. A card that asks for a
+local installed check takes that one named test; only a card that asks for the full installed suite runs
+`npm run test:installed` locally, once, on the first review head. The required `test` check runs the installed
+matrix the paragraphs below describe, with the exceptions they name. The required matrix
 supplies the configured per-platform installed proof; a pull request based on `main` and wholly on the Windows skip list
 gets none for Windows, and a change `reach` reports `suites=inert` gets none at all, and a change `reach` reports `suites=notes`, made only of stable release notes `docs/releases/v<major>.<minor>.<patch>.md`, gets none either; on it `docs_check` also runs the release builder on each note added or edited since the engine's comparison base, excusing only a note the builder refuses as the older prose format, as item 1 of the [release-notes refusal list](INSTALL-RELEASE-REFERENCE.md#release-notes-template) defines it, at that base and at the tested commit alike. Continuous integration (CI) runs on
 a pull request only once it is no longer a draft. Its `reach` job classifies the base-to-head change set by path: a
@@ -342,7 +353,7 @@ rule under "8. Deliver" owns how a receipt is carried.
 | Convergence check | What reruns it |
 |---|---|
 | `npm run lint` | A path under `scripts/`, `.claude/hooks/`, `.codex/hooks/`, `docs-site/` or `.agents/herdr/`, or under `src/` followed by one of them; a shell script, PowerShell script or GitHub workflow file anywhere in the tree, or actionlint's configuration file `actionlint.yaml` or `actionlint.yml` in `.github/`; an ESLint configuration file at the repository root (`eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` or `eslint.config.cts`); `tsconfig.json` at the repository root; or `package.json`, `package-lock.json` or `.npmrc` |
-| `npm run test:scripts` | Any path, and any new head even when no path changed: the suite reads the tracked tree as a whole and queries git about the repository itself; on lane route `release-notes` a change made only of Markdown notes owes it not, as the paragraph after the block says |
+| `npm run test:scripts` | Any path, and any new head even when no path changed: the suite reads the tracked tree as a whole and queries git about the repository itself; on lane route `release-notes` a change made only of Markdown notes owes it not, as the paragraph after the block says; on the pull request route a later reviewed head may instead carry the job's earlier run as the `Pull request carry` block says |
 | `npm run lint:docs`, in a job that changes documentation | Any path: it resolves every cited path and link against the whole tracked tree |
 
 For `node scripts/job-evidence.mjs --pre-review`, the block below lists the paths that owe each check: a path matching `owedWhen` owes it, one matching only `notOwedWhen` does not, a path matching neither owes it until investigated wherever the entry lists `notOwedWhen`, and `"always"` owes it on every head.
@@ -383,6 +394,60 @@ owed, read from this file on the fetched `main`: `true` matches any change, and 
 does.
 
 On route `release-notes` an entry whose `"releaseNotesExempt"` matcher matches every changed path is not owed, read from the fetched `main` as well. The exemption holds only where every changed path is exactly a stable release note, `docs/releases/v<major>.<minor>.<patch>.md`, in that case, with no subfolder and no prerelease suffix; any other path leaves `npm run test:scripts` owed, and the session passes it to `--checks-only` with the vectors above. Such a change also owes, for each note it adds or edits that is present at the review head, one trial build: `node scripts/run-log.mjs release-trial -- node scripts/release-asset.mjs <tag> --revision <head> --out <folder>/fabraik-release.json`, where `<tag>` is the note's file name without `.md`, `<head>` the full commit id of the clean review head and `<folder>` a new temporary folder outside the checkout. It passes as step 2 of [Prepare and draft](INSTALL-RELEASE-REFERENCE.md#prepare-and-draft) says. A deleted note owes none. An edited note owes none only where its copies at the job's merge base and at the review head are both in the older prose format, as item 1 of the [release-notes refusal list](INSTALL-RELEASE-REFERENCE.md#release-notes-template) defines it. The session confirms that by reading both copies before it issues any trial vector, records which in the worklog, and leaves that note's vector out. The block cannot name the trial build, because its tag and commit change, so `--pre-review` does not report it; the pull request body quotes its receipt, and the hosted `docs_check` runs the same build for the shortcut.
+
+```json title="Pull request carry"
+[
+  {
+    "argv": ["npm", "run", "test:scripts"],
+    "requires": [
+      {"argv": ["npm", "run", "lint"]},
+      {"argv": ["npm", "run", "lint:docs"]},
+      {
+        "argv": ["node", "--test", "scripts/lib/repo-invariants.test.mjs", "scripts/lib/workflow-contract.test.mjs"],
+        "when": {
+          "prefixes": [".agents/skills/", ".claude/skills/", "src/.agents/skills/"],
+          "paths": [".agents/factory-manifest.json", "AGENTS.md"]
+        }
+      }
+    ],
+    "voidedBy": {
+      "prefixes": [".github/workflows/", "src/.github/workflows/", "scripts/gates/", "scripts/lib/lane/", "src/scripts/lib/lane/"],
+      "paths": [
+        "package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc", ".gitattributes",
+        "scripts/run-log.mjs", "src/scripts/run-log.mjs", "scripts/lib/run-folder.mjs", "src/scripts/lib/run-folder.mjs",
+        "scripts/job-evidence.mjs", "src/scripts/job-evidence.mjs", "scripts/lib/job-evidence.mjs", "src/scripts/lib/job-evidence.mjs",
+        "scripts/lib/review-pair.mjs", "src/scripts/lib/review-pair.mjs", "scripts/lib/run-receipt.mjs", "src/scripts/lib/run-receipt.mjs",
+        "scripts/lib/test-file-timings.mjs", "scripts/lib/test-workers.mjs", "scripts/lib/factory-sync.mjs", "src/scripts/lib/factory-sync.mjs",
+        "scripts/lib/runtimes.mjs", "src/scripts/lib/runtimes.mjs", "scripts/lib/posix-shell.mjs", "src/scripts/lib/posix-shell.mjs",
+        "scripts/lib/seat-settings.mjs", "src/scripts/lib/seat-settings.mjs", "scripts/lib/check-agents.mjs", "src/scripts/lib/check-agents.mjs",
+        "scripts/lib/factory-commit.mjs", "scripts/lane.mjs", "src/scripts/lane.mjs",
+        "scripts/lib/home-project.mjs", "src/scripts/lib/home-project.mjs", "scripts/lib/light-shadow.mjs", "src/scripts/lib/light-shadow.mjs",
+        "scripts/lib/merge-evidence.mjs", "src/scripts/lib/merge-evidence.mjs", "scripts/lib/review-pair-native.mjs", "src/scripts/lib/review-pair-native.mjs",
+        "scripts/lib/review-result.mjs", "src/scripts/lib/review-result.mjs", "scripts/review-pair.mjs", "src/scripts/review-pair.mjs"
+      ]
+    }
+  }
+]
+```
+
+The `Pull request carry` block lets `job-evidence` carry a check's latest receipt from an earlier head, read from this
+file on the fetched `main` only. A strategy path on `main` that is not a readable file is invalid input. In `--pre-review`,
+on every route but `inert` and `release-notes`, a check it names is owed on every head whatever the job's own
+convergence block says, and `--pending` cannot defer it. In `--checks-only`, `--render` and `--render-evidence`, on lane
+route `code`, `light-code` or `sign-off`, the reader adds it to the checks supplied, `--no-checks` included. An exact
+clean-head pass settles it as any other check. It carries only on those routes, only on a clean tree, only through the
+plain vector with no carry record, and only a clean passing root receipt on an ancestor of the current head that
+descends from the job's merge base with the fetched `main` and on which the review runner recorded a seat launch; after
+a rebase, under a carry record or after a review run by hand the check runs again. It carries only where no `voidedBy`
+path changed since that head, where `.agents/factory-manifest.json` lists the same entries apart from their
+fingerprints, where no clean receipt of the check on the current head failed, and where each applicable `requires`
+vector's latest clean root receipt on the current head passed. The session lists the affected focused tests it ran under
+the optional `focused` key of the evidence file it passes with `--evidence`, in every mode, each copied as the argument
+vector its run-log receipt records; the latest clean root receipt of each on the current head must have passed, a change
+touching any non-Markdown path lists at least one, and the reviewer judges the list. Any other case leaves the check
+owed and names why, so a job's first review head runs `npm run test:scripts` itself. The block leaves the `inert` and
+`releaseNotesExempt` rules above in force with their exact conditions: the direct route and routes `inert` and
+`release-notes` never carry, and a check those rules still owe there runs on every head.
 
 No path is ruled out for the script or documentation checks. `test:installed` constructs six fresh installations
 per platform: five sample installs, plus a separate Git-hook install with dependencies. It also upgrades four

@@ -110,7 +110,8 @@ reads `unread` when the report cannot establish both matching saved proof and th
 
 `Untested:` names each applicable check with no result for the merging head under
 [Receipt reuse](deliver.md#receipt-reuse), except one the required `test` check runs; a test the testing strategy
-lets skip on a platform lacking the facility it tests goes once under `## Not done` instead. A write-up missing its
+lets skip on a platform lacking the facility it tests goes once under `## Not done` instead. A script-suite receipt carried as Receipt
+reuse's **A baseline carried on the pull request route** says is a result for the merging head. A write-up missing its
 `Failed:` line, its `Untested:` line, an
 `Undo:` line reading `easy` or `hard`, or its `## Not done` section, or one giving `## Review` or `## Not done` twice,
 is unreadable, never clear.

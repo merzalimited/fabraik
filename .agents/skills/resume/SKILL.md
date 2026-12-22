@@ -314,6 +314,8 @@ overlap.
   fixtures and structural checks. For tests whose assertions or setup depend on the change, record file, full title
   and protected behaviour in the plan and handoff evidence block. If none apply, record the search in the plan.
   Put exact selections in the implementation `Focused verification command:` field.
+  Where the testing strategy defines focused installed evidence, the plan schedules the local installed runs its rule
+  names for the job's route.
   Verify recipes from test source, runner options and fixture prerequisites without running tests. Keep the
   architect's live-path and fixture checks. Use existing handoff fields for examples, evidence, stage, verified
   commands, source revision, fixtures, configuration and runtime. Changed tests, fixtures, configuration or
