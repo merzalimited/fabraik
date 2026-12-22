@@ -1087,3 +1087,21 @@ test('the convergence block owes lint for every path lint can read', async () =>
     assert.equal(lintOwed(path), false, `${path} alone does not owe lint`);
   }
 });
+
+// new behaviour
+test('the Pull request carry block voids the carry on the receipt writer, the evidence reader, the review runner and every module the writer and reader import', () => {
+  const strategy = readFileSync('docs/TESTING-STRATEGY.md', 'utf8');
+  const tree = fromMarkdown(strategy, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const blocks = tree.children.flatMap((node) => (node.type === 'code' && node.lang === 'json' && node.meta === 'title="Pull request carry"' ? [node] : []));
+  assert.equal(blocks.length, 1, 'the strategy must hold exactly one `json title="Pull request carry"` block');
+  const entry = JSON.parse(blocks[0].value).find(({ argv }) => argv.join(' ') === 'npm run test:scripts');
+  assert.ok(entry, 'the block has an entry for npm run test:scripts');
+
+  const importsOf = (file) => [...readFileSync(file, 'utf8').matchAll(/\bfrom\s+'(\.{1,2}\/[^']+)'/g)].map(([, specifier]) => posix.join(posix.dirname(file), specifier));
+  const modules = ['scripts/run-log.mjs', 'scripts/lib/job-evidence.mjs'];
+  const named = [...modules.flatMap(importsOf), ...modules, 'scripts/job-evidence.mjs', 'scripts/review-pair.mjs', 'scripts/lib/review-pair.mjs'];
+  const expected = [...new Set(named.flatMap((path) => [path, `src/${path}`]))].filter((path) => existsSync(path));
+  const { prefixes = [], paths = [] } = entry.voidedBy;
+  const unmatched = expected.filter((path) => !paths.includes(path) && !prefixes.some((prefix) => path.startsWith(prefix)));
+  assert.deepEqual(unmatched, [], `voidedBy of npm run test:scripts misses: ${unmatched.join(', ')}`);
+});

@@ -3866,6 +3866,54 @@ test("ANTI-REGRESSION evaluateChecks judges a pull-request-carry check by fetche
 });
 
 // new behaviour
+test("ANTI-REGRESSION evaluateChecks refuses a carry when a requires or focused vector's latest clean run on the head failed after an earlier pass", () => {
+  const judge = /** @type {(input: Parameters<typeof evaluateChecks>[0] & { baseline: object }) => ReturnType<typeof evaluateChecks>} */ (evaluateChecks);
+  const pass = (command, head, n = 0) => makeReceipt({
+    label: 'check', command, head, started: `2026-12-01T10:0${n}:00.000Z`, completed: `2026-12-01T10:0${n}:01.000Z`,
+  });
+  const failure = (command) => makeReceipt({ label: 'check', command, head: HEAD_B, outcome: 'exit 1', started: '2026-12-01T10:09:00.000Z', completed: '2026-12-01T10:09:01.000Z' });
+  const lintDocs = ['npm', 'run', 'lint:docs'];
+  const settled = [
+    pass(SCRIPT_CHECK.argv, HEAD_A), pass(LINT_CHECK.argv, HEAD_B), pass(lintDocs, HEAD_B), pass(FOCUSED_ARGV, HEAD_B), pass(CONTRACT_ARGV, HEAD_B),
+  ];
+  const judged = (receipts) => {
+    const parsed = parseWorklog(`${receipts.join('\n')}\n`);
+    assert.equal(parsed.error, null);
+    const { checks: [suite] } = judge({
+      receipts: parsed.receipts,
+      state: { head: HEAD_B, status: '', diff: 'none' },
+      requiredChecks: [SCRIPT_CHECK],
+      allowDirty: false,
+      verifyCarry: () => null,
+      baseline: {
+        policy: CARRY_POLICY,
+        route: 'code',
+        reviewedHeads: [HEAD_A],
+        focused: [FOCUSED_ARGV],
+        git: {
+          base: BASE,
+          isAncestor: (from, to) => [BASE, HEAD_A, HEAD_B].indexOf(from) <= [BASE, HEAD_A, HEAD_B].indexOf(to),
+          changedPaths: () => ['scripts/lib/feature.mjs', '.agents/skills/sample/SKILL.md'],
+          manifestAt: () => null,
+        },
+      },
+    });
+    return { status: suite.status, reason: suite.reason };
+  };
+
+  assert.deepEqual(judged(settled), { status: 'reusable', reason: `carried from ${short(HEAD_A)} (baseline)` }, 'every vector passing carries');
+  /** @type {[string, string[], string][]} */
+  const rows = [
+    ['requires', LINT_CHECK.argv, 'npm run lint'],
+    ['focused', FOCUSED_ARGV, FOCUSED_ARGV.join(' ')],
+  ];
+  for (const [kind, argv, command] of rows) {
+    const receipts = [...settled, failure(argv)];
+    assert.deepEqual(judged(receipts), { status: 'owed', reason: refused(`${command} failed on this head (line ${receipts.length})`) }, kind);
+  }
+});
+
+// new behaviour
 test("pre-review: a repair head carries the reviewed ancestor's clean passing script-suite receipt when fetched main's carry block allows it", () => {
   const strategy = withCarryBlock(convergenceStrategy([ALWAYS_SCRIPTS]));
   const fixture = {
@@ -4016,6 +4064,44 @@ test('subprocess wire proof: delivery modes owe main\'s carry check, carry it th
   const moved = runCli(fixture.dir, ['--checks-only', ...plain, '--evidence', evidence]);
   assert.equal(moved.status, EXIT_OWED, said(moved));
   assert.ok(suiteLine(moved).includes(refused(`${WORKFLOW} (core harness, dependency or CI) changed since ${short(reviewedHead)}`)), said(moved));
+});
+
+// new behaviour
+test('ANTI-REGRESSION delivery: an unreadable testing strategy on fetched main is invalid input, never an empty carry policy', () => {
+  const fixture = makeGitFixture('delivery-carry-unreadable-strategy', {
+    engine: true,
+    mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: withCarryBlock(convergenceStrategy([ALWAYS_SCRIPTS])) },
+  });
+  // The tree still lists the path, but the blob it names can no longer be read.
+  const blob = fixture.git('rev-parse', `origin/main:${STRATEGY_PATH}`);
+  const loose = join(fixture.dir, '.git', 'objects', blob.slice(0, 2), blob.slice(2));
+  assert.ok(existsSync(loose), 'the strategy blob is a loose object');
+  rmSync(loose);
+
+  const run = runCli(fixture.dir, ['--checks-only', '--no-checks']);
+
+  assert.equal(run.status, EXIT_INVALID, said(run));
+  assert.match(run.stderr, /testing strategy .* is unreadable/, said(run));
+});
+
+// new behaviour
+test('pre-review: an unreadable older review attempt does not stop an exact clean-head pass from settling the script suite', {
+  skip: process.platform === 'win32' && 'a symbolic link needs a capability Windows may not grant',
+}, () => {
+  const fixture = makeGitFixture('pre-review-exact-pass-dangling-attempt', {
+    engine: true,
+    mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: withCarryBlock(convergenceStrategy([ALWAYS_SCRIPTS])) },
+  });
+  writeWorklog(fixture, [makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head: fixture.head })]);
+  const attempts = join(fixture.dir, '.claude', 'worklog', 'job', '1203-cross-review');
+  mkdirSync(attempts, { recursive: true });
+  symlinkSync(join(fixture.dir, 'missing-attempt'), join(attempts, 'r1'));
+
+  const run = runCli(fixture.dir, ['--pre-review', '--evidence', 'none']);
+
+  assert.equal(run.status, EXIT_OK, said(run));
+  const suite = run.stdout.split('\n').find((line) => line.startsWith(`\`${SUITE}\`: `)) ?? `no line for ${SUITE}`;
+  assert.match(suite, new RegExp(`^\`${SUITE}\`: reusable \\(exact clean-head receipt on ${short(fixture.head)}\\)`), said(run));
 });
 
 // new behaviour, declared failure: a path that is not valid UTF-8 cannot be committed portably, so only these bytes observe it.
