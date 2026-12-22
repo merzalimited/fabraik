@@ -4080,6 +4080,16 @@ test('ANTI-REGRESSION delivery: an unreadable testing strategy on fetched main i
 
   assert.equal(run.status, EXIT_INVALID, said(run));
   assert.match(run.stderr, /testing strategy .* is unreadable/, said(run));
+
+  // A directory at the strategy path lists as an entry, but it is no strategy file.
+  const directory = makeGitFixture('delivery-carry-strategy-directory', {
+    engine: true,
+    mainFiles: { ...LANE_POLICY_FILE, [`${STRATEGY_PATH}/README.md`]: 'neutral\n' },
+  });
+  const listed = runCli(directory.dir, ['--checks-only', '--no-checks']);
+
+  assert.equal(listed.status, EXIT_INVALID, said(listed));
+  assert.match(listed.stderr, /testing strategy .* is not a file/, said(listed));
 });
 
 // new behaviour
@@ -4100,6 +4110,16 @@ test('pre-review: an unreadable older review attempt does not stop an exact clea
   assert.equal(run.status, EXIT_OK, said(run));
   const suite = run.stdout.split('\n').find((line) => line.startsWith(`\`${SUITE}\`: `)) ?? `no line for ${SUITE}`;
   assert.match(suite, new RegExp(`^\`${SUITE}\`: reusable \\(exact clean-head receipt on ${short(fixture.head)}\\)`), said(run));
+
+  // A clean pass from a commit outside HEAD's history is refused by its ancestry, not by the unreadable attempt folder.
+  const side = fixture.git('commit-tree', 'origin/main^{tree}', '-p', 'origin/main', '-m', 'side');
+  writeWorklog(fixture, [makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head: side })]);
+
+  const stranger = runCli(fixture.dir, ['--pre-review', '--evidence', 'none']);
+
+  assert.equal(stranger.status, EXIT_OWED, said(stranger));
+  const strangerSuite = stranger.stdout.split('\n').find((line) => line.startsWith(`\`${SUITE}\`: `)) ?? `no line for ${SUITE}`;
+  assert.ok(strangerSuite.includes(`baseline carry refused: receipt head ${short(side)} is not an ancestor of HEAD`), said(stranger));
 });
 
 // new behaviour, declared failure: a path that is not valid UTF-8 cannot be committed portably, so only these bytes observe it.

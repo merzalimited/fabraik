@@ -1097,7 +1097,7 @@ test('the Pull request carry block voids the carry on the receipt writer, the ev
   const entry = JSON.parse(blocks[0].value).find(({ argv }) => argv.join(' ') === 'npm run test:scripts');
   assert.ok(entry, 'the block has an entry for npm run test:scripts');
 
-  const importsOf = (file) => [...readFileSync(file, 'utf8').matchAll(/\bfrom\s+'(\.{1,2}\/[^']+)'/g)].map(([, specifier]) => posix.join(posix.dirname(file), specifier));
+  const importsOf = (file) => relativeSpecifiers(readFileSync(file, 'utf8'), file, { dynamic: false }).map((specifier) => posix.join(posix.dirname(file), specifier));
   const modules = ['scripts/run-log.mjs', 'scripts/lib/job-evidence.mjs'];
   const named = [...modules.flatMap(importsOf), ...modules, 'scripts/job-evidence.mjs', 'scripts/review-pair.mjs', 'scripts/lib/review-pair.mjs'];
   const expected = [...new Set(named.flatMap((path) => [path, `src/${path}`]))].filter((path) => existsSync(path));
