@@ -192,7 +192,7 @@ test('candidate: the composed tree holds exactly the installed layout, bytes and
   const { repo, git, commit, addComposer, candidate, index } = scratch(t);
   git('clone', '--quiet', '--shared', '--no-tags', '--template=', CHECKOUT, repo);
   const { entries } = JSON.parse(readFileSync(join(repo, MANIFEST), 'utf8'));
-  for (const { path } of entries) if (!RETAINED.includes(path)) rmSync(join(repo, path));
+  for (const { path } of entries) if (!RETAINED.includes(path)) rmSync(join(repo, path), { force: true });
   const own = '# Example\n\nThis repository\'s own text.\n';
   const shared = readFileSync(join(repo, 'src/AGENTS.md'), 'utf8').split(REGION_START)[1].split(REGION_END)[0];
   put(repo, 'AGENTS.md', `${own}\n${region(shared)}`);
