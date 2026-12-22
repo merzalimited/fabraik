@@ -11,6 +11,8 @@ Close icon.
 - `board.strip`: the "Also waiting on you" strip under the header: a count chip, up to three pills for other projects' waiting items and "<n> more →".
 - `board.needs-actions`: a Needs you entry's footer and excerpt: Review merge on a merge, the scope excerpt with "Full scope" and Accept on a suggestion.
 - `board.missing`: "No board read for this project" where the read holds no board for the project.
+- `board.show-first`: a card sheet's Show me first switch, and the outcome line of an off press that answers its job's
+  waiting question.
 
 ## How to get to it (user POV)
 
@@ -41,6 +43,20 @@ progress on the board.
   the sheet's answer box. Put `Ship it` on the clipboard and send Shift+Insert: the box reads `Ship it` and its Send
   control turns on. Capture with `node scripts/run-log.mjs <slice>-board-paste -- herdr-app shot $R/board/paste.png`.
   Do not press Send.
+- Show me first off (`board.show-first`), on the Show me first scene of [decisions.md](decisions.md) after its read:
+  - Open the stand-in's Board from its Floor row and press 951's title. Its sheet shows Column "In review" and the Show
+    me first switch on; capture as `<slice>-board-sheet-in-review`. Close it and do the same for 952, Column "Awaiting
+    push"; capture as `<slice>-board-sheet-awaiting-push`.
+  - The outcome line shows only until the next read lands, so first make the stand-in's read wait several seconds while
+    a file of the run folder exists. Reopen 951's sheet and press the switch with the pointer. The switch reads off and
+    the sheet shows "Show me first turned off; its job's question was answered"; capture as `<slice>-board-show-first-off`.
+    Remove the file.
+  - Order: the write log's line for `show-first --card=951 --state=off` is earlier than the ask folder's `answer.json`,
+    by `stat` of each, and that `answer.json` is written `by` `panel` with the choice `I removed the marker`.
+  - After the next read the switch stays off, 951 has left Needs you, and the Inbox lists it under Handled as "card 951
+    Show me first" with "Sent; waiting for the job to take it".
+  - An `answer.json` before the logged write, another outcome line, or 951 still in Needs you fails the proof. A real
+    job's wake and merge are not driven: the private core runs no agent.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
 ## The combined scene, with read-only stand-in boards
@@ -180,7 +196,8 @@ The drive stops if either stand-in is unread, a write reaches anything but a sta
 
 - Move to Ready, Back to Backlog, Move up, a drag between columns and the Show me first switch write to the live
   board. They are unverified against it: the run cannot safely write to live data. Against the stand-in boards a write
-  meets the stand-in's refusal and changes nothing.
+  meets the stand-in's refusal and changes nothing. The Show me first scene of [decisions.md](decisions.md) is the
+  exception: its stand-in records the switch's write in the run folder.
 - A press that starts on a card and moves begins a drag. Press and release at the same position.
 - The Merged column's note "Not every hidden merge has been checked, ..." is the panel's own caution about collapsed
   merges, not a problem line.
