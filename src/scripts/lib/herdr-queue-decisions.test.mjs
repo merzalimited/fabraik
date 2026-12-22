@@ -1,0 +1,2314 @@
+// herdr-queue-decisions.test.mjs: the panel's controls, its Decisions and Inbox drawing, and the reads and watches behind them. Fixtures shared with the other Herdr queue test files are in herdr-queue-fixtures.mjs.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, walk, buttonsIn, labelOf, OK, HOME, CHANGED, digestEntry, keyOf,
+  versionOf, queueItem, panelCache, reload, nameOf, strings, nodesOf, queueCall, ran, named, controlName, sendName, iconPaths, MERGE_PLACEHOLDER,
+  heldLine, HELD_UNREAD_LINE, RETRO_DRAFT, RETRO_WRITE_UP, retroItem, LIFECYCLE_VIEWS, refreshesOf, heldReads, nextTurn, readOfAge, REFRESH_ICON,
+  refreshControl, readHeader, VIEW_TABS, tabsOf, DECISIONS, QUEUE_COMMANDS, SPACE_COMMANDS, viewSpec, inRepository, decisionsScene, itemButtons,
+  buttonOf, boxOf, itemNames, hasCard, cardOf, railRowOf, selectCard, itemScene, selectedScene, DELIVER_VERSION, menuAskId, DELIVER_QUESTION,
+  waitingMenu, decisionCards, SINGLE_QUESTION, MULTI_QUESTION, COLOUR_QUESTION, ASKS_FOLDER, herdrAgent, READ_IN_DECISIONS, menusPrint, commandsRun,
+  inboxScene, DOCK_RULES, expandDockRow, FLOOR_ID, floorBoard, floorCard, herdrTab, herdrSpace, herdrPane, localTime, NOON_12TH, floorScene,
+  floorTileFace, floorTiles, tooltipOf, pathTo, colourOf, sizeOf, nodeWithId, trackedFocused, decisionsAgentScene, boardOf, boardCard, boardScene,
+  lastCall, declared, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
+  settingsScene, seatRead, control, press, collapsesIn, showRuntime, openSeat, FLOWGAUGE, choiceRead, choiceScene, optionsOf, ADD_MAIN, openEditor,
+  flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL } from './herdr-queue-fixtures.mjs';
+/** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
+
+const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
+const SPINNER_ICON = 'mods/workspace-chrome/spinner.svg';
+
+const NO_RECORD_PHRASE = 'records answers only on a GitHub board';
+// The line under a merge's answer box, and the line of a merge whose waiting version the panel cannot read.
+const CARRY_LINE = 'Your coordinator chat gets this answer and carries it to the job.';
+const UNREAD_VERSION_LINE = "The panel cannot read this card's waiting version, so answer in your coordinator chat.";
+const RECORDED = 'Answer recorded on the card; the queue confirms on its next read';
+const RELAYED = 'Sent to your coordinator chat';
+
+const undoOf = (tree, card) => buttonsIn(tree).find((button) => button.elementId === `fabraik-queue-undo-${keyOf(card)}`);
+
+test("panel controls match each item's category and send its key, version and action", async () => {
+  const suggested = queueItem('suggested', 8, { scope: 'Build the thing.' });
+  const merge = (fields) => queueItem('merge', 5, fields);
+  const parkMerge = { press: 'Put aside', expected: ['act', keyOf(5), 'park', versionOf(5)] };
+  // The Decisions send is the solid button whose word is Send (plan S3 `answerBox`, frozen test 4); it is pressed by its label.
+  const boxed = { responses: ['Put aside', 'Send'], boxes: [MERGE_PLACEHOLDER] };
+  const unboxed = { responses: ['Put aside'], boxes: [] };
+  /** @type {{ why: string, item: ReturnType<typeof queueItem>, responses: string[], boxes: string[], texts?: string[], answerLabel?: string, answer?: string, press?: string, expected?: string[] }[]} */
+  const rows = [
+    { why: 'a merge answered by the send control', item: merge(), ...boxed, answerLabel: 'Answer to card 5', answer: 'yes',
+      texts: [CARRY_LINE], press: sendName(5), expected: ['act', keyOf(5), 'answer', versionOf(5), 'yes'] },
+    { why: 'a merge put aside', item: merge(), ...boxed, texts: [CARRY_LINE], ...parkMerge },
+    { why: 'a merge missing its proof', item: merge({ decisionCard: undefined, missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }), ...unboxed,
+      texts: ['Proof missing: screenshot unreadable. Reopen the job session.', UNREAD_VERSION_LINE], ...parkMerge },
+    { why: 'a question explicitly answerable by an older queue reader', item: queueItem('question', 6, { answerable: true }), responses: ['Send'], boxes: ['Your answer for a'],
+      answerLabel: 'Answer to card 6', answer: 'Blue.', texts: ['Which colour?'], press: sendName(6), expected: ['act', keyOf(6), 'answer', versionOf(6), 'Blue.'] },
+    { why: 'a question waiting on another computer', item: queueItem('question', 7, { heldOn: 'machine-b' }), responses: [], boxes: [], texts: [heldLine('machine-b')] },
+    { why: 'a question whose holding computer was not read', item: queueItem('question', 7), responses: [], boxes: [], texts: [HELD_UNREAD_LINE] },
+    { why: 'a suggested card with a scope, accepted', item: suggested, responses: ['Accept card', 'Reject'], boxes: [],
+      texts: ['Build the thing.'], press: 'Accept card', expected: ['act', keyOf(8), 'keep', versionOf(8)] },
+    { why: 'a suggested card with a scope, rejected', item: suggested, responses: ['Accept card', 'Reject'], boxes: [],
+      press: 'Reject', expected: ['act', keyOf(8), 'drop', versionOf(8)] },
+    { why: 'a suggested card without a scope', item: queueItem('suggested', 9), responses: ['Reject'], boxes: [],
+      texts: ['Accept needs its What to build and acceptance criteria: answer it in chat'], press: 'Reject', expected: ['act', keyOf(9), 'drop', versionOf(9)] },
+    { why: 'a failure without a log', item: queueItem('failure', 13), responses: ['Dismiss'], boxes: [] },
+    { why: 'a usage-limit stop', item: queueItem('usage-limit', 11), responses: [], boxes: [] },
+  ];
+  for (const row of rows) {
+    const host = await itemScene([row.item]);
+    const tree = host.render();
+    assert.ok(!strings(tree).some((text) => text.includes(NO_RECORD_PHRASE)), `${row.why}: no line says the panel records answers only on a GitHub board`);
+    assert.deepEqual(itemNames(tree, row.item.key), row.responses, `${row.why}: its buttons`);
+    assert.deepEqual(nodesOf(tree, 'input').map((input) => input.state.placeholder), row.boxes, `${row.why}: its boxes`);
+    for (const text of row.texts ?? []) assert.ok(strings(tree).includes(text), `${row.why} draws "${text}"`);
+    if (row.answer !== undefined) {
+      const [box] = nodesOf(tree, 'input');
+      assert.equal(labelOf(box), row.answerLabel, `${row.why}: the answer box is labelled`);
+      assert.deepEqual([nameOf(named(tree, row.press)), iconPaths(named(tree, row.press))], ['Send', []], `${row.why}: the send control is the word Send`);
+      assert.ok(isDisabled(named(tree, row.press)), `${row.why}: the send control is off while the box is empty`);
+      host.type(box, row.answer);
+      assert.ok(!isDisabled(named(host.render(), row.press)), `${row.why}: the send control is on once the box holds words`);
+    }
+    if (row.press !== undefined) await host.click(named(host.render(), row.press));
+    assert.deepEqual(ran(host), row.press === undefined ? [] : [queueCall(.../** @type {string[]} */ (row.expected))], `${row.why}: the commands run`);
+  }
+
+  // While a command of the item runs, the pressed button reads Working or the send control shows the spinner, and the
+  // item's other controls are off.
+  for (const [press, receipt] of [['Put aside', 'Put aside; the queue confirms on its next read'], [sendName(5), 'Sent to your coordinator chat']]) {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const working = await itemScene([merge()], () => held);
+    working.type(nodesOf(working.render(), 'input')[0], 'yes');
+    const pressed = working.click(named(working.render(), press));
+    const during = working.render();
+    const parking = press === 'Put aside';
+    // The Decisions send is the word Send, with no arrow (plan S3 `answerBox`, frozen test 4), and the spinner beside it while it sends.
+    assert.deepEqual(iconPaths(named(during, sendName(5))), parking ? [] : [SPINNER_ICON], `${press}: the send control shows the spinner only while it sends`);
+    assert.ok(isDisabled(named(during, sendName(5))), `${press}: the send control is off while a command runs`);
+    assert.ok(isDisabled(named(during, parking ? 'Working' : 'Put aside')), `${press}: the item's other control is off`);
+    if (parking) assert.ok(!buttonsIn(during).some((button) => nameOf(button) === 'Put aside'), 'the pressed button no longer reads Put aside');
+    await working.click(named(during, parking ? 'Working' : 'Put aside'));
+    await working.click(named(during, sendName(5)));
+    working.emit(nodesOf(during, 'input')[0], 'submit');
+    assert.equal(working.calls.length, 1, `${press}: no second command starts while one runs, Enter included`);
+    release(OK);
+    await pressed;
+    assert.ok(strings(working.render()).includes(receipt), `${press}: the receipt is drawn`);
+  }
+
+  // A refusal leaves the item open with one line naming the button and the reason.
+  const refused = await itemScene([suggested], { code: 1, stdout: '', stderr: 'the item changed\n' });
+  await refused.click(named(refused.render(), 'Accept card'));
+  const after = refused.render();
+  assert.ok(strings(after).includes('Accept card failed: the item changed'), `the refusal is shown: ${strings(after).join(' | ')}`);
+  assert.deepEqual(itemNames(after, keyOf(8)), ['Accept card', 'Reject'], 'a refused item stays open');
+  assert.ok(!strings(after).includes('Accepted; the queue confirms on its next read'), 'a refused answer leaves no receipt');
+
+  // An empty answer or one over 500 characters runs nothing, from the send control or Enter; 500 characters go on Enter.
+  const answers = await itemScene([queueItem('question', 6, { answerable: true })]);
+  const [box] = nodesOf(answers.render(), 'input');
+  for (const bad of ['', 'x'.repeat(501)]) {
+    answers.type(box, bad);
+    await answers.click(named(answers.render(), sendName(6)));
+    answers.emit(box, 'submit');
+  }
+  assert.deepEqual(ran(answers), [], 'an empty answer and a 501-character answer run nothing');
+  assert.ok(strings(answers.render()).includes('Send answer failed: the answer is 501 characters, over the 500 limit'), 'Enter on a long answer says why');
+  answers.type(box, 'x'.repeat(500));
+  await answers.task(() => answers.emit(box, 'submit'));
+  assert.deepEqual(ran(answers), [queueCall('act', keyOf(6), 'answer', versionOf(6), 'x'.repeat(500))], 'Enter sends 500 characters');
+});
+
+test('ANTI-REGRESSION: a weekly retro draws each card draft and a plain write-up as written, never as Markdown', async () => {
+  const drawn = (await itemScene([retroItem()])).render();
+  const plainTexts = [...walk(drawn)].filter(([node]) => node.kind !== 'markdown').flatMap(([node]) => node.kids.filter((kid) => typeof kid === 'string'));
+  const markdownTexts = nodesOf(drawn, 'markdown').map(textOf);
+  assert.deepEqual(markdownTexts, [RETRO_WRITE_UP], 'the write-up is the one Markdown view');
+  const { title, label, workstream, problem, build, criteria } = RETRO_DRAFT;
+  for (const value of [title, label, workstream, problem, build, ...criteria]) {
+    assert.ok(plainTexts.some((text) => text.includes(value)), `${value} is drawn whole as plain text: ${JSON.stringify(plainTexts)}`);
+    assert.ok(!markdownTexts.some((text) => text.includes(value)), `${value} is in no Markdown view`);
+  }
+
+  const lines = ['See [docs](https://example.com/d).', '![x](https://attacker.example/x.png)', '<img src="https://attacker.example/y.png">'];
+  const note = 'Shown as written, without formatting or links.';
+  const plain = (await itemScene([retroItem({ writeUp: { plain: lines.join('\n') } })])).render();
+  assertInOrder(flowOf(plain), [note, ...lines], 'the plain write-up follows its note, line by line');
+  const noted = [...walk(plain)].map(([node]) => node).find((node) => node.kids.includes(note));
+  assert.equal(called(noted, 'text_color').at(-1)?.[0], 'muted', 'the note is a muted line');
+  assert.deepEqual(nodesOf(plain, 'markdown'), [], 'no Markdown view is drawn');
+  assert.deepEqual(nodesOf(plain, 'image'), [], 'no image is drawn');
+  assert.equal([...walk(plain)].filter(([node]) => node.linkClick !== null).length, 0, 'no node handles a link');
+});
+
+test('a weekly retro item offers one control per proposal a card can be made from and Close retro', async () => {
+  const second = { ...RETRO_DRAFT, n: 2, title: 'A second card draft' };
+  const made = { ...RETRO_DRAFT, n: 3, title: 'A card already made', card: { repository: 'example-owner/a', number: 71 } };
+  const item = retroItem({ proposals: [RETRO_DRAFT, second, made] });
+  const controls = ['Close retro', 'Make proposal 1 a card', 'Make proposal 2 a card'];
+  const host = await itemScene([item]);
+  const tree = host.render();
+  assert.ok(strings(tree).includes('Weekly retro') && !strings(tree).includes('Suggested card'), 'the chip reads Weekly retro');
+  assert.deepEqual(itemNames(tree, keyOf(60)), controls, 'one control per unmade proposal, and Close retro');
+  assert.equal(labelOf(named(tree, 'Make proposal 2 a card')), 'Make proposal 2 a card: A second card draft');
+  assert.ok(strings(tree).includes('Proposal 3 is now a card 71'), 'a made proposal shows its card');
+
+  // A pick sends the key, version, action and number, keeps the item open and starts a refresh.
+  const making = 'Proposal 2 is being made a card; the queue confirms on its next read';
+  await host.click(named(tree, 'Make proposal 2 a card'));
+  assert.deepEqual(ran(host)[0], queueCall('act', keyOf(60), 'pick', versionOf(60), '2'));
+  assert.ok(ran(host).slice(1).some(({ args }) => args[1] === 'refresh'), 'a made card starts a refresh');
+  const after = host.render();
+  assert.deepEqual(itemNames(after, keyOf(60)), ['Close retro', 'Make proposal 1 a card'], 'the item stays open without the pressed control');
+  assert.ok(strings(after).includes(making), 'the made proposal says the queue confirms it');
+  await reload(host, [retroItem({ proposals: [RETRO_DRAFT, { ...second, card: { repository: 'example-owner/b', number: 9 } }, made] })]);
+  const read = host.render();
+  assert.ok(strings(read).includes('Proposal 2 is now b card 9') && !strings(read).includes(making), 'the next read names the card it became');
+  assert.deepEqual(itemNames(read, keyOf(60)), ['Close retro', 'Make proposal 1 a card']);
+
+  // A refusal leaves the item open with one line naming the control and the reason.
+  const refused = await itemScene([item], { code: 1, stdout: '', stderr: 'the item changed\n' });
+  await refused.click(named(refused.render(), 'Make proposal 1 a card'));
+  assert.ok(strings(refused.render()).includes('Make proposal 1 a card failed: the item changed'), strings(refused.render()).join(' | '));
+  assert.deepEqual(itemNames(refused.render(), keyOf(60)), controls, 'a refused pick keeps every control');
+
+  const closing = await itemScene([item]);
+  await closing.click(named(closing.render(), 'Close retro'));
+  assert.deepEqual(ran(closing), [queueCall('act', keyOf(60), 'drop', versionOf(60))]);
+  assert.ok(strings(closing.render()).includes('Closed; the queue confirms on its next read'), 'a closed retro leaves its receipt');
+
+  const empty = (await itemScene([retroItem({ reason: 'Nothing to report this week', proposals: [] })])).render();
+  assert.deepEqual(itemNames(empty, keyOf(60)), ['Close retro'], 'a retro with no draft offers only Close retro');
+  assert.ok(strings(empty).includes('No card can be made from this retro.') && !strings(empty).includes('Cards you can make'));
+});
+
+test('an answer draft is cleared when its question changes', async () => {
+  const notice = 'This question changed; your draft was cleared.';
+  const asked = (version, question) => queueItem('question', 6, { answerable: true, version, question });
+  const host = await itemScene([asked(versionOf(6), 'Which colour?')]);
+  const drawn = async () => host.render();
+  const boxNow = async () => nodesOf(await drawn(), 'input')[0];
+
+  host.type(await boxNow(), 'Blue.');
+  await reload(host, [asked(versionOf(6), 'Which colour?')]);
+  assert.equal((await boxNow()).state.value(), 'Blue.', 'a load of the same question keeps the draft');
+
+  await reload(host, [asked(CHANGED, 'Which colour now?')]);
+  assert.ok(strings(await drawn()).includes(notice), 'the changed question says its draft was cleared');
+  assert.equal((await boxNow()).state.value(), '', 'the old draft is gone');
+  host.type(await boxNow(), 'Green.');
+
+  await reload(host, []);
+  await reload(host, [asked(CHANGED, 'Which colour now?')]);
+  assert.equal((await boxNow()).state.value(), '', 'a draft whose question left the cache is dropped');
+  host.type(await boxNow(), 'Green.');
+  await host.click(named(await drawn(), sendName(6)));
+  assert.deepEqual(ran(host), [queueCall('act', keyOf(6), 'answer', CHANGED, 'Green.')], 'Send passes the version its draft is keyed by');
+});
+
+test('one key clears the digest', async () => {
+  const host = await itemScene([queueItem('merge', 5), digestEntry]);
+  const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
+  assert.ok(root, 'the panel root handles key presses');
+  assert.equal(host.handles.length, 3, "init makes the view's handle and its Tab trap's two, and render makes none");
+  assert.deepEqual(called(root, 'track_focus'), [[host.handles[0]]], 'the root that takes the key tracks that handle');
+
+  await host.press('x');
+  assert.deepEqual(ran(host), [], 'another key runs nothing');
+
+  // An input that has emitted focus and not blur holds the keyboard, so c is typed text and clears nothing.
+  const [box] = nodesOf(host.render(), 'input');
+  host.emit(box, 'focus');
+  await host.press('c');
+  assert.deepEqual(ran(host), [], 'c runs nothing while an input holds the keyboard');
+  host.emit(box, 'blur');
+  await host.press('c');
+  assert.deepEqual(ran(host), [queueCall('clear-digest')], 'c clears the digest again after blur');
+
+  const bare = await itemScene([queueItem('merge', 5)]);
+  await bare.press('c');
+  assert.deepEqual(ran(bare), [], 'c runs nothing while the digest is empty');
+});
+
+test("a handled item becomes a receipt whose Undo takes back the panel's own record and names a refusal", async () => {
+  const parked = 'Put aside; the queue confirms on its next read';
+  const record = { code: 0, stdout: '{"r":5}\n', stderr: '' };
+  const moved = 'queue: x: card 5 moved since it was put aside: it is now in Ready';
+  const noUndoCoordinator = 'No Undo: your coordinator may already have read this answer, so correct it in chat';
+  const items = [queueItem('merge', 5), queueItem('merge', 6), queueItem('failure', 10),
+    queueItem('question', 12, { answerable: true }), queueItem('merge', 7)];
+  const results = [];
+  const host = await itemScene(items, () => results.shift() ?? OK);
+
+  // A written action leaves a receipt with Undo, which passes the queue's record back and reopens the card.
+  results.push(record);
+  await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+  let tree = host.render();
+  assert.deepEqual(ran(host), [queueCall('act', keyOf(5), 'park', versionOf(5))], 'the act starts no refresh');
+  assert.ok(!hasCard(tree, 5), 'the handled item is no longer a card');
+  assert.ok(strings(tree).includes(parked) && strings(tree).includes('a card 5, a5'), `the receipt is drawn: ${strings(tree).join(' | ')}`);
+  assert.ok(undoOf(tree, 5), 'a written action has Undo');
+  assert.equal(labelOf(undoOf(tree, 5)), 'Undo for card 5', 'Undo is named for its card');
+
+  results.push(OK);
+  await host.click(undoOf(tree, 5));
+  tree = host.render();
+  assert.deepEqual(ran(host).at(-1), queueCall('undo', keyOf(5), 'park', '{"r":5}'), 'Undo passes the record the act returned');
+  assert.ok(!strings(tree).includes(parked), 'the receipt is gone');
+  buttonOf(tree, keyOf(5), 'Put aside');
+
+  // A refusal keeps the receipt and Undo, and says why.
+  results.push(record, { code: 1, stdout: '', stderr: `${moved}\n` });
+  await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+  await host.click(undoOf(host.render(), 5));
+  tree = host.render();
+  assert.ok(strings(tree).includes(parked), 'the receipt stays');
+  assert.ok(strings(tree).includes(`Undo failed: ${moved}`), `the refusal is shown: ${strings(tree).join(' | ')}`);
+  assert.ok(!hasCard(tree, 5), 'the item stays handled');
+  assert.ok(undoOf(tree, 5), 'Undo stays offered');
+
+  // A write the queue returned no record for cannot be undone, and says why.
+  results.push(OK);
+  await selectCard(host, keyOf(7));
+  await host.click(buttonOf(host.render(), keyOf(7), 'Put aside'));
+  tree = host.render();
+  assert.equal(undoOf(tree, 7), undefined, 'an act without a record has no Undo');
+  assert.ok(strings(tree).includes("No Undo: a's queue reader predates it"), `the reason is shown: ${strings(tree).join(' | ')}`);
+
+  // A sent merge answer is a written action too, with no Undo: its receipt says it went to the coordinator chat, and
+  // the line saying why it has no Undo follows.
+  await selectCard(host, keyOf(6));
+  host.type(boxOf(host.render(), 'Answer to card 6'), 'yes');
+  await host.click(named(host.render(), sendName(6)));
+  tree = host.render();
+  const lines = strings(tree);
+  assert.ok(!hasCard(tree, 6) && lines.includes(RELAYED) && lines.includes('a card 6, a6'), `card 6: the answer's receipt is drawn: ${lines.join(' | ')}`);
+  assert.equal(lines[lines.indexOf(RELAYED) + 1], noUndoCoordinator, 'card 6: the no-Undo line follows the receipt line');
+  assert.equal(undoOf(tree, 6), undefined, 'card 6: a sent answer has no Undo');
+  // A question's receipt says it was recorded, and why it has no Undo.
+  await selectCard(host, keyOf(12));
+  host.type(boxOf(host.render(), 'Answer to card 12'), 'Blue.');
+  await host.click(named(host.render(), sendName(12)));
+  tree = host.render();
+  assert.deepEqual(ran(host).at(-1), queueCall('act', keyOf(12), 'answer', versionOf(12), 'Blue.'));
+  const receipts = strings(tree);
+  assert.deepEqual([RELAYED, RECORDED, noUndoCoordinator].map((line) => receipts.filter((found) => found === line).length), [1, 1, 2], 'the question adds its receipt and no-Undo lines');
+  assert.equal(receipts[receipts.indexOf(RECORDED) + 1], noUndoCoordinator, 'the no-Undo line follows the question receipt line');
+  assert.equal(undoOf(tree, 12), undefined, 'an answer has no Undo');
+
+  // A local mark has Undo, which reopens the card and runs nothing.
+  await selectCard(host, keyOf(10));
+  await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
+  tree = host.render();
+  assert.ok(strings(tree).includes('Dismissed'));
+  const callsBefore = host.calls.length;
+  assert.equal(labelOf(undoOf(tree, 10)), 'Undo for card 10', 'Undo is named for its card');
+  await host.click(undoOf(tree, 10));
+  tree = host.render();
+  assert.ok(!strings(tree).includes('Dismissed'), 'the receipt is gone');
+  buttonOf(tree, keyOf(10), 'Dismiss');
+  assert.equal(host.calls.length, callsBefore, 'Undo of a local mark runs nothing');
+
+  // A load that still holds the item keeps its mark; one without its key and version drops the mark.
+  await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
+  await reload(host, items);
+  assert.ok(!hasCard(host.render(), 10), 'a load that still holds the item keeps its mark');
+  await reload(host, [items[0], items[1], queueItem('failure', 10, { version: CHANGED })]);
+  assert.ok(hasCard(host.render(), 10), 'the card at another version is an item');
+  await reload(host, items);
+  tree = host.render();
+  assert.ok(hasCard(tree, 10) && !strings(tree).includes('Dismissed'), 'the dropped mark does not return with its old version');
+  assert.ok(!hasCard(tree, 5) && !hasCard(tree, 6), 'the other marks are kept');
+});
+
+test('no view starts a timer once it has started, and the panel runs no refresh or report', async () => {
+  for (const view of LIFECYCLE_VIEWS) {
+    const host = await loadPanel(OK, view.props, { lifecycle: true });
+    host.setCache(panelCache([queueItem('merge', 5)]));
+    await host.started();
+    assert.deepEqual(host.timers, [], `${view.name} starts no timer`);
+    assert.equal(refreshesOf(host).length, 1, `${view.name} runs one refresh as it starts`);
+    assert.ok(ran(host).every(({ args }) => args[1] !== 'report'), `${view.name} runs no report as it starts`);
+  }
+  const panel = await loadPanel(OK, {}, { lifecycle: true });
+  panel.setCache(panelCache([queueItem('merge', 5)]));
+  await panel.started();
+  assert.deepEqual(panel.timers, [], 'the panel starts no timer');
+  assert.deepEqual(ran(panel), [queueCall('menus', '[]')], 'the panel runs only its read of the waiting menus as it starts');
+});
+
+// new behaviour: Refresh is never off for a running read; a press while one runs queues one more in that view, which
+// begins only once the running read ends, and the header says so at once; a view closed first starts no queued read.
+// Expectations from card #327's narrowed criterion 1, "the Refresh button stays clickable while that view's read runs,
+// and a press queues one follow-up read in that view however often it is pressed", and the plan's Design; the panel part
+// is carried from card #858.
+test('Refresh stays on during a read, shows it at once, and any number of presses queue exactly one more read in that view, which a view closed first never starts', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  for (const view of LIFECYCLE_VIEWS) {
+    let holding = false;
+    /** @type {PanelHost} */
+    let host;
+    const reads = heldReads((cache) => host.setCache(cache));
+    host = await loadPanel((program, args) => (holding ? reads.exec(program, args) : OK), view.props, { lifecycle: true });
+    host.setCache(readOfAge(1000));
+    await host.started();
+    const before = refreshesOf(host).length;
+    const begun = () => refreshesOf(host).length - before;
+
+    holding = true;
+    const idle = host.notified;
+    const presses = [host.click(refreshControl(host.render()))];
+    assert.equal(readHeader(host.render()).off, false, `${view.name}: Refresh stays on while the read its press began runs`);
+    assert.ok(host.notified > idle, `${view.name}: the press redraws the view at once`);
+    assert.equal(readHeader(host.render()).before[0], 'Reading', `${view.name}: the header says Reading at once`);
+    await reads.reached(1);
+
+    const running = host.notified;
+    presses.push(host.click(refreshControl(host.render())), host.click(refreshControl(host.render())));
+    assert.ok(host.notified > running, `${view.name}: a press during the read redraws the view`);
+    assert.equal(readHeader(host.render()).before[0], 'Reading, one more queued', `${view.name}: the header says one more read is queued`);
+    assert.equal(begun(), 1, `${view.name}: presses during a read begin no read while it runs`);
+
+    reads.release(1, readOfAge(0));
+    await nextTurn();
+    assert.equal(begun(), 2, `${view.name}: the queued read begins once the first ends`);
+    await reads.reached(2);
+    reads.release(2, readOfAge(0));
+    await Promise.all(presses);
+    assert.equal(begun(), 2, `${view.name}: three presses during one read queue exactly one more`);
+    assert.equal(readHeader(host.render()).off, false, `${view.name}: Refresh is on once the reads end`);
+    assert.deepEqual(host.timers, [], `${view.name} starts no timer`);
+
+    // A view closed while its read runs and one more is queued starts the queued read never.
+    /** @type {PanelHost} */
+    let closing;
+    const closingReads = heldReads((cache) => closing.setCache(cache));
+    let holdingClosing = false;
+    closing = await loadPanel((program, args) => (holdingClosing ? closingReads.exec(program, args) : OK), view.props, { lifecycle: true });
+    closing.setCache(readOfAge(1000));
+    await closing.started();
+    const opened = refreshesOf(closing).length;
+    holdingClosing = true;
+    const closingPresses = [closing.click(refreshControl(closing.render()))];
+    await closingReads.reached(1);
+    closingPresses.push(closing.click(refreshControl(closing.render())));
+    await closing.panel.close();
+    closingReads.release(1, readOfAge(0));
+    await Promise.all(closingPresses);
+    await nextTurn();
+    assert.equal(refreshesOf(closing).length - opened, 1, `${view.name}: a view closed with one read queued runs one refresh in all`);
+  }
+  const panel = await loadPanel(OK, {}, { lifecycle: true });
+  panel.setCache(panelCache([queueItem('merge', 5)]));
+  await panel.started();
+  assert.ok(!buttonsIn(panel.render()).some((button) => controlName(button) === 'Refresh' || iconPaths(button).includes(REFRESH_ICON)),
+    'the panel draws no Refresh control');
+});
+
+// new behaviour: a view closed after its read ended, while it loads that read's result, starts no read it queued.
+// Expectation from the plan's Design, "a closed view starts nothing further".
+test('a view closed while its read\'s result loads never starts the read it queued', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const merged = [{ sha: 'a'.repeat(40), at: localTime(12, 9, 5), subject: 'Merged one (#10)' }];
+  for (const view of LIFECYCLE_VIEWS) {
+    let holding = false;
+    /** @type {PanelHost} */
+    let host;
+    const reads = heldReads((cache) => host.setCache(cache));
+    host = await loadPanel((program, args) => (holding ? reads.exec(program, args) : OK), view.props, { lifecycle: true });
+    host.setCache(readOfAge(1000));
+    await host.started();
+    holding = true;
+    const presses = [host.click(refreshControl(host.render()))];
+    await reads.reached(1);
+    presses.push(host.click(refreshControl(host.render())));
+    assert.equal(readHeader(host.render()).before[0], 'Reading, one more queued', `${view.name}: one more read is queued`);
+    // The load of read 1's result waits at the cache gate, a thenable that records the load reached it.
+    let gateReached = false;
+    let openLoad = () => {};
+    host.cacheGate = { then: (resolve) => { gateReached = true; openLoad = () => resolve(undefined); } };
+    // Read 1 carries a merge, and saves one second after the opening cache, so a Board would read its report once the
+    // result loads.
+    reads.release(1, readOfAge(0, {
+      refreshedAt: new Date(Date.now() + 1000).toISOString(),
+      boards: [floorBoard('a', { cards: [floorCard(5, 'Ship it', 'In progress', { order: 1 })], merged })],
+    }));
+    for (let turns = 0; !gateReached; turns += 1) {
+      assert.ok(turns < 100, `${view.name}: read 1's result was never loaded`);
+      await nextTurn();
+    }
+    await host.panel.close();
+    const closed = ran(host);
+    host.cacheGate = null;
+    openLoad();
+    await Promise.all(presses);
+    await nextTurn();
+    assert.deepEqual(ran(host), closed, `${view.name}: the view closed during the load runs nothing more, its queued read and any merge report included`);
+  }
+});
+
+test('a view shows when it read as a clock time, with the date when that was not today', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 19, 15, 30).getTime() });
+  const read = (at) => ({ ...panelCache([queueItem('merge', 5)]), refreshedAt: new Date(at).toISOString() });
+  // The lines of text a tree draws, each with its spans joined.
+  const lines = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => node.kids.some((kid) => typeof kid === 'string'));
+  for (const view of LIFECYCLE_VIEWS) {
+    const host = await loadPanel(OK, view.props);
+    host.settingsValue = { font_family: 'Fira Code' };
+    host.setCache(read(new Date(2026, 10, 19, 14, 2).getTime()));
+    await host.panel.load();
+    const today = lines(host.render()).find((node) => flatText(node) === 'Read at 14:02');
+    assert.ok(today, `${view.name}: a read today shows its clock time: ${strings(host.render()).join(' | ')}`);
+    // new behaviour: the clock time is its own span, set in the monospace face Herdr names.
+    const clockSpan = [...walk(today)].map(([node]) => node).filter((node) => node.kids.length === 1 && node.kids[0] === '14:02');
+    assert.equal(clockSpan.length, 1, `${view.name}: the clock time is its own span`);
+    assert.deepEqual(called(clockSpan[0], 'font_family').at(-1), ['Fira Code'], `${view.name}: the clock time is set in the monospace face`);
+    host.setCache(read(new Date(2026, 10, 18, 14, 2).getTime()));
+    await host.panel.load();
+    assert.ok(lines(host.render()).some((node) => flatText(node) === 'Read 18 Nov, 14:02'), `${view.name}: an earlier day's read shows its date and time`);
+  }
+});
+
+// new behaviour
+test("every view's header carries the Decisions, Floor and Board tabs, the current one marked, and a tab opens its view in the one overlay", async () => {
+  const items = [inRepository('acme/api', 'merge', 1), inRepository('other/web', 'merge', 2)];
+  const boards = [floorBoard('other/web'), floorBoard('acme/api')];
+  const cache = { ...panelCache(items), boards };
+  const scenes = [
+    { name: 'Decisions', current: 'Decisions', props: { view: 'decisions' }, board: '/repos/acme/api' },
+    { name: 'the Floor', current: 'Floor', props: { view: 'floor' }, board: '/repos/other/web' },
+    { name: 'the Board', current: 'Board', props: { view: 'board', repository: '/repos/acme/api' }, board: '/repos/acme/api' },
+    { name: 'Settings', current: 'Settings', props: { view: 'settings' }, board: '/repos/other/web' },
+  ];
+  for (const scene of scenes) {
+    const host = await loadPanel(OK, scene.props);
+    host.setCache(cache);
+    await host.panel.load();
+    const tabs = tabsOf(host.render());
+    for (const [index, name] of VIEW_TABS.entries()) {
+      if (name === scene.current) {
+        assert.equal(tabs[index].click, null, `${scene.name}: the current tab, ${name}, takes no press`);
+        assert.ok(labelOf(tabs[index])?.endsWith('current view'), `${scene.name}: the current tab is marked: ${labelOf(tabs[index])}`);
+        continue;
+      }
+      host.overlays.length = 0;
+      await host.click(tabsOf(host.render())[index]);
+      const expected = name === 'Board' ? viewSpec('board', scene.board) : viewSpec(name.toLowerCase(), undefined);
+      assert.deepEqual(host.overlays, [expected], `${scene.name}: the ${name} tab opens ${name} in the one keyed overlay`);
+    }
+    assert.deepEqual(host.runs.filter(([run]) => SPACE_COMMANDS.includes(run)), [], `${scene.name}: a tab makes no space or tab`);
+  }
+
+  // A fixture with no read has no project for the Board to open, so its Board tab is off while the others stay on.
+  const unread = await loadPanel(OK, { view: 'decisions' });
+  unread.setCache(null);
+  await unread.panel.load();
+  const [decisions, floor, board] = tabsOf(unread.render());
+  assert.ok(isDisabled(board), 'the Board tab is off while no project has been read');
+  assert.ok(!isDisabled(floor), 'the Floor tab stays on');
+  assert.equal(decisions.click, null, 'the current tab takes no press');
+  await unread.click(board);
+  assert.deepEqual(unread.overlays, [], 'a press on the off Board tab opens nothing');
+});
+
+// new behaviour
+test("a view's Close is the x icon labelled Close overlay, with the tooltip Close (Esc)", async () => {
+  for (const view of LIFECYCLE_VIEWS) {
+    const host = await loadPanel(OK, { ...view.props, overlay: 'overlay-7' });
+    host.setCache(panelCache([queueItem('merge', 5)]));
+    await host.panel.load();
+    const tree = host.render();
+    const close = buttonsIn(tree).filter((button) => labelOf(button) === 'Close overlay');
+    assert.equal(close.length, 1, `${view.name}: one control is labelled Close overlay`);
+    assert.deepEqual([...walk(close[0])].map(([node]) => node).filter((node) => node.kind === 'svg').map((node) => node.path),
+      ['mods/workspace-chrome/x.svg'], `${view.name}: Close is the x icon`);
+    assert.equal(nameOf(close[0]), '', `${view.name}: Close shows no word`);
+    assert.equal(tooltipOf(close[0]), 'Close (Esc)', `${view.name}: Close carries the tooltip Close (Esc)`);
+  }
+});
+
+// new behaviour
+test('the Decisions progress fills in ansi2 and sets its counts in monospace', async () => {
+  const host = await loadPanel(OK, { view: 'decisions' });
+  host.settingsValue = { font_family: 'Fira Code' };
+  host.setCache(panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]));
+  await host.panel.load();
+  const tree = host.render();
+  const flat = (node) => (typeof node === 'string' ? node : node.kids.map(flat).join(''));
+  const label = [...walk(tree)].map(([node]) => node).find((node) => node.kids.some((kid) => typeof kid === 'string') && flat(node) === '2 waiting, 0 handled');
+  assert.ok(label, 'the label still reads "2 waiting, 0 handled"');
+  const indicators = nodesOf(tree, 'progress-indicator');
+  assert.equal(indicators.length, 1, 'one progress fill is drawn');
+  assert.equal(called(indicators[0], 'bg').at(-1)?.[0], 'ansi2', 'the fill is ansi2');
+  const counts = [...walk(label)].map(([node]) => node).filter((node) => node.kids.length === 1 && ['2', '0'].includes(node.kids[0])
+    && called(node, 'font_family').length > 0);
+  assert.deepEqual(counts.map((node) => node.kids[0]), ['2', '0'], 'the waiting and handled counts are their own spans');
+  for (const count of counts) assert.deepEqual(called(count, 'font_family').at(-1), ['Fira Code'], 'a count is set in the monospace face Herdr names');
+  // new behaviour: the Decisions tab's count is a header count too, so it is set in the monospace face.
+  const [decisionsTab] = tabsOf(tree);
+  const tabCount = [...walk(decisionsTab)].map(([node]) => node).filter((node) => node.kids.length === 1 && node.kids[0] === '2');
+  assert.equal(tabCount.length, 1, `the Decisions tab ends with its waiting count: ${flat(decisionsTab)}`);
+  assert.deepEqual(called(tabCount[0], 'font_family').at(-1), ['Fira Code'], "the Decisions tab's count is set in the monospace face Herdr names");
+});
+
+const ROUTE_ACTIONS = ['answer', 'drop', 'keep', 'park', 'pick'];
+
+// The progress label: the line of text, its counts' spans included, that reads "<n> waiting, <m> handled".
+const progressText = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => node.kids.some((kid) => typeof kid === 'string'))
+  .map(flatText).filter((line) => /^\d+ waiting, \d+ handled$/.test(line)).join();
+
+// The Decisions detail pane, which draws the selected card whole.
+const paneOf = (tree) => nodeWithId(tree, 'fabraik-queue-list');
+
+// Scope: items that are not `menu` items. A waiting menu offers its job's own choices, an approving one such as Yes, deliver
+// included, and its press runs `answer-menu`, which is no queue command of this test's list; the waiting-menu test below pins it.
+test('no control approves, pushes, merges or marks ready: every press runs a panel command, and only typed words answer', async () => {
+  const merge = ['Put aside', 'Send'];
+  const kinds = [
+    { why: 'a complete merge', item: queueItem('merge', 5), controls: merge },
+    { why: 'a merge missing its proof', item: queueItem('merge', 5, { decisionCard: undefined, missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }), controls: ['Put aside'] },
+    { why: 'an answerable question', item: queueItem('question', 6, { answerable: true }), controls: ['Send'] },
+    { why: 'a question waiting on another computer', item: queueItem('question', 7), controls: [] },
+    { why: 'a suggested card with a scope', item: queueItem('suggested', 8, { scope: 'Build the thing.' }), controls: ['Accept card', 'Reject'] },
+    { why: 'a suggested card without a scope', item: queueItem('suggested', 9), controls: ['Reject'] },
+    { why: 'a weekly retro', item: retroItem(), controls: ['Close retro', 'Make proposal 1 a card'] },
+    { why: 'a failure without a log', item: queueItem('failure', 13), controls: ['Dismiss'] },
+    { why: 'a usage-limit stop', item: queueItem('usage-limit', 11), controls: [] },
+  ];
+  // The owner's words, typed into each box so a send has words to carry; they stay free of the names scanned below.
+  const TYPED = 'Make the title shorter';
+  const hosts = [];
+  // A fresh scene of the item and a digest line, as the owner meets its controls: the Decisions card as drawn, each box
+  // typed into.
+  const reach = async (props, item) => {
+    const host = await loadPanel(OK, props);
+    hosts.push(host);
+    await reload(host, [item, digestEntry]);
+    for (const box of nodesOf(host.render(), 'input')) host.type(box, TYPED);
+    return host;
+  };
+  for (const [view, props] of [['the Decisions view', DECISIONS]]) {
+    const before = hosts.length;
+    for (const { why, item, controls } of kinds) {
+      const tree = (await reach(props, item)).render();
+      assert.deepEqual(itemButtons(tree, item.key).map(controlName).sort(), controls, `${why}: ${view} draws the panel's controls`);
+      // Every drawn button is pressed, each in a fresh scene, then the Undo the press left, if any.
+      for (const { elementId } of buttonsIn(tree)) {
+        const host = await reach(props, item);
+        const button = buttonsIn(host.render()).find((found) => found.elementId === elementId);
+        assert.ok(button, `${why}: ${view} draws ${elementId} again`);
+        await host.click(button);
+        const undo = buttonsIn(host.render()).find((found) => nameOf(found) === 'Undo');
+        if (undo) await host.click(undo);
+      }
+      // Enter in every drawn box is a press too, each in a fresh scene.
+      for (const index of nodesOf(tree, 'input').keys()) {
+        const host = await reach(props, item);
+        await host.task(() => host.emit(nodesOf(host.render(), 'input')[index], 'submit'));
+      }
+    }
+    // The positive control: the presses reached every command and answer the view offers.
+    const executed = hosts.slice(before).flatMap((host) => host.calls.map(([, args]) => args));
+    assert.deepEqual([...new Set(executed.filter((args) => args[1] === 'act').map((args) => args[3]))].sort(), ROUTE_ACTIONS, `${view}: its presses reached each answer`);
+    assert.ok(executed.some((args) => args[1] === 'clear-digest'), `${view}: its presses reached Clear`);
+    assert.ok(executed.some((args) => args[3] === 'answer' && args[5] === TYPED), `${view}: an answer carried the typed words`);
+  }
+
+  for (const host of hosts) {
+    for (const [program, args] of host.calls) {
+      assert.equal(program, 'node', 'every command is node');
+      assert.equal(args[0], `${HOME}/mods/fabraik-queue/queue.mjs`, 'every command runs queue.mjs');
+      assert.ok(QUEUE_COMMANDS.includes(args[1]), `queue.mjs ${args[1]} is a panel command`);
+      if (args[1] === 'act') assert.ok(ROUTE_ACTIONS.includes(args[3]), `act ${args[3]} is an action ROUTES answers`);
+      // The reply of an answer is the owner's words, not a name of the panel's.
+      const reply = args[1] === 'act' && args[3] === 'answer' ? 5 : -1;
+      args.forEach((arg, index) => {
+        if (index === reply) assert.equal(arg, TYPED, 'the reply is the typed words');
+        else assert.doesNotMatch(arg, /merge|push|ready|approve/i, `no argument names a merge, push, ready or approval: ${arg}`);
+      });
+    }
+    for (const [name] of host.runs) assert.ok(!SPACE_COMMANDS.includes(name), `a press runs no Herdr ${name}`);
+  }
+});
+
+// Scope: merge items, and so items that are not `menu` items. A deliver `menu` item draws a Yes, deliver button for the version its job asked about, as
+// the waiting-menu test below pins; a merge item itself still offers no Yes.
+test('every waiting merge offers one answer box with a send control and no Yes button in the Decisions view', async () => {
+  const reason = 'check; beyond-card';
+  const merges = [
+    // A cache an older collector wrote may still mark a merge Yes open; no button comes of it.
+    { why: 'a merge an older collector marked Yes open', item: queueItem('merge', 8, { yes: 'open' }), who: CARRY_LINE },
+    { why: 'a merge holding reasons', item: queueItem('merge', 5, { reason }), reason, who: CARRY_LINE },
+    { why: 'a merge holding none', item: queueItem('merge', 6), who: CARRY_LINE },
+    { why: 'a merge missing its proof', item: queueItem('merge', 7, { decisionCard: undefined, missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }), nothing: UNREAD_VERSION_LINE },
+  ];
+  const noYesButton = (tree) => buttonsIn(tree).every((button) => nameOf(button) !== 'Yes' && !labelOf(button)?.startsWith('Yes to card'));
+
+  for (const { why, item, reason: held, who, nothing } of merges) {
+    const decisions = await decisionsScene(panelCache([item]));
+    for (const [view, host, tree, names] of [
+      ['the Decisions view', decisions, decisions.render(), (found) => itemButtons(found, item.key).map((button) => labelOf(button) ?? nameOf(button)).sort()],
+    ]) {
+      assert.ok(noYesButton(tree), `${why}, ${view}: no Yes button`);
+      assert.ok(!strings(tree).some((line) => line.startsWith('Yes approves') || line.startsWith('Your yes and any change')), `${why}, ${view}: no line promises a press approves`);
+      if (held !== undefined) {
+        const text = textOf(tree);
+        assert.ok(strings(tree).includes(held) && text.indexOf(held) < text.indexOf('Ship it.'), `${why}, ${view}: the reasons open the detail, above the decision card`);
+      }
+      if (nothing !== undefined) {
+        assert.deepEqual(names(tree), ['Put aside'], `${why}, ${view}: only Put aside`);
+        assert.deepEqual(nodesOf(tree, 'input'), [], `${why}, ${view}: no box`);
+        assert.ok(strings(tree).includes(nothing), `${why}, ${view}: it says to answer in the coordinator chat`);
+        continue;
+      }
+      assert.deepEqual(names(tree), ['Put aside', sendName(item.card)], `${why}, ${view}: one send control beside Put aside`);
+      assert.deepEqual(nodesOf(tree, 'input').map((box) => box.state.placeholder), [MERGE_PLACEHOLDER], `${why}, ${view}: one answer box`);
+      assert.ok(strings(tree).includes(who), `${why}, ${view}: the line says the coordinator chat carries the answer`);
+      assert.deepEqual([nameOf(named(tree, sendName(item.card))), iconPaths(named(tree, sendName(item.card)))], ['Send', []], `${why}, ${view}: the send control is the word Send`);
+      assert.ok(isDisabled(named(tree, sendName(item.card))), `${why}, ${view}: the send control is off while the box is empty`);
+      host.type(nodesOf(tree, 'input')[0], 'yes');
+      await host.task(() => host.emit(nodesOf(host.render(), 'input')[0], 'submit'));
+      assert.deepEqual(ran(host), [queueCall('act', item.key, 'answer', item.version, 'yes')], `${why}, ${view}: Enter sends the answer`);
+      const receipt = strings(host.render());
+      assert.ok(receipt.includes(RELAYED) && !receipt.includes(who), `${why}, ${view}: the receipt says the answer went to the coordinator chat`);
+    }
+  }
+});
+
+test('a waiting menu shows each choice as a button beside its answer box, and a multi-question ask sends one question-keyed answer', async () => {
+  const askId = (n) => n.toString(16).padStart(32, '0');
+  const deliverQuestion = {
+    question: 'Deliver card 5 now?', header: 'Deliver', multiSelect: false,
+    options: [{ label: 'Yes, deliver', description: 'Merge it' }, { label: 'No, put aside', description: 'Hold it' }],
+  };
+  const colour = { question: 'Which colour do you pick?', header: 'Colour', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] };
+  const letters = { question: 'Which letters go in?', header: 'Letters', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] };
+  // Shaped as queue.mjs lists a hook's ask: the card is the string the job's mark holds, beside its repository.
+  const menu = (n, card, terminalName, questions) => ({
+    category: 'menu', key: `menu:${terminalName}/${askId(n)}`, terminal: terminalName, askId: askId(n), card: String(card), repository: '/repos/a',
+    kind: 'question', toolName: 'AskUserQuestion', askedAt: 1_795_000_000_000, questions, answerable: true,
+  });
+  // The job asked about the version its merge shows, which is what draws Yes, deliver and the answer box.
+  const deliver = { ...menu(1, 5, 't1', [deliverQuestion]), version: DELIVER_VERSION };
+  const merge = queueItem('merge', 5, { ...DELIVER_VERSION });
+  const several = menu(2, 6, 't2', [colour, letters]);
+  const answerCalls = (host) => ran(host).filter(({ args }) => args[1] === 'answer-menu');
+  const record = (id, answers) => ({ format: 1, askId: id, by: 'panel', answers });
+  const solid = (button) => called(button, 'bg').some(([role]) => role === 'solid');
+
+  // A deliver item: its chip, the decision card of its merge, each choice a button with the approving one solid, one answer box.
+  const host = await itemScene([merge, deliver]);
+  await selectCard(host, deliver.key);
+  const tree = host.render();
+  const choices = itemButtons(tree, deliver.key);
+  assert.deepEqual(choices.map(controlName).sort(), ['No, put aside', 'Send', 'Yes, deliver']);
+  assert.deepEqual(choices.map(labelOf).filter((label) => label?.endsWith('for card 5')).sort(), ['No, put aside for card 5', sendName(5), 'Yes, deliver for card 5']);
+  assert.ok(solid(named(tree, 'Yes, deliver for card 5')), 'the approving choice is the one solid button');
+  assert.ok(!solid(named(tree, 'No, put aside for card 5')), 'the other choice is outlined');
+  assert.deepEqual(nodesOf(tree, 'input').map((box) => box.state.placeholder), ['Or type your own answer'], 'one answer box beside the buttons');
+  assert.ok(textOf(tree).includes('Ship it.'), 'the item shows the merge its card holds, decision card included');
+
+  // Put aside on a deliver item sends the declining choice, which is what deletes the job's note; it never just hides the item.
+  await host.click(named(tree, 'No, put aside for card 5'));
+  assert.deepEqual(answerCalls(host), [queueCall('answer-menu', 't1', askId(1), '--answer', JSON.stringify(record(askId(1), { [deliverQuestion.question]: { choices: ['No, put aside'] } })))]);
+  assert.ok(strings(host.render()).includes('Sent; waiting for the job to take it'), 'a sent answer says it waits for the job');
+
+  // Typed words are the answer, as a text beside no choice.
+  const typed = await itemScene([merge, deliver]);
+  await selectCard(typed, deliver.key);
+  typed.type(nodesOf(typed.render(), 'input')[0], 'not yet');
+  await typed.click(named(typed.render(), sendName(5)));
+  assert.deepEqual(answerCalls(typed).map(({ args }) => JSON.parse(args[5])), [record(askId(1), { [deliverQuestion.question]: { text: 'not yet' } })]);
+
+  // Two questions, the second multi-select: toggles and a box for each, one Send answers, off until every question is answered.
+  const group = await itemScene([several]);
+  let shown = group.render();
+  assert.deepEqual(nodesOf(shown, 'toggle').map(labelOf), ['Red', 'Blue', 'A', 'B', 'C'].map((label) => `${label} for card 6`));
+  assert.deepEqual(nodesOf(shown, 'input').map(labelOf), ['Other answer to Colour', 'Other answer to Letters']);
+  assert.deepEqual(nodesOf(shown, 'input').map((box) => box.state.placeholder), ['Or type your own answer', 'Or type your own answer']);
+  assert.ok(isDisabled(named(shown, 'Send answers')), 'Send answers is off while no question is answered');
+  const toggle = (label) => nodesOf(group.render(), 'toggle').find((found) => labelOf(found) === `${label} for card 6`);
+  const press = (label, on) => group.task((cx) => called(toggle(label), 'on_change').at(-1)[0](on, cx));
+  await press('Blue', true);
+  await press('A', true);
+  await press('C', true);
+  shown = group.render();
+  assert.ok(called(toggle('Blue'), 'pressed').at(-1)[0] && !called(toggle('Red'), 'pressed').at(-1)[0], 'a picked choice reads as pressed');
+  assert.ok(!isDisabled(named(shown, 'Send answers')), 'Send answers is on once every question has a choice');
+  group.type(nodesOf(shown, 'input')[1], 'also D');
+  await group.click(named(group.render(), 'Send answers'));
+  const sent = answerCalls(group);
+  assert.equal(sent.length, 1, 'one send for both questions');
+  assert.deepEqual(sent[0].args.slice(0, 5), [`${HOME}/mods/fabraik-queue/queue.mjs`, 'answer-menu', 't2', askId(2), '--answer']);
+  assert.deepEqual(JSON.parse(sent[0].args[5]), record(askId(2), { [colour.question]: { choices: ['Blue'] }, [letters.question]: { choices: ['A', 'C'], text: 'also D' } }),
+    'one answer covers every question, each keyed by its text');
+  assert.ok(ran(group).every(({ program, args }) => program === 'node' && args[0] === `${HOME}/mods/fabraik-queue/queue.mjs`), 'only queue.mjs runs');
+});
+
+test('a Decisions card shows when its agent asked it, as a clock time, with the date when that was not today', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 19, 15, 30).getTime() });
+  const today = waitingMenu(1, { askedAt: new Date(2026, 10, 19, 14, 2).getTime() });
+  const earlier = waitingMenu(2, { askedAt: new Date(2026, 10, 18, 14, 2).getTime() });
+  const tree = (await decisionsScene(panelCache([today, earlier]))).render();
+  const drawn = strings(tree);
+  // The wait time is on each card's rail row, its clock time a monospace span.
+  const todays = flatText(railRowOf(tree, today.key));
+  const earliers = flatText(railRowOf(tree, earlier.key));
+  assert.ok(drawn.includes('card 5'), `a waiting menu draws its card: ${drawn.join(' | ')}`);
+  assert.ok(todays.includes('waiting since 14:02'), `a menu asked today shows its clock time: ${todays}`);
+  assert.ok(!todays.includes('waiting since 18 Nov, 14:02'), `a menu asked today shows no date: ${todays}`);
+  assert.ok(earliers.includes('waiting since 18 Nov, 14:02'), `a menu asked on another day shows its date and time: ${earliers}`);
+  assert.ok(!earliers.includes('waiting since 14:02'), `a menu asked on another day shows its date: ${earliers}`);
+});
+
+test('a Decisions card that no agent ask times says its wait time is not recorded', async () => {
+  const items = [queueItem('merge', 5), queueItem('question', 6), queueItem('usage-limit', 11), queueItem('suggested', 8), queueItem('failure', 10)];
+  // Each card in turn, as the detail pane draws it once selected.
+  const host = await decisionsScene(panelCache(items));
+  const drawn = [];
+  for (const item of items) {
+    await selectCard(host, item.key);
+    drawn.push(...strings(paneOf(host.render())));
+  }
+  assert.equal(drawn.filter((line) => line === ', wait time not recorded').length, 5, `each of the five cards says so: ${drawn.join(' | ')}`);
+  assert.ok(!drawn.some((line) => line.startsWith(', waiting since')), 'no card claims a time it does not have');
+});
+
+test('a waiting menu whose ask time is not a past time says its wait time is unreadable and still draws its card', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 19, 15, 30).getTime() });
+  const asked = ['abc', null, undefined, Date.now() + 60000, -1e20];
+  const menus = asked.map((askedAt, i) => waitingMenu(i + 1, { askedAt }));
+  // Each menu in turn, as the detail pane draws it once selected.
+  const host = await decisionsScene(panelCache(menus));
+  const drawn = [];
+  for (const menu of menus) {
+    await selectCard(host, menu.key);
+    drawn.push(...strings(paneOf(host.render())));
+  }
+  assert.equal(drawn.filter((line) => line === ', wait time unreadable').length, 5, `each menu says its wait time is unreadable: ${drawn.join(' | ')}`);
+  assert.equal(drawn.filter((line) => line === 'Deliver').length, 5, `each menu still draws its title: ${drawn.join(' | ')}`);
+  assert.ok(!drawn.some((line) => line.includes('cannot be read')), 'nothing is drawn as a problem line');
+});
+
+test("a deliver menu shows the decision card of the merge of its own repository and numeric card, or says why it shows none", async () => {
+  const mergeA = queueItem('merge', 5, { decisionCard: 'Ship card 5 of a.' });
+  const mergeB = inRepository('b', 'merge', 5, { decisionCard: 'Ship card 5 of b.' });
+  const menuB = waitingMenu(1, { repository: '/repos/b' });
+
+  // The merge of the menu's own repository and numeric card, never one of another repository with the same number.
+  const host = await itemScene([mergeA, mergeB, menuB]);
+  await selectCard(host, menuB.key);
+  assert.deepEqual(decisionCards(cardOf(host.render(), menuB.key)), ['Ship card 5 of b.'], 'the deliver menu shows its own merge');
+  const elsewhere = await itemScene([mergeA, menuB]);
+  await selectCard(elsewhere, menuB.key);
+  const alone = cardOf(elsewhere.render(), menuB.key);
+  assert.deepEqual(decisionCards(alone), [], 'a merge of another repository with the same card is never shown');
+
+  // An ask whose repository was not read shows no decision card and says why.
+  const UNREAD = 'fatal: not a repository';
+  const unreadMenu = waitingMenu(2, { repository: undefined, repositoryUnread: UNREAD });
+  const unplaced = await itemScene([mergeA, unreadMenu]);
+  await selectCard(unplaced, unreadMenu.key);
+  const blind = cardOf(unplaced.render(), unreadMenu.key);
+  assert.deepEqual(decisionCards(blind), [], 'an ask without its repository shows no decision card');
+  assert.ok(textOf(blind).includes(UNREAD), `it says why no decision card is shown: ${strings(blind).join(' | ')}`);
+});
+
+test('a merge whose repository and card have a waiting menu draws no answer box and no Put aside, so the menu is the one place to answer', async () => {
+  const mergeA = queueItem('merge', 5);
+  const mergeB = inRepository('b', 'merge', 5);
+  const menuB = waitingMenu(1, { repository: '/repos/b' });
+  const decisions = (await decisionsScene(panelCache([mergeA, mergeB, menuB]))).render();
+  assert.deepEqual(itemButtons(decisions, mergeB.key), [], 'the Decisions view draws no control for the merge of the waiting menu');
+  assert.deepEqual(itemButtons(decisions, mergeA.key).map(controlName).sort(), ['Put aside', 'Send'], 'the other merge keeps its controls there');
+});
+
+test('the Decisions view counts and lists waiting menus', async () => {
+  const menu = waitingMenu(3, { card: '9' });
+  const decisions = (await decisionsScene(panelCache([menu, queueItem('failure', 10)]))).render();
+  const lines = strings(decisions);
+  assert.equal(progressText(decisions), '2 waiting, 0 handled', `the Decisions header counts the menu: ${lines.join(' | ')}`);
+  assert.ok(!lines.some((line) => line.startsWith('Nothing') && line.includes('waiting on you')), 'the Decisions view does not say nothing waits');
+  assert.equal(flatText(dockRowOf(decisions, 'a').kids.at(-1)), '2 need you', `the project's tile counts the menu: ${lines.join(' | ')}`);
+  assert.ok(itemButtons(decisions, menu.key).some((button) => labelOf(button) === 'No, put aside for card 9'), 'the Decisions view lists the menu, answerable');
+});
+
+const FORM_MENUS = [
+  { item: waitingMenu(4, { card: '6', questions: [SINGLE_QUESTION, MULTI_QUESTION] }), card: 6, multiple: 1 },
+  { item: waitingMenu(5, { card: '7', questions: [SINGLE_QUESTION] }), card: 7, multiple: 0 },
+  { item: waitingMenu(6, { card: '8', questions: [MULTI_QUESTION] }), card: 8, multiple: 1 },
+  { item: waitingMenu(1, { version: DELIVER_VERSION }), card: 5, multiple: 0, beside: [queueItem('merge', 5, { ...DELIVER_VERSION })] },
+];
+
+test('a multi-select question says in words that more than one choice may be picked', async () => {
+  for (const { item, card, multiple, beside = [] } of FORM_MENUS) {
+    const lines = strings(cardOf((await selectedScene([...beside, item], item.key)).render(), item.key));
+    assert.equal(lines.filter((line) => /more than one/i.test(line)).length, multiple, `card ${card}: one line for each multi-select question: ${lines.join(' | ')}`);
+  }
+});
+
+test('every answer box of a waiting menu shows its name as a visible label', async () => {
+  for (const { item, card, beside = [] } of FORM_MENUS) {
+    const tree = cardOf((await selectedScene([...beside, item], item.key)).render(), item.key);
+    const lines = strings(tree);
+    const boxes = nodesOf(tree, 'input');
+    assert.ok(boxes.length > 0, `card ${card} draws an answer box`);
+    for (const box of boxes) assert.ok(lines.includes(labelOf(box)), `card ${card}: the box named ${labelOf(box)} shows that name: ${lines.join(' | ')}`);
+  }
+});
+
+test('a permission menu offers Allow once only where the panel shows its call whole, and says so where it does not', async () => {
+  const permission = (n, fields) => waitingMenu(n, { card: '7', kind: 'permission', questions: undefined, ...fields });
+  const shown = permission(7, { toolName: 'Bash', input: 'npm test', whole: true });
+  const notWhole = [
+    { why: 'a Write call', item: permission(8, { toolName: 'Write', input: '/jobs/job-857/notes.txt', whole: false }) },
+    { why: 'a command that looks like it holds a credential', item: permission(9, { input: 'Not shown here: it looks like it holds a credential', toolName: 'Bash', whole: false }) },
+    { why: 'an ask that records no whole flag', item: permission(10, { toolName: 'Bash', input: 'npm test', whole: undefined }) },
+  ];
+  const choices = (tree, item) => itemButtons(tree, item.key).map(controlName).filter((name) => name !== 'Send').sort();
+  const wholeLines = (tree) => strings(tree).filter((line) => /\bwhole\b/i.test(line));
+
+  const open = cardOf((await selectedScene([shown], shown.key)).render(), shown.key);
+  assert.deepEqual(choices(open, shown), ['Allow once', 'Deny'], 'a call shown whole offers Allow once');
+  assert.deepEqual(wholeLines(open), [], 'a call shown whole needs no line about it');
+  for (const { why, item } of notWhole) {
+    const tree = cardOf((await selectedScene([item], item.key)).render(), item.key);
+    assert.deepEqual(choices(tree, item), ['Deny'], `${why}: Deny and no Allow once`);
+    assert.equal(wholeLines(tree).length, 1, `${why}: one line says the call is not shown whole: ${strings(tree).join(' | ')}`);
+  }
+});
+
+const SHIP_QUESTION = { question: 'Ship it?', header: 'Ship it', multiSelect: false, options: [{ label: 'No, put aside' }, { label: 'Fix the title first' }, { label: 'Yes, deliver' }] };
+
+// A deliver menu's Yes merges the version the owner sees, so it is drawn only where the version the job asked about, its
+// head and identity, is the version of the merge whose decision card the menu shows. Anywhere else a menu with one
+// question offers its other choices and says why, and a menu with several questions has no answer control. The expected
+// controls and lines are the approved plan's version repair.
+test('a deliver menu offers Yes, deliver only where the version its job asked about is the version of the decision card it shows', async () => {
+  const merge = queueItem('merge', 5, { ...DELIVER_VERSION });
+  const choices = (tree, item) => itemButtons(tree, item.key).map(controlName).sort();
+  const versionLines = (tree) => strings(tree).filter((line) => /\bversion\b/i.test(line));
+
+  const matching = waitingMenu(1, { version: DELIVER_VERSION });
+  const open = cardOf((await selectedScene([merge, matching], matching.key)).render(), matching.key);
+  assert.deepEqual(choices(open, matching), ['No, put aside', 'Send', 'Yes, deliver'], 'the version asked about is shown: Yes, deliver beside the answer box');
+  assert.equal(nodesOf(open, 'input').length, 1, 'one answer box');
+  assert.deepEqual(versionLines(open), [], 'a matching version needs no line about it');
+
+  const VERSION_UNREAD = 'fatal: ambiguous argument HEAD';
+  const notAskedAbout = (line) => /not the version the job asked about/i.test(line);
+  const refused = [
+    { why: 'another head, in the Ship it layout', item: waitingMenu(2, { questions: [SHIP_QUESTION], version: { ...DELIVER_VERSION, head: '3'.repeat(40) } }), says: notAskedAbout,
+      offers: ['Fix the title first', 'No, put aside'] },
+    { why: 'another identity', item: waitingMenu(3, { version: { ...DELIVER_VERSION, identity: '4'.repeat(40) } }), says: notAskedAbout },
+    { why: 'a version the job could not read', item: waitingMenu(4, { versionUnread: VERSION_UNREAD }),
+      says: (line) => /\bversion\b/i.test(line) && line.includes(VERSION_UNREAD) },
+    { why: 'an ask that records no version, beside a merge that carries none', item: waitingMenu(5), beside: [queueItem('merge', 5)] },
+    { why: 'no merge of its repository and card', item: waitingMenu(6, { version: DELIVER_VERSION, repository: '/repos/b' }) },
+  ];
+  for (const { why, item, says, offers = ['No, put aside'], beside = [merge] } of refused) {
+    const tree = cardOf((await selectedScene([...beside, item], item.key)).render(), item.key);
+    assert.deepEqual(choices(tree, item), offers, `${why}: ${offers.join(', ')} only`);
+    assert.deepEqual(nodesOf(tree, 'input'), [], `${why}: no answer box`);
+    if (says) assert.equal(strings(tree).filter(says).length, 1, `${why}: one line says why: ${strings(tree).join(' | ')}`);
+  }
+
+  const ship = waitingMenu(7, { questions: [SHIP_QUESTION], version: DELIVER_VERSION });
+  const shipOpen = cardOf((await selectedScene([merge, ship], ship.key)).render(), ship.key);
+  assert.deepEqual(choices(shipOpen, ship), ['Fix the title first', 'No, put aside', 'Send', 'Yes, deliver'], 'the Ship it layout at the version asked about: Yes, deliver beside the answer box');
+  assert.equal(nodesOf(shipOpen, 'input').length, 1, 'the Ship it layout draws one answer box');
+
+  const two = waitingMenu(8, { questions: [COLOUR_QUESTION, SHIP_QUESTION], version: { ...DELIVER_VERSION, head: '3'.repeat(40) } });
+  const twoTree = (await selectedScene([merge, two], two.key)).render();
+  assert.deepEqual(itemButtons(twoTree, two.key).map(controlName), [], 'two questions at another head: no answer control');
+  assert.deepEqual(nodesOf(twoTree, 'input'), [], 'two questions at another head: no answer box');
+  assert.equal(strings(twoTree).filter(notAskedAbout).length, 1, `two questions at another head: one line says why: ${strings(twoTree).join(' | ')}`);
+});
+
+// The hook records a deliver ask's version only for a menu with one single-select question offering Yes, deliver; any other
+// menu offering it carries the hook's cause as versionUnread, so the panel offers no yes there and says it could not read
+// the version, whatever the layout.
+test('a deliver menu the hook could not record offers no yes and says why', async () => {
+  const CAUSE = 'the menu must hold exactly one single-choice question offering "Yes, deliver"';
+  const merge = queueItem('merge', 5, { ...DELIVER_VERSION });
+  const unreadLines = (tree) => strings(tree).filter((line) => line === `The job could not read the version it asked about: ${CAUSE}`);
+  const offersNothing = (tree, item, why) => {
+    assert.deepEqual(itemButtons(tree, item.key).map(controlName), [], `${why}: no button, so no Yes, deliver and no send`);
+    assert.deepEqual(nodesOf(tree, 'toggle').map(labelOf), [], `${why}: no toggle`);
+    assert.deepEqual(nodesOf(tree, 'input'), [], `${why}: no answer box`);
+    assert.equal(unreadLines(tree).length, 1, `${why}: one line says why: ${strings(tree).join(' | ')}`);
+  };
+  const MULTI_DELIVER = { ...DELIVER_QUESTION, multiSelect: true };
+
+  const two = waitingMenu(1, { questions: [DELIVER_QUESTION, { ...DELIVER_QUESTION, question: 'Really ship it?' }], versionUnread: CAUSE });
+  offersNothing((await selectedScene([merge, two], two.key)).render(), two, 'two questions offering Yes, deliver');
+
+  const multi = waitingMenu(2, { questions: [MULTI_DELIVER], versionUnread: CAUSE });
+  offersNothing((await selectedScene([merge, multi], multi.key)).render(), multi, 'a multi-select question offering Yes, deliver');
+});
+
+const QUEUE_FOLDER = `${HOME}/fabraik-queue`;
+
+test('a blocked session is a Needs you card on the next render, with its waiting menu, and leaves it once it works', async () => {
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: false });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+  let tree = host.render();
+  // The plan's Visual direction: the header's hero is the count, and the tool name is an anchor apart from the command.
+  assert.ok(strings(tree).includes('1 need you'), `the header counts who needs you: ${strings(tree).join(' | ')}`);
+  const card = cardOf(tree, ask.key);
+  assert.ok(['Claude Code', 'project1, job 1'].every((line) => strings(card).includes(line)), `the card names its program, project and tab: ${strings(card).join(' | ')}`);
+  assert.ok(['Bash', 'npm test'].every((line) => strings(card).includes(line)), 'the permission ask shows its tool and command');
+  assert.equal(strings(card).filter((line) => /\bwhole\b/i.test(line)).length, 1, 'and one line says the call is not shown whole');
+  assert.deepEqual(itemButtons(card, ask.key).map(controlName).sort(), ['Deny', sendName(7)], 'its answers are the menu\'s');
+  const runningRow = new Map(walk(tree)).get(nodeWithId(tree, 'fabraik-queue-go-t2'));
+  assert.ok(strings(tree).includes('Running') && ['project2, job 2', 'Claude Code'].every((line) => strings(runningRow).includes(line)),
+    `the working session is a Running line: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2'], "Herdr's next and previous agent follow the drawn order");
+
+  host.agentList = [herdrAgent('t1', 'working', 1), herdrAgent('t2', 'working', 2)];
+  tree = host.render();
+  assert.deepEqual(itemButtons(tree, ask.key), [], 'no card once the session works');
+  assert.ok(strings(tree).includes('Nobody needs you. 2 running.'), `the empty state counts the running sessions: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(host.timers, [], 'the inbox starts no timer');
+  assert.ok(commandsRun(host).every((command) => command === 'menus'), `the inbox runs only menus: ${commandsRun(host).join(' ')}`);
+});
+
+test('an answer from the inbox runs answer-menu and then reads the waiting menus again, never a refresh', async () => {
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  await host.click(buttonOf(host.render(), ask.key, 'Allow once'));
+  assert.deepEqual(commandsRun(host), ['menus', 'answer-menu', 'menus'], 'the answer is sent, then the menus are read again');
+  assert.deepEqual(ran(host)[1].args.slice(1, 4), ['answer-menu', 't1', ask.askId], 'the answer names its terminal and ask');
+  assert.deepEqual(itemButtons(host.render(), ask.key), [], 'the sent ask offers no answer again');
+});
+
+// new behaviour: an answered ask is Handled, not Needs you (owner decision 1: it leaves the count and Herdr's order). The Handled
+// count is asserted inside the Handled heading's own row, a tightened existing assertion that passed before.
+test("an answered inbox ask leaves Needs you for Handled, and Herdr's order leaves it", async () => {
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+  assert.ok(strings(host.render()).includes('1 need you'), 'before the answer, the ask needs the owner');
+  await host.click(buttonOf(host.render(), ask.key, 'Allow once'));
+  const tree = host.render();
+  const drawn = strings(tree);
+  assert.ok(!drawn.includes('1 need you'), `the answered ask is no longer counted: ${drawn.join(' | ')}`);
+  assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, 'no Needs you card for the answered session');
+  const heading = new Map(walk(tree)).get(pathTo(tree, 'Handled').at(-1));
+  assert.deepEqual(strings(heading), ['Handled', '1'], `the Handled heading holds its count of the answered ask: ${drawn.join(' | ')}`);
+  assert.ok(drawn.includes('Sent; waiting for the job to take it'), 'its receipt is drawn');
+  assert.ok(drawn.includes('No Undo: the job may already have acted, so correct it in its tab'), 'with the reason it has no Undo');
+  assert.deepEqual(host.agentOrders.at(-1), ['t2'], "Herdr's next and previous agent leave the answered session out");
+});
+
+// new behaviour / regression: one unreadable ask is one problem line on its own card or Handled row, never a throw out of render(),
+// as at the job base, where every read of an ask ran inside the card's own guard. A menu item with kind 'question' whose question has no
+// options passes the panel's own item check, so it reaches the card.
+const MALFORMED_QUESTION = { card: '7', questions: [{ question: 'Which one?', header: 'Pick', multiSelect: false }] };
+const problemLinesOf = (tree) => strings(tree).filter((line) => line.startsWith('card 7 cannot be read: '));
+
+test('a malformed question in Needs you is one problem line and a valid sibling card still draws', async () => {
+  const bad = waitingMenu(1, MALFORMED_QUESTION);
+  const good = waitingMenu(2, { card: '8', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2)], printed: () => ({ items: [bad, good], problems: [] }) });
+  let tree;
+  assert.doesNotThrow(() => { tree = host.render(); }, 'one malformed ask does not stop the Inbox rendering');
+  assert.equal(problemLinesOf(tree).length, 1, `the bad card draws one problem line: ${strings(tree).join(' | ')}`);
+  assert.ok(buttonOf(tree, good.key, 'Allow once'), "the valid sibling's Allow control is drawn");
+});
+
+test('a malformed answered question in Handled is one problem line and the Running rows still draw', async () => {
+  // An answered ask is not a draft, so its missing `questions` reaches the Handled row's title read, as at the base.
+  const bad = waitingMenu(1, { card: '7', questions: undefined, delivery: 'sent', answerable: false });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [bad], problems: [] }) });
+  let tree;
+  assert.doesNotThrow(() => { tree = host.render(); }, 'one malformed answered ask does not stop the Inbox rendering');
+  assert.equal(problemLinesOf(tree).length, 1, `the answered ask draws one problem line: ${strings(tree).join(' | ')}`);
+  assert.ok(strings(tree).includes('Running') && nodeWithId(tree, 'fabraik-queue-go-t2'), 'the Running rows still draw');
+});
+
+// The nodes below `node` that are neither text nor an element: Herdr's child API takes text or an element, never a bare object.
+const undrawableKids = (node) => node.kids.flatMap((kid) => (typeof kid === 'string' ? [] : typeof kid.kind === 'string' ? undrawableKids(kid) : [kid]));
+
+test('a cached merge whose title is not text draws no title and keeps the deliver controls', async () => {
+  const deliver = waitingMenu(1, { version: DELIVER_VERSION });
+  const cache = panelCache([queueItem('merge', 5, { ...DELIVER_VERSION, title: {} })]);
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [deliver], problems: [] }), cache });
+  const tree = host.render();
+  assert.deepEqual(undrawableKids(tree), [], 'no object is drawn as a title or anything else');
+  assert.ok(itemButtons(cardOf(tree, deliver.key), deliver.key).length > 0, 'the card keeps its controls');
+});
+
+test('an option description that is not text is not drawn and the tile and answer box stay', async () => {
+  const question = { ...COLOUR_QUESTION, options: [{ label: 'Red', description: {} }, { label: 'Blue' }] };
+  const ask = waitingMenu(1, { card: '7', questions: [question] });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  const tree = host.render();
+  assert.deepEqual(undrawableKids(tree), [], 'no description object is drawn');
+  assert.ok(strings(tree).includes('Red') && strings(tree).includes('Blue'), 'both tiles keep their labels');
+  assert.equal(nodesOf(tree, 'input').length, 1, 'the answer box stays');
+});
+
+// new behaviour: an ask the queue already holds as queued or sent, never answered in this panel, is Handled (owner decision 1).
+test('an ask the queue already holds as queued or sent is Handled, not Needs you', async () => {
+  for (const [delivery, receipt] of [['queued', 'Sent; waiting for the job to take it'], ['sent', 'Sent; waiting for the job to take it']]) {
+    const ask = waitingMenu(1, { card: '7', delivery, answerable: false });
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+    const tree = host.render();
+    const drawn = strings(tree);
+    assert.ok(!drawn.includes('1 need you'), `${delivery}: the ask is not counted: ${drawn.join(' | ')}`);
+    assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, `${delivery}: no Needs you card`);
+    assert.ok(drawn.includes('Handled') && drawn.includes(receipt), `${delivery}: Handled holds its receipt: ${drawn.join(' | ')}`);
+    assert.deepEqual(host.agentOrders.at(-1), ['t2'], `${delivery}: Herdr's order leaves the session out`);
+  }
+});
+
+// new behaviour: a dismissed undelivered handoff is Handled with Undo, and Undo returns it to Needs you.
+test('a dismissed undelivered handoff is a Handled row with Undo, and Undo returns it to Needs you', async () => {
+  const ask = waitingMenu(1, { card: '7', delivery: 'undelivered', answerable: false, cause: 'the job did not read it', words: 'yes please' });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+  let tree = host.render();
+  assert.ok(strings(tree).includes('1 need you'), 'the undelivered handoff needs the owner');
+  assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2']);
+  await host.click(buttonOf(tree, ask.key, 'Dismiss'));
+  tree = host.render();
+  assert.ok(!strings(tree).includes('1 need you'), `the dismissed handoff is no longer counted: ${strings(tree).join(' | ')}`);
+  assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, 'no Needs you card for the dismissed handoff');
+  assert.ok(strings(tree).includes('Handled') && strings(tree).includes('Dismissed'), `a Handled row holds its receipt: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(itemNames(tree, ask.key), ['Undo'], 'the Handled row offers Undo');
+  assert.deepEqual(host.agentOrders.at(-1), ['t2'], "Herdr's order omits the dismissed handoff");
+  await host.click(buttonOf(tree, ask.key, 'Undo'));
+  tree = host.render();
+  assert.ok(strings(tree).includes('1 need you'), 'Undo returns it to Needs you');
+  assert.ok(buttonOf(tree, ask.key, 'Dismiss'), 'with its Dismiss control');
+  assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2'], "and to Herdr's order");
+});
+
+// The Needs you card of the session at `address`: the nearest element above its Open control that holds the card.
+function needsCardAt(tree, address) {
+  const parents = new Map(walk(tree));
+  let node = nodeWithId(tree, `fabraik-queue-go-${address}`);
+  assert.ok(node, `the Open control of ${address} is drawn`);
+  while (node !== undefined && called(node, 'overflow_hidden').length === 0) node = parents.get(node);
+  assert.ok(node, `the card of ${address} is drawn`);
+  return node;
+}
+
+// new behaviour: each kind's bar and pill take the locked role and label of the plan's Kinds table (card 111's mapping:
+// Awaiting your yes green `ansi2` (Herdr's `done` is blue in every theme), Permission amber `working`, Plan and Question purple `ansi5`, Blocked red `blocked`).
+test("each inbox ask draws its kind's role on its bar and pill", async () => {
+  const kinds = [
+    { why: 'a deliver ask', ask: waitingMenu(1), label: 'Awaiting your yes', role: 'ansi2' },
+    { why: 'a permission ask', ask: waitingMenu(1, { kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true }), label: 'Permission', role: 'working' },
+    { why: 'a plan ask', ask: waitingMenu(1, { kind: 'plan', questions: undefined, toolName: 'ExitPlanMode', plan: '# The plan' }), label: 'Plan', role: 'ansi5' },
+    { why: 'any other question', ask: waitingMenu(1, { questions: [COLOUR_QUESTION] }), label: 'Question', role: 'ansi5' },
+    { why: 'an undelivered handoff', ask: waitingMenu(1, { questions: [COLOUR_QUESTION], delivery: 'undelivered', answerable: false, cause: 'the job did not read it' }), label: 'Blocked', role: 'blocked' },
+    { why: 'a session with no ask', ask: undefined, label: 'Blocked', role: 'blocked' },
+  ];
+  for (const { why, ask, label, role } of kinds) {
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: ask ? [ask] : [], problems: [] }) });
+    const card = needsCardAt(host.render(), 't1');
+    const nodes = [...walk(card)].map(([node]) => node);
+    const bar = nodes.find((node) => called(node, 'w').some(([width]) => width === 3));
+    assert.ok(bar, `${why}: the card has its 3 wide bar`);
+    assert.equal(called(bar, 'bg').at(-1)?.[0], role, `${why}: the bar is ${role}`);
+    // The pill is a chipBox() (20 high, 7 at the sides) holding the label, led by a 6 wide dot.
+    const pill = nodes.find((node) => called(node, 'h').some(([height]) => height === 20) && called(node, 'px').some(([side]) => side === 7)
+      && strings(node).includes(label));
+    assert.ok(pill, `${why}: a pill reads ${label}: ${strings(card).join(' | ')}`);
+    const dot = [...walk(pill)].map(([node]) => node)
+      .find((node) => node !== pill && (called(node, 'size').some(([size]) => size === 6) || called(node, 'w').some(([width]) => width === 6)));
+    assert.ok(dot, `${why}: the pill leads with its dot`);
+    assert.equal(called(dot, 'bg').at(-1)?.[0], role, `${why}: the dot is ${role}`);
+  }
+});
+
+// new behaviour: a Handled row's check is green, as the Awaiting your yes bar is, in `ansi2` and not Herdr's blue `done`.
+test("a Handled row's check icon is drawn in ansi2", async () => {
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  await host.click(buttonOf(host.render(), ask.key, 'Allow once'));
+  const checks = nodesOf(host.render(), 'svg').filter((icon) => icon.path === 'mods/workspace-chrome/check.svg');
+  assert.equal(checks.length, 1, 'the Handled row draws one check');
+  assert.equal(called(checks[0], 'text_color').at(-1)?.[0], 'ansi2', "the check is the theme's ansi2");
+});
+
+// new behaviour: the mockup draws the Inbox's wait times and No Undo line `dim`, the command's "$" in the `working` text shade
+// and the Handled and Running headings `muted`, in each mockup theme.
+test("the Inbox draws its wait times and No Undo line dim, its command prompt in the working text shade and its section headings muted, in the mockup's colours under graphite and paper", async () => {
+  for (const { name, scene } of [{ name: 'graphite', scene: GRAPHITE_SCENE }, { name: 'paper', scene: PAPER_SCENE }]) {
+    const asks = [1, 2].map((n) => waitingMenu(n, { card: String(6 + n), kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true }));
+    const host = await loadPanel(menusPrint(() => ({ items: asks, problems: [] })), {}, { lifecycle: true });
+    Object.assign(host, scene);
+    host.agentList = [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2), herdrAgent('t3', 'working', 3)];
+    host.setCache(panelCache([]));
+    await host.started();
+    await host.click(buttonOf(host.render(), asks[1].key, 'Allow once'));
+    const tree = host.render();
+    const mockup = MOCKUP[name];
+    const waited = strings(cardOf(tree, asks[0].key)).find((line) => line.startsWith('waiting since'));
+    assert.ok(waited, `${name}: the card draws its wait time`);
+    assert.equal(colourOf(tree, waited), mockup.dim, `${name}: the wait time is dim`);
+    assert.equal(colourOf(tree, '$ '), MOCKUP_SHADES[name].working, `${name}: the command prompt is working's text shade`);
+    assert.equal(colourOf(tree, 'Handled'), mockup.muted, `${name}: the Handled heading is muted`);
+    assert.equal(colourOf(tree, 'Running'), mockup.muted, `${name}: the Running heading is muted`);
+    assert.equal(colourOf(tree, 'No Undo: the job may already have acted, so correct it in its tab'), mockup.dim, `${name}: the No Undo line is dim`);
+  }
+});
+
+// new behaviour: a preferred option tile draws its description in `muted`, as a plain tile does, on the mockup's fainter tint.
+test("a preferred option tile's description is muted, as a plain tile's is", async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR] })], problems: [] }) });
+  const tree = host.render();
+  // The first option is the preferred tile, Red; Blue is a plain tile.
+  assert.equal(colourOf(tree, 'The warm one'), 'muted', 'the preferred tile draws its description in muted');
+  assert.equal(colourOf(tree, 'The cool one'), 'muted', 'a plain tile draws its description in muted');
+});
+
+// new behaviour: the Inbox list sits on `canvas`, under the raised cards. A test-order gap: it passed before this test.
+test('the Inbox list has its background on canvas', async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)] });
+  const list = nodeWithId(host.render(), 'fabraik-queue-list');
+  assert.ok(list, 'the Inbox list is drawn');
+  assert.equal(called(list, 'bg').at(-1)?.[0], 'canvas', 'the list is on canvas');
+});
+
+// new behaviour: an answer box's outline is `muted`, not the mockup's `input`: `input` measured 1.45:1 against the card, below
+// the 3:1 non-text contrast of WCAG 1.4.11. Its background stays `background`.
+test("an answer box's outline is muted on a background fill, so its edge passes non-text contrast", async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR_QUESTION] })], problems: [] }) });
+  const boxes = nodesOf(host.render(), 'input');
+  assert.ok(boxes.length > 0, 'an answer box is drawn');
+  for (const box of boxes) {
+    assert.equal(called(box, 'border_color').at(-1)?.[0], 'muted', 'the outline is muted');
+    assert.equal(called(box, 'bg').at(-1)?.[0], 'background', 'the background is background');
+  }
+});
+
+// new behaviour: a Needs you card sets its own text size of 12.5, which its outlined answers, answer box and problem line and
+// a compact card's outlined Open inherit; the solid main answer keeps its own 13 (prototype: .btn-sec 12, .input-box 12.5,
+// .btn-solid 12.5; the plan picks one card size of 12.5).
+test('a Needs you card sets text size 12.5 that its outlined answers, answer box and problem line inherit', async () => {
+  // The size `node` is drawn at: the innermost text_size set from the node up to the card.
+  const inheritedSize = (card, node) => {
+    const parents = new Map(walk(card));
+    for (let up = node; up; up = parents.get(up)) {
+      const set = called(up, 'text_size').at(-1);
+      if (set) return set[0];
+    }
+    return undefined;
+  };
+  const permission = waitingMenu(1, { kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const question = waitingMenu(2, { card: '7', questions: [COLOUR_QUESTION] });
+  const host = await inboxScene({
+    agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2), herdrAgent('t3', 'blocked', 3)],
+    printed: () => ({ items: [permission, question], problems: [] }),
+  });
+  const [box] = nodesOf(needsCardAt(host.render(), 't2'), 'input');
+  host.emit(box, 'submit');
+  const tree = host.render();
+  const permissionCard = needsCardAt(tree, 't1');
+  assert.equal(inheritedSize(permissionCard, buttonOf(permissionCard, permission.key, 'Deny')), 12.5, 'the outlined Deny is 12.5');
+  assert.equal(inheritedSize(permissionCard, buttonOf(permissionCard, permission.key, 'Allow once')), 13, 'the solid main answer keeps its 13');
+  const questionCard = needsCardAt(tree, 't2');
+  assert.equal(inheritedSize(questionCard, nodesOf(questionCard, 'input')[0]), 12.5, 'the answer box is 12.5');
+  assert.equal(sizeOf(questionCard, 'Send answer failed: choose or type an answer for every question'), 12.5, 'the problem line is 12.5');
+  const compact = needsCardAt(tree, 't3');
+  assert.equal(inheritedSize(compact, nodeWithId(compact, 'fabraik-queue-go-t3')), 12.5, "a compact card's outlined Open is 12.5");
+});
+
+// new behaviour: the anchors take Herdr's mono setting where it is a name, else JetBrains Mono, as mods/changes/main.js does.
+test("the anchors use Herdr's mono setting and fall back when it is not a name", async () => {
+  const ask = waitingMenu(1, { card: '7', questions: [COLOUR_QUESTION] });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  // The face `text` is drawn in: the innermost set on the path from `node`, none where `text` is not drawn.
+  const faceOf = (node, text) => (strings(node).includes(text) ? pathTo(node, text).flatMap((found) => called(found, 'font_family')).at(-1)?.[0] : undefined);
+  for (const [setting, face] of [['Geist Mono', 'Geist Mono'], [42, 'JetBrains Mono'], ['', 'JetBrains Mono']]) {
+    host.settingsValue = { font_family: setting };
+    assert.equal(faceOf(needsCardAt(host.render(), 't1'), 'card 7'), face, `with the setting ${JSON.stringify(setting)}, the card reference is in ${face}`);
+  }
+});
+
+// existing behaviour (preservation): only the Inbox pill gained a dot; a Decisions kind chip is drawn without one, as before.
+test('a Decisions kind chip carries no dot, as before the Inbox pill gained one', async () => {
+  const tree = (await itemScene([retroItem()])).render();
+  const nodes = [...walk(tree)].map(([node]) => node);
+  const chip = nodes.find((node) => called(node, 'h').some(([height]) => height === 20) && called(node, 'px').some(([side]) => side === 7)
+    && strings(node).includes('Weekly retro'));
+  assert.ok(chip, `a chip reads Weekly retro: ${strings(tree).join(' | ')}`);
+  const dot = [...walk(chip)].map(([node]) => node)
+    .find((node) => node !== chip && (called(node, 'size').some(([size]) => size === 6) || called(node, 'w').some(([width]) => width === 6)));
+  assert.equal(dot, undefined, 'the chip holds no 6 wide dot');
+  assert.equal(called(chip, 'gap').some(([gap]) => gap === 5), false, 'the chip has no gap(5)');
+});
+
+test("Open selects the session's space, tab and pane, from a Needs you card and from a Running line", async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)] });
+  await host.click(named(host.render(), 'Open Claude Code in project1, job 1'));
+  await host.click(named(host.render(), 'Open Claude Code in project2, job 2'));
+  assert.deepEqual(host.runs, [
+    ['space.select', { id: 'space-1' }], ['tab.select', { id: 'tab-1' }], ['pane.focus', { terminal: 't1' }],
+    ['space.select', { id: 'space-2' }], ['tab.select', { id: 'tab-2' }], ['pane.focus', { terminal: 't2' }],
+  ]);
+  assert.ok(strings(nodeWithId(host.render(), 'fabraik-queue-go-t1')).includes('Open'), 'the control reads Open');
+});
+
+test('each batch of changes under the ask folder reads the waiting menus once, and close cancels the watches', async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)] });
+  assert.deepEqual(commandsRun(host), ['menus'], 'one read at start-up');
+  assert.deepEqual(host.watches.map(({ path }) => path).sort(), [ASKS_FOLDER, QUEUE_FOLDER], 'the inbox watches the ask folder and the saved queue');
+  await host.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/ask.json`, `${ASKS_FOLDER}/t1/${menuAskId(1)}`]);
+  assert.deepEqual(commandsRun(host), ['menus', 'menus'], 'one batch, one more read');
+  await host.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/answer.json`]);
+  assert.deepEqual(commandsRun(host), ['menus', 'menus', 'menus'], 'the next batch, one more read');
+  await host.panel.close();
+  assert.ok(host.watches.filter((watch) => !watch.settled).length === 0 && host.watches.some((watch) => watch.cancelled), 'close cancels every open watch');
+  assert.deepEqual(host.timers, [], 'no timer stands in for a watch');
+});
+
+test('an ask written while its session works is answerable once the session turns blocked, which reads the menus again', async () => {
+  const ask = waitingMenu(1, { card: '7', questions: [{ ...COLOUR_QUESTION, question: 'Which colour?' }] });
+  let written = false;
+  let host;
+  // As `readMenus` does, the ask is answerable only where the terminal list it was given says its session is blocked.
+  host = await inboxScene({
+    agents: [herdrAgent('t1', 'working', 1)],
+    printed: () => ({ items: written ? [{ ...ask, answerable: host.agentList[0].status === 'blocked' }] : [], problems: [] }),
+  });
+  written = true;
+  await host.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/ask.json`]);
+  assert.deepEqual(commandsRun(host), ['menus', 'menus'], 'the batch reads the menus while the session works');
+  host.agentList = [herdrAgent('t1', 'blocked', 1)];
+  await host.task(() => host.render());
+  assert.deepEqual(commandsRun(host), ['menus', 'menus', 'menus'], 'the session turning blocked reads the menus again');
+  const tree = host.render();
+  assert.deepEqual(itemButtons(cardOf(tree, ask.key), ask.key).map(controlName).sort(), ['Blue', 'Red', sendName(7)], 'the card offers the ask\'s answers');
+  host.render();
+  assert.deepEqual(commandsRun(host), ['menus', 'menus', 'menus'], 'a render with the same blocked sessions reads nothing');
+});
+
+test('waiting menus the queue cannot print are a problem line, and the blocked sessions still show', async () => {
+  for (const [why, printed] of [['text that is not JSON', 'not json'], ['a document of another shape', { items: 'none', problems: [] }],
+    ['an item that is no waiting menu', { items: [{ category: 'merge' }], problems: [] }]]) {
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => printed });
+    const lines = strings(host.render());
+    assert.equal(lines.filter((line) => line.startsWith('Waiting menus unread: ')).length, 1, `${why}: one problem line: ${lines.join(' | ')}`);
+    assert.ok(lines.includes('Claude Code') && lines.includes('Answer in its tab'), `${why}: the blocked session shows, with no answers`);
+  }
+  const failed = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], execResult: { code: 1, stdout: '', stderr: 'no home\n' } });
+  assert.ok(strings(failed.render()).includes('Waiting menus unread: no home'), 'a failed run names its cause');
+});
+
+// new behaviour (card #540, claim S4): a waiting menu whose `approvals` is not an object of string-or-null verdicts is unreadable where the
+// panel reads it, from `menus` and from the saved queue, and one whose verdicts are a null and a string is read.
+test('ANTI-REGRESSION: the panel reads a waiting menu whose approval verdicts are malformed as menus it cannot read', async () => {
+  const unread = 'Waiting menus unread: the queue printed no list of waiting menus';
+  const boards = [boardOf('a', [boardCard(7, 'Broke', 'In progress', 1, { waitsOn: 'failure' })])];
+  for (const [why, approvals] of [['a string', 'Merge and defer these findings'], ['an array', [null]], ['an object holding a number verdict', { [DEFER_LABEL]: 1 }]]) {
+    const item = waitingMenu(1, { approvals });
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [item], problems: [] }) });
+    const lines = strings(host.render());
+    assert.ok(lines.includes(unread), `${why}: the menus read is reported unreadable: ${lines.join(' | ')}`);
+    assert.deepEqual(itemButtons(host.render(), item.key), [], `${why}: the malformed menu is not drawn`);
+    const saved = (await boardScene('/repos/a', { ...panelCache([item]), boards })).render();
+    assert.ok(strings(saved).includes('Queue cache unreadable: an entry is not one this view can read'), `${why}: the saved queue is unreadable: ${strings(saved).join(' | ')}`);
+  }
+  const readable = waitingMenu(1, { approvals: { [DEFER_LABEL]: null, [SETTINGS_LABEL]: 'a refusal' } });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [readable], problems: [] }) });
+  const tree = host.render();
+  assert.ok(!strings(tree).some((line) => line.startsWith('Waiting menus unread: ')), 'a well-formed menus read is not unreadable');
+  assert.ok(itemButtons(cardOf(tree, readable.key), readable.key).length > 0, 'and its card is drawn with its answers');
+  const saved = (await boardScene('/repos/a', { ...panelCache([readable]), boards })).render();
+  assert.ok(!strings(saved).some((line) => line.startsWith('Queue cache unreadable: ')), 'a well-formed saved menu is readable');
+});
+
+test('a session record Herdr gives without its address or status is not drawn and is counted', async () => {
+  const { address: _address, ...addressless } = herdrAgent('t2', 'blocked', 2);
+  const { status: _status, ...statusless } = herdrAgent('t3', 'blocked', 3);
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), addressless, statusless] });
+  const lines = strings(host.render());
+  assert.ok(lines.includes('Herdr reported 2 sessions this panel cannot read'), `the skipped records are counted: ${lines.join(' | ')}`);
+  assert.ok(lines.includes('1 need you') && !lines.includes('project2, job 2') && !lines.includes('project3, job 3'), 'only the whole record is drawn');
+});
+
+test('while Herdr reports a session the panel cannot read, the inbox claims neither that nobody needs you nor a zero count', async () => {
+  const { status: _status, ...statusless } = herdrAgent('t1', 'blocked', 1);
+  const host = await inboxScene({ agents: [statusless] });
+  const lines = strings(host.render());
+  assert.ok(lines.includes('Herdr reported 1 session this panel cannot read'), `the unreadable session is counted: ${lines.join(' | ')}`);
+  assert.ok(!lines.some((line) => line.startsWith('Nobody needs you')), `no empty Needs you is claimed: ${lines.join(' | ')}`);
+  assert.ok(!lines.some((line) => /(^|\s)0 (need you|running)\b/.test(line)), `no zero total is claimed: ${lines.join(' | ')}`);
+});
+
+test('the ask folder is watched through the data folder until it exists, and a refused watch is a problem line', async () => {
+  const host = await loadPanel(menusPrint(() => ({ items: [], problems: [] })), {}, { lifecycle: true });
+  host.agentList = [];
+  host.setCache(null);
+  host.refusedWatches.set(ASKS_FOLDER, 'no such folder');
+  await host.started();
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.ok(host.watches.some((watch) => watch.path === `${HOME}/data` && !watch.settled), 'the data folder is watched while the ask folder cannot be');
+  await host.batch(`${HOME}/data`, [`${HOME}/data/other`]);
+  assert.deepEqual(commandsRun(host), ['menus'], 'a batch that does not name the ask folder reads nothing');
+  host.refusedWatches.delete(ASKS_FOLDER);
+  await host.batch(`${HOME}/data`, [ASKS_FOLDER]);
+  assert.deepEqual(commandsRun(host), ['menus', 'menus'], 'the batch naming the ask folder reads the menus');
+  assert.ok(host.watches.some((watch) => watch.path === ASKS_FOLDER && !watch.settled), 'and the ask folder is watched again');
+
+  const refused = await loadPanel(menusPrint(() => ({ items: [], problems: [] })), {}, { lifecycle: true });
+  refused.agentList = [];
+  refused.setCache(null);
+  refused.refusedWatches.set(ASKS_FOLDER, 'no such folder');
+  refused.refusedWatches.set(`${HOME}/data`, 'too many folders');
+  await refused.started();
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.ok(strings(refused.render()).includes('Waiting menus unread: too many folders'), 'a refused watch is a problem line');
+});
+
+// D2 a: the inbox's deliver ask keeps the Decisions view's safeguard, reading the decision card from the saved queue: Yes
+// only where the saved merge is the version the job asked about, else the decline and the control that opens Decisions.
+test('a deliver ask in the inbox offers Yes only where the saved queue holds the asked version, else Read it in Decisions', async () => {
+  const deliver = waitingMenu(1, { version: DELIVER_VERSION });
+  const printed = () => ({ items: [deliver], problems: [] });
+  const agents = [herdrAgent('t1', 'blocked', 1)];
+  const choices = (host) => itemButtons(cardOf(host.render(), deliver.key), deliver.key).map(controlName).sort();
+  const cases = [
+    { why: 'no saved queue', cache: null },
+    { why: 'a saved card of another version', cache: panelCache([queueItem('merge', 5, { version: CHANGED, head: '3'.repeat(40), identity: '4'.repeat(40) })]), line: (found) => /not the version the job asked about/i.test(found) },
+    { why: 'an unreadable saved queue', cache: { format: 1 }, line: (line) => line.startsWith('Queue cache unreadable') },
+  ];
+  for (const { why, cache, line } of cases) {
+    const host = await inboxScene({ agents, printed, cache });
+    assert.deepEqual(choices(host), ['No, put aside', READ_IN_DECISIONS], `${why}: the decline and Read it in Decisions, no Yes`);
+    assert.deepEqual(nodesOf(cardOf(host.render(), deliver.key), 'input'), [], `${why}: no chat field`);
+    if (line) assert.equal(strings(host.render()).filter(line).length, 1, `${why}: one line says why`);
+    await host.click(buttonOf(host.render(), deliver.key, READ_IN_DECISIONS));
+    assert.deepEqual(host.overlays, [viewSpec('decisions', undefined, { fresh: true })], `${why}: the control opens Decisions over the window`);
+  }
+  const matching = panelCache([queueItem('merge', 5, { ...DELIVER_VERSION })]);
+  const host = await inboxScene({ agents, printed, cache: null });
+  host.setCache(matching);
+  await host.batch(QUEUE_FOLDER, [`${QUEUE_FOLDER}/queue.json`]);
+  assert.deepEqual(choices(host), ['No, put aside', sendName(5), 'Yes, deliver'], 'a saved card of the asked version, read at its batch, offers Yes and the chat field');
+  assert.equal(nodesOf(cardOf(host.render(), deliver.key), 'input').length, 1, 'one chat field');
+  assert.deepEqual(commandsRun(host), ['menus'], 'reading the saved queue runs no command');
+});
+
+test('the saved queue folder is watched again before each load of it, so a write during that load reaches the deliver menus', async () => {
+  const deliver = waitingMenu(1, { version: DELIVER_VERSION });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [deliver], problems: [] }), cache: null });
+  let release;
+  host.cacheGate = new Promise((resolve) => { release = resolve; });
+  host.setCache(panelCache([]));
+  await host.batch(QUEUE_FOLDER, [`${QUEUE_FOLDER}/queue.json`]);
+  assert.ok(host.watches.some((watch) => watch.path === QUEUE_FOLDER && !watch.settled), 'while the load a batch started is pending, the saved queue folder is watched');
+  host.setCache(panelCache([queueItem('merge', 5, { ...DELIVER_VERSION })]));
+  await host.batch(QUEUE_FOLDER, [`${QUEUE_FOLDER}/queue.json`]);
+  host.cacheGate = null;
+  release();
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.deepEqual(itemButtons(cardOf(host.render(), deliver.key), deliver.key).map(controlName).sort(), ['No, put aside', sendName(5), 'Yes, deliver'],
+    'the write made during that load is read by a later one');
+});
+
+test('the Decisions rail draws every waiting item once, in queue order within its section', async () => {
+  const items = [
+    inRepository('a', 'suggested', 7, { scope: 'Build the thing.' }),
+    inRepository('b', 'question', 3),
+    inRepository('d', 'failure', 2),
+    inRepository('a', 'merge', 5),
+    inRepository('b', 'usage-limit', 9),
+    { category: 'problem', repository: '/repos/c', problem: 'corrupt record' },
+    digestEntry,
+  ];
+  const boards = ['b', 'c', 'a'].map((folder) => ({ repository: `/repos/${folder}`, cards: [] }));
+  // Each rail section heading and each rail row's folder and card, in drawn order.
+  const drawnOrder = (tree) => [...walk(tree)].flatMap(([node]) => {
+    const heading = ['Holding up work', 'When you can', 'Handled'].find((name) => node.kids.includes(name));
+    if (heading !== undefined) return [heading];
+    return node.elementId?.startsWith('fabraik-queue-row:') ? [flatText(node).match(/[a-d] card \d+/)?.[0]] : [];
+  });
+  const expected = ['Holding up work', 'b card 3', 'a card 5', 'b card 9', 'When you can', 'a card 7', 'd card 2'];
+
+  const host = await decisionsScene({ ...panelCache(items), boards });
+  assert.deepEqual(drawnOrder(host.render()), expected, 'each section holds its kinds in queue order, each card once; c waits on nothing so draws no row');
+
+  await selectCard(host, '/repos/d#2');
+  await host.click(buttonOf(host.render(), '/repos/d#2', 'Dismiss'));
+  assert.deepEqual(drawnOrder(host.render()), ['Holding up work', 'b card 3', 'a card 5', 'b card 9', 'When you can', 'a card 7', 'Handled'],
+    'a handled card leaves its section for Handled');
+
+  const unboarded = await decisionsScene(panelCache(items));
+  assert.deepEqual(drawnOrder(unboarded.render()), expected, 'without boards the rail keeps the same order');
+});
+
+test('a Decisions card answers through its command and names a refusal', async () => {
+  const suggested = queueItem('suggested', 8, { scope: 'Build the thing.' });
+  const presses = [
+    { item: queueItem('merge', 5), press: 'Put aside', expected: ['act', keyOf(5), 'park', versionOf(5)] },
+    { item: queueItem('merge', 5), answer: 'yes', press: sendName(5), expected: ['act', keyOf(5), 'answer', versionOf(5), 'yes'] },
+    { item: queueItem('question', 6, { answerable: true }), answer: 'Blue.', press: sendName(6), expected: ['act', keyOf(6), 'answer', versionOf(6), 'Blue.'] },
+    { item: suggested, press: 'Accept card', expected: ['act', keyOf(8), 'keep', versionOf(8)] },
+    { item: suggested, press: 'Reject', expected: ['act', keyOf(8), 'drop', versionOf(8)] },
+  ];
+  for (const { item, answer, press, expected } of presses) {
+    const decisions = await decisionsScene(panelCache([item]));
+    if (answer !== undefined) decisions.type(boxOf(decisions.render(), `Answer to card ${item.card}`), answer);
+    // A send is found by its label, which names its card; each scene holds the one item.
+    await decisions.click(named(decisions.render(), press));
+    assert.deepEqual(ran(decisions), [queueCall(...expected)], `${press}: the Decisions card runs its command`);
+  }
+
+  const refusal = 'card 5 changed since the panel drew it: refresh the queue';
+  const refusedWith = { code: 1, stdout: '', stderr: `${refusal}\n` };
+  const refused = await decisionsScene(panelCache([queueItem('merge', 5)]), refusedWith);
+  await refused.click(buttonOf(refused.render(), keyOf(5), 'Put aside'));
+  const tree = refused.render();
+  assert.ok(strings(tree).includes(`Put aside failed: ${refusal}`), `the refusal names its button: ${strings(tree).join(' | ')}`);
+  assert.ok(!strings(tree).includes('Put aside; the queue confirms on its next read'), 'a refused answer leaves no receipt');
+  buttonOf(tree, keyOf(5), 'Put aside');
+
+  const unsent = await decisionsScene(panelCache([queueItem('merge', 5)]), refusedWith);
+  unsent.type(boxOf(unsent.render(), 'Answer to card 5'), 'yes');
+  await unsent.click(named(unsent.render(), sendName(5)));
+  const kept = unsent.render();
+  assert.ok(strings(kept).includes(`Send answer failed: ${refusal}`), `the refused answer names the send: ${strings(kept).join(' | ')}`);
+  assert.ok(!strings(kept).includes(RELAYED), 'a refused answer leaves no receipt');
+  assert.equal(boxOf(kept, 'Answer to card 5').state.value(), 'yes', 'a refused answer keeps its words');
+});
+
+test('a handled Decisions card stays a receipt in its place until the read confirms it', async () => {
+  const parked = 'Put aside; the queue confirms on its next read';
+  const items = [queueItem('merge', 5), queueItem('merge', 6), queueItem('failure', 10)];
+  // Each card in drawn order: its rail row's folder and card, or its receipt's card and title under Handled.
+  const places = (tree) => [...walk(tree)].flatMap(([node]) => (node.elementId?.startsWith('fabraik-queue-row:')
+    ? [flatText(node).match(/a card \d+/)?.[0]]
+    : node.kids.filter((kid) => typeof kid === 'string' && /^a card \d+, a\d+$/.test(kid))));
+  const undos = (tree) => buttonsIn(tree).filter((button) => nameOf(button) === 'Undo');
+  const host = await decisionsScene(panelCache(items));
+  assert.deepEqual(places(host.render()), ['a card 5', 'a card 6', 'a card 10']);
+
+  await selectCard(host, keyOf(6));
+  await host.click(buttonOf(host.render(), keyOf(6), 'Put aside'));
+  let tree = host.render();
+  assert.deepEqual(places(tree), ['a card 5', 'a card 10', 'a card 6, a6'], 'the handled card is its receipt, under Handled');
+  assert.ok(strings(tree).includes(parked), `the receipt says what was done: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(itemButtons(tree, keyOf(6)), [], 'a written answer leaves no control, Undo included');
+
+  await selectCard(host, keyOf(10));
+  await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
+  tree = host.render();
+  assert.deepEqual(places(tree), ['a card 5', 'a card 6, a6', 'a card 10, a10']);
+  assert.equal(undos(tree).length, 1, 'only the local mark has Undo');
+  await host.click(buttonOf(tree, keyOf(10), 'Undo'));
+  assert.deepEqual(places(host.render()), ['a card 5', 'a card 10', 'a card 6, a6'], 'Undo restores the card to its section');
+
+  host.setCache(panelCache(items));
+  await readCache(host);
+  tree = host.render();
+  assert.deepEqual(places(tree), ['a card 5', 'a card 10', 'a card 6, a6'], 'a reread of the same cache keeps the receipt');
+  assert.ok(strings(tree).includes(parked));
+
+  await reload(host, [items[0], items[2]]);
+  tree = host.render();
+  assert.deepEqual(places(tree), ['a card 5', 'a card 10'], 'a read without the card drops its receipt');
+  assert.ok(!strings(tree).includes(parked));
+});
+
+test("the Decisions progress counts the day's handled decisions after the read confirms them", async (t) => {
+  const yesterday = new Date(2026, 10, 11, 12).getTime();
+  const today = new Date(2026, 10, 12, 12).getTime();
+  t.mock.timers.enable({ apis: ['Date'], now: yesterday });
+  const left = [queueItem('question', 7), queueItem('failure', 10)];
+  const host = await decisionsScene(panelCache([queueItem('merge', 5), ...left]));
+  assert.equal(progressText(host.render()), '3 waiting, 0 handled');
+
+  await selectCard(host, keyOf(5));
+  await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+  assert.equal(progressText(host.render()), '2 waiting, 1 handled');
+  await reload(host, left);
+  assert.equal(progressText(host.render()), '2 waiting, 1 handled', 'the handled card stays counted after the read confirms it');
+
+  await selectCard(host, keyOf(10));
+  await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
+  assert.equal(progressText(host.render()), '1 waiting, 2 handled');
+  await host.click(buttonOf(host.render(), keyOf(10), 'Undo'));
+  assert.equal(progressText(host.render()), '2 waiting, 1 handled', 'Undo uncounts it');
+
+  t.mock.timers.setTime(today);
+  await reload(host, left);
+  assert.equal(progressText(host.render()), '2 waiting, 0 handled', "a load on a later day drops the earlier day's handled card");
+});
+
+// The Decisions rail, selection, chips and detail pane (card #112, plan S3). The expectations are written by hand from the
+// card's criteria, owner decisions 1 and 2 and the Decisions section of DESIGN-SYSTEM-VIEWS.md, never read off the panel: the
+// rail has two sections, "Holding up work" (merges, questions, usage-limit stops and waiting menus) and "When you can"
+// (suggested cards and failed runs), each in queue order; a kind chip takes the Inbox's role for its kind; one card is
+// selected and drawn whole in the pane, its title at 18; j and k move the selection.
+const RAIL_NAMES = ['Holding up work', 'When you can', 'Handled'];
+const HOLDING = 'Holding up work';
+const WHEN_YOU_CAN = 'When you can';
+const RAIL_TITLES = ['Plan the thing', 'Which database', 'Build broke', 'Ship the report', 'Colour', 'Limit hit'];
+// A card of the project `folder`, whose title is its own words.
+const titled = (folder, category, card, title, fields) => inRepository(folder, category, card, { title, ...fields });
+// The six kinds across two projects, in queue order.
+const railItems = () => [
+  titled('a', 'suggested', 7, 'Plan the thing', { scope: 'Build the thing.' }),
+  titled('b', 'question', 3, 'Which database'),
+  titled('b', 'failure', 2, 'Build broke'),
+  titled('a', 'merge', 5, 'Ship the report'),
+  waitingMenu(1, { card: '4', questions: [SINGLE_QUESTION] }),
+  titled('b', 'usage-limit', 9, 'Limit hit'),
+];
+
+// The rail's rows by section, in drawn order: a button holding one of `titles` is a row of the section whose heading
+// came last before it.
+function railOf(tree, titles = RAIL_TITLES) {
+  /** @type {Record<string, string[]>} */
+  const rail = {};
+  let section = /** @type {string | null} */ (null);
+  for (const [node] of walk(tree)) {
+    const heading = RAIL_NAMES.find((name) => node.kids.includes(name));
+    if (heading !== undefined) {
+      section = heading;
+      rail[section] = [];
+      continue;
+    }
+    const title = node.kind === 'button' ? titles.find((found) => flatText(node).includes(found)) : undefined;
+    if (title !== undefined && section !== null) rail[section].push(title);
+  }
+  return rail;
+}
+
+// Each title the tree draws outside every button, which is where the detail pane draws it, since a rail row is a button,
+// with the size and weight it is drawn in.
+function paneTitles(tree, titles = RAIL_TITLES) {
+  const inButtons = new Set(buttonsIn(tree).flatMap((button) => [...walk(button)].map(([node]) => node)));
+  const parents = new Map(walk(tree));
+  return [...parents.keys()].filter((node) => !inButtons.has(node)).flatMap((node) => node.kids.filter((kid) => titles.includes(kid)).map((title) => {
+    const chain = [];
+    for (let up = node; up; up = parents.get(up)) chain.unshift(up);
+    return {
+      title,
+      size: chain.flatMap((found) => called(found, 'text_size')).at(-1)?.[0],
+      semibold: chain.some((found) => called(found, 'font_semibold').length > 0),
+    };
+  }));
+}
+// The title of the card the pane draws.
+function selectedTitle(tree, titles = RAIL_TITLES) {
+  const drawn = paneTitles(tree, titles);
+  assert.equal(drawn.length, 1, `the pane draws one card's title, found ${JSON.stringify(drawn)}`);
+  return drawn[0].title;
+}
+// A key press with the modifiers held, delivered to the view's root as the host does.
+const pressWith = (host, key, modifiers = {}) => host.task((cx) => {
+  const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
+  assert.ok(root, 'the panel root handles key presses');
+  root.keyDown({ key, keystroke: key, key_char: key, modifiers: { shift: false, control: false, alt: false, platform: false, function: false, ...modifiers } }, cx);
+});
+
+// new behaviour
+test('the Decisions rail splits the waiting cards into Holding up work and When you can, each in queue order', async () => {
+  const host = await decisionsScene(panelCache(railItems()));
+  assert.deepEqual(railOf(host.render()), {
+    [HOLDING]: ['Which database', 'Ship the report', 'Colour', 'Limit hit'],
+    [WHEN_YOU_CAN]: ['Plan the thing', 'Build broke'],
+  }, 'merges, questions, usage-limit stops and menus hold up work; suggested cards and failures wait; each section keeps queue order');
+
+  const onlyMerge = await decisionsScene(panelCache([titled('a', 'merge', 5, 'Ship the report')]));
+  assert.deepEqual(railOf(onlyMerge.render()), { [HOLDING]: ['Ship the report'] }, 'a section with no card is not drawn');
+  const onlySuggested = await decisionsScene(panelCache([titled('a', 'suggested', 7, 'Plan the thing', { scope: 'Build the thing.' })]));
+  assert.deepEqual(railOf(onlySuggested.render()), { [WHEN_YOU_CAN]: ['Plan the thing'] }, 'a section with no card is not drawn');
+});
+
+// new behaviour: muted on selected falls under 4.5:1 in Paper, so the selected row's secondary text is foreground.
+test('the selected rail row draws its meta line and wait time in foreground, and other rows keep them muted', async () => {
+  const host = await decisionsScene(panelCache(railItems()));
+  await selectCard(host, keyOf(7));
+  const tree = host.render();
+  const secondaryColours = (key) => {
+    const row = railRowOf(tree, key);
+    assert.ok(row, `the rail row of ${key} is drawn`);
+    const [top, , meta] = row.kids;
+    const wait = top?.kids[1];
+    assert.ok(wait && meta, `the wait time and meta line of ${key} are found`);
+    return [called(wait, 'text_color').at(-1)?.[0], called(meta, 'text_color').at(-1)?.[0]];
+  };
+  assert.deepEqual(secondaryColours(keyOf(7)), ['foreground', 'foreground'], 'the selected row draws its wait time and meta line in the foreground');
+  assert.deepEqual(secondaryColours(keyOf(5)), ['muted', 'muted'], 'an unselected row keeps them muted');
+});
+
+// new behaviour: the mockup draws an unselected rail row on `raised` with a `border` outline and a 3 wide rule in its kind's role,
+// tinting it `hover` under the pointer, on a `surface` rail whose section headings are `dim`. Roles by name: the stub gives no known theme.
+test("a Decisions rail row rests on raised with its kind's 3 wide rule and goes hover under the pointer, on a surface rail", async () => {
+  const host = await decisionsScene(panelCache(railItems()));
+  await selectCard(host, keyOf(7));
+  const tree = host.render();
+  const rail = [...walk(tree)].find(([node]) => node.elementId === 'fabraik-queue-rail')?.[1];
+  assert.ok(rail, 'the rail is drawn');
+  assert.equal(called(rail, 'bg').at(-1)?.[0], 'surface', 'the rail is on surface');
+  // The stub's dim is muted, as Herdr draws it where no known theme is shown.
+  assert.equal(colourOf(tree, WHEN_YOU_CAN), 'muted', 'the section heading is dim');
+  const hovered = (node) => called(node, 'hover').flatMap(([declare]) => {
+    const style = element('div');
+    declare(style);
+    return style.calls;
+  });
+  for (const [card, role] of [[3, 'ansi5'], [2, 'blocked'], [5, 'ansi2'], [9, 'working']]) {
+    const row = railRowOf(tree, railItems().find((item) => item.card === card).key);
+    assert.ok(row, `the rail row of card ${card} is drawn`);
+    assert.equal(called(row, 'bg').at(-1)?.[0], 'raised', `card ${card}: the row rests on raised`);
+    assert.equal(called(row, 'border_color').at(-1)?.[0], 'border', `card ${card}: the row is outlined in border`);
+    const rule = [...walk(row)].map(([node]) => node).find((node) => called(node, 'w').some(([width]) => width === 3));
+    assert.ok(rule, `card ${card}: the row has its 3 wide rule`);
+    assert.equal(called(rule, 'bg').at(-1)?.[0], role, `card ${card}: the rule is ${role}`);
+    assert.ok(hovered(row).some(([name, args]) => name === 'bg' && args[0] === 'hover'), `card ${card}: the row goes hover under the pointer`);
+  }
+});
+
+// new behaviour: the mockup draws the digest on `surface`, its times `dim`, its list rule 2 wide in `done` and a New chip in `done`.
+// Roles by name: the stub's done is ansi2 and its dim is muted.
+test('the Decisions digest sits on surface with dim times and a 2 wide done rule, and its New chip is done', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await decisionsScene(mergeCache());
+  const tree = host.render();
+  const [list, strip] = [...walk(tree)].find(([node]) => node.elementId === 'fabraik-queue-merged-lines') ?? [];
+  assert.ok(list && strip, 'the digest list is drawn');
+  assert.equal(called(strip, 'bg').at(-1)?.[0], 'surface', 'the digest is on surface');
+  assert.deepEqual([called(list, 'border_l').at(-1), called(list, 'border_color').at(-1)], [[2], ['ansi2']], 'the list rule is 2 wide in done');
+  for (const merge of MERGES) {
+    const opener = digestOpener(tree, merge);
+    assert.ok(opener, `${merge.subject} is drawn`);
+    assert.equal(colourOf(opener, merge.time), 'muted', `${merge.subject}: its time is dim`);
+    const chip = [...walk(opener)].map(([node]) => node).find((node) => node.kids.includes('New'));
+    assert.ok(chip, `${merge.subject}: the New chip is drawn`);
+    assert.equal(called(chip, 'border_color').at(-1)?.[0], 'ansi226', `${merge.subject}: the New chip is outlined in done`);
+  }
+});
+
+// new behaviour: a role's ink on the selected row's tint measured 4.07 to 4.92:1 in the mockup themes, under the 4.5:1 of WCAG 2.1
+// success criterion 1.4.3, so the selected row's kind chip reads in `foreground`; an unselected row keeps the role's ink shade.
+test("a selected Decisions rail row draws its kind chip's label in foreground, in every mockup theme", async () => {
+  for (const { name, scene } of [{ name: 'graphite', scene: GRAPHITE_SCENE }, { name: 'ink', scene: presetScene('ink', '20') }, { name: 'paper', scene: PAPER_SCENE }]) {
+    const host = await loadPanel(OK, DECISIONS);
+    Object.assign(host, scene);
+    host.setCache(panelCache(railItems()));
+    await host.panel.load();
+    await selectCard(host, keyOf(7));
+    const tree = host.render();
+    const chipLabel = (key, label) => {
+      const row = railRowOf(tree, key);
+      assert.ok(row, `${name}: the rail row of ${key} is drawn`);
+      const chip = [...walk(row)].map(([node]) => node).find((node) => node.kids.includes(label) && called(node, 'border_color').length > 0);
+      assert.ok(chip, `${name}: ${key} draws its ${label} chip`);
+      return lastCall(chip, 'text_color');
+    };
+    assert.equal(chipLabel(keyOf(7), 'Suggested card'), MOCKUP[name].foreground, `${name}: the selected row's chip label is foreground`);
+    assert.equal(chipLabel('/repos/b#3', 'Blocking question'), MOCKUP_SHADES[name].ansi5, `${name}: an unselected row's chip label keeps its role's ink shade`);
+  }
+});
+
+// new behaviour: `dim` on `hover` measured 4.26 to 4.30:1, under 4.5:1 (WCAG 2.1 success criterion 1.4.3); `muted` passes at 5.16:1 or better.
+test("a Decisions digest line's time reads in muted, which keeps AA contrast on hover", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  // The stub's dim is muted, so the graphite scene, whose dim and muted differ, tells the two apart.
+  const host = await loadPanel(OK, DECISIONS);
+  Object.assign(host, GRAPHITE_SCENE);
+  host.setCache(mergeCache());
+  await host.panel.load();
+  const tree = host.render();
+  for (const merge of MERGES) {
+    const opener = digestOpener(tree, merge);
+    assert.ok(opener, `${merge.subject} is drawn`);
+    const time = [...walk(opener)].map(([node]) => node).find((node) => node.kids.includes(merge.time));
+    assert.ok(time, `${merge.subject}: its time is drawn`);
+    assert.equal(lastCall(time, 'text_color'), MOCKUP.graphite.muted, `${merge.subject}: its time is drawn in muted, not dim`);
+  }
+});
+
+// new behaviour: the rail sits on `surface`, so a `canvas` outline shows as a box; the dock heading is a ghost control,
+// outlined clear at rest and in the foreground on focus, as the design system's ghost outline says.
+test('the Projects & Coordinators dock heading is outlined in the ghost outline', async () => {
+  const host = await dockScene();
+  const heading = dockHeadings(host.render())[0];
+  assert.ok(heading, 'the dock heading is drawn');
+  assert.equal(lastCall(heading, 'border_color'), 'foreground00', 'the heading rests in the ghost outline, the foreground at the ghost alpha');
+  assert.equal(declared(heading).filter(([call]) => call === 'border_color').at(-1)?.[1][0], 'foreground', 'the heading is outlined in foreground on focus');
+});
+
+// new behaviour
+test("a Decisions chip and a Floor tile take the Inbox's role for their kind", async () => {
+  const host = await decisionsScene(panelCache(railItems()));
+  const tree = host.render();
+  const roles = {
+    'Merge awaiting your yes': 'ansi2',
+    'Blocking question': 'ansi5',
+    'Stopped at a usage limit': 'working',
+    'Suggested card': 'accent',
+    'Run failed': 'blocked',
+    'Waiting at a menu': 'blocked',
+  };
+  for (const [label, role] of Object.entries(roles)) {
+    const chips = [...walk(tree)].map(([node]) => node).filter((node) => node.kids.includes(label) && called(node, 'border_color').length > 0);
+    assert.ok(chips.length > 0, `a ${label} chip is drawn`);
+    for (const chip of chips) {
+      assert.deepEqual([called(chip, 'border_color').at(-1)?.[0], called(chip, 'bg').at(-1)?.[0], called(chip, 'text_color').at(-1)?.[0]],
+        [`${role}26`, `${role}26`, 'foreground'], `the ${label} chip is outlined and tinted in ${role}, its label in the foreground`);
+    }
+  }
+
+  // The Floor lights its tiles from the same table, so a merge there is done and a question ansi5, each on its faint fill.
+  const floor = await floorScene({ ...panelCache([]), boards: [floorBoard('a', { cards: [
+    floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' }),
+    floorCard(3, 'Asks', 'In progress', { waitsOn: 'question' }),
+  ] })] });
+  for (const [card, role] of [[5, 'ansi2'], [3, 'ansi5']]) {
+    const tile = floorTiles(floor.render()).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
+    assert.ok(tile, `the Floor draws the tile of card ${card}`);
+    assert.deepEqual([called(floorTileFace(tile), 'border_color').at(-1)?.[0], called(floorTileFace(tile), 'bg').at(-1)?.[0]], [role, `${role}14`], `the Floor tile of card ${card} is lit in ${role}`);
+  }
+});
+
+// new behaviour
+test('j and k move the Decisions selection and stop at each end, and do nothing while typing, with a modifier or under the sheet', async () => {
+  const titles = ['Ship alpha', 'Ask beta', 'Plan gamma'];
+  const items = [titled('a', 'merge', 5, titles[0]), titled('a', 'question', 6, titles[1], { answerable: true }),
+    titled('a', 'suggested', 8, titles[2], { scope: 'Build the thing.' })];
+  const host = await decisionsScene(mergeCache(MERGES, items), () => reportRead(MERGES[0]));
+  const at = () => selectedTitle(host.render(), titles);
+  assert.equal(at(), titles[0], 'the first waiting card is selected as the view opens');
+  await pressWith(host, 'k');
+  assert.equal(at(), titles[0], 'k stops at the first card');
+  await pressWith(host, 'j');
+  assert.equal(at(), titles[1], 'j selects the next card');
+  await pressWith(host, 'j');
+  assert.equal(at(), titles[2], 'j selects the next card, across the sections');
+  await pressWith(host, 'j');
+  assert.equal(at(), titles[2], 'j stops at the last card');
+  await pressWith(host, 'k');
+  assert.equal(at(), titles[1], 'k selects the card before');
+
+  // An input that has emitted focus and not blur holds the keyboard, so j is typed text.
+  const [box] = nodesOf(host.render(), 'input');
+  host.emit(box, 'focus');
+  await pressWith(host, 'j');
+  assert.equal(at(), titles[1], 'j moves nothing while an input holds the keyboard');
+  await pressWith(host, 'k');
+  assert.equal(at(), titles[1], 'k moves nothing while an input holds the keyboard');
+  host.emit(box, 'blur');
+
+  for (const modifier of ['control', 'alt', 'platform']) {
+    await pressWith(host, 'j', { [modifier]: true });
+    assert.equal(at(), titles[1], `j moves nothing with ${modifier} held`);
+    await pressWith(host, 'k', { [modifier]: true });
+    assert.equal(at(), titles[1], `k moves nothing with ${modifier} held`);
+  }
+
+  await host.click(digestOpener(host.render(), MERGES[0]));
+  await pressWith(host, 'j');
+  assert.equal(at(), titles[1], 'j moves nothing while the sheet is open');
+  await pressWith(host, 'k');
+  assert.equal(at(), titles[1], 'k moves nothing while the sheet is open');
+  await keyIn(host, 'escape');
+  await pressWith(host, 'k');
+  assert.equal(at(), titles[0], 'k moves again once the sheet is closed');
+  assert.deepEqual(ran(host).filter(({ args }) => args[1] === 'act'), [], 'selecting runs no queue action');
+});
+
+// new behaviour
+test('the Decisions detail pane draws the selected card with its title at 18 and a solid Send in its answer box', async () => {
+  // The Inbox's send control stays the square arrow: a 28 wide button drawing the chevron, with no word.
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: false });
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  const square = named(inbox.render(), sendName(7));
+  assert.deepEqual([nameOf(square), iconPaths(square), called(square, 'w').at(-1)], ['', [SEND_ICON], [28]], "the Inbox's send control is still the square arrow");
+
+  const titles = ['Ship alpha', 'Ask beta'];
+  const host = await decisionsScene(panelCache([titled('a', 'merge', 5, titles[0]), titled('a', 'question', 6, titles[1], { answerable: true })]));
+  for (const [title, card] of [[titles[0], 5], [titles[1], 6]]) {
+    const tree = host.render();
+    assert.deepEqual(paneTitles(tree, titles), [{ title, size: 18, semibold: true }], `the pane draws only the selected card, its title at 18 in semibold`);
+    assertDetailReferenceMonospace(tree, title, `a card ${card}`);
+    assert.equal(detailBarOf(tree, title)?.role, card === 5 ? 'ansi2' : 'ansi5', `card ${card}: the card leads with a 3 wide bar in its kind role`);
+    const send = named(tree, sendName(card));
+    assert.deepEqual([nameOf(send), iconPaths(send), labelOf(send)], ['Send', [], sendName(card)], `card ${card}: Send is a word, labelled with its card`);
+    assert.deepEqual([called(send, 'bg').at(-1)?.[0], called(send, 'text_color').at(-1)?.[0]], ['solid', 'solid_foreground'], `card ${card}: Send is solid`);
+    assert.ok(isDisabled(send), `card ${card}: Send is off while the box is empty`);
+    host.type(boxOf(tree, `Answer to card ${card}`), 'yes');
+    assert.ok(!isDisabled(named(host.render(), sendName(card))), `card ${card}: Send is on once the box holds words`);
+    await pressWith(host, 'j');
+  }
+
+  // A failure's bar takes its own kind role, not the merge's.
+  const failure = await decisionsScene(panelCache([titled('a', 'failure', 10, 'Broke gamma')]));
+  assert.equal(detailBarOf(failure.render(), 'Broke gamma')?.role, 'blocked', 'a failure card leads with a 3 wide bar in blocked');
+});
+
+// The nodes from the pane's drawn title up to the root, not counting the rail's copy of the title inside a button.
+function detailChainOf(tree, title) {
+  const inButtons = new Set(buttonsIn(tree).flatMap((button) => [...walk(button)].map(([node]) => node)));
+  const parents = new Map(walk(tree));
+  const holder = [...parents.keys()].find((node) => !inButtons.has(node) && node.kids.includes(title));
+  assert.ok(holder, `the pane draws ${title}`);
+  const chain = [];
+  for (let up = holder; up; up = parents.get(up)) chain.push(up);
+  return chain;
+}
+// The card's 3 wide bar, its first child, and the role it takes: the card is the nearest ancestor of the title that leads with one.
+function detailBarOf(tree, title) {
+  const card = detailChainOf(tree, title).find((node) => typeof node.kids[0] !== 'string' && node.kids[0] && called(node.kids[0], 'w').some(([width]) => width === 3));
+  return card && { role: called(card.kids[0], 'bg').at(-1)?.[0] };
+}
+// The card's reference text, outside any button, is set in the monospace face: on its own element or the one around it.
+function assertDetailReferenceMonospace(tree, title, reference) {
+  const inButtons = new Set(buttonsIn(tree).flatMap((button) => [...walk(button)].map(([node]) => node)));
+  const parents = new Map(walk(tree));
+  const holder = [...parents.keys()].find((node) => !inButtons.has(node) && node.kids.includes(reference));
+  assert.ok(holder, `the pane draws the reference ${reference} of ${title}`);
+  const faces = [holder, parents.get(holder)].flatMap((node) => called(node, 'font_family'));
+  assert.deepEqual(faces.at(-1), ['JetBrains Mono'], `the reference ${reference} is set in the monospace face`);
+}
+
+// new behaviour
+test('a handled Decisions card moves to the Handled section and the next card is selected', async () => {
+  const parked = 'Put aside; the queue confirms on its next read';
+  const titles = ['Ship alpha', 'Ask beta', 'Broke gamma'];
+  const items = [titled('a', 'merge', 5, titles[0]), titled('a', 'question', 6, titles[1], { answerable: true }), titled('a', 'failure', 10, titles[2])];
+  const host = await decisionsScene(panelCache(items));
+  assert.equal(selectedTitle(host.render(), titles), titles[0]);
+  assert.ok(!strings(host.render()).includes('Handled'), 'no Handled section is drawn while no card is handled');
+
+  await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+  let tree = host.render();
+  const { Handled: first, ...waiting } = railOf(tree, titles);
+  assert.ok(first, 'a Handled section is drawn');
+  assert.deepEqual(waiting, { [HOLDING]: [titles[1]], [WHEN_YOU_CAN]: [titles[2]] }, 'the handled card leaves its section');
+  const text = flatText(tree);
+  assert.ok(text.indexOf('Handled') < text.indexOf(parked), `the receipt stands under the Handled heading: ${strings(tree).join(' | ')}`);
+  assert.equal(selectedTitle(tree, titles), titles[1], 'the card now in its place is selected');
+
+  await pressWith(host, 'j');
+  assert.equal(selectedTitle(host.render(), titles), titles[2]);
+  await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
+  tree = host.render();
+  const { Handled: second, ...left } = railOf(tree, titles);
+  assert.ok(second, 'the Handled section stays drawn');
+  assert.deepEqual(left, { [HOLDING]: [titles[1]] }, 'the second handled card leaves its section too');
+  assert.equal(selectedTitle(tree, titles), titles[1], 'with no card after it, the last card is selected');
+});
+
+// One card the view cannot read is a problem line in its place; the cards beside it draw in full and the view still stands.
+test('a card the view cannot read is a problem line in its place, beside the cards it can', async () => {
+  const valid = inRepository('a', 'merge', 5, { decisionCard: 'Ship the valid card.' });
+  const broken = inRepository('b', 'merge', 6, { decisionCard: 'Ship the broken card.', visual: undefined, screenshots: null });
+  const unreadableCard = (tree) => strings(tree).filter((line) => line.includes('b card 6') && line.includes('cannot be read'));
+  const failed = (tree) => strings(tree).filter((line) => line.startsWith('Queue cache unreadable'));
+
+  const decisions = await decisionsScene(panelCache([valid, broken]));
+  let tree = decisions.render();
+  assert.deepEqual(failed(tree), [], 'one card the Decisions view cannot read does not fail the view');
+  assert.ok(strings(tree).includes('a5') && strings(tree).includes('Ship the valid card.'), 'the valid card still draws in full');
+  await selectCard(decisions, broken.key);
+  tree = decisions.render();
+  assert.equal(unreadableCard(tree).length, 1, 'the card it cannot read is one problem line naming its card and saying it cannot be read');
+
+  // A waiting menu with no questions cannot be drawn as a rail row: one problem line in its place, the merge's row beside it.
+  const menu = waitingMenu(9, { card: '6', repository: '/repos/c', questions: [] });
+  const withMenu = await decisionsScene(panelCache([valid, menu]));
+  tree = withMenu.render();
+  assert.deepEqual(failed(tree), [], 'a menu the rail cannot read does not fail the view');
+  assert.ok(railRowOf(tree, valid.key), 'the merge beside it still has its rail row');
+  assert.equal(strings(tree).filter((line) => line.includes('cannot be read')).length, 1, `the menu is one problem line saying it cannot be read: ${strings(tree).join(' | ')}`);
+});
+
+test('a card key the read repeats draws its first card once, with one problem line naming the key', async () => {
+  const titles = ['First', 'Other'];
+  const first = titled('a', 'merge', 5, 'First');
+  const copy = { ...titled('a', 'merge', 6, 'Copy'), key: first.key };
+  const other = titled('a', 'merge', 7, 'Other');
+  const host = await decisionsScene(panelCache([first, copy, other]));
+  const tree = host.render();
+  const line = `Problem: ${first.key} appears more than once in the read; only its first copy is drawn`;
+  assert.equal(strings(tree).filter((text) => text === line).length, 1, `one problem line names the repeated key: ${strings(tree).join(' | ')}`);
+  assert.ok(strings(tree).includes('First'), 'the first card is drawn');
+  assert.ok(!flatText(tree).includes('Copy'), 'the copy is drawn nowhere');
+  assert.equal(buttonsIn(tree).filter((button) => button.elementId?.startsWith('fabraik-queue-row:')).length, 2, 'the rail holds the first card and Other only');
+  const at = () => selectedTitle(host.render(), titles);
+  assert.equal(at(), 'First', 'the first card is selected');
+  await pressWith(host, 'j');
+  assert.equal(at(), 'Other', 'j steps past the hidden copy to the next drawn card');
+  await pressWith(host, 'k');
+  assert.equal(at(), 'First', 'k steps back to the first card');
+});
+
+// The Board's Needs you withholds its count while the read has a problem; the Decisions tab does the same.
+test('the Decisions tab draws no count while the read has a problem', async () => {
+  const tabLabel = (host) => labelOf(tabsOf(host.render())[0]);
+  const card = inRepository('a', 'merge', 5);
+  const clean = await decisionsScene(panelCache([card]));
+  assert.equal(flatText(tabsOf(clean.render())[0]), 'Decisions1', 'with no problem the tab shows the count 1');
+  const troubled = await decisionsScene({ ...panelCache([card]), problems: ['could not be read'] });
+  assert.equal(flatText(tabsOf(troubled.render())[0]), 'Decisions', `with a problem the tab draws no count: ${tabLabel(troubled)}`);
+});
+
+// VIEWS: "When the selected card is handled or leaves the read, the card now in its place is selected, else the last."
+test('after a read drops the selected card, the card now in its place is selected', async () => {
+  const titles = ['Alpha', 'Bravo', 'Charlie', 'Delta'];
+  const card = (title, n) => titled('a', 'merge', n, title);
+  const [alpha, bravo, charlie, delta] = titles.map((title, index) => card(title, index + 1));
+  const host = await decisionsScene(panelCache([alpha, bravo, charlie]));
+  await selectCard(host, bravo.key);
+  assert.equal(selectedTitle(host.render(), titles), 'Bravo');
+  host.setCache(panelCache([alpha, delta, charlie]));
+  await host.panel.load();
+  assert.equal(selectedTitle(host.render(), titles), 'Delta', 'the card now in the dropped card\'s place is selected');
+});
+
+test('a project tile shows its waiting count and Coordinator line, and a board entry the view cannot read fails nothing', async () => {
+  // A tile is a dock row: its folder, its count, its Coordinator line, its outline.
+  const tiles = (tree) => dockTexts(tree).map(({ texts, entry }) => [...texts, called(entry, 'border_color').at(-1)[0]]);
+  const board = (folder) => ({ repository: `/repos/${folder}`, cards: [] });
+  const noSpace = 'No Herdr space for this project';
+  const boards = [board('empty'), board('one'), board('waits'), null, 'not an entry', board('neither')];
+  const items = [
+    inRepository('one', 'merge', 5),
+    inRepository('one', 'failure', 6),
+    inRepository('waits', 'question', 3),
+    inRepository('neither', 'merge', 8),
+    inRepository('elsewhere', 'merge', 4),
+  ];
+  const expected = (counts) => [
+    ['empty', 'Nothing for you', noSpace, 'border'],
+    ['one', counts.one, noSpace, 'border'],
+    ['waits', '1 need you', noSpace, 'border'],
+    ['neither', '1 need you', noSpace, 'border'],
+    ['elsewhere', '1 need you', 'Coordinator state not in this read', 'border'],
+  ];
+
+  const host = await decisionsScene({ ...panelCache(items), boards });
+  let tree = host.render();
+  assert.deepEqual(tiles(tree), expected({ one: '2 need you' }), 'a tile for every boarded project then the others, each with its Coordinator line');
+  assert.ok(!strings(tree).some((line) => line.startsWith('Queue cache unreadable')), 'a board entry the view cannot read does not fail the view');
+  // A card is drawn by its rail row, which names its folder and card.
+  const drawsCard = (found, folder, card) => flatText(railRowOf(found, `/repos/${folder}#${card}`) ?? { kids: [] }).includes(`${folder} card ${card}`);
+  for (const [folder, card] of [['one', 5], ['neither', 8], ['elsewhere', 4]]) {
+    assert.ok(drawsCard(tree, folder, card), `${folder} card ${card} is still drawn beside the unreadable entries`);
+  }
+
+  await selectCard(host, '/repos/one#6');
+  await host.click(buttonOf(host.render(), '/repos/one#6', 'Dismiss'));
+  tree = host.render();
+  assert.deepEqual(tiles(tree), expected({ one: '1 need you' }), 'a handled card no longer needs the owner');
+
+  for (const [why, shape] of [['absent', undefined], ['null', null], ['an object', { one: 1 }], ['text', 'boards']]) {
+    const unread = await decisionsScene({ ...panelCache(items), boards: shape });
+    assert.deepEqual(tiles(unread.render()).map((tile) => tile.slice(0, 1).concat(tile.slice(2))), [
+      ['one', 'Coordinator state not in this read', 'border'],
+      ['waits', 'Coordinator state not in this read', 'border'],
+      ['neither', 'Coordinator state not in this read', 'border'],
+      ['elsewhere', 'Coordinator state not in this read', 'border'],
+    ], `boards ${why}: a tile for each project with a waiting card`);
+    assert.ok(drawsCard(unread.render(), 'one', 5), `boards ${why}: the cards still draw`);
+  }
+});
+
+// new behaviour: the panel knows no lead, so a project tile whose board is not in the read names its Coordinator.
+test('a project tile whose board is not in the read says the Coordinator state is not in this read', async () => {
+  // A tile is a dock row; the test above keeps its own selector, which adds the outline.
+  const tiles = (tree) => dockTexts(tree).map(({ texts }) => texts);
+  const host = await decisionsScene({ ...panelCache([inRepository('one', 'merge', 5)]), boards: [] });
+  const tree = host.render();
+  assert.deepEqual(tiles(tree).map((tile) => [tile[0], tile.at(-1)]), [['one', 'Coordinator state not in this read']]);
+  assert.ok(strings(tree).includes('one card 5'), 'the card still draws');
+});
+
+// The Projects & Coordinators dock at the rail's foot. Project `a` has a Coordinator tab whose agent waits on the owner;
+// project `b` has no Herdr space, so its line reads "No Herdr space for this project".
+const DOCK = 'Projects & Coordinators';
+
+async function dockScene() {
+  const host = await decisionsAgentScene([inRepository('a', 'merge', 5)], [floorBoard('a', DOCK_RULES), floorBoard('b', DOCK_RULES)]);
+  return Object.assign(host, {
+    spaceList: [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])],
+    paneList: [herdrPane('p1', 's1-coordinator', 'blocked')],
+    machineList: [{ name: null, layout: 'ready' }],
+  });
+}
+const dockHeadings = (tree) => buttonsIn(tree).filter((button) => labelOf(button)?.startsWith(`${DOCK},`));
+const dockRowsOf = (tree) => buttonsIn(tree).filter((button) => /^\w+, (show|hide) project controls$/.test(labelOf(button) ?? ''));
+const dockRowOf = (tree, folder) => dockRowsOf(tree).find((button) => labelOf(button).startsWith(`${folder}, `));
+const alertsOf = (tree, folder) => [...walk(tree)].map(([node]) => node).filter((node) => node.kind === 'div' && flatText(node) === `${folder}: Coordinator waiting on you`);
+// A dock row with the line and controls under it: the highest element above the row that holds no other project's row.
+function dockEntryOf(tree, folder) {
+  const parents = new Map(walk(tree));
+  let entry = dockRowOf(tree, folder);
+  assert.ok(entry, `the dock row of ${folder} is drawn`);
+  for (let up = parents.get(entry); up && dockRowsOf(up).length === 1; up = parents.get(up)) entry = up;
+  return entry;
+}
+
+// Each closed dock row's texts, its folder, its count, then its Coordinator line, and the element holding the row, which
+// carries its outline.
+const dockTexts = (tree) => {
+  const parents = new Map(walk(tree));
+  return dockRowsOf(tree).map((row) => {
+    const entry = parents.get(row);
+    return { texts: [...row.kids, ...entry.kids.slice(1)].map(flatText).filter(Boolean), entry };
+  });
+};
+const dockOpeners = (tree, folder) => buttonsIn(dockEntryOf(tree, folder)).map(controlName).filter((name) => name?.startsWith('Open '));
+
+// new behaviour: the dock is one control at its heading, whose label reports its state; closed, it keeps a waiting Coordinator's line.
+test("the Decisions dock closes from its heading, names its state, and keeps a waiting Coordinator's line in view", async () => {
+  const host = await dockScene();
+  let tree = host.render();
+  assert.deepEqual(dockHeadings(tree).map(labelOf), [`${DOCK}, open`], 'the dock opens showing its state');
+  assert.equal(flatText(dockHeadings(tree)[0]), `${DOCK}2`, 'the heading names the dock and counts exactly its two projects');
+  assert.deepEqual(dockRowsOf(tree).map(labelOf), ['a, show project controls', 'b, show project controls'], 'an open dock lists a row per project');
+  assert.deepEqual(alertsOf(tree, 'a'), [], 'an open dock shows its waiting Coordinator on the row, with no extra line');
+
+  await host.click(dockHeadings(tree)[0]);
+  tree = host.render();
+  assert.deepEqual(dockHeadings(tree).map(labelOf), [`${DOCK}, closed`], 'the label reports the closed state');
+  assert.deepEqual(dockRowsOf(tree), [], 'a closed dock draws no rows');
+  assert.equal(alertsOf(tree, 'a').length, 1, 'the waiting Coordinator keeps its line under the heading');
+  assert.deepEqual(alertsOf(tree, 'b'), [], 'a Coordinator that does not wait on the owner has no line');
+
+  await host.click(dockHeadings(tree)[0]);
+  tree = host.render();
+  assert.deepEqual(dockHeadings(tree).map(labelOf), [`${DOCK}, open`], 'the heading opens the dock again');
+  assert.equal(dockRowsOf(tree).length, 2, 'the rows return');
+  assert.deepEqual(alertsOf(tree, 'a'), [], 'the line under the heading goes with the dock open');
+});
+
+// Card #112 criterion 1: "a centered waiting · handled progress bar". The Floor's middle part is centred too, as the
+// header centres every view's middle slot between a left and a right part of equal basis.
+test("the Decisions progress block is centred in the header, and so is the Floor's middle part", async () => {
+  // The header's middle slot is its second child; its first child is the middle part itself.
+  const middleOf = (tree, text) => {
+    const parents = new Map(walk(tree));
+    const holder = [...parents.keys()].find((node) => node.kids.some((kid) => typeof kid === 'string') && text.test(flatText(node)));
+    assert.ok(holder, `${text} is drawn`);
+    let header = holder;
+    while (header && called(header, 'border_b').length === 0) header = parents.get(header);
+    assert.ok(header, 'the header is drawn above it');
+    const [slot] = header.kids.filter((kid) => typeof kid !== 'string').slice(1);
+    return { block: slot.kids[0], slot, header };
+  };
+  const centred = (node) => called(node, 'mx_auto').length > 0 || called(node, 'justify_center').length > 0;
+
+  const decisions = await decisionsScene(panelCache([inRepository('a', 'merge', 1)]));
+  const { block, slot, header } = middleOf(decisions.render(), /^\d+ waiting, \d+ handled$/);
+  assert.ok([block, slot, header].some(centred), 'the progress block, its slot or the header centres the progress block');
+
+  const floor = await floorScene(panelCache([inRepository('a', 'merge', 1)]));
+  const middle = middleOf(floor.render(), /^Coloured cards need you\.$/);
+  const parts = middle.header.kids.filter((kid) => typeof kid !== 'string');
+  assert.ok(called(middle.slot, 'flex_none').length > 0 && [parts[0], parts.at(-1)].every((part) => called(part, 'flex_1').length > 0),
+    "the Floor's middle slot keeps its size between a left and a right part that grow from the same basis");
+});
+
+// new behaviour: each row opens its own Coordinator controls, which still open a Coordinator, and its line wraps on its own row.
+test('a dock row opens to its Coordinator controls and draws its whole Coordinator line on its own row', async () => {
+  const host = await dockScene();
+  const rowLabels = (tree) => dockRowsOf(tree).map(labelOf);
+  let tree = host.render();
+  assert.deepEqual([dockOpeners(tree, 'a'), dockOpeners(tree, 'b')], [[], []], 'no row shows controls at first');
+
+  await host.click(dockRowOf(tree, 'b'));
+  tree = host.render();
+  assert.deepEqual(rowLabels(tree), ['a, show project controls', 'b, hide project controls'], 'the pressed row reports its state');
+  assert.deepEqual(dockOpeners(tree, 'b'), ['Open Claude Code once', 'Open Codex once'], 'the pressed row shows its controls');
+  assert.deepEqual(dockOpeners(tree, 'a'), [], 'the other row stays closed');
+
+  await host.click(dockRowOf(tree, 'a'));
+  tree = host.render();
+  assert.deepEqual(rowLabels(tree), ['a, hide project controls', 'b, hide project controls'], 'a second row opens beside the first');
+  assert.equal(dockOpeners(tree, 'a').length, 2, 'the second row shows its controls');
+  assert.equal(dockOpeners(tree, 'b').length, 2, 'the first row keeps its controls');
+
+  await host.click(dockRowOf(tree, 'b'));
+  tree = host.render();
+  assert.deepEqual(dockOpeners(tree, 'b'), [], 'the row closes its own controls');
+  assert.equal(dockOpeners(tree, 'a').length, 2, 'the other row keeps its controls');
+
+  await host.click(dockRowOf(tree, 'b'));
+  tree = host.render();
+  const opener = buttonsIn(dockEntryOf(tree, 'b')).find((button) => controlName(button) === 'Open Claude Code once');
+  await host.click(opener);
+  assert.deepEqual(ran(host), [queueCall('open-coordinator', '/repos/b', 'claude')], 'a control in an opened row still opens a Coordinator');
+
+  // Each whole line sits alone under its row's heading, and no element on the way down to it cuts it short.
+  tree = host.render();
+  for (const [folder, text] of [['a', 'waiting on you'], ['b', 'No Herdr space for this project']]) {
+    const entry = dockEntryOf(tree, folder);
+    for (const [why, path] of [['the view', pathTo(tree, text)], ['its row', pathTo(entry, text)]]) {
+      assert.deepEqual(path.filter((node) => called(node, 'truncate').length > 0), [], `${folder}: nothing from ${why} down to the Coordinator line truncates it`);
+    }
+    const below = pathTo(entry, text).slice(1);
+    assert.ok(below.length > 0 && below.every((node) => !/need you|Nothing for you/.test(flatText(node))), `${folder}: the line is not on the row of its folder and count`);
+  }
+});
+
+// Card #105 criterion 4, claim W. The expectations are written by hand from the card ("opens Settings directly scoped to that
+// repository", on a standalone and a Home-enrolled tile) and the plan's S5 section, never read off the panel.
+// new behaviour: an opened row of any kind offers Project settings, which opens Settings scoped to its project; a closed row offers none.
+test('an opened dock row offers Project settings for a standalone, an enrolled and an unreadable project, scoped to it', async () => {
+  const ENROLLED = 'this project is enrolled in a Home, which runs its coordinator';
+  const host = await decisionsAgentScene([inRepository('d', 'merge', 7)], [
+    floorBoard('a', DOCK_RULES),
+    floorBoard('b', { moves: true, places: true, coordinator: { unread: ENROLLED } }),
+    floorBoard('c', { unreadable: 'the board could not be read' }),
+  ]);
+  const folders = ['a', 'b', 'c', 'd'];
+  const shortcutsIn = (tree) => buttonsIn(tree).filter((button) => labelOf(button)?.startsWith('Project settings for'));
+  let tree = host.render();
+  assert.deepEqual(shortcutsIn(tree), [], 'closed rows draw no Project settings');
+  assert.deepEqual(dockRowsOf(tree).map(labelOf), folders.map((folder) => `${folder}, show project controls`), 'each row is labelled "<folder>, show project controls"');
+
+  const opened = [];
+  for (const folder of folders) {
+    await expandDockRow(host, folder);
+    opened.push(`Project settings for ${folder}`);
+    assert.deepEqual(shortcutsIn(host.render()).map(labelOf), opened, `${folder}: its opened row draws Project settings and the rows still closed draw none`);
+  }
+
+  tree = host.render();
+  const standalone = strings(dockEntryOf(tree, 'a'));
+  assert.ok(standalone.indexOf('Saved default: Claude Code') >= 0 && standalone.indexOf('Saved default: Claude Code') < standalone.indexOf('Project settings')
+    && standalone.indexOf('Project settings') < standalone.indexOf('Choose for this session'), `a standalone row reads its saved default, Project settings, then Choose for this session: ${standalone.join(' | ')}`);
+  const enrolled = strings(dockEntryOf(tree, 'b'));
+  assert.ok(enrolled.indexOf(`Saved default unavailable: ${ENROLLED}`) >= 0 && enrolled.indexOf(`Saved default unavailable: ${ENROLLED}`) < enrolled.indexOf('Project settings'),
+    `an enrolled row says its saved default is unavailable above Project settings: ${enrolled.join(' | ')}`);
+
+  const expected = [];
+  for (const folder of folders) {
+    tree = host.render();
+    const found = shortcutsIn(dockEntryOf(tree, folder));
+    assert.equal(found.length, 1, `${folder}: its row holds one Project settings`);
+    assert.equal(nameOf(found[0]), 'Project settings', `${folder}: the button reads Project settings`);
+    await host.click(found[0]);
+    expected.push(viewSpec('settings', `/repos/${folder}`, { from: 'decisions' }));
+    assert.deepEqual(host.overlays, expected, `${folder}: the press opens Settings scoped to /repos/${folder}, from Decisions`);
+  }
+});
+
+// Card #105 criterion 4, claim X.
+// new behaviour: Settings opened from a dock row returns to Decisions with that row open and its button focused; opened elsewhere it closes as before.
+test('Close and Esc return from Project settings to Decisions with its row open and the control focused, and close as before when opened elsewhere', async () => {
+  const FROM_DECISIONS = { view: 'settings', repository: FLOWGAUGE, from: 'decisions', overlay: 'overlay-3' };
+  const back = viewSpec('decisions', undefined, { dock: FLOWGAUGE });
+  const closeOf = (host) => nodeWithId(host.render(), 'fabraik-queue-view-close');
+  const returned = (host, why) => {
+    assert.deepEqual(host.overlays, [back], `${why}: Decisions opens with the project's row`);
+    assert.deepEqual(host.closedOverlays, [], `${why}: nothing is closed, since the one keyed overlay is replaced in place`);
+  };
+  const stays = (host, why) => {
+    assert.deepEqual(host.overlays, [], `${why}: opens nothing`);
+    assert.deepEqual(host.closedOverlays, [], `${why}: closes nothing`);
+  };
+
+  const closing = await settingsScene(seatRead(), undefined, undefined, FROM_DECISIONS);
+  assert.equal(labelOf(closeOf(closing)), 'Close settings and return to Decisions', 'Close names where it returns');
+  assert.equal(tooltipOf(closeOf(closing)), 'Back to Decisions (Esc)', 'and its tooltip says so');
+  await press(closing, control(closing.render(), 'This machine'));
+  await closing.click(closeOf(closing));
+  returned(closing, 'Close after another scope is picked');
+
+  const escaping = await settingsScene(seatRead(), undefined, undefined, FROM_DECISIONS);
+  await escaping.press('escape');
+  returned(escaping, 'Esc');
+
+  const seated = await settingsScene(seatRead(), undefined, undefined, FROM_DECISIONS);
+  await showRuntime(seated, 'Claude Code');
+  await openSeat(seated, 'oracle');
+  assert.equal(collapsesIn(seated.render()).length, 1, 'oracle is open');
+  await seated.press('escape');
+  assert.deepEqual(collapsesIn(seated.render()), [], 'Esc with a seat open collapses it');
+  stays(seated, 'Esc with a seat open');
+  await seated.press('escape');
+  returned(seated, 'the next Esc');
+
+  const editing = await choiceScene(() => choiceRead(ADD_MAIN), {}, FROM_DECISIONS);
+  await openEditor(editing);
+  assert.equal(optionsOf(editing.render(), 'Herdr').length, 2, 'the add-ons editor is open');
+  await editing.press('escape');
+  assert.deepEqual(optionsOf(editing.render(), 'Herdr'), [], 'Esc with the editor open closes it');
+  stays(editing, 'Esc with the editor open');
+  await editing.press('escape');
+  returned(editing, 'the next Esc');
+
+  for (const [how, leave] of /** @type {[string, (host: PanelHost) => Promise<void>][]} */ ([['Close', (host) => host.click(closeOf(host))], ['Esc', (host) => host.press('escape')]])) {
+    const elsewhere = await settingsScene(seatRead(), undefined, undefined, { view: 'settings', repository: FLOWGAUGE, overlay: 'overlay-3' });
+    assert.equal(labelOf(closeOf(elsewhere)), 'Close overlay', `${how}: opened elsewhere, Close keeps its name`);
+    assert.equal(tooltipOf(closeOf(elsewhere)), 'Close (Esc)', `${how}: and its tooltip`);
+    await leave(elsewhere);
+    assert.deepEqual(elsewhere.closedOverlays, ['overlay-3'], `${how}: opened elsewhere, it closes the overlay`);
+    assert.deepEqual(elsewhere.overlays, [], `${how}: and opens nothing`);
+  }
+
+  const decisionsOpened = async (props) => {
+    const host = await loadPanel(OK, { view: 'decisions', overlay: 'overlay-4', ...props }, { lifecycle: true });
+    host.setCache({ ...panelCache([inRepository('a', 'merge', 5)]), boards: [floorBoard('a', DOCK_RULES), floorBoard('b', DOCK_RULES)] });
+    await host.started();
+    return host;
+  };
+  const closedRows = ['a, show project controls', 'b, show project controls'];
+  const docked = await decisionsOpened({ dock: '/repos/b' });
+  const tree = docked.render();
+  assert.deepEqual(dockRowsOf(tree).map(labelOf), ['a, show project controls', 'b, hide project controls'], "the dock opens with that project's row open and the other closed");
+  const shortcut = buttonsIn(tree).find((button) => labelOf(button) === 'Project settings for b');
+  assert.ok(shortcut, "the open row draws its project's Project settings");
+  assert.ok(trackedFocused(shortcut), 'Project settings holds the keyboard');
+
+  const absent = await decisionsOpened({ dock: '/repos/z' });
+  assert.deepEqual(dockRowsOf(absent.render()).map(labelOf), closedRows, 'a project with no row opens none');
+  assert.ok(absent.panel.focusHandle.is_focused(), "and the view's own handle holds the keyboard");
+
+  const plain = await decisionsOpened({});
+  assert.deepEqual(dockRowsOf(plain.render()).map(labelOf), closedRows, 'opened with no dock, every row is closed');
+  assert.ok(plain.panel.focusHandle.is_focused(), 'and the view holds the keyboard');
+});
+
+// Card #105 criterion 4, claim AA.
+// new behaviour: Decisions opened back from Project settings scrolls that project's dock row into view; any other opening scrolls nothing.
+test("Decisions opened back from Project settings brings that project's dock row into view, and any other opening scrolls nothing", async () => {
+  const decisionsOpened = async (props) => {
+    const host = await loadPanel(OK, { view: 'decisions', overlay: 'overlay-4', ...props }, { lifecycle: true });
+    host.setCache({ ...panelCache([inRepository('a', 'merge', 5)]), boards: [floorBoard('a', DOCK_RULES), floorBoard('b', DOCK_RULES), floorBoard('c', DOCK_RULES)] });
+    await host.started();
+    return host;
+  };
+  const requested = (host) => host.scrolls.flatMap((handle) => handle.requests);
+
+  const docked = await decisionsOpened({ dock: '/repos/b' });
+  const tree = docked.render();
+  const rows = nodeWithId(tree, 'fabraik-queue-dock-rows');
+  assert.ok(rows, 'the dock draws its rows');
+  assert.equal(called(rows, 'track_scroll').length, 1, 'the rows track one scroll handle');
+  assert.deepEqual(called(rows, 'track_scroll')[0], [docked.scrolls[0]], 'the handle the rows track is the one made');
+  assert.deepEqual(requested(docked), [1], 'it is asked once, for the second of the rows a, b, c');
+  const row = rows.kids[requested(docked)[0]];
+  assert.equal(buttonsIn(row).map(labelOf)[0], 'b, hide project controls', 'that child holds project b, whose row is open');
+
+  for (const [why, props] of [['a project with no row', { dock: '/repos/z' }], ['no dock', {}]]) {
+    const other = await decisionsOpened(props);
+    other.render();
+    assert.deepEqual(requested(other), [], `${why}: nothing is scrolled`);
+  }
+});
+
+// new behaviour: the dock heading and its rows meet the 24 by 24 target bar.
+test('the dock heading and each dock row are targets at least 24 high', async () => {
+  const host = await dockScene();
+  let tree = host.render();
+  assert.equal(called(dockHeadings(tree)[0], 'min_h').at(-1)?.[0], 24, 'the open heading is 24 high at least');
+  for (const row of dockRowsOf(tree)) {
+    assert.equal(called(row, 'min_h').at(-1)?.[0], 24, `${labelOf(row)}: the row is 24 high at least`);
+  }
+
+  await host.click(dockHeadings(tree)[0]);
+  tree = host.render();
+  assert.equal(called(dockHeadings(tree)[0], 'min_h').at(-1)?.[0], 24, 'the closed heading is 24 high at least');
+});

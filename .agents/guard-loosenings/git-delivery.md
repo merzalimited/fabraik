@@ -78,11 +78,11 @@ Guard test:
 - `929 pins a Codex Herdr direct push to the checked squash` in `scripts/lib/unsafe-git.test.mjs`
 - `967 a held Claude delivery ends at the armed head's passed checks` in `scripts/lib/merge-watch.test.mjs`
 - `967 a Codex Herdr job whose binding cannot be read never clears the show-me-first marker` in `scripts/lib/workflow-contract.test.mjs`
-- `967 a held Claude delivery arms only a pull request with no auto-merge request` in `scripts/lib/coordinator.test.mjs`
-- `967 a held Claude delivery stops before the webhook when GitHub does not confirm the armed repository` in `scripts/lib/coordinator.test.mjs`
-- `967 an Awaiting push card restarts only while it carries show-me-first` in `scripts/lib/coordinator.test.mjs`
-- `967 sends Herdr delivery instructions only to Codex Herdr jobs` in `scripts/lib/coordinator.test.mjs`
-- `967 holds real Codex child launch until the Bash guard is verified` in `scripts/lib/coordinator.test.mjs`
+- `967 a held Claude delivery arms only a pull request with no auto-merge request` in `scripts/lib/coordinator-delivery.test.mjs`
+- `967 a held Claude delivery stops before the webhook when GitHub does not confirm the armed repository` in `scripts/lib/coordinator-delivery.test.mjs`
+- `967 an Awaiting push card restarts only while it carries show-me-first` in `scripts/lib/coordinator-start.test.mjs`
+- `967 sends Herdr delivery instructions only to Codex Herdr jobs` in `scripts/lib/coordinator-start.test.mjs`
+- `967 holds real Codex child launch until the Bash guard is verified` in `scripts/lib/coordinator-runtime.test.mjs`
 - `967 board --waits --herdr prints the Herdr verdict` in `scripts/lib/board-cli.test.mjs`
 - `967 a merge report says when only its route decides` in `scripts/lib/owner-queue.test.mjs`
 
@@ -96,8 +96,8 @@ refuse every other fault the settings check finds at the top level of the file, 
 
 Guard test:
 
-- `ANTI-REGRESSION: Herdr delivery holds and readies a pull request whose settings add a key its pinned copy does not know` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: Herdr delivery refuses a malformed or forbidden settings file before any delivery step` in `scripts/lib/coordinator.test.mjs`
+- `ANTI-REGRESSION: Herdr delivery holds and readies a pull request whose settings add a key its pinned copy does not know` in `scripts/lib/coordinator-delivery.test.mjs`
+- `ANTI-REGRESSION: Herdr delivery refuses a malformed or forbidden settings file before any delivery step` in `scripts/lib/coordinator-delivery.test.mjs`
 
 ## L17
 
@@ -112,9 +112,9 @@ Windows wrapper hides the launch marks.
 
 Guard test:
 
-- `ANTI-REGRESSION: on Windows the delivery lane refuses a lane folder outside the user profile` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: on Windows the delivery state folder is refused outside the user profile` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: on Windows delivery refuses a process chain with no claude.exe under the job terminal` in `scripts/lib/coordinator.test.mjs`
+- `ANTI-REGRESSION: on Windows the delivery lane refuses a lane folder outside the user profile` in `scripts/lib/coordinator-delivery.test.mjs`
+- `ANTI-REGRESSION: on Windows the delivery state folder is refused outside the user profile` in `scripts/lib/coordinator-delivery.test.mjs`
+- `ANTI-REGRESSION: on Windows delivery refuses a process chain with no claude.exe under the job terminal` in `scripts/lib/coordinator-delivery.test.mjs`
 - `ANTI-REGRESSION: on Windows the coordinated merge watch refuses a state folder outside the user profile` in `scripts/lib/merge-watch.test.mjs`
 - `ANTI-REGRESSION: on Windows the workflow snapshot accepts a regular file for an executable entry and still refuses changed bytes or another kind` in `scripts/lib/workflow-pin.test.mjs`
 

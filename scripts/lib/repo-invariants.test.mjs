@@ -467,6 +467,8 @@ const GREPTILE_NAMING_PATHS = [
   '.github/pull_request_template.md',
   '.agents/herdr/fabraik-queue/queue.mjs',
   '.agents/herdr/fabraik-queue/main.js',
+  'scripts/lib/herdr-queue-fixtures.mjs',
+  'scripts/lib/herdr-queue-settings.test.mjs',
   'scripts/lib/herdr-queue.test.mjs',
   'scripts/lib/doc-lint-links.test.mjs',
   'scripts/lib/runtimes.mjs',
@@ -490,7 +492,7 @@ const GREPTILE_NAMING_PATHS = [
   'scripts/lib/owner-queue.mjs',
   'scripts/lib/owner-queue.test.mjs',
   'scripts/lib/unsafe-git.test.mjs',
-  'scripts/lib/coordinator.test.mjs',
+  'scripts/lib/coordinator-delivery.test.mjs',
 ];
 
 test('shared workflow files name the Greptile add-on only where they define or explain it', () => {

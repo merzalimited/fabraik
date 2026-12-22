@@ -34,14 +34,14 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L7](guard-loosenings/gates.md#l7) | `gates` | Contract test requires every manifest entry in the canonical tree | Predates public history (60def4f) | contract test |
 | [L8](guard-loosenings/settings-approvals.md#l8) | `settings-approvals` | Queue panel answers a coordinated job's permission prompts | Predates public history (60def4f) | owner-menu.test.mjs |
 | [L9](guard-loosenings/git-delivery.md#l9) | `git-delivery` | Merge watch forwarding webhook and process ending | #873 | merge-watch.test.mjs |
-| [L10](guard-loosenings/herdr-process.md#l10) | `herdr-process` | Herdr coordinator opens with no tool denied | #930, #936, #1211 | workflow-contract.test.mjs, coordinator.test.mjs, unsafe-git.test.mjs, review cases |
+| [L10](guard-loosenings/herdr-process.md#l10) | `herdr-process` | Herdr coordinator opens with no tool denied | #930, #936, #1211 | workflow-contract.test.mjs, coordinator-start.test.mjs, unsafe-git.test.mjs, review cases |
 | [L11](guard-loosenings/settings-approvals.md#l11) | `settings-approvals` | Agents act unasked inside the project; `Ready when:` moves | #936 | unsafe-git.test.mjs, review cases |
 | [L12](guard-loosenings/review-holds.md#l12) | `review-holds` | Codex primary fallback clears the routine review hold | #951 | merge-evidence.test.mjs |
-| [L13](guard-loosenings/git-delivery.md#l13) | `git-delivery` | Herdr job merge route, `show-me-first` and pinned head | #967, #929, #935, #1042 | unsafe-git.test.mjs, merge-watch.test.mjs, workflow-contract.test.mjs, coordinator.test.mjs, board-cli.test.mjs, owner-queue.test.mjs |
-| [L14](guard-loosenings/git-delivery.md#l14) | `git-delivery` | Herdr delivery passes an unknown settings key | #998 | coordinator.test.mjs |
+| [L13](guard-loosenings/git-delivery.md#l13) | `git-delivery` | Herdr job merge route, `show-me-first` and pinned head | #967, #929, #935, #1042 | unsafe-git.test.mjs, merge-watch.test.mjs, workflow-contract.test.mjs, coordinator-delivery.test.mjs, coordinator-start.test.mjs, coordinator-runtime.test.mjs, board-cli.test.mjs, owner-queue.test.mjs |
+| [L14](guard-loosenings/git-delivery.md#l14) | `git-delivery` | Herdr delivery passes an unknown settings key | #998 | coordinator-delivery.test.mjs |
 | [L15](guard-loosenings/gates.md#l15) | `gates` | Stop treats lint exit 75 as could-not-verify | #1019 | verify-green.test.mjs |
 | [L16](guard-loosenings/gates.md#l16) | `gates` | Workflow pin drift ignores CRLF versus LF | #1051 (folded into #1039) | workflow-pin.test.mjs |
-| [L17](guard-loosenings/git-delivery.md#l17) | `git-delivery` | Windows delivery lane and workflow pin for Claude Code jobs | #1058 | coordinator.test.mjs, merge-watch.test.mjs, workflow-pin.test.mjs |
+| [L17](guard-loosenings/git-delivery.md#l17) | `git-delivery` | Windows delivery lane and workflow pin for Claude Code jobs | #1058 | coordinator-delivery.test.mjs, merge-watch.test.mjs, workflow-pin.test.mjs |
 | [L18](guard-loosenings/settings-approvals.md#l18) | `settings-approvals` | Reviewers' `Agent` tool, limited to `explorer` | #928 | repo-invariants.test.mjs, handoff-check.test.mjs, codex-hook-adapters.test.mjs |
 | [L19](guard-loosenings/review-holds.md#l19) | `review-holds` | Sign-off review hold cleared with Greptile on | #1131 | board-cli.test.mjs, unsafe-git.test.mjs |
 | [L20](guard-loosenings/git-delivery.md#l20) | `git-delivery` | Delivery-lane receipt archiving | #1108 | delivery-lane-contract.test.mjs, fabraik-installation.test.mjs |
@@ -71,27 +71,27 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L44](guard-loosenings/cloud-review.md#l44) | `cloud-review` | Native Windows review pairs and dropped account hardening | #1311 | review-pair.test.mjs |
 | [L45](guard-loosenings/gates.md#l45) | `gates` | Private identities removed from name-test data | #1022, #1124 | None recorded |
 | [L46](guard-loosenings/review-holds.md#l46) | `review-holds` | Claude Code fallback for a Codex outage | #95 | merge-evidence.test.mjs |
-| [L47](guard-loosenings/herdr-process.md#l47) | `herdr-process` | Root update advances past a settled Linux Claude job | #80, #108 | coordinator.test.mjs |
-| [L48](guard-loosenings/herdr-process.md#l48) | `herdr-process` | Coordinator sweep passes a foreign-space orphan terminal | #82 | coordinator-sweep.test.mjs |
+| [L47](guard-loosenings/herdr-process.md#l47) | `herdr-process` | Root update advances past a settled Linux Claude job | #80, #108 | coordinator.test.mjs, coordinator-home-follow.test.mjs |
+| [L48](guard-loosenings/herdr-process.md#l48) | `herdr-process` | Coordinator sweep passes a foreign-space orphan terminal | #82 | coordinator-sweep-orphans.test.mjs |
 | [L49](guard-loosenings/herdr-process.md#l49) | `herdr-process` | Root update advances past a settled Windows Claude job | #107 | coordinator.test.mjs |
-| [L50](guard-loosenings/herdr-process.md#l50) | `herdr-process` | Home root update past sandboxed or non-dumpable children | #160 | coordinator.test.mjs |
+| [L50](guard-loosenings/herdr-process.md#l50) | `herdr-process` | Home root update past sandboxed or non-dumpable children | #160 | coordinator-home-follow.test.mjs |
 | [L51](guard-loosenings/git-delivery.md#l51) | `git-delivery` | Tier 2 settings push to `main` by administrator bypass | PR #211 | lane-settings.test.mjs, lane-fabraik.test.mjs, settings-save.test.mjs, workflow-contract.test.mjs |
-| [L52](guard-loosenings/herdr-process.md#l52) | `herdr-process` | Codex hook preflight binds the app-server by readable evidence | #307, PR #336 | coordinator.test.mjs |
-| [L53](guard-loosenings/herdr-process.md#l53) | `herdr-process` | Codex job process proof by readable evidence | #307, PR #336 | codex-hook-adapters.test.mjs, coordinator.test.mjs |
-| [L54](guard-loosenings/herdr-process.md#l54) | `herdr-process` | Resuming a Home Codex job whose tab Herdr removed | #89 | coordinator.test.mjs |
+| [L52](guard-loosenings/herdr-process.md#l52) | `herdr-process` | Codex hook preflight binds the app-server by readable evidence | #307, PR #336 | coordinator-runtime.test.mjs |
+| [L53](guard-loosenings/herdr-process.md#l53) | `herdr-process` | Codex job process proof by readable evidence | #307, PR #336 | codex-hook-adapters.test.mjs, coordinator-runtime.test.mjs, coordinator-home.test.mjs |
+| [L54](guard-loosenings/herdr-process.md#l54) | `herdr-process` | Resuming a Home Codex job whose tab Herdr removed | #89 | coordinator-home.test.mjs |
 | [L55](guard-loosenings/gates.md#l55) | `gates` | Required check fast path for `inert` changes | #351 | ci-gate.test.mjs |
 | [L56](guard-loosenings/review-holds.md#l56) | `review-holds` | `owner-approved` reviewer fallback cause | #168 | merge-evidence.test.mjs, board-cli.test.mjs |
 | [L57](guard-loosenings/review-holds.md#l57) | `review-holds` | Owner deferral approval follows a rebase | #393 | merge-evidence.test.mjs, unsafe-git.test.mjs |
-| [L58](guard-loosenings/settings-approvals.md#l58) | `settings-approvals` | Queue panel pick records a settings approval | #393 | herdr-queue.test.mjs |
+| [L58](guard-loosenings/settings-approvals.md#l58) | `settings-approvals` | Queue panel pick records a settings approval | #393 | herdr-queue-approvals.test.mjs |
 | [L59](guard-loosenings/gates.md#l59) | `gates` | Required check notes route for release notes | #419 | ci-gate.test.mjs |
 | [L60](guard-loosenings/herdr-process.md#l60) | `herdr-process` | Codex child thread passes the Home binding guard | card 437, PR #444 | codex-hook-adapters.test.mjs, workflow-contract.test.mjs |
 | [L61](guard-loosenings/herdr-process.md#l61) | `herdr-process` | Restricted floor for an unproven home Codex caller | #460 | unsafe-git.test.mjs, workflow-contract.test.mjs |
 | [L62](guard-loosenings/review-holds.md#l62) | `review-holds` | `setting-approved` reviewer fallback cause | #406 | merge-evidence.test.mjs, board-cli.test.mjs, owner-queue.test.mjs |
 | [L63](guard-loosenings/cloud-review.md#l63) | `cloud-review` | Direct reviewer shell policy admits `npm_config_ignore_scripts` | #434 | review-pair.test.mjs |
-| [L64](guard-loosenings/chief.md#l64) | `chief` | Chief answers listed ordinary job checkpoints | #464 | herdr-queue.test.mjs, owner-menu.test.mjs |
+| [L64](guard-loosenings/chief.md#l64) | `chief` | Chief answers listed ordinary job checkpoints | #464 | herdr-queue-chief.test.mjs, owner-menu.test.mjs |
 | [L65](guard-loosenings/review-holds.md#l65) | `review-holds` | Deferral approval clears disclosed testing-gap lines | #486 | merge-evidence.test.mjs, unsafe-git.test.mjs |
 | [L66](guard-loosenings/gates.md#l66) | `gates` | Name scan admits `supabase test db` | #509, PR #537 | repo-invariants.test.mjs |
-| [L67](guard-loosenings/review-holds.md#l67) | `review-holds` | Owner approval of testing gaps with nothing deferred | #522 | merge-evidence.test.mjs, unsafe-git.test.mjs, board-cli.test.mjs, owner-queue.test.mjs, herdr-queue.test.mjs, owner-menu.test.mjs |
+| [L67](guard-loosenings/review-holds.md#l67) | `review-holds` | Owner approval of testing gaps with nothing deferred | #522 | merge-evidence.test.mjs, unsafe-git.test.mjs, board-cli.test.mjs, owner-queue.test.mjs, herdr-queue-approvals.test.mjs, owner-menu.test.mjs |
 | [L68](guard-loosenings/review-holds.md#l68) | `review-holds` | Review fingerprint ignores trailing empty lines | #532 | merge-evidence.test.mjs |
 | [L69](guard-loosenings/git-delivery.md#l69) | `git-delivery` | Unprompted `gh pr ready` and `gh pr merge` allow-list entries | Predates public history (60def4f) | unsafe-git.test.mjs |
 | [L70](guard-loosenings/gates.md#l70) | `gates` | Script-suite baseline carry on pull request routes | #550 | job-evidence.test.mjs, review-pair.test.mjs |

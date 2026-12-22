@@ -213,9 +213,9 @@ Guard test:
 - `213 board --waits --herdr merges a card whose only hold is owner-accepted testing gaps` in `scripts/lib/board-cli.test.mjs`
 - `ANTI-REGRESSION: approve-deferral records a zero-deferred review's testing gaps only for the exact head, review, disclosed lines and kind shown` in `scripts/lib/owner-queue.test.mjs`
 - `ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed comment, a label line read differently or an owner skip, and accepts a Decision card that mirrors the disclosed lines` in `scripts/lib/owner-queue.test.mjs`
-- `ANTI-REGRESSION: the owner's one pick to accept testing gaps records the approval for the commit and review shown before the job is answered` in `scripts/lib/herdr-queue.test.mjs`
-- `ANTI-REGRESSION: the owner's pick to accept testing gaps records only the whole question that was drawn` in `scripts/lib/herdr-queue.test.mjs`
-- `ANTI-REGRESSION: an approving pick from a question that also offers Yes, deliver records nothing and answers nothing` in `scripts/lib/herdr-queue.test.mjs`
+- `ANTI-REGRESSION: the owner's one pick to accept testing gaps records the approval for the commit and review shown before the job is answered` in `scripts/lib/herdr-queue-approvals.test.mjs`
+- `ANTI-REGRESSION: the owner's pick to accept testing gaps records only the whole question that was drawn` in `scripts/lib/herdr-queue-approvals.test.mjs`
+- `ANTI-REGRESSION: an approving pick from a question that also offers Yes, deliver records nothing and answers nothing` in `scripts/lib/herdr-queue-approvals.test.mjs`
 - `ANTI-REGRESSION: a Home-root job's testing-gaps question records its product worktree, never the Home's` in `scripts/lib/owner-menu.test.mjs`
 
 ## L68

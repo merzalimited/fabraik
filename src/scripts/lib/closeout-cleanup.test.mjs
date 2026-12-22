@@ -4302,7 +4302,8 @@ test('ANTI-REGRESSION: the CLI retains a real worktree and branch under a runnin
 });
 
 test('native Linux socket observations bind a listener to its descriptor and filesystem view', { skip: process.platform !== 'linux' && 'native socket observations require Linux' }, async (t) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'closeout-cleanup-native-')));
+  // A long system temporary-directory path can exceed Unix socket limits.
+  const root = realpathSync(mkdtempSync(join('/tmp', 'closeout-cleanup-native-')));
   const directory = join(root, 'real');
   const alias = join(root, 'alias');
   mkdirSync(directory);

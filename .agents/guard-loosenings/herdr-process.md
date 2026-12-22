@@ -12,7 +12,7 @@ A Herdr coordinator opens with no tool denied, where before its tools denied mos
 Guard test:
 
 - `ANTI-REGRESSION: an Antigravity shell command meets the same git guard and the hook never approves` in `scripts/lib/workflow-contract.test.mjs`
-- `ANTI-REGRESSION: the coordinator opens in the project space at the settings model and effort with no tool denied` in `scripts/lib/coordinator.test.mjs` (pins that it opens with no tool denied)
+- `ANTI-REGRESSION: the coordinator opens in the project space at the settings model and effort with no tool denied` in `scripts/lib/coordinator-start.test.mjs` (pins that it opens with no tool denied)
 - `ANTI-REGRESSION: the git guard admits the board writes an agent takes unasked inside the project` in `scripts/lib/unsafe-git.test.mjs` (pins that the git guard admits those writes)
 - Review cases: The sentences are checked in the review recorded in card #936's pull request against one allowed and one refused case each. Ready move: an owner-account `Ready when: PR #120 merges` marker, newer than the last body edit, moves the card once #120 shows `MERGED`; the same marker after #120 closed unmerged leaves it. Suggested card: `Proposed: x` filed unasked in `Backlog` is allowed; an ordinary card filed unasked waits for step 4 approval. Claim repair: a card in `In progress` whose latest claim URL ends the Free outcome of the dead job's own standalone claim command is repaired; one whose URL appears only after a `--check` call in the same command, or a card already in `Ready`, goes to the owner. Answering: a question a rule on fetched `main` settles is answered with the rule named; one only a rule on the job branch settles, or a menu holding `Yes, deliver`, goes to the owner.
 
@@ -40,8 +40,8 @@ Guard test:
 - `ANTI-REGRESSION: a pinned Claude job holds main until it is settled in its own worktree` in `scripts/lib/coordinator.test.mjs`
 - `follow-main advances past a settled pinned Claude job` in `scripts/lib/coordinator.test.mjs`
 - `ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same-parent -wait terminal running real work does` in `scripts/lib/coordinator.test.mjs`
-- `coordinator home: follow-main advances past a settled enrolled-project job on a non-contract change` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or home coordinator-contract change` in `scripts/lib/coordinator.test.mjs`
+- `coordinator home: follow-main advances past a settled enrolled-project job on a non-contract change` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or home coordinator-contract change` in `scripts/lib/coordinator-home-follow.test.mjs`
 
 ## L48
 
@@ -60,10 +60,10 @@ orphan still hold.
 
 Guard test:
 
-- `ANTI-REGRESSION: coordinator sweep retires past a live orphan held only in another local space` in `scripts/lib/coordinator-sweep.test.mjs`
-- `ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still belong to the job` in `scripts/lib/coordinator-sweep.test.mjs`
-- `ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a missing parent` in `scripts/lib/coordinator-sweep.test.mjs`
-- `ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without admitting live descendants` in `scripts/lib/coordinator-sweep.test.mjs`
+- `ANTI-REGRESSION: coordinator sweep retires past a live orphan held only in another local space` in `scripts/lib/coordinator-sweep-orphans.test.mjs`
+- `ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still belong to the job` in `scripts/lib/coordinator-sweep-orphans.test.mjs`
+- `ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a missing parent` in `scripts/lib/coordinator-sweep-orphans.test.mjs`
+- `ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without admitting live descendants` in `scripts/lib/coordinator-sweep-orphans.test.mjs`
 
 ## L49
 
@@ -102,20 +102,20 @@ terminal that is no settling job, leaves the root untouched. Process identity ch
 
 Guard test:
 
-- `ANTI-REGRESSION: a non-dumpable child of the root's own settled job holds main with its PID, stage and errno` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: coordinator home: a home with a registered job worktree holds on an enrolled-project job's non-dumpable child` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: coordinator home: a non-dumpable child whose parent works outside the job's worktree leaves the home unavailable` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: coordinator home: a Chromium sandbox folder whose parent works outside the job's worktree leaves the home unavailable` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: coordinator home: a /proc folder that is not Chromium's sandbox form stays unavailable with its terminal, PID, stage and errno` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: coordinator home: a /proc fdinfo path with a suffix is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: coordinator home: a /proc fdinfo path under another folder is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: a job terminal whose working folder becomes unreadable between samples is refused at working directories, never as a sandbox form` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: coordinator home: an enrolled-project job's child whose working folder fails with another error code stays unavailable with its terminal, PID, stage and errno` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: coordinator home: a sandboxed member whose parent is outside the terminal's observed tree leaves the home unavailable` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: coordinator home: a Chromium renderer under a sandboxed zygote whose parent works outside the job's worktree leaves the home unavailable` in `scripts/lib/coordinator.test.mjs`
-- `coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a Chromium sandbox child` in `scripts/lib/coordinator.test.mjs`
-- `coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a non-dumpable child` in `scripts/lib/coordinator.test.mjs`
-- `coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a Chromium renderer under its sandboxed zygote` in `scripts/lib/coordinator.test.mjs`
+- `ANTI-REGRESSION: a non-dumpable child of the root's own settled job holds main with its PID, stage and errno` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: coordinator home: a home with a registered job worktree holds on an enrolled-project job's non-dumpable child` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: coordinator home: a non-dumpable child whose parent works outside the job's worktree leaves the home unavailable` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: coordinator home: a Chromium sandbox folder whose parent works outside the job's worktree leaves the home unavailable` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: coordinator home: a /proc folder that is not Chromium's sandbox form stays unavailable with its terminal, PID, stage and errno` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: coordinator home: a /proc fdinfo path with a suffix is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: coordinator home: a /proc fdinfo path under another folder is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: a job terminal whose working folder becomes unreadable between samples is refused at working directories, never as a sandbox form` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: coordinator home: an enrolled-project job's child whose working folder fails with another error code stays unavailable with its terminal, PID, stage and errno` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: coordinator home: a sandboxed member whose parent is outside the terminal's observed tree leaves the home unavailable` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: coordinator home: a Chromium renderer under a sandboxed zygote whose parent works outside the job's worktree leaves the home unavailable` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a Chromium sandbox child` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a non-dumpable child` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a Chromium renderer under its sandboxed zygote` in `scripts/lib/coordinator-home-follow.test.mjs`
 
 ## L52
 
@@ -135,9 +135,9 @@ that file and every folder above it and none is writable by group or others.
 
 Guard test:
 
-- `307 refuses a launcher wrapper as the native Codex app-server` in `scripts/lib/coordinator.test.mjs`
-- `307 refuses a changed native Codex executable generation` in `scripts/lib/coordinator.test.mjs`
-- `307 admits only a native codex the openai-codex package records and only root can write` in `scripts/lib/coordinator.test.mjs`
+- `307 refuses a launcher wrapper as the native Codex app-server` in `scripts/lib/coordinator-runtime.test.mjs`
+- `307 refuses a changed native Codex executable generation` in `scripts/lib/coordinator-runtime.test.mjs`
+- `307 admits only a native codex the openai-codex package records and only root can write` in `scripts/lib/coordinator-runtime.test.mjs`
 
 ## L53
 
@@ -169,12 +169,12 @@ Guard test:
 - `307 refuses a Codex bind whose process is not the launched native Codex file, writing no record` in `scripts/lib/codex-hook-adapters.test.mjs`
 - `307 refuses a Codex bind whose rollout leaves its Codex home during the proof, writing no record` in `scripts/lib/codex-hook-adapters.test.mjs`
 - `307 refuses a guarded Codex job command without its held thread writer lock` in `scripts/lib/codex-hook-adapters.test.mjs`
-- `307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process` in `scripts/lib/coordinator.test.mjs`
-- `307 continues a stopped Home Codex job only on its proven process` in `scripts/lib/coordinator.test.mjs`
-- `307 refuses to continue in place a stopped Codex job that Herdr shows with no foreground` in `scripts/lib/coordinator.test.mjs`
-- `307 refuses to continue a stopped Codex job whose proven process changes before its stop label is cleared` in `scripts/lib/coordinator.test.mjs`
-- `307 refuses a Codex process proof that returns no re-verifier` in `scripts/lib/coordinator.test.mjs`
-- `307 keeps a Codex predecessor whose replacement's proven process changes before the predecessor is removed` in `scripts/lib/coordinator.test.mjs`
+- `307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process` in `scripts/lib/coordinator-runtime.test.mjs`
+- `307 continues a stopped Home Codex job only on its proven process` in `scripts/lib/coordinator-home.test.mjs`
+- `307 refuses to continue in place a stopped Codex job that Herdr shows with no foreground` in `scripts/lib/coordinator-home.test.mjs`
+- `307 refuses to continue a stopped Codex job whose proven process changes before its stop label is cleared` in `scripts/lib/coordinator-home.test.mjs`
+- `307 refuses a Codex process proof that returns no re-verifier` in `scripts/lib/coordinator-home.test.mjs`
+- `307 keeps a Codex predecessor whose replacement's proven process changes before the predecessor is removed` in `scripts/lib/coordinator-runtime.test.mjs`
 
 ## L54
 
@@ -192,10 +192,10 @@ job whose bound tab is still listed and a version 1 binding keep the exact place
 
 Guard test:
 
-- `89 resumes a finished Home Codex job whose tab Herdr removed, in the job tab the start opens` in `scripts/lib/coordinator.test.mjs`
-- `coordinator home: an enrolled Codex resume or continue refuses a moved Home, a foreign pin mark, a restored label naming another valid Home commit, a moved tab, another project or repository before any tab, label, send, kill, tracker or store change` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: 89 a Home Codex replacement in a tab its start opened is confirmed only on that tab` in `scripts/lib/coordinator.test.mjs`
-- `ANTI-REGRESSION: 89 a Home Codex resume that finds its bound tab renamed or another job tab refuses before any claim, store or Herdr change` in `scripts/lib/coordinator.test.mjs`
+- `89 resumes a finished Home Codex job whose tab Herdr removed, in the job tab the start opens` in `scripts/lib/coordinator-home.test.mjs`
+- `coordinator home: an enrolled Codex resume or continue refuses a moved Home, a foreign pin mark, a restored label naming another valid Home commit, a moved tab, another project or repository before any tab, label, send, kill, tracker or store change` in `scripts/lib/coordinator-home.test.mjs`
+- `ANTI-REGRESSION: 89 a Home Codex replacement in a tab its start opened is confirmed only on that tab` in `scripts/lib/coordinator-home.test.mjs`
+- `ANTI-REGRESSION: 89 a Home Codex resume that finds its bound tab renamed or another job tab refuses before any claim, store or Herdr change` in `scripts/lib/coordinator-home.test.mjs`
 
 ## L60
 

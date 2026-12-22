@@ -11,14 +11,15 @@ import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
 import { assertInstalledSuite, childSuiteOutcomes, childSuiteTimings, runSampleGit, SAMPLES } from '../integration/init-fixture.mjs';
-import { gitEnvironment } from './factory-sync.mjs';
-import { leftOutCause } from './runtimes.mjs';
+import { gitEnvironment } from '../../src/scripts/lib/factory-sync.mjs';
+import { leftOutCause } from '../../src/scripts/lib/runtimes.mjs';
 
 const WORKFLOW = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../.github/workflows/tests.yml'), 'utf8');
 
@@ -2113,20 +2114,14 @@ test('ANTI-REGRESSION: each Windows hook test runs once on native Windows, in th
 test('the Windows existing-manual sample hands its installed copy to the full child suite', async () => {
   const espree = await import('espree');
   /** @type {any} any because espree's typings do not describe the nodes this walk reads */
-  const program = espree.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../integration/init-samples.test.mjs'), 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' });
+  const program = espree.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../integration/init-sample-existing-manual.test.mjs'), 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' });
   const isCall = (node, callee) => node?.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === callee;
   const titled = (statement) => statement.type === 'ExpressionStatement' && isCall(statement.expression, 'test') && statement.expression.arguments[0]?.type === 'TemplateLiteral' && statement.expression.arguments[0].quasis[0].value.cooked.startsWith('installed factory: ');
-  const loops = program.body.filter((node) => node.type === 'ForOfStatement' && node.body.type === 'BlockStatement' && node.body.body.some(titled));
-  assert.equal(loops.length, 1, 'init-samples.test.mjs must hold one installed factory loop');
-  const [loop] = loops;
-  const { right } = loop;
-  /** @type {{ name: string }[] | null} */
-  let samples = null;
-  if (right.type === 'Identifier' && right.name === 'SAMPLES') samples = SAMPLES;
-  else if (right.type === 'CallExpression' && right.callee.type === 'MemberExpression' && !right.callee.computed && right.callee.object.type === 'Identifier' && right.callee.object.name === 'SAMPLES' && right.callee.property.name === 'slice' && right.arguments.length === 2 && right.arguments.every((arg) => arg.type === 'Literal' && typeof arg.value === 'number')) samples = SAMPLES.slice(right.arguments[0].value, right.arguments[1].value);
-  assert.ok(samples?.some((sample) => sample.name === 'existing-manual'), 'the installed factory loop must include existing-manual');
-  assert.equal(loop.body.body.length, 1, 'the installed factory loop body must hold only the test call');
-  const [statement] = loop.body.body;
+  const tests = program.body.filter(titled);
+  assert.equal(tests.length, 1, 'init-sample-existing-manual.test.mjs must hold one installed factory test');
+  const declaresName = (node) => node.type === 'VariableDeclaration' && node.kind === 'const' && node.declarations.some((declaration) => declaration.id.type === 'Identifier' && declaration.id.name === 'name' && declaration.init?.type === 'Literal' && declaration.init.value === 'existing-manual');
+  assert.ok(program.body.some(declaresName), 'init-sample-existing-manual.test.mjs must name its sample existing-manual');
+  const [statement] = tests;
   const callbackNode = statement.expression.arguments[1];
   assert.ok(titled(statement) && statement.expression.arguments.length === 2 && callbackNode.type === 'ArrowFunctionExpression' && callbackNode.async && callbackNode.body.type === 'BlockStatement', 'the installed factory test must be one plain test call with an async callback');
   const callback = callbackNode.body.body;
@@ -2535,4 +2530,143 @@ test('selection sentinel', () => {
   writeFileSync(packagePath, JSON.stringify({ scripts: { 'test:scripts': 'node --test "scripts/lib/*.test.mjs"' } }));
   assert.throws(() => assertInstalledSuite(observer, sample, 'empty', 'win32'), { code: 'ERR_ASSERTION', expected: command });
   assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault + 'run\n', 'invalid packages must not execute');
+});
+
+// Copied from run-log.test.mjs: a test file cannot import another test file.
+// Whether the pid has exited: gone from the process table, or on Linux a zombie its new parent has not reaped yet.
+function exited(pid) {
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ESRCH') return true;
+    throw error;
+  }
+  if (process.platform !== 'linux') return false;
+  let stat;
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+  } catch (error) {
+    // A zombie reaped between the two checks leaves no file: the process has exited.
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return true;
+    throw error;
+  }
+  return stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z');
+}
+
+// True once the pid no longer runs, polling for up to five seconds so a killed process has time to leave the table.
+function processGone(pid) {
+  for (let waited = 0; !exited(pid); waited += 100) {
+    if (waited >= 5000) return false;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  return true;
+}
+
+// Canonical-only (not delivered): one Git init, one staging call and one npm launch under run-log, no dependencies.
+test('assertInstalledSuite ends a hung child suite and its test worker at the time limit and fails loudly', (t) => {
+  const target = mkdtempSync(join(tmpdir(), 'installed-suite-hang-'));
+  t.after(() => rmSync(target, { recursive: true, force: true }));
+  mkdirSync(join(target, 'scripts/lib'), { recursive: true });
+  writeFileSync(join(target, 'package.json'), JSON.stringify({
+    scripts: { 'test:scripts': 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"' },
+  }));
+  writeFileSync(join(target, 'scripts/lib/hang.test.mjs'), `import { writeFileSync } from 'node:fs';
+import { test } from 'node:test';
+test('hang', async () => {
+  writeFileSync('worker.pid', String(process.pid));
+  process.stdout.write('hang worker started before the limit\\n');
+  await new Promise((done) => setTimeout(done, 60_000));
+});
+`);
+  const gitConfig = join(target, 'gitconfig');
+  /** @type {NodeJS.ProcessEnv} */
+  const env = {
+    ...gitEnvironment(), GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
+    npm_config_update_notifier: 'false', npm_config_logs_dir: join(target, 'npm-logs'),
+  };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.NODE_OPTIONS;
+  writeFileSync(gitConfig, '');
+  const sample = { target, env };
+  runSampleGit(sample, 'init', '--quiet', '--initial-branch=main');
+  const observer = { diagnostic(message) { t.diagnostic(message); } };
+  assert.throws(() => assertInstalledSuite(observer, sample, 'existing-manual', 'win32', 10), (/** @type {Error} */ error) => {
+    assert.match(error.message, /exit 124/);
+    assert.match(error.message, /run-log: timed out after 10s; ended the command and the processes still under it/);
+    assert.match(error.message, /hang worker started before the limit/);
+    return true;
+  });
+  assert.ok(processGone(Number(readFileSync(join(target, 'worker.pid'), 'utf8'))), 'the hung test worker must have exited');
+});
+
+test("assertInstalledSuite gives a child suite with no limit of its own a limit below its installed lane's job limit", (t) => {
+  const target = mkdtempSync(join(tmpdir(), 'installed-suite-default-limit-'));
+  t.after(() => rmSync(target, { recursive: true, force: true }));
+  writeFileSync(join(target, 'package.json'), JSON.stringify({
+    scripts: { 'test:scripts': 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"' },
+  }));
+  const calls = [];
+  const realSpawnSync = childProcess.spawnSync;
+  childProcess.spawnSync = /** @type {typeof realSpawnSync} */ (/** @type {unknown} */ ((command, args) => {
+    calls.push([command, ...args]);
+    return {
+      status: 0, signal: null, stderr: '',
+      stdout: 'TAP version 13\n# Subtest: stub\nok 1 - stub\n  ---\n  duration_ms: 1\n  ...\n1..1\n# tests 1\n# pass 1\n# fail 0\n# skipped 0\n',
+    };
+  }));
+  syncBuiltinESMExports();
+  try {
+    const observer = { diagnostic(message) { t.diagnostic(message); } };
+    assertInstalledSuite(observer, { target, env: {} }, 'existing-manual', 'win32');
+  } finally {
+    childProcess.spawnSync = realSpawnSync;
+    syncBuiltinESMExports();
+  }
+  const limited = calls.find((call) => call.includes('--timeout'));
+  assert.ok(limited, `the child suite must run under a limit: ${JSON.stringify(calls)}`);
+  const seconds = Number(limited[limited.indexOf('--timeout') + 1]);
+  assert.ok(seconds * 1000 > 0 && seconds * 1000 < (process.platform === 'win32' ? 30 : 20) * 60_000, `limit ${seconds}s must sit below the lane's job limit`);
+});
+
+test("assertInstalledSuite places the child suite's run folder beside a parent run folder, not inside it", (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'installed-suite-run-folder-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  writeFileSync(join(base, 'package.json'), JSON.stringify({
+    scripts: { 'test:scripts': 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"' },
+  }));
+  /** @type {Array<{ command: string, args: string[], env: Record<string, string | undefined> }>} */
+  const calls = [];
+  const realSpawnSync = childProcess.spawnSync;
+  childProcess.spawnSync = /** @type {typeof realSpawnSync} */ (/** @type {unknown} */ ((command, args, options) => {
+    calls.push({ command, args, env: options.env });
+    return {
+      status: 0, signal: null, stderr: '',
+      stdout: 'TAP version 13\n# Subtest: stub\nok 1 - stub\n  ---\n  duration_ms: 1\n  ...\n1..1\n# tests 1\n# pass 1\n# fail 0\n# skipped 0\n',
+    };
+  }));
+  syncBuiltinESMExports();
+  /** @param {string} temporary */
+  const childTemporaryFolders = (temporary) => {
+    calls.length = 0;
+    const observer = { diagnostic(message) { t.diagnostic(message); } };
+    assertInstalledSuite(observer, { target: base, env: { TMPDIR: temporary, TMP: temporary, TEMP: temporary } }, 'existing-manual', 'win32');
+    const limited = calls.find((call) => call.args.includes('--timeout'));
+    assert.ok(limited, `the child suite must run under a limit: ${JSON.stringify(calls)}`);
+    return { TMPDIR: limited.env.TMPDIR, TMP: limited.env.TMP, TEMP: limited.env.TEMP };
+  };
+  try {
+    const runFolder = join(base, 'fabraik-run-0123456789ab-AbCdEf');
+    const beside = childTemporaryFolders(runFolder);
+    for (const name of ['TMPDIR', 'TMP', 'TEMP']) {
+      assert.equal(beside[name], base, `${name} must be the parent of the run folder ${runFolder}; received ${JSON.stringify(beside)}`);
+    }
+    const plain = join(base, 'plain-temp');
+    const unchanged = childTemporaryFolders(plain);
+    for (const name of ['TMPDIR', 'TMP', 'TEMP']) {
+      assert.equal(unchanged[name], plain, `${name} must pass a plain temporary folder on unchanged; received ${JSON.stringify(unchanged)}`);
+    }
+  } finally {
+    childProcess.spawnSync = realSpawnSync;
+    syncBuiltinESMExports();
+  }
 });

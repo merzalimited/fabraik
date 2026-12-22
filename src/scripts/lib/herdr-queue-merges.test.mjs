@@ -1,0 +1,1136 @@
+// herdr-queue-merges.test.mjs: the panel's merge reports: merged lines, the report sheet, kept reports and seen marks. Fixtures shared with the other Herdr queue test files are in herdr-queue-fixtures.mjs.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { reportDocument, keptNameOf, called, isDisabled, loadPanel, readCache, walk, buttonsIn, labelOf, OK, HOME, keyOf, queueItem, nameOf, strings,
+  nodesOf, queueCall, ran, named, controlName, sendName, MERGE_PLACEHOLDER, DECISIONS, decisionsScene, itemButtons, buttonOf, selectCard, FLOOR_ID,
+  NOON_12TH, floorScene, pathTo, SHEET_ID, SHEET_CLOSE_ID, SHEET_PANEL_ID, SHEET_CARDS, sheetCache, nodeWithId, cardTileOf, hasShade, trackedFocused,
+  pressOutsideSheet, sheetLines, SHEET_END_ID, BOARD_ID, boardColumnOf, titleOf, boardScene, moveCache, SHOW_CARDS, switchesIn, sheetSwitchOf,
+  mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener, floorTileOf, keyIn, flowOf, assertInOrder, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS,
+  seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn } from './herdr-queue-fixtures.mjs';
+/** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
+/** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
+/** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
+
+const SHEET_SHOTS_ID = `${FLOOR_ID}sheet-shots`;
+
+// Where the queue keeps the report of the merge whose key is `key`, `<repository>@<sha>`: the file is named by its sha and a digest of its repository.
+const keptFileOf = (key) => `${HOME}/fabraik-queue/reports/${keptNameOf(key.slice(0, key.lastIndexOf('@')), key.slice(key.lastIndexOf('@') + 1))}`;
+const mergeSheetName = (merge) => `a merge ${merge.sha.slice(0, 7)}`;
+
+const MERGE_VIEWS = [
+  { name: 'the Decisions view', scene: decisionsScene, opener: digestOpener, chipRow: digestOpener },
+  { name: 'the Floor', scene: floorScene, opener: floorTileOf, chipRow: floorTileOf },
+  {
+    name: 'the Board',
+    scene: (cache, execResult) => boardScene('/repos/a', cache, execResult),
+    opener: (tree, merge) => buttonsIn(boardColumnOf(tree, 'merged')).find((button) => strings(button).includes(merge.subject)),
+    chipRow: (tree, merge) => nodeWithId(tree, `${BOARD_ID}merged-line-${merge.sha}`),
+  },
+];
+
+const REPORT_READING = "Reading this merge's report";
+const sheetButtons = (host, name) => buttonsIn(nodeWithId(host.render(), SHEET_ID)).filter((button) => nameOf(button) === name);
+
+test("a merged line, tile or entry is a button that opens its merge's sheet in every view", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  for (const { name, scene, opener } of MERGE_VIEWS) {
+    for (const merge of MERGES) {
+      const host = await scene(mergeCache(), () => reportRead(merge));
+      const button = opener(host.render(), merge);
+      assert.ok(button, `${name}: ${merge.subject} is drawn as a button`);
+      assert.ok(button.click !== null && !isDisabled(button), `${name}: ${merge.subject} takes a press`);
+      await host.click(button);
+      const tree = host.render();
+      const sheet = nodeWithId(tree, SHEET_ID);
+      assert.ok(sheet, `${name}: a press on ${merge.subject} draws the sheet`);
+      assert.equal(called(sheet, 'role').at(-1)?.[0], 'dialog', `${name}: the sheet is a dialog`);
+      assert.equal(labelOf(sheet), mergeSheetName(merge), `${name}: the sheet is named by its folder and merge`);
+      assert.ok(hasShade(tree), `${name}: a chrome shade is drawn behind the sheet`);
+      assert.ok(trackedFocused(sheet), `${name}: focus moves into the sheet`);
+      assert.deepEqual(ran(host), [queueCall('report', mergeKey(merge))], `${name}: opening runs the queue's report of that merge and no refresh`);
+      assert.deepEqual(host.runs, [], `${name}: opening runs no Herdr command`);
+    }
+  }
+});
+
+test('the merge sheet keeps the keyboard, leaves the view beneath inert and gives focus back to its opener', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [merge, other] = MERGES;
+  const reply = () => reportRead(merge);
+
+  // 1. In the Decisions view, drawn in an overlay so its Close is drawn, every button beneath the sheet takes no press or
+  // Tab, and those buttons include a rail row, the three view tabs, Refresh, Close and the selected merge's controls; c
+  // clears nothing while the sheet is open, and clears the digest once it is closed.
+  const items = [queueItem('merge', 5), queueItem('suggested', 8, { scope: 'Build the thing.' }),
+    queueItem('failure', 10), queueItem('failure', 13)];
+  for (const { name, opener } of MERGE_VIEWS.slice(0, 1)) {
+    const host = await loadPanel(reply, { ...DECISIONS, overlay: 'overlay-7' });
+    host.setCache(mergeCache(MERGES, items));
+    await host.panel.load();
+    await selectCard(host, keyOf(13));
+    await host.click(buttonOf(host.render(), keyOf(13), 'Dismiss'));
+    await selectCard(host, keyOf(5));
+    const mergeControls = itemButtons(host.render(), keyOf(5)).map((found) => found.elementId);
+    assert.equal(mergeControls.length, 2, `${name}: the selected merge draws Put aside and its send`);
+    const button = opener(host.render(), merge);
+    assert.ok(button, `${name}: ${merge.subject} is drawn as a button`);
+    await host.click(button);
+    const tree = host.render();
+    const inSheet = new Set(buttonsIn(nodeWithId(tree, SHEET_ID)));
+    const beneath = buttonsIn(tree).filter((found) => !inSheet.has(found));
+    const ids = beneath.map((found) => found.elementId);
+    assert.ok(ids.some((id) => id?.startsWith('fabraik-queue-row:')), `${name}: a rail row is beneath the sheet: ${ids.join(' | ')}`);
+    for (const id of [...['decisions', 'floor', 'board'].map((view) => `fabraik-queue-view-tab-${view}`), 'fabraik-queue-view-refresh', 'fabraik-queue-view-close', ...mergeControls]) {
+      assert.ok(ids.includes(id), `${name}: ${id} is beneath the sheet: ${ids.join(' | ')}`);
+    }
+    for (const drawn of MERGES) assert.ok(beneath.includes(opener(tree, drawn)), `${name}: the line of ${drawn.subject} is beneath the sheet`);
+    for (const found of beneath) {
+      assert.equal(found.click, null, `${name}: ${controlName(found)} takes no press while the sheet is open`);
+      assert.equal(called(found, 'tab_stop').at(-1)?.[0], false, `${name}: ${controlName(found)} is no tab stop while the sheet is open`);
+    }
+    const answer = nodesOf(tree, 'input').find((box) => labelOf(box) === 'Answer to card 5');
+    assert.ok(answer, `${name}: the answer box for card 5 is drawn beneath the sheet`);
+    assert.equal(called(answer, 'tab_stop').at(-1)?.[0], false, `${name}: the answer box is no tab stop while the sheet is open`);
+    assert.ok(isDisabled(answer), `${name}: the answer box is disabled while the sheet is open`);
+    await keyIn(host, 'c');
+    assert.deepEqual(ran(host), [queueCall('report', mergeKey(merge))], `${name}: c runs nothing while the sheet is open`);
+    await keyIn(host, 'escape');
+    await keyIn(host, 'c');
+    assert.deepEqual(ran(host).at(-1), queueCall('clear-digest'), `${name}: c clears the digest once the sheet is closed`);
+  }
+
+  // 2. In every view Tab and Shift+Tab stay in the sheet, the merge openers beneath take no press or Tab, and Esc, Close and
+  // a press outside give focus back to the opener, or to the view once the opener is gone.
+  /** @type {PanelHost | null} */
+  let shown = null;
+  /** @type {{ focus: () => void } | null} */
+  let lands = null;
+  const moves = [];
+  const moveFrom = (direction) => () => {
+    assert.ok(shown && lands, 'the test says which view is open and where focus lands');
+    moves.push([direction, shown.handles.find((handle) => handle.is_focused())]);
+    lands.focus();
+  };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = { focus_next: moveFrom('next'), focus_prev: moveFrom('prev') };
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+  for (const { name, scene, opener } of MERGE_VIEWS) {
+    const host = await scene(mergeCache(), reply);
+    shown = host;
+    const closers = /** @type {[string, () => unknown][]} */ ([
+      ['Esc', () => keyIn(host, 'escape')],
+      ['Close', () => host.click(nodeWithId(host.render(), SHEET_CLOSE_ID))],
+      ['a press outside', () => pressOutsideSheet(host)],
+    ]);
+    for (const [closer, close] of closers) {
+      const button = opener(host.render(), merge);
+      assert.ok(button, `${name}: ${merge.subject} is drawn as a button`);
+      await host.click(button);
+      const tree = host.render();
+      assert.deepEqual(called(nodeWithId(tree, SHEET_ID), 'key_context').at(-1), ['FabraikQueueSheet'], `${name}: the sheet is the context of its Tab bindings`);
+      for (const beneath of MERGES.map((drawn) => opener(tree, drawn))) {
+        assert.equal(beneath.click, null, `${name}: a merge opener takes no press while the sheet is open`);
+        assert.equal(called(beneath, 'tab_stop').at(-1)?.[0], false, `${name}: a merge opener is no tab stop while the sheet is open`);
+      }
+      const handleOf = (id) => called(nodeWithId(tree, id), 'track_focus').at(-1)?.[0];
+      const [closeHandle, end, body] = [handleOf(SHEET_CLOSE_ID), handleOf(SHEET_END_ID), host.cx.focus_handle()];
+      const step = (from, to, action) => {
+        from.focus();
+        lands = to;
+        moves.length = 0;
+        const found = called(nodeWithId(host.render(), SHEET_ID), 'on_action').find(([actionName]) => actionName === action);
+        assert.ok(found, `${name}: the sheet handles ${action}`);
+        found[1]({ action }, host.cx);
+      };
+      step(body, end, 'fabraik-queue-sheet-next');
+      assert.ok(closeHandle.is_focused(), `${name}: Tab past the sheet's last control wraps to Close`);
+      step(closeHandle, body, 'fabraik-queue-sheet-prev');
+      assert.deepEqual(moves, [['prev', end]], `${name}: Shift+Tab from Close steps back from the sheet's end`);
+      assert.ok(body.is_focused(), `${name}: Shift+Tab from Close lands inside the sheet`);
+      await close();
+      const closed = host.render();
+      assert.equal(nodeWithId(closed, SHEET_ID), undefined, `${name}: ${closer} closes the sheet`);
+      assert.ok(!hasShade(closed), `${name}: ${closer} removes the shade`);
+      assert.ok(trackedFocused(opener(closed, merge)), `${name}: ${closer} gives focus back to the merge's opener`);
+    }
+    await host.click(opener(host.render(), merge));
+    host.setCache(mergeCache([other]));
+    await host.panel.load();
+    await keyIn(host, 'escape');
+    assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, `${name}: Esc closes the sheet whose opener is gone`);
+    assert.ok(host.handles[0].is_focused(), `${name}: with its opener gone, the view holds the keyboard`);
+  }
+});
+
+test('the merge sheet says it is reading, names a failed read and reads again on Try again', async () => {
+  const [merge, other] = MERGES;
+  const replies = [];
+  const pending = () => new Promise((resolve) => replies.push(resolve));
+  const failedRun = (cause) => ({ code: 1, stdout: '', stderr: `${cause}\n` });
+  const host = await decisionsScene(mergeCache(), pending);
+  const reading = () => sheetLines(host).filter((line) => line === REPORT_READING);
+  const failures = () => sheetLines(host).filter((line) => line.startsWith('Report not read'));
+
+  const button = digestOpener(host.render(), merge);
+  assert.ok(button, `${merge.subject} is drawn as a button`);
+  const opening = host.click(button);
+  await new Promise(setImmediate);
+  assert.equal(reading().length, 1, `while the queue runs, the sheet says it is reading: ${sheetLines(host).join(' | ')}`);
+  assert.deepEqual([failures(), sheetButtons(host, 'Try again')], [[], []], 'no failure and no Try again while it reads');
+  const cause = `${mergeKey(merge)}: the reader could not reach its tracker`;
+  replies[0](failedRun(cause));
+  await opening;
+  assert.deepEqual(failures(), [`Report not read: ${cause}`], `a failed run names its cause: ${sheetLines(host).join(' | ')}`);
+  assert.deepEqual(reading(), [], 'the reading line is gone once the run ends');
+  assert.equal(sheetButtons(host, 'Try again').length, 1, 'a failed read offers Try again');
+  assert.equal(sheetButtons(host, 'Mark as seen').length, 1, 'a failed read offers Mark as seen');
+
+  const again = host.click(sheetButtons(host, 'Try again')[0]);
+  await new Promise(setImmediate);
+  assert.deepEqual(ran(host), [queueCall('report', mergeKey(merge)), queueCall('report', mergeKey(merge))], 'Try again runs the report again, and nothing else ran');
+  assert.equal(reading().length, 1, `Try again says it is reading again: ${sheetLines(host).join(' | ')}`);
+  assert.deepEqual(failures(), [], 'the failed read is not shown while it reads again');
+  replies[1](reportRead(merge));
+  await again;
+  assert.deepEqual([reading(), failures(), sheetButtons(host, 'Try again')], [[], [], []], 'a report read ends the reading and the failure');
+
+  // A reply to an earlier opening is not this sheet's, whether it lands before or after the later opening's own.
+  for (const staleFirst of [true, false]) {
+    replies.length = 0;
+    const scene = await decisionsScene(mergeCache(), pending);
+    const first = scene.click(digestOpener(scene.render(), merge));
+    await new Promise(setImmediate);
+    await keyIn(scene, 'escape');
+    const second = scene.click(digestOpener(scene.render(), other));
+    await new Promise(setImmediate);
+    assert.equal(labelOf(nodeWithId(scene.render(), SHEET_ID)), mergeSheetName(other), 'the later opening shows its own merge');
+    const stale = 'the earlier opening failed';
+    const fresh = 'the later opening failed';
+    if (staleFirst) {
+      replies[0](failedRun(stale));
+      await first;
+      assert.ok(!sheetLines(scene).includes(`Report not read: ${stale}`), `an earlier reply landing first is not drawn: ${sheetLines(scene).join(' | ')}`);
+      assert.ok(sheetLines(scene).includes(REPORT_READING), 'the later opening still says it is reading');
+      replies[1](failedRun(fresh));
+      await second;
+    } else {
+      replies[1](failedRun(fresh));
+      await second;
+      replies[0](failedRun(stale));
+      await first;
+    }
+    const drawn = sheetLines(scene).filter((line) => line.startsWith('Report not read'));
+    assert.deepEqual(drawn, [`Report not read: ${fresh}`], `${staleFirst ? 'stale first' : 'stale last'}: only the later opening's reply is drawn`);
+  }
+});
+
+// A report the queue kept, <home>/fabraik-queue/reports/<sha>-<digest of its repository>.json = { format: 1, key: "<repository>@<sha>", report }, opens at
+// once in every view: no reading line, no run of the queue, and the merge marked seen, as card #849's first criterion says
+// ("shows the report with no reading state and no new request to GitHub"). A kept file that is not that merge's valid report
+// is ignored and the report is read by a run. The expectations are written by hand from the criterion.
+test('a merge whose report the queue kept opens at once in every view and a kept file that is not its report is read again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [merge, other] = MERGES;
+  const kept = { format: 1, key: mergeKey(merge), report: reportDocument({ sha: merge.sha, card: { number: 9, title: 'Kept report' } }) };
+  const keptPath = keptFileOf(mergeKey(merge));
+  const READ_AGAIN = {
+    'text that is not json': 'not json',
+    'a key for another repository': { ...kept, key: `/repos/b@${merge.sha}` },
+    'another format': { ...kept, format: 2 },
+    "another merge's report": { ...kept, report: { ...kept.report, sha: other.sha } },
+    'an outcome the panel does not know': { ...kept, report: { ...kept.report, outcome: 'maybe' } },
+  };
+  for (const view of MERGE_VIEWS) {
+    const keptHost = await view.scene(mergeCache(), () => reportRead(merge));
+    keptHost.files[keptPath] = JSON.stringify(kept);
+    const opening = keptHost.click(openerOf(view, keptHost, merge));
+    assert.ok(nodeWithId(keptHost.render(), SHEET_ID), `${view.name}: the press draws the sheet`);
+    assert.deepEqual(sheetLines(keptHost).filter((line) => line === REPORT_READING), [], `${view.name}: a kept report shows no reading line at the press: ${sheetLines(keptHost).join(' | ')}`);
+    await opening;
+    const shown = sheetLines(keptHost);
+    assert.ok(shown.includes('Kept report') && shown.includes('Merged, nothing needed you'), `${view.name}: the kept report is drawn: ${shown.join(' | ')}`);
+    assert.deepEqual(ran(keptHost), [], `${view.name}: a kept report runs no queue command`);
+    assert.deepEqual(seenWrites(keptHost).at(-1), { [mergeKey(merge)]: SEEN_NOW }, `${view.name}: a kept report marks its merge seen`);
+
+    for (const [what, file] of Object.entries(READ_AGAIN)) {
+      const host = await view.scene(mergeCache(), () => reportRead(merge));
+      host.files[keptPath] = typeof file === 'string' ? file : JSON.stringify(file);
+      await host.click(openerOf(view, host, merge));
+      const lines = sheetLines(host);
+      assert.deepEqual(ran(host), [queueCall('report', mergeKey(merge))], `${view.name}: ${what} in the kept file runs the report once`);
+      assert.ok(lines.includes('Merged work shows its report') && !lines.includes('Kept report'), `${view.name}: ${what} in the kept file is not drawn: ${lines.join(' | ')}`);
+    }
+  }
+});
+
+// Two listed repositories holding the one merge commit keep two files, so opening a merge shows the report of its own
+// repository, which is read from its file with no run, whatever the other repository's file holds.
+test('an open shows a kept report of the same merge commit for its own repository with no new run', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [merge] = MERGES;
+  const keptFor = (key, title) => JSON.stringify({ format: 1, key, report: reportDocument({ sha: merge.sha, card: { number: 9, title } }) });
+  for (const view of MERGE_VIEWS) {
+    const host = await view.scene(mergeCache(), () => reportRead(merge));
+    host.files[keptFileOf(`/repos/b@${merge.sha}`)] = keptFor(`/repos/b@${merge.sha}`, 'Report of repository b');
+    host.files[keptFileOf(mergeKey(merge))] = keptFor(mergeKey(merge), 'Report of repository a');
+    await host.click(openerOf(view, host, merge));
+    const shown = sheetLines(host);
+    assert.ok(shown.includes('Report of repository a') && !shown.includes('Report of repository b'), `${view.name}: the open shows its own repository's report: ${shown.join(' | ')}`);
+    assert.deepEqual(ran(host), [], `${view.name}: its own repository's kept report runs no queue command`);
+  }
+});
+
+// The Board's background read is written by hand from card #849's criteria 1 and 4 and the plan's Decisions item 4: after
+// a queue read the Board alone runs `queue.mjs report` for each merge its board lists, in the list's order (newest first),
+// one at a time and skipping one already noted; an open of the merge being read joins that run; the first failed run starts
+// no further run in the pass and only a read with a new refreshedAt starts another, which begins just after the merge whose
+// run failed; the pass marks no merge seen. The fake queue keeps the report it prints, as `queue.mjs report` keeps a whole one.
+test('the Board reads the reports of its merges in the background one at a time and an open joins the read in flight', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [older, newest] = MERGES;
+  const cache = mergeCache([newest, older]);
+  const board = MERGE_VIEWS[2];
+  const replies = [];
+  const host = await boardScene('/repos/a', cache, (_program, args) => new Promise((resolve) => replies.push({ sha: args[2].split('@')[1], resolve })));
+  // Answers the oldest run still waiting with its merge's report, keeping it first.
+  const answer = () => {
+    const { sha, resolve } = replies.shift();
+    host.files[keptFileOf(mergeKey({ sha }))] = JSON.stringify({ format: 1, key: mergeKey({ sha }), report: reportDocument({ sha }) });
+    resolve(reportRead({ sha }));
+  };
+  const reportShown = (scene) => sheetLines(scene).includes('Merged work shows its report');
+  const turn = () => new Promise(setImmediate);
+
+  const rereading = readCache(host);
+  await turn();
+  assert.deepEqual(ran(host), [queueCall('report', mergeKey(newest))], 'a queue read starts one report run, for the newest merge');
+  const opening = host.click(openerOf(board, host, newest));
+  await turn();
+  assert.deepEqual(ran(host), [queueCall('report', mergeKey(newest))], 'opening the merge being read joins its run');
+  assert.equal(sheetLines(host).filter((line) => line === REPORT_READING).length, 1, `the sheet says it is reading: ${sheetLines(host).join(' | ')}`);
+  answer();
+  await opening;
+  assert.ok(reportShown(host), `the joined run's report is drawn: ${sheetLines(host).join(' | ')}`);
+  await turn();
+  assert.deepEqual(ran(host), [queueCall('report', mergeKey(newest)), queueCall('report', mergeKey(older))], 'the next merge is read once the first read ends');
+  answer();
+  await rereading;
+  assert.deepEqual(seenWrites(host), [{ [mergeKey(newest)]: SEEN_NOW }], 'only the opening marked its merge seen, the background reads none');
+  await keyIn(host, 'escape');
+  await host.click(openerOf(board, host, older));
+  assert.ok(reportShown(host), `the merge the background read opens with its report: ${sheetLines(host).join(' | ')}`);
+  await readCache(host);
+  assert.equal(ran(host).length, 2, 'opening a merge already read and rereading the same read run nothing');
+
+  const failing = await boardScene('/repos/a', cache, () => UNREACHABLE);
+  await readCache(failing);
+  assert.deepEqual(ran(failing), [queueCall('report', mergeKey(newest))], 'the first failed read ends the pass');
+  await readCache(failing);
+  assert.deepEqual(ran(failing), [queueCall('report', mergeKey(newest))], 'a reread of the same read starts no pass');
+  failing.setCache({ ...cache, refreshedAt: new Date(NOON_12TH + 60000).toISOString() });
+  await readCache(failing);
+  assert.deepEqual(ran(failing), [queueCall('report', mergeKey(newest)), queueCall('report', mergeKey(older))],
+    'a read with a new refreshedAt reads again, starting just after the merge whose run failed');
+  assert.deepEqual(seenWrites(failing), [], 'a background read marks no merge seen');
+
+  // The panel is given the Board's project, so only its view, not a missing project, keeps it from reading.
+  const panel = await loadPanel(() => reportRead(newest), { repository: '/repos/a' });
+  panel.setCache(cache);
+  await readCache(panel);
+  assert.deepEqual(ran(panel), [], 'the queue panel reads no report in the background');
+});
+
+// The pass's carrying on past a failed run is written by hand from the plan's revised decision 4: a pass looks at every kept
+// report, starts no run once one has failed, and the next pass starts just after the merge whose run failed, so a merge whose
+// run always fails blocks no other. Five merges newest first; the run of the second fails, the first and fourth are kept
+// (the fourth `disagrees`) and the third and fifth are not.
+test("the Board's background read looks at kept reports past a failed run and starts its next pass after the merge whose run failed", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const merges = ['5', '4', '3', '2', '1'].map((digit, at) => mergeOf(digit.repeat(40), `Merge number ${at + 1} (#${20 + at})`, `09:${digit}0`));
+  const [m1, m2, m3, m4, m5] = merges;
+  const cache = mergeCache(merges);
+  const host = await boardScene('/repos/a', cache, (_program, args) => {
+    const sha = args[2].split('@')[1];
+    return sha === m2.sha ? UNREACHABLE : reportRead({ sha });
+  });
+  const keepReport = (merge, fields) => {
+    host.files[keptFileOf(mergeKey(merge))] = JSON.stringify({ format: 1, key: mergeKey(merge), report: reportDocument({ sha: merge.sha, ...fields }) });
+  };
+  keepReport(m1, {});
+  keepReport(m4, { outcome: 'disagrees', level: 'always', holds: ['a change'] });
+  const titles = () => {
+    const prefix = `${BOARD_ID}merged-`;
+    return buttonsIn(boardColumnOf(host.render(), 'merged'))
+      .map((button) => merges.find((merge) => button.elementId === `${prefix}${merge.sha}`)?.subject)
+      .filter((subject) => subject !== undefined);
+  };
+
+  await readCache(host);
+  assert.deepEqual(ran(host), [queueCall('report', mergeKey(m2))], 'the pass makes the one failing run and starts none after it');
+  assert.deepEqual(titles(), [m1, m2, m3, m4].map((merge) => merge.subject), 'the fourth merge was noted from its kept report past the failed run and shows with the newest three');
+
+  host.setCache({ ...cache, refreshedAt: new Date(NOON_12TH + 60000).toISOString() });
+  await readCache(host);
+  assert.deepEqual(ran(host), [m2, m3, m5, m2].map((merge) => queueCall('report', mergeKey(merge))),
+    'the next pass runs the third and the fifth merge before the second, whose run failed');
+});
+
+// A run's report that is unread for a passing reason (no `lasting: true`) is not noted, as the queue keeps no file of it, so
+// the next pass on a new read runs it again and it can show its real outcome; a lasting unread is noted like any other outcome.
+test("the Board's background read runs a merge again on a new read when its report was unread for a passing reason and not when it was lasting", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [newer, older] = MERGES;
+  const cache = mergeCache([newer, older]);
+  const unread = { outcome: 'unread', level: undefined, cause: 'its card could not be read' };
+  const host = await boardScene('/repos/a', cache, (_program, args) => {
+    const sha = args[2].split('@')[1];
+    const fields = sha === newer.sha ? unread : { ...unread, lasting: true };
+    return { code: 0, stdout: `${JSON.stringify(reportDocument({ sha, ...fields }))}\n`, stderr: '' };
+  });
+
+  await readCache(host);
+  assert.deepEqual(ran(host), [newer, older].map((merge) => queueCall('report', mergeKey(merge))), 'the first pass runs both merges');
+  host.setCache({ ...cache, refreshedAt: new Date(NOON_12TH + 60000).toISOString() });
+  await readCache(host);
+  assert.deepEqual(ran(host).slice(2), [queueCall('report', mergeKey(newer))],
+    'a new read runs only the merge whose unread report was for a passing reason');
+});
+
+// The merge report's body is written by hand from the order the owner set on card #759 and the plan's Visual direction:
+// the outcome chip, the card's title, "What changed", "Why it did not wait" (or "Why it waited"), the screenshots, or with
+// no screen the test results, then the muted word Seen (the report is read, so it is seen) and the pull request link; a field the reader sent as `{unread}` says
+// "<group heading> not read: <why>", and a report the panel cannot read says so, never an empty sheet (criterion 1).
+const REPORT_MERGE = MERGES[0];
+const reportOf = (fields) => reportDocument({ sha: REPORT_MERGE.sha, ...fields });
+const shotOf = (k, path) => ({ alt: `screenshot-${k} ${String(k).repeat(3)}`, path });
+const WHEN_NEEDED = 'This project merges finished work on its evidence unless something needs you.';
+const ON_SCREEN = 'This project merges finished work on its evidence unless it changes what you see.';
+const SAYS_NO_SCREEN = 'It says it has no visual change.';
+const SHOWS_SCREEN = 'It shows its screenshots.';
+const NOTHING_NEEDED = [
+  'Its checks passed with nothing failed or untested, and its review settled every finding.',
+  'It finished everything its card asked.',
+  'It needed no sign-off and is easy to undo.',
+  'Its card had no Show me first label when it merged.',
+];
+const CANNOT_READ = 'Report not read: the queue printed a report this panel cannot read';
+// Opens the merge's sheet in the Decisions view with `reply` as what the queue printed: a document, or raw text.
+const openedReport = async (reply) => {
+  const stdout = typeof reply === 'string' ? reply : `${JSON.stringify(reply)}\n`;
+  const host = await decisionsScene(mergeCache(), () => ({ code: 0, stdout, stderr: '' }));
+  await host.click(digestOpener(host.render(), REPORT_MERGE));
+  return host;
+};
+
+const sheetFlow = (host) => flowOf(nodeWithId(host.render(), SHEET_ID));
+
+const chipRole = (host, text) => {
+  const chip = [...walk(nodeWithId(host.render(), SHEET_ID))].map(([node]) => node).find((node) => node.kids.includes(text));
+  return chip && called(chip, 'border_color').at(-1)?.[0];
+};
+
+test('the merge report shows its chip, title, what changed, why it did not wait, screenshots and pull request in order', async () => {
+  const [first, second] = [shotOf(1, 'fabraik-queue/shots/one.png'), shotOf(2, 'fabraik-queue/shots/two.png')];
+  const host = await openedReport(reportOf({ changed: 'The panel now shows each merge as a report.', screenshots: [first, second] }));
+  const flow = sheetFlow(host);
+
+  assertInOrder(flow, [
+    'Merged, nothing needed you',
+    'Merged work shows its report',
+    'What changed',
+    'The panel now shows each merge as a report.',
+    'Why it did not wait',
+    WHEN_NEEDED,
+    SHOWS_SCREEN,
+    ...NOTHING_NEEDED,
+    'Screenshot 1',
+    `image ${first.path}`,
+    'Screenshot 2',
+    `image ${second.path}`,
+    'Seen',
+    'Open pull request #12',
+  ], "the report is laid out in the owner's order");
+  assert.equal(chipRole(host, 'Merged, nothing needed you'), 'ansi226', 'the chip is outlined in done');
+  const text = flow.join('\n');
+  assert.ok(!text.includes('Show the report'), "the card was read, so its title leads, not the pull request's");
+  assert.ok(!text.includes('Test results') && !text.includes('No visual change'), 'a merge with a screen shows no test results');
+  assert.ok(!text.includes('Why it waited'), 'a merge that did not wait is not told why it waited');
+  assertSeenWord(host, 'a report that loaded');
+  assert.equal(sheetButtons(host, 'Open pull request #12').length, 1, 'the pull request link is a control of the sheet');
+});
+
+// GPUI gives an image whose width is a share, such as w_full, its picture's own pixel height, and an image whose width is
+// in pixels the height its proportions give, so a screenshot drawn at its column's measured width has no band (#800).
+test('a merge report draws each screenshot at the measured width of its column, never at a share of it, and at most 360 high', async () => {
+  const shots = [shotOf(1, 'fabraik-queue/shots/wide.png'), shotOf(2, 'fabraik-queue/shots/tall.png')];
+  const host = await openedReport(reportOf({ screenshots: shots }));
+  const images = () => nodesOf(nodeWithId(host.render(), SHEET_ID), 'image');
+  // Gives the screenshots' column `width`, as Herdr does after layout, and says whether a redraw was asked.
+  const measure = (width) => {
+    let asked = false;
+    const cx = { ...host.cx, notify: () => { asked = true; } };
+    for (const [handler] of called(nodeWithId(host.render(), SHEET_SHOTS_ID), 'on_size_change')) handler({ width, height: 400 }, cx);
+    return asked;
+  };
+  const asked = measure(387);
+  assert.equal(images().length, 2, 'both screenshots are drawn');
+  for (const picture of images()) {
+    assert.deepEqual(called(picture, 'w'), [[387]], `${picture.path}: the screenshot takes its column's measured width in pixels`);
+    assert.deepEqual(called(picture, 'w_full'), [], `${picture.path}: no share of the width, which gives the picture's own pixel height`);
+    assert.deepEqual(called(picture, 'max_h'), [[360]], `${picture.path}: a tall screenshot is held to 360 high`);
+    for (const set of ['h', 'h_full', 'min_h', 'size']) assert.deepEqual(called(picture, set), [], `${picture.path}: no ${set} bands or crops it`);
+  }
+  assert.ok(asked, 'a new width asks for a redraw');
+  assert.ok(!measure(387), 'the same width again asks for no redraw');
+  measure(300);
+  for (const picture of images()) assert.deepEqual(called(picture, 'w'), [[300]], `${picture.path}: a narrower sheet narrows its screenshots`);
+});
+
+test('a merge report divides the measured width of its screenshots by the person\'s zoom, since Herdr scales the width it draws', async () => {
+  const shots = [shotOf(1, 'fabraik-queue/shots/wide.png'), shotOf(2, 'fabraik-queue/shots/tall.png')];
+  const host = await openedReport(reportOf({ screenshots: shots }));
+  const images = () => nodesOf(nodeWithId(host.render(), SHEET_ID), 'image');
+  const measure = (width) => {
+    for (const [handler] of called(nodeWithId(host.render(), SHEET_SHOTS_ID), 'on_size_change')) handler({ width, height: 400 }, host.cx);
+  };
+  const tenths = (calls) => calls.map(([width]) => [Math.round(width * 10) / 10]);
+  host.settingsValue = { zoom: 0.9 };
+  measure(348.3);
+  assert.equal(images().length, 2, 'both screenshots are drawn');
+  for (const picture of images()) {
+    assert.deepEqual(tenths(called(picture, 'w')), [[387]], `${picture.path}: at zoom 0.9 a measured 348.3 is drawn at 387`);
+    assert.deepEqual(called(picture, 'max_h'), [[360]], `${picture.path}: a tall screenshot is held to 360 high`);
+  }
+  host.settingsValue = { zoom: 1.25 };
+  measure(400);
+  for (const picture of images()) assert.deepEqual(tenths(called(picture, 'w')), [[320]], `${picture.path}: at zoom 1.25 a measured 400 is drawn at 320`);
+  host.settingsValue = {};
+  measure(300);
+  for (const picture of images()) assert.deepEqual(tenths(called(picture, 'w')), [[300]], `${picture.path}: with no zoom a measured 300 is drawn at 300`);
+});
+
+test('a merge with no screen shows its test results, and each report state says what it is', async () => {
+  // Nothing needed the owner: each level and each screen state picks its own sentences.
+  const checks = ['Passed: the focused tests', 'Failed: none', 'Untested: the owner drive'];
+  for (const level of ['when-needed', 'on-screen']) {
+    for (const noScreen of [false, true]) {
+      const name = `${level}, ${noScreen ? 'no screen' : 'a screen'}`;
+      const path = 'fabraik-queue/shots/only.png';
+      const host = await openedReport(reportOf({ level, noScreen, checks, screenshots: noScreen ? [] : [shotOf(1, path)] }));
+      const flow = sheetFlow(host);
+      const text = flow.join('\n');
+      assertSeenWord(host, name);
+      assert.ok(text.includes(level === 'on-screen' ? ON_SCREEN : WHEN_NEEDED), `${name}: the level sentence follows level`);
+      assert.ok(!text.includes(level === 'on-screen' ? WHEN_NEEDED : ON_SCREEN), `${name}: the other level's sentence is not drawn`);
+      assert.ok(text.includes(noScreen ? SAYS_NO_SCREEN : SHOWS_SCREEN), `${name}: the screen sentence follows noScreen`);
+      assert.ok(!text.includes(noScreen ? SHOWS_SCREEN : SAYS_NO_SCREEN), `${name}: the other screen sentence is not drawn`);
+      for (const sentence of NOTHING_NEEDED) assert.ok(text.includes(sentence), `${name}: ${sentence}`);
+      if (noScreen) {
+        assertInOrder(flow, ['Why it did not wait', ...NOTHING_NEEDED, 'No visual change', 'Test results', ...checks, 'Seen', 'Open pull request #12'], `${name}: the test results take the screenshots' place`);
+        assert.ok(!flow.some((line) => line.startsWith('image ')) && !/Screenshot \d/.test(text), `${name}: no screenshot is drawn`);
+      } else {
+        assertInOrder(flow, ['Why it did not wait', ...NOTHING_NEEDED, 'Screenshot 1', `image ${path}`, 'Seen'], `${name}: the screenshot follows the reasons`);
+        assert.ok(!text.includes('Test results') && !text.includes('No visual change'), `${name}: a merge with a screen shows no test results`);
+      }
+    }
+  }
+
+  // It waited: the record, as it was written, under its own heading.
+  const waiting = 'Waiting for you: the change needs your sign-off';
+  let host = await openedReport(reportOf({ outcome: 'waited', level: undefined, waiting }));
+  let flow = sheetFlow(host);
+  assertInOrder(flow, ['Merged after it waited for you', 'Merged work shows its report', 'What changed', 'Why it waited', waiting, 'Seen', 'Open pull request #12'], 'a merge that waited shows the record');
+  assert.equal(chipRole(host, 'Merged after it waited for you'), 'ansi226', 'the waited chip is outlined in done');
+  assert.ok(!flow.join('\n').includes('Why it did not wait') && !flow.join('\n').includes('unless something needs you'), 'a merge that waited is given no reason it did not');
+
+  // The record does not add up: its holds are named, and the chip is blocked.
+  host = await openedReport(reportOf({ outcome: 'disagrees', level: 'always', holds: ['sign-off', 'no screenshot'] }));
+  flow = sheetFlow(host);
+  assertInOrder(flow, ['Merged, but its record does not add up', 'Why it did not wait', 'Not known: its write-up holds sign-off; no screenshot and its card has no Waiting for you comment.'], 'a merge whose record disagrees names its holds');
+  assert.equal(chipRole(host, 'Merged, but its record does not add up'), 'blocked26', 'the disagreeing chip is outlined in blocked');
+
+  // Its reasons could not be read: the cause under the heading, and no chip says how it went.
+  const cause = 'its card could not be read: the tracker answered HTTP 502';
+  host = await openedReport(reportOf({ outcome: 'unread', level: undefined, cause }));
+  flow = sheetFlow(host);
+  assert.ok(flow.includes(`Why it did not wait not read: ${cause}`), `the cause is shown: ${JSON.stringify(flow)}`);
+  assert.ok(!/Merged(,| after)/.test(flow.join('\n')), 'an unread outcome draws no chip');
+
+  // A field the reader could not read says so under its own heading, and draws no empty group.
+  const unreadChanged = 'pull request #12 has no decision card';
+  host = await openedReport(reportOf({ changed: { unread: unreadChanged } }));
+  flow = sheetFlow(host);
+  assert.ok(flow.includes(`What changed not read: ${unreadChanged}`), `an unread changed says why: ${JSON.stringify(flow)}`);
+  assert.deepEqual(nodesOf(nodeWithId(host.render(), SHEET_ID), 'markdown'), [], 'no empty what-changed text is drawn beside it');
+  const unreadChecks = "pull request #12's decision card has no Untested: line";
+  host = await openedReport(reportOf({ noScreen: true, checks: { unread: unreadChecks } }));
+  flow = sheetFlow(host);
+  assert.ok(flow.includes(`Test results not read: ${unreadChecks}`), `unread checks say why: ${JSON.stringify(flow)}`);
+
+  // A screenshot the reader could not fetch is a problem line, and the others are still drawn.
+  const good = shotOf(1, 'fabraik-queue/shots/good.png');
+  host = await openedReport(reportOf({ screenshots: [good, { alt: 'screenshot-2 bbb', unread: 'its download answered HTTP 404' }] }));
+  flow = sheetFlow(host);
+  assertInOrder(flow, ['Screenshot 1', `image ${good.path}`, 'Screenshot 2 not read: its download answered HTTP 404', 'Seen'], 'an unread screenshot keeps its place');
+
+  // A change that went to main with no pull request has no report to show.
+  host = await openedReport({ format: 1, sha: REPORT_MERGE.sha, direct: true });
+  flow = sheetFlow(host);
+  assert.ok(flow.includes('No report: this change went to main without a pull request.'), `a direct push says so: ${JSON.stringify(flow)}`);
+  assert.ok(!flow.join('\n').includes('What changed'), 'a direct push draws no report body');
+});
+
+test('a merge report with neither screenshots nor a no-visual-change line names its missing screenshots', async () => {
+  const missing = 'Screenshots not read: it shows no screenshot, and its Evidence section has no line saying no visual change';
+  let host = await openedReport(reportOf({ noScreen: false, screenshots: [] }));
+  let flow = sheetFlow(host);
+  assert.equal(flow.filter((line) => line === missing).length, 1, `the missing screenshots are named once: ${JSON.stringify(flow)}`);
+  assertInOrder(flow, ['Why it did not wait', ...NOTHING_NEEDED, missing, 'Seen', 'Open pull request #12'], 'the problem line takes the screenshots\' place');
+
+  host = await openedReport(reportOf({ noScreen: false, screenshots: [shotOf(1, 'fabraik-queue/shots/one.png')] }));
+  flow = sheetFlow(host);
+  assert.ok(!flow.some((line) => line.startsWith('Screenshots not read')), `a report that shows a screenshot names none missing: ${JSON.stringify(flow)}`);
+});
+
+test('a link in what changed opens only through Herdr\'s open_url, never the text view\'s own opening', async () => {
+  const host = await openedReport(reportOf({ changed: 'Each merge opens its [preview](https://example.com/a).' }));
+  const changed = nodeWithId(host.render(), `queue-report-changed-${REPORT_MERGE.sha}`);
+  assert.equal(typeof changed?.linkClick, 'function', 'the what-changed text sets its own link handler');
+  changed.linkClick('https://example.com/a', host.cx);
+  assert.deepEqual(host.opened, ['https://example.com/a'], 'the link is handed to cx.open_url as written');
+});
+
+test('a plain what changed is drawn as its own lines, with no markdown, image or link handler', async () => {
+  const lines = ['See [docs](https://example.com/d).', '![x](https://attacker.example/x.png)', '<img src="https://attacker.example/y.png">'];
+  const note = 'Shown as written, without formatting or links.';
+  const host = await openedReport(reportOf({ changed: { plain: lines.join('\n') } }));
+  const sheet = nodeWithId(host.render(), SHEET_ID);
+  const flow = flowOf(sheet);
+  assertInOrder(flow, ['What changed', note, ...lines, 'Why it did not wait'], 'the plain summary follows its heading and note');
+  for (const line of lines) assert.ok(flow.includes(line), `${line} is drawn as its own text: ${JSON.stringify(flow)}`);
+  const noted = [...walk(sheet)].map(([node]) => node).find((node) => node.kids.includes(note));
+  assert.equal(called(noted, 'text_color').at(-1)?.[0], 'muted', 'the note is a muted line');
+  assert.deepEqual(nodesOf(sheet, 'markdown'), [], 'no markdown text is drawn');
+  assert.deepEqual(nodesOf(sheet, 'image'), [], 'no image is drawn');
+  assert.equal([...walk(sheet)].filter(([node]) => node.linkClick !== null).length, 0, 'no node handles a link');
+});
+
+test('a malformed report from the queue is named, never drawn as an empty report', async () => {
+  const whole = reportOf({});
+  const without = (field) => Object.fromEntries(Object.entries(whole).filter(([name]) => name !== field));
+  const malformed = [
+    ['output that is not JSON', 'queue: the reader printed this instead\n'],
+    ['output that is empty', ''],
+    ['a wrong format', reportOf({ format: 2 })],
+    ['a pull request address that is not https', reportOf({ pull: { ...whole.pull, url: 'http://github.com/o/r/pull/12' } })],
+    ['a pull request address that is a file', reportOf({ pull: { ...whole.pull, url: 'file:///etc/passwd' } })],
+    ['a changed plain that is not text', reportOf({ changed: { plain: 7 } })],
+    ...['pull', 'card', 'changed', 'checks', 'noScreen', 'outcome', 'screenshots'].map((field) => [`a report with no ${field}`, without(field)]),
+  ];
+  for (const [name, reply] of malformed) {
+    const host = await openedReport(reply);
+    const flow = sheetFlow(host);
+    assert.deepEqual(flow.filter((line) => line.startsWith('Report not read')), [CANNOT_READ], `${name}: the sheet names it: ${JSON.stringify(flow)}`);
+    assert.equal(sheetButtons(host, 'Try again').length, 1, `${name}: it offers Try again`);
+    assert.equal(sheetButtons(host, 'Mark as seen').length, 1, `${name}: it offers Mark as seen`);
+    const text = flow.filter((line) => line !== 'Merged at').join('\n');
+    assert.ok(!text.includes('What changed') && !text.includes('Why it') && !text.includes('Merged'), `${name}: no report body is drawn`);
+    assert.deepEqual(host.opened, [], `${name}: nothing is opened`);
+  }
+
+  // The positive control: the same harness reads a whole report.
+  const control = sheetFlow(await openedReport(whole));
+  assert.ok(control.includes('What changed') && !control.some((line) => line.startsWith('Report not read')), `a whole report is read: ${JSON.stringify(control)}`);
+});
+
+const hoursBefore = (hours) => new Date(NOON_12TH - hours * 3600000).toISOString();
+
+const REPORT_URL = 'https://github.com/o/r/pull/12';
+const UNREACHABLE = { code: 1, stdout: '', stderr: 'the reader could not reach its tracker\n' };
+
+function openerOf(view, host, merge) {
+  const found = view.opener(host.render(), merge);
+  assert.ok(found, `${view.name}: ${merge.subject} is drawn as a button`);
+  return found;
+}
+function chipRowOf(view, host, merge) {
+  const found = view.chipRow(host.render(), merge);
+  assert.ok(found, `${view.name}: ${merge.subject} draws its chip row`);
+  return found;
+}
+// The chip is the one element holding the word New, outlined in done's tint and leading its chip row.
+function assertNew(row, marked, message) {
+  const chips = [...walk(row)].map(([node]) => node).filter((node) => node.kids.includes('New'));
+  assert.equal(chips.length, marked ? 1 : 0, `${message}: ${marked ? 'marked New' : 'not marked New'}`);
+  if (!marked) return;
+  assert.equal(called(chips[0], 'border_color').at(-1)?.[0], 'ansi226', `${message}: the chip is outlined in done`);
+  assert.equal(flowOf(row)[0], 'New', `${message}: the chip leads its row`);
+}
+const seenWrites = (host) => host.sets.filter(([key]) => key === SEEN_KEY).map(([, value]) => value);
+// The sheet's control once its merge is seen: the muted word, in place of the Mark as seen button.
+function assertSeenWord(host, message) {
+  assert.deepEqual(sheetButtons(host, 'Mark as seen'), [], `${message}: Mark as seen is gone`);
+  const word = [...walk(nodeWithId(host.render(), SHEET_ID))].map(([node]) => node).find((node) => node.kids.includes('Seen'));
+  assert.ok(word, `${message}: the sheet says Seen: ${sheetLines(host).join(' | ')}`);
+  assert.equal(called(word, 'text_color').at(-1)?.[0], 'muted', `${message}: the word is muted`);
+}
+
+test('an unopened merge is marked New in every view until its report is read or marked seen', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [merge, other] = MERGES;
+  for (const [at, view] of MERGE_VIEWS.entries()) {
+    /** @type {ExecResult | Promise<ExecResult>} */
+    let reply = UNREACHABLE;
+    const host = await seenScene(MERGE_VIEW_PROPS[at], mergeCache(), () => reply, {});
+    const chip = (drawn, marked, when) => assertNew(chipRowOf(view, host, drawn), marked, `${view.name}: ${drawn.subject} ${when}`);
+
+    for (const drawn of MERGES) chip(drawn, true, 'before it is opened');
+    assert.deepEqual(seenWrites(host), [], `${view.name}: drawing the merges marks none seen`);
+
+    // A report that did not load, whether the run failed or printed what the panel cannot read, leaves the merge New.
+    for (const failed of [UNREACHABLE, { code: 0, stdout: 'the queue printed this instead\n', stderr: '' }]) {
+      reply = failed;
+      await host.click(openerOf(view, host, merge));
+      assert.ok(sheetLines(host).some((line) => line.startsWith('Report not read')), `${view.name}: the read failed: ${sheetLines(host).join(' | ')}`);
+      await keyIn(host, 'escape');
+      chip(merge, true, 'after a report that did not load');
+      chip(other, true, 'beside a report that did not load');
+    }
+    assert.deepEqual(seenWrites(host), [], `${view.name}: a report that did not load marks none seen`);
+
+    // A report that loaded clears its merge, says Seen in place of the button, and leaves the other merge New.
+    reply = reportRead(merge);
+    await host.click(openerOf(view, host, merge));
+    assertSeenWord(host, `${view.name}: a loaded report`);
+    assert.deepEqual(seenWrites(host).at(-1), { [mergeKey(merge)]: SEEN_NOW }, `${view.name}: the loaded report is marked seen in the shared store`);
+    assert.equal(sheetButtons(host, 'Open pull request #12').length, 1, `${view.name}: the pull request link stays`);
+    await host.click(sheetButtons(host, 'Open pull request #12')[0]);
+    assert.deepEqual(host.opened, [REPORT_URL], `${view.name}: Open pull request opens that report's pull request address`);
+    await keyIn(host, 'escape');
+    chip(merge, false, 'after its report was read');
+    chip(other, true, 'beside a merge whose report was read');
+
+    // Another view reads the same store, now and after the next mark.
+    const [next, nextProps] = [MERGE_VIEWS[(at + 1) % MERGE_VIEWS.length], MERGE_VIEW_PROPS[(at + 1) % MERGE_VIEWS.length]];
+    const beside = await seenScene(nextProps, mergeCache(), OK, host.sharedState);
+    assertNew(chipRowOf(next, beside, merge), false, `${next.name}: ${merge.subject} read in ${view.name}`);
+    assertNew(chipRowOf(next, beside, other), true, `${next.name}: ${other.subject} unread in ${view.name}`);
+
+    // Mark as seen on a report that failed to load clears the merge, and the sheet says Seen in place of the button.
+    reply = UNREACHABLE;
+    await host.click(openerOf(view, host, other));
+    await host.click(sheetButtons(host, 'Mark as seen')[0]);
+    assert.deepEqual(seenWrites(host).at(-1), { [mergeKey(merge)]: SEEN_NOW, [mergeKey(other)]: SEEN_NOW }, `${view.name}: Mark as seen writes the merge beside the earlier mark`);
+    assertSeenWord(host, `${view.name}: a failed report marked seen`);
+    await keyIn(host, 'escape');
+    chip(other, false, 'after Mark as seen');
+    assertNew(chipRowOf(next, beside, other), false, `${next.name}: ${other.subject} marked seen in ${view.name}, drawn again`);
+  }
+});
+
+test('the seen mark survives a restart and marks older than two days are dropped', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [merge, other] = MERGES;
+  const [stale, recent] = [`/repos/b@${'c'.repeat(40)}`, `/repos/b@${'e'.repeat(40)}`];
+  for (const [at, view] of MERGE_VIEWS.entries()) {
+    const props = MERGE_VIEW_PROPS[at];
+
+    // Herdr keeps shared values in shared.json, so a restarted copy finds what that file would hold.
+    const first = await seenScene(props, mergeCache(), () => reportRead(merge), {});
+    await first.click(openerOf(view, first, merge));
+    const stored = JSON.parse(JSON.stringify(first.sharedState));
+    assert.deepEqual(stored[SEEN_KEY], { [mergeKey(merge)]: SEEN_NOW }, `${view.name}: the mark is in the shared store`);
+    const restarted = await seenScene(props, mergeCache(), OK, stored);
+    assertNew(chipRowOf(view, restarted, merge), false, `${view.name}: ${merge.subject} after a restart`);
+    assertNew(chipRowOf(view, restarted, other), true, `${view.name}: ${other.subject} after a restart`);
+
+    // Each write keeps the marks of the last two days and drops the older.
+    const aged = await seenScene(props, mergeCache(), () => reportRead(merge), { [SEEN_KEY]: { [stale]: hoursBefore(49), [recent]: hoursBefore(47) } });
+    await aged.click(openerOf(view, aged, merge));
+    assert.deepEqual(seenWrites(aged).at(-1), { [recent]: hoursBefore(47), [mergeKey(merge)]: SEEN_NOW }, `${view.name}: the write drops the mark of 49 hours ago and keeps the rest`);
+  }
+});
+
+test('an unreadable seen store is named and every merge shows as New', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [merge] = MERGES;
+  const unreadable = [
+    ['a string', 'seen it'],
+    ['an array', [mergeKey(merge)]],
+    ['a value that is not a time', { [mergeKey(merge)]: 'yesterday' }],
+  ];
+  const namesStore = (host) => strings(host.render()).filter((line) => /seen/i.test(line) && /not read/i.test(line));
+  for (const [at, view] of MERGE_VIEWS.entries()) {
+    const props = MERGE_VIEW_PROPS[at];
+
+    // The positive controls: no store yet, and a readable one, name nothing, and the readable one's mark clears its merge.
+    const unwritten = await seenScene(props, mergeCache(), OK, {});
+    assert.deepEqual(namesStore(unwritten), [], `${view.name}: a store never written is not unreadable`);
+    for (const drawn of MERGES) assertNew(chipRowOf(view, unwritten, drawn), true, `${view.name}: ${drawn.subject} with no store`);
+    const readable = await seenScene(props, mergeCache(), OK, { [SEEN_KEY]: { [mergeKey(merge)]: SEEN_NOW } });
+    assert.deepEqual(namesStore(readable), [], `${view.name}: a readable store is not named`);
+    assertNew(chipRowOf(view, readable, merge), false, `${view.name}: ${merge.subject} with a readable store`);
+
+    for (const [what, value] of unreadable) {
+      const host = await seenScene(props, mergeCache(), OK, { [SEEN_KEY]: value });
+      assert.ok(namesStore(host).length > 0, `${view.name}: ${what} is named: ${JSON.stringify(strings(host.render()))}`);
+      for (const drawn of MERGES) assertNew(chipRowOf(view, host, drawn), true, `${view.name}: ${drawn.subject} with ${what} in the store`);
+    }
+  }
+});
+
+test('a report that loads after its sheet is closed leaves the merge New until it is opened and read', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [merge, other] = MERGES;
+  for (const [at, view] of MERGE_VIEWS.entries()) {
+    /** @type {ExecResult | Promise<ExecResult>} */
+    let reply = OK;
+    const host = await seenScene(MERGE_VIEW_PROPS[at], mergeCache(), () => reply, {});
+    const chip = (drawn, marked, when) => assertNew(chipRowOf(view, host, drawn), marked, `${view.name}: ${drawn.subject} ${when}`);
+
+    // The sheet is closed while the queue still reads; the report's reply lands afterwards and is read by no one.
+    let release;
+    reply = new Promise((resolve) => { release = resolve; });
+    const opening = host.click(openerOf(view, host, merge));
+    await keyIn(host, 'escape');
+    assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, `${view.name}: Esc closes the sheet while its report is still read`);
+    release(reportRead(merge));
+    await opening;
+    assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, `${view.name}: a reply landing after the close does not draw the sheet again`);
+    assert.deepEqual(seenWrites(host), [], `${view.name}: a report that loaded into a closed sheet marks none seen`);
+    chip(merge, true, 'after its report loaded into a closed sheet');
+    chip(other, true, 'beside it');
+
+    // Opened again, its report loads into the open sheet, and that marks it seen.
+    reply = reportRead(merge);
+    await host.click(openerOf(view, host, merge));
+    assertSeenWord(host, `${view.name}: a report that loaded into the open sheet`);
+    assert.deepEqual(seenWrites(host).at(-1), { [mergeKey(merge)]: SEEN_NOW }, `${view.name}: the report read in the open sheet is marked seen`);
+    await keyIn(host, 'escape');
+    chip(merge, false, 'after it was opened and read');
+    chip(other, true, 'beside a merge that was read');
+  }
+});
+
+// The real-window drive of card #759 found two layout defects the tests above never looked at. Each digest line is a button
+// whose content Herdr centres unless it is told to start at the left, so lines of different length began at different
+// indents; and in a long report the sheet's footer sat inside the scrolling body, so Tab moved focus to a control that was
+// off screen. The expectations are written by hand from the drive's screenshots: every digest line starts at the left, and
+// the footer is a row of the sheet's panel below the scrolling body.
+const DIGEST_ID = 'fabraik-queue-digest-';
+
+const SHEET_SEEN_ID = `${FLOOR_ID}sheet-seen`;
+
+test('every merged digest line in the Decisions view starts at the left of its box', async () => {
+  for (const { name, scene } of MERGE_VIEWS.slice(0, 1)) {
+    const host = await scene(mergeCache(), OK);
+    const lines = buttonsIn(host.render()).filter((button) => button.elementId?.startsWith(DIGEST_ID));
+    assert.equal(lines.length, MERGES.length, `${name}: each merge is drawn as a digest line`);
+    for (const line of lines) assert.equal(called(line, 'justify_start').length, 1, `${name}: ${line.elementId} is told to start at the left`);
+  }
+});
+
+test('Card and Merge sheets show four live facts and keep evidence above their action footer', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const rendered = (host, label, content) => {
+    const tree = host.render();
+    const sheet = nodeWithId(tree, SHEET_ID);
+    const panel = nodeWithId(tree, SHEET_PANEL_ID);
+    const body = nodeWithId(tree, SHEET_BODY_ID);
+    assert.ok(sheet && panel && body, `${label}: the opener draws the shared sheet and body`);
+    assert.equal(labelOf(sheet), label);
+    assert.ok(called(body, 'overflow_y_scrollbar').length > 0, `${label}: the body scrolls`);
+    const flow = flowOf(body);
+    assert.ok(flow.includes(content), `${label}: the body draws ${content}`);
+    return { tree, sheet, panel, body, flow, label };
+  };
+  const assertFacts = ({ body, flow, label }, facts) => {
+    const labels = facts.map(([name]) => name);
+    assert.deepEqual(flow.filter((line) => labels.includes(line)), labels,
+      `${label}: the body is drawn but its ordered fact labels differ: ${JSON.stringify(flow)}`);
+    const pairs = labels.map((name) => {
+      const group = pathTo(body, name).findLast((node) => flowOf(node).length > 1);
+      return flowOf(group);
+    });
+    assert.deepEqual(pairs, facts, `${label}: each fact groups its label and fixture value`);
+  };
+  const actionFooter = ({ panel, body, label }) => {
+    const footers = panel.kids.filter((kid) => typeof kid !== 'string' && called(kid, 'border_t').length > 0);
+    assert.equal(footers.length, 1, `${label}: the panel draws one action footer`);
+    const [footer] = footers;
+    assert.ok(panel.kids.indexOf(body) >= 0 && panel.kids.indexOf(footer) > panel.kids.indexOf(body),
+      `${label}: the action footer is a separate panel row below the scrolling body`);
+    return footer;
+  };
+
+  const floor = await floorScene({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5)] });
+  await floor.click(cardTileOf(floor.render(), 5));
+  const floorCardSheet = rendered(floor, 'a card #5', 'Ship it');
+  const board = await boardScene('/repos/a', moveCache(SHOW_CARDS));
+  await board.click(titleOf(board.render(), 6));
+  const boardCardSheet = rendered(board, 'a card #6', 'Second work');
+  const mergeReportHost = await openedReport(reportOf({ noScreen: true }));
+  mergeReportHost.settingsValue = { font_family: 'Fira Code' };
+  const mergeSheet = rendered(mergeReportHost, 'a merge 1a2b3c4', 'What changed');
+  const malformedSheet = rendered(await openedReport('queue: the reader printed this instead\n'), 'a merge 1a2b3c4', CANNOT_READ);
+
+  assertFacts(floorCardSheet, [['Stage', 'Awaiting your yes'], ['Agent', 'Not claimed'],
+    ['Blockers', 'No open blockers'], ['Coordinator', 'No Herdr space for this project']]);
+  const floorFooter = actionFooter(floorCardSheet);
+  assert.deepEqual(nodesOf(floorCardSheet.sheet, 'input').map((box) => box.state.placeholder), [MERGE_PLACEHOLDER],
+    'the Floor Card draws one answer input');
+  assert.ok(drawnIn(floorFooter, nodesOf(floorCardSheet.sheet, 'input')[0]), 'the answer input is in the action footer');
+  for (const name of [sendName(5), 'Put aside']) {
+    assert.ok(drawnIn(floorFooter, named(floorCardSheet.sheet, name)), `${name} is in the Floor Card action footer`);
+  }
+
+  assertFacts(boardCardSheet, [['Column', 'Ready'], ['Agent', 'Not claimed'],
+    ['Blockers', 'No open blockers'], ['Coordinator', 'No Herdr space for this project']]);
+  const toggle = sheetSwitchOf(boardCardSheet.tree);
+  assert.deepEqual(switchesIn(boardCardSheet.sheet), [toggle], 'the Board Card draws one Show me first control');
+  assert.ok(drawnIn(actionFooter(boardCardSheet), toggle), 'Show me first is in the Board Card action footer');
+
+  assertFacts(mergeSheet, [['Commit', '1a2b3c4'], ['Merged at', '09:05'], ['Pull request', '#12'], ['Outcome', 'Nothing needed you']]);
+  const checks = ['Passed: the focused tests', 'Failed: none', 'Untested: nothing'];
+  assertInOrder(mergeSheet.flow, ['Test results', ...checks], 'the scrolling merge body draws the saved check lines');
+  for (const check of checks) {
+    const font = pathTo(mergeSheet.body, check).flatMap((node) => called(node, 'font_family')).at(-1)?.[0];
+    assert.equal(font, 'Fira Code', `${check} is in the monospace face`);
+  }
+  const mergeFooter = actionFooter(mergeSheet);
+  assert.ok(drawnIn(mergeFooter, named(mergeSheet.sheet, 'Open pull request #12')), 'the pull request is in the Merge action footer');
+  assert.ok(strings(mergeFooter).includes('Seen'), 'the read receipt is in the Merge action footer');
+
+  assertFacts(malformedSheet, [['Commit', '1a2b3c4'], ['Merged at', '09:05'], ['Pull request', 'Not read'], ['Outcome', 'Not read']]);
+});
+
+test("the merge sheet's footer is a row of its panel below the scrolling body, for a loaded report and a failed read", async () => {
+  const loaded = await openedReport(reportOf({}));
+  const failed = await openedReport('queue: the reader printed this instead\n');
+  for (const [name, host, footer] of [
+    ['a loaded report', loaded, [SHEET_PULL_ID, 'Seen']],
+    ['a failed read', failed, [SHEET_SEEN_ID]],
+  ]) {
+    const tree = host.render();
+    const panel = nodeWithId(tree, SHEET_PANEL_ID);
+    const body = nodeWithId(tree, SHEET_BODY_ID);
+    assert.ok(panel && body, `${name}: the sheet draws its panel and its scrolling body`);
+    for (const control of footer) {
+      const node = nodeWithId(tree, control) ?? [...walk(panel)].map(([found]) => found).find((found) => found.kids.includes(control));
+      assert.ok(node, `${name}: ${control} is drawn`);
+      assert.ok(drawnIn(panel, node), `${name}: ${control} is in the sheet panel`);
+      assert.ok(!drawnIn(body, node), `${name}: ${control} is outside the scrolling body, so it is always on screen`);
+    }
+  }
+  const content = [...walk(nodeWithId(loaded.render(), SHEET_BODY_ID))].map(([node]) => node);
+  for (const text of ['Merged work shows its report', 'What changed']) {
+    assert.ok(content.some((node) => node.kids.includes(text)), `a loaded report: ${text} stays in the scrolling body`);
+  }
+});
+
+// The same drive found the Merged column cutting an unseen merge's chip off at the left edge and drawing its title past the
+// right edge: the row holding the chip had no width limit and its first line could not shrink below its text. The
+// expectations are written by hand from the drive's screenshot: the row is bounded by its opener, the chip keeps its size
+// and the first line may shrink and wrap. The Board's entry no longer holds the chip in its title, so only the Floor does.
+test("an unseen merge's New chip row stays inside its opener on the Floor", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const long = mergeOf('1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d', `${'Keep a long merge subject inside its box '.repeat(4)}(#12)`, '09:05');
+  const view = MERGE_VIEWS[1];
+  const host = await view.scene(mergeCache([long]), OK);
+  const opener = openerOf(view, host, long);
+  const chips = [...walk(opener)].filter(([node]) => node.kids.includes('New'));
+  assert.equal(chips.length, 1, `${view.name}: the unseen merge is marked New`);
+  const [[chip, row]] = chips;
+  assert.equal(row.kids.length, 2, `${view.name}: the chip and the first line are the row's two children`);
+  const first = row.kids.find((kid) => kid !== chip);
+  assert.equal(called(row, 'max_w_full').length, 1, `${view.name}: the row is bounded by its opener's width`);
+  assert.equal(called(chip, 'flex_none').length, 1, `${view.name}: the chip keeps its size`);
+  assert.equal(called(first, 'min_w_0').length, 1, `${view.name}: the first line may shrink and wrap`);
+});
+
+// The Board's merged entry and Merged column controls are written by hand from card #849's acceptance criteria 2, 3 and 5,
+// the plan's decisions 5 and 6 and its Visual direction: the title button holds the subject alone at the entry's full
+// width; the bottom line holds the New chip, the time and an outlined Mark as seen of at least 24 by 24 that marks the merge
+// seen in one shared-store write, opens no sheet, runs no command and moves focus to that title; the column's Mark all seen
+// marks every unseen listed merge in one write, keeps the marks of the last two days only, and moves focus to the first
+// title; while the sheet is open none of them takes a press or Tab; and a restarted copy shows no New and no control.
+test('a Board merged entry and the Merged column mark merges seen without opening a report and the marks survive a restart', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [merge, other] = MERGES;
+  const [view, props] = [MERGE_VIEWS[2], MERGE_VIEW_PROPS[2]];
+  const [stale, recent] = [`/repos/b@${'c'.repeat(40)}`, `/repos/b@${'e'.repeat(40)}`];
+  const idOf = (what, drawn) => `${BOARD_ID}merged-${what}-${drawn.sha}`;
+  const all = (host) => nodeWithId(host.render(), `${BOARD_ID}merged-seen-all`);
+  const controls = (host) => [...MERGES.map((drawn) => nodeWithId(host.render(), idOf('seen', drawn))), all(host)].filter(Boolean);
+  const header = (host) => {
+    const column = strings(boardColumnOf(host.render(), 'merged'));
+    return column.slice(0, column.findIndex((text) => text === 'New' || text.startsWith('merged at') || text === merge.subject));
+  };
+
+  // 1. The card: the title alone on the top row at full width, then the bottom line with the chip, the time and the control.
+  const host = await seenScene(props, mergeCache(), OK, {});
+  for (const drawn of MERGES) {
+    const tree = host.render();
+    const entry = nodeWithId(tree, idOf('entry', drawn));
+    const title = nodeWithId(tree, `${BOARD_ID}merged-${drawn.sha}`);
+    const line = nodeWithId(tree, idOf('line', drawn));
+    const seen = nodeWithId(tree, idOf('seen', drawn));
+    assert.ok(entry && title && line && seen, `${drawn.subject}: the entry, its title, its bottom line and its Mark as seen are drawn`);
+    assert.ok(drawnIn(entry, title) && drawnIn(entry, line), `${drawn.subject}: the title and the bottom line are the entry's rows`);
+    assert.ok(!drawnIn(title, seen) && !drawnIn(title, line) && !drawnIn(line, title), `${drawn.subject}: no button holds another`);
+    assert.equal(title.elementId, `${BOARD_ID}merged-${drawn.sha}`, `${drawn.subject}: the title keeps its id`);
+    assert.equal(called(title, 'w_full').length, 1, `${drawn.subject}: the title takes the entry's full width`);
+    assert.deepEqual(strings(title), [drawn.subject], `${drawn.subject}: the title holds the subject alone`);
+    assert.equal(labelOf(title), `New, ${drawn.subject}, merged at ${drawn.time}`, `${drawn.subject}: the title is named for the screen reader, New first`);
+    assert.deepEqual(flowOf(line), ['New', drawn.time, '✓'], `${drawn.subject}: the bottom line reads chip, time, control`);
+    assert.equal(called(line, 'flex_wrap').length, 1, `${drawn.subject}: the bottom line wraps on a narrow column`);
+    const chip = [...walk(line)].map(([node]) => node).find((node) => node.kids.includes('New'));
+    assert.equal(called(chip, 'flex_none').length, 1, `${drawn.subject}: the chip keeps its size`);
+    assert.equal(called(seen, 'h').at(-1)?.[0], 24, `${drawn.subject}: Mark as seen is 24 high`);
+    assert.equal(called(seen, 'min_w').at(-1)?.[0], 24, `${drawn.subject}: Mark as seen is 24 wide at least`);
+    assert.equal(labelOf(seen), `Mark ${drawn.subject} as seen`, `${drawn.subject}: Mark as seen names its merge`);
+  }
+  assert.deepEqual(header(host), ['MERGED', '2 new', '✓✓ Mark all'], 'the header counts the merges still New and offers Mark all seen');
+  assert.equal(called(all(host), 'h').at(-1)?.[0], 24, 'Mark all seen is 24 high');
+  assert.equal(called(all(host), 'min_w').at(-1)?.[0], 24, 'Mark all seen is 24 wide at least');
+
+  // 2. Mark as seen on the second merge: one write, no sheet, no command, focus on that title, the rest untouched.
+  await host.click(nodeWithId(host.render(), idOf('seen', other)));
+  assert.deepEqual(seenWrites(host), [{ [mergeKey(other)]: SEEN_NOW }], 'Mark as seen writes that merge once');
+  assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, 'Mark as seen opens no sheet');
+  assert.deepEqual(ran(host), [], 'Mark as seen runs no command, so no report is read');
+  assert.deepEqual(host.runs, [], 'Mark as seen runs no Herdr command');
+  assert.ok(trackedFocused(openerOf(view, host, other)), 'focus moves to that merge title');
+  assertNew(chipRowOf(view, host, other), false, 'the merge marked seen');
+  assertNew(chipRowOf(view, host, merge), true, 'the merge beside it');
+  assert.deepEqual(flowOf(chipRowOf(view, host, other)), [`merged at ${other.time}`], 'a seen merge keeps its time alone');
+  assert.equal(nodeWithId(host.render(), idOf('seen', other)), undefined, 'a seen merge offers no Mark as seen');
+  assert.equal(labelOf(openerOf(view, host, other)), `${other.subject}, merged at ${other.time}`, 'a seen merge title no longer leads with New');
+  assert.deepEqual(header(host), ['MERGED', '1 new', '✓✓ Mark all'], 'the count falls to the merges still New');
+
+  // 3. Mark all seen: one write for the unseen merge, focus on the first title, then no New and no control remain.
+  await host.click(all(host));
+  assert.equal(seenWrites(host).length, 2, 'Mark all seen is one more write');
+  assert.deepEqual(seenWrites(host).at(-1), { [mergeKey(other)]: SEEN_NOW, [mergeKey(merge)]: SEEN_NOW }, 'it keeps the earlier mark and adds the unseen merge');
+  assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, 'Mark all seen opens no sheet');
+  assert.deepEqual(ran(host), [], 'Mark all seen runs no command');
+  assert.ok(trackedFocused(openerOf(view, host, merge)), 'focus moves to the first title');
+  assert.deepEqual(header(host), ['MERGED', '0 new'], 'the header counts none and offers no Mark all seen');
+  assert.deepEqual(controls(host), [], 'no Mark as seen is drawn once every merge is seen');
+  for (const drawn of MERGES) assertNew(chipRowOf(view, host, drawn), false, `${drawn.subject} after Mark all seen`);
+
+  // 4. A restarted copy finds the marks in the shared store: no New, no control.
+  const restarted = await seenScene(props, mergeCache(), OK, JSON.parse(JSON.stringify(host.sharedState)));
+  for (const drawn of MERGES) assertNew(chipRowOf(view, restarted, drawn), false, `${drawn.subject} after a restart`);
+  assert.deepEqual(controls(restarted), [], 'a restarted copy draws no control');
+  assert.deepEqual(header(restarted), ['MERGED', '0 new'], 'a restarted copy counts none');
+
+  // 5. Mark all seen writes once, marks every unseen listed merge, drops a mark of 49 hours and keeps one of 47.
+  const aged = await seenScene(props, mergeCache(), OK, { [SEEN_KEY]: { [stale]: hoursBefore(49), [recent]: hoursBefore(47) } });
+  await aged.click(all(aged));
+  assert.deepEqual(seenWrites(aged), [{ [recent]: hoursBefore(47), [mergeKey(merge)]: SEEN_NOW, [mergeKey(other)]: SEEN_NOW }],
+    'one write holds every listed merge and the mark of 47 hours, and not the mark of 49');
+  assert.ok(trackedFocused(openerOf(view, aged, merge)), 'focus is on the first title');
+
+  // 6. While the sheet is open no control takes a press or Tab, and the failed read leaves the merges New.
+  const open = await seenScene(props, mergeCache(), () => UNREACHABLE, {});
+  await open.click(openerOf(view, open, merge));
+  assert.ok(nodeWithId(open.render(), SHEET_ID), 'the sheet is open');
+  assert.equal(controls(open).length, MERGES.length + 1, 'every Mark as seen and Mark all seen is drawn beneath the sheet');
+  for (const control of controls(open)) {
+    assert.equal(control.click, null, `${controlName(control)} takes no press while the sheet is open`);
+    assert.equal(called(control, 'tab_stop').at(-1)?.[0], false, `${controlName(control)} is no tab stop while the sheet is open`);
+  }
+  assert.deepEqual(seenWrites(open), [], 'nothing is marked seen beneath the open sheet');
+});
+
+// The Merged column's collapse is written by hand from card #849's criteria 3 and 4 and the plan's decision 5: with more than
+// three merges the column shows the newest three and every merge a report says does not add up (`disagrees`), in the list's
+// order, then one control naming the whole count, which shows every merge and reads "Show fewer" until pressed again; while
+// collapsed and a hidden merge is not noted, or noted `unread`, the column's notice says not every hidden merge was checked.
+// The merges' outcomes are known from the reports the queue kept, which the Board's background read notes after a read.
+test('the Merged column shows the newest three and every merge whose record does not add up and says when a hidden merge was not checked', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const merges = ['5', '4', '3', '2', '1'].map((digit, at) => mergeOf(digit.repeat(40), `Merge number ${at + 1} (#${20 + at})`, `09:${digit}0`));
+  const [m1, m2, m3, m4, m5] = merges;
+  const NOTICE = 'Not every hidden merge has been checked, so one whose record does not add up may be among them';
+  const keepReport = (host, merge, fields) => {
+    host.files[keptFileOf(mergeKey(merge))] = JSON.stringify({ format: 1, key: mergeKey(merge), report: reportDocument({ sha: merge.sha, ...fields }) });
+  };
+  const DISAGREES = { outcome: 'disagrees', level: 'always', holds: ['a change'] };
+  // A scene whose kept reports are `kept`, each `nothing` unless `fields` gives its merge's own fields.
+  const sceneOf = async (listed, /** @type {Exec} */ execResult, kept, /** @type {Map<object, object>} */ fields = new Map([[m5, DISAGREES]])) => {
+    const host = await boardScene('/repos/a', mergeCache(listed), execResult);
+    for (const merge of kept) keepReport(host, merge, fields.get(merge) ?? {});
+    return host;
+  };
+  // The merges the column lists, in the order it draws their title buttons.
+  const titles = (host) => {
+    const prefix = `${BOARD_ID}merged-`;
+    return buttonsIn(boardColumnOf(host.render(), 'merged'))
+      .map((button) => merges.find((merge) => button.elementId === `${prefix}${merge.sha}`)?.subject)
+      .filter((subject) => subject !== undefined);
+  };
+  const more = (host) => nodeWithId(host.render(), `${BOARD_ID}merged-more`);
+  const noticed = (host) => strings(boardColumnOf(host.render(), 'merged')).includes(NOTICE);
+  const subjects = (...shown) => shown.map((merge) => merge.subject);
+
+  // 1. Before any background read has landed nothing is noted, so the newest three show and the notice says so.
+  const host = await sceneOf(merges, () => UNREACHABLE, merges);
+  assert.deepEqual(titles(host), subjects(m1, m2, m3), 'collapsed, the column lists the newest three');
+  assert.equal(nameOf(more(host)), 'Show all 5 merges', 'the control names the whole count');
+  assert.ok(noticed(host), 'a hidden merge not yet checked is named in the notice');
+
+  // 2. Once the read has noted all five, the one that disagrees shows beside the newest three and no notice remains.
+  await readCache(host);
+  assert.deepEqual(ran(host), [], 'every report was the kept one, so no report was run');
+  assert.deepEqual(titles(host), subjects(m1, m2, m3, m5), 'the merge whose record does not add up shows with the newest three, in list order');
+  assert.equal(nameOf(more(host)), 'Show all 5 merges', 'the control still names the whole count');
+  assert.ok(!noticed(host), 'every hidden merge was checked, so there is no notice');
+
+  // 3. Show all lists every merge and reads Show fewer, with no notice; Show fewer restores the collapsed column.
+  await host.click(more(host));
+  assert.deepEqual(titles(host), subjects(m1, m2, m3, m4, m5), 'expanded, the column lists every merge');
+  assert.equal(nameOf(more(host)), 'Show fewer', 'the expanded control offers Show fewer');
+  assert.ok(!noticed(host), 'the expanded column shows no notice');
+  await host.click(more(host));
+  assert.deepEqual(titles(host), subjects(m1, m2, m3, m5), 'Show fewer restores the collapsed column');
+  assert.equal(nameOf(more(host)), 'Show all 5 merges', 'the control names the whole count again');
+  assert.ok(!noticed(host), 'the restored column shows no notice');
+
+  // 4. A merge whose report cannot be read stays unchecked, though the kept report beyond it is noted, so the notice stays.
+  const stopped = await sceneOf(merges, () => UNREACHABLE, [m1, m2, m3, m5]);
+  await readCache(stopped);
+  assert.deepEqual(titles(stopped), subjects(m1, m2, m3, m5), 'a merge never checked is not known to disagree, but the kept report beyond it is noted and shows');
+  assert.equal(nameOf(more(stopped)), 'Show all 5 merges', 'the control names the whole count');
+  assert.ok(noticed(stopped), 'a hidden merge that was not checked is named in the notice');
+
+  // 5. With exactly three merges collapsing hides none, so there is no control and no notice, read or not.
+  const three = await sceneOf([m1, m2, m3], () => UNREACHABLE, [m1, m2, m3]);
+  for (const when of ['before the read', 'after the read']) {
+    if (when === 'after the read') await readCache(three);
+    assert.deepEqual(titles(three), subjects(m1, m2, m3), `three merges are all listed ${when}`);
+    assert.equal(more(three), undefined, `three merges draw no control ${when}`);
+    assert.ok(!noticed(three), `three merges draw no notice ${when}`);
+  }
+
+  // 6. A hidden merge noted unread has not been checked either, so the notice stays though every merge is noted.
+  const unread = await sceneOf(merges, () => UNREACHABLE, merges, new Map(/** @type {[object, object][]} */ ([[m4, { outcome: 'unread', level: undefined, cause: 'its card could not be read', lasting: true }], [m5, DISAGREES]])));
+  await readCache(unread);
+  assert.deepEqual(ran(unread), [], 'every report was the kept one, so no report was run');
+  assert.deepEqual(titles(unread), subjects(m1, m2, m3, m5), 'a merge noted unread is hidden, and the one that disagrees shows');
+  assert.ok(noticed(unread), 'a hidden merge noted unread is named in the notice');
+
+  // 7. While a merge's sheet is open the control takes no press and no Tab, and the column keeps its merges.
+  const open = await sceneOf(merges, () => UNREACHABLE, merges);
+  await readCache(open);
+  const before = titles(open);
+  await open.click(nodeWithId(open.render(), `${BOARD_ID}merged-${m1.sha}`));
+  assert.ok(nodeWithId(open.render(), SHEET_ID), 'the sheet is open');
+  assert.ok(more(open), 'the control is drawn beneath the sheet');
+  assert.equal(more(open).click, null, 'the control takes no press while the sheet is open');
+  assert.equal(called(more(open), 'tab_stop').at(-1)?.[0], false, 'the control is no tab stop while the sheet is open');
+  assert.deepEqual(titles(open), before, 'opening the sheet changes no merge listed');
+});
