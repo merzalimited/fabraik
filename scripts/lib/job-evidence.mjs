@@ -290,8 +290,16 @@ function manifestComposition(text) {
 function judgeBaselineCarry({ policy, command, anchor, head, carry, receipts, baseline }) {
   const { route, reviewedHeads, focused, git } = baseline;
   const at = shortHead(anchor);
-  /** @param {string[]} argv */
-  const passedOnHead = (argv) => receipts.some((receipt) => ranCleanOn(receipt, head, argv) && receipt.outcome === 'exit 0');
+  /**
+   * The reason `argv` has no passing clean root receipt on `head`, or null where its latest clean one passed: a failure
+   * after an earlier pass is named as a failure. @param {string[]} argv
+   */
+  const unpassedOnHead = (argv) => {
+    const clean = receipts.filter((receipt) => ranCleanOn(receipt, head, argv));
+    if (!clean.some((receipt) => receipt.outcome === 'exit 0')) return `${formatCommand(argv)} has no passing receipt on this head`;
+    const latest = clean[clean.length - 1];
+    return latest.outcome === 'exit 0' ? null : `${formatCommand(argv)} failed on this head (line ${latest.line})`;
+  };
   if (!CARRY_ROUTES.includes(route)) return `lane route ${route} has no required full hosted suite`;
   if (carry) return `a carry record cannot carry ${command}; run it on this head`;
   const failed = receipts.find((receipt) => ranCleanOn(receipt, head, policy.argv) && receipt.outcome !== 'exit 0');
@@ -311,12 +319,15 @@ function judgeBaselineCarry({ policy, command, anchor, head, carry, receipts, ba
   }
   for (const { argv, when } of policy.requires) {
     if (when !== undefined && !changed.some((path) => matchesPath(when, path))) continue;
-    if (!passedOnHead(argv)) return `${formatCommand(argv)} has no passing receipt on this head`;
+    const unpassed = unpassedOnHead(argv);
+    if (unpassed !== null) return unpassed;
   }
   if (focused === undefined) return 'the declaration names no focused tests';
   if (focused.length === 0 && changed.some((path) => !path.endsWith('.md'))) return 'a non-Markdown change needs at least one focused test';
-  const unpassed = focused.find((argv) => !passedOnHead(argv));
-  if (unpassed !== undefined) return `${formatCommand(unpassed)} has no passing receipt on this head`;
+  for (const argv of focused) {
+    const unpassed = unpassedOnHead(argv);
+    if (unpassed !== null) return unpassed;
+  }
   return { changedPaths: [...changed].sort() };
 }
 
@@ -1959,7 +1970,9 @@ function parseCarryPolicy(strategyText) {
 function readCarryPolicy(root, gitEnv, productMain) {
   if (productMain === null) return [];
   const spec = `${productMain}:${STRATEGY_PATH}`;
-  if (gitRun(root, gitEnv, ['cat-file', '-e', spec]) === null) return [];
+  const listing = gitRun(root, gitEnv, ['ls-tree', '--name-only', productMain, '--', STRATEGY_PATH]);
+  if (listing === null) throw new InputError(`testing strategy ${spec} is unreadable`);
+  if (listing.trim() === '') return [];
   const strategy = gitRun(root, gitEnv, ['show', spec]);
   if (strategy === null) throw new InputError(`testing strategy ${spec} is unreadable`);
   return parseCarryPolicy(strategy);
@@ -1978,10 +1991,16 @@ function laneBase(cwd, gitEnv, lane) {
  * @returns {Baseline}
  */
 function baselineOf({ root, branch, gitEnv, route, base, policy, focused }) {
+  /** @type {string[] | undefined} */
+  let reviewedHeads;
   return {
     policy,
     route,
-    reviewedHeads: launchedReviewHeads(root, branch, gitEnv),
+    // Read on first use: an exact clean-head pass or an earlier refusal settles the check without the attempt folders.
+    get reviewedHeads() {
+      reviewedHeads ??= launchedReviewHeads(root, branch, gitEnv);
+      return reviewedHeads;
+    },
     ...(focused === undefined ? {} : { focused }),
     git: {
       base,

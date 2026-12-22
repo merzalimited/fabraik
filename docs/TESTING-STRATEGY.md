@@ -420,7 +420,10 @@ On route `release-notes` an entry whose `"releaseNotesExempt"` matcher matches e
         "scripts/lib/test-file-timings.mjs", "scripts/lib/test-workers.mjs", "scripts/lib/factory-sync.mjs", "src/scripts/lib/factory-sync.mjs",
         "scripts/lib/runtimes.mjs", "src/scripts/lib/runtimes.mjs", "scripts/lib/posix-shell.mjs", "src/scripts/lib/posix-shell.mjs",
         "scripts/lib/seat-settings.mjs", "src/scripts/lib/seat-settings.mjs", "scripts/lib/check-agents.mjs", "src/scripts/lib/check-agents.mjs",
-        "scripts/lib/factory-commit.mjs", "scripts/lane.mjs", "src/scripts/lane.mjs"
+        "scripts/lib/factory-commit.mjs", "scripts/lane.mjs", "src/scripts/lane.mjs",
+        "scripts/lib/home-project.mjs", "src/scripts/lib/home-project.mjs", "scripts/lib/light-shadow.mjs", "src/scripts/lib/light-shadow.mjs",
+        "scripts/lib/merge-evidence.mjs", "src/scripts/lib/merge-evidence.mjs", "scripts/lib/review-pair-native.mjs", "src/scripts/lib/review-pair-native.mjs",
+        "scripts/lib/review-result.mjs", "src/scripts/lib/review-result.mjs", "scripts/review-pair.mjs", "src/scripts/review-pair.mjs"
       ]
     }
   }
@@ -428,23 +431,23 @@ On route `release-notes` an entry whose `"releaseNotesExempt"` matcher matches e
 ```
 
 The `Pull request carry` block lets `job-evidence` carry a check's latest receipt from an earlier head, read from this
-file on the fetched `main` only. In `--pre-review`, on every route but `inert` and `release-notes`, a check it names
-is owed on every head whatever the job's own convergence block says, and `--pending` cannot defer it. In
-`--checks-only`, `--render` and `--render-evidence`, on lane route `code`, `light-code` or `sign-off`, the reader adds
-it to the checks supplied, `--no-checks` included. An exact clean-head pass settles it as any other check. It carries
-only on those routes, only on a clean tree, only through the plain vector with no carry record, and only a clean
-passing root receipt on an ancestor of the current head that descends from the job's merge base with the fetched
-`main` and on which the review runner recorded a seat launch; after a rebase, under a carry record or after a review
-run by hand the check runs again. It carries only where no `voidedBy` path changed since that head, where
-`.agents/factory-manifest.json` lists the same entries apart from their fingerprints, where no clean receipt of the
-check on the current head failed, and where each applicable `requires` vector has a clean passing root receipt on the
-current head. The session lists the affected focused tests it ran under the optional `focused` key of the evidence
-file it passes with `--evidence`, in every mode, each copied as the argument vector its run-log receipt records; each
-must have a clean passing root receipt on the current head, a change touching any non-Markdown path lists at least
-one, and the reviewer judges the list. Any other case leaves the check owed and names why, so a job's first review
-head runs `npm run test:scripts` itself. The block leaves the `inert` and `releaseNotesExempt` rules above in force
-with their exact conditions: the direct route and routes `inert` and `release-notes` never carry, and a check those
-rules still owe there runs on every head.
+file on the fetched `main` only. A strategy that `main` lists but Git cannot read is invalid input. In `--pre-review`,
+on every route but `inert` and `release-notes`, a check it names is owed on every head whatever the job's own
+convergence block says, and `--pending` cannot defer it. In `--checks-only`, `--render` and `--render-evidence`, on lane
+route `code`, `light-code` or `sign-off`, the reader adds it to the checks supplied, `--no-checks` included. An exact
+clean-head pass settles it as any other check. It carries only on those routes, only on a clean tree, only through the
+plain vector with no carry record, and only a clean passing root receipt on an ancestor of the current head that
+descends from the job's merge base with the fetched `main` and on which the review runner recorded a seat launch; after
+a rebase, under a carry record or after a review run by hand the check runs again. It carries only where no `voidedBy`
+path changed since that head, where `.agents/factory-manifest.json` lists the same entries apart from their
+fingerprints, where no clean receipt of the check on the current head failed, and where each applicable `requires`
+vector's latest clean root receipt on the current head passed. The session lists the affected focused tests it ran under
+the optional `focused` key of the evidence file it passes with `--evidence`, in every mode, each copied as the argument
+vector its run-log receipt records; the latest clean root receipt of each on the current head must have passed, a change
+touching any non-Markdown path lists at least one, and the reviewer judges the list. Any other case leaves the check
+owed and names why, so a job's first review head runs `npm run test:scripts` itself. The block leaves the `inert` and
+`releaseNotesExempt` rules above in force with their exact conditions: the direct route and routes `inert` and
+`release-notes` never carry, and a check those rules still owe there runs on every head.
 
 No path is ruled out for the script or documentation checks. `test:installed` constructs six fresh installations
 per platform: five sample installs, plus a separate Git-hook install with dependencies. It also upgrades four
