@@ -4090,6 +4090,24 @@ test('ANTI-REGRESSION delivery: an unreadable testing strategy on fetched main i
 
   assert.equal(listed.status, EXIT_INVALID, said(listed));
   assert.match(listed.stderr, /testing strategy .* is not a file/, said(listed));
+
+  // A symbolic link lists as a blob holding its target text, but it is no strategy file.
+  const link = makeGitFixture('delivery-carry-strategy-link', { engine: true, mainFiles: LANE_POLICY_FILE });
+  const input = join(link.dir, 'link-target.txt');
+  writeFileSync(input, 'missing-strategy-target');
+  const targetBlob = link.git('hash-object', '-w', input);
+  rmSync(input);
+  link.git('read-tree', 'origin/main');
+  link.git('update-index', '--add', '--cacheinfo', `120000,${targetBlob},${STRATEGY_PATH}`);
+  const linked = link.git('commit-tree', link.git('write-tree'), '-p', 'origin/main', '-m', 'link at the strategy path');
+  link.git('update-ref', 'refs/remotes/origin/main', linked);
+  link.git('read-tree', 'HEAD');
+  link.git('rebase', 'origin/main');
+  assert.match(link.git('ls-tree', 'origin/main', STRATEGY_PATH), /^120000 blob /, 'fetched main holds a symbolic link at the strategy path');
+  const symbolic = runCli(link.dir, ['--checks-only', '--no-checks']);
+
+  assert.equal(symbolic.status, EXIT_INVALID, said(symbolic));
+  assert.match(symbolic.stderr, /testing strategy .* is not a file/, said(symbolic));
 });
 
 // new behaviour
