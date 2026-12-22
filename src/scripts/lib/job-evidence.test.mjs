@@ -2627,12 +2627,15 @@ function preReviewFixture(name, { pass = {}, red = {}, restored = {} } = {}) {
 const triplet = (overrides = {}) => ({ test: PRE_TITLE, pass: 1, red: 2, restored: 3, ...overrides });
 const newTest = (title = PRE_TITLE) => ({ title, label: 'new behaviour' });
 
-/** @param {{ dir: string, evidence: string }} fixture @param {unknown} declaration an object, written as JSON, or raw text */
+/**
+ * @param {{ dir: string, evidence: string }} fixture
+ * @param {unknown} declaration an object, written as JSON, raw text, or null for `--evidence none`
+ */
 function runPreReview(fixture, declaration, extra = []) {
-  writeFileSync(fixture.evidence, typeof declaration === 'string' ? declaration : JSON.stringify(declaration));
+  if (declaration !== null) writeFileSync(fixture.evidence, typeof declaration === 'string' ? declaration : JSON.stringify(declaration));
   /** @type {string[]} */ const out = [];
   /** @type {string[]} */ const err = [];
-  const status = main(['--pre-review', '--evidence', fixture.evidence, ...extra], {
+  const status = main(['--pre-review', '--evidence', declaration === null ? 'none' : fixture.evidence, ...extra], {
     cwd: fixture.dir,
     output: { log: (text) => out.push(text), error: (text) => err.push(text) },
   });
@@ -3632,7 +3635,9 @@ const CARRY_POLICY = [{
     paths: ['package.json', 'scripts/run-log.mjs', 'scripts/lib/job-evidence.mjs', 'scripts/lib/review-pair.mjs'],
   },
 }];
-const withCarryBlock = (strategy) => `${strategy}\n\`\`\`json title="Pull request carry"\n${JSON.stringify(CARRY_POLICY, null, 2)}\n\`\`\`\n`;
+/** @param {string} strategy @param {string} body the block's text between its fences */
+const withCarryText = (strategy, body) => `${strategy}\n\`\`\`json title="Pull request carry"\n${body}\n\`\`\`\n`;
+const withCarryBlock = (strategy) => withCarryText(strategy, JSON.stringify(CARRY_POLICY, null, 2));
 const SUITE_EXEMPTIONS = { ...ALWAYS_SCRIPTS, inert: { prefixes: ['docs/releases/'] }, releaseNotesExempt: { suffixes: ['.md'] } };
 const writeWorklog = (fixture, receipts) => {
   mkdirSync(join(fixture.dir, '.claude', 'worklog'), { recursive: true });
@@ -3747,6 +3752,280 @@ test('ANTI-REGRESSION pre-review: document-only and release-notes-only changes k
   const textDraft = suiteOn('pre-review-carry-notes-and-draft', { 'docs/releases/v1.0.0.md': 'notes\n', 'docs/releases/draft.txt': 'draft\n' });
   assert.equal(textDraft.route, 'release-notes', textDraft.report);
   assert.ok(reported(textDraft.result, 'npm run test:scripts', 'owed'), textDraft.report);
+});
+
+// The baseline carry's fixtures: a focused test's vector as its run-log receipt records it, the policy's contract vector,
+// and a head written as the reasons write it.
+const FOCUSED_ARGV = ['node', '--test', '--test-name-pattern=^feature works$', 'scripts/lib/feature.test.mjs'];
+const CONTRACT_ARGV = CARRY_POLICY[0].requires[2].argv;
+const short = (oid) => oid.slice(0, 9);
+const refused = (text) => `baseline carry refused: ${text}`;
+const SUITE = 'npm run test:scripts';
+
+// new behaviour
+test("ANTI-REGRESSION evaluateChecks judges a pull-request-carry check by fetched main's policy, with one reason per unmet condition", () => {
+  // `baseline` is the input this rule adds, typed here so the check passes before it exists.
+  const judge = /** @type {(input: Parameters<typeof evaluateChecks>[0] & { baseline: object }) => ReturnType<typeof evaluateChecks>} */ (evaluateChecks);
+  const ANCHOR = HEAD_A;
+  const CURRENT = HEAD_B;
+  const VIA = '3333333333333333333333333333333333333333';
+  const DIRTY = '0123456789abcdef';
+  const pass = (command, head, fields = {}) => makeReceipt({ label: 'check', command, head, ...fields });
+  const anchorPass = pass(SCRIPT_CHECK.argv, ANCHOR);
+  const onCurrent = { lint: pass(LINT_CHECK.argv, CURRENT), docs: pass(['npm', 'run', 'lint:docs'], CURRENT), focused: pass(FOCUSED_ARGV, CURRENT), contract: pass(CONTRACT_ARGV, CURRENT) };
+  const MANIFEST = { canonical: 'example/workflow', entries: [{ path: 'scripts/run.sh', sha256: 'a'.repeat(64) }, { path: 'docs/guide.md', sha256: 'b'.repeat(64) }] };
+  const manifestWith = (first) => JSON.stringify({ ...MANIFEST, entries: [{ ...MANIFEST.entries[0], ...first }, MANIFEST.entries[1]] });
+  const MANIFEST_PATH = '.agents/factory-manifest.json';
+
+  /**
+   * One judgement of the suite: every condition is met unless the row overrides it.
+   * @param {{ receipts?: string[], state?: { head: string, status: string, diff: string }, allowDirty?: boolean, carry?: import('./job-evidence.mjs').Carry,
+   *   route?: string, reviewedHeads?: string[], focused?: string[][] | null, chains?: string[][], changed?: string[] | null,
+   *   manifests?: Record<string, string> }} [row] `focused: null` leaves the key out of the declaration
+   */
+  const run = ({
+    receipts = [anchorPass, ...Object.values(onCurrent)], state = { head: CURRENT, status: '', diff: 'none' }, allowDirty = false, carry,
+    route = 'code', reviewedHeads = [ANCHOR], focused = [FOCUSED_ARGV], chains = [[BASE, ANCHOR, CURRENT]], changed = ['scripts/lib/feature.mjs'],
+    manifests = {},
+  } = {}) => {
+    const parsed = parseWorklog(`${receipts.join('\n')}\n`);
+    assert.equal(parsed.error, null);
+    const evaluation = judge({
+      receipts: parsed.receipts,
+      state,
+      requiredChecks: [{ ...SCRIPT_CHECK, ...(carry ? { carry } : {}) }],
+      allowDirty,
+      verifyCarry: () => null,
+      baseline: {
+        policy: CARRY_POLICY,
+        route,
+        reviewedHeads,
+        ...(focused === null ? {} : { focused }),
+        git: {
+          base: BASE,
+          isAncestor: (from, to) => chains.some((chain) => chain.includes(from) && chain.includes(to) && chain.indexOf(from) <= chain.indexOf(to)),
+          changedPaths: (from, to) => (from === ANCHOR && to === CURRENT ? changed : assert.fail(`changed paths asked for ${from}..${to}`)),
+          manifestAt: (commit) => manifests[commit] ?? null,
+        },
+      },
+    });
+    const [suite] = evaluation.checks;
+    return suite.status === 'reusable'
+      ? { status: suite.status, reason: suite.reason, carriedFrom: suite.carriedFrom, carried: evaluation.carried.map(({ from, to, receipts: names }) => ({ from, to, receipts: names })) }
+      : { status: suite.status, reason: suite.reason };
+  };
+  const without = (...names) => [anchorPass, ...Object.entries(onCurrent).filter(([name]) => !names.includes(name)).map(([, receipt]) => receipt)];
+  const owed = (text) => ({ status: 'owed', reason: refused(text) });
+  const carriedFromAnchor = { status: 'reusable', reason: `carried from ${short(ANCHOR)} (baseline)`, carriedFrom: ANCHOR, carried: [{ from: ANCHOR, to: CURRENT, receipts: [SUITE] }] };
+  const missing = (argv) => owed(`${argv.join(' ')} has no passing receipt on this head`);
+  const changedSince = `since ${short(ANCHOR)}`;
+
+  /** @type {[string, Parameters<typeof run>[0], object][]} */
+  const rows = [
+    ['1 dirty tree under --allow-dirty with an exact dirty receipt', {
+      receipts: [anchorPass, ...Object.values(onCurrent), pass(SCRIPT_CHECK.argv, CURRENT, { tree: 'dirty', diff: DIRTY })],
+      state: { head: CURRENT, status: ' M scripts/lib/feature.mjs', diff: DIRTY }, allowDirty: true,
+    }, owed(`a dirty tree cannot settle ${SUITE}`)],
+    ...['inert', 'release-notes', 'seat-only'].map((route) => /** @type {[string, Parameters<typeof run>[0], object]} */ (
+      [`2 route ${route}`, { route }, owed(`lane route ${route} has no required full hosted suite`)])),
+    .../** @type {import('./job-evidence.mjs').Carry[]} */ ([
+      { kind: 'rebase', from: ANCHOR, to: CURRENT },
+      { kind: 'commit-on-top', from: ANCHOR, to: CURRENT, changedPaths: ['scripts/lib/feature.mjs'] },
+      { kind: 'rebase-then-commit', from: ANCHOR, via: VIA, to: CURRENT, changedPaths: ['scripts/lib/feature.mjs'] },
+    ]).map((carry) => /** @type {[string, Parameters<typeof run>[0], object]} */ (
+      [`3 ${carry.kind} carry record`, { carry }, owed(`a carry record cannot carry ${SUITE}; run it on this head`)])),
+    // The failure is logged before the ancestor pass, so the latest-receipt refusal cannot be what catches it.
+    ['4 a failed clean current-head receipt before the ancestor pass', {
+      receipts: [pass(SCRIPT_CHECK.argv, CURRENT, { outcome: 'exit 1' }), anchorPass, ...Object.values(onCurrent)],
+    }, owed(`${SUITE} failed on this head (line 1)`)],
+    ['5 anchor not an ancestor of HEAD', { chains: [[BASE, ANCHOR], [BASE, CURRENT]] }, owed(`receipt head ${short(ANCHOR)} is not an ancestor of HEAD`)],
+    ['6 anchor older than the merge base', { chains: [[ANCHOR, BASE, CURRENT]] }, owed(`receipt head ${short(ANCHOR)} predates the job's base ${short(BASE)}`)],
+    ['7 anchor never dispatched through the runner', { reviewedHeads: [] }, owed(`receipt head ${short(ANCHOR)} was never dispatched through the review runner`)],
+    ['8 changed paths unreadable', { changed: null }, owed(`changed paths ${changedSince} are unreadable`)],
+    ['9 a voidedBy path changed', { changed: ['scripts/lib/feature.mjs', 'package.json'] }, owed(`package.json (core harness, dependency or CI) changed ${changedSince}`)],
+    ['10 a manifest entry gaining executable', {
+      changed: [MANIFEST_PATH, 'scripts/run.sh'], manifests: { [ANCHOR]: JSON.stringify(MANIFEST), [CURRENT]: manifestWith({ executable: true }) },
+    }, owed(`the manifest's composition changed ${changedSince}`)],
+    ['10 an unparsable manifest', {
+      changed: [MANIFEST_PATH], manifests: { [ANCHOR]: '{ not json', [CURRENT]: JSON.stringify(MANIFEST) },
+    }, owed(`the manifest at ${short(ANCHOR)} is unreadable`)],
+    ['11 lint missing on HEAD', { receipts: without('lint') }, missing(LINT_CHECK.argv)],
+    ['11 a skill path owes the contract tests', { receipts: without('contract'), changed: ['scripts/lib/feature.mjs', '.agents/skills/sample/SKILL.md'] }, missing(CONTRACT_ARGV)],
+    ['11 AGENTS.md owes the contract tests', { receipts: without('contract'), changed: ['AGENTS.md', 'scripts/lib/feature.mjs'] }, missing(CONTRACT_ARGV)],
+    ['12 focused absent', { focused: null }, owed('the declaration names no focused tests')],
+    ['12 focused empty on a code change', { focused: [] }, owed('a non-Markdown change needs at least one focused test')],
+    ['12 a listed focused test never ran', { receipts: without('focused') }, missing(FOCUSED_ARGV)],
+    ['12 a listed focused test failed', { receipts: [...without('focused'), pass(FOCUSED_ARGV, CURRENT, { outcome: 'exit 1' })] }, missing(FOCUSED_ARGV)],
+    ['carries with every condition met', { changed: ['scripts/lib/feature.mjs', '.agents/skills/sample/SKILL.md'] }, carriedFromAnchor],
+    ['carries a digest-only manifest change with the contract receipt', {
+      changed: [MANIFEST_PATH, 'scripts/run.sh'], manifests: { [ANCHOR]: JSON.stringify(MANIFEST), [CURRENT]: manifestWith({ sha256: 'c'.repeat(64) }) },
+    }, carriedFromAnchor],
+    ['carries a non-triggering change without the contract receipt', { receipts: without('contract') }, carriedFromAnchor],
+  ];
+  assert.deepEqual(rows.map(([name, row]) => [name, run(row)]), rows.map(([name, , expected]) => [name, expected]));
+});
+
+// new behaviour
+test("pre-review: a repair head carries the reviewed ancestor's clean passing script-suite receipt when fetched main's carry block allows it", () => {
+  const strategy = withCarryBlock(convergenceStrategy([ALWAYS_SCRIPTS]));
+  const fixture = {
+    ...makeGitFixture('pre-review-baseline-carry', { engine: true, mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: strategy } }),
+    evidence: join(scratch, 'pre-review-baseline-carry-evidence.json'),
+  };
+  const reviewedHead = fixture.head;
+  const suitePass = makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head: reviewedHead });
+  const show = (result) => `${result.lines.join('\n')}\n${result.stderr}`;
+  const suiteLine = (result) => result.lines.find((line) => line.startsWith(`\`${SUITE}\`: `)) ?? `no line for ${SUITE}`;
+
+  // A fresh exact pass settles the suite with no review and no declaration.
+  writeWorklog(fixture, [suitePass]);
+  const fresh = runPreReview(fixture, null);
+  assert.equal(fresh.status, EXIT_OK, show(fresh));
+  assert.match(suiteLine(fresh), new RegExp(`^\`${SUITE}\`: reusable \\(exact clean-head receipt on ${short(reviewedHead)}`), show(fresh));
+
+  // Without that pass the suite is owed, and naming it in --pending cannot defer it.
+  writeWorklog(fixture, []);
+  const deferred = runPreReview(fixture, null, ['--pending', `the full suite and \`${SUITE}\``]);
+  assert.equal(deferred.status, EXIT_OWED, show(deferred));
+  assert.ok(suiteLine(deferred).startsWith(`\`${SUITE}\`: owed (`), show(deferred));
+  assert.ok(suiteLine(deferred).includes('a pull-request-carry check cannot be deferred through --pending'), show(deferred));
+  assert.equal(deferred.lines.at(-1), 'pre-review: owed (1)', show(deferred));
+
+  // A hand-written prompt names the reviewed head, but no runner outcome records a launch.
+  writeWorklog(fixture, [suitePass]);
+  const handRun = join(fixture.dir, '.claude', 'worklog', 'job', '1203-cross-review', 'r1', 'primary');
+  mkdirSync(handRun, { recursive: true });
+  writeFileSync(join(handRun, 'prompt.md'), `Review frozen base ${fixture.base} and head ${reviewedHead} for issue #1203.\n`);
+  writeFileSync(join(fixture.dir, 'scripts', 'lib', 'feature.mjs'), 'export const value = 2;\n');
+  fixture.git('add', '.');
+  fixture.git('commit', '-m', 'repair');
+  const repairHead = fixture.git('rev-parse', 'HEAD');
+  writeWorklog(fixture, [suitePass, ...[LINT_CHECK.argv, ['npm', 'run', 'lint:docs'], FOCUSED_ARGV].map((command) => makeReceipt({ label: 'check', command, head: repairHead }))]);
+  const declaration = { ...NO_CHECKS_DECLARED, focused: [FOCUSED_ARGV] };
+  const promptOnly = runPreReview(fixture, declaration);
+  assert.equal(promptOnly.status, EXIT_OWED, show(promptOnly));
+  assert.ok(suiteLine(promptOnly).includes(refused(`receipt head ${short(reviewedHead)} was never dispatched through the review runner`)), show(promptOnly));
+
+  // Once the runner has recorded a launch on the reviewed head, the repair head carries its suite pass.
+  writeValidReviewAttempt(fixture.dir, { base: fixture.base, head: reviewedHead, attempt: 'r2' });
+  const carried = runPreReview(fixture, declaration);
+  assert.equal(carried.status, EXIT_OK, show(carried));
+  assert.equal(suiteLine(carried), `\`${SUITE}\`: reusable (carried from ${short(reviewedHead)} (baseline))`, show(carried));
+  assert.equal(carried.lines.at(-1), 'pre-review: ready', show(carried));
+});
+
+// new behaviour
+test("ANTI-REGRESSION pre-review: fetched main's carry block keeps the script suite owed when the branch's strategy narrows it, and a malformed carry block is invalid input", () => {
+  const mainStrategy = withCarryBlock(convergenceStrategy([ALWAYS_SCRIPTS]));
+  const narrowed = {
+    ...makeGitFixture('pre-review-carry-narrowed', {
+      engine: true,
+      mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: mainStrategy },
+      branchFiles: { 'scripts/lib/feature.mjs': 'export const value = 1;\n', [STRATEGY_PATH]: convergenceStrategy([{ argv: ['npm', 'run', 'lint:site'], owedWhen: { prefixes: ['docs-site/'] } }]) },
+    }),
+    evidence: join(scratch, 'pre-review-carry-narrowed-evidence.json'),
+  };
+  const kept = runPreReview(narrowed, NO_CHECKS_DECLARED);
+  const report = `${kept.lines.join('\n')}\n${kept.stderr}`;
+  assert.ok(report.includes(' route=code '), report);
+  assert.equal(kept.status, EXIT_OWED, report);
+  assert.ok(reported(kept, SUITE, 'owed ('), report);
+  assert.equal(kept.lines.at(-1), 'pre-review: owed (1)', report);
+
+  const policy = CARRY_POLICY[0];
+  const asText = (entries) => JSON.stringify(entries, null, 2);
+  /** @type {[string, string][]} */
+  const malformed = [
+    ['more than one block', withCarryBlock(withCarryBlock(convergenceStrategy([ALWAYS_SCRIPTS])))],
+    ['invalid JSON', withCarryText(convergenceStrategy([ALWAYS_SCRIPTS]), '[{"argv": ')],
+    ['unknown key', withCarryText(convergenceStrategy([ALWAYS_SCRIPTS]), asText([{ ...policy, owedWhen: 'always' }]))],
+    ['malformed argv', withCarryText(convergenceStrategy([ALWAYS_SCRIPTS]), asText([{ ...policy, argv: ['npm', ''] }]))],
+    ['bad matcher', withCarryText(convergenceStrategy([ALWAYS_SCRIPTS]), asText([{ ...policy, voidedBy: { globs: ['*'] } }]))],
+  ];
+  malformed.forEach(([form, strategy], index) => {
+    const fixture = {
+      ...makeGitFixture(`pre-review-carry-malformed-${index}`, { engine: true, mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: strategy } }),
+      evidence: join(scratch, `pre-review-carry-malformed-${index}-evidence.json`),
+    };
+    const result = runPreReview(fixture, NO_CHECKS_DECLARED);
+    const context = `${form}:\n${result.lines.join('\n')}\n${result.stderr}`;
+    assert.equal(result.status, EXIT_INVALID, context);
+    assert.match(result.stderr, /^job-evidence: .*carry block: /m, context);
+    assert.deepEqual(result.lines, [], `invalid input reports nothing else\n${context}`);
+  });
+});
+
+// new behaviour
+test('subprocess wire proof: delivery modes owe main\'s carry check, carry it through the plain vector and refuse a carry record, a dirty tree or a moved watched path', () => {
+  const WORKFLOW = '.github/workflows/w.yml';
+  const fixture = makeGitFixture('delivery-baseline-carry', {
+    engine: true,
+    mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: withCarryBlock(convergenceStrategy([ALWAYS_SCRIPTS])), [WORKFLOW]: 'name: w\n' },
+  });
+  const reviewedHead = fixture.head;
+  const worklog = join(fixture.dir, '.claude', 'worklog', 'job_1203.md');
+  const suitePass = makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head: reviewedHead });
+  const freshOn = (head) => [LINT_CHECK.argv, ['npm', 'run', 'lint:docs'], FOCUSED_ARGV].map((command) => makeReceipt({ label: 'check', command, head }));
+  writeValidReviewAttempt(fixture.dir, { base: fixture.base, head: reviewedHead });
+  writeFileSync(join(fixture.dir, 'scripts', 'lib', 'feature.mjs'), 'export const value = 2;\n');
+  fixture.git('add', '.');
+  fixture.git('commit', '-m', 'repair');
+  const repairHead = fixture.git('rev-parse', 'HEAD');
+  writeWorklog(fixture, [suitePass, ...freshOn(repairHead)]);
+  const evidence = join(scratch, 'delivery-baseline-carry-evidence.json');
+  writeFileSync(evidence, JSON.stringify({ ...NO_CHECKS_DECLARED, focused: [FOCUSED_ARGV] }));
+  const plain = checkArgs([SCRIPT_CHECK, LINT_CHECK, { argv: ['npm', 'run', 'lint:docs'] }]);
+  const suiteLine = (run) => run.stdout.split('\n').find((line) => line.startsWith(`${SUITE}: `)) ?? `no line for ${SUITE}`;
+
+  const unsupplied = runCli(fixture.dir, ['--checks-only', '--no-checks']);
+  assert.equal(unsupplied.status, EXIT_OWED, said(unsupplied));
+  assert.ok(suiteLine(unsupplied).startsWith(`${SUITE}: owed (`), said(unsupplied));
+
+  const carried = runCli(fixture.dir, ['--checks-only', ...plain, '--evidence', evidence]);
+  assert.equal(carried.status, EXIT_OK, said(carried));
+  assert.equal(suiteLine(carried), `${SUITE}: reusable (carried from ${short(reviewedHead)} (baseline))`, said(carried));
+
+  const record = { ...SCRIPT_CHECK, carry: { kind: 'commit-on-top', from: reviewedHead, to: repairHead, changedPaths: ['scripts/lib/feature.mjs'] } };
+  const underRecord = runCli(fixture.dir, ['--checks-only', ...checkArgs([record, LINT_CHECK, { argv: ['npm', 'run', 'lint:docs'] }]), '--evidence', evidence]);
+  assert.equal(underRecord.status, EXIT_OWED, said(underRecord));
+  assert.ok(suiteLine(underRecord).includes(refused(`a carry record cannot carry ${SUITE}; run it on this head`)), said(underRecord));
+
+  const rendered = runCli(fixture.dir, ['--render-evidence', '--no-checks', '--evidence', evidence, '--publish-receipt', '1']);
+  assert.equal(rendered.status, EXIT_OK, said(rendered));
+  const renderedLines = rendered.stdout.split('\n');
+  assert.ok(renderedLines.includes(`Carried from: ${reviewedHead} -> ${repairHead}`), said(rendered));
+  assert.ok(renderedLines.some((line) => line.startsWith('Carried receipts: ') && line.includes(SUITE)), said(rendered));
+
+  // A dirty tree with an exact dirty suite receipt never settles the suite, --allow-dirty included.
+  const cleanLog = readFileSync(worklog, 'utf8');
+  writeFileSync(join(fixture.dir, 'scripts', 'lib', 'feature.mjs'), 'export const value = 3;\n');
+  const { diff } = JSON.parse(runCli(fixture.dir, ['--checks-only', '--no-checks', '--format', 'json']).stdout);
+  assert.match(diff, /^[0-9a-f]{16}$/);
+  writeFileSync(worklog, `${cleanLog}${makeReceipt({ label: 'dirty scripts', command: SCRIPT_CHECK.argv, head: repairHead, tree: 'dirty', diff })}\n`);
+  const dirty = runCli(fixture.dir, ['--checks-only', '--allow-dirty', ...checkArgs([SCRIPT_CHECK]), '--evidence', evidence]);
+  assert.equal(dirty.status, EXIT_OWED, said(dirty));
+  assert.ok(suiteLine(dirty).includes(refused(`a dirty tree cannot settle ${SUITE}`)), said(dirty));
+  fixture.git('checkout', '--', 'scripts/lib/feature.mjs');
+  writeFileSync(worklog, cleanLog);
+
+  // A watched path moved out of its folder is still a change to that path.
+  fixture.git('mv', WORKFLOW, 'docs/w.yml');
+  fixture.git('commit', '-m', 'move the workflow');
+  const movedHead = fixture.git('rev-parse', 'HEAD');
+  writeWorklog(fixture, [suitePass, ...freshOn(repairHead), ...freshOn(movedHead)]);
+  const moved = runCli(fixture.dir, ['--checks-only', ...plain, '--evidence', evidence]);
+  assert.equal(moved.status, EXIT_OWED, said(moved));
+  assert.ok(suiteLine(moved).includes(refused(`${WORKFLOW} (core harness, dependency or CI) changed since ${short(reviewedHead)}`)), said(moved));
+});
+
+// new behaviour, declared failure: a path that is not valid UTF-8 cannot be committed portably, so only these bytes observe it.
+test('decodeGitPaths returns null for a path that is not valid UTF-8 and every path otherwise', async () => {
+  // Imported at run time, through unknown, so the file loads and type checks before the export exists.
+  const { decodeGitPaths } = /** @type {{ decodeGitPaths: (bytes: Buffer) => string[] | null }} */ (/** @type {unknown} */ (await import('./job-evidence.mjs')));
+  assert.equal(typeof decodeGitPaths, 'function', 'job-evidence.mjs exports decodeGitPaths');
+  assert.deepEqual(decodeGitPaths(Buffer.from('scripts/lib/a.mjs\0docs/caf\u00e9.md\0')), ['scripts/lib/a.mjs', 'docs/caf\u00e9.md']);
+  assert.deepEqual(decodeGitPaths(Buffer.alloc(0)), []);
+  assert.equal(decodeGitPaths(Buffer.concat([Buffer.from('scripts/lib/a.mjs\0docs/b'), Buffer.from([0xff]), Buffer.from('.md\0')])), null);
 });
 
 // new behaviour

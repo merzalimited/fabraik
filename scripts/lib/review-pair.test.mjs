@@ -1470,6 +1470,45 @@ test('review pair command: passes its pending checks to the pre-review check', (
 });
 
 // new behaviour
+test('ANTI-REGRESSION review pair command: refuses to dispatch when HEAD moves after the pre-review check passed', () => {
+  const fixture = makeFixture('pre-review-head-moved');
+  const movedMark = join(fixture.marks, 'moved-head.txt');
+  // A commit lands in the checkout the moment the passing pre-review child returns, before the runner freezes its head.
+  const preload = join(fixture.marks, 'commit-after-pre-review.cjs');
+  writeFileSync(preload, `
+const childProcess = require('node:child_process');
+const fs = require('node:fs');
+const spawnSync = childProcess.spawnSync;
+let moved = false;
+childProcess.spawnSync = (file, args, options) => {
+  const result = spawnSync(file, args, options);
+  if (!moved && Array.isArray(args) && args.includes('--pre-review') && result.status === 0) {
+    moved = true;
+    const git = (...gitArgs) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...gitArgs],
+      { cwd: options.cwd, env: process.env, encoding: 'utf8' });
+    git('commit', '-q', '--allow-empty', '-m', 'landed while the review started');
+    fs.writeFileSync(${JSON.stringify(movedMark)}, git('rev-parse', 'HEAD').stdout.trim());
+  }
+  return result;
+};
+require('node:module').syncBuiltinESMExports();
+`);
+  const result = runCommand(fixture, pairArgs(fixture), {}, preload);
+  const said = result.stdout + result.stderr;
+  assert.ok(existsSync(movedMark), `the preload never saw a passing pre-review run\n${said}`);
+  const movedHead = readFileSync(movedMark, 'utf8');
+  assert.match(movedHead, /^[0-9a-f]{40}$/);
+  assert.notEqual(movedHead, fixture.head, 'a commit landed after the pre-review check');
+  assert.match(result.stdout, new RegExp(`^pre-review: head ${fixture.head} base [0-9a-f]{40}$`, 'm'), said);
+
+  assert.equal(result.status, 2, said);
+  // The plan fixes the words; a short head may take any length of at least seven characters.
+  assert.match(result.stderr, new RegExp(`HEAD moved from ${fixture.head.slice(0, 7)}[0-9a-f]*, the head pre-review judged, to ${movedHead.slice(0, 7)}[0-9a-f]*; rerun the review`), said);
+  assert.ok(!existsSync(fixture.out), 'an attempt folder was created');
+  assert.ok(!marked(fixture, 'log.txt'), 'a seat was launched');
+});
+
+// new behaviour
 test('review pair command: forwards pending text that starts with a hyphen intact', () => {
   const fixture = makeFixture('pre-review-hyphen-pending');
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
