@@ -202,6 +202,11 @@ export function starterTestingStrategy() {
       'Then fill the table below with one row per convergence check, naming the changed paths that make it run again on a commit added after convergence; ' +
       '`.agents/skills/fabraik-setup/SKILL.md`, section 2, proposes its rows for owner confirmation.\n\n' +
       '| Convergence check | What reruns it |\n|---|---|\n| Starter: a check command | Starter: the paths that rerun it |'],
+    ['Test economics', 'Starter: how this repository keeps its test runs fast without using elapsed time as a pass or fail threshold. Proposed defaults, for confirmation:\n\n' +
+      '- Focused local repairs: while a change is repaired, run only the green-slice checks the `tdd` skill defines; the whole suite runs once, at convergence on the finished change.\n' +
+      '- Bounded concurrency: run test files in parallel up to a limit set from the machine\'s processor count, never unbounded, so a smaller computer does not stall.\n' +
+      '- Heavy matrices in continuous integration: the full cross-platform, cross-version or browser matrix runs in continuous integration, not on every local run.\n' +
+      '- Duration trends, not performance thresholds: compare a whole command\'s duration, the `elapsedMs` field in the receipts `node scripts/run-log.mjs` writes, only with earlier runs of the same command on an equivalent machine and worker count. A sustained rise is a signal to investigate, and a finding only where the investigation shows avoidable recurring test work, met by removing that work. Elapsed time never passes or fails a run as a performance threshold; a time limit that stops a hung run, such as the one the `tdd` skill sets for each deliberate break, stays.'],
   ]);
 }
 
