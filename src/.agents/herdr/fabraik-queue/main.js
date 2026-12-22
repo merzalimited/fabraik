@@ -26,7 +26,7 @@
 // whose cards open the same side sheet and, on a GitHub board, carry the moves Move to Ready, Back to Backlog and Move
 // up, which run `queue.mjs move` with the card's key, the move and the version drawn, as dragging the card between Backlog and Ready to build or to a place within it does, adding the place, and on a Ready to build or In progress
 // card, and in that card's Board sheet, a Show me first switch, which runs `queue.mjs show-first` with the card's key and
-// the state pressed; a Needs you suggestion carries Reject, and Accept beside its scope excerpt, which run
+// the state pressed, and for off the terminal list, and shows what off did to its job's marker question; a Needs you suggestion carries Reject, and Accept beside its scope excerpt, which run
 // `queue.mjs act` drop or keep with the item's key and the version drawn. One opened with `{ view: "settings" }` draws the
 // Settings view: it runs `queue.mjs settings-read` as it opens and at each Refresh, and shows the machine's concurrency cap,
 // which Enter saves through `queue.mjs settings-cap`, and the enrolled projects, whose Open settings control switches the
@@ -98,9 +98,10 @@ const railSections = (items) => [
 // The rail's waiting cards in drawn order, its sections one after the other.
 const railOrder = (items) => railSections(items).flatMap(([, group]) => group);
 const SEND_LABEL = "Send answer";
-// Waiting menus and native questions are queue.mjs `menu` items. The Claude deliver, permission and plan labels repeat
-// scripts/lib/owner-menu.mjs, which this panel cannot import.
+// Waiting menus and native questions are queue.mjs `menu` items. The Claude deliver, marker, permission and plan labels
+// repeat scripts/lib/owner-menu.mjs, which this panel cannot import.
 const DELIVER_APPROVE = "Yes, deliver";
+const MARKER_REMOVED = "I removed the marker";
 const DELIVER_CHIP = "Awaiting your yes";
 const MENU_LABELS = { permission: ["Allow once", "Deny"], plan: ["Approve plan", "Keep planning"] };
 // The approving choices of a deferral, testing-gaps or settings question repeat queue.mjs's APPROVAL_LABELS. The queue's `approvals`
@@ -119,7 +120,8 @@ const MERGE_AT_MENU = "Answer this card at its waiting menu, where the job waits
 // asked about, or the job could not read that version.
 const MENU_OTHER_VERSION = "The decision card shown is not the version the job asked about";
 const MENU_VERSION_UNREAD = "The job could not read the version it asked about";
-// The inbox's control beside a deliver menu that offers no yes: Decisions reads the card's current version.
+// The inbox's control beside a deliver menu that offers no yes, or a marker question whose merge the saved queue does not
+// hold: Decisions reads the card's current version.
 const READ_IN_DECISIONS = "Read it in Decisions";
 // A waiting menu whose ask could not read its job's repository is grouped in the Decisions view under this heading.
 const PROJECT_UNREAD = "Project not read";
@@ -346,6 +348,16 @@ const MOVE_CONFIRMS = "; the board confirms on its next read";
 const MOVES_OLD_READER = "Moves and Show me first not offered: this project's queue reader predates them";
 const SHOW_FIRST = "Show me first";
 const SHOW_FIRST_OLD_READER = "Show me first not offered: this project's queue reader predates it";
+// The success line of Show me first off: what the last line `queue.mjs show-first ... off` printed says of its job's
+// marker question, and, where it printed no `wake:` line, that it did not say, never a quiet success.
+function showFirstOffLine(stdout) {
+  const last = stdout.trimEnd().split("\n").at(-1) ?? "";
+  const turned = `${SHOW_FIRST} turned off; `;
+  if (last === "wake: none waiting") return `${turned}no question of its job was waiting`;
+  if (last.startsWith("wake: answered ")) return `${turned}its job's question was answered`;
+  if (last.startsWith("wake: not answered: ")) return `${turned}its job's question was not answered: ${last.slice("wake: not answered: ".length)}`;
+  return `${turned}the queue did not say whether its job's question was answered`;
+}
 const PLACES_OLD_READER = "Dragging a card within Ready to build not offered: this project's queue reader predates it";
 // The space between a Board list's cards, which is also how far past a card a drag still reads it as the nearest.
 const BOARD_LIST_GAP = 6;
@@ -407,8 +419,13 @@ const menuForm = (item) => (item.kind === "question" ? item.questions
   : [{ question: item.kind, header: item.kind, multiSelect: false, options: MENU_LABELS[item.kind]
     .filter((label) => !(item.kind === "permission" && item.whole !== true && label === "Allow once")).map((label) => ({ label })) }]);
 // A Claude job's deliver question needs a matching delivery version before the yes is offered.
-const isDeliver = (item) => item.category === "menu" && !isCoordinatorMenu(item) && !isHeldMenu(item) && item.kind === "question"
-  && item.questions.some((q) => q.options.some((option) => option.label === DELIVER_APPROVE));
+const isJobQuestion = (item, label) => item.category === "menu" && !isCoordinatorMenu(item) && !isHeldMenu(item) && item.kind === "question"
+  && item.questions.some((q) => q.options.some((option) => option.label === label));
+const isDeliver = (item) => isJobQuestion(item, DELIVER_APPROVE);
+// A Claude job's marker question, which waits for its card's show-me-first marker to be removed, shows its merge as a
+// deliver question does.
+const isMarkerQuestion = (item) => isJobQuestion(item, MARKER_REMOVED);
+const showsMerge = (item) => isDeliver(item) || isMarkerQuestion(item);
 // A menu with one single-select question is answered by one press on a choice; any other is answered by one send.
 const isSimple = (item) => menuForm(item).length === 1 && !menuForm(item)[0].multiSelect;
 const menuDraftKey = (item, index) => `${versioned(item)}#${isHeldMenu(item) ? item.questions[index].id : index}`;
@@ -2583,7 +2600,8 @@ export default class Queue extends View {
   }
 
   // Runs one Board write for a card, the queue.mjs command `args`: a move at the version the panel drew, or a Show me first
-  // state, which also carries `showFirst`, the state written. The pressed control reads "Working" and every Board move
+  // state, which also carries `showFirst`, the state written. Its success line is `done` with MOVE_CONFIRMS, or, where the
+  // write carries `outcome`, what that gives of the command's output. The pressed control reads "Working" and every Board move
   // control and switch is off until the write ends and, on success, until a read begun after it, or the one it asked for,
   // lands, or that one fails with no further read queued. A refusal leaves
   // one line naming the control on its card. The keyboard goes to the card's title, which keeps it through the refresh
@@ -2592,11 +2610,11 @@ export default class Queue extends View {
   /**
    * @param {{ repository: string }} board
    * @param {{ card: unknown }} card
-   * @param {{ args: unknown[], label: string, done: string, showFirst?: unknown }} write
+   * @param {{ args: unknown[], label: string, done?: string, outcome?: (stdout: string) => string, showFirst?: unknown }} write
    * @param {Handle} cx
    * @param {boolean} [fromSheet]
    */
-  writeCard(board, card, { args, label, done, showFirst }, cx, fromSheet = false) {
+  writeCard(board, card, { args, label, done, outcome, showFirst }, cx, fromSheet = false) {
     if (this.boardMove !== null || this.boardMoved !== null) return;
     const key = `${board.repository}#${card.card}`;
     this.boardMove = { key, label };
@@ -2605,12 +2623,12 @@ export default class Queue extends View {
     else this.holdBoardFocus(key, cx);
     cx.notify();
     cx.spawn(async (cx) => {
-      const { failure } = await this.run(...args);
+      const { failure, stdout } = await this.run(...args);
       if (this.closed) return;
       this.boardMove = null;
       const at = Date.now();
       const read = this.refresh(cx);
-      if (failure === null) this.boardMoved = { key, line: `${done}${MOVE_CONFIRMS}`, at, read, showFirst };
+      if (failure === null) this.boardMoved = { key, line: outcome?.(stdout) ?? `${done}${MOVE_CONFIRMS}`, at, read, showFirst };
       else this.boardFailures.set(key, `${label} failed: ${failure}`);
       cx.notify();
     });
@@ -3095,12 +3113,12 @@ export default class Queue extends View {
       .border_color(t.muted).bg(t.background).when(this.itemControlsInert(fromSheet), (el) => el.tab_stop(false).disabled(true));
   }
 
-  // A waiting menu's open card: a deliver question shows the decision card and screenshots of the merge item of its own
-  // repository and card, exactly as that item shows them, or why it shows none; a permission prompt its tool and command,
+  // A waiting menu's open card: a deliver or marker question shows the decision card and screenshots of the merge item of
+  // its own repository and card, exactly as that item shows them, or why it shows none; a permission prompt its tool and command,
   // and where the call is not shown whole a line saying so; a plan as Markdown; a single question's text with its options'
   // descriptions (a menu with several questions draws them with its answers).
   menuDetail(item, t) {
-    if (isDeliver(item)) {
+    if (showsMerge(item)) {
       const none = `No decision card is shown here for card ${item.card}`;
       if (item.repository === undefined) return [mutedLine(t, `${none}: its project could not be read: ${item.repositoryUnread}`)];
       const merge = mergeOf(this.cachedItems(), item);
@@ -3141,9 +3159,15 @@ export default class Queue extends View {
     return this.state.kind === "read" ? this.state.cache.items : [];
   }
 
+  // The inbox's control that opens Decisions to read a waiting menu's card; none in any other view.
+  readInDecisions(t, item) {
+    return this.view === "panel" ? [controlButton(t, `fabraik-queue-read-${item.key}`, READ_IN_DECISIONS, () => openView("decisions", undefined, { fresh: true }))] : [];
+  }
+
   // A waiting menu's controls. A deliver menu whose job did not ask about the version of the decision card it shows offers
   // no yes: one question offers its other choices and several offer no answer control, with the line saying why and, in
-  // the inbox, the control that opens Decisions to read it. Otherwise one single-select question: each choice is a button,
+  // the inbox, the control that opens Decisions to read it; a marker question whose merge the saved queue does not hold adds
+  // that control to its own. Otherwise one single-select question: each choice is a button,
   // the approving one solid, beside the answer box, and in the inbox a question's choices are option tiles instead; several
   // questions or a multi-select: a group of toggles and a box for each question and one Send answers. Where it was sent or
   // could not be delivered, the line saying so, with Dismiss; an undelivered answer on a question that still waits keeps the line
@@ -3184,18 +3208,19 @@ export default class Queue extends View {
           lines: [...refusals, ...(why === undefined ? [] : [mutedLine(t, why)])],
           buttons: [
             ...(isSimple(item) ? form[0].options.flatMap((option, index) => (option.label === DELIVER_APPROVE ? [] : [choice(option, index)])) : []),
-            ...(this.view === "panel" ? [controlButton(t, `fabraik-queue-read-${item.key}`, READ_IN_DECISIONS, () => openView("decisions", undefined, { fresh: true }))] : []),
+            ...this.readInDecisions(t, item),
           ],
         };
       }
     }
+    const reading = isMarkerQuestion(item) && mergeOf(this.cachedItems(), item) === undefined ? this.readInDecisions(t, item) : [];
     if (!isSimple(item)) {
       const complete = this.menuEntries(item).every((entry) => Object.keys(entry).length > 0);
       const send = this.response(t, item, "send", MENU_SEND_ALL,
         this.itemAction(fromSheet, (_event, cx) => this.sendMenu(item, this.menuEntries(item), MENU_SEND_ALL, cx)), true, !complete);
       return {
         lines: [...refusals, ...form.map((q, index) => this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet))],
-        buttons: [send.when(isCoordinatorMenu(item) || isHeldMenu(item), (el) => el.accessibility_label(`${MENU_SEND_ALL} for ${recipient}`))],
+        buttons: [send.when(isCoordinatorMenu(item) || isHeldMenu(item), (el) => el.accessibility_label(`${MENU_SEND_ALL} for ${recipient}`)), ...reading],
       };
     }
     const label = `Other answer for ${recipient}`;
@@ -3203,7 +3228,7 @@ export default class Queue extends View {
     // The Inbox draws a single question's choices as tiles in the card's body, and its visible label muted.
     const lines = [...refusals, mutedLine(t, label).text_size(11.5), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))];
     if (item.kind !== "question" || isDeliver(item)) return { lines, buttons: form[0].options.map(choice) };
-    return { lines, buttons: [], tiles: form[0].options.map((option, index) => this.optionTile(t, item, index, option, option.label === approving)) };
+    return { lines, buttons: reading, tiles: form[0].options.map((option, index) => this.optionTile(t, item, index, option, option.label === approving)) };
   }
 
   // An Inbox option tile: one choice of a single question, its label over its description, the preferred one outlined and
@@ -4436,10 +4461,11 @@ export default class Queue extends View {
     const written = this.boardMoved?.key === key && typeof this.boardMoved.showFirst === "boolean";
     const on = written ? this.boardMoved?.showFirst : card.showFirst;
     const working = this.boardMove?.key === key && this.boardMove.label === SHOW_FIRST;
+    // Off hands the queue the terminal list a refresh reads, so it can answer the job's marker question.
     const write = (checked, cx) => this.writeCard(board, card, {
-      args: ["show-first", key, checked ? "on" : "off"],
+      args: checked ? ["show-first", key, "on"] : ["show-first", key, "off", JSON.stringify(menuTerminalReports())],
       label: SHOW_FIRST,
-      done: `${SHOW_FIRST} turned ${checked ? "on" : "off"}`,
+      ...(checked ? { done: `${SHOW_FIRST} turned on` } : { outcome: showFirstOffLine }),
       showFirst: checked,
     }, cx, fromSheet);
     const change = fromSheet ? this.sheetAction(write) : write;
@@ -4909,20 +4935,20 @@ export default class Queue extends View {
     }
   }
 
-  // A Needs you card's title: a deliver ask's merge title, where the saved queue holds that merge, a single question's own
-  // text, and none for any other ask.
+  // A Needs you card's title: a deliver or marker ask's merge title, where the saved queue holds that merge, a single
+  // question's own text, and none for any other ask.
   askTitle(ask) {
-    if (isDeliver(ask)) return mergeOf(this.cachedItems(), ask)?.title;
+    if (showsMerge(ask)) return mergeOf(this.cachedItems(), ask)?.title;
     return ask.kind === "question" && isSimple(ask) ? ask.questions[0].question : undefined;
   }
 
-  // A Needs you card's detail well: a deliver ask's decision card, or why none is shown; a permission's input in the
+  // A Needs you card's detail well: a deliver or marker ask's decision card, or why none is shown; a permission's input in the
   // monospace face, after a muted "$ " for Bash, with the line where the call is not shown whole under the well; a plan as
   // Markdown. A question has none, since its text is the card's title.
   askWell(t, ask) {
     const well = (lines) => v_flex().w_full().px(10).py(8).gap(4).rounded(6).bg(t.background).border_1().border_color(t.border)
       .text_size(12).children(lines);
-    if (isDeliver(ask)) return [well(this.menuDetail(ask, t))];
+    if (showsMerge(ask)) return [well(this.menuDetail(ask, t))];
     if (ask.kind === "permission") {
       return [
         well([h_flex().w_full().items_start().font_family(monoFace())

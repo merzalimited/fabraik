@@ -14,6 +14,7 @@ import { hostname, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
+import { NO_TERMINALS } from './coordinator-fixtures.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { jobWorklogDir, readJobPolicy } from './home-project.mjs';
@@ -3915,8 +3916,8 @@ test("the real show-first command chain turns a building card's marker on and of
   assert.deepEqual(wire.writes(), [labelled('--add-label')]);
 
   wire.building(['show-me-first']);
-  const off = wire.queue('show-first', key, 'off');
-  assert.deepEqual({ status: off.status, stdout: off.stdout }, { status: 0, stdout: '' }, off.stderr);
+  const off = wire.queue('show-first', key, 'off', NO_TERMINALS);
+  assert.deepEqual({ status: off.status, stdout: off.stdout }, { status: 0, stdout: 'wake: none waiting\n' }, off.stderr);
   assert.deepEqual(wire.writes(), [labelled('--add-label'), labelled('--remove-label')]);
 });
 

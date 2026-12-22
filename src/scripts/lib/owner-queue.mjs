@@ -957,7 +957,7 @@ export function markShowFirst({ card, state, output, ...readers }) {
   const entry = board.cards.find((each) => each.card === card);
   if (entry === undefined) throw new Error(`card ${card} is not on the board now: refresh the queue`);
   if (entry.title.startsWith(PROPOSED)) throw new Error(`card ${card} is a suggestion: accept it first`);
-  if (!SHOW_FIRST_COLUMNS.includes(entry.column)) throw new Error(`card ${card} is in ${entry.column ?? 'no column'}, not Ready or In progress`);
+  if (!SHOW_FIRST_COLUMNS.includes(entry.column)) throw new Error(`card ${card} is in ${entry.column ?? 'no column'}, not Ready, In progress, In review or Awaiting push`);
   if (entry.showFirst.unread !== undefined) throw new Error(`the labels of card ${card} were not read: ${entry.showFirst.unread}`);
   if (entry.showFirst === (state === 'on')) {
     output.log(`owner-queue: card ${card}: show-me-first already ${state}`);
