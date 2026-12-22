@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "fffbe434d9d30728fa5afb73beae8dc910456bf797246082c888dc3025cda6aa"
+      "sha256": "bbae7657faf380208e302a26efd1aa5e2a282729af16a2ed4a9aa78ae04c6eaa"
     },
     {
       "path": ".agents/skills/resume/references/light-code.md",
@@ -975,7 +975,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "fffbe434d9d30728fa5afb73beae8dc910456bf797246082c888dc3025cda6aa"
+      "sha256": "bbae7657faf380208e302a26efd1aa5e2a282729af16a2ed4a9aa78ae04c6eaa"
     },
     {
       "path": ".claude/skills/resume/references/light-code.md",
