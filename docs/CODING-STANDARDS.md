@@ -68,15 +68,14 @@ campaign. They supplement, and never reopen, the installed-copy, guard, test, re
   failure modes for the outcome asked: delegating to a native non-force primitive, or cutting optional machinery under
   the **Repair stop** in `resume`'s review routes reference, is never the weaker design. New destructive
   automation follows the rule of that name in `resume`'s plan review reference.
-- **Test economics.** Reuse expensive fixtures through cloning where isolation and semantic equivalence are
-  proven; construction-asserting and origin-sensitive tests keep fresh fixtures. Prefer injected execution seams
-  for doubling external commands; where a real subprocess is the thing under test, keep the smallest
-  representative positive-and-negative wire set per contract, and fakes avoid paying a full runtime boot per
-  call. Pure logic gets direct unit tests, while a subprocess wrapper keeps at least one positive and one
-  negative wire proof so a wrapper that never calls the logic cannot pass. A test file expected to dominate the
-  suite's critical path is split by concern at birth, an advisory budget and never a wall-clock gate. The installed
-  suite keeps at least a quarter of each continuous integration lane's job time limit as headroom, an advisory
-  budget measured on that lane's runner; a run that cancels a lane at its limit is a runtime finding, met by
+- **Test economics.** Where a test goes and its cost tier, in-process or wire proof, including when a test file is
+  split by responsibility at birth or a new test goes to a focused sibling file, is the `tdd` skill's "Test placement
+  and cost"; this bullet adds Fabraik's local rules. Reuse expensive fixtures through cloning where isolation and
+  semantic equivalence are proven; construction-asserting and origin-sensitive tests keep fresh fixtures. Prefer
+  injected execution seams for doubling external commands, and fakes avoid paying a full runtime boot per call.
+  Judging whether a test file holds back its suite's critical path is an advisory budget and never a wall-clock gate.
+  The installed suite keeps at least a quarter of each continuous integration lane's job time limit as headroom, an
+  advisory budget measured on that lane's runner; a run that cancels a lane at its limit is a runtime finding, met by
   splitting or trimming the slowest tests, and a re-run alone does not settle it. New harness tests and machinery
   declare their recurring cost; how machinery enters and leaves is the machinery rule in the `resume` skill under
   "4. Plan".
