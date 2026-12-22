@@ -162,3 +162,18 @@ The name scan in `scripts/lib/repo-invariants.test.mjs` admits the exact lowerca
 Guard test:
 
 - `the name scan admits the supabase test db command and no other spelling of the product name` in `scripts/lib/repo-invariants.test.mjs`
+
+## L70
+
+PR / Card: #550
+
+On the pull request route, `job-evidence` carries a check the `Pull request carry` block of `docs/TESTING-STRATEGY.md` names, read on the fetched `main` only, from an earlier head instead of requiring a fresh run on every head, where before it reused only an exact clean-head receipt or a supplied carry record. The carry holds only on lane route `code`, `light-code` or `sign-off`, on a clean tree, through the plain vector with no carry record, from a clean passing root receipt on an ancestor of the current head that descends from the job's merge base and on which the review runner recorded a seat launch. It is refused where a `voidedBy` path changed since that head, where the manifest's entries differ apart from their fingerprints, where a clean receipt of the check on the current head failed, where an applicable `requires` vector or a listed focused test lacks a clean passing root receipt on the current head, and after a rebase, under a carry record or after a review run by hand. The direct route and routes `inert` and `release-notes` never carry, and the existing `inert` and `releaseNotesExempt` rules keep their exact conditions. The required `test` check gates the merge. L6 bounds receipts, attempt files, outcomes and the evidence file, which a session able to write them can forge. The owner approved this on card #550.
+
+Guard test:
+
+- `ANTI-REGRESSION evaluateChecks judges a pull-request-carry check by fetched main's policy, with one reason per unmet condition` in `scripts/lib/job-evidence.test.mjs`
+- `ANTI-REGRESSION pre-review: a baseline carry never hides a dirty tree, a dirty or failing suite receipt or a failed current-head receipt` in `scripts/lib/job-evidence.test.mjs`
+- `ANTI-REGRESSION pre-review: fetched main's carry block keeps the script suite owed when the branch's strategy narrows it, and a malformed carry block is invalid input` in `scripts/lib/job-evidence.test.mjs`
+- `ANTI-REGRESSION pre-review: a carry block only the branch's strategy holds carries nothing` in `scripts/lib/job-evidence.test.mjs`
+- `ANTI-REGRESSION pre-review: document-only and release-notes-only changes keep their script-suite exemption with a carry block on fetched main` in `scripts/lib/job-evidence.test.mjs`
+- `ANTI-REGRESSION review pair command: refuses to dispatch when HEAD moves after the pre-review check passed` in `scripts/lib/review-pair.test.mjs`
