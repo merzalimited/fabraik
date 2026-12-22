@@ -128,21 +128,21 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   review not requested, on tier grounds or because the add-on is off, is neither `UNAVAILABLE` nor a clean review.
 - **Finding bar.** A candidate is true only where evidence shows the change causes a concrete wrong action, a wrong
   result or a broken written rule; a false one goes in `dismissed` with its reason. A true one is a finding where the
-  floor or the materiality bar makes it one, or where it is dead or unreachable code or an orphaned import the change adds or leaves behind, and is otherwise advisory.
+  floor or the materiality bar makes it one, or it is dead or unreachable code or an orphaned import the change adds or leaves behind, and is otherwise advisory.
   - **Floor**, whatever the likelihood: security, authentication, authorization, privacy, secret custody, a guard
     loosening, money, billing or payments, data loss, silent corruption, an honesty invariant (a wrong or uncomputed
-    number shown as real), a broken acceptance criterion of the card, or a part whose `Undo:` is hard or on a
-    `sign-off` surface. It is never advisory.
-  - **Materiality bar**, elsewhere: a realistic trigger in real use or a credible failure, and real harm to a user or
-    the system; a wide `Reach:` enlarges harm, never replaces the trigger. A contrived precondition chain, a benign
-    fallback or a trivial-reach edge case is advisory. In documentation and release notes, unlike an instruction
-    document, real harm is a wrong command or flag, lost settings or data, a broken upgrade path, guard or security
-    step, or a false safety or compatibility promise.
+    number shown as real), a broken acceptance criterion, or a part whose `Undo:` is hard or on a `sign-off` surface.
+    Money and honesty grounds exclude only final-display rounding of non-transactional analytics or estimates with a
+    demonstrably unrealistic trigger and no card precision breach.
+  - **Materiality bar**, elsewhere: a realistic trigger in real use or a credible failure, and real harm; a wide
+    `Reach:` enlarges harm, never replaces the trigger. A contrived precondition chain, a benign fallback or a
+    trivial-reach edge case is advisory. In documentation and release notes, unlike an instruction document, real harm
+    is a wrong command or flag, lost settings or data, a broken upgrade path, guard or security step, or a false safety
+    or compatibility promise.
   - A summary that only explains and links the manual owning its rule is no finding for omitting an edge-case
     precondition that manual holds, unless it contradicts it or promises false safety or compatibility; an instruction
-    telling its reader what to do is no such summary. Support for a record shape the changed code never writes, such
-    as a damaged older record, is work beyond the card unless the card or the local coding standards name it;
-    accepting such a record as valid is a true finding.
+    telling its reader what to do is no such summary. Support for a record shape the changed code never writes is work
+    beyond the card unless the card or local coding standards name it; accepting one as valid is a true finding.
 - **Repair.** For paired dispatches, wait for the `cross-review` barrier before settling findings. Deduplicate and prove or refute
   the findings. A false item in any bucket is dismissed with its reason, as below. A true item keeps its seat's bucket, so the session never downgrades a finding itself: a verdict that files a true item in the wrong bucket against the **Finding bar** is malformed and rerun on the same frozen inputs. An advisory item starts no repair, pass, plan revision or deferral, counts in no review-line field and is not **Not done**; the pull request Summary lists it under `**Accepted trade-offs**`, or a `Backlog` card takes it. A finding the floor names is never deferred, as the **Repair stop** says. In a repository other than the canonical one the manifest names, a true finding whose only fix changes
   a shared file's released bytes, never a seat value the seat settings file names or `AGENTS.md` outside its shared
