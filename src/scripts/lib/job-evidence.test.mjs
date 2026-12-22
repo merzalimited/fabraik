@@ -3615,6 +3615,140 @@ test('pre-review: an inert value that is neither true nor a matcher is invalid i
   assert.deepEqual(result.lines, [], 'invalid input reports nothing else');
 });
 
+// Fabraik's `Pull request carry` policy, as a fenced block the base reader ignores. The tests below pin what `--pre-review`
+// refuses and exempts today, so a later reader of the block cannot weaken any of it.
+const CARRY_POLICY = [{
+  argv: ['npm', 'run', 'test:scripts'],
+  requires: [
+    { argv: ['npm', 'run', 'lint'] },
+    { argv: ['npm', 'run', 'lint:docs'] },
+    {
+      argv: ['node', '--test', 'scripts/lib/repo-invariants.test.mjs', 'scripts/lib/workflow-contract.test.mjs'],
+      when: { prefixes: ['.agents/skills/', '.claude/skills/', 'src/.agents/skills/'], paths: ['.agents/factory-manifest.json', 'AGENTS.md'] },
+    },
+  ],
+  voidedBy: {
+    prefixes: ['.github/workflows/', 'src/.github/workflows/', 'scripts/gates/', 'scripts/lib/lane/', 'src/scripts/lib/lane/'],
+    paths: ['package.json', 'package-lock.json', 'scripts/run-log.mjs', 'scripts/lib/job-evidence.mjs', 'scripts/lib/review-pair.mjs'],
+  },
+}];
+const withCarryBlock = (strategy) => `${strategy}\n\`\`\`json title="Pull request carry"\n${JSON.stringify(CARRY_POLICY, null, 2)}\n\`\`\`\n`;
+const SUITE_EXEMPTIONS = { ...ALWAYS_SCRIPTS, inert: { prefixes: ['docs/releases/'] }, releaseNotesExempt: { suffixes: ['.md'] } };
+const writeWorklog = (fixture, receipts) => {
+  mkdirSync(join(fixture.dir, '.claude', 'worklog'), { recursive: true });
+  writeFileSync(join(fixture.dir, '.claude', 'worklog', 'job_1203.md'), `${receipts.join('\n')}\n`);
+};
+
+// existing behaviour
+test('ANTI-REGRESSION pre-review: a baseline carry never hides a dirty tree, a dirty or failing suite receipt or a failed current-head receipt', () => {
+  const strategy = withCarryBlock(convergenceStrategy([ALWAYS_SCRIPTS]));
+  const fixture = (name) => ({
+    ...makeGitFixture(name, { engine: true, mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: strategy } }),
+    evidence: join(scratch, `${name}-evidence.json`),
+  });
+  const suite = (fields) => makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, ...fields });
+  /** @param {string} name @param {(fixture: { head: string }) => string[]} receipts @param {(fixture: { dir: string }) => void} [setup] */
+  const owes = (name, receipts, setup) => {
+    const fx = fixture(name);
+    writeWorklog(fx, receipts(fx));
+    setup?.(fx);
+    const result = runPreReview(fx, NO_CHECKS_DECLARED);
+    const report = `${name}:\n${result.lines.join('\n')}\n${result.stderr}`;
+    assert.ok(report.includes(' route=code '), report);
+    assert.equal(result.status, EXIT_OWED, report);
+    assert.equal(result.lines.at(-1), 'pre-review: owed (1)', report);
+    return { result, report };
+  };
+
+  // A clean exact-head pass settles the suite, so each refusal below is the one case that changes.
+  const settled = fixture('pre-review-carry-settled');
+  writeWorklog(settled, [suite({ head: settled.head })]);
+  const ready = runPreReview(settled, NO_CHECKS_DECLARED);
+  assert.equal(ready.status, EXIT_OK, `${ready.lines.join('\n')}\n${ready.stderr}`);
+  assert.ok(reported(ready, 'npm run test:scripts', 'reusable (exact clean-head receipt'), ready.lines.join('\n'));
+
+  const dirtyTree = owes('pre-review-carry-dirty-tree', ({ head }) => [suite({ head })],
+    ({ dir }) => writeFileSync(join(dir, 'untracked.txt'), 'dirty\n'));
+  assert.ok(reported(dirtyTree.result, 'npm run test:scripts', 'owed (working tree is dirty (diff='), dirtyTree.report);
+  assert.match(dirtyTree.report, /convergence checks require a clean tree/);
+
+  const dirtyReceipt = owes('pre-review-carry-dirty-receipt', ({ head }) => [suite({ head, tree: 'dirty', diff: 'f'.repeat(64) })]);
+  assert.ok(reported(dirtyReceipt.result, 'npm run test:scripts', 'owed (latest receipt on '), dirtyReceipt.report);
+  assert.match(dirtyReceipt.report, /ran on a dirty tree \(tree=dirty diff=f{64}\)/);
+
+  const failedLatest = owes('pre-review-carry-failed-latest', ({ head }) => [
+    suite({ head, started: '2026-12-01T10:00:00.000Z' }),
+    suite({ head, started: '2026-12-01T10:05:00.000Z', outcome: 'exit 1' }),
+  ]);
+  assert.ok(reported(failedLatest.result, 'npm run test:scripts', 'owed (latest receipt failed (exit 1) on head '), failedLatest.report);
+
+  const otherFailed = owes('pre-review-carry-other-failed', ({ head }) => [
+    suite({ head }),
+    makeReceipt({ label: 'lint', command: LINT_CHECK.argv, head, outcome: 'exit 1' }),
+  ]);
+  assert.ok(reported(otherFailed.result, 'npm run test:scripts', 'reusable (exact clean-head receipt'), otherFailed.report);
+  assert.ok(otherFailed.result.lines.includes('unresolved failure (lint): exit 1 for npm run lint'), otherFailed.report);
+});
+
+// existing behaviour
+test("ANTI-REGRESSION pre-review: a carry block only the branch's strategy holds carries nothing", () => {
+  const fixture = {
+    ...makeGitFixture('pre-review-carry-branch-only', {
+      engine: true,
+      mainFiles: { ...LANE_POLICY_FILE, [STRATEGY_PATH]: convergenceStrategy([ALWAYS_SCRIPTS]) },
+      branchFiles: { 'scripts/lib/feature.mjs': 'export const value = 1;\n', [STRATEGY_PATH]: withCarryBlock(convergenceStrategy([ALWAYS_SCRIPTS])) },
+    }),
+    evidence: join(scratch, 'pre-review-carry-branch-only-evidence.json'),
+  };
+  const reviewedHead = fixture.head;
+  writeWorklog(fixture, [makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head: reviewedHead })]);
+  writeValidReviewAttempt(fixture.dir, { base: fixture.base, head: reviewedHead });
+  const first = runPreReview(fixture, NO_CHECKS_DECLARED);
+  assert.equal(first.status, EXIT_OK, `${first.lines.join('\n')}\n${first.stderr}`);
+  assert.ok(reported(first, 'npm run test:scripts', 'reusable (exact clean-head receipt'), first.lines.join('\n'));
+
+  writeFileSync(join(fixture.dir, 'scripts', 'lib', 'feature.mjs'), 'export const value = 2;\n');
+  fixture.git('add', '.');
+  fixture.git('commit', '-m', 'repair');
+  assert.notEqual(fixture.git('rev-parse', 'HEAD'), reviewedHead, 'the repair commit is a new head');
+  const repaired = runPreReview(fixture, NO_CHECKS_DECLARED);
+  const report = `${repaired.lines.join('\n')}\n${repaired.stderr}`;
+  assert.equal(repaired.status, EXIT_OWED, report);
+  assert.match(report, /`npm run test:scripts`: owed \(new head [0-9a-f]+ requires rerun or carry proof \(latest receipt ran on [0-9a-f]+\); owed by every head\)/);
+  assert.equal(repaired.lines.at(-1), 'pre-review: owed (1)', report);
+});
+
+// existing behaviour
+test('ANTI-REGRESSION pre-review: document-only and release-notes-only changes keep their script-suite exemption with a carry block on fetched main', () => {
+  const strategy = withCarryBlock(convergenceStrategy([SUITE_EXEMPTIONS, { argv: ['npm', 'run', 'lint:docs'], owedWhen: { suffixes: ['.md'] }, inert: true }]));
+  const suiteOn = (name, branchFiles) => {
+    const fixture = {
+      ...makeGitFixture(name, { engine: true, mainFiles: { '.agents/lane-policy.json': RELEASE_NOTES_POLICY, [STRATEGY_PATH]: strategy }, branchFiles }),
+      evidence: join(scratch, `${name}-evidence.json`),
+    };
+    const result = runPreReview(fixture, NO_CHECKS_DECLARED);
+    const report = `${name}:\n${result.lines.join('\n')}\n${result.stderr}`;
+    assert.equal(result.status, EXIT_OWED, report);
+    return { result, report, route: /^Lane: \w+ route=([\w-]+) /m.exec(report)?.[1] };
+  };
+
+  const document = suiteOn('pre-review-carry-document', DOCS_CHANGE);
+  assert.equal(document.route, 'inert', document.report);
+  assert.ok(reported(document.result, 'npm run test:scripts', 'not owed'), document.report);
+
+  const notes = suiteOn('pre-review-carry-notes', { 'docs/releases/v1.0.0.md': 'notes\n' });
+  assert.equal(notes.route, 'release-notes', notes.report);
+  assert.ok(reported(notes.result, 'npm run test:scripts', 'not owed'), notes.report);
+
+  const mixedInert = suiteOn('pre-review-carry-notes-and-document', { 'docs/releases/v1.0.0.md': 'notes\n', ...DOCS_CHANGE });
+  assert.equal(mixedInert.route, 'inert', mixedInert.report);
+  assert.ok(reported(mixedInert.result, 'npm run test:scripts', 'owed'), mixedInert.report);
+
+  const textDraft = suiteOn('pre-review-carry-notes-and-draft', { 'docs/releases/v1.0.0.md': 'notes\n', 'docs/releases/draft.txt': 'draft\n' });
+  assert.equal(textDraft.route, 'release-notes', textDraft.report);
+  assert.ok(reported(textDraft.result, 'npm run test:scripts', 'owed'), textDraft.report);
+});
+
 // new behaviour
 test('ANTI-REGRESSION job-evidence: the lane runs on pinned object IDs under a scrubbed Git environment, refusing a replacement object and a verdict whose binding differs', () => {
   // A replacement of fetched main's commit holding an engine that would admit anything: the archive is read without it.
