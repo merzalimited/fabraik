@@ -381,7 +381,7 @@ The only lever on that cost is fewer checks, a change to the testing strategy ou
 
 ### The review runner qualifies under the friction route
 
-The [machinery rule](../.agents/skills/resume/references/machinery.md) admits machinery for friction measured in the baseline, after a simpler approach was tried. The review runner meets both.
+The [machinery rule](../src/.agents/skills/resume/references/machinery.md) admits machinery for friction measured in the baseline, after a simpler approach was tried. The review runner meets both.
 
 - The same friction in 3 of 3 jobs. Each coordinator re-derived the launcher procedure into its own scripts. Each shaped them differently. #1164 wrote one 63-line script that launches both seats in parallel, plus 49-line repair and rebase variants. Job #1167 wrote a 39-line prepare script and a 14-line per-seat runner. Job #1173 wrote a 17-line helper that takes model and effort by hand. Only job #1167 applies the Astra launcher rule. Only job #1164 keeps stderr. None validates the relay or the `Named Codex seat completed` receipt in code. Review and repair cost 18,409, 18,010 and 17,991 coordinator output tokens.
 - A simpler approach was tried first. The sentence route ran in all thirteen jobs the baseline considered. It was the cross-review manual and the launcher block of the Codex reference. Every measured job still wrote a script, because the repository's instructions put multi-step shell work in a scratch script. No native feature launches a named Codex seat from Claude Code with frozen inputs. Dropping the supplemental seat or the settled list would change review semantics, which card #1190 keeps intact.

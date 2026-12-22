@@ -91,7 +91,7 @@ where it would otherwise skip. The volume holding the runner's temporary folder 
 ### Prove the public route
 
 Use the configured production Herdr cap of 12 as the initial cutover baseline.
-[Coordinator configuration reader](../scripts/coordinator.mjs)
+[Coordinator configuration reader](../src/scripts/coordinator.mjs)
 
 The publication card owns live validation on `merzalimited/fabraik`. Keep private delivery available until the
 public proof passes. Retain both accepted checks on the private ready candidate's exact head. Record all three
@@ -150,7 +150,7 @@ probe passes. [Queue delivery card #1332](https://github.com/zaingulel/fabraik/i
    [Required check sources](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging)
 3. Prepare two eligible, reviewed job pull requests. Use a hook-reaching change in one to exercise Windows.
    Before either enqueues, record each exact reviewed head and both accepted pull request checks.
-4. Submit both through [the native queue procedure](../.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue)
+4. Submit both through [the native queue procedure](../src/.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue)
    without a local reservation. Retain both job worklogs showing how the jobs submitted. Record a GitHub
    observation showing both entry IDs live at the same time. Retain both issued admission receipts alongside their
    GitHub entry IDs. Match each entry to its pull request, reviewed head and GitHub timeline addition event. Record

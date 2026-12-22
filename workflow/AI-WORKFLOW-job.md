@@ -8,8 +8,8 @@ description: This page follows one approved card to one commit on main, stage by
 
 A job takes one approved card to one commit on `main`. This page follows that path stage by stage: who acts, what
 each stage leaves behind and what a machine holds there. Use it to understand a job before you run one, or to see
-where a stopped job stands. The exact steps are in the [`resume`](../.agents/skills/resume/SKILL.md) and
-[`closeout`](../.agents/skills/closeout/SKILL.md) skills, and this page owns none of them.
+where a stopped job stands. The exact steps are in the [`resume`](../src/.agents/skills/resume/SKILL.md) and
+[`closeout`](../src/.agents/skills/closeout/SKILL.md) skills, and this page owns none of them.
 
 A finished job leaves four things: the approved outcome in git history, a receipt for each check, a recorded review
 and a matching board. Together they form a trail from the card's acceptance criteria to the job branch, its
@@ -97,14 +97,14 @@ cards in two terminals never share a working file.
 
 A job branch stays local until the push, so another machine cannot see it. The session therefore posts a claim comment
 on the issue, which every machine can read. One command, `node scripts/board-claim.mjs`,
-checks that the card is still free and posts the claim. [The `resume` skill](../.agents/skills/resume/SKILL.md#3-start-the-job)
+checks that the card is still free and posts the claim. [The `resume` skill](../src/.agents/skills/resume/SKILL.md#3-start-the-job)
 owns where that command runs and where the worktree lives on each runtime, under "3. Start the job".
 
 ### Planning
 
-Every change has a plan. The [planning route](../.agents/skills/resume/SKILL.md#4-plan) determines who writes it
+Every change has a plan. The [planning route](../src/.agents/skills/resume/SKILL.md#4-plan) determines who writes it
 and when it gets a review. When the design comes from a mockup, you see how the runnable proposal behaves before
-build. [Mockup planning](../.agents/skills/resume/references/visual.md#plan-from-a-mockup) explains that route.
+build. [Mockup planning](../src/.agents/skills/resume/references/visual.md#plan-from-a-mockup) explains that route.
 
 A plan names the files each slice changes and the claim each slice proves, never a line estimate. Size is the owner's
 judgment before work-pick, so no seat splits or replans a job for its size afterwards. A card that holds more than one
@@ -115,12 +115,12 @@ explains.
 Where the repository turns plan approval on, the session presents the completed plan after any plan review. The agents
 build nothing until the owner says yes. The session makes any change the owner asks for and presents the plan again.
 No guard holds this gate.
-[The `resume` skill](../.agents/skills/resume/SKILL.md#4-plan) owns planning and the gate's steps, under "4. Plan".
+[The `resume` skill](../src/.agents/skills/resume/SKILL.md#4-plan) owns planning and the gate's steps, under "4. Plan".
 
 ### Building
 
 Builder seats build from a filled handoff, one slice at a time unless the parallel route below applies. The session makes only a wording-only change and a mechanical
-change that meets three conditions, both of which [`AGENTS.md`](../AGENTS.md#runtime-notes) defines under "Runtime notes". Two or three slices with disjoint files may run at once. On Claude Code each builds in a helper worktree the runtime cuts from the job's current commit, and the session lands the slices in the job worktree one at a time and reruns their checks there. The session then retires each helper whose work has landed and that nothing uses with plain `git worktree remove`, and deletes its branch, as [the parallel slices reference](../.agents/skills/resume/references/parallel-slices.md) says, and review starts only once none remains. On Codex, builders run one at a time, or a second slice runs in its own worktree cut from the job branch and merged back into it.
+change that meets three conditions, both of which [`AGENTS.md`](../AGENTS.md#runtime-notes) defines under "Runtime notes". Two or three slices with disjoint files may run at once. On Claude Code each builds in a helper worktree the runtime cuts from the job's current commit, and the session lands the slices in the job worktree one at a time and reruns their checks there. The session then retires each helper whose work has landed and that nothing uses with plain `git worktree remove`, and deletes its branch, as [the parallel slices reference](../src/.agents/skills/resume/references/parallel-slices.md) says, and review starts only once none remains. On Codex, builders run one at a time, or a second slice runs in its own worktree cut from the job branch and merged back into it.
 
 Every check runs through a logger, `scripts/run-log.mjs`, which writes its real exit code to the job's worklog. The pull
 request body then quotes what a script wrote, not what an agent remembers. The worklog stays on the machine that ran
@@ -131,9 +131,9 @@ regenerates any artifact the `generated artifacts` row of the Conventions table 
 [`.agents/REPOSITORY.md`](../.agents/REPOSITORY.md) names, and the session commits it with its source. Nobody merges
 such an artifact by hand, and the hooks keep it from landing stale.
 
-The `tester` seat runs after a committed slice that changes a protected invariant, or whose test's discrimination is in doubt; any other fix or feature relies on its red-before-green run and fresh review instead. It breaks each named behaviour on purpose in an isolated clone under the job's ignored worklog and runs the tests that claim to cover it. A break the tests leave green goes back to a builder before any review starts, as a true review finding would, and the tester's run on the repair counts as a repair pass under [the repair stop rule](../.agents/skills/resume/references/review-routes.md#repair-stop). The tester uses a private temporary folder for test runs and fixes nothing. [The `resume` skill's tester reference](../.agents/skills/resume/references/tester.md) owns its steps.
+The `tester` seat runs after a committed slice that changes a protected invariant, or whose test's discrimination is in doubt; any other fix or feature relies on its red-before-green run and fresh review instead. It breaks each named behaviour on purpose in an isolated clone under the job's ignored worklog and runs the tests that claim to cover it. A break the tests leave green goes back to a builder before any review starts, as a true review finding would, and the tester's run on the repair counts as a repair pass under [the repair stop rule](../src/.agents/skills/resume/references/review-routes.md#repair-stop). The tester uses a private temporary folder for test runs and fixes nothing. [The `resume` skill's tester reference](../src/.agents/skills/resume/references/tester.md) owns its steps.
 
-[The `resume` skill](../.agents/skills/resume/SKILL.md#5-build) owns the build steps under "5. Build".
+[The `resume` skill](../src/.agents/skills/resume/SKILL.md#5-build) owns the build steps under "5. Build".
 
 ### Verifying and reviewing
 
@@ -141,15 +141,15 @@ Before review, the session drives visual work and shows a current screenshot in 
 table names for a touched surface runs here too.
 
 For a mockup-led card, the session tries the defining interactions against the
-[preview shown before build](../.agents/skills/resume/references/visual.md#show-the-preview-before-build).
+[preview shown before build](../src/.agents/skills/resume/references/visual.md#show-the-preview-before-build).
 
 Then the selected tier's required reviews read the final tree. Two questions choose the tier: can the change be undone,
 and how far does the damage reach if it is wrong? The answers choose the `document`, `code` or `sign-off` tier that
 [the review line](AI-WORKFLOW.md#the-review-line) records. A true finding is repaired as the build step assigns and the
 session verifies it again; a pass scoped to the repair reviews it only where [the repair
-rule](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review) asks for one. [The repair stop rule](../.agents/skills/resume/references/review-routes.md#repair-stop) caps the repair passes a job's plan and code each get, and says what adds one. The session dismisses a false finding with a reason.
-[The `resume` skill](../.agents/skills/resume/SKILL.md#6-verify-and-review) owns the tiers, the reviewer routes and the
-repair rounds, under "6. Verify and review". [The cross-review route](../.agents/skills/cross-review/SKILL.md) uses a shared runner to freeze inputs and launch
+rule](../src/.agents/skills/resume/references/review-and-push.md#6-verify-and-review) asks for one. [The repair stop rule](../src/.agents/skills/resume/references/review-routes.md#repair-stop) caps the repair passes a job's plan and code each get, and says what adds one. The session dismisses a false finding with a reason.
+[The `resume` skill](../src/.agents/skills/resume/SKILL.md#6-verify-and-review) owns the tiers, the reviewer routes and the
+repair rounds, under "6. Verify and review". [The cross-review route](../src/.agents/skills/cross-review/SKILL.md) uses a shared runner to freeze inputs and launch
 the independent paired passes. The route keeps a manual fallback when the runner cannot complete.
 
 ### An example journey
@@ -168,22 +168,22 @@ three behaviours again. The decision card then cites the checks that ran, not th
 ### Push authorisation and delivery
 
 At push authorisation the session judges the saved write-up and the card's marker. A direct local GitHub pick also
-needs the owner's explicit pick and the still-held successful claim as [the eligibility procedure](../.agents/skills/resume/references/merge-on-evidence.md) says.
+needs the owner's explicit pick and the still-held successful claim as [the eligibility procedure](../src/.agents/skills/resume/references/merge-on-evidence.md) says.
 Where no wait reason holds and the
 settings set `waitForOwner` to `on-screen` or `when-needed`, the work merges on its evidence. The owner then sees the decision card and its screenshots after the merge. Otherwise the card moves to Awaiting push with the reasons that held it. The owner then reads a decision card taken from the pull request body. For Herdr jobs, [the coordinator's delivery rule](#runs-a-herdr-coordinator-starts) applies on either runtime, including after repairs. The owner's yes covers the whole delivery sequence, repairs and
 rebases within its scope included. [`AGENTS.md`](../AGENTS.md#owner-gates) owns what that yes approves, under "Owner
-gates", and [the merge-on-evidence reference](../.agents/skills/resume/references/merge-on-evidence.md) owns the wait
+gates", and [the merge-on-evidence reference](../src/.agents/skills/resume/references/merge-on-evidence.md) owns the wait
 reasons.
 
 The owner's answer to a waiting card reaches a job only in the chat of the session that delivers it: his own words there, or the queue panel answer the coordinator receives. No card comment or other session's message is an answer, and none is written or read. A job a Herdr coordinator started takes two menu answers as approvals: his pick to defer named findings, and his pick to approve a settings change past Tier 2. He makes either in the Queue panel or through the coordinator, which records it, while an enrolled project's settings change goes only through the coordinator. Only the owner decides to mark a card `show-me-first`, and he removes the marker himself or by telling the coordinator. The answer `I removed the marker` in its question menu only wakes the job. A fix
 merges without a second look only where it adds no new reason to wait and the card is not marked `show-me-first`.
-[The owner answer reference](../.agents/skills/resume/references/owner-answer.md) owns how an answer reaches the session that acts and who acts on
+[The owner answer reference](../src/.agents/skills/resume/references/owner-answer.md) owns how an answer reaches the session that acts and who acts on
 each.
 
 On the pull request route, the session rebases onto `main`, pushes the branch and opens a draft. A `sign-off` change
 settles the external review on the draft where that add-on is on. Marking the draft ready starts continuous integration
 on the merge result. On the ordinary auto-merge route, GitHub squash-merges the pull request once the required checks pass.
-On the pinned route, Herdr jobs and jobs with a [declared check](../.agents/skills/resume/references/merge-on-evidence.md#run-before-merge)
+On the pinned route, Herdr jobs and jobs with a [declared check](../src/.agents/skills/resume/references/merge-on-evidence.md#run-before-merge)
 wait for checks on the reviewed head. They submit a pinned squash merge for the head named in `Reviewed commit:`.
 
 On the ordinary auto-merge route, the session waits for confirmation from `scripts/merge-watch.mjs`. The command reads
@@ -196,12 +196,12 @@ qualifies. A documentation file beside code never makes the code eligible. The g
 made and later undone within the push still counts.
 
 The local hook runs the gate as it stands on the remote's `main`, so an edited gate cannot admit itself.
-[The hooks manual](../.githooks/README.md#what-the-main-gate-may-rely-on) owns that boundary. The direct route still
+[The hooks manual](../src/.githooks/README.md#what-the-main-gate-may-rely-on) owns that boundary. The direct route still
 needs local verification, the review and the owner's yes. Its commit message carries the approved body and the
 receipts, except for the checks [the testing strategy](../docs/TESTING-STRATEGY.md) leaves to the push hook.
 
 [`AGENTS.md`](../AGENTS.md#publication-and-machinery) owns both routes under "Publication and machinery", and
-[the delivery reference](../.agents/skills/resume/references/deliver.md) owns the sequence.
+[the delivery reference](../src/.agents/skills/resume/references/deliver.md) owns the sequence.
 
 A merge on `main` in the canonical repository does not change any adopting repository. Each adopter keeps its copy
 until it applies a release update, as [`AGENTS.md`](../AGENTS.md#shared-workflow-adoption) says under "Shared workflow
@@ -227,10 +227,10 @@ Rulings the owner made during the job go to the issue or the document that owns 
 
 Startup sweeps local inventory. A verified Herdr coordinator wake also retires the proved job's pane and terminal record
 after checking delivery again and verifying local absence.
-The session investigates other leftovers under the exact-target rules and reports each outcome. [The `closeout` skill](../.agents/skills/closeout/SKILL.md) owns the steps, its
-[Deferred cleanup](../.agents/skills/closeout/SKILL.md#deferred-cleanup) and its
-[Leftover rule](../.agents/skills/closeout/SKILL.md#leftover-rule). The skill's
-[Disposable job cleanup](../.agents/skills/closeout/SKILL.md#disposable-job-cleanup) section owns the authority to delete.
+The session investigates other leftovers under the exact-target rules and reports each outcome. [The `closeout` skill](../src/.agents/skills/closeout/SKILL.md) owns the steps, its
+[Deferred cleanup](../src/.agents/skills/closeout/SKILL.md#deferred-cleanup) and its
+[Leftover rule](../src/.agents/skills/closeout/SKILL.md#leftover-rule). The skill's
+[Disposable job cleanup](../src/.agents/skills/closeout/SKILL.md#disposable-job-cleanup) section owns the authority to delete.
 
 ### Parking a job
 
@@ -238,7 +238,7 @@ Only the owner starts the `handoff` skill, which parks a job left unfinished at 
 request to park authorizes local preparation only: committing what exists and drafting the pull request body.
 Publishing the branch or a draft needs the separate authorization that skill names. The next session finds the job
 through git and the handoff, and checks which receipts still hold on the current head.
-[The `resume` skill](../.agents/skills/resume/SKILL.md) owns the route under "Parking".
+[The `resume` skill](../src/.agents/skills/resume/SKILL.md) owns the route under "Parking".
 
 ### Runs without a pick
 
@@ -248,20 +248,20 @@ A pre-approved run takes cards without a pick for each one. It is on only where 
 The run builds the cards in Ready and merges each on its evidence, with no yes at push.
 This matters because a card's place in Ready approves automatic pickup. The owner holds a card back from pickup by leaving it out of Ready. After an explicit direct start, the owner holds delivery by marking the card `show-me-first`. Setting `waitForOwner` to `always` holds every card, and at `on-screen`, work on screen waits too. A job a wait reason holds waits in Awaiting push for the owner's yes. Wait reasons include a failure, an untested check, work beyond the card, a sign-off review and a change that is hard to undo. Herdr jobs follow the [coordinator's delivery rule](#runs-a-herdr-coordinator-starts). A pre-approved run's card session merges nothing held: the owner answers in the run session, which delivers it. Work on screen merges with its screenshots attached to its
 pull request.
-[The merge-on-evidence reference](../.agents/skills/resume/references/merge-on-evidence.md) owns the level and the
+[The merge-on-evidence reference](../src/.agents/skills/resume/references/merge-on-evidence.md) owns the level and the
 wait reasons.
 
-[The run reference](../.agents/skills/resume/references/runs.md) owns the run: the
-[pre-approved run](../.agents/skills/resume/references/pre-approved-run.md) and the
-[native Codex app route](../.agents/skills/resume/references/runs.md#native-codex-app-run).
+[The run reference](../src/.agents/skills/resume/references/runs.md) owns the run: the
+[pre-approved run](../src/.agents/skills/resume/references/pre-approved-run.md) and the
+[native Codex app route](../src/.agents/skills/resume/references/runs.md#native-codex-app-run).
 [Two runtimes, one contract](AI-WORKFLOW-runtimes.md) explains what changes in native run chats, for phone
 notifications and in a cloud build.
 
 A session the pre-approved run starts with a fixed phase prompt reads two shared files: the
-[card session steps](../.agents/skills/resume/references/card-session.md) and the
-[phase rules](../.agents/skills/resume/references/pre-approved-phase.md). The table in the phase rules names any further
+[card session steps](../src/.agents/skills/resume/references/card-session.md) and the
+[phase rules](../src/.agents/skills/resume/references/pre-approved-phase.md). The table in the phase rules names any further
 file for that prompt. A card session a run opens in the Claude desktop app's sidebar reads the
-[sidebar rules](../.agents/skills/resume/references/pre-approved-sidebar.md) too. The run's coordinator reads every run
+[sidebar rules](../src/.agents/skills/resume/references/pre-approved-sidebar.md) too. The run's coordinator reads every run
 reference.
 
 ### Runs a Herdr coordinator starts
@@ -269,7 +269,7 @@ reference.
 Herdr is a terminal app, and the Herdr add-on runs a repository's work in it. The add-on is off unless the settings
 file holds `"herdr": true`. Where it is on, the Herdr coordinator takes startable Ready cards in board order with no
 pick. The owner opens the coordinator from the repository root or from the queue panel, as
-[the Herdr coordinator reference](../.agents/skills/resume/references/herdr-lead.md#coordinator) says. It runs in the
+[the Herdr coordinator reference](../src/.agents/skills/resume/references/herdr-lead.md#coordinator) says. It runs in the
 `Coordinator` tab, and each job it starts gets its own visible tab. The queue panel shows in Herdr what the owner's
 agents wait on.
 
@@ -278,13 +278,13 @@ the home's `home-projects.json` marks `"coordinated": true`, each in the project
 project's board as data with `--project <name>` on `coordinator.mjs`, `board.mjs` and `board-move.mjs`. A project runs
 no coordinator of its own, and no coordinator relays to another. The coordinator refuses to start a job while the
 project's own space still runs a Coordinator, and it refuses a Codex job for an enrolled project.
-[The Herdr coordinator reference](../.agents/skills/resume/references/herdr-home.md)
+[The Herdr coordinator reference](../src/.agents/skills/resume/references/herdr-home.md)
 holds the rules.
 
 The Coordinator reads the board when it wakes. Herdr's native notes and the supervised job watch cover job
 activity, including quiet stops and jobs inherited from an earlier Coordinator. The watcher subscribes to one
 Herdr space. If watching pauses while jobs remain live, the Coordinator uses its single alarm to retry and
-reconcile. Follow the [wake order and watcher recovery](../.agents/skills/resume/references/herdr-lead.md#job-watch).
+reconcile. Follow the [wake order and watcher recovery](../src/.agents/skills/resume/references/herdr-lead.md#job-watch).
 
 The owner's message and job notes wake the Coordinator to read the board. The `board-move` and `board-add`
 commands send `A card moved to Ready.` after a move to Ready. A Codex job with a queue question can send
@@ -294,45 +294,45 @@ On startup and on each wake, the coordinator checks the project's root after ret
 It advances the root checkout when the project is idle and the update is safe.
 A home's coordinator advances the home's own root only once every job of the home and of its coordinated projects has ended.
 It reports a dirty or divergent checkout once while the same reason persists.
-[The root check reference](../.agents/skills/resume/references/herdr-lead.md#root-check) gives the update rules.
+[The root check reference](../src/.agents/skills/resume/references/herdr-lead.md#root-check) gives the update rules.
 On Windows, automatic updates that check terminal activity require the root observer.
 Follow the Windows setup instructions for the Herdr add-on.
 
 If your Coordinator predates automatic root updates, follow the
-[one-time setup instructions](../.agents/skills/resume/references/herdr-lead.md#coordinator).
+[one-time setup instructions](../src/.agents/skills/resume/references/herdr-lead.md#coordinator).
 To adopt the supervised job watch, follow the
-[verified Coordinator handoff](../.agents/skills/resume/references/herdr-lead.md#first-activation).
+[verified Coordinator handoff](../src/.agents/skills/resume/references/herdr-lead.md#first-activation).
 
 Its jobs ignore `waitForOwner`. They wait for the owner if the card carries `show-me-first`, or if a deferred finding,
 disclosed `Failed` or `Untested` testing gaps, or a settings change past Tier 2 needs his approval. The owner can remove
 the marker or tell the coordinator to remove it. That clears the marker's hold. A deferral, testing-gaps or settings
 approval clears when he picks its approving answer in the Queue panel or through the coordinator.
 
-On the [pinned route](../.agents/skills/resume/references/herdr-job.md#the-merge-route), the job submits a squash merge
+On the [pinned route](../src/.agents/skills/resume/references/herdr-job.md#the-merge-route), the job submits a squash merge
 for the exact reviewed head. When the product directs it, the job submits that head to
-[GitHub's native merge queue](../.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue).
+[GitHub's native merge queue](../src/.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue).
 Where the product allows direct delivery and the gate admits the whole change, the job pushes a squash with the same
 tree onto the fetched base.
 
 The recorded reason is the card's place in Ready. [`AGENTS.md`](../AGENTS.md#owner-gates) says under "Owner gates"
 that this place approves every action the card's outcome and acceptance criteria need. So a job merges with no owner
-question unless one of those holds applies, as [the Herdr job reference](../.agents/skills/resume/references/herdr-job.md#the-merge-route)
+question unless one of those holds applies, as [the Herdr job reference](../src/.agents/skills/resume/references/herdr-job.md#the-merge-route)
 says.
 
 ## Where the rules live
 
-- [The `resume` skill](../.agents/skills/resume/SKILL.md): every step from intake to the queued merge, the review tiers
+- [The `resume` skill](../src/.agents/skills/resume/SKILL.md): every step from intake to the queued merge, the review tiers
   and parking.
-- [The pick table](../.agents/skills/resume/references/pick-table.md): the candidate table, its two forms and its
+- [The pick table](../src/.agents/skills/resume/references/pick-table.md): the candidate table, its two forms and its
   closing line.
-- [The delivery reference](../.agents/skills/resume/references/deliver.md): both delivery routes, receipt reuse and the
+- [The delivery reference](../src/.agents/skills/resume/references/deliver.md): both delivery routes, receipt reuse and the
   merge watch.
-- [The run reference](../.agents/skills/resume/references/runs.md): the pre-approved run.
-- [The card session steps](../.agents/skills/resume/references/card-session.md) and
-  [the phase rules](../.agents/skills/resume/references/pre-approved-phase.md): the rules a run's card and phase
+- [The run reference](../src/.agents/skills/resume/references/runs.md): the pre-approved run.
+- [The card session steps](../src/.agents/skills/resume/references/card-session.md) and
+  [the phase rules](../src/.agents/skills/resume/references/pre-approved-phase.md): the rules a run's card and phase
   sessions read, and which further file each fixed phase prompt reads.
-- [The Herdr coordinator reference](../.agents/skills/resume/references/herdr-lead.md) and [the Herdr job reference](../.agents/skills/resume/references/herdr-job.md): coordinator wakes, verified retirement and how Herdr jobs deliver.
-- [The `closeout` skill](../.agents/skills/closeout/SKILL.md): every step after the merge, deferred cleanup, the
+- [The Herdr coordinator reference](../src/.agents/skills/resume/references/herdr-lead.md) and [the Herdr job reference](../src/.agents/skills/resume/references/herdr-job.md): coordinator wakes, verified retirement and how Herdr jobs deliver.
+- [The `closeout` skill](../src/.agents/skills/closeout/SKILL.md): every step after the merge, deferred cleanup, the
   cleanup authority and the Leftover rule.
 - [`AGENTS.md`](../AGENTS.md#owner-gates) under "Owner gates": what each owner decision approves.
 - [`AGENTS.md`](../AGENTS.md#review-and-visual-verification) under "Review and visual verification": the selected tier's
@@ -358,11 +358,11 @@ the two.
 | The session stops while a plan awaits approval | The agents have built nothing; the branch, claim and plan stay on that machine | A later session there presents the plan and asks again; an earlier approval does not carry over |
 | A check passes but misses part of the claim | The receipt is green, yet the check never observes that part | That part of acceptance stays unproved; a receipt cannot show that the session chose the right command |
 | A review finding is true | The reviewer names a real defect or gap | A builder repairs it and the session verifies it, or the session takes it to the owner where judgment remains |
-| A job's repair passes still leave true findings | A phase's second repair pass still leaves findings, whichever seat ran it | The session settles or simplifies what needs no further pass, and otherwise asks the owner with each round's findings and the smallest design that meets the card, as [the repair stop rule](../.agents/skills/resume/references/review-routes.md#repair-stop) says |
+| A job's repair passes still leave true findings | A phase's second repair pass still leaves findings, whichever seat ran it | The session settles or simplifies what needs no further pass, and otherwise asks the owner with each round's findings and the smallest design that meets the card, as [the repair stop rule](../src/.agents/skills/resume/references/review-routes.md#repair-stop) says |
 | A reviewer is unreachable | A usage, sign-in or provider failure | The substitution route runs and the pull request body declares it; unavailable is never a clean review |
 | `main` moves during delivery | The job's base and the remote history differ | The session rebases while draft, and receipt reuse decides which checks run again |
 | A required check fails, or the pull request is blocked or closed | The merge watch ends with its reason | The session reports it and returns the pull request to draft before pushing a repair |
-| The merge watch cannot read GitHub | The watch ends on a failed read | The watch confirms nothing either way, and a failed read is not a merge. An unconfirmed merge returns the session to [delivery](../.agents/skills/resume/references/deliver.md), and closeout does not start |
+| The merge watch cannot read GitHub | The watch ends on a failed read | The watch confirms nothing either way, and a failed read is not a merge. An unconfirmed merge returns the session to [delivery](../src/.agents/skills/resume/references/deliver.md), and closeout does not start |
 | Cleanup ownership is uncertain | Ownership, live use or unmerged work stays unsettled | Cleanup keeps the target, and the session investigates and reports it; uncertainty never authorizes deletion |
 | An In progress card has no branch or pull request | Intake shows the card with its newest claim | It returns to Ready only on the owner's say |
 
@@ -371,7 +371,7 @@ partial cleanup. GitHub keeps the delivery facts and published receipts. A later
 the remaining proved steps. Inherited files and old pending comments follow the exact-target rules.
 
 The local hooks guard publication only when they run. Whoever holds GitHub's administrator bypass can still put a
-commit on `main`, as [the `shared-files` skill](../.agents/skills/shared-files/SKILL.md#administrator-bypass) says. So no rule promises that every refused
+commit on `main`, as [the `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md#administrator-bypass) says. So no rule promises that every refused
 publication is impossible.
 
 Isolation has a cost too. Each job keeps its own state apart, but the session must track its claims, branches and

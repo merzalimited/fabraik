@@ -199,7 +199,7 @@ The repository checks are `npm run test:scripts`, `npm run lint` and `npm run li
 ## Hard constraints
 
 - A shared file is authored and tracked only under `src/`, with its fingerprint recorded as
-  [shared-files](.agents/skills/shared-files/SKILL.md#canonical-recording) says. Only the ten files
+  [shared-files](src/.agents/skills/shared-files/SKILL.md#canonical-recording) says. Only the ten files
   `scripts/gates/pointers.test.mjs` names stay at their installed path, each identical to its source (for `AGENTS.md`
   its shared region); that test refuses any other installed copy, and the composer `scripts/gates/candidate.mjs` and
   the local commit gate refuse a difference.
@@ -207,7 +207,7 @@ The repository checks are `npm run test:scripts`, `npm run lint` and `npm run li
   `scripts/lib/repo-invariants.test.mjs` and the path scan in the contract test enforce it.
 - A guard keeps its outcome as guarantee 1 defines it: a change that lets through what a guard must refuse is a
   sign-off change with a named test. A sign-off change's review still runs. A Herdr job for a Ready card proceeds without a sign-off hold and follows
-  the [Herdr merge route](.agents/skills/resume/references/herdr-job.md#the-merge-route).
+  the [Herdr merge route](src/.agents/skills/resume/references/herdr-job.md#the-merge-route).
 - Vendored upstream skills are replaced whole, never edited.
 - A Fabraik job starts from the Home, never in this clone or inside `src/`.
 
@@ -215,7 +215,7 @@ The repository checks are `npm run test:scripts`, `npm run lint` and `npm run li
 
 All `merzalimited/fabraik` jobs start from the Home, run under its last approved release and deliver by reviewed pull
 request, a settings save or seat retune included. Its [Herdr delivery
-route](.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue) uses GitHub's native
+route](src/.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue) uses GitHub's native
 queue. A session opened directly in this clone runs unguarded: its root hook configurations name handler paths this
 repository does not track. The tests in `scripts/gates/` run on the raw tree; every other suite runs in a tree
 `scripts/gates/candidate.mjs` composes from `src/`.

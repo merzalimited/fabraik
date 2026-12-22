@@ -45,7 +45,7 @@ and never `--dangerously-skip-permissions` for Fabraik work. Auto still evaluate
 does not grant push authorization.
 [Claude's permission-mode reference](https://code.claude.com/docs/en/permission-modes) explains selection and
 availability. For cleanup-specific activation and recovery, follow
-[closeout step 5](../.agents/skills/closeout/SKILL.md).
+[closeout step 5](../src/.agents/skills/closeout/SKILL.md).
 
 ## Start Codex with workspace write
 

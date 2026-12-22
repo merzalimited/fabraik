@@ -278,7 +278,7 @@ When the rerun finishes and `test` passes, continue with the branch rulesets in 
    The command prints `✓ Set {{OWNER}}/{{PROJECT}} as the default repository for the current directory`.
 
 2. Create the two branch rulesets on `main`. Run the two commands under
-   [Branch rulesets](../.agents/skills/shared-files/SKILL.md#branch-rulesets) in the `shared-files` skill, and confirm
+   [Branch rulesets](../src/.agents/skills/shared-files/SKILL.md#branch-rulesets) in the `shared-files` skill, and confirm
    both as that section says. Each command prints the ruleset GitHub created.
 
    Use the commands, which give the intended rulesets. GitHub's ruleset screens ask you to confirm access with a

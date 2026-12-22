@@ -12,7 +12,7 @@ check. It also says what a recorded result can and cannot prove. Before you judg
 supports what its pull request says, read it.
 
 Each repository's [testing strategy](../docs/TESTING-STRATEGY.md) owns which evidence a claim needs. The
-[`resume`](../.agents/skills/resume/SKILL.md) skill owns when each check runs and how review settles. This page explains
+[`resume`](../src/.agents/skills/resume/SKILL.md) skill owns when each check runs and how review settles. This page explains
 how the pieces connect, and owns none of their rules.
 
 ## Mental model
@@ -91,7 +91,7 @@ builder make the check pass; neither runtime's handoff hook checks a handoff sen
 test-only builder is not resumed for it. A distinct safeguard found later stops for classification, and a wrong oracle stops for
 revalidation. No builder edits the fixed assertions to reach green. A missing test that a review finds goes through
 the same two handoffs before any fix.
-[The builder template](../.agents/templates/builder-handoff.md) carries the stage. No hook checks the `Stage:` line, or an implementation handoff's `Frozen test:` lines and the failing `Red receipt:` line copied from the job worktree's run log for each frozen test, so the coordinating session reads each receipt in that log before it dispatches the implementation. Where the run log's indented `reasons:` line under a receipt shows the claimed failure, it replaces the coordinator's validation rerun. The coordinator still reruns where the receipt's outcomes are unread (`tests=unread`, a nested run, a load failure, no `reasons:` line), where a message does not show the claimed reason, and where the counts show an unintended skip or todo. The `reasons:` line is never copied into a handoff, and the chronology audit's stage-commit read stays too.
+[The builder template](../src/.agents/templates/builder-handoff.md) carries the stage. No hook checks the `Stage:` line, or an implementation handoff's `Frozen test:` lines and the failing `Red receipt:` line copied from the job worktree's run log for each frozen test, so the coordinating session reads each receipt in that log before it dispatches the implementation. Where the run log's indented `reasons:` line under a receipt shows the claimed failure, it replaces the coordinator's validation rerun. The coordinator still reruns where the receipt's outcomes are unread (`tests=unread`, a nested run, a load failure, no `reasons:` line), where a message does not show the claimed reason, and where the counts show an unintended skip or todo. The `reasons:` line is never copied into a handoff, and the chronology audit's stage-commit read stays too.
 
 ### When no runnable baseline exists
 
@@ -105,7 +105,7 @@ it cannot move to `preservation`.
 A text-only change, such as a documentation or instruction change, has no executable observer for its meaning. Where
 it changes what a reader or agent must do, documentation lint is its mechanical check. The fresh review of the final
 tree then stands in for a mutation. Text that is only reworded or moved keeps documentation lint green as its
-protected contract. The [`fabraik-setup`](../.agents/skills/fabraik-setup/SKILL.md) skill proposes these choices to a
+protected contract. The [`fabraik-setup`](../src/.agents/skills/fabraik-setup/SKILL.md) skill proposes these choices to a
 repository adopting the workflow, for its own confirmation. That repository's own strategy, and any stricter rule in
 it, stays in force.
 
@@ -118,7 +118,7 @@ pass. A builder never runs a mutation cycle. Every changed protected rule, such 
 deliberate mutation even when a qualifying failure exists.
 
 A narrow fix can sometimes rest on a throwaway check, which is deleted before review once its failing and passing runs
-are on record. The [`tdd`](../.agents/skills/tdd/SKILL.md) skill says when that is allowed under "Throwaway proof", and
+are on record. The [`tdd`](../src/.agents/skills/tdd/SKILL.md) skill says when that is allowed under "Throwaway proof", and
 protected rules always keep their tests.
 
 Nobody can recreate a missed sequence afterwards. A later mutation cannot show that a failure came first, but it shows
@@ -169,7 +169,7 @@ A check also runs again when it depends on an input no path shows, such as an in
 when its earlier run is known to be invalid. After a rebase onto a moved `main`, one bounded case lets a local
 receipt stand in for a check the hosted run also covers. The pull request body lists every carried receipt with the
 commit it ran on and the paths that changed. So no reader takes it for a run on the final commit.
-[The delivery reference](../.agents/skills/resume/references/deliver.md) owns these cases under "Receipt reuse".
+[The delivery reference](../src/.agents/skills/resume/references/deliver.md) owns these cases under "Receipt reuse".
 
 ### Checks before a merge
 
@@ -179,13 +179,13 @@ result once the session marks the draft ready. A change pushed straight to `main
 checks. The testing strategy records which suites the hosted check runs, on which platforms, and which run only
 locally.
 
-On the [native merge queue](../.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue),
+On the [native merge queue](../src/.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue),
 hosted runners test GitHub's synthetic merge-group commit.
 
 ### Review as evidence
 
 The selected tier's required reviews read the final tree and its evidence before the pull request opens.
-[The review route](../.agents/skills/cross-review/SKILL.md) owns how those passes run independently and how exceptions are recorded.
+[The review route](../src/.agents/skills/cross-review/SKILL.md) owns how those passes run independently and how exceptions are recorded.
 Each reviewer challenges both the change and its evidence. Each derives claims from the card and final diff before reading the selected evidence.
 So a mode below the subject floor, a missing claim or evidence short of its mode appears as a finding. A builder repairs a true finding, and the session verifies it again.
 [The review line](AI-WORKFLOW.md#the-review-line) records the review that ran. A correctly formatted line shows the
@@ -195,15 +195,15 @@ format is right, never that a review took place.
 
 - [The testing strategy](../docs/TESTING-STRATEGY.md): observers and oracles, the construction modes and their minimums, the
   subject floors and which suites run where.
-- [The `tdd` skill](../.agents/skills/tdd/SKILL.md): the test labels, the declared-failure route, the discrimination
+- [The `tdd` skill](../src/.agents/skills/tdd/SKILL.md): the test labels, the declared-failure route, the discrimination
   proof and the receipt fields.
-- [The `resume` skill](../.agents/skills/resume/SKILL.md#5-build) under "5. Build": that every check runs through the
+- [The `resume` skill](../src/.agents/skills/resume/SKILL.md#5-build) under "5. Build": that every check runs through the
   logger, and the rerun reason.
-- [The strict construction reference](../.agents/skills/resume/references/strict-construction.md): the two handoffs of
+- [The strict construction reference](../src/.agents/skills/resume/references/strict-construction.md): the two handoffs of
   a `strict-tdd` claim.
-- [The `resume` skill](../.agents/skills/resume/SKILL.md#6-verify-and-review) under "6. Verify and review": the review
+- [The `resume` skill](../src/.agents/skills/resume/SKILL.md#6-verify-and-review) under "6. Verify and review": the review
   tiers, the repair rounds and the final audit of a missed sequence.
-- [The delivery reference](../.agents/skills/resume/references/deliver.md): receipt reuse after a later commit or a
+- [The delivery reference](../src/.agents/skills/resume/references/deliver.md): receipt reuse after a later commit or a
   rebase.
 - The head of `scripts/run-log.mjs`: the receipt format, its exit codes and its platform handling.
 - [The coding standards](../docs/CODING-STANDARDS.md): what a test or tool may cost.

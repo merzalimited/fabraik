@@ -197,7 +197,7 @@ the draft and live replay after publication. Live adopter changes follow their o
 - `git lfs install` inside the repository conflicts with that hook and displaces Git LFS's other lock hooks too. The
   `git lfs update --force` it suggests overwrites `.githooks/pre-push` and removes every gate.
   `git lfs install --skip-repo` sets up Git LFS without writing repository hooks, so it leaves every gate in place. A
-  committed `.lfsconfig` chooses where objects and credential requests go; the [hooks README](../.githooks/README.md)
+  committed `.lfsconfig` chooses where objects and credential requests go; the [hooks README](../src/.githooks/README.md)
   has the rest.
 - `init` records no checkout commit. For a fresh install from a copy at a release tag, it records the release baseline only after it proves the copy equals that release.
   [The installed release baseline](INSTALL-CHECK.md#the-installed-release-baseline) says how check and update get one.

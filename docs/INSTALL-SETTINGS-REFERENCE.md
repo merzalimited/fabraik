@@ -32,7 +32,7 @@ for the owner's yes, except a job a Herdr coordinator starts, which ignores the 
 The settings check refuses a key not listed here and any value a row does not accept. The `shared-files` skill's
 "Repository settings and requirements" gives each key's rules, and the head of `scripts/lib/seat-settings.mjs` lists
 what the check refuses. A pull request may
-introduce a key that a pinned Herdr job's copy does not know: [delivery](../.agents/skills/resume/references/deliver.md#delivery)
+introduce a key that a pinned Herdr job's copy does not know: [delivery](../src/.agents/skills/resume/references/deliver.md#delivery)
 passes over it, and the pull request's own required check judges it.
 
 | Key | Accepted values | Default when left out | What it does |
@@ -43,7 +43,7 @@ passes over it, and the pull request's own required check judges it.
 | `planApproval` | `true` or `false` | Off unless the file holds `"planApproval": true` | Asks the owner to approve each plan before anything is built. The session reads it from the fetched `main` and enforces it; an install reports its state. [Owner gate 3](../AGENTS.md#owner-gates) owns its meaning |
 | `greptile` | `true` or `false` | Off | Installs the external review add-on |
 | `herdr` | `true` or `false` | Off | Installs the Herdr add-on, which runs the repository's work in a terminal app |
-| `deliveryLane` | `true` or `false` | On | Keeps coordinated Herdr jobs delivering one at a time through the local delivery reservation. With `false`, a job delivers through GitHub's native squash merge queue without it once GitHub confirms that queue on `main`; an active queue without `false` holds delivery. Set it only once the installed release knows the key. See [Choose the delivery route](../.agents/skills/resume/references/herdr-job.md#choose-the-delivery-route) |
+| `deliveryLane` | `true` or `false` | On | Keeps coordinated Herdr jobs delivering one at a time through the local delivery reservation. With `false`, a job delivers through GitHub's native squash merge queue without it once GitHub confirms that queue on `main`; an active queue without `false` holds delivery. Set it only once the installed release knows the key. See [Choose the delivery route](../src/.agents/skills/resume/references/herdr-job.md#choose-the-delivery-route) |
 | `docsSite` | `"off"`, `"local"` or `"online"` | `"off"` | Installs the docs site's folder at `local`, and also its build workflow at `online`, which keeps the finished site as a build output the repository publishes itself |
 | `crossFamilyReview` | `true`, and only where both runtimes run, as they do when `runtimes` is left out | No cross-family review is authorized | Records the owner's authorization of a review by the other runtime's seat. The session reads it from the fetched `main`; an install reports its state. No update or check acts on it |
 | `waitForOwner` | `"always"`, `"on-screen"` or `"when-needed"` | `always` when the file or the key is missing | Sets when finished work waits for the owner. The session reads it from the fetched `main`; the launcher, the Herdr coordinator and every board check also read it. At `always` every finished card waits for the owner and a run takes no card; at `on-screen` or `when-needed` a run takes `Ready` cards. A job a Herdr coordinator starts ignores it. An update never asks for it and never writes it |
@@ -69,12 +69,12 @@ same but also holds work on screen. [Owner gate 2](../AGENTS.md#owner-gates) and
 Leaving a card out of `Ready` prevents automatic pickup; after a direct start, mark it `show-me-first` or set
 `waitForOwner` to `always` to hold delivery. The write-up the judgement reads is one the session declares itself:
 only the fresh review and the published body show that it is true. A Herdr job ignores
-`waitForOwner`. See [the Herdr merge route](../.agents/skills/resume/references/herdr-job.md#the-merge-route) for its holds.
+`waitForOwner`. See [the Herdr merge route](../src/.agents/skills/resume/references/herdr-job.md#the-merge-route) for its holds.
 
-- The resume skill's [merge-on-evidence reference](../.agents/skills/resume/references/merge-on-evidence.md) owns the
+- The resume skill's [merge-on-evidence reference](../src/.agents/skills/resume/references/merge-on-evidence.md) owns the
   levels, the eight wait reasons and the `node scripts/board.mjs --waits` command, which reads the board for the
   card's marker. It also owns that command's output lines and exit codes, and what happens at push.
-- The [pre-approved run](../.agents/skills/resume/references/pre-approved-run.md) rules own the launch, the
+- The [pre-approved run](../src/.agents/skills/resume/references/pre-approved-run.md) rules own the launch, the
   enforcement of the setting check and the recovery from it.
 
 ## Changes past Tier 2

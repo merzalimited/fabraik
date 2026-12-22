@@ -49,7 +49,7 @@ task to an AI coding agent, such as Claude Code or Codex.
 - **[`AGENTS.md`](AGENTS.md)** is the index every agent loads. It names the skill or manual that owns each rule.
 - **[The repository profile](.agents/REPOSITORY.md)** records what is true of this repository alone.
 - **[The coding standards](docs/CODING-STANDARDS.md), [testing strategy](docs/TESTING-STRATEGY.md) and
-  [documentation standard](docs/DOCUMENTATION-STANDARD.md)** say how code, evidence and documents are written.
+  [documentation standard](src/docs/DOCUMENTATION-STANDARD.md)** say how code, evidence and documents are written.
 - **[The document index](docs/README.md)** lists every other manual and record, with one line on what each is for.
 - **The Reference menu** on the site lists every file a repository receives, each seat's model and each settings
   key. The site reads each table from the file that defines it.
@@ -61,7 +61,7 @@ Report a bug or propose a change through a
 [pull request](https://github.com/merzalimited/fabraik/pulls). Contributions need no separate contributor agreement.
 
 To set up a checkout, run `npm ci`. It installs the dependencies and turns on the git hooks, as
-[the git hooks manual](.githooks/README.md#activation) explains.
+[the git hooks manual](src/.githooks/README.md#activation) explains.
 
 Maintainers author and track each shared file only under `src/`; the installed layout is composed from it and never
 committed, except ten retained root files.

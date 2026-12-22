@@ -9,7 +9,7 @@ description: Each seat is an agent role with a narrow charter. This page shows w
 A seat is an agent role with a narrow charter and no more tools than that charter needs. Use this page to see which
 seat does what in a job, and how work passes from one seat to another. Before you plan a job or settle a
 review, read it, so each piece of work reaches the seat built for it. The seat files hold each charter, and the
-[`resume`](../.agents/skills/resume/SKILL.md) skill says when the session dispatches each seat.
+[`resume`](../src/.agents/skills/resume/SKILL.md) skill says when the session dispatches each seat.
 
 The session that talks to the owner coordinates and never builds, with two exceptions. It edits a wording-only change
 itself, and it makes a mechanical change itself where three conditions hold. It plans the cards that need no architect, hands
@@ -21,7 +21,7 @@ every other edit to a builder seat, settles reviews and delivers.
 | Seat | What it does | Edits files? | Its report ends with |
 |---|---|---|---|
 | `explorer` | Locates code and returns findings with file and line references; judges nothing | No | No set line |
-| `architect` | Plans changes routed to the architect under [Planning](AI-WORKFLOW-job.md#planning) | No | `plan delivered in full` for a plan or the [preview reply's finish line](../.agents/skills/resume/references/visual.md#plan-from-a-mockup) |
+| `architect` | Plans changes routed to the architect under [Planning](AI-WORKFLOW-job.md#planning) | No | `plan delivered in full` for a plan or the [preview reply's finish line](../src/.agents/skills/resume/references/visual.md#plan-from-a-mockup) |
 | `plan-reviewer` | Reads the fixed plan before any build, for feasibility, scope, coherence and security | No | `plan review delivered in full` |
 | `builder-lite` | Builds a mechanical slice that strong checks verify and that leaves no judgment | Yes | `final on-disk state = ...` |
 | `builder` | Builds one bounded slice whose plan leaves no consequential judgment | Yes | `final on-disk state = ...` |
@@ -72,34 +72,34 @@ flowchart LR
 
 The preceding diagram shows who hands what to whom, and each seat name here links that seat's charter. The
 coordinating session is the only seat that talks to every other seat. It sends the
-[architect](../.claude/agents/architect.md) a planner handoff. Where the card requires a plan review, the fixed plan
-goes to the [plan reviewer](../.claude/agents/plan-reviewer.md). A [builder-lite](../.claude/agents/builder-lite.md),
-[builder](../.claude/agents/builder.md) or [builder-max](../.claude/agents/builder-max.md) receives one slice and
-returns its diff with focused evidence. The [reviewer](../.claude/agents/reviewer.md) reads the final tree and returns
+[architect](../src/.claude/agents/architect.md) a planner handoff. Where the card requires a plan review, the fixed plan
+goes to the [plan reviewer](../src/.claude/agents/plan-reviewer.md). A [builder-lite](../src/.claude/agents/builder-lite.md),
+[builder](../src/.claude/agents/builder.md) or [builder-max](../src/.claude/agents/builder-max.md) receives one slice and
+returns its diff with focused evidence. The [reviewer](../src/.claude/agents/reviewer.md) reads the final tree and returns
 findings rather than fixes. On the normal authorized dual-runtime route, the
-[supplemental reviewer](../.claude/agents/reviewer-supplemental.md) independently reads the same frozen tree and returns findings.
-[The review route](../.agents/skills/cross-review/SKILL.md#1-dispatch-the-required-seats-as-configured) owns how both passes stay independent.
+[supplemental reviewer](../src/.claude/agents/reviewer-supplemental.md) independently reads the same frozen tree and returns findings.
+[The review route](../src/.agents/skills/cross-review/SKILL.md#1-dispatch-the-required-seats-as-configured) owns how both passes stay independent.
 A dotted arrow carries a dispatch only when its condition holds. A widened trust perimeter
-calls the [security reviewer](../.claude/agents/security-reviewer.md), started alongside the reviewers on the same
+calls the [security reviewer](../src/.claude/agents/security-reviewer.md), started alongside the reviewers on the same
 frozen tree, and a named escalation calls the
-[oracle](../.claude/agents/oracle.md). The session, architect, oracle, security reviewer and each reviewer ask
-their own [explorer](../.claude/agents/explorer.md) for bounded location work.
+[oracle](../src/.claude/agents/oracle.md). The session, architect, oracle, security reviewer and each reviewer ask
+their own [explorer](../src/.claude/agents/explorer.md) for bounded location work.
 
 ### Handoffs
 
-Every dispatch to a builder is a filled copy of [the builder template](../.agents/templates/builder-handoff.md). It
+Every dispatch to a builder is a filled copy of [the builder template](../src/.agents/templates/builder-handoff.md). It
 carries the slice, its claim, the construction mode, the working directory and the files to edit. It also carries the
 evidence, the observer, the independent oracle, the focused verification command and the stop condition. Every
-dispatch to the architect is a filled copy of [the planner template](../.agents/templates/planner-handoff.md). It
+dispatch to the architect is a filled copy of [the planner template](../src/.agents/templates/planner-handoff.md). It
 carries the decision, the scope, the discovery, the judgment asked for, the deliverable and the stop condition.
 
 On both runtimes the handoff hook requires one non-empty line each for the working directory, focused verification
 command and construction mode. It rejects recognised command placeholders and unknown construction modes. A builder
 checks every labelled line before editing and stops on a decision the plan left open.
 
-A builder proves only its own slice, through the slice's green checks the [`tdd` skill](../.agents/skills/tdd/SKILL.md)
+A builder proves only its own slice, through the slice's green checks the [`tdd` skill](../src/.agents/skills/tdd/SKILL.md)
 defines. The full suite, which runs once on the clean committed review head, every commit and the convergence evidence
-stay with the coordinating session, as [the `resume` skill](../.agents/skills/resume/SKILL.md#5-build) says under "5. Build".
+stay with the coordinating session, as [the `resume` skill](../src/.agents/skills/resume/SKILL.md#5-build) says under "5. Build".
 [Enforcement and instruction](AI-WORKFLOW-enforcement.md) explains how the hook works on each runtime.
 
 ### Discovery on each runtime
@@ -107,11 +107,11 @@ stay with the coordinating session, as [the `resume` skill](../.agents/skills/re
 On both runtimes, the seat that needs the lookup receives the Explorer's map privately, checks the cited
 code and makes its own judgment. [The handoff hook](AI-WORKFLOW-enforcement.md#the-handoff-hook-on-each-runtime)
 limits the protected seats' helper choices. The architect and other specialists can use a completed map
-or request their own bounded lookup. [The `resume` skill](../.agents/skills/resume/SKILL.md#4-plan) owns those
+or request their own bounded lookup. [The `resume` skill](../src/.agents/skills/resume/SKILL.md#4-plan) owns those
 dispatches.
 
 Each full reviewer traces a failure path even when the result is clean. Once both complete reviews validate,
-one reviewer can take a focused question about a material uncertainty. [The review route](../.agents/skills/cross-review/SKILL.md#2-settle-the-findings)
+one reviewer can take a focused question about a material uncertainty. [The review route](../src/.agents/skills/cross-review/SKILL.md#2-settle-the-findings)
 owns the follow-up and keeps the peer's findings private.
 
 ### One charter on two runtimes
@@ -129,8 +129,8 @@ so sharing the review lenses does not replace the primary model or change the su
 The `plan-reviewer` reads a `plan-first` card's plan before any builder starts. Normally the other model family
 reviews it: a Claude-written plan goes to Codex, and a Codex-written plan to Claude. A writer's own family tends to repeat its
 mistakes, so the other family is more likely to catch a plausible one. [The `resume`
-skill](../.agents/skills/resume/SKILL.md#4-plan) owns which cards get the review, and [the `cross-review`
-skill](../.agents/skills/cross-review/SKILL.md#4-review-a-plan-before-the-build) owns how it runs.
+skill](../src/.agents/skills/resume/SKILL.md#4-plan) owns which cards get the review, and [the `cross-review`
+skill](../src/.agents/skills/cross-review/SKILL.md#4-review-a-plan-before-the-build) owns how it runs.
 
 ### Standards enter at planning
 
@@ -147,7 +147,7 @@ Each seat file sets its seat's model and effort, and on Claude Code its turn lim
 adopting repository may name another value for a seat in its own seat settings file. An override changes a value the
 seat file already carries, never its instructions. A render command applies that file
 to the seat files, and every release update applies it again. A guide page that names a seat's model names the
-default. [The `shared-files` skill](../.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements) owns
+default. [The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements) owns
 how a repository overrides a seat and what an override may not do.
 
 ## Where the rules live
@@ -157,21 +157,21 @@ how a repository overrides a seat and what an override may not do.
   seats reach the costliest models and how the session dispatches a seat.
 - [`AGENTS.md`](../AGENTS.md#coding-standards-and-the-executed-test-bar) under "Coding standards and the executed test
   bar": which seats read the coding standards.
-- [The builder template](../.agents/templates/builder-handoff.md) and
-  [the planner template](../.agents/templates/planner-handoff.md): the labelled lines of each handoff, and what to do
+- [The builder template](../src/.agents/templates/builder-handoff.md) and
+  [the planner template](../src/.agents/templates/planner-handoff.md): the labelled lines of each handoff, and what to do
   with a capped builder.
-- [The `resume` skill](../.agents/skills/resume/SKILL.md#4-plan) under "4. Plan" and "5. Build": who plans, which plans
+- [The `resume` skill](../src/.agents/skills/resume/SKILL.md#4-plan) under "4. Plan" and "5. Build": who plans, which plans
   get a review, which builder takes a slice and what a builder may run.
-- [The `cross-review` skill](../.agents/skills/cross-review/SKILL.md): how a review or a plan review runs on the other
+- [The `cross-review` skill](../src/.agents/skills/cross-review/SKILL.md): how a review or a plan review runs on the other
   model family.
-- [The `shared-files` skill](../.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements): how a
+- [The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements): how a
   repository overrides a seat, and the limits on an override.
 
 ## Failure modes
 
 - **A seat reaches its turn limit.** A capped reply lacks the finish line for its deliverable in
   [Mental model](#mental-model). A capped seat never resumes. A fresh builder takes any remaining builder work
-  as a smaller slice. The [planning step](../.agents/skills/resume/SKILL.md#4-plan) handles specialist caps and
+  as a smaller slice. The [planning step](../src/.agents/skills/resume/SKILL.md#4-plan) handles specialist caps and
   unplanned replies.
 - **A handoff leaves a decision open.** The plan settles judgment that would make a handoff unreliable, or the session
   splits the slice smaller. The session never absorbs it by editing, and a builder that meets it stops and asks.
@@ -180,7 +180,7 @@ how a repository overrides a seat and what an override may not do.
 - **A handoff is complete but wrong.** The hook passes it, because it checks only three builder lines. The plan review, the builder's
   own stop rule and the final review catch a wrong handoff instead.
 - **The plan-review seat is unreachable.** Another seat reviews the plan and the pull request body says so.
-  [The `resume` skill](../.agents/skills/resume/SKILL.md#4-plan) owns that route under "4. Plan".
+  [The `resume` skill](../src/.agents/skills/resume/SKILL.md#4-plan) owns that route under "4. Plan".
 - **The two runtimes' charters differ.** The commit check names the seat, both files and the differing lines. A builder
   corrects both charters together at their source, and an adopter receives the correction through a release update.
 - **A seat file and the seat settings file disagree.** The contract test fails and names the seat. It stays red until

@@ -8,8 +8,8 @@ description: This page explains what each board column means and how the board t
 
 The board is where planned work lives. Each card stands for one issue, and its column says where that work stands.
 Use this page to understand what each column means and how the board tools read and move cards. It also says
-what a board read can and cannot prove. The [`to-tickets`](../.agents/skills/to-tickets/SKILL.md) skill files cards, and the
-[`resume`](../.agents/skills/resume/SKILL.md) and [`closeout`](../.agents/skills/closeout/SKILL.md) skills move them.
+what a board read can and cannot prove. The [`to-tickets`](../src/.agents/skills/to-tickets/SKILL.md) skill files cards, and the
+[`resume`](../src/.agents/skills/resume/SKILL.md) and [`closeout`](../src/.agents/skills/closeout/SKILL.md) skills move them.
 This page owns none of their rules.
 
 The board answers one question: what is planned. A branch and its draft pull request show work in flight, and git
@@ -186,7 +186,7 @@ merged pull requests, their Review sections and the failed checks, and files at 
 auto-add lands each in Backlog, and the next local session fills in its routing value. A proposal is never agreed
 work: the owner picks it at work-pick or closes it. That is why the issue tracker page lets the retro file without the
 usual `to-tickets` approval. No script in the repository makes the retro's judgments or checks them. A change pushed
-straight to `main` has no pull request, so the retro never reads it. [The weekly retro manual](../docs/WEEKLY-RETRO.md) owns
+straight to `main` has no pull request, so the retro never reads it. [The weekly retro manual](../src/docs/WEEKLY-RETRO.md) owns
 what it reads, how it ranks and files proposals, and its card check.
 
 ## Where the rules live
@@ -199,12 +199,12 @@ what it reads, how it ranks and files proposals, and its card check.
   `scripts/verify-issue-publish.mjs`: each command's modes, argument forms, output streams and exit codes.
 - `scripts/lib/board-rules.mjs`: each drift rule, and which rows are advisory.
 - `scripts/lib/gh-exec.mjs`: the `BOARD_TOOLKIT_GH` contract.
-- [The `resume` skill](../.agents/skills/resume/SKILL.md): when a session moves a card, what Ready means, which `Ready`
+- [The `resume` skill](../src/.agents/skills/resume/SKILL.md): when a session moves a card, what Ready means, which `Ready`
   card a session takes and the candidates the owner picks from.
-- [The `closeout` skill](../.agents/skills/closeout/SKILL.md): the move to Done and the strict board check after a
+- [The `closeout` skill](../src/.agents/skills/closeout/SKILL.md): the move to Done and the strict board check after a
   merge.
-- [The `to-tickets` skill](../.agents/skills/to-tickets/SKILL.md): how the agents propose, file and verify cards.
-- [The weekly retro manual](../docs/WEEKLY-RETRO.md): the retro's reads and proposals.
+- [The `to-tickets` skill](../src/.agents/skills/to-tickets/SKILL.md): how the agents propose, file and verify cards.
+- [The weekly retro manual](../src/docs/WEEKLY-RETRO.md): the retro's reads and proposals.
 
 ## Failure modes
 

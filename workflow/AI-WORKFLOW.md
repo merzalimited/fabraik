@@ -9,8 +9,8 @@ matter. Use this page to see the whole workflow at once, and to find the page th
 
 The owner decides what to build and whether a finished change may ship. How a finished change reaches `main` depends on
 the route its job runs on and on the `waitForOwner` key in the settings file.
-[Merging on evidence](../.agents/skills/resume/references/merge-on-evidence.md) owns that key and every wait reason, and
-[the Herdr merge route](../.agents/skills/resume/references/herdr-job.md#the-merge-route) owns a coordinator's job.
+[Merging on evidence](../src/.agents/skills/resume/references/merge-on-evidence.md) owns that key and every wait reason, and
+[the Herdr merge route](../src/.agents/skills/resume/references/herdr-job.md#the-merge-route) owns a coordinator's job.
 
 | | Merge on its evidence | A Herdr coordinator's job | Wait for the owner |
 |---|---|---|---|
@@ -30,7 +30,7 @@ Agents do the rest of the work, and three kinds of control check it, as
 required checks pass, though an identity with the administrator bypass can skip them. Runtime hooks check the shell
 commands agents run, helper handoffs and each turn's end, but only once the runtime has loaded and trusted them. Git
 hooks check commits and pushes, but only where git hooks are switched on. Everything else is a workflow instruction the
-agents follow. Before work [merges on its evidence](../.agents/skills/resume/references/merge-on-evidence.md), a board
+agents follow. Before work [merges on its evidence](../src/.agents/skills/resume/references/merge-on-evidence.md), a board
 command checks the saved write-up's Failed, Untested and review lines. That shows the record is complete, not that each review took place.
 
 What the agents build is ordinary source code in a git repository, with its own architecture, tests, history and review.
@@ -136,11 +136,11 @@ A job for a listed project runs from the home. The home's board scripts claim an
 project's own board, so the home's card of the same number is never touched. The job's work happens in a worktree of
 the project's clone, and the
 session, which stays at the home root, makes, readies and merges the pull request and cleans up as [the home job
-reference](../.agents/skills/resume/references/home-job.md) says. The project needs no install of its
+reference](../src/.agents/skills/resume/references/home-job.md) says. The project needs no install of its
 own, and only the Herdr coordinator needs the project marked as coordinated.
 
 A Codex primary reviewer can run in a visible Herdr child terminal so the job can verify which terminal completed
-and which review it returned. Follow the [cross-review procedure](../.agents/skills/cross-review/SKILL.md#run-the-pair).
+and which review it returned. Follow the [cross-review procedure](../src/.agents/skills/cross-review/SKILL.md#run-the-pair).
 
 ## Where to read what
 
@@ -161,10 +161,10 @@ are always in the same place.
 | What counts as proof that a change works, and what a passing check cannot show | [The evidence bar](AI-WORKFLOW-evidence.md) |
 | How Claude Code and Codex share one workflow, which layer owns each file, and what changes on Windows or in a cloud session | [Two runtimes, one contract](AI-WORKFLOW-runtimes.md) |
 | What a pull request description holds, and what its review line means | [The review line](#the-review-line) |
-| Why a repository has not received a change to the shared workflow | [`AGENTS.md`](../AGENTS.md#shared-workflow-adoption) under "Shared workflow adoption", then the [`shared-files`](../.agents/skills/shared-files/SKILL.md) skill |
+| Why a repository has not received a change to the shared workflow | [`AGENTS.md`](../AGENTS.md#shared-workflow-adoption) under "Shared workflow adoption", then the [`shared-files`](../src/.agents/skills/shared-files/SKILL.md) skill |
 | What is true of one repository alone: its product, own facts, grounding authorities and conventions | [`.agents/REPOSITORY.md`](../.agents/REPOSITORY.md) |
-| What happens to a file, worktree or branch another job left behind | [Leftover rule](../.agents/skills/closeout/SKILL.md#leftover-rule) in the `closeout` skill, and its [Disposable job cleanup](../.agents/skills/closeout/SKILL.md#disposable-job-cleanup) section for the authority to delete one |
-| The exact steps of a job | The [`resume`](../.agents/skills/resume/SKILL.md) and [`closeout`](../.agents/skills/closeout/SKILL.md) skills, and the external review add-on's own skill where [the add-on](#the-external-review-add-on) is on |
+| What happens to a file, worktree or branch another job left behind | [Leftover rule](../src/.agents/skills/closeout/SKILL.md#leftover-rule) in the `closeout` skill, and its [Disposable job cleanup](../src/.agents/skills/closeout/SKILL.md#disposable-job-cleanup) section for the authority to delete one |
+| The exact steps of a job | The [`resume`](../src/.agents/skills/resume/SKILL.md) and [`closeout`](../src/.agents/skills/closeout/SKILL.md) skills, and the external review add-on's own skill where [the add-on](#the-external-review-add-on) is on |
 | What a term means | [The glossary](../GLOSSARY.md) |
 | Where every other document is, and what each is for | [The document index](../docs/README.md) |
 
@@ -177,7 +177,7 @@ verified. The workflow answers that failure in three ways.
 - **Slice by blast radius.** The agents cut work by how many behaviours, sources of truth and consumers a change can
   affect, not by file size. Each slice makes one verifiable claim, fits one build context and declares the files it
   owns. A one-line change to a shared resolver is riskier than a long isolated document. [The `resume`
-  skill](../.agents/skills/resume/SKILL.md#4-plan) owns how the agents size a card before work-pick, and the one split
+  skill](../src/.agents/skills/resume/SKILL.md#4-plan) owns how the agents size a card before work-pick, and the one split
   it allows afterwards, under "4. Plan".
 - **Route capability by the judgment that remains.** After planning, the agents weigh the design choices still open and
   how much is unknown. They also weigh how bad a plausible defect would be, and how well tests can catch a weak build. A
@@ -197,22 +197,22 @@ The workflow covers the life of the code, not one change alone. Each stage leave
 spec, the cards and their acceptance criteria, the plan, the commits and the recorded evidence.
 
 - **Requirements.** When an idea needs its requirements found, the owner can start [the `grill-me`
-  skill](../.agents/skills/grill-me/SKILL.md). It interviews the owner in rounds, each question with a recommended
-  answer, until both sides confirm a shared understanding. [The `to-spec` skill](../.agents/skills/to-spec/SKILL.md)
-  then writes the spec from that conversation. [The `to-tickets` skill](../.agents/skills/to-tickets/SKILL.md) cuts the
+  skill](../src/.agents/skills/grill-me/SKILL.md). It interviews the owner in rounds, each question with a recommended
+  answer, until both sides confirm a shared understanding. [The `to-spec` skill](../src/.agents/skills/to-spec/SKILL.md)
+  then writes the spec from that conversation. [The `to-tickets` skill](../src/.agents/skills/to-tickets/SKILL.md) cuts the
   spec into thin vertical slices, each demonstrable on its own and sized to one bounded build. The owner approves that
   breakdown before the agents file any card. A single bug or idea can instead become one card through the same
   approval. The owner judges outcomes, never code: `to-tickets` owns what the agents ask the owner and what they decide,
-  under ["Specification entry"](../.agents/skills/to-tickets/SKILL.md#specification-entry). [The issue tracker
+  under ["Specification entry"](../src/.agents/skills/to-tickets/SKILL.md#specification-entry). [The issue tracker
   page](../docs/ISSUE-TRACKER.md) says where the spec and its cards live.
 - **Delivery.** The owner picks a card at work-pick. The agents plan it, build it in bounded slices, verify it, review
   the final tree and repair what the review finds. They deliver it once push authorisation holds: the owner's yes, or its evidence where nothing makes it wait. [The life of one
   change](AI-WORKFLOW-job.md) follows it stage by stage.
 - **Maintenance.** The agents plan and review each feature against the same standing documents as the last, as [How
   focused work stays coherent](#how-focused-work-stays-coherent) explains. When the owner chooses, [the
-  `improve-codebase-architecture` skill](../.agents/skills/improve-codebase-architecture/SKILL.md) looks for structure
+  `improve-codebase-architecture` skill](../src/.agents/skills/improve-codebase-architecture/SKILL.md) looks for structure
   that makes the code hard to test or to navigate. It explains each candidate and recommends one, and the owner chooses
-  which to explore. Nothing schedules it. [The `diagnosing-bugs` skill](../.agents/skills/diagnosing-bugs/SKILL.md)
+  which to explore. Nothing schedules it. [The `diagnosing-bugs` skill](../src/.agents/skills/diagnosing-bugs/SKILL.md)
   recommends it when a bug has no good place for a test, or its cause is architectural.
 - **Documentation.** The
   weekly retro, where it runs, files proposal cards and changes nothing else, as [The
@@ -247,7 +247,7 @@ hold the narrow pieces together, each with a cost, and narrow contexts still los
   [the testing strategy](../docs/TESTING-STRATEGY.md#construction-modes) says. A lost detail or shared assumption can surface that way. Where [the external review
   add-on](#the-external-review-add-on) is on, a `sign-off` change gets one more review. When the other family cannot
   review, the same charter runs on the writer's own family, and the pull request body says so. [The `resume`
-  skill](../.agents/skills/resume/SKILL.md#6-verify-and-review) owns when that happens, under "6. Verify and review".
+  skill](../src/.agents/skills/resume/SKILL.md#6-verify-and-review) owns when that happens, under "6. Verify and review".
   Review lowers the chance that a mistake ships but does not remove it, and every pass costs model usage and time.
 
 These are design intent, recorded with their reasons and costs. They do not guarantee correct or secure code, lossless
@@ -283,7 +283,7 @@ highest-consequence invariants and its own answers to the two review questions.
 
 Every pull request the `resume` skill delivers carries exactly one review line. The line makes the review that ran
 before the pull request opened readable on GitHub. The Review section of [the pull request
-template](../.github/pull_request_template.md) specifies its format. Any tool that writes or parses the line follows
+template](../src/.github/pull_request_template.md) specifies its format. Any tool that writes or parses the line follows
 it, in any repository, and a tool that disagrees with it is the defect.
 
 The line sits in the Review section of a pull request body with five sections. The session writes the body with the
@@ -299,7 +299,7 @@ evidence in the same body.
 | Review | The review line and any declaration of how a review ran. Then, collapsed, each reviewing seat's verdict, every finding with its disposition, and one usage line for each reviewer pass the Usage view cannot show, as the `cross-review` skill specifies; raw usage blocks stay out of the body. A third collapsed part keeps the decision card the owner answered, which the weekly retro's card check reads |
 
 The `pr` skill carries a template of its own. Where it differs from `.github/pull_request_template.md`, the
-repository's template wins. [The `resume` skill](../.agents/skills/resume/SKILL.md#7-push-authorisation-owner-gate-two)
+repository's template wins. [The `resume` skill](../src/.agents/skills/resume/SKILL.md#7-push-authorisation-owner-gate-two)
 owns that rule, under "7. Push authorisation".
 
 ### The external review add-on
@@ -313,12 +313,12 @@ and its review line holds the six base fields.
 The owner chooses the add-on at install, after connecting the repository to Greptile in Greptile's own dashboard. No
 install does that connection. A release update run with the changed setting uncommitted writes or removes the add-on's
 files later. The owner connects or disconnects the repository in that dashboard by hand, as [the `shared-files`
-skill](../.agents/skills/shared-files/SKILL.md) says.
+skill](../src/.agents/skills/shared-files/SKILL.md) says.
 
 Where the add-on is on, the install writes two things. The `greptile` skill owns how a review is requested and
 settled, when an exhausted allowance skips the request, and when an attempt counts as `UNAVAILABLE`. The reviewer's
 configuration keeps Greptile to the reviews a session requests. [The `resume`
-skill](../.agents/skills/resume/SKILL.md#6-verify-and-review) owns when the review runs and how a session reads the
+skill](../src/.agents/skills/resume/SKILL.md#6-verify-and-review) owns when the review runs and how a session reads the
 setting, under "6. Verify and review".
 
 ## Where to go next

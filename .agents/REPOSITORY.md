@@ -24,10 +24,10 @@ as incomplete.
 Before moving the release update cards to `Ready`, run the release as a canary on the owner's live Home with Herdr on: a
 separately approved update job, as [Update the workflow](../docs/INSTALL-UPDATE.md) says, with its drain and activation
 steps. After activation, take one coordinated project with a job through
-[its root update](skills/resume/references/herdr-home.md). Move the cards to `Ready` only once that root update has
+[its root update](../src/.agents/skills/resume/references/herdr-home.md). Move the cards to `Ready` only once that root update has
 completed; a hold is not a pass, and is cleared as that page says before the canary is run again.
 
-File a release update card in every listed repository using the existing [to-tickets](skills/to-tickets/SKILL.md)
+File a release update card in every listed repository using the existing [to-tickets](../src/.agents/skills/to-tickets/SKILL.md)
 checks, reusing a matching card. Each adopter's own workflow governs applying it; the named-release procedure is in
 [docs/INSTALL.md](../docs/INSTALL.md#update-to-a-named-release).
 
@@ -59,7 +59,7 @@ location `docs/releases/`, take the pull request route, as
 route `release-notes`: one primary pass. There is no turn-end gate. The local commit gate records canonical
 fingerprints. Here installed copies are not tracked, except the ten files `scripts/gates/pointers.test.mjs` names:
 stage the authored sources under `src/`, with the root copy of any of the ten whose source changes, and no other
-installed copy. Where [shared-files](skills/shared-files/SKILL.md#canonical-recording) says to stage installed
+installed copy. Where [shared-files](../src/.agents/skills/shared-files/SKILL.md#canonical-recording) says to stage installed
 copies, this rule takes their place; its commit order and recovery still apply.
 
 At install an existing shared file must be identical, including when a stopped install is finished. Release updates
@@ -77,7 +77,7 @@ referenced in [the extraction record](../docs/EXTRACTION-RECORD.md) for what the
 | Convention | Fabraik |
 |---|---|
 | generated artifacts | `.agents/factory-manifest.json`, whose fingerprints the local commit gate records from the staged `src/` sources; the installed layout is composed from `src/` by `scripts/gates/candidate.mjs` and never committed, except the ten retained root files |
-| visual verification | The documentation rendering pilot uses the native preview at desktop and narrow widths, with changed interactions driven and current screenshots displayed inline, under [AGENTS.md](../AGENTS.md#review-and-visual-verification) and [resume](skills/resume/SKILL.md#6-verify-and-review), including its accessibility review. The Queue panel and its Decisions, Floor, Board and Settings views are driven with [verify-fabraik-queue](skills/verify-fabraik-queue/SKILL.md); the documentation site keeps the native preview above. No browser rule file is installed |
+| visual verification | The documentation rendering pilot uses the native preview at desktop and narrow widths, with changed interactions driven and current screenshots displayed inline, under [AGENTS.md](../AGENTS.md#review-and-visual-verification) and [resume](../src/.agents/skills/resume/SKILL.md#6-verify-and-review), including its accessibility review. The Queue panel and its Decisions, Floor, Board and Settings views are driven with [verify-fabraik-queue](skills/verify-fabraik-queue/SKILL.md); the documentation site keeps the native preview above. No browser rule file is installed |
 | fixtures | Synthetic fixtures its tests build for themselves, and the captured runtime records in `scripts/lib/coordinator-fixtures.mjs`, as [Captured runtime records](../docs/TESTING-STRATEGY.md#captured-runtime-records) says |
 | documentation routines | Active: the weekly retro is a cloud routine on the owner's account, run on Friday at 10:07 UTC in the environment `fabraik-weekly-retro`. Its manual is `docs/WEEKLY-RETRO.md` |
 | before ready | None |

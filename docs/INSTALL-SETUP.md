@@ -12,7 +12,7 @@ the other starter documents afterwards.
 
 Start after you commit and merge the installation. If a setup card already exists and its approved criteria fit
 [the floor](#confirm-the-floor), reuse it. Narrow a broad card first through the installed
-[to-tickets skill](../.agents/skills/to-tickets/SKILL.md) approval, and record the follow-up cards. Otherwise, use
+[to-tickets skill](../src/.agents/skills/to-tickets/SKILL.md) approval, and record the follow-up cards. Otherwise, use
 that skill to propose one. The card covers confirming the floor, the blockers on the follow-up cards and the actual
 checker verification.
 
@@ -26,7 +26,7 @@ the issue and its board placement through its approval steps. It changes no boar
 
 ## Start the setup job
 
-Select that card through the installed [resume workflow](../.agents/skills/resume/SKILL.md) to start the setup job
+Select that card through the installed [resume workflow](../src/.agents/skills/resume/SKILL.md) to start the setup job
 worktree, or resume an existing setup job. Once the job starts, the session normally begins setup by itself and asks
 its questions. If it has not started setup, invoke the setup skill from that worktree root:
 
@@ -38,7 +38,7 @@ steps before editing.
 
 ## Confirm the floor
 
-The installed [setup skill](../.agents/skills/fabraik-setup/SKILL.md) carries out init's printed fill-documents step.
+The installed [setup skill](../src/.agents/skills/fabraik-setup/SKILL.md) carries out init's printed fill-documents step.
 It lists the pages that stay blank, asks you to name your first product change and reads only what the floor needs.
 It shows one proposal with the actual drafts or exact diffs, their sources and its open questions, including the
 `sign-off`, `security review` and `hard to undo` rows together, and you confirm everything once. A confirmation with
@@ -84,7 +84,7 @@ is still open. Where the sweep is on, the three documentation format pages are
 among those documents. For a repository with a screen, setup also proposes the verification skill and feature map,
 and drives every feature page once you confirm them. It also points out code checks your repository lacks, for you to
 decide on. The [setup skill's proposal
-step](../.agents/skills/fabraik-setup/SKILL.md#2-propose-and-confirm-substantive-documents) says what that list holds.
+step](../src/.agents/skills/fabraik-setup/SKILL.md#2-propose-and-confirm-substantive-documents) says what that list holds.
 Pack pages are not starters: by default setup reads them and leaves them as they are.
 
 ## Confirm the result
@@ -168,7 +168,7 @@ quotation marks inside the step 3 command through to Node.js.
 6. Merge these changes through a pull request.
 
 By default setup leaves the pack pages as init wrote them, and it applies no configuration; the
-[setup skill](../.agents/skills/fabraik-setup/SKILL.md#1-explore-the-installed-documents-and-product) says when it
+[setup skill](../src/.agents/skills/fabraik-setup/SKILL.md#1-explore-the-installed-documents-and-product) says when it
 changes one. To use a pack's tool config block, apply it
 to the product's own config files through an ordinary card.
 

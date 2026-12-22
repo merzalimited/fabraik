@@ -116,7 +116,7 @@ Preconditions: the Inbox shows, as in [inbox.md](inbox.md), and the fixture abov
 state, so the window starts only with the fixture's `$R/env.sh`.
 
 The views, each taken in Graphite as the [Board page](board.md) sets the theme, each followed by the accessibility audit
-as [the visual reference](../../resume/references/visual.md#driving-visual-work-and-the-accessibility-audit) says:
+as [the visual reference](../../../../src/.agents/skills/resume/references/visual.md#driving-visual-work-and-the-accessibility-audit) says:
 
 - Open Settings: take a fresh `shot`, find "Settings" in the Inbox header and press it with `swaymsg -s $SWAYSOCK seat -
   cursor set <x> <y>`, `cursor press button1` and `cursor release button1`. The overlay shows with a "Read at" time and no

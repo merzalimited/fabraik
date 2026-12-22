@@ -40,7 +40,7 @@ instruction.
 | Cleanup approval | Before a shell command, in a Claude Code session at the trusted root | A direct cleanup call that lacks the trusted root's context | Protection from a hostile interpreter or a changed trusted root |
 | Handoff hook | Before a helper is dispatched, and on Codex before every tool call | A protected seat asking for a helper other than `explorer`, and a builder handoff without its working directory, a real focused verification command or a construction mode | Whether the plan is sound, or whether the builder follows it |
 | Dispatch recorder | Claude Code Agent and SendMessage calls; Codex accepted spawn, follow-up and send calls | Child dispatches and links to child sessions when available. Capture is non-blocking. | Complete capture, or the body of an encrypted Codex send |
-| Owner menu hook | For Claude Code jobs, permission, question and plan menus and the question or plan readback. For a coordinated job or Coordinator on Claude Code or Codex, the native question menu; for an Antigravity Coordinator, `ask_question`. See the [Herdr question procedure](../.agents/skills/resume/references/herdr-job.md#owner-questions). | Requires a relay answer to match the exact current ask in its session. Claude Code job permissions still require the panel to show the whole call before it can allow it. | Whether the owner read the menu or approved a merge |
+| Owner menu hook | For Claude Code jobs, permission, question and plan menus and the question or plan readback. For a coordinated job or Coordinator on Claude Code or Codex, the native question menu; for an Antigravity Coordinator, `ask_question`. See the [Herdr question procedure](../src/.agents/skills/resume/references/herdr-job.md#owner-questions). | Requires a relay answer to match the exact current ask in its session. Claude Code job permissions still require the panel to show the whole call before it can allow it. | Whether the owner read the menu or approved a merge |
 | Green check | When an agent's turn ends | Ending a turn on a lint error in pending source changes, after any product stop gate | A check it could not run, which it states as unverified; changes in another checkout |
 | Product gates | At turn end, and on every commit | A turn end or commit whose gate exits non-zero or is not executable | Anything, where the repository supplies no gate |
 | Test output filter | Before every shell command on Claude Code | Condenses a green test run and passes a red one through in full | Nothing; it changes only what the session reads |
@@ -110,7 +110,7 @@ root.
 A different main checkout, or a matching helper inside a job worktree, does not satisfy these checks. Every other
 guard refusal still comes first. Once the checks pass, the hook returns the runtime's native allow decision, as
 [Claude Code's hook reference](https://code.claude.com/docs/en/hooks#pretooluse-decision-control) describes. It does
-so only for the command form [the `closeout` skill](../.agents/skills/closeout/SKILL.md) gives in step 5. The hook
+so only for the command form [the `closeout` skill](../src/.agents/skills/closeout/SKILL.md) gives in step 5. The hook
 refuses a direct cleanup call without the trusted context, and quoting, redirection or a compound command does not get
 it past that refusal.
 
@@ -122,7 +122,7 @@ intact files at the trusted root and a trusted host and interpreter. Matching he
 ### Git hooks and their activation
 
 The git hooks live in `.githooks/` so they travel with the repository. Installing the root's packages points git at
-them through `core.hooksPath`, as [the git hooks manual](../.githooks/README.md#activation) explains. Continuous
+them through `core.hooksPath`, as [the git hooks manual](../src/.githooks/README.md#activation) explains. Continuous
 integration does not rely on these hooks, and runs the same checks as explicit steps.
 
 - **On commit,** the hook checks every staged seat file. Each must parse, and no Claude seat may carry an
@@ -146,19 +146,19 @@ contract test fails, its message points to the fix. That is canonical recording 
 update in an adopter, or the render command for a seat setting. A canonical repository may also supply its own commit
 gate that records shared-file fingerprints, and its profile in `.agents/REPOSITORY.md` says whether it does. That gate
 does not travel to adopters, and the fingerprint checks still judge what it records.
-[The `shared-files` skill](../.agents/skills/shared-files/SKILL.md#canonical-recording) owns how the canonical
+[The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md#canonical-recording) owns how the canonical
 repository records a fingerprint and recovers from a refused recording.
 
 ### Checks on GitHub
 
 Two branch rulesets protect `main`, and one of them requires the repository's checks to pass;
-[the `shared-files` skill](../.agents/skills/shared-files/SKILL.md#branch-rulesets) gives both. Auto-merge then merges a
+[the `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md#branch-rulesets) gives both. Auto-merge then merges a
 ready pull request once they pass. On a draft pull request, the `test` check reports under a different name, so a draft
 can never satisfy the rule.
 
 The administrator role can bypass the required checks, and the direct route to `main` relies on that. GitHub admits a
 write deploy key by the same bypass. So only the local push hook judges a push to `main` from either.
-[The `shared-files` skill](../.agents/skills/shared-files/SKILL.md#administrator-bypass) says who may hold that role. A ruleset's file or a workflow's
+[The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md#administrator-bypass) says who may hold that role. A ruleset's file or a workflow's
 configuration does not show GitHub's live settings, or who holds the role. Only a read of the repository's
 settings on GitHub shows that.
 
@@ -174,7 +174,7 @@ goes in at the cheapest layer that would have caught it. A sentence comes first,
 show the failure. A guard comes only when the failure recurs despite the sentence. It comes at once when the bad state
 would be silent, misleading, security-sensitive or hard to reverse. The change that adds a guard names a recovery
 route that destroys nothing. The guard replaces any stale guidance rather than becoming a second authority.
-[The `resume` skill](../.agents/skills/resume/SKILL.md#4-plan) states the bar machinery must clear, as its machinery rule
+[The `resume` skill](../src/.agents/skills/resume/SKILL.md#4-plan) states the bar machinery must clear, as its machinery rule
 under "4. Plan".
 
 ## Where the rules live
@@ -183,16 +183,16 @@ under "4. Plan".
   highest-consequence surfaces.
 - [`AGENTS.md`](../AGENTS.md#publication-and-machinery) under "Publication and machinery": the direct route and the
   preference for a sentence over a hook.
-- [The `resume` skill](../.agents/skills/resume/SKILL.md#4-plan) under "4. Plan": the machinery rule, which says how
+- [The `resume` skill](../src/.agents/skills/resume/SKILL.md#4-plan) under "4. Plan": the machinery rule, which says how
   machinery enters, grows and leaves, and the tooling size report given only when the owner asks.
 - The head of `scripts/lib/unsafe-git.mjs`: every command form the git guard refuses, and what it does not model.
 - `.claude/settings.json`, `.codex/hooks.json` and `.agents/plugins/fabraik-guard/hooks.json`: which hook runs on
   which event.
-- [The git hooks manual](../.githooks/README.md): what the commit, merge and push hooks enforce, and what the main gate
+- [The git hooks manual](../src/.githooks/README.md): what the commit, merge and push hooks enforce, and what the main gate
   may rely on.
-- [The `closeout` skill](../.agents/skills/closeout/SKILL.md): the cleanup command, its activation checks and the two
+- [The `closeout` skill](../src/.agents/skills/closeout/SKILL.md): the cleanup command, its activation checks and the two
   verified branch exceptions.
-- [The `shared-files` skill](../.agents/skills/shared-files/SKILL.md#canonical-recording): recording a shared file and
+- [The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md#canonical-recording): recording a shared file and
   recovering from a refused recording.
 
 ## Failure modes

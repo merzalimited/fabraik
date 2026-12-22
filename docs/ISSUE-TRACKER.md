@@ -21,7 +21,7 @@ onto it.
   labels that fit. The kind labels are GitHub's default label names, with `task` and `epic` added because the
   defaults have neither; a repository creates those two labels once. The one other label a skill relies on is
   `show-me-first`, which the owner sets on a card to hold it for a look before it merges, and removes to let a Herdr job
-  merge it, as [merge-on-evidence](../.agents/skills/resume/references/merge-on-evidence.md) says; a repository creates it once, with
+  merge it, as [merge-on-evidence](../src/.agents/skills/resume/references/merge-on-evidence.md) says; a repository creates it once, with
   `gh label create show-me-first`.
 - A repository owned by an organisation may record kind as a native issue type by exporting `KIND_TYPES` from
   `scripts/lib/board-config.mjs`, as [the install guide](INSTALL.md#record-kind-as-a-native-issue-type) says. An issue
@@ -38,12 +38,12 @@ Publish issue text only after the owner approves its exact sanitized wording.
 
 ## Further exceptions to the to-tickets approval gate
 
-A proposal the weekly retro files under [WEEKLY-RETRO.md](WEEKLY-RETRO.md). It skips the step 4 approval
+A proposal the weekly retro files under [WEEKLY-RETRO.md](../src/docs/WEEKLY-RETRO.md). It skips the step 4 approval
 gate because a proposal is never agreed work: the owner picks it at work-pick or closes it as not planned.
 
 ## Weekly retro
 
-The retro entry, which [WEEKLY-RETRO.md](WEEKLY-RETRO.md) reads before it files anything:
+The retro entry, which [WEEKLY-RETRO.md](../src/docs/WEEKLY-RETRO.md) reads before it files anything:
 
 - **Labels.** Exactly one kind label. A proposal whose chosen fix is a sentence in a document, or removes, shrinks
   or consolidates document text alone, takes the docs kind label. Every other proposal takes the task kind label,

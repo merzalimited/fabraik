@@ -26,7 +26,7 @@ main. It requires one verified merged pull request whose delivered head matches 
 closing the card. It checks published receipts before removing the worktree. A forced removal requires a readable
 Linux mount table, no live holder, no mount, no other registered worktree at or below the target and no unsafe
 ignored link. It rechecks the exact target and HEAD before removal. Unavailable or changed proof keeps the
-targets. Where Herdr proof applies, see [the verified wake](../skills/resume/references/herdr-lead.md#a-merged-job)
+targets. Where Herdr proof applies, see [the verified wake](../../src/.agents/skills/resume/references/herdr-lead.md#a-merged-job)
 for the shared checkpoint and the additional requirements on native retirement.
 This approval covers only the exact worktree removal described here.
 

@@ -170,7 +170,7 @@ contradicts the rule it summarizes. The `Migration` bullet states only what this
 update from the previous release and gives the bare URL of [the update guide](INSTALL-UPDATE.md) or the earlier
 release's notes for the rest, so the reviewer checks the delta, never a restated recipe. Findings settle under the **Finding bar**,
 **Repair** and **Repair stop** bullets of
-[the review reference](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review).
+[the review reference](../src/.agents/skills/resume/references/review-and-push.md#6-verify-and-review).
 
 A release's notes always merge through a pull request, whatever the direct-route gate admits, and that pull request
 merges like any other. The release commit is the commit on `main` that contains the notes and passes the manual

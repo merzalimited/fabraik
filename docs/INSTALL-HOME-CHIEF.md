@@ -53,18 +53,18 @@ Three workflow rules set these boundaries, and the charter repeats them so Chief
   [the owner gates](../AGENTS.md#owner-gates) say. Moving a card to `Ready` can start a job, so Chief warns you before
   it moves one.
 - A job acts on a message only from the session that started it or took it over, as **Coordinated sessions** in
-  [the `resume` skill](../.agents/skills/resume/SKILL.md#5-build) says. A message Chief sends is not your answer, and
+  [the `resume` skill](../src/.agents/skills/resume/SKILL.md#5-build) says. A message Chief sends is not your answer, and
   a job held by `show-me-first` is released only by your own word to the Coordinator, as
-  [the owner answer reference](../.agents/skills/resume/references/owner-answer.md#a-herdr-job) says.
+  [the owner answer reference](../src/.agents/skills/resume/references/owner-answer.md#a-herdr-job) says.
 - Each owner decision has one menu, the job's own, as
-  [the Herdr job reference](../.agents/skills/resume/references/herdr-job.md#owner-questions) says. Chief explains a
+  [the Herdr job reference](../src/.agents/skills/resume/references/herdr-job.md#owner-questions) says. Chief explains a
   waiting question, and you answer an ordinary one in that job's menu or in the Queue Inbox.
 
 ## Overnight delegation
 
 By default every question a job asks waits for you, so the queue stalls until morning. You can instead open a window in
 which Chief answers bounded engineering checkpoints headed `B plan`, `B repair`, `B test list`, `B doc align` or
-`B scope`, or the `B extra pass` template, while every other question stays yours, as [the owner answer reference](../.agents/skills/resume/references/owner-answer.md#chief-delegation)
+`B scope`, or the `B extra pass` template, while every other question stays yours, as [the owner answer reference](../src/.agents/skills/resume/references/owner-answer.md#chief-delegation)
 says. Every Class-A question, as that reference defines it, is never delegated. It works only on Linux: elsewhere it refuses to turn on and nothing changes.
 
 1. Turn it on. Tell the Coordinator in your own words which tab is Chief and when the window ends, at most 24 hours
@@ -153,5 +153,5 @@ base's pages are evidence and personal memory, never workflow law: a workflow ru
 
 - [Install a home repository](INSTALL-WORKFLOW.md#install-a-home-repository) sets up the home Chief advises.
 - [Install the queue panel](INSTALL-QUEUE-PANEL.md) adds the Queue Inbox, where you answer a waiting job.
-- [The Herdr job reference](../.agents/skills/resume/references/herdr-job.md#owner-questions) says how a job asks you
+- [The Herdr job reference](../src/.agents/skills/resume/references/herdr-job.md#owner-questions) says how a job asks you
   a question.

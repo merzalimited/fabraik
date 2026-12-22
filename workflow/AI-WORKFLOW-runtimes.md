@@ -65,7 +65,7 @@ The seat files under `.claude/agents/` and `.codex/agents/` carry the same chart
 
 Codex launches named review seats in a read-only session. Its specialist route uses a matching read-only
 parent or a read-only launcher, with a frozen tracker snapshot and a writer outside that boundary.
-[The Codex reference](../.agents/skills/resume/references/codex.md#4-plan) owns dispatch and result handling.
+[The Codex reference](../src/.agents/skills/resume/references/codex.md#4-plan) owns dispatch and result handling.
 
 The safety hooks exist as twins, one set registered by each runtime's file.
 [Enforcement and instruction](AI-WORKFLOW-enforcement.md#runtime-hooks) says which hook runs on which event. It also
@@ -88,7 +88,7 @@ The app shares configuration with the command-line interface (CLI) and editor ex
 [OpenAI's app configuration](https://learn.chatgpt.com/docs/developer-settings#agent-configuration) explains.
 [Configuration precedence](https://learn.chatgpt.com/docs/config-file/config-basic#configuration-precedence) lets CLI overrides and nearer project configuration take priority.
 Untrusted projects skip project configuration, and owners can edit this file.
-[Shared ownership and runtime selection](../.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements)
+[Shared ownership and runtime selection](../src/.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements)
 explains the shared-file boundary; this project configuration remains owner-controlled.
 
 The threshold is a trigger, not a hard request cap or a guaranteed overshoot bound.
@@ -97,7 +97,7 @@ Configuration alone proves neither a native compaction nor retained job state or
 
 ### Vendored skills and libraries
 
-[Vendored skills and libraries](../.agents/skills/shared-files/SKILL.md#vendored-skills-and-libraries)
+[Vendored skills and libraries](../src/.agents/skills/shared-files/SKILL.md#vendored-skills-and-libraries)
 records the upstream pins, licences and copy rules.
 
 ### How shared files travel
@@ -145,7 +145,7 @@ A working setup has three layers, and each has one owner.
 The settings file is JSON, and the repository owns it. An update reads it and never writes it. Its `version` is `1`,
 and the settings check refuses any key it does not know. Its keys matter here because they decide which shared files
 the repository carries and which optional owner modes it turns on.
-[The `shared-files` skill](../.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements) owns the
+[The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements) owns the
 keys and how a later release update changes them.
 
 Cross-family review is where the layers meet. A review by the other model family sends that family's provider the code,
@@ -169,7 +169,7 @@ or a path does not establish ownership. The cleanup helper checks that a removal
 
 The helper removes only the local branch, and the delivery command `gh pr merge --auto --squash --delete-branch`
 removes the remote one. Given `--pr` with the pull request's address, the helper may delete the exact verified merged
-head after git refuses it as not fully merged. [The `closeout` skill](../.agents/skills/closeout/SKILL.md) owns that
+head after git refuses it as not fully merged. [The `closeout` skill](../src/.agents/skills/closeout/SKILL.md) owns that
 proof, its rechecks and the separate backup exception.
 
 Every other command follows Claude Code's runtime mode and permissions, a person's own settings included. That holds
@@ -188,12 +188,12 @@ The Bash guard looks for the literal `fabraik-app-run` stem in a submitted comma
 wrappers, substitutions and access outside the command can evade that check. Where both connection records are gone and
 git proves them absent, the guard judges later commands as ordinary ones. The guard refuses direct removal of the
 records while the connection is bound or unavailable. It is a safeguard for direct commands, not a security boundary.
-[The run reference](../.agents/skills/resume/references/runs.md#native-codex-app-run) owns the native pre-approved steps.
+[The run reference](../src/.agents/skills/resume/references/runs.md#native-codex-app-run) owns the native pre-approved steps.
 Claude Code retains its own routes.
 
 ### Native phone notifications
 
-[Native notification capability](../.agents/skills/resume/references/runs.md#native-notification-capability)
+[Native notification capability](../src/.agents/skills/resume/references/runs.md#native-notification-capability)
 covers supported routes, official sources and how to verify phone delivery.
 
 ### On native Windows
@@ -228,7 +228,7 @@ in openai/codex.
 | `command` | macOS and Linux, and Windows for a handler without `commandWindows` |
 | Any other fingerprinted setting, a moved handler or a handler inserted ahead of it | Every platform |
 
-[The `resume` skill](../.agents/skills/resume/SKILL.md#before-intake), under "Before intake", says how the owner trusts
+[The `resume` skill](../src/.agents/skills/resume/SKILL.md#before-intake), under "Before intake", says how the owner trusts
 a hook again on each affected platform.
 
 ### In a cloud session
@@ -299,7 +299,7 @@ readiness or merge.
 | Provenance and reviewed commit | Named in the body on a `Reviewed commit:` line, once a review has covered every commit | Origin, the exact job branch and its open state verified in the delivery context. The reviewed commit is checked against the fetched head, and checked again after a context change |
 
 A card whose local session parks or ends before the draft opens keeps its claim. The next session offers its delivery
-first. [The cloud build reference](../.agents/skills/resume/references/cloud-build.md#the-route) owns every step, the
+first. [The cloud build reference](../src/.agents/skills/resume/references/cloud-build.md#the-route) owns every step, the
 cloud session control and the release of a cloud claim.
 
 ## Where the rules live
@@ -308,9 +308,9 @@ cloud session control and the release of a cloud claim.
   named runtimes' files are installed.
 - [`AGENTS.md`](../AGENTS.md#shared-workflow-adoption) under "Shared workflow adoption": what is shared, where it is
   authored, how it reaches a repository and what an adopter's copy may differ in.
-- [The `shared-files` skill](../.agents/skills/shared-files/SKILL.md): how shared files are kept and vendored copies
-  refreshed, [canonical recording](../.agents/skills/shared-files/SKILL.md#canonical-recording), and
-  [the settings file's keys](../.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements) with what
+- [The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md): how shared files are kept and vendored copies
+  refreshed, [canonical recording](../src/.agents/skills/shared-files/SKILL.md#canonical-recording), and
+  [the settings file's keys](../src/.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements) with what
   a repository needs.
 - The head of `scripts/factory-sync.mjs`: the `--write` and `--render` commands, their output and their exit codes.
 - The head of `scripts/lib/runtimes.mjs`: which shared path belongs to which runtime, and which paths the settings
@@ -319,15 +319,15 @@ cloud session control and the release of a cloud claim.
   the Windows form of each Codex hook command.
 - The head of `scripts/lib/codex-hooks-windows.test.mjs`: how each Windows form keeps a block a block.
 - [The testing strategy](../docs/TESTING-STRATEGY.md): which suites run on which platform.
-- [The `resume` skill](../.agents/skills/resume/SKILL.md#before-intake) under "Before intake": how a session checks
+- [The `resume` skill](../src/.agents/skills/resume/SKILL.md#before-intake) under "Before intake": how a session checks
   that its hooks run, and what the owner does when they do not.
-- [The `resume` skill](../.agents/skills/resume/SKILL.md#6-verify-and-review) under "6. Verify and review": how a
+- [The `resume` skill](../src/.agents/skills/resume/SKILL.md#6-verify-and-review) under "6. Verify and review": how a
   session reads the recorded cross-family yes, and what it asks where none is recorded.
-- [The cloud build reference](../.agents/skills/resume/references/cloud-build.md): which cards a cloud session builds
+- [The cloud build reference](../src/.agents/skills/resume/references/cloud-build.md): which cards a cloud session builds
   and how. It also says what a local session does at each end, and how a cloud claim is released.
-- [The run reference](../.agents/skills/resume/references/runs.md): native app runs and the notification capability
+- [The run reference](../src/.agents/skills/resume/references/runs.md): native app runs and the notification capability
   check.
-- [The `closeout` skill](../.agents/skills/closeout/SKILL.md): scratch provenance, the checked cleanup command and the
+- [The `closeout` skill](../src/.agents/skills/closeout/SKILL.md): scratch provenance, the checked cleanup command and the
   exact branch exceptions.
 
 ## Failure modes
@@ -338,10 +338,10 @@ cloud session control and the release of a cloud claim.
   launches hooks through `cmd.exe /C`, which cannot read these forms. The runtime reports a failed hook and the action
   goes ahead, as a failed hook does on macOS. The failure is visible, not blocking.
 - **A runtime has not trusted the hooks.** A hook file the runtime has not trusted does not run. A session checks for
-  this when it starts and tells the owner. [The `resume` skill](../.agents/skills/resume/SKILL.md#before-intake) owns
+  this when it starts and tells the owner. [The `resume` skill](../src/.agents/skills/resume/SKILL.md#before-intake) owns
   the check and the remedy.
 - **A file of a runtime the repository does not run is in the tree.** The contract test refuses it by path.
-  [The `shared-files` skill](../.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements) says how to
+  [The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements) says how to
   remove it or run that runtime instead.
 - **A session asks about cross-family review after the owner said yes.** The yes counts only as
   `"crossFamilyReview": true` in `.agents/factory-settings.json` on `main`. A yes in an earlier conversation, a home
@@ -354,7 +354,7 @@ cloud session control and the release of a cloud claim.
   merged-head exception without credentials or merge proof keeps the branch. An unsupported platform, unprovable process
   use or a running container bound to a parent of the job folder keeps the affected target. So does a failed Docker
   check. The session reports each kept target with its reason, and the workflow promises no platform a cleanup without help.
-  [The `closeout` skill](../.agents/skills/closeout/SKILL.md) owns the Docker Desktop handling and the host check.
+  [The `closeout` skill](../src/.agents/skills/closeout/SKILL.md) owns the Docker Desktop handling and the host check.
 - **A board script fails in a cloud session.** The proxy refuses GraphQL. A cloud session never runs the board
   scripts, and a local session moves the card.
 - **A cloud session cannot confirm its claim.** It builds nothing. A session may have released or withdrawn the claim
@@ -420,13 +420,13 @@ cloud session control and the release of a cloud claim.
 - `scripts/pre-approved-run.mjs` and `scripts/lib/pre-approved-run.mjs`: bind a managed Codex app chat, prepare
   its phase and check admission. A terminal `--pre-approved` invocation directs the owner to the Codex app.
 - Claude Code pre-approved runs use the desktop sidebar. The Herdr coordinator starts kept jobs in separate tabs.
-  [The pre-approved run reference](../.agents/skills/resume/references/pre-approved-run.md) describes the launch
-  routes. [The Herdr coordinator reference](../.agents/skills/resume/references/herdr-lead.md#coordinator) describes
+  [The pre-approved run reference](../src/.agents/skills/resume/references/pre-approved-run.md) describes the launch
+  routes. [The Herdr coordinator reference](../src/.agents/skills/resume/references/herdr-lead.md#coordinator) describes
   Herdr opens, recovery and delivery.
 - `scripts/lib/merge-evidence.mjs`: reads the `waitForOwner` level, a card's saved write-up and its `show-me-first` marker, and judges whether
   finished work merges on its evidence or waits for the owner, and whether a pre-approved run session may publish.
   The `--waits` mode of `scripts/board.mjs` prints its judgement.
-  [The merge-on-evidence reference](../.agents/skills/resume/references/merge-on-evidence.md) owns the level and the
+  [The merge-on-evidence reference](../src/.agents/skills/resume/references/merge-on-evidence.md) owns the level and the
   wait reasons.
 
 ## Where to go next
