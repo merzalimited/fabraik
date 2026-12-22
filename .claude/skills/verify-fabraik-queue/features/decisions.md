@@ -13,6 +13,8 @@ project's Coordinator line.
 - `decisions.deferral`: the pick that records the owner's approval of deferred findings, and its refusal.
 - `decisions.unrecordable`: an approving choice the queue cannot record, drawn off with its cause and never sent.
 - `decisions.in-review-merge`: an In review card's show-me-first merge item, answered at its job's waiting menu.
+- `decisions.in-review-no-menu`: an In review card's show-me-first merge item while no menu of its job waits, which
+  points to the Board.
 - `decisions.settings`: an opened dock row's "Project settings", which opens Settings for that project and which Close
   and Esc there return from.
 
@@ -139,6 +141,11 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     decision card and its screenshot show, and its footer reads "Answer this card at its waiting menu, where the job waits
     for your answer", with no Put aside. Capture as `<slice>-decisions-in-review-merge`. A missing merge item or a Put
     aside fails the proof.
+- In review merge with no menu (`decisions.in-review-no-menu`), on the Show me first scene with the phase after, the
+  marker on and no saved ask: select 951's merge. Its reason, decision card and screenshot show, and its footer's one
+  line reads "Turn Show me first off on the Board to let its job finish its merge.", with no answer box and no Put
+  aside. Capture as `<slice>-decisions-in-review-no-menu`. An answer box, a Put aside or another footer line fails the
+  proof.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
