@@ -49,8 +49,10 @@ repositories. All samples use starter standards, no user interface and empty sea
 Git-hook install proves the format pages and parser pins in its pushed suite. Both-runtime samples record `crossFamilyReview:true`; single-runtime samples omit
 it.
 
-The [repository samples](../scripts/integration/init-samples.test.mjs) and
-[runtime samples](../scripts/integration/init-runtime-samples.test.mjs) check selected files and excluded paths,
+The repository samples, [empty](../scripts/integration/init-sample-empty.test.mjs)
+and [existing-manual](../scripts/integration/init-sample-existing-manual.test.mjs), and the runtime samples,
+[claude-only](../scripts/integration/init-sample-claude-only.test.mjs), [codex-only](../scripts/integration/init-sample-codex-only.test.mjs)
+and [both-greptile](../scripts/integration/init-sample-both-greptile.test.mjs), check selected files and excluded paths,
 manifest integrity, exact customer-manual preservation and an unchanged repeated install. They also check isolation
 and refusal of corrupt settings without rewriting the target. Sweep-off samples carry no sweep check or sweep and
 triage manuals. No sample schedules or exercises documentation routines.
@@ -90,7 +92,8 @@ no live GitHub board, provider review or Greptile connection. Dependency install
 still needs access to the npm packages. The wire fixture resolves the generated package's declared dependency ranges
 at run time, independently of the source checkout's lockfile. Its dependency versions and outcome apply to that run.
 
-Each platform therefore constructs six fresh installations, plus the four upgraded installations of [the release upgrade
+Each platform therefore constructs seven fresh installations, the five samples, the second `empty` installation
+the `existing-manual` test contaminates for its isolation proof and the hook install, plus the four upgraded installations of [the release upgrade
 tests](#release-upgrades-from-real-tags). Linux executes seven full installed suites: the five dependency-free sample suites and two
 upgraded ones. macOS executes one, `both-greptile`; [the macOS coverage map](TESTING-STRATEGY.md#macos-installed-coverage)
 names what each omission leaves observed. The dependency-installed hook install runs no suite. Windows executes one full suite: dependency-free

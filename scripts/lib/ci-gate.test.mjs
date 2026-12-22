@@ -2114,20 +2114,14 @@ test('ANTI-REGRESSION: each Windows hook test runs once on native Windows, in th
 test('the Windows existing-manual sample hands its installed copy to the full child suite', async () => {
   const espree = await import('espree');
   /** @type {any} any because espree's typings do not describe the nodes this walk reads */
-  const program = espree.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../integration/init-samples.test.mjs'), 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' });
+  const program = espree.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../integration/init-sample-existing-manual.test.mjs'), 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' });
   const isCall = (node, callee) => node?.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === callee;
   const titled = (statement) => statement.type === 'ExpressionStatement' && isCall(statement.expression, 'test') && statement.expression.arguments[0]?.type === 'TemplateLiteral' && statement.expression.arguments[0].quasis[0].value.cooked.startsWith('installed factory: ');
-  const loops = program.body.filter((node) => node.type === 'ForOfStatement' && node.body.type === 'BlockStatement' && node.body.body.some(titled));
-  assert.equal(loops.length, 1, 'init-samples.test.mjs must hold one installed factory loop');
-  const [loop] = loops;
-  const { right } = loop;
-  /** @type {{ name: string }[] | null} */
-  let samples = null;
-  if (right.type === 'Identifier' && right.name === 'SAMPLES') samples = SAMPLES;
-  else if (right.type === 'CallExpression' && right.callee.type === 'MemberExpression' && !right.callee.computed && right.callee.object.type === 'Identifier' && right.callee.object.name === 'SAMPLES' && right.callee.property.name === 'slice' && right.arguments.length === 2 && right.arguments.every((arg) => arg.type === 'Literal' && typeof arg.value === 'number')) samples = SAMPLES.slice(right.arguments[0].value, right.arguments[1].value);
-  assert.ok(samples?.some((sample) => sample.name === 'existing-manual'), 'the installed factory loop must include existing-manual');
-  assert.equal(loop.body.body.length, 1, 'the installed factory loop body must hold only the test call');
-  const [statement] = loop.body.body;
+  const tests = program.body.filter(titled);
+  assert.equal(tests.length, 1, 'init-sample-existing-manual.test.mjs must hold one installed factory test');
+  const declaresName = (node) => node.type === 'VariableDeclaration' && node.kind === 'const' && node.declarations.some((declaration) => declaration.id.type === 'Identifier' && declaration.id.name === 'name' && declaration.init?.type === 'Literal' && declaration.init.value === 'existing-manual');
+  assert.ok(program.body.some(declaresName), 'init-sample-existing-manual.test.mjs must name its sample existing-manual');
+  const [statement] = tests;
   const callbackNode = statement.expression.arguments[1];
   assert.ok(titled(statement) && statement.expression.arguments.length === 2 && callbackNode.type === 'ArrowFunctionExpression' && callbackNode.async && callbackNode.body.type === 'BlockStatement', 'the installed factory test must be one plain test call with an async callback');
   const callback = callbackNode.body.body;

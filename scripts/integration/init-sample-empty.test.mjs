@@ -1,17 +1,10 @@
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { longRealpath } from '../lib/factory-sync.mjs';
-import { SAMPLES, assertHostileDrift, assertHostileLint, assertInstalledSuite, assertRepeatedInit, installSample, runSample, runSampleGit, sampleSandbox, seedInstalledHazards, snapshot } from './init-fixture.mjs';
+import { assertInstalledSuite, assertRepeatedInit, installSample, runSample, runSampleGit } from './init-fixture.mjs';
 
-const CLI = fileURLToPath(new URL('../fabraik.mjs', import.meta.url));
-const SENTINEL = 'CUSTOMER-ISOLATION-SENTINEL-45';
-let contaminated;
-const cleanups = [];
-after(() => { for (const cleanup of cleanups) cleanup(); });
+const name = 'empty';
 
 // Minimal named-seat relay and native index protocol, as in the review-pair command fixtures.
 const NATIVE_CODEX = String.raw`
@@ -137,62 +130,15 @@ function assertWindowsReviewPair(t, sample) {
   t.diagnostic('native Windows review pair: installed Codex launch and junction refusal passed');
 }
 
-for (const { name } of SAMPLES.slice(0, 2)) {
-  test(`installed factory: ${name}`, async (t) => {
-    // Keep the contaminated first sample alive until the fresh second sample observes isolation.
-    const sample = installSample(name === 'empty' ? { after: (cleanup) => cleanups.push(cleanup), diagnostic: (line) => t.diagnostic(line) } : t, name);
-    assertRepeatedInit(sample);
-    if (name === 'empty') {
-      const reviewPair = runSample(sample, process.execPath, ['scripts/review-pair.mjs']);
-      assert.equal(reviewPair.status, 2, reviewPair.diagnostic);
-      assert.match(reviewPair.stdout + reviewPair.stderr, /usage: node scripts\/review-pair\.mjs/);
-      if (process.platform === 'win32') assertWindowsReviewPair(t, sample);
-      const stockGuideRow = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
-      const index = readFileSync(join(sample.target, 'docs/README.md'), 'utf8');
-      assert.ok(!index.includes(stockGuideRow), 'fresh installation retained the stock workflow guide index row');
-      contaminated = sample;
-      writeFileSync(join(sample.target, SENTINEL), SENTINEL);
-      writeFileSync(join(sample.target, '.git', SENTINEL), SENTINEL);
-    }
-    if (name === 'existing-manual' && contaminated) {
-      assert.equal(readFileSync(join(contaminated.target, SENTINEL), 'utf8'), SENTINEL);
-      assert.equal(readFileSync(join(contaminated.target, '.git', SENTINEL), 'utf8'), SENTINEL);
-      assert.notEqual(sample.target, contaminated.target);
-      assert.equal(existsSync(join(sample.target, SENTINEL)), false);
-      assert.equal(existsSync(join(sample.target, '.git', SENTINEL)), false);
-    } else if (name === 'existing-manual') {
-      t.diagnostic('Cross-sample isolation needs both empty and existing-manual samples; this focused run checks existing-manual only.');
-    }
-    if (name === 'existing-manual') {
-      seedInstalledHazards(sample);
-      assertHostileLint(sample);
-      await assertHostileDrift(sample);
-    }
-    assertInstalledSuite(t, sample, name);
-    if (name === 'existing-manual') {
-      const settingsPath = join(sample.target, '.agents/factory-settings.json');
-      const settings = readFileSync(settingsPath);
-      writeFileSync(settingsPath, '{invalid JSON\n');
-      const corrupt = snapshot(sample.target);
-      const refused = runSample(sample, process.execPath, [CLI, 'init', '--target', sample.target, '--answers', sample.answersPath, '--yes'], { env: sample.initEnv });
-      assert.equal(refused.status, 1, refused.diagnostic);
-      assert.match(refused.stdout + refused.stderr, /factory-settings\.json: is not valid JSON/);
-      assert.deepEqual(snapshot(sample.target), corrupt);
-      writeFileSync(settingsPath, settings);
-    }
-  });
-}
-
-test("sample sandbox: a local push succeeds where the remote's object paths pass Windows' 260-character limit", (t) => {
-  // Git works under the long form of a short-named temporary folder, so the root is sized there: near 185 characters only the remote's loose-object paths pass 260, so the push meets the limit on the receiving side alone.
-  const longTemp = longRealpath(tmpdir());
-  const name = 'long-path'.padEnd(Math.max(9, 185 - longTemp.length - '/fabraik-installed--XXXXXX'.length), 'x');
-  const sample = sampleSandbox(t, name, { hostile: false, replies: undefined });
-  assert.ok(join(longRealpath(sample.remote), 'objects', 'tmp_objdir-incoming-XXXXXX', 'ab', 'x'.repeat(38)).length > 260, 'the remote path is too short to pass the limit');
-  assert.ok(join(longRealpath(sample.target), '.git', 'objects', 'ab', 'x'.repeat(38)).length < 260, "the sample's own object paths reach the limit");
-  writeFileSync(join(sample.target, 'pushed.txt'), 'pushed\n');
-  runSampleGit(sample, 'add', 'pushed.txt');
-  runSampleGit(sample, 'commit', '--quiet', '-m', 'Push past the path limit');
-  runSampleGit(sample, 'push', '--quiet', 'origin', 'HEAD:refs/heads/long-path');
-  assert.equal(runSampleGit(sample, '--git-dir', sample.remote, 'rev-parse', 'refs/heads/long-path'), runSampleGit(sample, 'rev-parse', 'HEAD'));
+test(`installed factory: ${name}`, async (t) => {
+  const sample = installSample(t, name);
+  assertRepeatedInit(sample);
+  const reviewPair = runSample(sample, process.execPath, ['scripts/review-pair.mjs']);
+  assert.equal(reviewPair.status, 2, reviewPair.diagnostic);
+  assert.match(reviewPair.stdout + reviewPair.stderr, /usage: node scripts\/review-pair\.mjs/);
+  if (process.platform === 'win32') assertWindowsReviewPair(t, sample);
+  const stockGuideRow = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
+  const index = readFileSync(join(sample.target, 'docs/README.md'), 'utf8');
+  assert.ok(!index.includes(stockGuideRow), 'fresh installation retained the stock workflow guide index row');
+  assertInstalledSuite(t, sample, name);
 });

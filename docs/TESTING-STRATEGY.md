@@ -332,8 +332,7 @@ source-specific run diagnostics and receipts establish observed results. Each sh
 `scripts/lib/test-file-timings.mjs`. A file the reporter identified from Node's events but for which it saw no
 whole-file completion prints `per-file duration unavailable: <path>`, never a blank. The reporter covers only the files
 it can identify from those events and never changes the exit status. A lane's slowest shard cannot finish faster than
-its slowest file, because a file is never split across shards: `init-runtime-samples.test.mjs` sets that floor for the
-Linux and macOS installed lanes, and `init-samples.test.mjs` for the Windows installed lane. Which runner each job uses,
+its slowest file, because a file is never split across shards, so each installed sample runs in a test file of its own. Which runner each job uses,
 and how the laptop, guest and Mac runners are operated, belong to [Local CI operations](LOCAL-CI.md#select-a-route). For
 the `resume` skill's deliver step, the required `test` check on `suites=full` therefore covers `npm run lint`, `npm run
 test:scripts` and `npm run test:installed` across their shards, and `npm run lint:site` unless `reach` reports
@@ -449,8 +448,9 @@ owed and names why, so a job's first review head runs `npm run test:scripts` its
 `releaseNotesExempt` rules above in force with their exact conditions: the direct route and routes `inert` and
 `release-notes` never carry, and a check those rules still owe there runs on every head.
 
-No path is ruled out for the script or documentation checks. `test:installed` constructs six fresh installations
-per platform: five sample installs, plus a separate Git-hook install with dependencies. It also upgrades four
+No path is ruled out for the script or documentation checks. `test:installed` constructs seven fresh installations
+per platform: five sample installs, a second `empty` install that the `existing-manual` test contaminates for its
+isolation proof, and a separate Git-hook install with dependencies. It also upgrades four
 installations from synthetic predecessors, as [the install evidence](INSTALL-EVIDENCE.md#release-upgrades-from-real-tags)
 describes. Real release and adopter replay is separate operator evidence. Linux runs all five dependency-free generated npm suites and two upgraded suites, and macOS runs the `both-greptile`
 suite only, naming each omission; the hook install runs no suite. The Herdr-enabled sample's full suite runs the "cap lock: " tests of
@@ -462,7 +462,7 @@ hook install. On Windows that install runs the profile-dependent tests of
 `workflow-contract.test.mjs` and `doc-lint-links.test.mjs` on their own, because the
 `existing-manual` suite has run the rest of the set. The installed suite runs two outer test files
 at a time, and so does the generated `test:scripts` command inside the Windows `existing-manual` suite; [Local CI operations](LOCAL-CI.md#resource-budget-and-shared-network) records the measurement behind that limit. All five Windows samples retain fresh init, settings and manifest
-witnesses and repeated-init refusal; the empty and existing-manual samples run the isolation proof. All samples validate the
+witnesses and repeated-init refusal; the existing-manual sample runs the isolation proof against an empty installation it contaminates itself. All samples validate the
 generated package command before any full-suite omission diagnostic. It adds no application-suite run.
 For `npm run lint`, a changed Markdown file, a
 `.codex/agents/` seat file, a file under `docs/`, `.github/` or `.agents/` outside `.agents/herdr/` that is not a shell script, PowerShell script, workflow file or actionlint's configuration file cannot affect it; a file under `src/` is an input exactly when the composed copy places it at a path the lint row names, as `src/scripts/` and `src/docs-site/` do; any other path the lint row does not name is not covered by this table and is settled by finding out, as the Receipt reuse rule says.
