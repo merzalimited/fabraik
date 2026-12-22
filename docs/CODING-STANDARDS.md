@@ -66,7 +66,7 @@ campaign. They supplement, and never reopen, the installed-copy, guard, test, re
 - **Design quality.** Choose the more robust, maintainable design for the work asked, never a weaker one because it
   is quicker to build; this governs product design, and Test economics bounds test tooling. Robust means the fewest
   failure modes for the outcome asked: delegating to a native non-force primitive, or cutting optional machinery under
-  the **Repair stop** in `resume`'s review routes reference, is never the weaker design. New destructive
+  the **Repair stop** in `resume`'s repair stop reference, is never the weaker design. New destructive
   automation follows the rule of that name in `resume`'s plan review reference.
 - **Test economics.** Where a test goes and its cost tier, in-process or wire proof, including when a test file is
   split by responsibility at birth or a new test goes to a focused sibling file, is the `tdd` skill's "Test placement

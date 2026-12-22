@@ -214,7 +214,7 @@ The builder follows the handed-off mode and cannot reinterpret or downgrade it. 
 claims and classifications from the issue and final diff before reading the recorded selection. Only a mode below the
 subject floor or below the mode its tests' labels set, a claim the selection leaves out, or evidence short of what its
 mode requires is a finding; any other difference is none. The orchestrator resolves it with a new selection and fresh
-evidence, checked by a scoped repair pass that counts against the **Repair stop** in `resume`'s review routes reference;
+evidence, checked by a scoped repair pass that counts against the **Repair stop** in `resume`'s repair stop reference;
 reaching that stop never waives the evidence the mode requires.
 
 ## 5. Economics

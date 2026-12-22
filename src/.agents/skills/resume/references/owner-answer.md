@@ -48,7 +48,7 @@ card clears only by its removal, and a deferral, testing gaps and a settings cha
 Queue panel's switch or on the tracker, or tells the coordinator to, as [herdr-lead.md](herdr-lead.md) says under
 **Releasing a marked job**; the guard refuses a job's own plainly written attempt with `a Herdr job never clears the
 show-me-first marker: the owner removes it`. The owner's yes to the job's own native question naming the one pass the
-**Repair stop** in [review-routes.md](review-routes.md#repair-stop) asks for buys that pass alone. Once the marker is
+**Repair stop** in [repair-stop.md](repair-stop.md) asks for buys that pass alone. Once the marker is
 gone every later repair merges when its checks and review are clear, with no further question until the **Repair stop**
 asks one, and adding it again holds again; a deferral, testing gaps or a settings change asks again where its approval does not cover
 the head.
@@ -190,7 +190,7 @@ charter, the rationale it gives, the morning digest and every guarded Class-A ac
   the answer starts `Chief answered a delegated Class-B checkpoint in Fabraik Queue:`. It answers that checkpoint only.
 - A question Chief refuses or whose answer is set aside stays with the owner. Chief does not retry it.
 - **`B extra pass`** is for one more converging pass past the cap of the **Repair stop** in
-  [review-routes.md](review-routes.md#repair-stop). It buys one pass in all for the job, once, and only while that rule
+  [repair-stop.md](repair-stop.md). It buys one pass in all for the job, once, and only while that rule
   allows it. A second is refused with `the job's one extra pass is spent`. It is not counted in the cap
   below.
 - A non-converging review spiral is never a Chief checkpoint: the job recommends to the owner, as the **Repair stop**

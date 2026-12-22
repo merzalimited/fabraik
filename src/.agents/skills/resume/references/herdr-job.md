@@ -148,7 +148,7 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
 - **1 means refusal or a stopped outcome.** Read the reason. For an evicted, failed or closed entry, confirm the
   outcome against GitHub's queue and pull request timeline. For a replacement, hold and report the mismatch.
   Retry only after resolving the old entry and its cause and settling fresh review, counted as the **Repair stop**
-  in [review-routes.md](review-routes.md#repair-stop) says, and checks. Queue commands do not resubmit. A refused submit
+  in [repair-stop.md](repair-stop.md) says, and checks. Queue commands do not resubmit. A refused submit
   ends the attempt: hold and report.
 - **Withdraw before a planned hold.** When the owner marks a queued card, or tells you to, and before any edit to a queued pull request's body, first verify and withdraw its
   recorded entry with `node scripts/merge-watch.mjs --queue-withdraw <number> <old-head> <entry-id>`. Wait for
@@ -168,7 +168,7 @@ past Tier 2 that he has not approved.
 Besides those, only a failed or missing required check and a missing screenshot hold it, and a declared check under [Run before merge](merge-on-evidence.md#run-before-merge). No review
 tier, `waitForOwner` level or other wait reason of [merge-on-evidence.md](merge-on-evidence.md) holds it, and
 a repair after a first head starts no question until the **Repair stop** in
-[review-routes.md](review-routes.md#repair-stop) asks one. `node scripts/board.mjs --waits <card> --herdr` prints
+[repair-stop.md](repair-stop.md) asks one. `node scripts/board.mjs --waits <card> --herdr` prints
 the ordinary verdict.
 
 1. **Review, then reserve.** Rebase onto fetched `main` before dispatching the review. Reserve as [Deliver](deliver-reserve.md) says, a pull request only on a `reserved` [verdict](#choose-the-delivery-route),
@@ -187,7 +187,7 @@ the ordinary verdict.
    unchanged, the review folder and any `Review carried from:` line stay as they are. Any other final rebase is a
    setback: the job releases as [Deliver](deliver-reserve.md) says under **Release while waiting**, at a conflict stop
    before settling it, then, without the reservation, settles the rebase and its convergence checks,
-   reviews the rebased head, counted as the **Repair stop** in [review-routes.md](review-routes.md#repair-stop) says, and reserves again. Where the add-on needs an attempt on an unsettled head, after this setback or a repair after any other, the job gets it before it reserves: a job
+   reviews the rebased head, counted as the **Repair stop** in [repair-stop.md](repair-stop.md) says, and reserves again. Where the add-on needs an attempt on an unsettled head, after this setback or a repair after any other, the job gets it before it reserves: a job
    that has not armed since it last held pushes the head, updates
    its draft's body and screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says and takes step 2 there,
    all outside the reservation; a Claude Code job that armed since it last held takes the **Push-only turn** in [deliver-reserve.md](deliver-reserve.md)
@@ -214,7 +214,7 @@ fallback](review-routes.md#owner-approved-primary-fallback), which also governs 
 `check`. The job continues through the steps above and does not move the card to `Awaiting push`.
 
 **A deferral or a settings change.** On the pull request route, a true finding the **Repair stop** in
-[review-routes.md](review-routes.md#repair-stop) lets the owner defer, the testing gaps of a review that defers
+[repair-stop.md](repair-stop.md) lets the owner defer, the testing gaps of a review that defers
 nothing, or a settings change past Tier 2, needs his approving pick, as [A Herdr job](owner-answer.md#a-herdr-job)
 gives. The job holds no reservation while it waits. The direct route covers none of them, since each approval is a
 status on a pushed commit. Every Herdr merge of a body that defers nothing needs its raw `Review:`, `Failed:` and
