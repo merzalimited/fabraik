@@ -2627,3 +2627,46 @@ test("assertInstalledSuite gives a child suite with no limit of its own a limit 
   const seconds = Number(limited[limited.indexOf('--timeout') + 1]);
   assert.ok(seconds * 1000 > 0 && seconds * 1000 < (process.platform === 'win32' ? 30 : 20) * 60_000, `limit ${seconds}s must sit below the lane's job limit`);
 });
+
+test("assertInstalledSuite places the child suite's run folder beside a parent run folder, not inside it", (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'installed-suite-run-folder-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  writeFileSync(join(base, 'package.json'), JSON.stringify({
+    scripts: { 'test:scripts': 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"' },
+  }));
+  /** @type {Array<{ command: string, args: string[], env: Record<string, string | undefined> }>} */
+  const calls = [];
+  const realSpawnSync = childProcess.spawnSync;
+  childProcess.spawnSync = /** @type {typeof realSpawnSync} */ (/** @type {unknown} */ ((command, args, options) => {
+    calls.push({ command, args, env: options.env });
+    return {
+      status: 0, signal: null, stderr: '',
+      stdout: 'TAP version 13\n# Subtest: stub\nok 1 - stub\n  ---\n  duration_ms: 1\n  ...\n1..1\n# tests 1\n# pass 1\n# fail 0\n# skipped 0\n',
+    };
+  }));
+  syncBuiltinESMExports();
+  /** @param {string} temporary */
+  const childTemporaryFolders = (temporary) => {
+    calls.length = 0;
+    const observer = { diagnostic(message) { t.diagnostic(message); } };
+    assertInstalledSuite(observer, { target: base, env: { TMPDIR: temporary, TMP: temporary, TEMP: temporary } }, 'existing-manual', 'win32');
+    const limited = calls.find((call) => call.args.includes('--timeout'));
+    assert.ok(limited, `the child suite must run under a limit: ${JSON.stringify(calls)}`);
+    return { TMPDIR: limited.env.TMPDIR, TMP: limited.env.TMP, TEMP: limited.env.TEMP };
+  };
+  try {
+    const runFolder = join(base, 'fabraik-run-0123456789ab-AbCdEf');
+    const beside = childTemporaryFolders(runFolder);
+    for (const name of ['TMPDIR', 'TMP', 'TEMP']) {
+      assert.equal(beside[name], base, `${name} must be the parent of the run folder ${runFolder}; received ${JSON.stringify(beside)}`);
+    }
+    const plain = join(base, 'plain-temp');
+    const unchanged = childTemporaryFolders(plain);
+    for (const name of ['TMPDIR', 'TMP', 'TEMP']) {
+      assert.equal(unchanged[name], plain, `${name} must pass a plain temporary folder on unchanged; received ${JSON.stringify(unchanged)}`);
+    }
+  } finally {
+    childProcess.spawnSync = realSpawnSync;
+    syncBuiltinESMExports();
+  }
+});
