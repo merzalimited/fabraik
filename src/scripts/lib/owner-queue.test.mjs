@@ -1614,6 +1614,86 @@ test('ANTI-REGRESSION: a merge card carrying show-me-first waits naming it, and 
   });
 });
 
+// An In review card's queue: the model's card 7 sits in In review carrying show-me-first with its saved write-up naming
+// H7 as the reviewed commit, and card 10, the same without the label. `pulls` answers the open pull request read of a
+// branch by its own nodes, and no pull request for a branch it does not hold.
+const H10 = 'a'.repeat(40);
+const pullOf = (number, head, over = {}) => ({
+  number: 700 + number, url: `https://github.com/${BOARD_SLUG}/pull/${700 + number}`, body: '', state: 'OPEN', headRefName: `job/${number}`,
+  headRefOid: head, baseRefName: 'main', isCrossRepository: false, headRepository: { id: 'R_act' }, isInMergeQueue: false, autoMergeRequest: null, ...over,
+});
+const inReviewModel = ({ reviewed = H7, comments = /** @type {ModelComment[]} */ ([]) } = {}) => {
+  const model = actModel();
+  const claim = (number, id) => comment(number, id, 'Claim: machine-a, Claude Code, 2026-11-02T09:00Z');
+  model.heads[10] = H10;
+  model.cards[7] = { title: 'A draft in review', status: 'In review', body: 'Scope of card 7.', labels: ['show-me-first'],
+    comments: [claim(7, 3007), ...comments] };
+  model.cards[10] = { title: 'An unmarked draft in review', status: 'In review', body: 'Scope of card 10.', comments: [claim(10, 3010)] };
+  model.files[join(reviewFolder(7, H7), 'body.md')] = writeUp('Card 7 ships the panel.', `Before and after.\n\nReviewed commit: ${reviewed}`);
+  model.files[join(reviewFolder(10, H10), 'body.md')] = writeUp('Card 10 ships the panel.', `Before and after.\n\nReviewed commit: ${H10}`);
+  model.files[join(reviewFolder(10, H10), 'screenshot-1.png')] = '';
+  return model;
+};
+const inReviewExec = (model, pulls) => {
+  const { exec, writes } = actExec(model);
+  const executor = (args) => {
+    if (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=') && /\bpullRequests\(/.test(arg))) {
+      const nodes = pulls[args.find((arg) => arg.startsWith('branch='))?.slice('branch='.length)] ?? [];
+      return JSON.stringify({ data: { repository: { id: 'R_act', pullRequests: { totalCount: nodes.length, nodes } } } });
+    }
+    return exec(args);
+  };
+  return { executor, writes };
+};
+const inReviewQueue = async (model, pulls) => ({
+  document: await collect({ ...modelReaders(model), hostname: HOST, executor: inReviewExec(model, pulls).executor, login: 'owner' }),
+});
+const bothPulls = { 'job/7': [pullOf(7, H7)], 'job/10': [pullOf(10, H10)] };
+
+// new behaviour: an In review card is a display-only merge item for a card carrying show-me-first whose one open pull
+// request and settled saved review both name the worktree head; park refuses it and the card without the marker has none.
+test('an In review card carrying show-me-first whose open pull request and settled review name its worktree head becomes a merge item that park refuses, and one without the marker none', async () => {
+  const model = inReviewModel();
+  const { document } = await inReviewQueue(model, bothPulls);
+
+  assert.deepEqual(shown(document.items).filter((item) => [7, 10].includes(item.card)), [
+    { card: 7, title: 'A draft in review', category: 'merge', column: 'In review', decisionCard: 'Card 7 ships the panel.',
+      screenshots: [join(reviewFolder(7, H7), 'screenshot-1.png')], reason: 'show-me-first', head: H7, identity: ids(7, H7, ['body.md', 'screenshot-1.png']) },
+  ]);
+
+  const { executor, writes } = inReviewExec(model, bothPulls);
+  const version = document.items.find((item) => item.card === 7)?.version;
+  await assert.rejects(async () => act({ ...modelReaders(model), executor, login: 'owner', output: { log: () => {}, error: () => {} },
+    card: 7, action: 'park', version }), /^Error: park does not answer card 7's merge item: answer in chat$/);
+  assert.deepEqual(writes, []);
+});
+
+// new behaviour: each fact that fails leaves a merge item naming it in place of the write-up, never a decision card.
+test('an In review show-me-first card is a missing merge item where its pull request is closed, its open pull request\'s head differs, or its saved review names another commit', async () => {
+  const rows = [
+    { label: 'its pull request is closed', model: inReviewModel(), pulls: { 'job/7': [] }, named: /open pull request/ },
+    { label: 'its open pull request\'s head differs', model: inReviewModel(), pulls: { 'job/7': [pullOf(7, 'd'.repeat(40))] }, named: /head/ },
+    { label: 'its saved review names another commit', model: inReviewModel({ reviewed: H8 }), pulls: { 'job/7': [pullOf(7, H7)] }, named: /review/i },
+  ];
+  const outcomes = [];
+  for (const { label, model, pulls } of rows) {
+    const item = (await inReviewQueue(model, pulls)).document.items.find((each) => each.card === 7);
+    outcomes.push({ label, category: item?.category, shows: item && 'decisionCard' in item, fact: item?.missing?.fact });
+  }
+  assert.deepEqual(outcomes.map(({ label, category, shows }) => ({ label, category, shows })), rows.map(({ label }) => ({ label, category: 'merge', shows: false })));
+  assert.deepEqual(outcomes.map(({ fact }, at) => typeof fact === 'string' && rows[at].named.test(fact)), rows.map(() => true));
+});
+
+// new behaviour: a `Needs owner:` comment keeps its precedence over the merge item, as it does for Awaiting push.
+test('an In review show-me-first card with a Needs owner comment shows its question', async () => {
+  const question = 'Needs owner: Pick the panel colours. Job: job/7 on machine-a.';
+  const model = inReviewModel({ comments: [comment(7, 3107, question)] });
+  const { document } = await inReviewQueue(model, bothPulls);
+
+  assert.deepEqual(shown(document.items).filter((item) => item.card === 7),
+    [{ card: 7, title: 'A draft in review', category: 'question', question, heldOn: 'machine-a' }]);
+});
+
 // new behaviour: a job whose head changes the settings file past Tier 2 against fetched main, with no owner approval at
 // that head, waits naming settings among the holds of every route, as show-me-first does; a Tier 2 tightening holds
 // nothing. Both jobs are real worktrees of one throwaway repository whose main waits only when needed and holds the
