@@ -59,7 +59,7 @@ claim under `docs/TESTING-STRATEGY.md` (the floor is set by security and privacy
 change shape; a known limit of an accident-catcher, as the first guarantee defines it, sets no floor), audit its observer, oracle, executed mutation under the `tdd` skill's "Discrimination proof", and focused evidence, then compare with what the
 body records. A mode below the subject floor or below the mode its tests' labels set, a claim the record leaves out or evidence short of what its mode
 requires is a blocking finding, never rewritten silently, and its repair is a pass under the **Repair stop** in
-`.agents/skills/resume/references/review-routes.md`; any other difference is no finding.
+`.agents/skills/resume/references/repair-stop.md`; any other difference is no finding.
 In an adopting repository's release update, a change inside the released shared files is no claim to classify:
 review it as `resume`'s **Release update in an adopting repository** under "6. Verify and review" says.
 
