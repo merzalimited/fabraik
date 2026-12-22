@@ -279,13 +279,13 @@ overlap.
 - **Visual direction.** For a mockup-led card or any change to how the interface looks, read
   [references/visual.md](references/visual.md) whole before writing the plan.
 - Every plan, the architect's and the session's own short plan alike, first considers doing less or a native feature,
-  then weighs a mechanism's recurring run time and upkeep against the failure it prevents, states that cost for any
-  new or extended test or tooling, and names existing machinery the change makes unnecessary. A plan that sets the
-  doing-less option aside quotes the card's words that require the extra it keeps, or asks the owner that trade-off
-  with the **Owner ask** below. The build-seat choice keeps its own rule: cost and latency break only
-  equal-reliability ties. Use `builder` for bounded substantive implementation, `builder-max` from the outset when
-  uncertainty or failure consequence warrants deeper reasoning, and `builder-lite` only for mechanical edits with
-  strong verification and no remaining judgment.
+  then weighs a mechanism's recurring run time and upkeep against the failure it prevents, states that cost for any new
+  or extended test or tooling, names each new test's file and cost tier as the `tdd` skill's "Test placement and cost"
+  says, and names existing machinery the change makes unnecessary. A plan that sets the doing-less option aside quotes
+  the card's words that require the extra it keeps, or asks the owner that trade-off with the **Owner ask** below. The
+  build-seat choice keeps its own rule: cost and latency break only equal-reliability ties. Use `builder` for bounded
+  substantive implementation, `builder-max` from the outset when uncertainty or failure consequence warrants deeper
+  reasoning, and `builder-lite` only for mechanical edits with strong verification and no remaining judgment.
 - Give the `architect` or `oracle` completed findings with `file:line` references and gaps or a bounded
   lookup. The seat dispatches its own `explorer` for the unresolved lookup and verifies the findings before
   judging. A Claude Code lookup names a distinct findings file such as `.claude/worklog/<branch>-discovery-<name>.md`.

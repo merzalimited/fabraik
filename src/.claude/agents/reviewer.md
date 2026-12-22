@@ -120,6 +120,17 @@ Lenses:
    its claim's proof rests on where that skill's "Throwaway proof" does not admit deleting it, because that would drop
    required evidence. A test helper, fixture or option the remaining assertions do not need is a `quality` finding, in
    a required test too; its fix inlines or deletes it.
+   Challenge every test the diff adds or extends across an expensive boundary: a subprocess it spawns, a repository or
+   database it creates or resets, or a browser session it opens. Check each such case against the `tdd` skill's "Test
+   placement and cost": verify that the case itself observes a distinct boundary risk that an in-process test of the
+   code that owns the rule, or a shared fixture that isolates it equally, would miss; a risk the plan or test names
+   but the case does not observe justifies nothing. A case that observes no such risk is avoidable cost and an
+   `evidence` finding, even where other cases justify the boundary itself: every later run of the suite pays it, which
+   meets the materiality bar of the **Finding bar**. Its fix deletes a case that guards nothing an existing test does
+   not, as "Earns its keep" says, moves the rest in-process or onto a shared fixture, and keeps the representative
+   wire set that section requires and any stronger evidence a protected invariant, a named anti-regression rule or a
+   local subject floor requires. A new test placed against that section's placement rule, appended to a file that
+   mixes unrelated responsibilities or already holds back its suite, is a `quality` finding on the same ground.
    Where a fix rests on a throwaway check, judge its admission, both receipts and its complete removal against that
    skill's "Throwaway proof"; the absent permanent test is a finding only where that section is not met.
 7. **Spec conformance**: does the diff deliver what the originating board issue asked, and only that? Read the
