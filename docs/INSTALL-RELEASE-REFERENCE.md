@@ -170,7 +170,7 @@ contradicts the rule it summarizes. The `Migration` bullet states only what this
 update from the previous release and gives the bare URL of [the update guide](INSTALL-UPDATE.md) or the earlier
 release's notes for the rest, so the reviewer checks the delta, never a restated recipe. Findings settle under the **Finding bar**,
 **Repair** and **Repair stop** bullets of
-[the review reference](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review).
+[the review reference](../src/.agents/skills/resume/references/review-and-push.md#6-verify-and-review).
 
 A release's notes always merge through a pull request, whatever the direct-route gate admits, and that pull request
 merges like any other. The release commit is the commit on `main` that contains the notes and passes the manual
@@ -249,7 +249,11 @@ request; never edit the asset or the release by hand to make a comparison pass.
    source's mode, and their bytes must match, except that for `AGENTS.md` only the shared region must match. A copy whose
    bytes, shared region or mode differ from its source refuses the build with a line naming both paths. A source whose
    mode differs from the manifest's, a source that is absent and a source or copy that is not a regular file refuse it
-   with a line naming that one path. An absent copy is not refused: the asset takes the file from its source. Its printed line
+   with a line naming that one path. An absent copy is not refused: the asset takes the file from its source. A current release commit
+   holds installed copies only of the ten files `scripts/gates/pointers.test.mjs` names. A contributor job's review
+   and delivery run under the Home's last approved release, as Architecture seams in [AGENTS.md](../AGENTS.md) says,
+   while the candidate itself is certified by the release candidate workflow on reviewed `main`, which step 5 of the
+   numbered notes procedure above runs against the release commit that step 1 here pins. Its printed line
    gives the file, the commit, the size, the digest, the decision count, the adoptable count and the required
    settings. The decision count must equal the entries of `decisions` in the notes' front matter, the adoptable
    count the entries of `adoptable`, and the settings must equal its `requiredSettings`. Fix a refusal through a pull request.

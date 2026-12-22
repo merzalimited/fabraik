@@ -9,7 +9,7 @@ This page holds the documentation's tokens and indexes the component patterns of
 ## Documentation identity
 
 These tokens define the documentation's identity, which [the repository documents site](DESIGN-SYSTEM-SITE.md#repository-documents-site)
-takes. The [documentation standard](DOCUMENTATION-STANDARD.md), with [its Fabraik addition](../.agents/DOCUMENTATION.md), owns content; these tokens and the site's patterns own its presentation.
+takes. The [documentation standard](../src/docs/DOCUMENTATION-STANDARD.md), with [its Fabraik addition](../.agents/DOCUMENTATION.md), owns content; these tokens and the site's patterns own its presentation.
 
 ### Tokens
 
@@ -81,4 +81,4 @@ Start at the page for the surface you change, and follow its links to any other 
 - [The brand rules](BRAND.md) own the logo and icon artwork and how to use it.
 - [Build and publish the docs site](HTML-RENDERING.md) says how to build, publish and recover the site.
 - [The documentation site](DOCS-SITE.md) explains which file owns each part of the site and what its tests prove.
-- [The documentation standard](DOCUMENTATION-STANDARD.md) says how the documents the site shows are written.
+- [The documentation standard](../src/docs/DOCUMENTATION-STANDARD.md) says how the documents the site shows are written.

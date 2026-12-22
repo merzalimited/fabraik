@@ -9,7 +9,7 @@ PR / Card: #951
 
 On card #951 the owner approved clearing the review part of the `check` hold for routine `code` tier work
 on the already-authorized dual-runtime route when the Claude Code primary reports a usage limit, a login failure or a
-service interruption and a fresh independent Codex primary completes the review of the frozen final tree. The `board waits` judgement requires a settled review and a valid [Codex primary fallback](../skills/resume/references/review-routes.md#codex-primary-fallback)
+service interruption and a fresh independent Codex primary completes the review of the frozen final tree. The `board waits` judgement requires a settled review and a valid [Codex primary fallback](../../src/.agents/skills/resume/references/review-routes.md#codex-primary-fallback)
 declaration. Before publication it reads the saved write-up. When judging an open pull request, it requires the same
 valid declaration in the saved write-up and the published body. The judgement checks the shape of this account-controlled
 declaration. The reviewer checks the underlying attempt and verdict. Sign-off, authorization, testing, required checks
@@ -60,7 +60,7 @@ Guard test:
 PR / Card: #1117
 
 On card #1117 the owner approved that, in a repository other than the canonical one, an upstream
-finding, which **Repair** in [the review reference](../skills/resume/references/review-and-push.md) defines, holds no
+finding, which **Repair** in [the review reference](../../src/.agents/skills/resume/references/review-and-push.md) defines, holds no
 merge once its card is on the canonical repository's board, where before it held `check` on every route as a true
 finding left unfixed. These loosen sentences, not a guard: no count of the review line includes that finding, and `board waits` reads the line as before. A finding whose file would harm the repository once merged, one in a shared file that
 differs from the release and one whose card is not on that board still hold as before.

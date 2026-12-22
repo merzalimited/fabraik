@@ -41,7 +41,7 @@ know, but the panel still running during the first upgrade does not.
 
 Run an update as its own job, on an update card picked like any other card. Publishing a release approves no update,
 and neither does the release lag that [the check](INSTALL-CHECK.md) reports. Start the job through
-[the `resume` skill](../.agents/skills/resume/SKILL.md#3-start-the-job), in a job worktree. `{{TARGET}}` is that
+[the `resume` skill](../src/.agents/skills/resume/SKILL.md#3-start-the-job), in a job worktree. `{{TARGET}}` is that
 worktree's root, and update refuses the canonical repository.
 
 Allow more than an hour. In one recorded run the update card took about 70 minutes, in one session that came close to
@@ -59,7 +59,7 @@ its context limit. Start the card in a fresh session.
 3. Read the notes of each release after the installed one, up to `{{TAG}}`, in
    `{{FABRAIK_DISTRIBUTION}}/docs/releases/`. Where any of them asks you to activate a bundled guard and
    capability, follow
-   [the bundled activation rule](../.agents/skills/shared-files/SKILL.md#guard-and-capability-activation) from this
+   [the bundled activation rule](../src/.agents/skills/shared-files/SKILL.md#guard-and-capability-activation) from this
    step on.
 4. Commit the installed baseline. Shared files, their modes, rendered seats and the manifest must match the trusted
    previous release, in both the current commit (`HEAD`) and the working tree. Committing a shared-file edit does
@@ -139,8 +139,8 @@ and the update failure appear separately.
 This section applies to a repository that runs Claude Code, after every update reaches its root checkout. A repository
 that runs only Codex skips it, since cleanup's automatic approval comes only from Claude Code's trusted root hook.
 
-Apply the reviewed update to the root, as [the bundled activation rule](../.agents/skills/shared-files/SKILL.md#guard-and-capability-activation) says.
-Then complete [cleanup activation in closeout step 5](../.agents/skills/closeout/SKILL.md) before relying on cleanup
+Apply the reviewed update to the root, as [the bundled activation rule](../src/.agents/skills/shared-files/SKILL.md#guard-and-capability-activation) says.
+Then complete [cleanup activation in closeout step 5](../src/.agents/skills/closeout/SKILL.md) before relying on cleanup
 grants.
 
 For rollback, keep the static cleanup allowance withdrawn and use ordinary reviewed cleanup until you observe a
@@ -197,9 +197,9 @@ cannot create or remove runtime or add-on files.
 Update prints its decisions, questions, results, refusals and answer errors on standard output; only a usage error goes
 to standard error. After exit 0, deliver the committed update with push authorisation and the
 evidence and review that
-[Release update in an adopting repository](../.agents/skills/resume/references/release-update.md)
+[Release update in an adopting repository](../src/.agents/skills/resume/references/release-update.md)
 gives.
-[Closeout](../.agents/skills/closeout/SKILL.md) follows the merge. Until that merge, the update exists only on the
+[Closeout](../src/.agents/skills/closeout/SKILL.md) follows the merge. Until that merge, the update exists only on the
 job's branch.
 
 A refusal for a missing baseline needs `--from`, as step 5 of [Run the update](#run-the-update) says. A fresh install
@@ -260,14 +260,14 @@ between yours and the new one when the list looks short.
 
 A refused update, a no-op and an update to the same release to change settings print no `adopt:` line. Quote the lines
 in the update pull request body as
-[Release update in an adopting repository](../.agents/skills/resume/references/release-update.md) says, even where the
+[Release update in an adopting repository](../src/.agents/skills/resume/references/release-update.md) says, even where the
 job's installed copy of that reference does not yet say so.
 
 Nothing is filed or applied for you. Each entry's `Applies where` sentence says whether it fits this repository. To
 adopt one, ask for a job, which applies it through its existing route: a pack through
 [Add packs to an existing install](INSTALL-SETUP.md#add-packs-to-an-existing-install), a setting through its
 activation route in [the settings reference](INSTALL-SETTINGS-REFERENCE.md), and a standards rule through the
-[`fabraik-setup` skill](../.agents/skills/fabraik-setup/SKILL.md), asking it to revise the confirmed text.
+[`fabraik-setup` skill](../src/.agents/skills/fabraik-setup/SKILL.md), asking it to revise the confirmed text.
 
 ## Settings chosen at install
 
@@ -297,7 +297,7 @@ Other project-file changes and GitHub settings follow by hand:
 
 - **A runtime.** Add or remove its hook folder, `.claude/hooks` or `.codex/hooks`, in the `lint` script of
   `package.json`. Run the update from a runtime the repository already runs. Before using a runtime the update turns
-  on, follow [the bundled activation rule](../.agents/skills/shared-files/SKILL.md#guard-and-capability-activation) and
+  on, follow [the bundled activation rule](../src/.agents/skills/shared-files/SKILL.md#guard-and-capability-activation) and
   [Set runtime permissions and trust](INSTALL-RUNTIME-TRUST.md). Turning one off removes its hooks and permission
   settings, so stop using it in the repository.
 - **The Greptile add-on turned on.** Connect the repository in Greptile's own dashboard first, as at install.

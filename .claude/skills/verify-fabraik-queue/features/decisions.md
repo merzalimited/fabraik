@@ -82,7 +82,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     then sleeps, so Herdr lists it as a session waiting on a question.
   - Save `$P/home/data/fabraik-asks/<terminal>/<32 hex>/ask.json` with `format` 1, its `id`, `terminal`, the sleeping
     script's `pid`, `card`, `worktree`, `repository`, `kind` `question`, `toolName` `AskUserQuestion`, `askedAt` and one question that
-    follows the deferral form in [the Herdr job reference](../../resume/references/herdr-job.md).
+    follows the deferral form in [the Herdr job reference](../../../../src/.agents/skills/resume/references/herdr-job.md).
   - Read the findings, the sentence on where to answer and the whole "Approval covers" line, uncut, and capture as
     `<slice>-decisions-question`. Press the approving choice: the card stays, its choices stay live, and the refusal
     reads "the approval was not recorded, so nothing was answered" with the cause. Capture as
@@ -93,7 +93,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   - An `answer.json` after the refused press, a logged value that differs from the line, or a line cut short fails the
     proof. The same press on a settings question is not driven here.
   - The same scene with a testing-gaps question (`decisions.testing-gaps`): its question follows the testing-gaps form
-    in [the owner-answer reference](../../resume/references/owner-answer.md) (the header `Testing gaps`, the options
+    in [the owner-answer reference](../../../../src/.agents/skills/resume/references/owner-answer.md) (the header `Testing gaps`, the options
     `Merge and accept these testing gaps` and `Park the card`, one `Failed:` and one `Untested:` line copied whole, and
     the last line "Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>."), and its
     stand-in fails the first `approve-deferral` and lets the next succeed. Read both disclosed lines and the whole

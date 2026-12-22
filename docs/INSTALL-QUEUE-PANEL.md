@@ -22,7 +22,7 @@ node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" herdr "{{TAG}}" --repository
 On success, it prints `herdr: installed the queue panel from release <tag> at <panel folder>; repositories <list>` and
 exits 0.
 
-The [`herdr-setup` skill](../.agents/skills/herdr-setup/SKILL.md) says when a machine runs the command. Its
+The [`herdr-setup` skill](../src/.agents/skills/herdr-setup/SKILL.md) says when a machine runs the command. Its
 `herdr-setup` command registers the repository with the panel, refreshes a panel on an older release to the release the
 repository records and opens the project's coordinator. For the
 derived Agents list on a machine with a registered panel, run the install command that opens this page with the selected verified
@@ -153,7 +153,7 @@ out each refusal names until the command runs as a first install, naming every r
 
 ## Next steps
 
-- [The `herdr-setup` skill](../.agents/skills/herdr-setup/SKILL.md) sets Herdr up on a machine, including the steps
+- [The `herdr-setup` skill](../src/.agents/skills/herdr-setup/SKILL.md) sets Herdr up on a machine, including the steps
   that run `herdr-setup` and `herdr-check`.
 - [Settings chosen at install](INSTALL-UPDATE.md#settings-chosen-at-install) turns the Herdr add-on on or off.
 - [Update to a named release](INSTALL-UPDATE.md) moves an installed repository to a release you name.

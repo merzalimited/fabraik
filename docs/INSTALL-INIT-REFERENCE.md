@@ -611,7 +611,7 @@ endings, legacy exports and executable configurations without executing them.
 
 Every install writes the documentation format.
 
-- **Shared file.** The [documentation standard](DOCUMENTATION-STANDARD.md), `docs/DOCUMENTATION-STANDARD.md`. A later
+- **Shared file.** The [documentation standard](../src/docs/DOCUMENTATION-STANDARD.md), `docs/DOCUMENTATION-STANDARD.md`. A later
   update keeps it current.
 - **The project's own files.** Three starter pages hold the format: docs/ARCHITECTURE.md, docs/TOURS.md and
   docs/DIAGRAMS.md. Init writes their rows of the document index with them. Once written, the pages belong to the
@@ -771,7 +771,7 @@ A board whose creation failed part way or went unconfirmed gets neither line; it
 - [Install the workflow](INSTALL-WORKFLOW.md#after-it-runs) lists the steps after init runs, among them turning on
   auto-merge. Its last step names the starter pages that check reports blank.
 - Once the `test` check has reported on the install pull request, run the
-  [`github-settings` skill](../.agents/skills/github-settings/SKILL.md) from the repository root. It reports each
+  [`github-settings` skill](../src/.agents/skills/github-settings/SKILL.md) from the repository root. It reports each
   GitHub setting Fabraik relies on as matching or not, with the recommended value and why, changes a merge setting only
   after your yes to that change and reads it back afterwards, and sends each branch ruleset change to the repository's
   Rulesets page for you to make.

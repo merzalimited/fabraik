@@ -258,7 +258,7 @@ jobs:
           node-version: '26.13.1'
       # Before composing, so the composer is proven on the checkout as committed.
       - if: env.TEST_SHARD == '1/2'
-        run: node --test scripts/gates/candidate.test.mjs
+        run: node --test scripts/gates/candidate.test.mjs scripts/gates/pointers.test.mjs
       - run: node scripts/gates/candidate.mjs here
       - run: npm ci
       - if: env.TEST_SHARD == '1/2'

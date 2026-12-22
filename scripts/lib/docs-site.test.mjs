@@ -1075,11 +1075,11 @@ test("site links a repository file or folder it does not render to its GitHub co
   const urls = ['../scripts/board.mjs#L1', '../scripts/', 'INSTALL-CHECK.md'];
   const github = 'https://github.com/merzalimited/fabraik';
   const commit = '0123456789abcdeffedcba98765432100f1e2d3c';
-  const atMain = [`${github}/blob/${commit}/scripts/board.mjs#L1`, `${github}/tree/${commit}/scripts`, 'INSTALL-CHECK.md'];
+  const atMain = [`${github}/blob/${commit}/src/scripts/board.mjs#L1`, `${github}/tree/${commit}/scripts`, 'INSTALL-CHECK.md'];
   assert.deepEqual(await remarkedTargets(BUILD_FACTS, urls), { links: atMain, definitions: atMain }, 'a main build links its commit');
 
   const releaseBuild = { commit: hex('1'), release: 'v0.13.0', latest: null, releases: RELEASES };
-  const atRelease = [`${github}/blob/v0.13.0/scripts/board.mjs#L1`, `${github}/tree/v0.13.0/scripts`, 'INSTALL-CHECK.md'];
+  const atRelease = [`${github}/blob/v0.13.0/src/scripts/board.mjs#L1`, `${github}/tree/v0.13.0/scripts`, 'INSTALL-CHECK.md'];
   assert.deepEqual(await remarkedTargets(releaseBuild, urls), { links: atRelease, definitions: atRelease }, 'a release build links its tag');
 });
 

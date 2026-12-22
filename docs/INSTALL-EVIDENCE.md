@@ -153,8 +153,9 @@ against the verified identity. Isolate Git and delivery state. Read each private
 repository and retain its proof, baseline references and recovery records in operator-controlled storage. Stop if a
 required baseline or proof is unavailable.
 
-Prepare an isolated public candidate with the reviewed tree, public manifest identity and matching origin. Run
-`node scripts/factory-sync.mjs --write`, commit with candidate release notes, and build the asset from that exact commit.
+Prepare an isolated public candidate with the reviewed tree, public manifest identity and matching origin. Stage the
+changed `src/` sources, run `node scripts/lib/factory-commit.mjs`, commit with candidate release notes, and build the
+asset from that exact commit.
 Record its tag, commit and digest. Locally tag that commit for fresh tagged init and serve those exact asset bytes through
 a public response double. Exercise fresh init, both copied adopter migrations and check. After a disposable commit,
 repeat the update at the same release. Compare receipts, affected files, modes, index and customer bytes. This proves
@@ -197,7 +198,7 @@ the draft and live replay after publication. Live adopter changes follow their o
 - `git lfs install` inside the repository conflicts with that hook and displaces Git LFS's other lock hooks too. The
   `git lfs update --force` it suggests overwrites `.githooks/pre-push` and removes every gate.
   `git lfs install --skip-repo` sets up Git LFS without writing repository hooks, so it leaves every gate in place. A
-  committed `.lfsconfig` chooses where objects and credential requests go; the [hooks README](../.githooks/README.md)
+  committed `.lfsconfig` chooses where objects and credential requests go; the [hooks README](../src/.githooks/README.md)
   has the rest.
 - `init` records no checkout commit. For a fresh install from a copy at a release tag, it records the release baseline only after it proves the copy equals that release.
   [The installed release baseline](INSTALL-CHECK.md#the-installed-release-baseline) says how check and update get one.

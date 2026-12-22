@@ -6,7 +6,7 @@ description: The card you copy before a big release to check that the docs site 
 
 Use this template before a big release. It checks that the docs site alone takes a newcomer from installing Fabraik to
 shipping a first card and updating. Copy the block into a new card and file it as
-[the to-tickets skill](../.agents/skills/to-tickets/SKILL.md) says. Before the card goes to Ready, replace every
+[the to-tickets skill](../src/.agents/skills/to-tickets/SKILL.md) says. Before the card goes to Ready, replace every
 placeholder:
 
 - `{{JOURNEY_REPOSITORY}}` with the throwaway repository's full name, such as `octocat/fabraik-journey-` followed

@@ -22,14 +22,6 @@ The command copies your working files to one temporary folder, composes the inst
 `scripts/gates/candidate.mjs`, installs the lockfile dependencies, then builds and serves the site from it. To check only that
 the site builds, run `npm run docs:build`. It works in a temporary copy the same way and keeps no output.
 
-To keep the built site in `docs-site/build/`, install the dependencies and build in your own checkout:
-
-```sh title="Terminal"
-npm ci --ignore-scripts
-npm ci --ignore-scripts --prefix docs-site
-npm --prefix docs-site run docs:build
-```
-
 A local build needs no GitHub account or credential. It reads no published release, so its pages name only the
 commit they were built from and link no release site or hosted page. To build with the release facts a published site
 shows, set `FABRAIK_DOCS_PUBLISHED` to a JSON list of release tags, as the publishing workflow does. With that set, a
@@ -40,7 +32,7 @@ without `FABRAIK_DOCS_PUBLISHED`.
 `docs:preview` serves on a free local port the system assigns once the build is done. When it is listening,
 it prints the address to open: `Serving <folder> at http://127.0.0.1:<port>/`. It does not rebuild; stop it and run it
 again after changing an input. Previews from different worktrees each get their own port and run side by side. So a job's plan
-[declares no exclusive resource](../.agents/skills/resume/references/pre-approved-run.md) for its preview. Ctrl+C stops
+[declares no exclusive resource](../src/.agents/skills/resume/references/pre-approved-run.md) for its preview. Ctrl+C stops
 the preview and removes its temporary folder. It takes no arguments and exits with status 2 when given one. Build uses installed packages and local
 files and reads nothing from GitHub. Installation obtains the pinned dependencies from the registry. These commands supply no hosting or remote publication.
 
@@ -170,7 +162,7 @@ observed result in the private hosting records.
 - [Manage the publishing credential](DOCS-CREDENTIAL.md) configures, replaces or revokes the token that publishes the
   site.
 - [The design system](DESIGN-SYSTEM.md) holds the tokens and component patterns the site uses.
-- [The documentation standard](DOCUMENTATION-STANDARD.md) says how the documents the site renders are written.
+- [The documentation standard](../src/docs/DOCUMENTATION-STANDARD.md) says how the documents the site renders are written.
 - [The Fabraik documentation addition](../.agents/DOCUMENTATION.md) adds this repository's writing and page rules.
 - [AGENTS.md](../AGENTS.md) owns the workflow rules.
 - [The repository profile's conventions](../.agents/REPOSITORY.md#conventions) describe visual verification.

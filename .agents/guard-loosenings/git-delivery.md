@@ -62,7 +62,7 @@ The guard judges plainly written calls from the account's one trust model: any p
 a label, so this stops a session clearing its own hold by accident or on text it merely read, not one that works
 around the guard. The `Reviewed commit:` line is written by the job itself: it binds the merge to the head the job names
 as reviewed. On card #1042 the owner approved that this is the head the review covered or the head a clean final rebase
-carried that review to, as [the merge route](../skills/resume/references/herdr-job.md#the-merge-route) defines it, with a
+carried that review to, as [the merge route](../../src/.agents/skills/resume/references/herdr-job.md#the-merge-route) defines it, with a
 `Review carried from:` line beside it naming the head the review covered. Only the review folders show the review
 covered that head, and only the job's own comparisons decide a carry: the guard reads neither that line nor those
 comparisons. The pinned merge's allow entry is the one L69 names.

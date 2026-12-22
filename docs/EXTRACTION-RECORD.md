@@ -39,7 +39,7 @@ For files Fabraik carries, the table gives the path in this repository. It descr
 | `scripts/lib/sweep-scope-live.test.mjs` (git history) | Fabraik's own counterpart. It pins Fabraik's may-edit and never-edit lists and skips where the sweep is off. The diagram cases stayed with the source repository. |
 | `scripts/lib/repo-invariants.test.mjs` | Fabraik's own counterpart. It carries the line-ending case without exceptions, the two `node_modules` ignore cases, the two source tests and the scan for names no shared file may carry. These tests run independently of the source repository's helper library. |
 | `package.json`, `package-lock.json`, `eslint.config.mjs`, `.gitignore`, `.gitattributes` | Fabraik's own counterparts. |
-| `stop`, `pre-commit`, `gates.test.mjs` | Stayed with the source repository to enforce and test the dashboard build. Fabraik carried the shared optional hooks and their tests. Fabraik supplies no turn-end gate. Its local commit gate records canonical fingerprints under [the sync instructions](../.agents/skills/shared-files/SKILL.md#canonical-recording). |
+| `stop`, `pre-commit`, `gates.test.mjs` | Stayed with the source repository to enforce and test the dashboard build. Fabraik carried the shared optional hooks and their tests. Fabraik supplies no turn-end gate. Its local commit gate records canonical fingerprints under [the sync instructions](../src/.agents/skills/shared-files/SKILL.md#canonical-recording). |
 | `scripts/gates/pre-push-main`, `.agents/lane-policy.json`, `scripts/lib/lane-fabraik.test.mjs` | Fabraik's own counterparts. The gate is the starter gate. The policy admits only settings saves and setting-only seat changes directly and names `docs/releases/` as release notes. The test pins Fabraik's routes and the retired hand lists. The three files stay outside the manifest and `src/` so a release update preserves the adopter's own gate and policy. |
 | `node-floor.mjs` | Stayed with the source repository. No shared file imports it, and none of the carried tests lists a directory recursively. Fabraik declares the same floor in `package.json`. |
 | `merge-generated.mjs`, the `merge.generated` driver and product-specific `.gitattributes` rules | Stayed with the source repository as dashboard build wiring. |
@@ -112,7 +112,7 @@ the rule and `close` when the extraction added it.
 ## Fabraik's profile at extraction
 
 - **Gates.** Fabraik has no turn-end gate. Its local commit gate records canonical fingerprints; [the sync
-  instructions](../.agents/skills/shared-files/SKILL.md#canonical-recording) own staging and recovery.
+  instructions](../src/.agents/skills/shared-files/SKILL.md#canonical-recording) own staging and recovery.
 - **Direct route to `main`.** Fabraik's gate admits only a settings save, a Tier 2 settings change or a
   setting-only seat change. Its classifier still judges documentation by path, whose admission is the `document` tier
   and reaches `main` through a pull request, and a setting-only seat change by changed lines.

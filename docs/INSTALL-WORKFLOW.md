@@ -185,12 +185,12 @@ The command prints these steps, in this order, then lists every optional feature
 ### Protect the branch and finish
 
 4. Only then set up the two branch rulesets and require `test`, as
-   [the `shared-files` skill](../.agents/skills/shared-files/SKILL.md) says under "What a repository needs".
-   [Branch rulesets](../.agents/skills/shared-files/SKILL.md#branch-rulesets) in that skill gives both as commands.
+   [the `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md) says under "What a repository needs".
+   [Branch rulesets](../src/.agents/skills/shared-files/SKILL.md#branch-rulesets) in that skill gives both as commands.
    Use the commands. GitHub's ruleset screens ask you to confirm access with a passkey or password. Their defaults also leave out
    "Require branches to be up to date before merging", which the first command sets.
 5. Turn on the repository's "Allow auto-merge" setting. Delivery outside a Herdr job queues GitHub auto-merge, and GitHub refuses that
-   while the setting is off. The [deliver step](../.agents/skills/resume/references/deliver.md) names the merge it
+   while the setting is off. The [deliver step](../src/.agents/skills/resume/references/deliver.md) names the merge it
    queues.
 6. Have each runtime trust the hooks.
 7. Create any missing GitHub issue-kind labels. By default these are `epic`, `enhancement`, `task`, `bug` and
@@ -353,14 +353,14 @@ file or git setting. Install the home exactly as sections 1 to 3 and
 2. After the install merges, add the file `home-projects.json` to the home's `.agents` folder. It holds one entry per project: its clone path, its
    GitHub repository, its board, and its `repositoryId`. Clone each project to `projects/<name>` under the home, with
    `<name>` made only of letters, digits, `.`, `_` and `-`. Run `node scripts/coordinator.mjs check-enrollment --project
-   <name>`, which prints the `repositoryId` to record and runs its `Card kinds` check, which passes valid kinds, fails naming the cause and warns where the entry's `cardKinds` is ignored. The project declares them in its own `.agents/card-kinds.json`, which Home reads from the clone's fetched `origin/main`; an entry's `cardKinds` (`labels` for the five card kinds and, for an organisation project using native issue types, `types`) is a fallback only, for a project whose fetched main holds no such file. [The `shared-files` skill](../.agents/skills/shared-files/SKILL.md) gives the
+   <name>`, which prints the `repositoryId` to record and runs its `Card kinds` check, which passes valid kinds, fails naming the cause and warns where the entry's `cardKinds` is ignored. The project declares them in its own `.agents/card-kinds.json`, which Home reads from the clone's fetched `origin/main`; an entry's `cardKinds` (`labels` for the five card kinds and, for an organisation project using native issue types, `types`) is a fallback only, for a project whose fetched main holds no such file. [The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md) gives the
    format in its paragraph beginning "A home, the repository whose operating root". An entry marked
    `"coordinated": true` has its jobs started and followed by the one coordinator that runs from the home. The project
    needs no coordinator of its own. Mark one project at a time, once the conditions in
-   [the Herdr coordinator reference](../.agents/skills/resume/references/herdr-home.md)
+   [the Herdr coordinator reference](../src/.agents/skills/resume/references/herdr-home.md)
    hold.
 3. Set the seat models in the home's settings file under `seats`. They apply to every project the home's sessions work
-   in. A project's own `seats` key then applies only to a session started in that project. Then run `node scripts/factory-sync.mjs --render`. Commit the settings file, the seat files it rewrites and `.agents/factory-manifest.json` together, as [the `shared-files` skill](../.agents/skills/shared-files/SKILL.md) says under "Repository settings and requirements".
+   in. A project's own `seats` key then applies only to a session started in that project. Then run `node scripts/factory-sync.mjs --render`. Commit the settings file, the seat files it rewrites and `.agents/factory-manifest.json` together, as [the `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md) says under "Repository settings and requirements".
 4. Add a client-facts page named `CLIENTS.md` to the home's `docs` folder and index it in that folder's `README.md`. Give each client one section. A session reads it
    only when a job needs it. Everyone who can read the home can read it, so it never holds passwords, keys or account
    numbers.
@@ -370,7 +370,7 @@ file or git setting. Install the home exactly as sections 1 to 3 and
 6. After those changes merge, start one fresh session per runtime at the home root. Confirm that its hooks are trusted
    and loaded, as [Set runtime permissions and trust](INSTALL-RUNTIME-TRUST.md) says.
 
-A project job under a home starts as [the home job reference](../.agents/skills/resume/references/home-job.md) says.
+A project job under a home starts as [the home job reference](../src/.agents/skills/resume/references/home-job.md) says.
 
 ### Migrate an installed repository to zero-copy
 

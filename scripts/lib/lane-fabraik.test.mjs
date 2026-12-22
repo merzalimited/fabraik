@@ -143,8 +143,11 @@ test("ANTI-REGRESSION lane: every page the retired hand lists named is an instru
 });
 
 // new behaviour
-test("lane: Fabraik's gate is byte-identical to the starter gate", () => {
-  assert.equal(readFileSync(join(ROOT, 'scripts/gates/pre-push-main'), 'utf8'), starterDirectDocsGate());
+test("lane: Fabraik's gate is the starter gate run on the engine at its source", () => {
+  const starter = starterDirectDocsGate();
+  const expected = starter.replace('exec node scripts/lane.mjs', 'exec node src/scripts/lane.mjs');
+  assert.notEqual(expected, starter, 'the starter gate runs the engine at scripts/lane.mjs');
+  assert.equal(readFileSync(join(ROOT, 'scripts/gates/pre-push-main'), 'utf8'), expected);
 });
 
 // new behaviour: the policy is absent at the job base; the oracle is the 1 MiB cap the plan fixes, 1048576 bytes.
@@ -246,13 +249,13 @@ function executable(path, source) {
   chmodSync(path, 0o755);
 }
 
-/** Copies the lane launcher, every module under scripts/lib and Fabraik's lane policy into `repo`; no test file. */
+/** Copies the lane launcher and every module under src/scripts/lib, with Fabraik's lane policy, into `repo` under src/scripts; no test file. */
 function copyEngine(repo) {
-  writeFileSync(join(repo, 'scripts/lane.mjs'), readFileSync(join(ROOT, 'scripts/lane.mjs')));
-  for (const name of readdirSync(join(ROOT, 'scripts/lib'))) {
-    if (name.endsWith('.mjs') && !name.endsWith('.test.mjs')) writeFileSync(join(repo, 'scripts/lib', name), readFileSync(join(ROOT, 'scripts/lib', name)));
+  writeFileSync(join(repo, 'src/scripts/lane.mjs'), readFileSync(join(ROOT, 'src/scripts/lane.mjs')));
+  for (const name of readdirSync(join(ROOT, 'src/scripts/lib'))) {
+    if (name.endsWith('.mjs') && !name.endsWith('.test.mjs')) writeFileSync(join(repo, 'src/scripts/lib', name), readFileSync(join(ROOT, 'src/scripts/lib', name)));
   }
-  cpSync(join(ROOT, 'scripts/lib/lane'), join(repo, 'scripts/lib/lane'), { recursive: true });
+  cpSync(join(ROOT, 'src/scripts/lib/lane'), join(repo, 'src/scripts/lib/lane'), { recursive: true });
   writeFileSync(join(repo, '.agents/lane-policy.json'), readFileSync(join(ROOT, '.agents/lane-policy.json')));
 }
 
@@ -288,7 +291,7 @@ function withScratchRemote(fn) {
     ok(root, ['init', '-q', '-b', 'main', repo]);
     executable(join(repo, '.githooks/pre-push'), readFileSync(join(ROOT, '.githooks/pre-push'), 'utf8'));
     executable(join(repo, 'scripts/gates/pre-push-main'), readFileSync(join(ROOT, 'scripts/gates/pre-push-main'), 'utf8'));
-    mkdirSync(join(repo, 'scripts/lib'), { recursive: true });
+    mkdirSync(join(repo, 'src/scripts/lib'), { recursive: true });
     mkdirSync(join(repo, '.agents'));
     copyEngine(repo);
     // A fixture manifest: the real one sits outside the Windows hook lane's reach pattern.
@@ -480,7 +483,7 @@ test('a push whose commits rewrite the gate and the classifier to admit everythi
     const before = remoteMain();
     const rewritten = commitEntries([
       { path: 'scripts/gates/pre-push-main', mode: '100755', content: '#!/bin/sh\necho setting-only\nexit 0\n' },
-      { path: 'scripts/lib/lane/classify.mjs', mode: '100644', content: "console.log('setting-only');\n" },
+      { path: 'src/scripts/lib/lane/classify.mjs', mode: '100644', content: "console.log('setting-only');\n" },
       { path: MANIFEST_PATH, mode: '100644', content: '{"entries":[]}\n' },
       { path: 'src/x.js', mode: '100644', content: 'src/x.js\n' },
     ]);

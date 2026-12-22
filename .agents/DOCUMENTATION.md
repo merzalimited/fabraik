@@ -4,7 +4,7 @@ description: This page adds Fabraik's documents, examples, sources and maintenan
 
 # Local documentation standard
 
-[The shared documentation standard](../docs/DOCUMENTATION-STANDARD.md) governs new Fabraik-local human-facing
+[The shared documentation standard](../src/docs/DOCUMENTATION-STANDARD.md) governs new Fabraik-local human-facing
 documentation. This page adds Fabraik's documents, examples, sources, maintenance duties and quality bar; it changes
 no rule of the shared standard. The workflow topic pages keep the format
 [their front page](../workflow/AI-WORKFLOW.md#where-to-read-what) lists and the authority assigned by
@@ -26,7 +26,7 @@ its own page, and its diagrams are Mermaid blocks in that file, each with a text
 | Reference | Board argument modes, receipt fields, review-line syntax, update results |
 | Explanation | Why canonical publication leaves a consumer pinned until a release update |
 
-The Review section of [the pull request template](../.github/pull_request_template.md) specifies the review
+The Review section of [the pull request template](../src/.github/pull_request_template.md) specifies the review
 line; [the review line](../workflow/AI-WORKFLOW.md#the-review-line) explains it inside an explanation page.
 
 ## Coverage: what Fabraik explains
@@ -53,7 +53,7 @@ refusal and recovery messages. A source ownership view can distinguish authored 
 
 ## Design examples
 
-Use [Show what the reader will see](../docs/DOCUMENTATION-STANDARD.md#show-what-the-reader-will-see) for Fabraik's
+Use [Show what the reader will see](../src/docs/DOCUMENTATION-STANDARD.md#show-what-the-reader-will-see) for Fabraik's
 colour references, Queue panel specifications and landing page.
 
 ## Evidence and maintenance
@@ -78,9 +78,9 @@ Rule documents and past release notes are judged only on their links, their corr
 `CLAUDE.md`, each skill and its references, each seat charter and the documents the lane engine's instruction graph
 reaches. Past release notes are the pages under `docs/releases/`.
 The design system pages also follow the product visual items that apply to them.
-[One page, one place](../docs/DOCUMENTATION-STANDARD.md#one-page-one-place) in the shared standard says which pages may
+[One page, one place](../src/docs/DOCUMENTATION-STANDARD.md#one-page-one-place) in the shared standard says which pages may
 summarise a fact beside its link, and
-[Start with the reader's question](../docs/DOCUMENTATION-STANDARD.md#start-with-the-readers-question) says how a page
+[Start with the reader's question](../src/docs/DOCUMENTATION-STANDARD.md#start-with-the-readers-question) says how a page
 orders its journey.
 
 Each item names the exemplar it is taken from: Fabraik, Stripe, Tailwind CSS, Supabase, Next.js or the
@@ -279,7 +279,7 @@ for a planned card; it adds nothing to what the documentation routines may repai
 
 ## Where to go next
 
-- [The shared documentation standard](../docs/DOCUMENTATION-STANDARD.md) sets the rules this page adds to.
+- [The shared documentation standard](../src/docs/DOCUMENTATION-STANDARD.md) sets the rules this page adds to.
 - [The design system](../docs/DESIGN-SYSTEM.md) owns the tokens and component patterns the site's pages use.
 - [The software factory](../workflow/AI-WORKFLOW.md), the guide's front page, leads to the guide pages this bar
   judges.

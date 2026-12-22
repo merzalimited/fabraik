@@ -14,19 +14,6 @@ import { testWorkers } from '../lib/test-workers.mjs';
 
 const CHECKOUT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const USAGE = 'usage: candidate.mjs here | candidate.mjs run <name> [arguments], where package.json holds a tree:<name> script';
-// The installed paths where this repository may keep a file of its own, which a composed tree replaces.
-const POINTERS = new Set([
-  'AGENTS.md',
-  'CLAUDE.md',
-  '.claude/settings.json',
-  '.codex/hooks.json',
-  '.agents/plugins/fabraik-guard/hooks.json',
-  '.agents/plugins/fabraik-guard/plugin.json',
-  '.githooks/pre-push',
-  '.githooks/pre-commit',
-  '.githooks/pre-merge-commit',
-  '.githooks/.gitattributes',
-]);
 const INSTALL = ['ci', '--ignore-scripts', '--prefer-offline'];
 const SITE_COMMANDS = new Set(['docs:build', 'docs:preview', 'lint:site']);
 // The suites whose test files candidate runs through node directly, so it can set how many run at once.
@@ -74,7 +61,7 @@ function plannedCopies(root) {
     const data = 'region' in entry
       ? Buffer.from(withRegion(held?.toString('utf8') ?? '', regionText(shared.toString('utf8'), source), path))
       : shared;
-    if (held !== undefined && !held.equals(data) && !POINTERS.has(path)) {
+    if (held !== undefined && !held.equals(data)) {
       throw new Error(`${path}: the file there differs from ${source} and would be replaced; delete it or make it match its source`);
     }
     return { path, data, executable: entry.executable === true };

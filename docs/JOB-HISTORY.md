@@ -113,7 +113,7 @@ for them, and the writer refuses any key or value outside the table.
 
 ## The check summary
 
-A `check` record summarises one logged run of [`run-log`](../scripts/run-log.mjs). Its top-level `at` is the instant the
+A `check` record summarises one logged run of [`run-log`](../src/scripts/run-log.mjs). Its top-level `at` is the instant the
 run's receipt gives for its end. The `check` key holds the summary, and `check.started` is the run's start instant. The
 summary's keys appear in this order, and a key with no value is left out:
 
@@ -140,7 +140,7 @@ The summary has three limits:
 
 ## Read a file
 
-[`scripts/lib/job-history.mjs`](../scripts/lib/job-history.mjs) exports `parseJobHistory(text)`, which returns the
+[`scripts/lib/job-history.mjs`](../src/scripts/lib/job-history.mjs) exports `parseJobHistory(text)`, which returns the
 records and one numbered problem for each line that is not a record. It checks each line in this order and reports the
 first problem:
 
@@ -159,11 +159,11 @@ A consumer reads only lines that pass. It treats a line of another schema versio
 reads the lines around a malformed one. A reader of the v1 format ignores a version it does not know and does not guess
 its meaning.
 
-[`scripts/lib/job-history.golden.jsonl`](../scripts/lib/job-history.golden.jsonl) is the contract a consumer checks
+[`scripts/lib/job-history.golden.jsonl`](../src/scripts/lib/job-history.golden.jsonl) is the contract a consumer checks
 against. Its lines 1 to 8 are one valid record of each event, and line 9 is a valid `check` record. Lines 10 to 17 are bad lines,
 with the problems `malformed`, `unsupported-schema`, `invalid` three times, `noncanonical`, `oversize` and
 `unterminated`, in that order.
-[Its test](../scripts/lib/job-history.test.mjs) pins the parse of the file.
+[Its test](../src/scripts/lib/job-history.test.mjs) pins the parse of the file.
 
 ## Events
 

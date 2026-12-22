@@ -16,7 +16,7 @@ Declining writes no gate and does not disable an existing gate. Init reports loc
 `GitHub bypass readiness: unverified.` It checks or changes no GitHub bypass setting and runs no customer gate to
 establish its behavior.
 
-The default gate runs the shared [lane engine](../scripts/lane.mjs) with your policy. It admits a change whose every
+The default gate runs the shared [lane engine](../src/scripts/lane.mjs) with your policy. It admits a change whose every
 part your policy's `direct` list names: Markdown and text under `docs/` or at the root `README.md` and `GLOSSARY.md`
 that no instruction file reaches, through links, imports or path mentions, directly or through another; regular,
 non-executable `png`, `jpg`, `jpeg`, `gif`, `webp` and `svg` files under `docs/`, each passing its format check, an SVG

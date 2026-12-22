@@ -778,7 +778,7 @@ test('quality runs package.json test:scripts in exactly two native shards with p
     assert.deepEqual(lane.steps.slice(0, 5), [
       { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'fetch-tags': true, 'persist-credentials': false } },
       { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
-      { if: "env.TEST_SHARD == '1/2'", run: 'node --test scripts/gates/candidate.test.mjs' },
+      { if: "env.TEST_SHARD == '1/2'", run: 'node --test scripts/gates/candidate.test.mjs scripts/gates/pointers.test.mjs' },
       { run: 'node scripts/gates/candidate.mjs here' },
       { run: 'npm ci' },
     ], `${name} tests the composer on shard 1/2 alone, then composes, then installs`);
