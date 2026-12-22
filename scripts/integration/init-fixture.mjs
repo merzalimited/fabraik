@@ -469,7 +469,11 @@ const LANE_TITLES = new Set([
   'checks wait: origin, repository, identity and default-branch refusals stop before the reads they guard',
 ]);
 
-export function assertInstalledSuite(t, sample, name, platform = process.platform) {
+// Sits under each installed lane's job limit (20 min on Linux and macOS, 30 on Windows) and above the slowest
+// observed child suite, about 15 min on Windows.
+const CHILD_SUITE_TIMEOUT_SECONDS = (process.platform === 'win32' ? 25 : 15) * 60;
+
+export function assertInstalledSuite(t, sample, name, platform = process.platform, timeoutSeconds = CHILD_SUITE_TIMEOUT_SECONDS) {
   const pkg = JSON.parse(readFileSync(join(sample.target, 'package.json'), 'utf8'));
   assert.equal(pkg.scripts['test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
   const label = omittedOn(name, platform);
@@ -479,7 +483,7 @@ export function assertInstalledSuite(t, sample, name, platform = process.platfor
   }
   runSampleGit(sample, 'add', '--all');
   const env = { ...sample.env, NODE_OPTIONS: `${sample.env.NODE_OPTIONS ?? ''} --test-reporter=tap`.trim() };
-  const suite = runSample(sample, 'npm', ['run', 'test:scripts'], { env });
+  const suite = runSample(sample, process.execPath, [join(SOURCE, 'src/scripts/run-log.mjs'), '--timeout', String(timeoutSeconds), 'installed', 'child', 'suite', '--', 'npm', 'run', 'test:scripts'], { env });
   assert.equal(suite.status, 0, suite.diagnostic);
   const counts = childSuiteCounts(suite.stdout, suite.diagnostic);
   t.diagnostic(`installed child suite ${name}: ${JSON.stringify(counts)}`);

@@ -2596,8 +2596,7 @@ test('hang', async () => {
   const sample = { target, env };
   runSampleGit(sample, 'init', '--quiet', '--initial-branch=main');
   const observer = { diagnostic(message) { t.diagnostic(message); } };
-  const withLimit = /** @type {(...args: unknown[]) => unknown} */ (assertInstalledSuite);
-  assert.throws(() => withLimit(observer, sample, 'existing-manual', 'win32', 10), (/** @type {Error} */ error) => {
+  assert.throws(() => assertInstalledSuite(observer, sample, 'existing-manual', 'win32', 10), (/** @type {Error} */ error) => {
     assert.match(error.message, /exit 124/);
     assert.match(error.message, /run-log: timed out after 10s; ended the command and the processes still under it/);
     assert.match(error.message, /hang worker started before the limit/);
