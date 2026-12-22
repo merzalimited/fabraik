@@ -2,7 +2,7 @@
 // job-evidence.mjs — read-only inspection of owed vs. reusable verification checks and PR Evidence/Review assembly.
 //
 //   node scripts/job-evidence.mjs [--checks-only | --render | --render-evidence] [--allow-dirty] [--tier document|code|sign-off]
-//                                 (--check '<JSON>' ... | --no-checks) [--no-visual-change] [--worklog <file>]
+//                                 (--check '<JSON>' ... | --no-checks) [--evidence <file|none>] [--no-visual-change] [--worklog <file>]
 //                                 [--publish-receipt <line> ...] [--release-check '<JSON>']
 //                                 [--review-attempt <name> ...] [--codex-native-verified] [--extra-rounds <n>]
 //                                 [--fixed <n> --dismissed <n> --deferred <n> [--raised <n>]]

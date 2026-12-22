@@ -11,6 +11,10 @@
 // It also derives the convergence checks the branch's changed paths owe from the `json title="Convergence paths"`
 // block in docs/TESTING-STRATEGY.md; a check whose backticked command `--pending` names is deferred, not owed.
 //
+// The `json title="Pull request carry"` block of the strategy on fetched main, never the branch's, names checks a
+// later head may carry from an earlier reviewed head; `evaluateChecks` judges each such check by that block, every
+// mode owes it on the pull request routes, and `--pending` cannot defer it.
+//
 // Every run but the usage errors asks the lane engine on fetched main (a Home job's, the release its Home's main locks, or
 // with no lock the engine on that main) for the route of the branch, on pinned object IDs under a scrubbed Git
 // environment, and prints the binding as a `Lane:` line. A `--tier` below the route's floor is refused; only route
@@ -30,7 +34,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { escapeReceiptField, worklogFileName } from '../run-log.mjs';
 import { nodeRunner, parseReceiptAnyScope, singleTestRun, unreadRunner } from './run-receipt.mjs';
-import { longRealpath } from './factory-sync.mjs';
+import { longRealpath, MANIFEST_PATH, parseManifest } from './factory-sync.mjs';
 import { admittedHomeJob, homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
 import { readFetchedSettings } from './merge-evidence.mjs';
@@ -57,7 +61,7 @@ export const CODEX_NATIVE_CAVEAT =
 export const JOB_EVIDENCE_USAGE =
   'usage: node scripts/job-evidence.mjs --pre-review --evidence <file|none> [--pending <text>] [--worklog <file>]\n' +
   '       node scripts/job-evidence.mjs [--checks-only | --render | --render-evidence] [--allow-dirty] [--tier document|code|sign-off]\n' +
-  "                                     (--check '<JSON>' ... | --no-checks) [--no-visual-change] [--worklog <file>]\n" +
+  "                                     (--check '<JSON>' ... | --no-checks) [--evidence <file|none>] [--no-visual-change] [--worklog <file>]\n" +
   "                                     [--publish-receipt <line> ...] [--release-check '<JSON>']\n" +
   '                                     [--review-attempt <name> ...] [--codex-native-verified] [--extra-rounds <n>]\n' +
   '                                     [--fixed <n> --dismissed <n> --deferred <n> [--raised <n>]]\n' +
@@ -92,6 +96,23 @@ class InputError extends Error {}
 /** @typedef {NonNullable<ReturnType<typeof parseCodexRelayEvents>['usage']>} LauncherUsage */
 /** @typedef {{ attempt?: string, transport?: 'herdr-direct' | 'direct-exec', seat: string, dir: string, runtime: 'codex' | 'claude' | 'antigravity' | 'unknown', valid: boolean, outcomeReadable: boolean, recordedFailure: boolean, verificationState: 'valid' | 'relay-valid' | 'invalid', cause: string | null, head: string | null, base: string | null, issue: number | null, threadId: string | null, verdict: { findings: Record<string, unknown>[], dismissed: Record<string, unknown>[], advisory: Record<string, unknown>[], failure_trace: string } | null, usage: LauncherUsage | null, nativeModel?: string }} SeatReport */
 /** @typedef {{ attempt: string, seat: string, dir: string, cause: string }} PromptFailure */
+/** @typedef {{ argv: string[], requires: { argv: string[], when?: PathMatcher }[], voidedBy: PathMatcher }} CarryPolicy */
+/**
+ * The input that judges a check fetched main's `Pull request carry` block names: the block's entries, the lane route,
+ * the heads on which the review runner recorded a seat launch, the declaration's `focused` vectors, and Git reads.
+ * @typedef {{
+ *   policy: CarryPolicy[],
+ *   route: string,
+ *   reviewedHeads: string[],
+ *   focused?: string[][],
+ *   git: {
+ *     base: string,
+ *     isAncestor: (from: string, to: string) => boolean,
+ *     changedPaths: (from: string, to: string) => string[] | null,
+ *     manifestAt: (commit: string) => string | null,
+ *   },
+ * }} Baseline
+ */
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
@@ -238,6 +259,67 @@ const repositoryRootCheck = (root) => (dir) => {
   }
 };
 
+const BASELINE_REFUSED = 'baseline carry refused: ';
+// Only these routes require the full hosted suite before a merge, so only they may carry a check across heads.
+const CARRY_ROUTES = ['code', 'light-code', 'sign-off'];
+
+/** @param {ReceiptEntry} receipt @param {string} head @param {string[]} argv */
+const ranCleanOn = (receipt, head, argv) => receipt.scope === 'root' && receipt.head === head && receipt.tree === 'clean' &&
+  receipt.diff === 'none' && JSON.stringify(receipt.command) === JSON.stringify(argv);
+
+/** The manifest's text with every entry's fingerprint removed, or null where it is absent or fails `parseManifest`. @param {string | null} text */
+function manifestComposition(text) {
+  if (text === null) return null;
+  try {
+    parseManifest(text, MANIFEST_PATH);
+    const manifest = JSON.parse(text);
+    return JSON.stringify({ ...manifest, entries: manifest.entries.map(({ sha256: _sha256, ...entry }) => entry) });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Judges carrying a clean passing root receipt of a check fetched main's carry block names from the `anchor` head to
+ * `head`, past the refusals `evaluateChecks` makes first: the reason it is refused, without its prefix, or the paths
+ * changed since the anchor.
+ * @param {{ policy: CarryPolicy, command: string, anchor: string, head: string, carry: Carry | undefined,
+ *   receipts: ReceiptEntry[], baseline: Baseline }} input
+ * @returns {string | { changedPaths: string[] }}
+ */
+function judgeBaselineCarry({ policy, command, anchor, head, carry, receipts, baseline }) {
+  const { route, reviewedHeads, focused, git } = baseline;
+  const at = shortHead(anchor);
+  /** @param {string[]} argv */
+  const passedOnHead = (argv) => receipts.some((receipt) => ranCleanOn(receipt, head, argv) && receipt.outcome === 'exit 0');
+  if (!CARRY_ROUTES.includes(route)) return `lane route ${route} has no required full hosted suite`;
+  if (carry) return `a carry record cannot carry ${command}; run it on this head`;
+  const failed = receipts.find((receipt) => ranCleanOn(receipt, head, policy.argv) && receipt.outcome !== 'exit 0');
+  if (failed) return `${command} failed on this head (line ${failed.line})`;
+  if (!git.isAncestor(anchor, head)) return `receipt head ${at} is not an ancestor of HEAD`;
+  if (!git.isAncestor(git.base, anchor)) return `receipt head ${at} predates the job's base ${shortHead(git.base)}`;
+  if (!reviewedHeads.includes(anchor)) return `receipt head ${at} was never dispatched through the review runner`;
+  const changed = git.changedPaths(anchor, head);
+  if (changed === null) return `changed paths since ${at} are unreadable`;
+  const voided = changed.find((path) => matchesPath(policy.voidedBy, path));
+  if (voided !== undefined) return `${voided} (core harness, dependency or CI) changed since ${at}`;
+  if (changed.includes(MANIFEST_PATH)) {
+    const [before, after] = [anchor, head].map((commit) => manifestComposition(git.manifestAt(commit)));
+    if (before === null) return `the manifest at ${at} is unreadable`;
+    if (after === null) return `the manifest at ${shortHead(head)} is unreadable`;
+    if (before !== after) return `the manifest's composition changed since ${at}`;
+  }
+  for (const { argv, when } of policy.requires) {
+    if (when !== undefined && !changed.some((path) => matchesPath(when, path))) continue;
+    if (!passedOnHead(argv)) return `${formatCommand(argv)} has no passing receipt on this head`;
+  }
+  if (focused === undefined) return 'the declaration names no focused tests';
+  if (focused.length === 0 && changed.some((path) => !path.endsWith('.md'))) return 'a non-Markdown change needs at least one focused test';
+  const unpassed = focused.find((argv) => !passedOnHead(argv));
+  if (unpassed !== undefined) return `${formatCommand(unpassed)} has no passing receipt on this head`;
+  return { changedPaths: [...changed].sort() };
+}
+
 /**
  * Evaluates the repository-selected checks and summarizes other logged receipts for the current Git state.
  * @param {{
@@ -248,7 +330,9 @@ const repositoryRootCheck = (root) => (dir) => {
  *   releaseCheck?: (ReleaseCheck & { isRepositoryRoot: (dir: string) => boolean }) | null,
  *   verifyCarry: (carry: Carry) => string | null,
  *   worklogAbsent?: boolean,
+ *   baseline?: Baseline | null,
  * }} input
+ * A check `baseline.policy` names is judged by `judgeBaselineCarry` wherever an exact clean-head receipt does not settle it.
  */
 export function evaluateChecks({
   receipts,
@@ -258,9 +342,11 @@ export function evaluateChecks({
   releaseCheck = null,
   verifyCarry,
   worklogAbsent = false,
+  baseline = null,
 }) {
   const isClean = state.status === '';
   const checkKeys = new Set(requiredChecks.map(({ argv }) => JSON.stringify(argv)));
+  const policyOf = new Map((baseline?.policy ?? []).map((entry) => [JSON.stringify(entry.argv), entry]));
   /** @type {Map<string, ReceiptEntry>} */
   const latestChecks = new Map();
   /** @type {Map<string, ReceiptEntry>} */
@@ -283,9 +369,18 @@ export function evaluateChecks({
   const checks = requiredChecks.map(({ argv, invalidated, carry }) => {
     const command = formatCommand(argv);
     const latest = latestChecks.get(JSON.stringify(argv)) ?? null;
+    const policy = policyOf.get(JSON.stringify(argv));
     const result = { argv, command, receipt: latest, carriedFrom: null, changedPaths: [], failed: false };
     const owed = (reason, failed = false) => ({ ...result, status: /** @type {const} */ ('owed'), reason, failed });
     const reusable = (reason) => ({ ...result, status: /** @type {const} */ ('reusable'), reason });
+    /** @param {string} from @param {string[]} changedPaths @param {string} kind */
+    const carried = (from, changedPaths, kind) => {
+      const group = carriedMap.get(from) ?? { changedPaths: new Set(), receipts: [] };
+      for (const path of changedPaths) group.changedPaths.add(path);
+      group.receipts.push(command);
+      carriedMap.set(from, group);
+      return { ...reusable(`carried from ${shortHead(from)} (${kind})`), carriedFrom: from, changedPaths };
+    };
 
     if (!latest) return owed(worklogAbsent ? 'no receipt (worklog absent)' : 'no receipt logged');
     if (latest.scope !== 'root') return owed(`latest receipt ran outside repository root (scope=${latest.scope})`);
@@ -298,6 +393,7 @@ export function evaluateChecks({
 
     if (!isClean) {
       if (!allowDirty || carry) return owed(`working tree is dirty (diff=${state.diff}); convergence checks require a clean tree`);
+      if (policy) return owed(`${BASELINE_REFUSED}a dirty tree cannot settle ${command}`);
       if (latest.head !== state.head) {
         return owed(`latest receipt is for head ${shortHead(latest.head)}, not current head ${shortHead(state.head)}`);
       }
@@ -310,27 +406,20 @@ export function evaluateChecks({
     if (latest.tree !== 'clean' || latest.diff !== 'none') {
       return owed(`latest receipt on ${shortHead(latest.head)} ran on a dirty tree (tree=${latest.tree} diff=${latest.diff})`);
     }
+    if (!carry && latest.head === state.head) return reusable(`exact clean-head receipt on ${shortHead(state.head)}`);
+    if (policy && baseline) {
+      const judged = judgeBaselineCarry({ policy, command, anchor: latest.head, head: state.head, carry, receipts, baseline });
+      return typeof judged === 'string' ? owed(`${BASELINE_REFUSED}${judged}`) : carried(latest.head, judged.changedPaths, 'baseline');
+    }
     if (!carry) {
-      return latest.head === state.head
-        ? reusable(`exact clean-head receipt on ${shortHead(state.head)}`)
-        : owed(`new head ${shortHead(state.head)} requires rerun or carry proof (latest receipt ran on ${shortHead(latest.head)})`);
+      return owed(`new head ${shortHead(state.head)} requires rerun or carry proof (latest receipt ran on ${shortHead(latest.head)})`);
     }
     if (carry.from !== latest.head || carry.to !== state.head) {
       return owed('carry does not bind the latest receipt to the current head');
     }
     const problem = verifyCarry(carry);
     if (problem) return owed(problem);
-
-    const changedPaths = carry.kind === 'rebase' ? [] : [...carry.changedPaths].sort();
-    const group = carriedMap.get(carry.from) ?? { changedPaths: new Set(), receipts: [] };
-    for (const path of changedPaths) group.changedPaths.add(path);
-    group.receipts.push(command);
-    carriedMap.set(carry.from, group);
-    return {
-      ...reusable(`carried from ${shortHead(carry.from)} (${carry.kind})`),
-      carriedFrom: carry.from,
-      changedPaths,
-    };
+    return carried(carry.from, carry.kind === 'rebase' ? [] : [...carry.changedPaths].sort(), carry.kind);
   });
 
   const other = [...latestOther.values()];
@@ -1019,6 +1108,37 @@ function isGitAncestor(cwd, env, from, to) {
   return spawnSync('git', ['merge-base', '--is-ancestor', from, to], { cwd, env }).status === 0;
 }
 
+/**
+ * The NUL-terminated bytes of the paths changed between two commits, a rename listed as both its paths, or null where
+ * Git cannot list them. @param {string} cwd @param {NodeJS.ProcessEnv} env @param {string} from @param {string} to
+ */
+function changedPathBytes(cwd, env, from, to) {
+  const diff = spawnSync('git', ['diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', from, to, '--'], { cwd, env });
+  return diff.error || diff.status !== 0 ? null : diff.stdout;
+}
+
+/**
+ * The paths of NUL-separated Git path bytes, or null where any path is not valid UTF-8, so no replacement character
+ * ever stands in for a byte a matcher would have read. @param {Buffer} bytes
+ * @returns {string[] | null}
+ */
+export function decodeGitPaths(bytes) {
+  // ignoreBOM keeps a leading U+FEFF, which is part of the path.
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const paths = [];
+  for (let start = 0; start < bytes.length;) {
+    const nul = bytes.indexOf(0, start);
+    const end = nul < 0 ? bytes.length : nul;
+    try {
+      paths.push(decoder.decode(bytes.subarray(start, end)));
+    } catch {
+      return null;
+    }
+    start = end + 1;
+  }
+  return paths;
+}
+
 /** @param {string} cwd @param {NodeJS.ProcessEnv} env @param {Carry} carry */
 function verifyGitCarry(cwd, env, carry) {
   const { from, to } = carry;
@@ -1036,13 +1156,10 @@ function verifyGitCarry(cwd, env, carry) {
   }
   if (!isGitAncestor(cwd, env, parent, to)) return 'could not verify carry ancestry';
 
-  const diff = spawnSync('git', [
-    'diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', parent, to, '--',
-  ], { cwd, env });
-  if (diff.error || diff.status !== 0) return 'could not list changed paths for carry';
+  const actual = changedPathBytes(cwd, env, parent, to);
+  if (actual === null) return 'could not list changed paths for carry';
   // Compare Git path bytes directly. Decoding a non-UTF-8 path would let replacement characters match.
   const expected = new Set(carry.changedPaths.map((path) => Buffer.from(path).toString('hex')));
-  const actual = diff.stdout;
   for (let start = 0; start < actual.length;) {
     const end = actual.indexOf(0, start);
     if (end < 0 || !expected.delete(actual.toString('hex', start, end))) {
@@ -1330,6 +1447,35 @@ function listAttempts(root) {
 }
 
 /**
+ * The heads on which the review runner recorded a seat launch: a seat of the job's cross-review attempts whose frozen
+ * prompt names the head and whose `outcome.json` parses with a `launchedAt` time and no `spawnError`. A prompt alone, as a
+ * hand-run review or an unlaunched seat leaves, and a focused follow-up name no head; an unreadable seat names none.
+ * @param {string} root @param {string} branch @param {NodeJS.ProcessEnv} gitEnv
+ */
+function launchedReviewHeads(root, branch, gitEnv) {
+  const crossReviewRoot = join(jobWorklogDir(longRealpath(root), gitEnv), `${branch}-cross-review`);
+  if (!existsSync(crossReviewRoot)) return [];
+  const heads = new Set();
+  for (const attempt of listAttempts(crossReviewRoot)) {
+    for (const { seat, dir } of SEAT_SPECS) {
+      const seatDir = join(crossReviewRoot, attempt, dir);
+      let prompt;
+      let outcome;
+      try {
+        prompt = readSeatArtifact(seatDir, 'prompt.md')?.toString() ?? '';
+        outcome = parseSeatOutcome(readSeatArtifact(seatDir, 'outcome.json')?.toString() ?? null, seat);
+      } catch (error) {
+        if (!(error instanceof InputError)) throw error;
+        continue;
+      }
+      const head = FOCUSED_FOLLOW_UP_RE.test(prompt) ? undefined : FROZEN_PROMPT_RE.exec(prompt)?.[2];
+      if (head !== undefined && outcome.ok && outcome.spawnError === null && Number.isFinite(timestamp(outcome.launchedAt))) heads.add(head);
+    }
+  }
+  return [...heads];
+}
+
+/**
  * The concrete model a valid light seat ran, or null when it is not the pin: a Claude seat's one `claude-sonnet-*` key
  * of `result.json` `modelUsage`; a Codex seat's model where its validated native proof (`seat.nativeModel`),
  * `light.json` and the pin all name it.
@@ -1430,10 +1576,11 @@ const TEST_LABELS = ['new behaviour', 'existing behaviour'];
 const MUTATION_RECEIPTS = /** @type {const} */ (['pass', 'red', 'restored']);
 
 /**
- * Reads a `--pre-review` declaration: its shape only, so every refusal here is invalid input.
+ * Reads an evidence declaration: its shape only, so every refusal here is invalid input. Its optional `focused` key lists
+ * the focused tests a baseline carry needs, each the argument vector its run-log receipt records.
  * @param {string} evidence a file path, or `none` for a job that declares neither tests nor mutations
  * @param {string} cwd
- * @returns {{ tests: { title: string, label: string | undefined }[], mutations: { test: string, pass: number, red: number, restored: number }[] }}
+ * @returns {{ tests: { title: string, label: string | undefined }[], mutations: { test: string, pass: number, red: number, restored: number }[], focused?: string[][] }}
  */
 function readDeclaration(evidence, cwd) {
   if (evidence === 'none') return { tests: [], mutations: [] };
@@ -1449,11 +1596,15 @@ function readDeclaration(evidence, cwd) {
   }
   if (!isRecord(declaration)) throw new InputError('evidence declaration must be an object');
   for (const key of Object.keys(declaration)) {
-    if (key !== 'tests' && key !== 'mutations') throw new InputError(`evidence declaration has unknown key "${key}"`);
+    if (key !== 'tests' && key !== 'mutations' && key !== 'focused') throw new InputError(`evidence declaration has unknown key "${key}"`);
   }
-  const { tests, mutations } = declaration;
+  const { tests, mutations, focused } = declaration;
   if (!Array.isArray(tests)) throw new InputError('evidence declaration "tests" must be an array');
   if (!Array.isArray(mutations)) throw new InputError('evidence declaration "mutations" must be an array');
+  if (focused !== undefined && !Array.isArray(focused)) throw new InputError('evidence declaration "focused" must be an array');
+  // The shape a --check record's argv takes.
+  const focusedIndex = focused?.findIndex((argv) => !Array.isArray(argv) || argv.length === 0 || !argv.every((arg) => typeof arg === 'string')) ?? -1;
+  if (focusedIndex !== -1) throw new InputError(`focused[${focusedIndex}] must be a non-empty array of strings`);
   const titles = new Set();
   const declaredTests = tests.map((entry, index) => {
     const field = `tests[${index}]`;
@@ -1478,7 +1629,7 @@ function readDeclaration(evidence, cwd) {
     if (!isLineNumber(restored)) throw new InputError(`${field}.restored must be a positive integer worklog line number`);
     return { test, pass, red, restored };
   });
-  return { tests: declaredTests, mutations: declaredMutations };
+  return { tests: declaredTests, mutations: declaredMutations, ...(focused === undefined ? {} : { focused }) };
 }
 
 /**
@@ -1729,16 +1880,119 @@ const MATCHER_KEYS = ['prefixes', 'suffixes', 'paths'];
 
 /** @typedef {{ prefixes?: string[], suffixes?: string[], paths?: string[] }} PathMatcher */
 
-/** @param {unknown} value @param {string} field @returns {PathMatcher} */
-function readMatcher(value, field) {
-  if (!isRecord(value)) throw new Error(`convergence block: ${field} must be "always" or an object of path lists`);
+/**
+ * @param {unknown} value @param {string} field
+ * @param {'convergence block' | 'carry block'} [block] the block named in a refusal; only a convergence matcher may be "always"
+ * @returns {PathMatcher}
+ */
+function readMatcher(value, field, block = 'convergence block') {
+  if (!isRecord(value)) throw new Error(`${block}: ${field} must be ${block === 'convergence block' ? '"always" or ' : ''}an object of path lists`);
   for (const [key, list] of Object.entries(value)) {
-    if (!MATCHER_KEYS.includes(key)) throw new Error(`convergence block: ${field} has unknown key "${key}"`);
+    if (!MATCHER_KEYS.includes(key)) throw new Error(`${block}: ${field} has unknown key "${key}"`);
     if (!Array.isArray(list) || !list.every((item) => typeof item === 'string' && item !== '')) {
-      throw new Error(`convergence block: ${field}.${key} must be an array of non-empty strings`);
+      throw new Error(`${block}: ${field}.${key} must be an array of non-empty strings`);
     }
   }
   return value;
+}
+
+/** @param {unknown} value @returns {value is string[]} */
+const isArgv = (value) => Array.isArray(value) && value.length > 0 && value.every((arg) => typeof arg === 'string' && arg !== '');
+
+const CARRY_FENCE = '```json title="Pull request carry"';
+
+/**
+ * The entries of the testing strategy's `json title="Pull request carry"` block, a JSON array of
+ * `{ argv, requires: [{ argv, when? }], voidedBy }`, or none where the strategy holds no such block.
+ * @param {string} strategyText
+ * @returns {CarryPolicy[]}
+ * @throws {Error} `carry block: <problem>` for a malformed block or more than one block
+ */
+function parseCarryPolicy(strategyText) {
+  const lines = strategyText.split(/\r?\n/);
+  const starts = lines.flatMap((line, index) => (line === CARRY_FENCE ? [index] : []));
+  if (starts.length === 0) return [];
+  if (starts.length > 1) throw new Error(`carry block: the testing strategy holds ${starts.length} blocks, not one`);
+  const end = lines.indexOf('```', starts[0] + 1);
+  if (end === -1) throw new Error('carry block: the block has no closing fence');
+  /** @type {unknown} */
+  let entries;
+  try {
+    entries = JSON.parse(lines.slice(starts[0] + 1, end).join('\n'));
+  } catch (error) {
+    throw new Error(`carry block: invalid JSON (${messageOf(error)})`);
+  }
+  if (!Array.isArray(entries) || entries.length === 0) throw new Error('carry block: the block must be a non-empty JSON array of entries');
+  const seen = new Set();
+  return entries.map((entry, index) => {
+    const field = `entry ${index + 1}`;
+    if (!isRecord(entry)) throw new Error(`carry block: ${field} must be an object`);
+    for (const key of Object.keys(entry)) {
+      if (!['argv', 'requires', 'voidedBy'].includes(key)) throw new Error(`carry block: ${field} has unknown key "${key}"`);
+    }
+    const { argv, requires, voidedBy } = entry;
+    if (!isArgv(argv)) throw new Error(`carry block: ${field}.argv must be a non-empty array of non-empty strings`);
+    const key = JSON.stringify(argv);
+    if (seen.has(key)) throw new Error(`carry block: ${field}.argv duplicates an earlier entry's (${formatCommand(argv)})`);
+    seen.add(key);
+    if (!Array.isArray(requires)) throw new Error(`carry block: ${field}.requires must be an array`);
+    return {
+      argv,
+      requires: requires.map((item, at) => {
+        const itemField = `${field}.requires[${at}]`;
+        if (!isRecord(item)) throw new Error(`carry block: ${itemField} must be an object`);
+        for (const itemKey of Object.keys(item)) {
+          if (itemKey !== 'argv' && itemKey !== 'when') throw new Error(`carry block: ${itemField} has unknown key "${itemKey}"`);
+        }
+        if (!isArgv(item.argv)) throw new Error(`carry block: ${itemField}.argv must be a non-empty array of non-empty strings`);
+        return item.when === undefined ? { argv: item.argv } : { argv: item.argv, when: readMatcher(item.when, `${itemField}.when`, 'carry block') };
+      }),
+      voidedBy: readMatcher(voidedBy, `${field}.voidedBy`, 'carry block'),
+    };
+  });
+}
+
+/**
+ * The carry policy of the testing strategy on fetched main, never the branch's; none where main is not fetched or holds
+ * no strategy. @param {string} root @param {NodeJS.ProcessEnv} gitEnv @param {string | null} productMain
+ */
+function readCarryPolicy(root, gitEnv, productMain) {
+  if (productMain === null) return [];
+  const spec = `${productMain}:${STRATEGY_PATH}`;
+  if (gitRun(root, gitEnv, ['cat-file', '-e', spec]) === null) return [];
+  const strategy = gitRun(root, gitEnv, ['show', spec]);
+  if (strategy === null) throw new InputError(`testing strategy ${spec} is unreadable`);
+  return parseCarryPolicy(strategy);
+}
+
+/** The merge base of the lane's pinned head with fetched main. @param {string} cwd @param {NodeJS.ProcessEnv} gitEnv @param {Lane} lane */
+function laneBase(cwd, gitEnv, lane) {
+  const base = lane.productMain === null ? '' : gitRun(cwd, gitEnv, ['merge-base', lane.productMain, lane.head])?.trim() ?? '';
+  if (!COMMIT_RE.test(base)) throw new InputError('unreadable git repository state (no merge base with origin/main)');
+  return base;
+}
+
+/**
+ * The `baseline` input of `evaluateChecks`, reading Git at `root` under the scrubbed `gitEnv`.
+ * @param {{ root: string, branch: string, gitEnv: NodeJS.ProcessEnv, route: string, base: string, policy: CarryPolicy[], focused: string[][] | undefined }} input
+ * @returns {Baseline}
+ */
+function baselineOf({ root, branch, gitEnv, route, base, policy, focused }) {
+  return {
+    policy,
+    route,
+    reviewedHeads: launchedReviewHeads(root, branch, gitEnv),
+    ...(focused === undefined ? {} : { focused }),
+    git: {
+      base,
+      isAncestor: (from, to) => isGitAncestor(root, gitEnv, from, to),
+      changedPaths: (from, to) => {
+        const bytes = changedPathBytes(root, gitEnv, from, to);
+        return bytes === null ? null : decodeGitPaths(bytes);
+      },
+      manifestAt: (commit) => gitRun(root, gitEnv, ['show', `${commit}:${MANIFEST_PATH}`]),
+    },
+  };
 }
 
 /** @param {PathMatcher} matcher @param {string} path */
@@ -1780,9 +2034,7 @@ export function owedConvergenceChecks(strategyText, changedPaths, route = '') {
         if (!['argv', 'owedWhen', 'notOwedWhen', 'inert', 'releaseNotesExempt'].includes(key)) throw new Error(`convergence block: ${field} has unknown key "${key}"`);
       }
       const { argv, owedWhen, notOwedWhen, inert, releaseNotesExempt } = entry;
-      if (!Array.isArray(argv) || argv.length === 0 || !argv.every((arg) => typeof arg === 'string' && arg !== '')) {
-        throw new Error(`convergence block: ${field}.argv must be a non-empty array of non-empty strings`);
-      }
+      if (!isArgv(argv)) throw new Error(`convergence block: ${field}.argv must be a non-empty array of non-empty strings`);
       const key = JSON.stringify(argv);
       if (seen.has(key)) throw new Error(`convergence block: ${field}.argv duplicates an earlier entry's (${formatCommand(argv)})`);
       seen.add(key);
@@ -1860,9 +2112,9 @@ function runPreReview({ evidence, pending, worklog }, before, { cwd, gitEnv, lan
   // HEAD is read again once the lane has returned, so a commit made while the engine ran is caught.
   const current = gitRun(cwd, gitEnv, ['rev-parse', '--verify', 'HEAD'])?.trim();
   if (lane.head !== before.head || current !== lane.head) throw new InputError(`HEAD moved from the lane's pinned head ${shortHead(lane.head)}; rerun`);
-  const base = lane.productMain === null ? '' : gitRun(cwd, gitEnv, ['merge-base', lane.productMain, lane.head])?.trim() ?? '';
-  if (!COMMIT_RE.test(base)) throw new InputError('unreadable git repository state (no merge base with origin/main)');
+  const base = laneBase(cwd, gitEnv, lane);
   const convergence = readOwedConvergenceChecks(before.root, base, gitEnv, lane);
+  const policy = readCarryPolicy(before.root, gitEnv, lane.productMain);
   const { parsedLog, worklogAbsent } = loadWorklog(before.root, before.branch, worklog, cwd, gitEnv);
   const receiptAt = new Map(parsedLog.receipts.map((receipt) => [receipt.line, receipt]));
   const triplets = declaration.mutations.map((mutation, index) => {
@@ -1898,33 +2150,46 @@ function runPreReview({ evidence, pending, worklog }, before, { cwd, gitEnv, lan
       lines.push(`mutation "${mutation.test}": proven (pass line ${mutation.pass}, red line ${mutation.red}, restored line ${mutation.restored})`);
     }
   }
-  const owedChecks = 'checks' in convergence ? convergence.checks.filter((check) => check.owed) : [];
+  // Off the inert and release-notes routes, whose own rules decide, fetched main's carry block owes each check it names on
+  // every head, whatever the branch's convergence block says, and --pending cannot defer it.
+  const mainOwed = lane.route === 'inert' || lane.route === 'release-notes' ? new Set() : new Set(policy.map(({ argv }) => JSON.stringify(argv)));
+  const convergenceChecks = 'checks' in convergence ? convergence.checks : [];
+  const listed = new Set(convergenceChecks.map(({ argv }) => JSON.stringify(argv)));
+  const rows = [
+    ...convergenceChecks.map((check) => ({ ...check, byMain: !check.owed && mainOwed.has(JSON.stringify(check.argv)) })),
+    ...policy.filter(({ argv }) => mainOwed.has(JSON.stringify(argv)) && !listed.has(JSON.stringify(argv)))
+      .map(({ argv }) => ({ argv, owed: false, owedBy: [], uncovered: [], byMain: true })),
+  ];
+  const owedRows = rows.filter((row) => row.owed || row.byMain);
   const evaluation = evaluateChecks({
     receipts: parsedLog.receipts,
     state: before,
-    requiredChecks: owedChecks.map(({ argv }) => ({ argv })),
+    requiredChecks: owedRows.map(({ argv }) => ({ argv })),
     allowDirty: false,
     worklogAbsent,
     verifyCarry: (carry) => verifyGitCarry(before.root, gitEnv, carry),
+    baseline: policy.length === 0 ? null : baselineOf({
+      root: before.root, branch: before.branch, gitEnv, route: lane.route, base, policy, focused: declaration.focused,
+    }),
   });
   if ('unavailable' in convergence) lines.push(`convergence checks: unavailable (${convergence.unavailable})`);
-  else {
-    for (const check of convergence.checks) {
-      const { argv, owedBy, uncovered } = check;
-      const command = formatCommand(argv);
-      if (!check.owed) {
-        lines.push(`\`${command}\`: not owed (no changed path owes it)`);
-        continue;
-      }
-      const result = evaluation.checks[owedChecks.indexOf(check)];
-      const cause = owedBy.length > 0
-        ? `changed path ${owedBy[0]}${owedBy.length > 1 ? ` and ${owedBy.length - 1} more` : ''}`
-        : uncovered.length > 0 ? 'uncovered changed paths' : 'every head';
-      if (result.status === 'reusable') lines.push(`\`${command}\`: reusable (${result.reason})`);
-      else if (pending.includes(`\`${command}\``)) lines.push(`\`${command}\`: pending (named in --pending; owed by ${cause})`);
-      else refuse(`\`${command}\``, `owed (${result.reason}; owed by ${cause})`);
-      for (const path of uncovered) lines.push(`uncovered path ${path} for \`${command}\`: owed until investigated`);
+  for (const row of rows) {
+    const { argv, owedBy, uncovered } = row;
+    const command = formatCommand(argv);
+    if (!owedRows.includes(row)) {
+      lines.push(`\`${command}\`: not owed (no changed path owes it)`);
+      continue;
     }
+    const result = evaluation.checks[owedRows.indexOf(row)];
+    const cause = owedBy.length > 0
+      ? `changed path ${owedBy[0]}${owedBy.length > 1 ? ` and ${owedBy.length - 1} more` : ''}`
+      : uncovered.length > 0 ? 'uncovered changed paths' : row.byMain ? "fetched main's Pull request carry block" : 'every head';
+    const named = pending.includes(`\`${command}\``);
+    if (result.status === 'reusable') lines.push(`\`${command}\`: reusable (${result.reason})`);
+    else if (named && !mainOwed.has(JSON.stringify(argv))) lines.push(`\`${command}\`: pending (named in --pending; owed by ${cause})`);
+    else if (named) refuse(`\`${command}\``, `owed (${result.reason}; owed by ${cause}; a pull-request-carry check cannot be deferred through --pending)`);
+    else refuse(`\`${command}\``, `owed (${result.reason}; owed by ${cause})`);
+    for (const path of uncovered) lines.push(`uncovered path ${path} for \`${command}\`: owed until investigated`);
   }
   // A declared mutation's receipts are judged by its triplet fields above, never again as unresolved failures.
   const declaredLines = new Set(triplets.flatMap(({ pass, red, restored }) => [pass.line, red.line, restored.line]));
@@ -1991,7 +2256,6 @@ function parseCliArgs(args) {
     if (values.evidence === undefined) throw new InputError('--pre-review requires --evidence <file|none>');
     return { preReview: { evidence: values.evidence, pending: values.pending ?? '', worklog: values.worklog ?? null } };
   }
-  if (values.evidence !== undefined) throw new InputError(`--evidence requires --pre-review\n${JOB_EVIDENCE_USAGE}`);
   if (values.pending !== undefined) throw new InputError(`--pending requires --pre-review\n${JOB_EVIDENCE_USAGE}`);
 
   const modes = [values['checks-only'], values.render, values['render-evidence']];
@@ -2036,6 +2300,7 @@ function parseCliArgs(args) {
     allowDirty: values['allow-dirty'],
     tier: /** @type {Tier | undefined} */ (tier),
     checks: parseChecks(values.check, values['no-checks']),
+    evidence: values.evidence ?? null,
     noVisualChange: values['no-visual-change'],
     worklog: values.worklog ?? null,
     reviewAttempts: values['review-attempt'],
@@ -2094,14 +2359,24 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       }
     }
 
+    const focused = opts.evidence === null ? undefined : readDeclaration(opts.evidence, cwd).focused;
     const { worklogPath, worklogAbsent, parsedLog } = loadWorklog(root, before.branch, opts.worklog, cwd, gitEnv);
 
+    // On the pull request routes fetched main's carry block owes each check it names, supplied or not.
+    const policy = readCarryPolicy(root, gitEnv, lane.productMain);
+    const supplied = new Set(opts.checks.map(({ argv }) => JSON.stringify(argv)));
+    const mainChecks = CARRY_ROUTES.includes(lane.route)
+      ? policy.filter(({ argv }) => !supplied.has(JSON.stringify(argv))).map(({ argv }) => ({ argv }))
+      : [];
     const publishedReceipts = selectPublishedReceipts(parsedLog.receipts, opts.publishLines);
     const evaluation = evaluateChecks({
       receipts: parsedLog.receipts,
       state: before,
-      requiredChecks: opts.checks,
+      requiredChecks: [...opts.checks, ...mainChecks],
       allowDirty: opts.allowDirty,
+      baseline: policy.length === 0 ? null : baselineOf({
+        root, branch: before.branch, gitEnv, route: lane.route, base: laneBase(cwd, gitEnv, lane), policy, focused,
+      }),
       worklogAbsent,
       releaseCheck: opts.releaseCheck && {
         ...opts.releaseCheck,

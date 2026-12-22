@@ -3,15 +3,15 @@
 //
 // Exit 0: every selected seat is valid. Exit 1: a seat is invalid or a read or launch failed. Exit 2: bad
 // usage, a run inside a Home's enrolled clone or its job worktree, a `--project` run the Home does not admit, a dirty
-// tree, owed or invalid pre-review evidence, an unsafe or existing attempt path or a malformed seat/settings file, with
-// nothing launched.
+// tree, owed or invalid pre-review evidence, a HEAD that moved after pre-review, an unsafe or existing attempt path or a
+// malformed seat/settings file, with nothing launched.
 //
 // --project <name>, run from a Home's root checkout, reviews that project's job worktree for --issue: every read of it
 // is `git -C <worktree>` from the Home root, every reviewer starts at the Home root on the Home's seats, the attempt is
 // written under the Home's worklog for the project, and no job history is recorded.
 //
 // Before any attempt folder it prints `job-evidence --pre-review --evidence <file|none> --pending <text>`'s report
-// and refuses while the evidence is owed.
+// and refuses while the evidence is owed, or where the head it freezes is not the head that report judged.
 //
 // --claude-fallback runs the primary `reviewer` on Antigravity Claude (`agy`) when Claude Code is unavailable on a
 // Codex-built job. It needs --writer codex, --seats primary and fetched main settings that name both runtimes,
@@ -1314,6 +1314,8 @@ export async function main(args = process.argv.slice(2), {
     if (preReview.error || preReview.status !== 0) {
       throw new UsageError(preReview.error ? messageOf(preReview.error) : preReview.stderr.trimEnd() || 'pre-review evidence is owed');
     }
+    const judgedHead = /^pre-review: head ([0-9a-f]{40}|[0-9a-f]{64}) /m.exec(preReview.stdout)?.[1];
+    if (judgedHead === undefined) throw new UsageError('pre-review printed no `pre-review: head <sha>` line; rerun the review');
     const branch = frozen('branch', '--show-current');
     if (homeJob) requireJobBranch(checkout, branch, options.issue);
     const physicalCwd = longRealpath(cwd);
@@ -1348,6 +1350,10 @@ export async function main(args = process.argv.slice(2), {
 
     const base = frozen('merge-base', 'origin/main', 'HEAD');
     const head = frozen('rev-parse', 'HEAD');
+    // The review must freeze the head pre-review judged, or a commit landing in between would be reviewed unchecked.
+    if (head !== judgedHead) {
+      throw new UsageError(`HEAD moved from ${judgedHead.slice(0, 9)}, the head pre-review judged, to ${head.slice(0, 9)}; rerun the review`);
+    }
     const gitCommonDir = launchers.some(({ runtime }) => runtime === 'antigravity') ? antigravityGitCommonDir(cwd, homeCheckout) : null;
     let parent = physicalCwd;
     for (const component of relative(physicalCwd, dirname(outDir)).split(sep)) {
