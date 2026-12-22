@@ -3615,7 +3615,7 @@ test('pre-review: an inert value that is neither true nor a matcher is invalid i
   assert.deepEqual(result.lines, [], 'invalid input reports nothing else');
 });
 
-// Fabraik's `Pull request carry` policy, as a fenced block the base reader ignores. The tests below pin what `--pre-review`
+// A `Pull request carry` policy, as a fenced block the base reader ignores. The tests below pin what `--pre-review`
 // refuses and exempts today, so a later reader of the block cannot weaken any of it.
 const CARRY_POLICY = [{
   argv: ['npm', 'run', 'test:scripts'],
@@ -3623,13 +3623,13 @@ const CARRY_POLICY = [{
     { argv: ['npm', 'run', 'lint'] },
     { argv: ['npm', 'run', 'lint:docs'] },
     {
-      argv: ['node', '--test', 'scripts/lib/repo-invariants.test.mjs', 'scripts/lib/workflow-contract.test.mjs'],
-      when: { prefixes: ['.agents/skills/', '.claude/skills/', 'src/.agents/skills/'], paths: ['.agents/factory-manifest.json', 'AGENTS.md'] },
+      argv: ['node', '--test', 'scripts/lib/workflow-contract.test.mjs'],
+      when: { prefixes: ['.agents/skills/', '.claude/skills/'], paths: ['.agents/factory-manifest.json', 'AGENTS.md'] },
     },
   ],
   voidedBy: {
-    prefixes: ['.github/workflows/', 'src/.github/workflows/', 'scripts/gates/', 'scripts/lib/lane/', 'src/scripts/lib/lane/'],
-    paths: ['package.json', 'package-lock.json', 'scripts/run-log.mjs', 'scripts/lib/job-evidence.mjs', 'scripts/lib/review-pair.mjs'],
+    prefixes: ['.github/workflows/', 'scripts/gates/', 'scripts/lib/lane/', 'src/scripts/lib/lane/'],
+    paths: ['package.json', 'scripts/run-log.mjs', 'scripts/lib/job-evidence.mjs', 'scripts/lib/review-pair.mjs'],
   },
 }];
 const withCarryBlock = (strategy) => `${strategy}\n\`\`\`json title="Pull request carry"\n${JSON.stringify(CARRY_POLICY, null, 2)}\n\`\`\`\n`;
