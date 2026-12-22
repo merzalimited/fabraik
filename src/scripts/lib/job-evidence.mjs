@@ -288,7 +288,7 @@ function manifestComposition(text) {
  * @returns {string | { changedPaths: string[] }}
  */
 function judgeBaselineCarry({ policy, command, anchor, head, carry, receipts, baseline }) {
-  const { route, reviewedHeads, focused, git } = baseline;
+  const { route, focused, git } = baseline;
   const at = shortHead(anchor);
   /**
    * The reason `argv` has no passing clean root receipt on `head`, or null where its latest clean one passed: a failure
@@ -306,7 +306,7 @@ function judgeBaselineCarry({ policy, command, anchor, head, carry, receipts, ba
   if (failed) return `${command} failed on this head (line ${failed.line})`;
   if (!git.isAncestor(anchor, head)) return `receipt head ${at} is not an ancestor of HEAD`;
   if (!git.isAncestor(git.base, anchor)) return `receipt head ${at} predates the job's base ${shortHead(git.base)}`;
-  if (!reviewedHeads.includes(anchor)) return `receipt head ${at} was never dispatched through the review runner`;
+  if (!baseline.reviewedHeads.includes(anchor)) return `receipt head ${at} was never dispatched through the review runner`;
   const changed = git.changedPaths(anchor, head);
   if (changed === null) return `changed paths since ${at} are unreadable`;
   const voided = changed.find((path) => matchesPath(policy.voidedBy, path));
@@ -1970,9 +1970,10 @@ function parseCarryPolicy(strategyText) {
 function readCarryPolicy(root, gitEnv, productMain) {
   if (productMain === null) return [];
   const spec = `${productMain}:${STRATEGY_PATH}`;
-  const listing = gitRun(root, gitEnv, ['ls-tree', '--name-only', productMain, '--', STRATEGY_PATH]);
+  const listing = gitRun(root, gitEnv, ['ls-tree', productMain, '--', STRATEGY_PATH]);
   if (listing === null) throw new InputError(`testing strategy ${spec} is unreadable`);
   if (listing.trim() === '') return [];
+  if (listing.split(/\s+/)[1] !== 'blob') throw new InputError(`testing strategy ${spec} is not a file`);
   const strategy = gitRun(root, gitEnv, ['show', spec]);
   if (strategy === null) throw new InputError(`testing strategy ${spec} is unreadable`);
   return parseCarryPolicy(strategy);

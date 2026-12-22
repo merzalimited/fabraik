@@ -431,7 +431,7 @@ On route `release-notes` an entry whose `"releaseNotesExempt"` matcher matches e
 ```
 
 The `Pull request carry` block lets `job-evidence` carry a check's latest receipt from an earlier head, read from this
-file on the fetched `main` only. A strategy that `main` lists but Git cannot read is invalid input. In `--pre-review`,
+file on the fetched `main` only. A strategy path on `main` that is not a readable file is invalid input. In `--pre-review`,
 on every route but `inert` and `release-notes`, a check it names is owed on every head whatever the job's own
 convergence block says, and `--pending` cannot defer it. In `--checks-only`, `--render` and `--render-evidence`, on lane
 route `code`, `light-code` or `sign-off`, the reader adds it to the checks supplied, `--no-checks` included. An exact
