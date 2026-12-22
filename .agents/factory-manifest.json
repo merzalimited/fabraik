@@ -1857,7 +1857,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "dd4235ee17421a3070bc1b19a884441a8a34b1fed36f73b2ee9580b6777bc8d6"
+      "sha256": "132aff2d30bdf39a818d460ffdacb3a5b654b8c85e3b6b3e1725b056fd32f9f9"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
