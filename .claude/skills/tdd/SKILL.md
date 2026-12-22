@@ -8,9 +8,10 @@ discrimination proof and receipts. The local `docs/TESTING-STRATEGY.md` owns WHI
 construction modes, observers, suites and subject floors, such as trust, security, privacy, honesty or a local
 tripwire. A local subject floor wins and keeps its stricter mode or mutation. A local sentence that restates a rule
 below without tying it to a subject floor is stale: the rule here applies, and the local document is not edited for
-it. In PLANNING it is a design lens: pick the seam, name the failing test and where its expected value comes
-from independently, and treat hard-to-test as a design smell. In BUILDING it is the loop below. In REVIEW it is an
-adversarial audit: attack each new test against the anti-patterns and check the discrimination proof
+it. In PLANNING it is a design lens: pick the seam, name the failing test and where its expected value comes from
+independently, name each new test's file and cost tier as "Test placement and cost" below says, and treat hard-to-test
+as a design smell. In BUILDING it is the loop below. In REVIEW it is an adversarial audit: attack each new test against
+the anti-patterns and check the discrimination proof
 "Discrimination proof" below selects.
 
 ## The loop (red then green, one slice at a time)
@@ -73,6 +74,31 @@ evidence does not change the strict test-first learning cycle below.
 
 Mock only at real system boundaries (external APIs, the clock, randomness); never your own code or internal
 collaborators.
+
+## Test placement and cost
+
+Every run of a test pays its setup again, so a plan names, for each new test, the file it goes in and its cost tier, and
+gives it the cheapest fixture that still observes its claim:
+
+- **In-process**: the test calls the function or module that owns the rule and observes no real boundary. Pure logic,
+  such as a calculation, the reading of a record or a policy decision, is tested here, directly.
+- **Wire proof**: the test observes a real boundary, such as a subprocess, a repository or database, or a browser. A
+  proof is classed by the boundary it observes, not by its setup: a test against an already-running database is a wire
+  proof with no fresh reset, and setup cost only chooses its fixture, a shared one wherever isolation allows. Each
+  boundary keeps its smallest representative set: an accepted and a refused case where both outcomes are part of its
+  contract, so a wrapper that never calls the logic cannot pass, and one case for each distinct risk only that boundary
+  shows. Every other case of the logic behind it is tested in-process.
+
+This section only removes avoidable cost: a distinct boundary risk, an assertion a protected invariant or a named
+anti-regression rule requires, and a stricter local subject floor keep their tests.
+
+A new test joins the file that already owns its responsibility, extending it before adding a file, as any local test map
+says, and stays there while that file can absorb it. It goes into a focused sibling file only where it brings a new
+responsibility, where the file it would join mixes unrelated responsibilities, or where that file already holds back its
+suite, finishing well after the other files so that the whole run waits on it; a new file expected to hold back its
+suite is split by responsibility at birth. Relative size alone never splits a file, because each file pays its own
+process setup. The sibling leaves the existing tests where they are and imports the shared fixture helpers the existing
+file uses; a helper private to that file moves to a shared helper module both import, never a copy.
 
 ## Test labels
 
