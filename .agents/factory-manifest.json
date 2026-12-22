@@ -1564,8 +1564,40 @@
       "sha256": "2a2cc724b2866103a9fb5cb5a643291e3362c5b5630fa768edb5bb01a09d191d"
     },
     {
+      "path": "scripts/lib/coordinator-command.test.mjs",
+      "sha256": "71731ce237dcb6b81ede143dfad0da57cc5c2c0b67e16f25a41c387ecc0037d4"
+    },
+    {
+      "path": "scripts/lib/coordinator-delivery.test.mjs",
+      "sha256": "9782d99616c3377221f55d05988ab163546b55bca778e62ee06c76efb3c19da5"
+    },
+    {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "befca3a64b81a83db930f34eaf5406ae9d6f7c500f794eab3b60a090b1d9697e"
+      "sha256": "9c62f54047324686e213f74c7086866ed1ba82fdb87b1d65acbe08983a4891c8"
+    },
+    {
+      "path": "scripts/lib/coordinator-forward.test.mjs",
+      "sha256": "71abd9b19887755922a479ed6c9c0bae4506a35a66a30e9416fccc9f3217c974"
+    },
+    {
+      "path": "scripts/lib/coordinator-home-enrollment.test.mjs",
+      "sha256": "aad5973c7a7b6fc625a3b48c8ed0573dff34daba69e1419fc1c954d9a7935143"
+    },
+    {
+      "path": "scripts/lib/coordinator-home-follow.test.mjs",
+      "sha256": "407fdbaf703240a8e5e5e4f9113ba6b68c801690309b944191adfd41e3adcd84"
+    },
+    {
+      "path": "scripts/lib/coordinator-home.test.mjs",
+      "sha256": "d036c7e8a4b961a6f24013c79ac0093af456389a03cba5352b7e7bf985e087da"
+    },
+    {
+      "path": "scripts/lib/coordinator-runtime.test.mjs",
+      "sha256": "4aa8314a75f30c5f200749dbd324e58b6f815f5ca670d45cf3661eb1587ba40b"
+    },
+    {
+      "path": "scripts/lib/coordinator-start.test.mjs",
+      "sha256": "f8ace062d338c705e8f4306717a67aa7daae04839490b33da7a04f2df58d5860"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
@@ -1597,7 +1629,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "70b5916bc0a10ada67fc74020a122def81ea3c6dfcc8156dfcc53c2f984dc31f"
+      "sha256": "198f95ec588c8ea1bef2c2de0e54cc3a5fe4ad25981825ed1a9532c2ec45af3d"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1869,11 +1901,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "f75943901d8f1a04f7aa74c73f444f74f35a651382e88476d82701cbdf0f2eeb"
+      "sha256": "b706dc9c30cf3cedcf03759960155b06187134809e12c6b95f6cce509a5251f5"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "08a30f9e06d7ad87bd05869802be0b80200084a377c557a9dc6bb1916f4122ba"
+      "sha256": "efd7d6999cb59ce60a10880324a31ad32fa4b047dcdcd6e58146e3935ace703a"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",

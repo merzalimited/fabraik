@@ -3,16 +3,21 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync,
+  writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, win32 } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { main as mergeWatch } from '../merge-watch.mjs';
-import { issuesPage, leanBoardPage } from './board-fixtures.mjs';
+import { BOARD_OWNER, BOARD_REPOSITORY } from './board-config.mjs';
+import { boardReadExec, boardRequestKind, issuesPage, leanBoardPage, leanNode, onePageAtATime } from './board-fixtures.mjs';
 import * as coordinator from './coordinator.mjs';
+import { followMain, launchCoordinator, listUnfinished, openCoordinator, startForwarder, startJob } from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
-import { repairWorkflowSnapshot } from './workflow-pin.mjs';
+import { STORE, repairWorkflowSnapshot } from './workflow-pin.mjs';
+import { shortNameOf } from './board-toolkit-copy.mjs';
 
 export const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const COMMAND = join(SCRIPTS, 'coordinator.mjs');
@@ -1488,3 +1493,986 @@ export function assertWakeInventories(trace, address, pane, { panePresent, recor
       listed.parent === record.parent && listed.cwd === record.cwd : listed === undefined;
   }), `core readback records ${address} ${record ? 'present at its original generation' : 'absent'} with ${hidden} hidden`);
 }
+
+export const NO_EXTENSIONLESS_FAKES = process.platform === 'win32' && 'the fixture\'s fake git and hc are extensionless #! scripts on a colon-separated PATH, which Windows cannot run';
+
+export const prompt = (login) => `Coordinate this project from its Herdr space: read .agents/skills/resume/references/herdr-lead.md whole and follow its "Coordinator" section.\n{"login":"${login}"}`;
+
+export const argvFor = (model, effort, login) => ['/usr/bin/env', `ANTHROPIC_MODEL=${model}`, `CLAUDE_CODE_EFFORT_LEVEL=${effort}`, 'FABRAIK_COORDINATED_COORDINATOR=1', 'claude',
+  '--permission-mode', 'auto', '--', prompt(login)];
+
+// A herdrApp whose `ls` answers `listing` (a value, or a { code, stdout, stderr } to answer as it is) and which records
+// every call; `do` answers success.
+export function herdrAppFor(listing, calls) {
+  return async (args) => {
+    calls.push(args);
+    if (args[0] === 'ls') return listing.code === undefined ? { code: 0, stdout: JSON.stringify(listing), stderr: '' } : listing;
+    return { code: 0, stdout: '{}', stderr: '' };
+  };
+}
+
+// The flags of a `do <command>` call, by name, with the --argv value parsed.
+export function flagsOf(args) {
+  const flags = {};
+  for (let i = 2; i < args.length; i += 2) flags[args[i].slice(2)] = args[i + 1];
+  if (flags.argv !== undefined) flags.argv = JSON.parse(flags.argv);
+  return flags;
+}
+
+// A hc whose `get` fills missing addresses from the request, preserves explicit addresses, and records every call.
+export function hcFor(records, calls) {
+  return async (args) => {
+    calls.push(args);
+    if (args[0] === 'get') {
+      const record = records[args[1]];
+      if (record === undefined) return { code: 1, stdout: '', stderr: 'no such terminal' };
+      const reply = record !== null && typeof record === 'object' && !Array.isArray(record) && !Object.hasOwn(record, 'address')
+        ? { ...record, address: args[1] } : record;
+      return { code: 0, stdout: JSON.stringify(reply), stderr: '' };
+    }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+}
+
+// One open of the coordinator over `listing`, the `hc get` records `records` and a settings file of `text`, on `platform` (Linux
+// unless given) with `node` as the Node executable, on `runtime` where one is chosen for this open: its exit code and what it did.
+/** @param {{ listing: object, records?: Record<string, unknown>, text?: string, root?: string, login?: string, platform?: string, node?: string, runtime?: string }} options */
+export async function opened({ listing, records = {}, text = settingsText(), root = ROOT, login = 'owner', platform = 'linux', node, runtime }) {
+  const git = [];
+  const app = [];
+  const hcCalls = [];
+  const lines = [];
+  const options = { root, login, runtimeOverride: runtime, git: gitFor(text, git), herdrApp: herdrAppFor(listing, app), hc: hcFor(records, hcCalls),
+    capLock: (work) => work(), platform, node, print: (line) => lines.push(line) };
+  const code = await openCoordinator(options);
+  return { code, git, app, hcCalls, said: lines.join('\n') };
+}
+
+// A board card as the project listing returns it: an open issue of the configured repository with the given blockers.
+/** @type {(number: number, options?: { status?: string, blockers?: { number: number, state: string, stateReason?: string }[] }) => ReturnType<typeof leanNode>} */
+export const issue = (number, { status = 'Ready', blockers = [] } = {}) =>
+  leanNode({ id: `PVTI_${number}`, title: `Card ${number}`, status, content: { __typename: 'Issue', number, blockers } });
+
+// The tracker side of a test: a raw `gh` that answers the board read one page per request from `pages`, behind the real
+// tracker gate. `options` is what listCards and startJob take; `log` holds each raw `gh` request as its kind and what
+// the coordinator was told. With `refuseSecondPage` the first request for the listing's second page is refused for quota,
+// and the `rate_limit` probe that follows answers that the allowance resets at RESET_SECONDS; without it the probe answers an
+// allowance left, so a failed read stays the failure it is. The card detail read
+// (`details` in the log) answers each card's comments from `details` by card number (see cardDetail), a complete read of none
+// for a card it does not name; a read of the older comments (`older comments`) fails. The open draft pull request list
+// (`drafts`) answers `drafts`, each `{ number, headRefName }`. Where `details` or `drafts` is a function, its read answers what
+// the function returns, or fails with what it throws. A direct read of one card's issue (`issue` in the log) answers that card's
+// state from `issues` by card number, only for the exact `--repo <board repository> --json state` form, and fails as GitHub does for a card it does not name.
+// With `repository`, `repo view --json id,nameWithOwner,defaultBranchRef -- <url>` answers its id and nameWithOwner on the default branch main.
+/** @typedef {Record<number, string[] | { newest: string[], older: number }> | ((args: string[]) => string)} DetailReplies */
+/** @typedef {{ number: number, headRefName: string }[] | ((args: string[]) => string)} DraftReplies */
+/** @param {{ pages: unknown, refuseSecondPage?: boolean, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, repository?: { id: string, nameWithOwner: string } }} options */
+export function trackerFor({ pages, refuseSecondPage = false, refuseDetails = false, refuseOlder = false, details = {}, drafts = [], issues = {}, repository }) {
+  const paged = onePageAtATime(boardReadExec({ board: pages }).exec);
+  /** @type {{ gh: string[], calls: string[][] }} */
+  const log = { gh: [], calls: [] };
+  let refused = false;
+  let detailsRefused = false;
+  const rawGh = (args) => {
+    log.calls.push(args);
+    if (args[1] === 'rate_limit') {
+      log.gh.push('probe');
+      return JSON.stringify({ resources: { graphql: { limit: 5000, remaining: refuseSecondPage || refuseDetails || refuseOlder ? 0 : 4999, reset: RESET_SECONDS } } });
+    }
+    if (repository && args.slice(0, 5).join(' ') === 'repo view --json id,nameWithOwner,defaultBranchRef --' && args.length === 6) {
+      return JSON.stringify({ ...repository, defaultBranchRef: { name: 'main' } });
+    }
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('--draft')) {
+      log.gh.push('drafts');
+      return typeof drafts === 'function' ? drafts(args) : JSON.stringify(drafts);
+    }
+    if (args[0] === 'issue' && args[1] === 'view') {
+      log.gh.push('issue');
+      if (JSON.stringify(args) !== JSON.stringify(['issue', 'view', args[2], '--repo', `${BOARD_OWNER}/${BOARD_REPOSITORY}`, '--json', 'state'])) {
+        throw new Error(`unexpected issue read: ${JSON.stringify(args)}`);
+      }
+      const state = issues[Number(args[2])];
+      if (state === undefined) throw new Error(`GraphQL: Could not resolve to an issue with the number of ${args[2]}.`);
+      return JSON.stringify({ state });
+    }
+    if (args.some((arg) => arg.startsWith('before='))) {
+      log.gh.push('older comments');
+      throw new Error(refuseOlder ? 'API rate limit exceeded for user ID 12345' : 'HTTP 502: Bad Gateway');
+    }
+    const query = args.find((arg) => arg.startsWith('query=')) ?? '';
+    if (query.includes('fragment CardDetails')) {
+      log.gh.push('details');
+      if (refuseDetails && !detailsRefused) {
+        detailsRefused = true;
+        throw new Error('API rate limit exceeded for user ID 12345');
+      }
+      if (typeof details === 'function') return details(args);
+      const cards = [...query.matchAll(/\bi(\d+): issue\(number:/g)].map(([, number]) => Number(number));
+      return JSON.stringify({ data: { repository: Object.fromEntries(cards.map((number) => [`i${number}`, cardDetail(number, details[number] ?? [])])) } });
+    }
+    const kind = boardRequestKind(args);
+    const later = args.some((arg) => arg.startsWith('endCursor='));
+    log.gh.push(later ? `${kind} next` : kind);
+    if (refuseSecondPage && kind === 'board' && later && !refused) {
+      refused = true;
+      throw new Error('API rate limit exceeded for user ID 12345');
+    }
+    return paged(args);
+  };
+  const options = { rawGh };
+  return { options, log };
+}
+
+// One project's coordinator tools over fakes: `spaces` is what herdr-app lists, the local space whose folder is
+// `coordinatorFolder` (the root unless given) with a Coordinator tab of `coordinatorAddresses`. A `tab.new` adds a tab with either a
+// shell or a help pane, and `hc run` attaches to the tab in its labels. The fake hc answers by subcommand: `ls` lists
+// `terminals` (those carrying every `--label k=v` it is given, by the labels of their entry or else of their `details`
+// record, as a real Herdr filters; a finished one only with `--all`, an entry with no state of its own by the state of its record), `get` answers `details` by address (a real `hc get
+// --json` record, where its `pid`, `foreground.pid` and `argv` tell a running program from the shell Herdr substituted, or what `replies` holds by
+// address; `ls` answers what `replies.ls` holds where it holds one), `run` answers `launch`, `kill` finishes the
+// terminal it names, keeping its record and labels, and answers that record, and `rm` removes it.
+// A test changes `terminals` and `details` between starts. `start` runs from coordinator terminal t0 unless its options say
+// otherwise, with the injected clock, session id, host name `here`, transcript lookup, model and effort a coordinator
+// wires; the repository holds the job branches `branches` and job worktrees `worktrees` (see gitFor), and the tracker answers
+// the card comments `details` and the draft pull requests `drafts` and the origin's repository `repository` (see trackerFor),
+// and the origin URL reads as `origin` (see gitFor). `unfinished` lists the unfinished jobs over the same tools.
+// The transcript lookup answers what `{id}.jsonl` is in a Claude project folder: 'file' a regular file, 'link' a symbolic
+// link, undefined none; by default there is none.
+export const JOB_PROMPT = (card) => `Run the resume skill for card #${card} as a Herdr job.`;
+
+const CODEX_BIND_FIRST = 'First run exactly node scripts/coordinator.mjs bind-job from the integration root. Stop if it fails.';
+
+const CODEX_DELIVERY_GUIDANCE = 'For delivery follow the Codex Herdr job route in .agents/skills/resume/references/herdr-job.md. Merge only with the pinned merge once the required checks pass; only the waits its merge route names wait for the owner.';
+
+export const CODEX_JOB_PROMPT = (card) => `${CODEX_BIND_FIRST} ${JOB_PROMPT(card)} ${CODEX_DELIVERY_GUIDANCE}`;
+
+// `text` as a regular expression that matches it literally.
+export const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** @param {{ root?: string, coordinatorFolder?: string, spaces: any[], pages: unknown, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, branches?: number[], worktrees?: number[], origin?: string, repository?: { id: string, nameWithOwner: string }, tabNew?: { code: number, stdout: string, stderr: string }, onLaunch?: () => void }} options any because a typed space fails tsc at `spaces.find(...).tabs.push` (TS2532 Object is possibly undefined at 395) without a runtime or assertion change */
+export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], origin, repository, tabNew, onLaunch }) {
+  const tracker = trackerFor({ pages, refuseDetails, refuseOlder, details, drafts, issues, repository });
+  const fixture = { terminals: /** @type {{ address: string, state?: string, labels?: Record<string, string>, [field: string]: unknown }[]} */ ([]),
+    details: /** @type {Record<string, any>} */ ({ t0: { ...liveRecord({ foregroundPid: 100 }), address: 't0', cwd: root } }), // any because a typed record fails tsc where tests read `details.t7.labels` (TS18048 at 680, 1045 and 1051 if optional) and the liveRecord and listing builders set `labels` on none or `status` to null (TS2322 at 1640 and 1776 if required)
+    coordinatorAddresses: ['t0'], app: /** @type {string[][]} */ ([]), helpPanes: new Set(),
+    paneCloses: /** @type {{ pane: string, listed: { id: string, tabs: { id: string, terminals?: unknown }[] }[] }[]} */ ([]),
+    replies: /** @type {Record<string, { code: number, stdout: string, stderr: string }>} */ ({}),
+    launch: { code: 0, stdout: JSON.stringify({ address: 't10' }), stderr: '' },
+    calls: /** @type {string[][]} */ ([]), lines: /** @type {string[]} */ ([]), tracker };
+  let lastListing = [];
+  const herdrApp = async (args) => {
+    fixture.app.push(args);
+    if (args[0] === 'ls') {
+      if (fixture.replies['app ls']) return fixture.replies['app ls'];
+      const projected = spaces.map((project) => project.folder === coordinatorFolder && project.machine === null
+        ? withCoordinator(project, fixture.coordinatorAddresses) : project);
+      lastListing = structuredClone(projected);
+      return { code: 0, stdout: JSON.stringify({ spaces: projected }), stderr: '' };
+    }
+    if (args[1] === 'tab.new') {
+      if (tabNew) return tabNew;
+      const { space, name, mod } = flagsOf(args);
+      const tab = `tb-${name.replace(' ', '-')}`;
+      const terminals = [];
+      spaces.find(({ id }) => id === space).tabs.push({ id: tab, name, terminals });
+      const pane = `p-${tab}`;
+      if (mod === 'help') {
+        fixture.helpPanes.add(pane);
+        return { code: 0, stdout: JSON.stringify({ space, tab, pane }), stderr: '' };
+      }
+      const terminal = 't99';
+      terminals.push({ terminal, pane });
+      return { code: 0, stdout: JSON.stringify({ space, tab, terminal }), stderr: '' };
+    }
+    if (args[1] === 'pane.close') {
+      const { pane } = args.length === 3 ? JSON.parse(args[2]) : flagsOf(args);
+      fixture.paneCloses.push({ pane, listed: lastListing });
+      if (!fixture.helpPanes.delete(pane)) return { code: 1, stdout: '', stderr: 'no help pane to close' };
+    }
+    return { code: 0, stdout: '{}', stderr: '' };
+  };
+  const hc = async (args) => {
+    fixture.calls.push(args);
+    if (args[0] === 'ls') {
+      if (fixture.replies.ls) return fixture.replies.ls;
+      const wanted = args.flatMap((arg, i) => (args[i - 1] === '--label' ? [arg.split('=')] : []));
+      const listed = fixture.terminals.filter(({ address, state = fixture.details[address]?.state, labels = fixture.details[address]?.labels }) =>
+        (state === 'live' || args.includes('--all')) && wanted.every(([key, value]) => labels?.[key] === value));
+      return { code: 0, stdout: JSON.stringify({ hidden_finished: 0, machines: [], terminals: listed }), stderr: '' };
+    }
+    const record = fixture.details[args[1]];
+    const missing = { code: 1, stdout: '', stderr: `no terminal ${args[1]}` };
+    if (args[0] === 'get') {
+      if (fixture.replies[args[1]]) return fixture.replies[args[1]];
+      if (!record && /^watch-[0-9a-f]{26}$/.test(args[1])) {
+        return { code: 3, stdout: '', stderr: JSON.stringify({ error: { kind: 'not_found', message: missing.stderr } }) };
+      }
+      return record ? { code: 0, stdout: JSON.stringify(record), stderr: '' } : missing;
+    }
+    if (args[0] === 'kill') {
+      if (!record) return missing;
+      delete record.foreground;
+      Object.assign(record, { state: 'finished', reason: 'killed', signal: 1, finished_ms: 1795090122648 });
+      Object.assign(fixture.terminals.find(({ address }) => address === args[1]) ?? {}, { state: 'finished' });
+      return { code: 0, stdout: JSON.stringify(record), stderr: '' };
+    }
+    if (args[0] === 'rm') {
+      if (!record) return missing;
+      delete fixture.details[args[1]];
+      fixture.terminals = fixture.terminals.filter(({ address }) => address !== args[1]);
+      return { code: 0, stdout: '{}', stderr: '' };
+    }
+    if (args[0] === 'label') {
+      if (!record) return missing;
+      const [key, value] = args[2].split('=');
+      record.labels = { ...record.labels, [key]: value };
+      return { code: 0, stdout: JSON.stringify(record), stderr: '' };
+    }
+    if (args[0] === 'send') return fixture.replies[`send ${args[1]}`] ?? { code: 0, stdout: '{}', stderr: '' };
+    if (args[0] === 'read') return fixture.replies[`read ${args[1]}`] ?? missing;
+    if (args[0] === 'run' && fixture.launch.code === 0) {
+      const label = (name) => args.find((arg, index) => args[index - 1] === '--label' && arg.startsWith(`${name}=`))?.slice(name.length + 1);
+      const tab = spaces.find(({ id }) => id === label('herdr.space'))?.tabs.find(({ id }) => id === label('herdr.tab'));
+      const { address } = JSON.parse(fixture.launch.stdout);
+      if (tab && address) (tab.terminals ??= []).push({ terminal: address, pane: `p-${address}` });
+      onLaunch?.();
+    }
+    return fixture.launch;
+  };
+  const git = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root, branches, worktrees, origin });
+  // The options a coordinator wires beyond the tracker tools are typed loosely so the fake hands startJob what the command does.
+  fixture.herdrApp = herdrApp;
+  fixture.hc = hc;
+  fixture.start = (card, options = {}) => startJob(/** @type {Parameters<typeof startJob>[0]} */ ({ root, login: 'owner', card, herdrApp, hc, parent: 't0', ...tracker.options, now: () => Date.parse(RUN_AT),
+    newSessionId: () => SESSION, hostname: 'here', transcript: () => undefined, cap: () => 10, capLock: (work) => work(), git,
+    ...options, print: (line) => fixture.lines.push(line) }));
+  fixture.unfinished = (options = {}) => listUnfinished(/** @type {Parameters<typeof listUnfinished>[0]} */ ({ root, login: 'owner', herdrApp, hc, ...tracker.options, hostname: 'here', git,
+    ...options, print: (line) => fixture.lines.push(line) }));
+  fixture.forward = (options = {}) => startForwarder(/** @type {Parameters<typeof startForwarder>[0]} */ ({ root, herdrApp, hc, parent: 't0', ...options, print: (line) => fixture.lines.push(line) }));
+  fixture.runs = () => fixture.calls.filter((args) => args[0] === 'run');
+  // A live job terminal of card `card` as `hc ls --json` lists it (no labels, as a real Herdr lists) and `hc get --json` reads it
+  // (with its labels), running `foreground`: 'bash' is the shell a kept terminal holds once its program is gone, any other name a
+  // program started by the launch form `/usr/bin/env ...`, which keeps the terminal's pid.
+  // Its `hc get` status is `status` (a real Herdr state: `working`, `blocked` at a question menu, `done`), or null where the session is still starting.
+  // `labels` are further labels of its record, such as the `fabraik.stopped` kind. A test sets `replies['send <address>']` to make
+  // `hc send` answer otherwise than exit 0, and `replies['read <address>']` to answer `hc read`, which fails otherwise;
+  // `hc label <address> k=v` (or `k=`) sets that label on the record.
+  fixture.addJob = (address, card, foreground, status = 'done', labels = {}) => {
+    const name = `fabraik-job-${card}`;
+    const pid = 1000 + Number(address.slice(1));
+    fixture.terminals.push({ address, agent: 'claude', cwd: ROOT, name, parent: 't0', state: 'live', turn: 1 });
+    fixture.details[address] = { address, name, state: 'live', keep: true, pid, argv: foreground === 'bash' ? ['/usr/bin/bash'] : ['/usr/bin/env', 'claude'],
+      foreground: { name: foreground, pid }, status: status === null ? null : { app: 'claude-code', state: status },
+      labels: { 'fabraik.role': 'job', 'fabraik.space': 'spproject1', 'fabraik.card': String(card), ...labels } };
+  };
+  return fixture;
+}
+
+export const READY_BOARD = () => [leanBoardPage([issue(5), issue(6), issue(7), issue(9, { blockers: [{ number: 20, state: 'OPEN' }] })])];
+
+// The exact `hc run` of card `card`'s job session in the tab `tab` of space spproject1, from the coordinator t0, started from
+// the real repository `root` under its local main.
+export const jobRunArgs = (name, card, tab, root) => {
+  const main = pinGit(root, 'rev-parse', 'refs/heads/main');
+  return ['run', '--bg', '--keep', '--parent', 't0', '--outlive-parent', '--name', name, '--cwd', root,
+    '--label', 'herdr.space=spproject1', '--label', `herdr.tab=${tab}`, '--label', 'fabraik.role=job', '--label', 'fabraik.space=spproject1',
+    '--label', `fabraik.card=${card}`, '--label', `fabraik.session=${SESSION}`, '--label', `fabraik.workflow=${main}`, '--label', 'fabraik.model=sonnet', '--label', 'fabraik.effort=high', '--label', `fabraik.runstart=${RUN_AT}`,
+    '--json', '--', '/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${RUN_AT}`, `PRE_APPROVED_RUN_CARD=${card}`, 'FABRAIK_COORDINATED_JOB=1', pinMark(root, main),
+    'ANTHROPIC_MODEL=sonnet', 'CLAUDE_CODE_EFFORT_LEVEL=high', 'claude', '--permission-mode', 'auto', '--session-id', SESSION, '--', JOB_PROMPT(card)];
+};
+
+// A clone of workflowRepository's repository in a folder named `name`, fabraik unless given, so its jobs carry ROOT's job
+// names; the clone's path. With `marker`, the repository first commits it as its capability marker.
+/** @param {import('node:test').TestContext} t @param {string} [name] @param {string | null} [marker] */
+export function fabraikRepository(t, name = 'fabraik', marker = null) {
+  const source = workflowRepository(t);
+  if (marker !== null) {
+    writeFileSync(join(source, WORKFLOW_CAPABILITIES), marker);
+    pinGit(source, 'add', WORKFLOW_CAPABILITIES);
+    pinGit(source, 'commit', '-m', 'Workflow capabilities');
+    pinGit(source, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
+  pinGit(source, 'clone', '--quiet', source, name);
+  return join(source, name);
+}
+
+export const worktreeOf = (card) => `${ROOT}/.claude/worktrees/job-${card}`;
+
+// Adds a kept terminal to a job fixture.
+export function addKept(job, address, card, state, labels) {
+  const { entry, record } = keptTerminal(address, card, state, labels);
+  job.terminals.push(entry);
+  job.details[address] = record;
+}
+
+// Makes the fixture's `hc run` launch the replacement `address`, live and running Claude, which `hc get` reads with `labels`.
+export function launchesReplacement(job, address, labels) {
+  job.launch = { code: 0, stdout: JSON.stringify({ address, agent: 'claude', cwd: ROOT, name: 'fabraik-job-5', parent: 't0', state: 'live', turn: 0 }), stderr: '' };
+  job.details[address] = { address, argv: ['/usr/bin/env'], cwd: ROOT, exit_code: null, finished_ms: null, foreground: { name: 'claude' }, keep: true, labels,
+    name: 'fabraik-job-5', parent: 't0', state: 'live', status: null };
+}
+
+// The line a start prints when card `card`'s session `id` cannot be resumed, its record at `address`; the cause is free.
+export const unresumable = (card, id, address) =>
+  new RegExp(`^Card ${card}'s session ${escaped(id)} could not be resumed: (.+); nothing was started\\. hc rm ${escaped(address)} lets start begin card ${card} as a new session\\.$`);
+
+// Card 5's job with its tab open and its branch job/5; the options give it the recorded transcript `kind`.
+export const resumeFixture = (root = ROOT) => jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1'], ['tbjob5', 'job 5']], null, root)], pages: READY_BOARD(), branches: [5] });
+
+export const resumeOptions = (kind) => ({ transcript: (id) => (id === KEPT_SESSION ? kind : undefined) });
+
+export function workflowRepository(t) {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-pin-')));
+  t.after(() => {
+    writable(root);
+    rmSync(root, { recursive: true, force: true });
+  });
+  commitWorkflow(root);
+  return root;
+}
+
+// Makes `root` a repository whose one commit M1, on main and origin/main, holds the three shared contracts and notes.txt.
+export function commitWorkflow(root) {
+  pinGit(root, 'init', '-b', 'main');
+  for (const [path, text] of [['.claude/settings.json', '{"hooks":{}}\n'], ['scripts/lib/workflow-pin.mjs', '// pin\n'], [LANE_CONTRACT, '// lane\n'], ['notes.txt', 'M1\n']]) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  pinGit(root, 'add', '.');
+  pinGit(root, 'commit', '-m', 'M1');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  return pinGit(root, 'rev-parse', 'HEAD');
+}
+
+// Commits a change to a file no shared contract names and moves origin/main with main; the new commit.
+export function advanceMain(root, text) {
+  writeFileSync(join(root, 'notes.txt'), `${text}\n`);
+  pinGit(root, 'commit', '-am', text);
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  return pinGit(root, 'rev-parse', 'refs/heads/main');
+}
+
+// The argv Herdr retains for a Claude job of card 5 launched with the extra launch marks `marks`.
+export const retainedArgv = (marks) => ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${KEPT_RUN}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1', ...marks,
+  'ANTHROPIC_MODEL=sonnet', 'CLAUDE_CODE_EFFORT_LEVEL=high', 'claude', '--permission-mode', 'auto', '--resume', KEPT_SESSION, '--', RESUME_PROMPT(5)];
+
+export const workflowLabels = (commit) => ({ ...keptLabels(5), 'fabraik.workflow': commit, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high' });
+
+// Adds card 5's finished kept terminal `address`, whose Claude exited, with its retained `argv` and `labels`.
+export function addRetained(job, address, argv, labels) {
+  addKept(job, address, 5, 'finished', labels);
+  job.details[address].argv = argv;
+}
+
+// Card 5's job over the real repository `root`, its tab open and its branch job/5; `onLaunch` runs at its `hc run`.
+export const pinnedFixture = (root, onLaunch) => jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1'], ['tbjob5', 'job 5']], null, root)],
+  pages: READY_BOARD(), branches: [5], onLaunch });
+
+export const ROOT_ADVANCED = /\b(?:advanced|fast-forwarded)\b/i;
+
+export function assertRootFollowReport(line, reason) {
+  assert.match(line, /^[^\r\n]+\r?\n?$/);
+  assert.match(line, reason);
+}
+
+// The configured Node's 8.3 alias, a portable Node a job could be launched by, and another file a native image could name.
+const WINDOWS_NODE_ALIAS = 'C:\\PROGRA~1\\nodejs\\node.exe';
+
+const PORTABLE_NODE = 'C:\\Tools\\Node\\node-portable.exe';
+
+const FOREIGN_NODE = 'C:\\Tools\\Other\\node.exe';
+
+const NETWORK_NODE = '\\\\server\\share\\node.exe';
+
+/**
+ * The Windows conditions settledJobFollow breaks one at a time: `script` 'root' launches the root's own coordinator script;
+ * `node` 'alias' records the launcher's Node by its 8.3 alias, and 'portable' records and runs another Node; `image`
+ * 'foreign' reads another file as the launcher's native image; `argv` 'stale' gives the native launcher a later prompt than
+ * its record; `children` 'two' adds a second claude.exe beside the first, and 'not-claude' runs node.exe in its place;
+ * `launcherAt` 'worktree' or 'other-card' moves the launcher into card 5's or card 9's worktree, and 'subfolder' into the project root's `docs` folder; `claudeAt` 'root',
+ * 'case-sibling' (JOB-5 beside job-5), 'other-card', 'alias' (the worktree's 8.3 alias) or 'foreign' (a sibling folder)
+ * moves Claude and its tool; `toolAt` 'root' moves the tool alone; `foreground` 'claude' makes Claude the foreground Herdr
+ * reports in place of the launcher; `probe` 'denied' fails the native probe, 'malformed-launches' adds a key to its launch
+ * fact, 'duplicate-launch' lists the launch twice and 'changed-sample' changes Claude's birth between its two samples; `longPath` replaces the fake resolver, which
+ * keeps each spelling and its case and maps only the Node alias to the configured Node, and with `junction` also card 5's
+ * registered worktree to the project root; `labelCard` 9 gives the terminal the label of card 9 while its launch names
+ * card 5, `labelCard` '05' gives it the noncanonical label text 05 for card 5, and `node` 'network' records a UNC Node program; `launchCard` 'claude-argument-only' moves the launch's card word
+ * after `claude`, 'noncanonical' spells it 05, and 'repeated-in-claude' adds card 9's word after `claude`.
+ * @typedef {{ labelCard?: number | string, junction?: true, script?: 'root', node?: 'alias' | 'portable' | 'network', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', launchCard?: 'claude-argument-only' | 'noncanonical' | 'repeated-in-claude', longPath?: (path: string) => string }} WindowsSettledJob
+ */
+
+/** @typedef {{ cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string, toolOutside?: boolean, grandchild?: { cwd?: string, cwdError?: string, ppid?: string } }} SettledChild */
+/**
+ * Runs follow-main once over a real repository whose main is the pinned commit of card 5's live Claude job t5, working
+ * in its registered worktree, and whose origin/main is one non-contract commit ahead. Each option breaks one settled
+ * condition: `marker` is the marker file's text, null for none or 'symlink' for a link to a valid copy; `worktree`
+ * 'none' registers no worktree, 'other-card' registers only card 9's, where the job then works, 'both' registers card 5's
+ * and card 9's, where the job works; `processesAt` 'root'
+ * puts the job's processes at the root, and 'leaderAtRoot' only the terminal's own process; `foreground` 'child' runs the
+ * tool command in its own foreground group, which Herdr then reports as the foreground, and with `runtime` 'codex' 'none' gives
+ * t5 no foreground, as Codex 0.177 shows, its launch-form argv, a `fabraik.codexhome` label and its Codex binding, written
+ * under a test-scoped XDG_STATE_HOME, while `prove` is the process proof follow-main is given; `inventory` 'unprintable' lists t5 under UNPRINTABLE_ADDRESS, 'duplicate' lists t5's row twice and 'no-folder' lists it with
+ * no folder, each in the job-labelled listing only; 'disagree' leaves t5
+ * out of the unlabelled `hc ls` only; `record` 'label-only' keeps a restored shell's argv, and a Codex record its bare
+ * `codex`; `mark` 'outside' names a
+ * copy of the snapshot outside the store in both the argv mark and the process environment, and 'no-commit' a mark that names no commit; `environ` 'other-root'
+ * names another root's store copy in the process environment only; `wait` adds the job's child terminal t6 named as its
+ * wait timer, running `sleep` ('timer') or a Node command ('work') in the worktree; `child` adds the tool's child process 4102 working in
+ * `cwd` or failing to read it with `cwdError`, or with `cwdErrorAfter` reading the worktree once and then failing with that code,
+ * or with `cwdErrorFirst` failing once with that code and then reading `cwd` or the worktree, `grandchild` adds its child
+ * process 4104 the same way, under `ppid` where given and otherwise under 4102 in the same group, and `toolOutside` moves the tool itself out of the worktree;
+ * `native` gives t5 a captured Herdr record in place of the built one: its `detail` keeps its own keys, status and omitted
+ * foreground, and its `row` replaces t5's listing entry, each taking t5's address, name, parent and folder, the detail also its
+ * creation time, keep, pid, launch argv and labels.
+ * `terminalCwdErrorAfter` has the terminal's process 4100 read its folder once and then fail with that code. The job's
+ * processes, terminal 4100, tool 4101, child and grandchild, are in pid order. With `home`, the repository is instead
+ * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
+ * the home, whose origin/main is one empty commit ahead of its committed project list; the tip is then the home's. The home
+ * is then the workflow owner: its committed main holds the marker file and is the pinned commit, and the mark names the
+ * home's store. `homeWorktree` then registers the home's own job worktree for card 3, where nothing works, and `launchAt`
+ * 'home' lists t5, its foreground and every Linux process of the job at the home root, where a Home job's Claude stays.
+ *
+ * On `platform` 'win32' t5 is a Windows tab instead: its terminal process is the job's `launch-job` launcher, which the
+ * configured Node runs from the pin's script with the record's argv at the project root, and its sole child claude.exe,
+ * with a tool beneath it, works in card 5's registered worktree; `worktree` 'both' still registers card 9's worktree, where
+ * nothing works unless `windows` moves it there. Git keeps the host paths, and every Windows-facing path is projected onto
+ * drive C: on a Linux host and kept on a Windows host. There `mark` 'case' spells the store in other letter case, `environ`
+ * 'two-marks' gives the child the mark twice, `record` 'wrong-pin' labels the record with fetched main, and each `windows`
+ * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
+ * the record's `mark` and `label`.
+ * @param {import('node:test').TestContext} t
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, windows?: WindowsSettledJob }} [options]
+ */
+export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
+  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, windows = {} } = {}) {
+  const root = workflowRepository(t);
+  const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-settled-')));
+  t.after(() => {
+    writable(scratch);
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  const homeRoot = home ? committedRoot(join(scratch, 'home')) : undefined;
+  // The workflow owner, which holds the capability marker and the pinned copy: the home for an enrolled project's job.
+  const owner = homeRoot ?? root;
+  if (marker !== null) {
+    mkdirSync(join(owner, 'scripts', 'lib'), { recursive: true });
+    if (marker === 'symlink') {
+      writeFileSync(join(owner, 'scripts', 'lib', 'capabilities-copy.json'), SETTLED_CAPABILITIES);
+      symlinkSync('capabilities-copy.json', join(owner, WORKFLOW_CAPABILITIES));
+    } else {
+      writeFileSync(join(owner, WORKFLOW_CAPABILITIES), marker);
+    }
+    pinGit(owner, 'add', '.');
+    pinGit(owner, 'commit', '-m', 'Workflow capabilities');
+    pinGit(owner, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
+  let behind;
+  if (homeRoot) {
+    mkdirSync(join(homeRoot, '.agents'), { recursive: true });
+    writeFileSync(join(homeRoot, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: root,
+      repository: `${ENROLLED_OWNER}/enrolled`, board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }));
+    behind = homeRootBehind(homeRoot, () => pinGit(homeRoot, 'commit', '--allow-empty', '-m', 'Fetched main'));
+    if (homeWorktree) pinGit(homeRoot, 'worktree', 'add', '-b', 'job/3', join(scratch, 'home-job-3'));
+  }
+  const pin = pinGit(owner, 'rev-parse', 'refs/heads/main');
+  repairWorkflowSnapshot({ cwd: owner, commit: pin });
+  const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  const fetchedOid = advanceMain(root, 'M2');
+  pinGit(root, 'reset', '--hard', localOid);
+  const checkout = join(scratch, 'job-5');
+  if (worktree !== 'none') pinGit(root, 'worktree', 'add', '-b', worktree === 'other-card' ? 'job/9' : 'job/5', checkout, localOid);
+  const otherCheckout = join(scratch, 'job-9');
+  if (worktree === 'both') pinGit(root, 'worktree', 'add', '-b', 'job/9', otherCheckout, localOid);
+  const processDir = launchAt === 'home' && homeRoot ? homeRoot
+    : processesAt === 'root' || worktree === 'none' ? root : worktree === 'both' ? otherCheckout : checkout;
+  const win = platform === 'win32';
+  // Git acts on the host paths; only what Windows reports or Herdr records is projected, as in the uncached Windows
+  // worktree command test.
+  const facing = (path) => (!win || process.platform === 'win32' ? path : win32.normalize('C:' + path));
+  const projectRoot = facing(root);
+  // Where Herdr lists the job's terminal: the project root, or with `launchAt` 'home' the home root.
+  const launchFolder = launchAt === 'home' && homeRoot ? facing(homeRoot) : projectRoot;
+  // The store a Windows job's mark must name: the projected common dir's store, joined in Windows form.
+  const commonDir = win ? facing(pinGit(owner, 'rev-parse', '--path-format=absolute', '--git-common-dir')) : '';
+  let markRoot = win ? win32.join(commonDir, STORE, pin) : pinnedRoot(owner, pin);
+  if (mark === 'outside') {
+    const copy = join(scratch, 'copy', pin);
+    cpSync(pinnedRoot(owner, pin), copy, { recursive: true });
+    markRoot = facing(copy);
+  }
+  if (mark === 'no-commit') markRoot = '/not/a/commit';
+  if (mark === 'case') markRoot = win32.join(commonDir, STORE.toUpperCase(), pin);
+  const environRoot = environ === 'other-root' ? facing(pinnedRoot(join(scratch, 'other'), pin)) : markRoot;
+  const coordinatorFolder = facing(homeRoot ?? root);
+
+  const job = jobFixture({ root: projectRoot, coordinatorFolder, pages: [],
+    spaces: [...(homeRoot ? [space('sphome', 'home', [], null, facing(homeRoot))] : []), space('spproject1', basename(root), [], null, projectRoot)] });
+  const created = Date.parse('2026-11-27T10:00:00Z');
+  const socket = '/tmp/fixture-herdr.sock';
+  const [holderPid, coordinatorPid, callerPid, jobPid, toolPid, waitPid] = [80, 100, 101, 4100, 4101, 4200];
+  job.details.t1 = { ...job.details.t0, address: 't1', created_ms: created, cwd: coordinatorFolder };
+  job.coordinatorAddresses = ['t1'];
+  job.terminals.push({ address: 't1', cwd: coordinatorFolder, state: 'live' });
+  const folder = basename(root).toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+  const claude = runtime === 'claude';
+  const { 'fabraik.session': _session, 'fabraik.workflow': _workflow, ...codexLabels } = workflowLabels(pin);
+  const label = record === 'wrong-pin' ? fetchedOid : pin;
+  const markWord = `FABRAIK_WORKFLOW_ROOT=${markRoot}`;
+  const configuredNode = process.platform === 'win32' ? process.execPath : WINDOWS_NODE;
+  const recordedNode = windows.node === 'alias' ? WINDOWS_NODE_ALIAS : windows.node === 'portable' ? PORTABLE_NODE
+    : windows.node === 'network' ? NETWORK_NODE : configuredNode;
+  const retained = retainedArgv([markWord]).slice(1);
+  const launchCards = { 'claude-argument-only': ['PRE_APPROVED_RUN_CARD=5'], 'repeated-in-claude': ['PRE_APPROVED_RUN_CARD=9'] }[windows.launchCard] ?? [];
+  const launcher = [recordedNode, win32.join(windows.script === 'root' ? projectRoot : markRoot, 'scripts', 'coordinator.mjs'), 'launch-job',
+    ...retained.filter((word) => windows.launchCard !== 'claude-argument-only' || word !== 'PRE_APPROVED_RUN_CARD=5')
+      .map((word) => (windows.launchCard === 'noncanonical' && word === 'PRE_APPROVED_RUN_CARD=5' ? 'PRE_APPROVED_RUN_CARD=05' : word)), ...launchCards];
+  const runStart = codexLabels['fabraik.runstart'];
+  const unforegrounded = !claude && foreground === 'none';
+  const codexLaunch = ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1',
+    'codex', '--no-daemon', '--enable', 'default_mode_request_user_input'];
+  const argv = !claude ? (unforegrounded && record === 'launched' ? codexLaunch : ['codex']) : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
+  const program = claude ? ['claude', '--resume', KEPT_SESSION] : ['codex'];
+
+  // The Windows tree under t5: the launcher, its Claude child or children, and the tool Claude runs.
+  const claudePid = 4101;
+  const claudeAt = windows.claudeAt ?? 'worktree';
+  if (claudeAt === 'case-sibling') mkdirSync(join(scratch, 'JOB-5'), { recursive: true });
+  if (claudeAt === 'foreign') mkdirSync(join(scratch, 'elsewhere'));
+  const claudeDir = claudeAt === 'root' ? projectRoot : claudeAt === 'case-sibling' ? facing(join(scratch, 'JOB-5'))
+    : claudeAt === 'other-card' ? facing(otherCheckout) : claudeAt === 'alias' ? shortNameOf(checkout)
+      : claudeAt === 'foreign' ? facing(join(scratch, 'elsewhere')) : facing(checkout);
+  const launcherDir = windows.launcherAt === 'worktree' ? facing(checkout) : windows.launcherAt === 'other-card' ? facing(otherCheckout) : windows.launcherAt === 'subfolder' ? win32.join(projectRoot, 'docs') : projectRoot;
+  const nativeImage = windows.image === 'foreign' ? FOREIGN_NODE : windows.node === 'portable' ? PORTABLE_NODE : configuredNode;
+  const registeredWorktree = facing(checkout);
+  /** @type {{ pid: number, parent: number, image: string, cwd: string, workflow?: string[] }[]} */
+  const tree = [
+    { pid: jobPid, parent: holderPid, image: win32.basename(nativeImage).toLowerCase(), cwd: launcherDir },
+    { pid: claudePid, parent: jobPid, image: windows.children === 'not-claude' ? 'node.exe' : 'claude.exe', cwd: claudeDir,
+      workflow: environ === 'two-marks' ? [markRoot, markRoot] : [environRoot] },
+    { pid: 4102, parent: claudePid, image: 'bash.exe', cwd: windows.toolAt === 'root' ? projectRoot : claudeAt === 'root' ? facing(checkout) : claudeDir },
+    ...(windows.children === 'two' ? [{ pid: 4103, parent: jobPid, image: 'claude.exe', cwd: facing(checkout), workflow: [markRoot] }] : []),
+  ];
+  const claudeArgv = launcher.slice(launcher.indexOf('claude'));
+  const terminalForeground = () => {
+    if (win && claude) {
+      return windows.foreground === 'claude' || record === 'label-only' ? { name: 'claude.exe', pid: claudePid, cwd: claudeDir, argv: claudeArgv }
+        : { name: win32.basename(recordedNode), pid: jobPid, cwd: launcherDir, argv: launcher };
+    }
+    return foreground === 'child' ? { name: 'bash', pid: toolPid, cwd: processDir, argv: ['bash'] }
+      : { name: program[0], pid: jobPid, cwd: facing(processDir), argv: program };
+  };
+  const jobName = `${folder.slice(0, 32 - '-job-5'.length)}-job-5`;
+  const jobLabels = claude ? { ...workflowLabels(pin), 'fabraik.workflow': label, ...(windows.labelCard ? { 'fabraik.card': String(windows.labelCard) } : {}) }
+    : { ...codexLabels, 'fabraik.runtime': 'codex', ...(unforegrounded ? { 'fabraik.codexhome': '/fixture/codex-home' } : {}) };
+  job.terminals.push(native?.row ? { ...native.row, address: 't5', name: jobName, parent: 't1', cwd: launchFolder } : { address: 't5', cwd: launchFolder, state: 'live' });
+  job.details.t5 = native ? { ...native.detail, address: 't5', name: jobName, parent: 't1', cwd: launchFolder, created_ms: created, keep: true, pid: jobPid, argv, labels: jobLabels }
+    : { address: 't5', name: jobName, state: 'live', keep: true, cwd: launchFolder,
+      created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: unforegrounded ? null : terminalForeground(),
+      status: { app: claude ? 'claude-code' : 'codex', state: 'working' }, labels: jobLabels };
+  if (unforegrounded) {
+    // The job's Codex binding, as the host writes it, from t5's own folder, creation time and parent.
+    const state = join(scratch, 'state');
+    const bindDir = join(state, 'fabraik-lead', 'codex-delivery');
+    mkdirSync(bindDir, { recursive: true, mode: 0o700 });
+    const bindingKey = createHash('sha256').update(launchFolder + '\0t5').digest('hex');
+    writeFileSync(join(bindDir, 'bind-' + bindingKey + '.json'), JSON.stringify({
+      version: 1, root: launchFolder, repositoryId: 'R_settled', card: 5, runStart,
+      terminalAddress: 't5', terminalCreatedMs: created, parentAddress: 't1', threadId: '7c1e2a90-5b3d-4f6e-8a21-c4d9e0f1a2b3',
+    }), { mode: 0o600 });
+  }
+  const timerArgv = wait === 'timer' ? ['sleep', '600'] : [process.execPath, 'build.mjs'];
+  if (wait) {
+    job.terminals.push({ address: 't6', cwd: checkout, state: 'live' });
+    job.details.t6 = { address: 't6', name: `${folder.slice(0, 32 - '-job-5-wait'.length)}-job-5-wait`, state: 'live', keep: false,
+      cwd: checkout, created_ms: created + 1, parent: 't5', pid: waitPid, reason: null, argv: timerArgv,
+      foreground: { name: basename(timerArgv[0]), pid: waitPid, cwd: checkout, argv: timerArgv }, status: null, labels: {} };
+  }
+
+  const toolGroup = foreground === 'child' ? toolPid : jobPid;
+  /** @type {SettledProcess[]} */
+  const rows = [
+    { pid: holderPid, parent: 1, group: holderPid, fg: -1, tty: '?', session: holderPid, device: 0, tick: 100, time: '09:59:59' },
+    { pid: coordinatorPid, parent: holderPid, group: coordinatorPid, fg: coordinatorPid, tty: 'pts/5',
+      session: coordinatorPid, device: 34821, tick: 200, time: '10:00:00', address: 't1' },
+    { pid: callerPid, parent: coordinatorPid, group: callerPid, fg: -1, tty: '?', session: callerPid, device: 0, tick: 300, time: '10:00:01' },
+    // The job's Claude keeps the terminal's process; its tool command runs beside it in the same foreground group, or with
+    // `foreground` 'child' in its own group, which then owns the terminal's foreground.
+    { pid: jobPid, parent: holderPid, group: jobPid, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 200, time: '10:00:00',
+      address: 't5', cwd: processesAt === 'leaderAtRoot' ? root : processDir, exe: `/usr/local/bin/${program[0]}`, workflow: claude ? environRoot : undefined,
+      ...(terminalCwdErrorAfter ? { cwdErrorAfter: terminalCwdErrorAfter } : {}) },
+    { pid: toolPid, parent: jobPid, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
+      cwd: child?.toolOutside ? scratch : processDir, exe: '/usr/bin/bash' },
+  ];
+  /** @type {{ pid: number, parent: number, cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string }[]} */
+  const descendants = child ? [{ pid: 4102, parent: toolPid, ...child },
+    ...(child.grandchild ? [{ ...child.grandchild, pid: 4104, parent: Number(child.grandchild.ppid ?? 4102) }] : [])] : [];
+  for (const { pid, parent, cwd, cwdError, cwdErrorAfter, cwdErrorFirst } of descendants) {
+    rows.push({ pid, parent, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
+      ...(cwdError ? { cwdError } : { cwd: cwd ?? processDir }), ...(cwdErrorAfter ? { cwdErrorAfter } : {}), ...(cwdErrorFirst ? { cwdErrorFirst } : {}) });
+  }
+  if (wait) rows.push({ pid: waitPid, parent: holderPid, group: waitPid, fg: waitPid, tty: 'pts/8', session: waitPid, device: 34824,
+    tick: 300, time: '10:00:01', address: 't6', cwd: checkout, exe: wait === 'timer' ? '/usr/bin/sleep' : process.execPath, argv: timerArgv });
+  const accountHome = facing(join(scratch, 'account'));
+  const interpreter = win32.join(accountHome, '.local', 'share', 'fabraik', 'root-observer', 'Scripts', 'python.exe');
+  const nativeArgv = windows.argv === 'stale' ? [...launcher.slice(0, -1), 'a later prompt'] : launcher;
+  const manualProcessOps = win ? {
+    accountHome: () => accountHome,
+    /** @param {string} path @param {'file' | 'directory'} kind */
+    resolveWindowsPath(path, kind) {
+      if (kind === 'directory' || win32.normalize(path) === interpreter) return win32.normalize(path);
+      throw new Error('unexpected native path resolution');
+    },
+    longPath: windows.longPath ?? ((path) => (path === WINDOWS_NODE_ALIAS ? configuredNode
+      : windows.junction && win32.normalize(path) === registeredWorktree ? projectRoot : win32.normalize(path))),
+    /** @param {string} _tool @param {string[]} _argv @param {string} [input] */
+    run(_tool, _argv, input) {
+      if (windows.probe === 'denied') return { status: 1, stdout: '', stderr: '' };
+      assert.ok(typeof input === 'string');
+      const request = JSON.parse(input);
+      if (!isDeepStrictEqual(request.terminals, [{ address: 't5', pid: jobPid }])) throw new Error('unexpected observed terminals');
+      const sample = tree.map(({ pid, parent, image }, index) => ({ rootPid: jobPid, pid, ppid: parent, birth: 1_795_725_666 + index, image }));
+      const after = structuredClone(sample);
+      if (windows.probe === 'changed-sample') after[1].birth += 1;
+      const launches = request.launches.flatMap((pid) => {
+        if (pid !== jobPid) throw new Error('unexpected launch pid');
+        const fact = { pid, image: nativeImage, argv: nativeArgv,
+          children: tree.filter(({ parent }) => parent === pid).map((child) => ({ pid: child.pid, workflow: child.workflow })) };
+        if (windows.probe === 'duplicate-launch') return [fact, fact];
+        return [windows.probe === 'malformed-launches' ? { ...fact, cwd: launcherDir } : fact];
+      });
+      return { status: 0, stderr: '', stdout: JSON.stringify({ before: sample, after,
+        roots: [{ pid: jobPid, creatorPid: holderPid, creatorBirth: 1_795_725_665, verified: true, idle: false }],
+        directories: tree.map(({ pid, cwd }) => ({ pid, path: cwd })), launches }) };
+    },
+  } : settledProcessOps({ rows, socket, callerPid });
+  const hc = async (args) => {
+    if (args.join(' ') === 'server status --json') return fixtureHolders(holderPid);
+    const reply = await job.hc(args);
+    if (!inventory || args[0] !== 'ls') return reply;
+    const listing = JSON.parse(reply.stdout);
+    if (inventory !== 'disagree') {
+      if (!args.includes('--label')) return reply;
+      const terminals = inventory === 'duplicate' ? [...listing.terminals, listing.terminals.find(({ address }) => address === 't5')]
+        : listing.terminals.map((terminal) => terminal.address !== 't5' ? terminal
+          : { ...terminal, ...(inventory === 'unprintable' ? { address: UNPRINTABLE_ADDRESS } : { cwd: null }) });
+      return { ...reply, stdout: JSON.stringify({ ...listing, terminals }) };
+    }
+    if (args.includes('--label')) return reply;
+    return { ...reply, stdout: JSON.stringify({ ...listing, terminals: listing.terminals.filter(({ address }) => address !== 't5') }) };
+  };
+  const gitIn = (cwd) => (args) => {
+    const stdout = execFileSync('git', args, { cwd, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+    if (facing(cwd) === cwd) return stdout;
+    if (args[0] === 'worktree' && args[1] === 'list') return stdout.replace(/(^|\0)worktree ([^\0]+)/g, (_, start, path) => start + 'worktree ' + facing(path));
+    if (args.includes('--show-toplevel') || args.includes('--git-common-dir')) return facing(stdout.trimEnd()) + '\n';
+    return stdout;
+  };
+  const git = gitIn(root);
+  const follow = { root: projectRoot, git, localOid, fetchedOid, proveCodexProcess: prove };
+  let tipRoot = root;
+  if (homeRoot) {
+    Object.assign(follow, { root: facing(homeRoot), git: gitIn(homeRoot), ...behind,
+      enrolledProjects: () => [{ name: 'enrolled', root: projectRoot, git }] });
+    tipRoot = homeRoot;
+  }
+  // existing behaviour: the binding's XDG_STATE_HOME holds only during this call, so the process keeps its own value
+  // however many calls one test makes.
+  const stateHome = process.env.XDG_STATE_HOME;
+  if (unforegrounded) process.env.XDG_STATE_HOME = join(scratch, 'state');
+  let code;
+  try {
+    code = await followMain({
+      herdrApp: job.herdrApp, hc, parent: 't1', capLock: (work) => work(), print: (line) => job.lines.push(line),
+      platform, manualProcessOps, ...(win ? { node: configuredNode } : {}), ...follow,
+    });
+  } finally {
+    if (unforegrounded) {
+      if (stateHome === undefined) delete process.env.XDG_STATE_HOME;
+      else process.env.XDG_STATE_HOME = stateHome;
+    }
+  }
+  const tip = pinGit(tipRoot, 'rev-parse', 'refs/heads/main');
+  return { code, line: job.lines.join(' | '), tip: tip === follow.localOid ? 'local' : tip === follow.fetchedOid ? 'fetched' : 'unexpected', mark: markRoot, label };
+}
+
+// A job terminal address outside Herdr's plain form: an escape sequence and a space.
+const UNPRINTABLE_ADDRESS = '\u001b[2Jt5 x';
+
+// A project space whose Coordinator tab holds the terminals `entries`, as `herdr-app ls` lists them.
+export const coordinatorListing = (terminals) => ({ spaces: [{ ...space('spproject1', 'fabraik', [['tb1', '1']], null, ROOT),
+  tabs: [{ id: 'tb1', name: '1', terminals: [] }, { id: 'tbc', name: 'Coordinator', terminals }] }] });
+
+export const listed = (...addresses) => addresses.map((terminal) => ({ terminal }));
+
+export const trackerWrites = (job) => job.tracker.log.calls.filter(([tool, verb, ...args]) => !(tool === 'pr' && verb === 'list')
+  && !(tool === 'api' && verb === 'graphql' && args.some((arg) => arg.startsWith('query=') && !/^query=\s*mutation\b/.test(arg))));
+
+export function assertStartReadsOnly(job, reason) {
+  assert.deepEqual({
+    app: job.app.filter(([kind]) => kind !== 'ls'),
+    terminals: job.calls.filter(([kind]) => !['ls', 'get'].includes(kind)),
+    tracker: trackerWrites(job),
+  }, { app: [], terminals: [], tracker: [] }, reason);
+}
+
+export const codexExecutable = '/fixture/codex/0.173.0-alpha.4/codex';
+
+// The preflight result every Codex job stub carries beside its executable: the release the preflight's source reported.
+export const CODEX_PREFLIGHT_FIXTURE = { release: '0.171.0', codexHome: '/home/fixture/.codex' };
+
+const resumedPrompt = `${CODEX_BIND_FIRST} Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs --waits 5 --herdr; `
+  + 'if it still names show-me-first, ask again through your question menu with the answer I removed the marker. '
+  + 'If it names settings or check, follow the merge route in .agents/skills/resume/references/herdr-job.md, whose verdict for your delivery phase decides whether to ask that question again. '
+  + `Otherwise carry on with card #5. ${CODEX_DELIVERY_GUIDANCE}`;
+
+export const codexJobRunArgs = (parent, runStart, thread, program = codexExecutable, choice) => ['run', '--bg', '--keep', '--parent', parent, '--outlive-parent',
+  '--name', 'fabraik-job-5', '--cwd', ROOT, '--label', 'herdr.space=spproject1', '--label', 'herdr.tab=tbjob5',
+  '--label', 'fabraik.role=job', '--label', 'fabraik.space=spproject1', '--label', 'fabraik.card=5',
+  '--label', 'fabraik.runtime=codex', '--label', `fabraik.codexhome=${CODEX_PREFLIGHT_FIXTURE.codexHome}`, ...(choice ? ['--label', `fabraik.model=${choice.model}`, '--label', `fabraik.effort=${choice.effort}`] : []),
+  '--label', `fabraik.runstart=${runStart}`, '--json', '--', '/usr/bin/env',
+  `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1', `CODEX_HOME=${CODEX_PREFLIGHT_FIXTURE.codexHome}`,
+  program, '--no-daemon', '--enable', 'default_mode_request_user_input',
+  ...(thread ? ['resume', thread] : []), ...(choice ? ['-m', choice.model, '-c', `model_reasoning_effort=${choice.effort}`] : []),
+  '--', thread ? resumedPrompt : CODEX_JOB_PROMPT(5)];
+
+export const nativeArgv = (command) => command.slice(command.indexOf('--') + 1);
+
+export const codex = liveRecord({ foreground: 'codex', argv: ['codex', '--no-daemon'], status: { state: 'working' }, foregroundPid: 100 });
+
+/** @param {boolean} [restart] @param {[string, string][]} [tabs] @param {{ branches?: number[], pages?: unknown }} [tracker] */
+export const codexJobFixture = (restart = false, tabs = [['tbjob5', 'job 5']], {
+  branches = restart ? [5] : [],
+  pages = restart ? [leanBoardPage([issue(5, { status: 'In progress' })])] : READY_BOARD(),
+} = {}) => {
+  const receipts = new Map();
+  let onLaunch = () => {};
+  const job = jobFixture({ spaces: [space('spproject1', 'fabraik', tabs, null, ROOT)],
+    pages, branches, onLaunch: () => onLaunch() });
+  job.coordinatorAddresses = ['t90'];
+  job.details.t90 = { ...codex, status: { app: 'codex', state: 'working' }, address: 't90', cwd: ROOT };
+  const record = (address, parent, runStart, argv, state, extra = {}) => {
+    const labels = { 'herdr.space': 'spproject1', 'herdr.tab': 'tbjob5', 'fabraik.role': 'job', 'fabraik.space': 'spproject1',
+      'fabraik.card': '5', 'fabraik.runtime': 'codex', 'fabraik.runstart': runStart, ...extra };
+    const created_ms = 1795090122648 + Number.parseInt(address.slice(1), 36);
+    const entry = { address, agent: 'codex', cwd: ROOT, name: 'fabraik-job-5', parent, state };
+    const foreground = state === 'live' ? { name: 'codex', pid: codex.pid, argv, cwd: ROOT } : undefined;
+    job.terminals.push(entry);
+    job.details[address] = { ...entry, keep: true, created_ms, pid: codex.pid, argv, labels, foreground,
+      status: state === 'live' ? { app: 'codex', state: 'working' } : null };
+    return { version: 1, root: ROOT, repositoryId: 'R_1', card: 5, runStart, terminalAddress: address,
+      terminalCreatedMs: created_ms, parentAddress: parent, threadId: KEPT_SESSION };
+  };
+  if (restart) receipts.set('t10', record('t10', 't90', KEPT_RUN, nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex')), 'finished'));
+  const launch = (address, parent, runStart, alter = (receipt) => receipt, labels = {}) => {
+    job.launch = { code: 0, stdout: JSON.stringify({ address }), stderr: '' };
+    onLaunch = () => {
+      const run = job.runs().at(-1);
+      const homeLabel = run.find((word) => word.startsWith('fabraik.codexhome='));
+      const launched = homeLabel ? { 'fabraik.codexhome': homeLabel.slice('fabraik.codexhome='.length) } : {};
+      const receipt = record(address, parent, runStart, nativeArgv(run), 'live', { ...launched, ...labels });
+      receipts.set(address, alter(receipt));
+    };
+  };
+  /** @param {{ verifyExecutable?: () => void, [key: string]: unknown }} [options] */
+  const start = ({ verifyExecutable = () => {}, ...options } = {}) => job.start(5, {
+    parent: 't90',
+    git: gitFor(settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude', model: 'sonnet', effort: 'high' } }), [], { branches }),
+    checkCodexHooks: async ({ root }) => {
+      job.calls.push(['<hooks>', root]);
+      return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {
+        job.calls.push(['<verify-executable>']);
+        verifyExecutable();
+      } };
+    },
+    readCodexBinding: ({ root, address }) => {
+      const receipt = receipts.get(address);
+      const observed = typeof receipt === 'function' ? receipt() : receipt ?? null;
+      job.calls.push(['<binding>', root, address, observed?.threadId ?? 'absent']);
+      return observed;
+    },
+    capLock: async (work) => {
+      job.calls.push(['<lock>']);
+      try { return await work(); } finally { job.calls.push(['</lock>']); }
+    },
+    proveCodexProcess: codexProcessProof().prove,
+    ...options,
+  });
+  return { job, launch, receipts, start };
+};
+
+// Card 5's Codex claims on the board repository: an earlier one by `owner` at 11:50 and the current one at 12:11. A native
+// claim history item is `claimReceipt(posted, prior)`: the completed claim command `command`, run in `cwd`, that posted
+// `posted` after the comments `prior`, with the claim script's receipt lines as its output.
+export function codexClaimFixture() {
+  const repo = `${BOARD_OWNER}/${BOARD_REPOSITORY}`;
+  const issueUrl = `https://github.com/${repo}/issues/5`;
+  const earlierClaim = { id: 'IC_prior', author: { login: 'owner' }, createdAt: '2026-11-19T11:50:00Z',
+    url: `${issueUrl}#issuecomment-4123456788`, body: 'Claim: here, Codex, 2026-11-19T11:50Z' };
+  const claim = { id: 'IC_current', author: { login: 'owner' }, createdAt: '2026-11-19T12:11:00Z',
+    url: `${issueUrl}#issuecomment-4123456789`, body: 'Claim: here, Codex, 2026-11-19T12:11Z' };
+  const claimLine = ({ createdAt, url, body }, index) => JSON.stringify(['claim', index + 1, 'owner', createdAt, url, body]);
+  const claimReceipt = (posted, prior, { cwd = ROOT, command = "/usr/bin/bash -lc 'node scripts/board-claim.mjs 5 --intake intake.txt --runtime Codex'" } = {}) => ({
+    turnId: `turn-${posted.id}`,
+    startedAtMs: Date.parse(posted.createdAt) - 1000,
+    completedAtMs: Date.parse(posted.createdAt) + 1000,
+    item: {
+      type: 'commandExecution', id: `command-${posted.id}`, cwd, status: 'completed', exitCode: 0,
+      command,
+      aggregatedOutput: [
+        'before: ["state","OPEN"]',
+        'before: ["assignees",[]]',
+        ...prior.map((comment, index) => `before: ${claimLine(comment, index)}`),
+        `before: ["comments",${prior.length}]`,
+        'before: ["board","Ready"]',
+        'before: ["boards",1]',
+        'wrote: ["column","In progress"]',
+        'wrote: ["assignee","@me"]',
+        `wrote: ${JSON.stringify(['claim', posted.body, posted.url])}`,
+        'after: ["state","OPEN"]',
+        'after: ["assignees",["owner"]]',
+        ...[...prior, posted].map((comment, index) => `after: ${claimLine(comment, index)}`),
+        `after: ["comments",${prior.length + 1}]`,
+        `outcome: Free: the session's own claim, comment ${prior.length + 1} at ${posted.url}, is the first new claim, so it holds the card`,
+        '',
+      ].join('\n'),
+    },
+  });
+  return { repo, issueUrl, earlierClaim, claim, claimReceipt };
+}
+
+export const newTabs = (app) => app.filter(([kind, command]) => kind === 'do' && command === 'tab.new');
+
+// The project folder and Node executable of the Windows cases; a project space at `folder` with no Coordinator tab; and a project
+// space at the Windows folder whose Coordinator tab holds `terminals`.
+export const WINDOWS_ROOT = 'C:\\r';
+
+export const WINDOWS_NODE = 'C:\\Program Files\\nodejs\\node.exe';
+
+// `hc get --json` records recorded on Windows, labelled with this fixture's space and tab: a coordinator running through Herdr's
+// PowerShell wrapper, the same wrapper after its program exited to the `-NoExit` shell, and a Coordinator tab Herdr restored after a restart.
+export const WINDOWS_RUNNING = JSON.parse(String.raw`{"address":"t5","argv":["powershell.exe","-NoExit","-Command","& 'node' 'C:\\r\\scripts\\coordinator.mjs' 'launch' '--runtime' 'claude' '--login' 'owner' '--model' 'opus' '--effort' 'medium'"],"cols":120,"created_ms":1795726188608,"cwd":"C:\\Users\\tester","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["C:\\Program Files\\nodejs\\node.exe","C:\\r\\scripts\\coordinator.mjs","launch","--runtime","claude","--login","owner","--model","opus","--effort","medium"],"cwd":"C:\\Users\\tester","name":"node.exe","pid":6080},"identity":"ghostty","keep":true,"labels":{"herdr.seen":"0","herdr.space":"spproject1","herdr.tab":"tbc","where":"~ / probe-claude"},"name":null,"notify":true,"parent":null,"pid":5180,"reason":null,"reported":false,"rm":false,"rows":33,"screen":"exact","signal":null,"state":"live","status":null,"status_ms":null,"template":null,"title":"claude","turn":0}`);
+
+export const WINDOWS_RESTORED = JSON.parse(String.raw`{"address":"t1","argv":["powershell.exe","-NoExit","-Command","$global:__hc_prompt = $function:prompt; function global:prompt { $p = & $global:__hc_prompt; $l = $ExecutionContext.SessionState.Path.CurrentLocation; if ($l.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $l.ProviderPath } catch {} }; $p }"],"cols":120,"created_ms":1795725665994,"cwd":"C:\\Users\\tester","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe","-NoExit","-Command","$global:__hc_prompt = $function:prompt; function global:prompt { $p = & $global:__hc_prompt; $l = $ExecutionContext.SessionState.Path.CurrentLocation; if ($l.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $l.ProviderPath } catch {} }; $p }"],"cwd":"C:\\Users\\tester","name":"powershell.exe","pid":5124},"identity":"ghostty","keep":true,"labels":{"herdr.seen":"0","herdr.space":"spproject1","herdr.tab":"tbc","where":"~ / 1"},"name":null,"notify":true,"parent":null,"pid":5124,"reason":null,"reported":false,"rm":false,"rows":33,"screen":"exact","signal":null,"state":"live","status":null,"status_ms":null,"template":null,"title":"Administrator: C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe","turn":0}`);
+
+// One launch with a recording `spawn` answering `reply`: its exit code, the spawn calls and what it printed.
+/** @param {Record<string, string>} options @param {{ status: number | null, signal: string | null, error?: Error }} [reply] */
+export async function launched(options, reply = { status: 0, signal: null }) {
+  const calls = [];
+  const lines = [];
+  const code = await launchCoordinator({ ...options, env: { PATH: 'C:\\bin' }, print: (line) => lines.push(line),
+    spawn: (program, args, spawnOptions) => {
+      calls.push({ program, args, stdio: spawnOptions.stdio, env: spawnOptions.env });
+      return reply;
+    } });
+  return { code, calls, said: lines.join('\n') };
+}
+
+// A physical lock folder of mode 0700, as the lock requires of its folder off Windows.
+export function lockFolder(t) {
+  // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, test state folder only joined and written under
+  const state = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-cap-lock-')));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  return state;
+}
+
+export const WATCH_TIME = 'Thu Nov 19 12:00:00 2026';
+
+export const WATCH_LAUNCH = { pid: 4200, ppid: process.pid, started: WATCH_TIME, args: 'gh webhook forward --repo example/one --events pull_request' };
+
+export const WATCH_FORWARD = { pid: 4300, ppid: 4200, started: WATCH_TIME, args: 'gh-webhook forward --repo example/one --events pull_request' };
+
+export const WATCH_IDENTITY = ({ pid, started }) => ({ pid, started });
+
+export const replacementRecord = () => ({
+  watch: { pid: 4100, started: WATCH_TIME }, launcher: WATCH_IDENTITY(WATCH_LAUNCH), forwarder: WATCH_IDENTITY(WATCH_FORWARD), hookId: 77,
+});
+
+export const forwardWatcherRecord = (address, parent, cwd, scope, watch) => ({
+  ...liveRecord({ foreground: 'node', argv: [process.execPath, join(cwd, 'scripts', 'coordinator.mjs'), ...watch], status: null, pid: 300, foregroundPid: 300 }),
+  address, parent, cwd, created_ms: 1795090122648, labels: { 'fabraik.role': 'forwarder', 'fabraik.space': scope, 'herdr.space': scope, 'herdr.tab': 'tb-job-notes' },
+});
+
+// The home coordinator runs each enrolled project from the home: the owner of every enrolled project below, its board number
+// 7, and an enrolled clone whose origin reads as that owner's GitHub repository of the clone's name while fetches stay local.
+// Its workflow version carries the capability marker `marker`, BOUND_CAPABILITIES unless given, or none where null. The clone is
+// at `folder`, relative to the repository it is cloned from, home/projects/<name> unless given, where enrolledHome lists it.
+/** @param {import('node:test').TestContext} t @param {string} name @param {string | null} [marker] @param {string} [folder] */
+export function enrolledRepository(t, name, marker = BOUND_CAPABILITIES, folder = join('home', 'projects', name)) {
+  const clone = fabraikRepository(t, folder, marker);
+  const origin = `https://github.com/${ENROLLED_OWNER}/${name}.git`;
+  pinGit(clone, 'remote', 'set-url', 'origin', origin);
+  pinGit(clone, 'config', `url.${clone.slice(0, -(folder.length + 1))}.insteadOf`, origin);
+  return clone;
+}
+
+// The home whose projects folder holds the enrolled clones `clones`, the folder above the first's: a repository whose fetched
+// main holds `settings`, listing each clone as a coordinated project of its folder's name on board 7, bound to the repository ID
+// R_<folder> that homeJobFixture's GitHub gives its origin. The settings default to those jobFixture's git answers, a copy kept
+// here because an enrolled start reads its coordinator model from the home. The home owns its projects' workflow version, which
+// carries the capability marker `marker`, BOUND_CAPABILITIES unless given, or none where null.
+/** @param {string[]} clones @param {string} [settings] @param {string | null} [marker] */
+export function enrolledHome(clones, settings = settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), marker = BOUND_CAPABILITIES) {
+  const home = committedRoot(dirname(dirname(clones[0])), pinGit, { '.agents/factory-settings.json': settings,
+    ...(marker === null ? {} : { [WORKFLOW_CAPABILITIES]: marker }) });
+  const projects = clones.map((clone) => ({ name: basename(clone), path: clone, repository: `${ENROLLED_OWNER}/${basename(clone)}`,
+    repositoryId: `R_${basename(clone)}`, board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }));
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects }));
+  return home;
+}
+
+// A start of the clone `root` from `home`: the home space holds the Coordinator t0, running from the home, and an empty tab
+// job 5 tbhomejob5; `project` is the clone's own space and `others` the further spaces listed between them. The clone's origin
+// reads as `origin`, its enrolled GitHub repository unless given, and GitHub names that origin's repository R_<folder> as
+// `nameWithOwner`, the enrolled owner's repository of the folder's name unless given.
+/** @param {{ root: string, home: string, project: object, others?: object[], pages?: unknown, branches?: number[], origin?: string, nameWithOwner?: string }} options */
+export function homeJobFixture({ root, home, project, others = [], pages = READY_BOARD(), branches = [],
+  origin = `https://github.com/${ENROLLED_OWNER}/${basename(root)}.git`, nameWithOwner = `${ENROLLED_OWNER}/${basename(root)}` }) {
+  const job = jobFixture({ root, coordinatorFolder: home, pages, branches, origin, repository: { id: `R_${basename(root)}`, nameWithOwner },
+    spaces: [space('sphome', 'home', [['tbhomejob5', 'job 5']], null, home), ...others, project] });
+  job.details.t0.cwd = home;
+  return job;
+}
+
+export const runFlag = (run, flag) => run[run.indexOf(flag) + 1];
+
+export const runLabels = (run) => run.filter((_, index) => run[index - 1] === '--label');
+
+export const changingCalls = (job) => job.calls.filter(([verb]) => ['label', 'send', 'run'].includes(verb));
+
+export const repoLookups = (job) => job.tracker.log.calls.filter(([tool, verb]) => tool === 'repo' && verb === 'view').length;
+
+// The clone `root` owing a drain: fetched main changes a shared workflow contract that local main lacks.
+export function oweContractDrain(root) {
+  const local = pinGit(root, 'rev-parse', 'refs/heads/main');
+  writeFileSync(join(root, 'scripts', 'lib', 'workflow-pin.mjs'), '// pin changed\n');
+  pinGit(root, 'commit', '-am', 'Change a shared contract');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  pinGit(root, 'reset', '--hard', local);
+  return local;
+}
+
+// A card of the enrolled board, and that board's listing page.
+export const enrolledIssue = (number, status = 'Ready', { labels = /** @type {string[]} */ ([]), issueType = /** @type {string | undefined} */ (undefined) } = {}) => leanNode({ id: `PVTI_enrolled${number}`, title: `Enrolled card ${number}`, status,
+  content: { __typename: 'Issue', number, blockers: [], labels, ...(issueType === undefined ? {} : { issueType: { name: issueType } }),
+    repository: { nameWithOwner: `${ENROLLED_OWNER}/enrolled` } } });
+
+export function enrolledBoardPage(nodes, ownerKey = 'user') {
+  const { projectV2 } = Object.values(leanBoardPage(nodes).data)[0];
+  return { data: { [ownerKey]: { login: ENROLLED_OWNER, projectV2: { ...projectV2, number: 7 } } } };
+}
+
+export const TYPE_EPIC_LABELS = { ...HOME_KIND_LABELS, epic: 'type: epic' };
+
+// The home's root with its project list committed, and the main `commit` makes fetched while the root stays at the list's commit.
+export function homeRootBehind(root, commit) {
+  pinGit(root, 'add', '.agents/home-projects.json');
+  pinGit(root, 'commit', '-m', 'Home project list');
+  const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  commit();
+  const fetchedOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', fetchedOid);
+  pinGit(root, 'reset', '--hard', localOid);
+  return { localOid, fetchedOid };
+}
+
+export const FRESH_STARTS_PAUSE = 'fresh starts pause while a workflow contract change drains';

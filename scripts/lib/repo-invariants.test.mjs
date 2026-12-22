@@ -490,7 +490,7 @@ const GREPTILE_NAMING_PATHS = [
   'scripts/lib/owner-queue.mjs',
   'scripts/lib/owner-queue.test.mjs',
   'scripts/lib/unsafe-git.test.mjs',
-  'scripts/lib/coordinator.test.mjs',
+  'scripts/lib/coordinator-delivery.test.mjs',
 ];
 
 test('shared workflow files name the Greptile add-on only where they define or explain it', () => {
