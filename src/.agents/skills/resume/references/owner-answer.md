@@ -134,7 +134,8 @@ the head.
 | A waiting merge answered in the queue panel | The coordinator that receives the panel's line | [A queue panel answer](#a-queue-panel-answer) |
 | Any other waiting job | The coordinating session, when the owner next asks what is waiting; a named session still running is stopped first | [batch-review.md](batch-review.md), step 2 |
 
-The owner removes a Herdr job's marker and answers its marker question in its tab, or tells the coordinator to do both. The
+The owner removes a Herdr job's marker and answers its marker question in its tab, or turns Show me first off on the
+Queue panel's Board, which does both, or tells the coordinator to do both. The
 queue panel's answer box for a waiting merge sends his words to the coordinator's chat and writes nothing to the card;
 it wakes no card session.
 
