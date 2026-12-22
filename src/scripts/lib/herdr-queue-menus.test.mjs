@@ -12,7 +12,7 @@ import { ownerMenu } from './owner-menu.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, sha256, temporaryFolder, releasedHome, collectorDocument, terminal, terminalList, ENROLLED, textOf, labelOf, OK,
   queueItem, nodesOf, queueCall, ran, itemButtons, buttonOf, itemNames, cardOf, selectCard, itemScene, DELIVER_VERSION, DELIVER_QUESTION,
   decisionCards, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID, blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, strings,
-  panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec } from './herdr-queue-fixtures.mjs';
+  panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec, CODEX } from './herdr-queue-fixtures.mjs';
 
 // One public initialization per group supplies the opaque source fingerprint; the remaining cases clone its
 // valid journal and inject only the clock, collectors and native command boundary. No account or network is used.
@@ -1590,4 +1590,24 @@ test('a Needs you marker question draws its card\'s merge title, decision card a
   assert.deepEqual(decisionCards(before), [], "no other card's decision card is drawn");
   await older.click(buttonOf(older.render(), ask.key, READ_IN_DECISIONS));
   assert.deepEqual(older.overlays, [viewSpec('decisions', undefined, { fresh: true })], 'Read it in Decisions opens Decisions over the window');
+});
+
+// new behaviour (card #515, review repair 1): a Codex job asks the marker question through request_user_input, which its
+// hook holds, so its Needs you card shows the same merge a Claude Code job's marker question shows.
+test("a Codex job's held marker question draws its card's merge title, decision card and screenshot in Needs you", async () => {
+  const MARKER = { id: 'marker', question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
+    options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
+  // Held as the Codex hook holds it: the Inbox lists it under Needs you only while its terminal, of this generation, reports Codex working.
+  const ask = waitingMenuItem(1, { toolName: 'request_user_input', role: 'job', terminalPid: 2401, terminalCreatedMs: 1_794_999_999_000, questions: [MARKER] });
+  const merge = queueItem('merge', 5, { title: 'Release the marker panel', decisionCard: 'Ship the marker panel.', visual: undefined, screenshots: ['/shots/marker.png'] });
+  const agents = [{ ...herdrAgent('t1', 'working', 1), app: 'codex', program: CODEX }];
+  const printed = () => ({ items: [ask], problems: [] });
+
+  const saved = await inboxScene({ agents, printed, cache: panelCache([merge]) });
+  saved.terminalList = [{ ...terminal('t1', { state: 'working', app: 'codex' }, '/repos/a'), pid: 2401, created_ms: 1_794_999_999_000 }];
+  await saved.task(() => saved.render());
+  const card = cardOf(saved.render(), ask.key);
+  assert.ok(strings(card).includes('Release the marker panel'), `the card is titled with its merge's title: ${strings(card).join(' | ')}`);
+  assert.deepEqual(decisionCards(card), ['Ship the marker panel.'], "the card draws its merge's decision card");
+  assert.deepEqual(nodesOf(card, 'image').map((node) => node.path), ['/shots/marker.png'], "the card draws its merge's screenshot");
 });

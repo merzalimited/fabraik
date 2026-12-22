@@ -1695,6 +1695,22 @@ test('an In review show-me-first card with a Needs owner comment shows its quest
     [{ card: 7, title: 'A draft in review', category: 'question', question, heldOn: 'machine-a' }]);
 });
 
+// new behaviour (card #515, review repair 1): a merge already in the merge queue, or set to merge automatically, goes
+// ahead whatever Show me first says, so its In review card is missing proof naming that, never a held merge item.
+test('an In review show-me-first card whose pull request\'s merge is already queued is a missing merge item naming it', async () => {
+  const QUEUED = 'its merge is already queued, and Show me first does not stop it';
+  const rows = [
+    { label: 'in the merge queue', pull: pullOf(7, H7, { isInMergeQueue: true }) },
+    { label: 'set to merge automatically', pull: pullOf(7, H7, { autoMergeRequest: { enabledAt: '2026-11-02T10:00:00Z' } }) },
+  ];
+  const outcomes = [];
+  for (const { label, pull } of rows) {
+    const item = (await inReviewQueue(inReviewModel(), { 'job/7': [pull] })).document.items.find((each) => each.card === 7);
+    outcomes.push({ label, category: item?.category, fact: item?.missing?.fact });
+  }
+  assert.deepEqual(outcomes, rows.map(({ label }) => ({ label, category: 'merge', fact: QUEUED })));
+});
+
 // new behaviour: a job whose head changes the settings file past Tier 2 against fetched main, with no owner approval at
 // that head, waits naming settings among the holds of every route, as show-me-first does; a Tier 2 tightening holds
 // nothing. Both jobs are real worktrees of one throwaway repository whose main waits only when needed and holds the
@@ -2203,6 +2219,23 @@ test('ANTI-REGRESSION: a merge answer relays the panel line and writes nothing t
     { row: 'GitHub', sends: [panelLine('#7', 7, H7, ids(7, H7, ['body.md', 'screenshot-1.png']), reply)], writes: 0 },
     ...rows.map(([row, , , , fixed]) => ({ row, sends: [], writes: 0, refused: fixed ?? 'one line' })),
   ]);
+});
+
+// new behaviour (card #515, review repair 1): an In review merge waits on Show me first, which only the Board turns off,
+// so the panel's answer to it is refused before anything reaches the coordinator.
+test('a panel answer to an In review merge item is refused and relays nothing', async () => {
+  const model = inReviewModel();
+  const { document } = await inReviewQueue(model, bothPulls);
+  const version = document.items.find((item) => item.card === 7)?.version;
+  const { executor, writes } = inReviewExec(model, bothPulls);
+  const sent = relayer();
+  let refused;
+  try {
+    await relayAnswer({ ...modelReaders(model), hostname: HOST, executor, login: 'owner', card: 7, version, reply: 'merge it', relay: sent.relay, output: QUIET });
+  } catch (error) {
+    refused = /** @type {Error} */ (error).message;
+  }
+  assert.deepEqual({ refused, sends: sent.sends, writes }, { refused: "card 7's merge waits on Show me first: turn it off on the Board", sends: [], writes: [] });
 });
 
 test('ANTI-REGRESSION: Undo takes back park, keep and drop while the card is as the action left it, and names what moved', async () => {
