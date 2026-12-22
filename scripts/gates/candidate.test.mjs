@@ -31,8 +31,8 @@ const MANIFEST = '.agents/factory-manifest.json';
 const WINDOWS = process.platform === 'win32';
 const REGION_START = '<!-- factory-shared:start -->\n';
 const REGION_END = '<!-- factory-shared:end -->\n';
-// The installed paths this repository keeps a file of its own at, AGENTS.md for its region alone.
-const POINTERS = [
+// The installed paths this repository tracks, each equal to its source, AGENTS.md by its region alone.
+const RETAINED = [
   'AGENTS.md',
   'CLAUDE.md',
   '.claude/settings.json',
@@ -192,15 +192,16 @@ test('candidate: the composed tree holds exactly the installed layout, bytes and
   const { repo, git, commit, addComposer, candidate, index } = scratch(t);
   git('clone', '--quiet', '--shared', '--no-tags', '--template=', CHECKOUT, repo);
   const { entries } = JSON.parse(readFileSync(join(repo, MANIFEST), 'utf8'));
-  for (const { path } of entries) if (!POINTERS.includes(path)) rmSync(join(repo, path));
+  for (const { path } of entries) if (!RETAINED.includes(path)) rmSync(join(repo, path));
   const own = '# Example\n\nThis repository\'s own text.\n';
-  put(repo, 'AGENTS.md', own);
+  const shared = readFileSync(join(repo, 'src/AGENTS.md'), 'utf8').split(REGION_START)[1].split(REGION_END)[0];
+  put(repo, 'AGENTS.md', `${own}\n${region(shared)}`);
   commit();
   addComposer([]);
   const trackedPaths = () => git('ls-files', '-z').split('\0').filter(Boolean);
   const before = trackedPaths();
   const installed = entries.map(({ path }) => path);
-  assert.deepEqual(installed.filter((path) => before.includes(path)).sort(), [...POINTERS].sort(), 'only the named pointers stand at an installed path');
+  assert.deepEqual(installed.filter((path) => before.includes(path)).sort(), [...RETAINED].sort(), 'only the retained files stand at an installed path');
   put(repo, 'stray.txt', 'never staged\n');
 
   const composed = candidate(['here'], IN_ACTIONS);
@@ -256,29 +257,34 @@ test('candidate: refuses a manifest path that is absolute, escapes the tree or c
 });
 
 // new behaviour
-test('candidate: refuses to replace a repository-owned file outside the named pointers', (t) => {
+test('candidate: refuses a held installed file that differs from its source, the retained root files included', (t) => {
   const shared = (path) => `# shared ${path}\n`;
   const owned = (path) => `# owned ${path}\n`;
-  // The first stands beside the hook pointers, so a rule that admits their whole folder replaces it.
+  // The first stands beside the hook files, so a rule that admits their whole folder replaces it.
   const contested = ['.githooks/README.md', 'docs/guide.md'];
-  const entries = [...POINTERS, 'docs/same.md', ...contested].map((path) => ({ path, text: shared(path), region: path === 'AGENTS.md' }));
+  const entries = [...RETAINED, 'docs/same.md', ...contested].map((path) => ({ path, text: shared(path), region: path === 'AGENTS.md' }));
   const around = (body) => `# Example\n\n${region(body)}\n## Own section\n`;
-  const files = { ...Object.fromEntries(POINTERS.map((path) => [path, owned(path)])), 'AGENTS.md': around('stale\n'), 'docs/same.md': shared('docs/same.md') };
+  const files = { ...Object.fromEntries(RETAINED.map((path) => [path, shared(path)])), 'AGENTS.md': around(shared('AGENTS.md')), 'docs/same.md': shared('docs/same.md') };
   const world = smallRepository(t, entries, files);
-  for (const path of contested) {
-    put(world.repo, path, owned(path));
+  // Each case holds exactly one corruption while the composer runs, then puts the file back.
+  const refusedWith = (path, corrupted, restored) => {
+    put(world.repo, path, corrupted);
     world.commit();
-    assertRefused(world, path, IN_ACTIONS, `owned file ${path}`);
-    rmSync(join(world.repo, path));
+    assertRefused(world, path, IN_ACTIONS, `differing file ${path}`);
+    if (restored === undefined) rmSync(join(world.repo, path));
+    else put(world.repo, path, restored);
     world.commit();
-  }
+  };
+  for (const path of contested) refusedWith(path, owned(path));
+  refusedWith('.githooks/pre-push', owned('.githooks/pre-push'), files['.githooks/pre-push']);
+  refusedWith('AGENTS.md', around('stale\n'), files['AGENTS.md']);
 
   const composed = world.candidate(['here'], IN_ACTIONS);
   assert.equal(composed.status, 0, said(composed));
   for (const { path, text } of entries) {
     assert.equal(readFileSync(join(world.repo, path), 'utf8'), path === 'AGENTS.md' ? around(text) : text, path);
   }
-  assert.equal(world.git('diff', '--name-only'), '', 'the replacements are staged');
+  assert.equal(world.git('diff', '--name-only'), '', 'the composed files are staged');
 });
 
 // new behaviour
