@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { arch, release, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from '../lib/board-config.mjs';
 import { gitEnvironment, readManifest, regionText, verifyManifest } from '../../src/scripts/lib/factory-sync.mjs';
@@ -483,6 +483,11 @@ export function assertInstalledSuite(t, sample, name, platform = process.platfor
   }
   runSampleGit(sample, 'add', '--all');
   const env = { ...sample.env, NODE_OPTIONS: `${sample.env.NODE_OPTIONS ?? ''} --test-reporter=tap`.trim() };
+  // run-log puts its run folder under the inherited temporary folder, so a nested run-log would lengthen every child
+  // temporary path by a folder name, past the socket and Windows path limits; beside the parent's folder the depth
+  // stays as it was, and the inner run-log still ends and clears its own folder.
+  const inherited = env.TMPDIR ?? env.TMP ?? env.TEMP ?? tmpdir();
+  if (basename(inherited).startsWith('fabraik-run-')) Object.assign(env, { TMPDIR: dirname(inherited), TMP: dirname(inherited), TEMP: dirname(inherited) });
   const suite = runSample(sample, process.execPath, [join(SOURCE, 'src/scripts/run-log.mjs'), '--timeout', String(timeoutSeconds), 'installed', 'child', 'suite', '--', 'npm', 'run', 'test:scripts'], { env });
   assert.equal(suite.status, 0, suite.diagnostic);
   const counts = childSuiteCounts(suite.stdout, suite.diagnostic);
