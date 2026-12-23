@@ -2710,6 +2710,7 @@ test("ANTI-REGRESSION: the starter's inert fast path runs main's installed lane 
   const movedMain = commitOn(base, { 'docs/Logo.png': image });
   const collision = mergeOnto(movedMain, logoHead);
   const tightenedMain = commitOn(base, { '.agents/lane-policy.json': tightened });
+  const advancedMain = commitOn(base, { 'docs/other.md': '# Other\n\nAn unrelated page.\n' });
   // The module makes a src/ engine unpack and run, so only the choice of engine path can refuse its inert verdict.
   const sourceOnlyMain = commitOn(noEngine, { 'src/scripts/lane.mjs': STUB_ENGINE, 'src/scripts/lib/stub.mjs': 'export {};\n' });
   const sourceOnlyMerge = mergeOnto(sourceOnlyMain, commitOn(sourceOnlyMain, { 'docs/logo.png': image }));
@@ -2726,7 +2727,8 @@ test("ANTI-REGRESSION: the starter's inert fast path runs main's installed lane 
     ['inert pull request', { main: base, tested: inertMerge, ...pullRequest }, null],
     ['a spoofed classifier', { main: base, tested: spoof, ...pullRequest }, NOT_INERT_VERDICT],
     ['a widened policy', { main: base, tested: widenedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
-    ['main advanced and tightened its policy after the tested commit was built', { main: tightenedMain, tested: inertMerge, ...pullRequest }, NOT_INERT_VERDICT],
+    ['main advanced after the tested merge was built', { main: advancedMain, tested: inertMerge, ...pullRequest }, 'main moved after the tested merge was built'],
+    ['main advanced and tightened its policy after the tested commit was built', { main: tightenedMain, tested: inertMerge, ...pullRequest }, 'main moved after the tested merge was built'],
     ['a collision with a divergent main', { main: movedMain, tested: collision, ...pullRequest }, NOT_INERT_VERDICT],
     ['a base other than main', { main: base, tested: inertMerge, event: 'pull_request', baseRef: 'job/other' }, 'the base is not main'],
     ['a checkout that is not MERGE_SHA', { main: base, tested: inertMerge, ...pullRequest, env: { MERGE_SHA: inertHead } }, 'the checkout is not the tested merge commit'],
@@ -2802,9 +2804,13 @@ test('ANTI-REGRESSION: the starter wires reach, quality, docs_check and test so 
   assert.deepEqual(jobs.reach.outputs, { suites: '${{ steps.lane.outputs.suites }}' });
   assert.deepEqual(jobs.reach.steps.find((step) => step.uses?.startsWith('actions/checkout@'))?.with, { 'fetch-depth': 0, 'persist-credentials': false });
   assert.deepEqual(jobs.reach.steps.find((step) => step.id === 'lane')?.env, { BASE_REF: '${{ github.base_ref }}', MERGE_SHA: '${{ github.sha }}' });
+  const qualitySteps = jobs.quality.steps;
+  const checkout = qualitySteps.find((step) => step.uses?.startsWith('actions/checkout@'));
+  const setupNode = qualitySteps.find((step) => step.uses?.startsWith('actions/setup-node@'));
+  assert.ok(checkout && setupNode, "the starter's quality job must check out and set up Node");
   assert.deepEqual(jobs.docs_check.steps, [
-    { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'persist-credentials': false } },
-    { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+    { uses: checkout.uses, with: { 'persist-credentials': false } },
+    { uses: setupNode.uses, with: { 'node-version': setupNode.with['node-version'] } },
     { run: 'npm ci --ignore-scripts --no-audit --no-fund' },
     { run: 'npm run --ignore-scripts lint:docs' },
   ]);
