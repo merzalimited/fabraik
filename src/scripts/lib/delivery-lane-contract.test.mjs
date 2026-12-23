@@ -382,6 +382,7 @@ function otherAccount(t) {
 }
 
 test('the delivery lane refuses a lane folder that belongs to another account', (t) => {
+  if (typeof process.getuid !== 'function') return t.skip('requires POSIX owner IDs');
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-lane-owner-')));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   chmodSync(folder, 0o700);
@@ -392,6 +393,7 @@ test('the delivery lane refuses a lane folder that belongs to another account', 
 });
 
 test('the delivery lane refuses a reservation record that belongs to another account', (t) => {
+  if (typeof process.getuid !== 'function') return t.skip('requires POSIX owner IDs');
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-lane-owner-')));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const record = join(folder, 'ready.json');
@@ -403,6 +405,22 @@ test('the delivery lane refuses a reservation record that belongs to another acc
   restore();
   assert.deepEqual(readManagedRecordSnapshot(record).value, {});
   closeSync(openLeadFile(record));
+});
+
+// existing behaviour: a locked delivery.lock that comes to belong to another account fails its lock's check.
+test('the delivery lane refuses a lock file that belongs to another account', async (t) => {
+  if (typeof process.getuid !== 'function') return t.skip('requires POSIX owner IDs');
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-lane-lock-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  chmodSync(folder, 0o700);
+  const lock = await lockLeadFile(join(folder, 'delivery.lock'), { waitMs: 0 });
+  assert.ok(lock, 'the lock is taken');
+  t.after(() => lock.release());
+  assert.doesNotThrow(() => lock.check());
+  const restore = otherAccount(t);
+  assert.throws(() => lock.check(), /belongs to another user/);
+  restore();
+  assert.doesNotThrow(() => lock.check());
 });
 
 // new behaviour: a macOS access control list can let another account change a state folder whose mode bits are private;

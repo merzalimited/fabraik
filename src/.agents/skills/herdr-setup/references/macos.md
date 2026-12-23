@@ -13,7 +13,7 @@ coordinator opens from the panel's chooser. Claude Code jobs deliver on macOS; C
    ls -lde "$HOME/Library/Application Support"
    ```
 
-   The folder must be owned by this account, with no access-control entry granting another account access.
+   The folder must be owned by this account, with no access-control entry that lets another account change it.
 
 ## Start the core
 
@@ -46,9 +46,11 @@ folders that hold `node`, `gh`, `git` and `claude`:
 ```
 
 `hc server start` hands the core to launchd, and the core's terminals take the LaunchAgent's `EnvironmentVariables`,
-so they carry that `PATH` and nothing else from the login. Log out and back in. Before opening Herdr, confirm that
-`launchctl print gui/$(id -u)/dev.herdr.core` shows a last exit code of 0 and that `pgrep -a herdr-core` shows one
-core owned by this account.
+so they carry that `PATH` and nothing else from the login. Before logging out, close Herdr and run `hc server stop`. A
+machine link from another computer starts a core over SSH, with the SSH environment, as soon as the old one stops, so
+remove it there with `hc machine rm <name>` until setup is done. Log out and back in. Before opening Herdr, confirm that
+`launchctl print gui/$(id -u)/dev.herdr.core` shows a last exit code of 0 and that `hc exec 'printenv PATH'` prints
+exactly the LaunchAgent's `PATH`.
 
 Herdr.app does not read `launchctl setenv`. To open it on a Herdr home other than the default, run
 `open -a Herdr --env HERDR_APP_HOME=<home>`, and add the same `HERDR_APP_HOME` to the LaunchAgent's
