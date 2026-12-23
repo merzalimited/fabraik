@@ -36,7 +36,7 @@ import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
 import { cardRef } from './tracker.mjs';
-import { checkoutAtVersion, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
+import { checkoutAtVersion, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, queueRecoveryMode, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };
 export { deliveryProcessStart };
@@ -5001,7 +5001,7 @@ async function deliveryPause(sleep, ms, signal) {
   signal.throwIfAborted();
 }
 
-// The cleanup a retained watcher record of `receipt` still needs. A pinned Claude caller gets the repair-first order,
+// The cleanup a retained watcher record of `receipt` still needs. A pinned caller gets the repair-first order,
 // with the owner route, for a commit that cannot be read, as a separate alternative naming the record's watch-state directory.
 function retainedWatchCleanup(receipt, { pinned, watchStateDir }) {
   const target = `${receipt.repo}#${receipt.pr}`;
@@ -6006,10 +6006,10 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       throw deliveryError('the native job does not match its registered physical worktree.');
     }
 
-    // A home's Codex job always runs pinned, so its delivery never proceeds without the pin its binding records.
+    // A home's Codex job always runs pinned; a standalone one is pinned unless its binding, read below, is version 1.
     const homeCodex = codex && homeJob !== null;
     if (homeCodex && env.FABRAIK_COORDINATED_JOB !== '1') throw deliveryError('a home\'s Codex job delivers only as a coordinated job.');
-    const pinned = env.FABRAIK_COORDINATED_JOB === '1' && (!codex || homeCodex);
+    let pinned = codex ? homeCodex : env.FABRAIK_COORDINATED_JOB === '1';
     // A pinned caller's label keeps its whole reason, so the readiness check that reports it never cuts the recovery short.
     label = async (phase, details = {}, stopped = false) => {
       let terminalRow;
@@ -6034,26 +6034,35 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       if (marked.code !== 0) throw deliveryError('Herdr could not update the current delivery label.');
     };
 
-    // A coordinated Claude job or a home's Codex job, the kinds Herdr pins to a workflow version, verifies that version,
-    // drift included, at the head of its reserve and readiness routes, and a home's Codex job in every mode, before any
-    // lane, lock, lease or merge-queue access.
-    const pin = pinned && (homeCodex || options.mode === 'hold' || options.mode === 'ready') ? verifyJobPin({ env, cwd: owner, drift: true }) : undefined;
+    // A home's Codex job is bound at its home to this product clone, by a version 2 binding only it carries.
+    const binding = codex ? await liveBinding({ root: owner, hc }) : undefined;
+    pinned ||= binding !== undefined && binding.version !== 1;
+    if (binding && (binding.card !== card || binding.runStart !== runStart
+      || binding.terminalAddress !== address || binding.terminalCreatedMs !== generation.created_ms
+      || binding.parentAddress !== generation.parent || binding.threadId !== env.CODEX_THREAD_ID
+      || (homeJob ? binding.version !== 2 || binding.projectRoot !== root : binding.version === 2))) {
+      throw deliveryError('the live Codex binding does not match the delivery job.');
+    }
+    if (binding?.version === 1 && (labels['fabraik.workflow'] !== undefined || env.FABRAIK_WORKFLOW_ROOT)) {
+      throw deliveryError('the live Codex binding records no workflow version, but the job\'s label or environment names one.');
+    }
+    if (pinned && env.FABRAIK_COORDINATED_JOB !== '1') throw deliveryError('a pinned Codex job delivers only as a coordinated job.');
+
+    // A pinned job verifies its workflow version before any lane, lock, lease or merge-queue access: a Claude job here at
+    // the head of its reserve and readiness routes, and a Codex job in every mode. Drift stops all of these but a Codex
+    // job's queue withdrawal and status, which submit nothing.
+    const pin = pinned && (codex || options.mode === 'hold' || options.mode === 'ready')
+      ? verifyJobPin({ env, cwd: owner, drift: !queueRecoveryMode(options.mode), runtime: codex ? 'codex' : 'claude' }) : undefined;
 
     const origin = readOrigin({ git });
     const slug = deliveryOriginSlug(origin);
     if (!DELIVERY_REPO.test(slug)) throw deliveryError('the origin is not an explicit github.com repository.');
-    // A home's Codex job is bound at its home to this product clone, and delivers only from its bound tab on the pin
-    // its binding records.
-    const binding = codex ? await liveBinding({ root: owner, hc }) : undefined;
-    if (binding && (binding.card !== card || binding.runStart !== runStart
-      || binding.terminalAddress !== address || binding.terminalCreatedMs !== generation.created_ms
-      || binding.parentAddress !== generation.parent || binding.threadId !== env.CODEX_THREAD_ID
-      || (homeJob && binding.projectRoot !== root))) {
-      throw deliveryError('the live Codex binding does not match the delivery job.');
-    }
-    if (binding && homeJob) {
-      await checkedCodexPlacement(binding, { herdrApp, hc });
+    // A home's Codex job delivers only from its bound tab, and every pinned Codex job only on the version its binding and
+    // label name.
+    if (binding && homeJob) await checkedCodexPlacement(binding, { herdrApp, hc });
+    if (binding && pinned) {
       if (pin?.commit !== binding.workflow) throw deliveryError('the pinned workflow version is not the one the live Codex binding records.');
+      if (labels['fabraik.workflow'] !== binding.workflow) throw deliveryError('the job\'s workflow label does not name the version the live Codex binding records.');
     }
     // A Claude job the Home bound to an enrolled project delivers only where its origin verifies as that repository id.
     // The binding is the one on the job's own Herdr record; an environment mark may repeat it but never drop or change it.

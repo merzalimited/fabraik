@@ -1497,7 +1497,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "45a5931d98a7318e603e31bbaae77655d6f9058bcedb6d21b9189c0b8fd8fbec"
+      "sha256": "96b70cc71454aee6ed4d8a28fd320826a1cda1dae5b8ea05ea67ccd88c53f5c4"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1609,7 +1609,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "ed8b8f8010d7338e3b10e6768c9921174e756a06dcec744515fcbc601254a075"
+      "sha256": "d2739f073899dd46deeeb83765becb984df05a08339c0db56f6fba22311f9035"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1681,7 +1681,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "8906ea2d56876d623ebc6c82e7e6e4b27c0a440a817ee510855b601160a2d037"
+      "sha256": "06cd0318fd5b710588b4fe1472cba47bdb8bbe29d19c707e162217cefa85dc12"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -2042,7 +2042,7 @@
     },
     {
       "path": "scripts/merge-watch.mjs",
-      "sha256": "bf6636181b7b6602c33a56c19358354749d4b52ba23dd86b17b11b5c3d2c6a6b"
+      "sha256": "a236dc171a2fb0420121c044f61abe55d57f2f640af9dcb73daac20e6c2b85c4"
     },
     {
       "path": "scripts/owner-queue.mjs",

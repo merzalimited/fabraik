@@ -411,7 +411,16 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
     }
     observeCheckout?.({ admin, git, verify });
     // The shared publication check compares the bound origin ID against the worktree's live origin.
-    return { ...binding, worktree, ...(bound && { bound }) };
+    const verified = { ...binding, worktree, ...(bound && { bound }) };
+    const { workflow } = binding;
+    if (workflow === undefined) return verified;
+    const { workflowDrift } = await import('./workflow-pin.mjs');
+    // Why this pinned job may publish nothing but its withdrawal, or '' while its shared contracts match its version.
+    const contractHold = () => {
+      const drifted = workflowDrift({ cwd: root, commit: workflow, root, runtime: 'codex' }).join(', ');
+      return drifted && `its shared contracts ${drifted} differ from its workflow version ${workflow}, so it only withdraws with gh pr ready <n> --undo`;
+    };
+    return { ...verified, contractHold };
   } catch {
     throw Object.assign(new Error(check, { cause: proof }), proof === 'checkout' ? { bound } : {});
   }

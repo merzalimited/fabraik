@@ -1917,7 +1917,7 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
   return undefined;
 }
 
-/** @typedef {{ worktree: string, card: number, repositoryId: string, runStart: string }} CodexDeliveryBinding */
+/** @typedef {{ worktree: string, card: number, repositoryId: string, runStart: string, contractHold?: () => string }} CodexDeliveryBinding `contractHold` is a pinned job's: why it may only withdraw, or '' */
 /** @typedef {{ env?: NodeJS.ProcessEnv, exec?, git?, platform?: NodeJS.Platform, exists?: typeof existsSync, executable?: (path: string) => boolean, listHooks?: (folder: string) => { name: string, file: boolean, executable?: boolean }[] }} PublicationObservations */
 /** @typedef {PublicationObservations & { boundCard?, coordinated?: boolean, appJob?, codexHerdr?: CodexDeliveryBinding, bound?: { repositoryId: string, worktree: () => string }, completeCard?: boolean, pinnedPull?: { number: string, head?: string }, pinnedSource?: string, undo?: boolean, cwd, repository?: string }} PublicationOptions */
 
@@ -1931,6 +1931,7 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
 // session's), and, judged last, its ready and merge a pinned pull request open from job/<card> of origin into main with
 // no auto-merge request or merge-queue entry (pullDeliveryConflict). The write-up checks are approvalReadiness's. `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
 // `repository`, the owner/name a home ready or merge names, gh acts on that repository and `cwd`'s origin must be it.
+// A pinned Codex job's ready, merge and direct push also need its `contractHold` to be empty.
 // Withdrawal to draft, a ready whose `undo` is true as gh reads its final --undo, need not satisfy the publication policy.
 /** @type {(kind, segment, options: PublicationOptions) => string} */
 export function publishCheck(kind, segment, options) {
@@ -2047,6 +2048,8 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
     }
     // Taking a pull request back to draft reads no card or write-up, so work can always be withdrawn, whatever holds it.
     if (kind === 'create' || (kind === 'push' && !direct) || (kind === 'ready' && undo)) return '';
+    const hold = codexHerdr?.contractHold?.();
+    if (hold) return refuse(`publishes nothing: ${hold}`);
     // The saved write-up sits in the worklog of the worktree top, wherever in the worktree the publish runs.
     const reviewBase = () => (codexHerdr ? codexHerdr.worktree : runners.git(['rev-parse', '--show-toplevel']).replace(/\r?\n$/, ''));
     let heldAction = `${kind === 'ready' ? 'marks ready' : 'merges'} nothing while a wait reason holds for HEAD`;
