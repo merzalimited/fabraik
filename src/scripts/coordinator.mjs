@@ -71,7 +71,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
 import { configuredTracker } from './lib/board.mjs';
 import { classifyCard, runCommand } from './lib/closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath, MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
@@ -81,7 +81,7 @@ import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { proveCodexRecord } from './lib/process-inspection.mjs';
-import { checkEnrollment, checkWorker, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, pinCodexExecutable, queryCodexPackage, readMiseCodex, readReviewedHome, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
+import { checkEnrollment, checkWorker, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, parseWorkerCheck, pinCodexExecutable, queryCodexPackage, readMiseCodex, readReviewedHome, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { observeCodexBinding, readLiveCodexBinding } from './lib/herdr-binding.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
 import { leadFilePath, readCap } from './lib/settings-state.mjs';
@@ -92,7 +92,6 @@ const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const CARD = /^[1-9]\d*$/;
 const SPACE = /^[A-Za-z0-9_-]+$/;
-const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // The subcommands a home runs for an enrolled project, which take `--project <name>` straight after the subcommand.
 const PROJECT_COMMANDS = ['start', 'cards', 'unfinished', 'forward', 'forward-watch', 'follow-main', 'sweep'];
 const CODEX_HOOK_CONFIG = '.codex/hooks.json';
@@ -297,9 +296,6 @@ function herdrLines(args) {
   };
 }
 
-// A folder below / on a Linux or macOS machine, written as Git prints it: absolute, normalized and with no trailing slash.
-const isWorkerHome = (path) => posix.isAbsolute(path) && posix.normalize(path) === path && !path.endsWith('/') && !/\p{Cc}/u.test(path);
-
 // The command, its operands and the enrolled project it names, or undefined for any other shape.
 /** @returns {{ command: 'check-enrollment', project: string } | { command: 'check-worker', project: string, machine: string, workerHome: string } | (NonNullable<ReturnType<typeof parseOperands>> & { project?: string }) | undefined} */
 function parse(args) {
@@ -312,12 +308,8 @@ function parse(args) {
     return undefined;
   }
   if (command === 'check-worker') {
-    const [projectFlag, project, machineFlag, machine, homeFlag, workerHome] = words;
-    if (words.length === 6 && projectFlag === '--project' && checkableProjectName(project) && machineFlag === '--machine' && MACHINE.test(machine)
-      && homeFlag === '--home' && isWorkerHome(workerHome)) {
-      return { command, project, machine, workerHome };
-    }
-    return undefined;
+    const request = parseWorkerCheck(words);
+    return request && { command, ...request };
   }
   if (PROJECT_COMMANDS.includes(command) && words[0] === '--project') {
     const project = words[1];
@@ -402,6 +394,8 @@ async function main(args) {
   }
   if (options.command === 'check-worker') {
     const { project, machine, workerHome } = options;
+    // Covers every Git read this command makes on this machine, `selectWorkflowVersion`'s included.
+    process.env.GIT_NO_LAZY_FETCH = '1';
     return checkWorker({ project, machine, workerHome, print, gh: githubGh, platform: process.platform, hc: (args) => runCommand('hc', args),
       readHome: () => readReviewedHome({ ...homeRoot('check-worker', { GIT_NO_REPLACE_OBJECTS: '1' }), workerHome }) });
   }

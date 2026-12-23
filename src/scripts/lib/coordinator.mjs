@@ -20,7 +20,7 @@ import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
-import { deliveryOriginSlug, homeJobOf, launchableEntryAt, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
+import { checkableProjectName, deliveryOriginSlug, homeJobOf, launchableEntryAt, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec, readGitHubLogin } from './gh-exec.mjs';
 import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
@@ -544,21 +544,27 @@ const workerReader = (hc, machine) => (/** @type {string[]} */ words) => {
   const stdout = Buffer.from(String(reply.stdout), 'base64');
   // Decoding skips characters that are not base64, so only the same text encoded again proves it whole.
   if (stdout.toString('base64') !== reply.stdout) throw new Error(`The output of the worker's ${tool} command is not valid base64.`);
-  return { stdout: stdout.toString('utf8'), stderr: reply.stderr };
+  const text = stdout.toString('utf8');
+  // Decoding replaces bytes that are not UTF-8, so the same proof applies.
+  if (!Buffer.from(text, 'utf8').equals(stdout)) throw new Error(`The output of the worker's ${tool} command is not valid UTF-8.`);
+  return { stdout: text, stderr: reply.stderr };
 };
 
 // The tools a worker needs, each with the lowest version it may have where one is set.
 /** @type {[string, number[]?][]} */
 const WORKER_TOOLS = [['git', [2, 45, 0]], ['node', [26, 13, 1]], ['gh'], ['claude']];
 
+// Node.js marks a prerelease with `-` after the number, and Git with `.rc`. A prerelease comes before the version it names.
 /** @param {ReturnType<typeof workerReader>} read @param {string} tool @param {number[]} [floor] */
 function checkWorkerTool(read, tool, floor) {
-  const version = /(\d+)\.(\d+)\.(\d+)/.exec(read([tool, '--version']).stdout)?.slice(1).map(Number);
-  if (!version) throw new Error(`Could not read a version from ${tool} --version on the worker.`);
+  const match = /(\d+)\.(\d+)\.(\d+)(-|\.rc)?/.exec(read([tool, '--version']).stdout);
+  if (!match) throw new Error(`Could not read a version from ${tool} --version on the worker.`);
   if (!floor) return;
+  const version = match.slice(1, 4).map(Number);
+  const prerelease = match[4] !== undefined;
   const differs = version.findIndex((part, index) => part !== floor[index]);
-  if (differs !== -1 && version[differs] < floor[differs]) {
-    throw new Error(`The worker has ${tool} ${version.join('.')}; it needs ${floor.join('.')} or later.`);
+  if (differs === -1 ? prerelease : version[differs] < floor[differs]) {
+    throw new Error(`The worker has ${prerelease ? 'a prerelease of ' : ''}${tool} ${version.join('.')}; it needs ${floor.join('.')} or later.`);
   }
 }
 
@@ -574,6 +580,21 @@ function checkWorkerClone(gitIn, folder, names = []) {
 }
 
 const sameGitHubName = (name, other) => name.toLowerCase() === other.toLowerCase();
+
+const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+// A folder below / on a Linux or macOS machine, written as Git prints it: absolute, normalized and with no trailing slash.
+const isWorkerHome = (path) => posixPath.isAbsolute(path) && posixPath.normalize(path) === path && !path.endsWith('/') && !/\p{Cc}/u.test(path);
+
+// What the words after `check-worker` ask for, or undefined for any other shape.
+/** @param {string[]} words @returns {{ project: string, machine: string, workerHome: string } | undefined} */
+export function parseWorkerCheck(words) {
+  const [projectFlag, project, machineFlag, machine, homeFlag, workerHome] = words;
+  if (words.length === 6 && projectFlag === '--project' && checkableProjectName(project) && machineFlag === '--machine' && MACHINE.test(machine)
+    && homeFlag === '--home' && isWorkerHome(workerHome)) {
+    return { project, machine, workerHome };
+  }
+  return undefined;
+}
 
 // Whether `machine`, whose Home is at `workerHome`, can take a Claude Code job of `project`. It prints one JSON line and returns 0
 // when ready, else 1 with the first `check` that failed and its `cause`, which never holds the worker's text. `readHome` gives
@@ -629,7 +650,8 @@ export function checkWorker({ readHome, project, machine, workerHome, hc, gh, pr
     const git = (args) => gitIn(clone, args).stdout;
     const origin = readOrigin({ git });
     if (!sameGitHubName(deliveryOriginSlug(origin), entry.repository)) throw new Error(`The worker's clone has another origin than ${entry.repository}.`);
-    const repository = originRepository({ git, exec: gh, origin });
+    // The worker's own text could hold a token, and a program's arguments are visible to others on this machine.
+    const repository = originRepository({ git: () => `https://github.com/${entry.repository}.git`, exec: gh });
     if (!sameGitHubName(repository.nameWithOwner, entry.repository)) throw new Error(`GitHub gives the clone's origin another name than ${entry.repository}.`);
     if (repository.id !== entry.repositoryId) throw new Error("GitHub gives the clone's origin another ID than the entry's repositoryId.");
 

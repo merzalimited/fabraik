@@ -381,11 +381,12 @@ A worker machine is a second machine, connected through Herdr, that holds its ow
 `check-worker` reports whether it is ready for that project's Claude Code jobs. It only reads: it starts no job and
 changes no board, and it runs no script from the worker's clones.
 
-Both machines must run Linux or macOS. The worker needs Git 2.45 or later and Node.js 26.13.1 or later, with the
-GitHub CLI and Claude Code installed. Run this at the home root on the coordinating machine:
+Both machines must run Linux or macOS and need Git 2.45 or later. The worker also needs Node.js 26.13.1 or later, the
+GitHub CLI and Claude Code. A prerelease of the lowest version does not count. Run this at the home root on the
+coordinating machine:
 
 ```sh title="Terminal"
-node scripts/coordinator.mjs check-worker --project {{PROJECT_NAME}} --machine {{MACHINE_NAME}} --home {{WORKER_HOME}}
+node scripts/coordinator.mjs check-worker --project {{PROJECT_NAME}} --machine {{MACHINE_NAME}} --home "{{WORKER_HOME}}"
 ```
 
 `{{MACHINE_NAME}}` is the name `hc machine ls` shows. `{{WORKER_HOME}}` is the absolute path of the home on the worker.
