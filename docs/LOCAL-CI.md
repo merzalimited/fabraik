@@ -33,7 +33,9 @@ On the private same-repository route, `LINUX_TEST_RUNNER` selects `reach`, both 
 `docs_check` job and the final `test` job. On a ready pull request, `reach` validates it before checkout or
 classification. Both quality shards wait for `reach`, and the first skips the site package install and type check only
 when `reach` reports `site=false`. When `reach` reports `suites=inert` or `suites=notes`, only `reach`, `docs_check` and `test` run, as
-[Which suites run where](TESTING-STRATEGY.md#6-which-suites-run-where) says. [Testing
+[Which suites run where](TESTING-STRATEGY.md#6-which-suites-run-where) says. The starter workflow `fabraik init` writes
+carries the same fast check for a pull request to `main`, with the installed engine `scripts/lane.mjs` taken from
+`main`. [Testing
 strategy](TESTING-STRATEGY.md#6-which-suites-run-where)
 
 | `LINUX_TEST_RUNNER` value | Linux route | Result |

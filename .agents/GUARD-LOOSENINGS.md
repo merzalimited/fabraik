@@ -95,3 +95,4 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L68](guard-loosenings/review-holds.md#l68) | `review-holds` | Review fingerprint ignores trailing empty lines | #532 | merge-evidence.test.mjs |
 | [L69](guard-loosenings/git-delivery.md#l69) | `git-delivery` | Unprompted `gh pr ready` and `gh pr merge` allow-list entries | Predates public history (60def4f) | unsafe-git.test.mjs |
 | [L70](guard-loosenings/gates.md#l70) | `gates` | Script-suite baseline carry on pull request routes | #550 | job-evidence.test.mjs, review-pair.test.mjs |
+| [L71](guard-loosenings/gates.md#l71) | `gates` | Starter workflow fast path for `inert` changes | #377 | ci-gate.test.mjs |

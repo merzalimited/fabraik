@@ -256,11 +256,12 @@ export function starterBrowserRule() {
 ${BROWSER_RULES}`;
 }
 
-// The workflow of this repository without its path-sensitive Windows lane, its draft runs queued apart from ready ones.
-// `\${{` is a template-literal escape for the GitHub expression opener.
-export const STARTER_WORKFLOW = `# Written by fabraik init. Lint and the script tests on every ready pull request, behind one
-# check named test. A draft runs only the gate job under another name, so no check named test
-# is reported until the pull request is marked ready.
+// The workflow of this repository with one suite job and without its Windows, merge-queue and release-notes lanes, its
+// inert fast path judged by the installed lane engine on main and its draft runs queued apart from ready ones.
+// `\${{` and `\${` are template-literal escapes for the GitHub expression opener and a shell parameter expansion.
+export const STARTER_WORKFLOW = `# Written by fabraik init. On a ready pull request, one check named test: lint and the script tests,
+# or, where the lane engine on main judges the change inert, the documentation check alone. A draft
+# runs only the gate job under another name, so no check named test is reported until it is ready.
 name: tests
 
 on:
@@ -277,8 +278,67 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  quality:
+  reach:
     if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suites: \${{ steps.lane.outputs.suites }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+      - name: Judge the change with the lane engine on main
+        id: lane
+        env:
+          BASE_REF: \${{ github.base_ref }}
+          MERGE_SHA: \${{ github.sha }}
+        run: |
+          set -euo pipefail
+          decision='full: the base is not main'
+          if [[ "\${GITHUB_EVENT_NAME:-}" == "pull_request" && "\${BASE_REF:-}" == "main" ]]; then
+            engine=$(mktemp -d "$RUNNER_TEMP/lane-engine.XXXXXX")
+            if [[ ! "\${MERGE_SHA:-}" =~ ^[0-9a-f]{40}$ || "$MERGE_SHA" != "$(git rev-parse HEAD)" ]]; then
+              decision='full: the checkout is not the tested merge commit'
+            elif ! pin=$(git rev-parse --verify "refs/remotes/origin/main^{commit}" 2>/dev/null); then
+              decision='full: the fetched main could not be read'
+            elif ! git cat-file -e "$pin:scripts/lane.mjs" 2>/dev/null; then
+              decision='full: main holds no lane engine'
+            elif ! git archive --format=tar "$pin" scripts/lane.mjs scripts/lib | tar -x -C "$engine"; then
+              decision='full: the lane engine could not be unpacked from main'
+            elif [[ "$(git rev-parse "$MERGE_SHA^1" 2>/dev/null)" != "$pin" ]]; then
+              decision='full: main moved after the tested merge was built'
+            elif ! verdict=$(node "$engine/scripts/lane.mjs" verdict --json --repo . --main "$pin" --head "$MERGE_SHA"); then
+              decision='full: the lane engine failed'
+            else
+              printf '%s\\n' "$verdict"
+              decision=$(printf '%s' "$verdict" | PIN="$pin" node -e '
+          const v = JSON.parse(require("fs").readFileSync(0, "utf8"));
+          const keys = (o) => (o !== null && typeof o === "object" && !Array.isArray(o) ? Object.keys(o).sort().join() : "");
+          const b = keys(v) === "binding,direct,kinds,lane,reasons,route" ? v.binding : null;
+          const ok = keys(b) === "head,main,policy" && b.main === process.env.PIN && b.head === process.env.MERGE_SHA && typeof b.policy === "string" && /^[0-9a-f]{64}$/.test(b.policy) &&
+            v.lane === "document" && typeof v.direct === "boolean" && Array.isArray(v.reasons) && Array.isArray(v.kinds) && v.kinds.length > 0;
+          const inert = ok && v.route === "inert" && v.kinds.every((k) => k === "prose" || k === "inert-asset");
+          process.stdout.write(inert ? "inert" : "full: the verdict is not an inert document verdict bound to main and the tested commit");
+          ') || decision='full: the verdict could not be read'
+            fi
+          fi
+          suites=full
+          if [[ "$decision" == "inert" ]]; then
+            suites=inert
+            echo "::notice::Only the documentation check runs: the lane engine on main judged every change inert."
+          else
+            echo "::notice::The standard suite rules apply (\${decision#full: })."
+          fi
+          echo "suites=$suites" >> "$GITHUB_OUTPUT"
+
+  quality:
+    needs: [reach]
+    if: github.event.pull_request.draft == false && needs.reach.outputs.suites != 'inert'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -293,9 +353,24 @@ jobs:
       - run: npm run lint
       - run: npm run test:scripts
 
+  docs_check:
+    needs: [reach]
+    if: github.event.pull_request.draft == false && needs.reach.outputs.suites == 'inert'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run --ignore-scripts lint:docs
+
   test:
     name: \${{ github.event.pull_request.draft == false && 'test' || 'ci-control-no-test' }}
-    needs: [quality]
+    needs: [reach, quality, docs_check]
     if: \${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -306,10 +381,18 @@ jobs:
       - name: Confirm the suite passed
         if: github.event.pull_request.draft == false
         env:
+          REACH: \${{ needs.reach.result }}
+          SUITES: \${{ needs.reach.outputs.suites }}
           QUALITY: \${{ needs.quality.result }}
+          DOCS_CHECK: \${{ needs.docs_check.result }}
         run: |
-          echo "quality=$QUALITY"
-          [[ "$QUALITY" == "success" ]]
+          echo "reach=$REACH suites=$SUITES quality=$QUALITY docs_check=$DOCS_CHECK"
+          if [[ "$SUITES" == "inert" ]]; then
+            [[ "$REACH" == "success" && "$DOCS_CHECK" == "success" && "$QUALITY" == "skipped" ]] || { echo "::error::reach chose the documentation check alone, so it must pass and quality must be skipped."; exit 1; }
+            echo "::notice::Inert document change: the lane engine on main judged it inert, so only the documentation check ran."
+            exit 0
+          fi
+          [[ "$REACH" == "success" && "$QUALITY" == "success" ]]
 `;
 
 

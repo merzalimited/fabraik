@@ -368,7 +368,7 @@ test("the starter workflow runs on pull_request only, grants read-only contents,
 
   assert.deepEqual(Object.keys(starter.on), ['pull_request']);
   assert.deepEqual(starter.permissions, { contents: 'read' });
-  assert.deepEqual(Object.keys(starter.jobs), ['quality', 'test']);
+  assert.deepEqual(Object.keys(starter.jobs), ['reach', 'quality', 'docs_check', 'test']);
 
   const checkouts = steps(starter).filter((step) => step.uses?.startsWith('actions/checkout@'));
   assert.ok(checkouts.length > 0);
