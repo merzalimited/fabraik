@@ -3202,11 +3202,77 @@ test('pre-review refuses a pgTAP mutation whose receipts did not record a checke
   ]));
 });
 
-// new behaviour: an unread red run of a runner run-log cannot read names that runner; Node keeps its text.
+// Fixtures for a cargo test mutation: literal receipt lines in the shapes run-log writes, which run-log.test.mjs proves
+// from real libtest output.
+const CARGO_TITLE = 'tests::adds_one';
+const CARGO_MANIFEST = 'src-tauri/Cargo.toml';
+const CARGO_COMMAND = ['cargo', '+1.98.1', 'test', '--locked', '--manifest-path', CARGO_MANIFEST, '--lib', '--', '--exact', CARGO_TITLE];
+/** @param {string} file */
+const cargoPassing = (file) => encodeTests({ pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [], exact: [file, CARGO_TITLE, CARGO_TITLE, 0] });
+/** @param {string} file */
+const cargoFailing = (file) => encodeTests({ pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0, notPassed: [[file, CARGO_TITLE, 0, 'fail']], exact: [file, CARGO_TITLE, CARGO_TITLE, 0] });
+
+// new behaviour: three run-log receipts of one cargo test prove its mutation, its selection machine-checked.
+test('pre-review proves a mutation from three run-log receipts of a cargo test command', () => {
+  const passing = { command: CARGO_COMMAND, tests: cargoPassing(CARGO_MANIFEST) };
+  const fixture = preReviewFixture('pre-review-cargo-proven', { pass: passing, red: { command: CARGO_COMMAND, outcome: 'exit 101', tests: cargoFailing(CARGO_MANIFEST) }, restored: passing });
+  const result = runPreReview(fixture, { tests: [newTest(CARGO_TITLE)], mutations: [triplet({ test: CARGO_TITLE })] });
+  const label = `${result.lines.join(' / ')} ${result.stderr}`;
+  assert.equal(result.status, EXIT_OK, label);
+  assert.deepEqual(fieldLines(result), [], label);
+  assert.ok(result.lines.includes(`mutation "${CARGO_TITLE}": proven (pass line 1, red line 2, restored line 3)`), label);
+  assert.equal(result.lines.at(-1), 'pre-review: ready', label);
+});
+
+// new behaviour: a cargo triplet with an unread run, a red run from another target, or another declared test is not
+// proven.
+test('pre-review refuses a cargo test mutation whose receipts did not record a checked selection', () => {
+  const unread = 'the cargo test run did not record a checked exact selection (unread)';
+  /** @param {string} name @param {Parameters<typeof preReviewFixture>[1]} receipts @param {string} test @param {string[]} expected */
+  const refused = (name, receipts, test, expected) => {
+    const fixture = preReviewFixture(name, receipts);
+    const result = runPreReview(fixture, { tests: [newTest(test)], mutations: [triplet({ test })] });
+    const label = `${name}: ${result.lines.join(' / ')} ${result.stderr}`;
+    assert.equal(result.status, EXIT_OWED, label);
+    for (const line of expected) assert.ok(result.lines.includes(line), `${line}\n${label}`);
+    assert.ok(!result.lines.some((line) => line.startsWith('mutation ')), label);
+  };
+  const passing = { command: CARGO_COMMAND, tests: cargoPassing(CARGO_MANIFEST) };
+  const failing = { command: CARGO_COMMAND, outcome: 'exit 101', tests: cargoFailing(CARGO_MANIFEST) };
+
+  // The accepted command run without --exact-test records no outcomes.
+  const plain = { command: CARGO_COMMAND };
+  refused('pre-review-cargo-unread', { pass: plain, red: { command: CARGO_COMMAND, outcome: 'exit 101', tests: 'unread' }, restored: plain }, CARGO_TITLE, [
+    `mutations[0].pass.tests: ${unread}`,
+    `mutations[0].red.tests: ${unread}`,
+    `mutations[0].restored.tests: ${unread}`,
+  ]);
+
+  // Under a workspace-root manifest the passing runs print a block per member and read unread; the red run stops at one.
+  const workspace = ['cargo', 'test', '--lib', '--', '--exact', CARGO_TITLE];
+  refused('pre-review-cargo-workspace', { pass: { command: workspace }, red: { command: workspace, outcome: 'exit 101', tests: cargoFailing('Cargo.toml') }, restored: { command: workspace } }, CARGO_TITLE, [
+    `mutations[0].pass.tests: ${unread}`,
+    `mutations[0].restored.tests: ${unread}`,
+  ]);
+
+  // The red run selected the same path from another test binary.
+  const otherTarget = CARGO_COMMAND.flatMap((word) => word === '--lib' ? ['--test', 'receipt'] : [word]);
+  refused('pre-review-cargo-other-target', { pass: passing, red: { ...failing, command: otherTarget }, restored: passing }, CARGO_TITLE, [
+    `mutations[0].red.command: the command is not the pass run's (${otherTarget.join(' ')})`,
+  ]);
+
+  refused('pre-review-cargo-other-test', { pass: passing, red: failing, restored: passing }, 'tests::adds_two', [
+    `mutations[0].selection: the cargo test runs selected "${CARGO_TITLE}" in ${CARGO_MANIFEST}, not the declared test "tests::adds_two"`,
+  ]);
+});
+
+// new behaviour: an unread red run names its runner, as unsupported or as read only under --exact-test; Node keeps its
+// text.
 test('pre-review names the runner of an unread red run it cannot read', () => {
   /** @type {[string, string[], string][]} */
   const cases = [
-    ['cargo', ['cargo', 'test', 'foo_works'], 'mutations[0].red.tests: the red run did not record its test outcomes (unread): run-log reads none from cargo'],
+    ['cargo', ['cargo', 'test', 'foo_works'], 'mutations[0].red.tests: the red run did not record its test outcomes (unread): run-log reads cargo only under --exact-test, in a supported form'],
+    ['pytest', ['pytest', 'tests/test_a.py'], 'mutations[0].red.tests: the red run did not record its test outcomes (unread): pytest is an unsupported runner, whose outcomes run-log does not read'],
     ['absolute node', [resolve('bin', 'node'), '--test', 'scripts/lib/x.test.mjs'], 'mutations[0].red.tests: the red run did not record its test outcomes (unread)'],
   ];
   cases.forEach(([name, command, expected], index) => {
@@ -3214,7 +3280,7 @@ test('pre-review names the runner of an unread red run it cannot read', () => {
     const result = runPreReview(fixture, { tests: [newTest()], mutations: [triplet()] });
     const label = `${name}: ${result.lines.join(' / ')} ${result.stderr}`;
     assert.equal(result.status, EXIT_OWED, label);
-    assert.ok(result.lines.includes(expected), label);
+    assert.ok(result.lines.includes(expected), `${expected}\n${label}`);
   });
 });
 
