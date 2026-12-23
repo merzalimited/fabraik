@@ -58,7 +58,7 @@ too where the saved queue recorded it. The header adds no motion.
 | `surface` | View background; the rail's, a dock row's at rest, the detail pane's, the digest strip's and the close control's background |
 | `canvas` | The view tabs' and the close control's keycap's background |
 | `foreground` | Text, including every problem line, which its label leads, a chip's label on Herdr's own colours, a selected rail row's kind chip label, a dock alert, the current tab and, on Herdr's own colours, a selected rail row's meta line and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row |
-| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the close control's icon and keycap at rest; a selected rail row's outline; an answer box's outline at rest; a Coordinator done's dot; a digest line's time |
+| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name where Herdr gives no icon, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the close control's icon and keycap at rest; a selected rail row's outline; an answer box's outline at rest; a Coordinator done's dot; a digest line's time |
 | `dim` | A disabled control, Send and the Board tab included; the read time, a card's wait time and a rail section's name |
 | `raised` | Background of the detail card, a rail row at rest, the current tab and the empty block |
 | `popover` | Background of a card's response footer |
@@ -91,8 +91,8 @@ The tolerated literals are the spacing, the sizes, the widths and the screenshot
   A card, a receipt and the digest's parts and lines take the
   [queue panel's spacing](DESIGN-SYSTEM-HERDR.md#queue-panel): a card's head is 16 at the sides and 14 above, its
   body 16 by 12, and its footer 16 at the sides, 12 above and 14 below, with 8 between their parts. A card's title
-  row puts its agent mark 8 before the title: an 18 icon with its name as an 11 word 4 after it, or the 11 word
-  alone.
+  row puts its agent mark 8 before the title: an 18 icon, or the 11 word. A rail row's third line puts a 13 agent icon
+  4 before its reference.
 - Shapes:
   - a rail 380 wide that shrinks to no less than 300;
   - a dock at most 45 percent of the rail's height, whose rows scroll;
@@ -129,8 +129,9 @@ panel, and the progress fill's width changes over 200 milliseconds.
 
   A "Handled" section follows while any card is a receipt. A rail row is a button. Its first line holds the kind
   chip and, at the right, its wait time, "waiting since 14:02". Its second holds the title in semibold, which
-  wraps. Its third holds "<folder> card <n>, <agent>", with "Project not read" for the folder of a waiting menu whose
-  project could not be read. A press selects it.
+  wraps. Its third holds its agent's icon, then "<folder> card <n>", or "<folder> card <n>, <agent>" where there is no
+  icon, with "Project not read" for the folder of a waiting menu whose project could not be read. The icon is named by
+  the program's name for a screen reader and in its tooltip. A press selects the row.
 - One row is selected: it has a `selected` background and a `muted` outline, and the detail pane shows its card. The
   first waiting card is selected as the view opens. `j` selects the next waiting card and `k` the one before,
   stopping at each end, while no box holds the keyboard, no modifier is held and no sheet is open. When the selected
@@ -142,7 +143,7 @@ panel, and the progress fill's width changes over 200 milliseconds.
   - a 3 wide bar down its left edge in its kind chip's role;
   - the kind chip with its reference, "<folder> card <n>";
   - the title at 18 in semibold, led by its agent mark: Herdr's icon for the runtime its card's newest claim names,
-    with the program's name as a word after it and the icon itself unnamed, or the name alone where Herdr gives no
+    alone, with the program's name for a screen reader and as its tooltip, or the name as a word where Herdr gives no
     icon;
   - the item's detail;
   - the response footer on `popover`.
@@ -350,7 +351,8 @@ Reopening during exit reverses the transition; an earlier transition or report c
   several terminals tie to one card, the most urgent state wins: waiting on you, working, done, idle, error, none
   reported.
   - The mark is Herdr's own icon for the terminal's program, 13 wide: a one-colour glyph in its line's colour, or a
-    picture, each named for a screen reader by the program's name. A program with no icon shows its name as an 11 word.
+    picture, each named for a screen reader by the program's name, which is also its tooltip. A program with no icon shows
+    its name as an 11 word.
   - A card with no tied terminal shows the program its claim names, with no state line, and a card whose claim names no
     runtime, or whose details were not read, shows no mark.
   - The state line is the spinner and "Building now" for an agent working now. Otherwise it reads "Agent done",
@@ -478,7 +480,7 @@ change its column or its place, and its Show me first switch sets or removes its
 | `hover` | A strip pill's background under the pointer, a ghost or outlined control's, and the Show me first switch's while it is off and enabled |
 | `border` | The header's lower edge, the strip's and a column header's; the outline of a column, a card, a Needs you entry, a merged entry, a strip pill, the In review note and a badge of rank 2 or later; a card footer's and a Needs you entry footer's upper edge |
 | `foreground` | Text, including every problem line, which its label leads, a card's and an unseen merged entry's title text, the digit of a badge of rank 2 or later and the Show me first switch's words while it is on; the outline of a focused title, link, entry, pill, move control, Merged column control or Show me first switch |
-| `muted` | Secondary text: the Coordinator words where the line has no state, the strip's lead and a pill's "<folder>:", a column's title, a card's reference and a proposal's title, a Needs you entry's summary and scope excerpt, a seen merged entry's title and an empty column's line; a line saying moves, Show me first or dragging within Ready to build are not offered, the line explaining why the rank 1 card is skipped and the In review note; the Show me first switch's words, track outline and knob while it is off |
+| `muted` | Secondary text: the Coordinator words where the line has no state, the strip's lead and a pill's "<folder>:", a column's title, a card's reference, its agent's name where it has no icon and a tinted agent icon, a proposal's title, a Needs you entry's summary and scope excerpt, a seen merged entry's title and an empty column's line; a line saying moves, Show me first or dragging within Ready to build are not offered, the line explaining why the rank 1 card is skipped and the In review note; the Show me first switch's words, track outline and knob while it is off |
 | `dim` | The read time, a column's note, a Needs you entry's reference and a merged entry's time, the bar between the folder name and the Coordinator's pill; the Show me first switch's words while it is disabled |
 | `blocked` | The Needs you column's rule and count chip and the strip's count chip; a blocked card's left rule and its "Blocked" chip; a blocked note's fill, in its faint tint, and its outline, in its chip tint; the text shade of a blocker link |
 | `idle` | The Backlog column's rule and count chip; a Coordinator idle's pill |
@@ -508,7 +510,7 @@ first line, which wraps; a blocked note's 7 sides, 6 above and below and 3 betwe
 and 6 above and below. Shapes: a 38 high strip that scrolls across, a 24 high strip pill of 12 radius with a 6 dot and a
 16 high compact count chip of 4 radius and 6 sides; a column of 8 radius, equal in width to the others and at least 214 wide,
 with a 2 high rule at its top in its role; a 6 radius card, Needs you entry and merged entry, with a 3 wide rule at the
-left of a card, of a Needs you entry and of an unseen merged entry; a 20 by 20 badge of 5 radius; a 19 high chip of 4
+left of a card, of a Needs you entry and of an unseen merged entry; a 13 agent mark; a 20 by 20 badge of 5 radius; a 19 high chip of 4
 radius and 6 sides, with a 6 dot, and a 16 high count chip in a column header of 4 radius and 6 sides; a blocked note and
 the In review note of 5 radius; a 24 high Show me first switch of 12 radius holding a 26 by 16 track of 8 radius and a 10
 knob, which sits 2 from the track's top and 2 from its left while off and 12 while on; a move control of 24 high, the two
@@ -589,8 +591,12 @@ percent on a dragged card while a column would take it, as on a disabled button.
     dashed and on `surface`, its title in `muted`, and its line "Suggested card: accept or reject it in Needs you" in
     `accent`.
   - The meta row of a ranked card holds the rank badge, then "Next" in bold in the text shade of `ansi5` on the rank 1 card, then
-    the card's reference "#<n>" in monospace `muted`, and ends with a "Blocked" chip where the card is blocked. An
-    unranked card's row holds the reference, then "Merging" on a card in review or "Awaiting your yes" on a card
+    the card's reference "#<n>" in monospace `muted`, and ends with a "Blocked" chip where the card is blocked. A card
+    in Ready to build, Building or Awaiting your yes puts its agent mark before the reference: Herdr's icon alone for
+    the runtime its claim names, 13 wide and `muted` where it is a one-colour glyph, named by the program's name for a
+    screen reader and in its tooltip, or the name as an 11 word where Herdr gives no icon. An unclaimed card, and a card
+    whose details were not read, shows none. An
+    unranked card's row holds the mark and the reference, then "Merging" on a card in review or "Awaiting your yes" on a card
     awaiting push, as a compact dotted chip in the state's role. The "Blocked" chip is compact and dotted too. A blocked card with no badge shows its blocked note and no Blocked
     chip, and keeps the chip of its state where it has one.
   - The rank is the card's place among the Ready cards whose titles do not start "Proposed: ", in board order. A badge

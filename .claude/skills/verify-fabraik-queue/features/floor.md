@@ -11,6 +11,9 @@ build", "Building", "Awaiting your yes" and "Merged today". A card's tile opens 
 - `floor.tile`: a card's tile under its stage; an In progress card sits under "Building".
 - `floor.sheet`: a tile opens the card's side sheet, and Esc closes it.
 
+A tile that shows its agent draws the program's icon alone before the card's number, with the program's name as its
+tooltip, or the name as a word where Herdr gives no icon.
+
 ## How to get to it (user POV)
 
 - The Floor control in the Inbox header.

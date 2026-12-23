@@ -64,7 +64,7 @@ then may draw a recent clean read without it.
 
 Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "card 12, waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "wait time not recorded". A menu whose ask time cannot be read says "wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.
 
-Each waiting card in Decisions also shows the agent that holds its card, Claude Code or Codex, as that agent's icon and name before the title. It is the runtime the card's newest claim names. A card with no claimed runtime, or whose board was not read, says "Agent unknown".
+Each waiting card in Decisions also shows the agent that holds its card, Claude Code, Codex or Antigravity, both in the list and before the open card's title. It is shown by that agent's icon alone, with its name as the tooltip, or by its name where Herdr gives no icon. It is the runtime the card's newest claim names. A card with no claimed runtime, or whose board was not read, says "Agent unknown". A claimed Board card in Ready to build, Building or Awaiting your yes shows the same mark before its number.
 
 An opened project row in the dock offers "Project settings", for any project, which opens Settings for that project. Close
 or Esc there returns to Decisions with that row open.

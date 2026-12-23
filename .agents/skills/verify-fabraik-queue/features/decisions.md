@@ -18,6 +18,10 @@ project's Coordinator line.
 - `decisions.settings`: an opened dock row's "Project settings", which opens Settings for that project and which Close
   and Esc there return from.
 
+The runtime that holds a card is its program's icon alone, 13 before the reference on a rail row and 18 before the
+selected card's title, with the program's name as its tooltip and no name beside it. Where Herdr gives no icon, the
+name is written in its place.
+
 ## How to get to it (user POV)
 
 - The Decisions control in the Inbox header.

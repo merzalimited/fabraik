@@ -374,7 +374,7 @@ const AGENT_WAITING = "Agent waiting on you";
 const AGENT_LINES = new Map([["blocked", AGENT_WAITING], ["working", "Building now"], ["done", "Agent done"], ["idle", "Agent idle"],
   ["error", "Agent state unknown"], [null, "Agent state not reported"]]);
 // The runtimes a claim names, each with the key of Herdr's program for it.
-const RUNTIME_PROGRAMS = new Map([["Claude Code", "claude"], ["Claude Code cloud", "claude"], ["Codex", "codex"]]);
+const RUNTIME_PROGRAMS = new Map([["Claude Code", "claude"], ["Claude Code cloud", "claude"], ["Codex", "codex"], ["Antigravity", "antigravity"]]);
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 const CHEVRON_RIGHT = "mods/workspace-chrome/chevron-right.svg";
 const CHEVRON_DOWN = "mods/workspace-chrome/chevron-down.svg";
@@ -1013,16 +1013,11 @@ const programIcon = (program, colour, size) => (program.tint ? svg(program.icon)
 // An agent's name as the 11 word in its line's colour.
 const agentWord = (program, colour) => div().text_size(11).text_color(colour).child(program.name);
 
-// An agent's mark on a tile: its icon at `size`, named for a screen reader; a program with no icon is its name as a word.
+// An agent's mark: its icon at `size`, its name read by a screen reader and shown as its tooltip; a program with no icon
+// is its name as a word.
 function agentMark(program, colour, size) {
   if (!program.icon) return agentWord(program, colour);
-  return div().flex_none().accessibility_label(program.name).child(programIcon(program, colour, size));
-}
-
-// An agent's mark on a card: its icon at `size` with its name as a word after it; a program with no icon is the word alone.
-function agentNamedMark(program, colour, size) {
-  if (!program.icon) return agentWord(program, colour);
-  return h_flex().items_center().gap(4).child(programIcon(program, colour, size)).child(agentWord(program, colour));
+  return div().flex_none().accessibility_label(program.name).tooltip(program.name).child(programIcon(program, colour, size));
 }
 
 // Why a project's Floor row or Board cannot draw its cards, or null where it can.
@@ -3363,7 +3358,7 @@ export default class Queue extends View {
           .child(v_flex().px(16).pt(14).gap(8)
             .child(cardHeading(t, item))
             .child(h_flex().items_center().gap(8)
-              .child(agentNamedMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
+              .child(agentMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
               .child(div().text_size(18).font_semibold().line_height(1.3).child(titleOf(item)))))
           .child(v_flex().px(16).py(12).gap(8).children(this.itemDetail(item, t)))
           .when(responses.length > 0, (el) => el.child(v_flex().px(16).pt(12).pb(14).gap(8)
@@ -3627,7 +3622,7 @@ export default class Queue extends View {
     const secondary = selected && t[MOCKUP] === undefined ? t.foreground : t.muted;
     const folder = item.repository === undefined ? PROJECT_UNREAD : folderName(item.repository);
     const ref = isCoordinatorMenu(item) ? menuRecipient(item) : `${folder} card ${item.card}`;
-    const agent = itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null).name;
+    const agent = itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null);
     const inert = this.beneathSheet();
     return pressedBy(Button.new(`fabraik-queue-row:${item.key}`).w_full().px(10).py(8).flex().flex_col().items_start().gap(4).rounded(8)
       .relative().overflow_hidden().border_1().border_color(selected ? t.muted : t.border).bg(selected ? t.selected : t.raised)
@@ -3637,7 +3632,9 @@ export default class Queue extends View {
         .child(kindChip(t, item, false).when(selected, (chip) => chip.text_color(t.foreground)))
         .child(waitedLine(item).flex_none().text_size(11).text_color(secondary)))
       .child(div().w_full().text_size(13).font_semibold().child(titleOf(item)))
-      .child(div().w_full().font_family(monoFace()).text_size(11).text_color(secondary).child(`${ref}, ${agent}`))
+      .child(h_flex().w_full().items_center().gap(4).font_family(monoFace()).text_size(11).text_color(secondary)
+        .when(Boolean(agent.icon), (line) => line.child(agentMark(agent, secondary, 13)))
+        .child(div().min_w(0).child(agent.icon ? ref : `${ref}, ${agent.name}`)))
       .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t[KIND_ROLES[item.category]]));
   }
 
@@ -4525,7 +4522,8 @@ export default class Queue extends View {
   }
 
   // A Board card: a 3 wide rule at its left in the role of its state, where one applies; a meta row of a Ready card's
-  // rank, Next on the first, its monospace reference and, where it has one, a chip of its state; its title, which opens its sheet; a
+  // rank, Next on the first, in an agent's stage the mark of the runtime its claim names, its monospace reference and,
+  // where it has one, a chip of its state; its title, which opens its sheet; a
   // proposal's line, dashed on `surface`; the box of what blocks it; the note that an In review card's queued merge is not
   // stopped; and, on a `popover` footer drawn only when it holds one, a row of its move controls and Show me first switch,
   // then the lines of that switch and of its last write. `rank` is null outside Ready and where the build order is not read, which `ordered` says. It
@@ -4555,6 +4553,7 @@ export default class Queue extends View {
     const before = this.drag?.target?.before;
     const mark = rank === null || before === undefined ? null
       : before === rank ? "top" : before === (this.drag?.count ?? 0) + 1 && rank === this.drag?.count ? "bottom" : null;
+    const { program } = stagedCard(board, card, { ties: null, programs: this.programs?.list ?? null });
     return h_flex().id(`${BOARD_ID}card-${card.card}`).flex_none().items_stretch().rounded(6).border_1().border_color(t.border)
       .overflow_hidden().bg(proposal ? t.surface : t.raised)
       .when(proposal, (el) => el.border_dashed())
@@ -4564,6 +4563,7 @@ export default class Queue extends View {
           .child(h_flex().items_center().gap(6)
             .when(rank !== null, (row) => row.child(rankBadge(t, rank))
               .when(rank === 1, (next) => next.child(div().text_size(10).font_bold().text_color(ink(t, t.ansi5)).accessibility_label("Next").child("Next"))))
+            .when(program !== null, (row) => row.child(agentMark(program, t.muted, 13)))
             .child(monoSpan(ref).text_size(11).text_color(t.muted))
             .when(rank !== null && Boolean(blocked), (row) => row.child(roleChip(t, t.blocked, "Blocked", true, true).ml_auto()))
             .children(rank === null && state !== undefined ? [roleChip(t, t[state.role], state.label, true, true)] : []))

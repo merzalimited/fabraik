@@ -14,6 +14,10 @@ close control, an x with "Esc".
 - `board.show-first`: a card sheet's Show me first switch, and the outcome line of an off press that answers its job's
   waiting question.
 
+A claimed card in an agent's stage, such as an In progress card, draws its runtime's icon alone before its number,
+with the program's name as its tooltip, or the name as a word where Herdr gives no icon. A Backlog or unclaimed card
+draws none.
+
 ## How to get to it (user POV)
 
 - Open board in a project's row on the Floor.
