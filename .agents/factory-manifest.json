@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "417d6b3823e4887c7a4ff53df8a15b9b5b094ad1db3c9fc93adf568e9381d555"
+      "sha256": "ed2cdea303357805dbf44c732ae034a232b70f723d6e5350e30f88704f687f4a"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -979,7 +979,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "417d6b3823e4887c7a4ff53df8a15b9b5b094ad1db3c9fc93adf568e9381d555"
+      "sha256": "ed2cdea303357805dbf44c732ae034a232b70f723d6e5350e30f88704f687f4a"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
