@@ -2012,7 +2012,7 @@ test('run-log --exact-test records a Vitest selection it cannot trust as unread'
 
 // new behaviour: a command outside the supported forms is refused before it starts, naming its runner.
 test('run-log --exact-test names a runner whose tests it cannot count', (t) => {
-  const refusal = (runner) => `run-log: --exact-test cannot count the tests of ${runner}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug, or exactly cargo test or cargo +<toolchain> test, optionally --locked, optionally --manifest-path <path>, one of --lib, --bin <name> or --test <name>, then --, --exact, the test's path, which is also the title, and optionally --ignored last\n`;
+  const refusal = (runner) => `run-log: --exact-test cannot count the tests of ${runner}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug, or exactly cargo test or cargo +<toolchain> test, optionally --locked, optionally --manifest-path <path>, --package <name>, one of --lib, --bin <name> or --test <name>, then --, --exact, the test's path, which is also the title, and optionally --ignored last\n`;
   /** @type {[string, string[], string][]} */
   const cases = [
     ['cargo test', ['--exact-test', VITEST_TITLE, 'vitest', '--', 'cargo', 'test'], 'cargo'],
@@ -2207,7 +2207,7 @@ test('run-log --exact-test records a Playwright selection it cannot trust as unr
 // Playwright reports or runs is set, is refused before it starts.
 test('run-log --exact-test refuses a Playwright command outside its supported form', (t) => {
   // The refusal the runner-naming test above spells; each test states its own expected text.
-  const shapeRefusal = 'run-log: --exact-test cannot count the tests of playwright: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug, or exactly cargo test or cargo +<toolchain> test, optionally --locked, optionally --manifest-path <path>, one of --lib, --bin <name> or --test <name>, then --, --exact, the test\'s path, which is also the title, and optionally --ignored last\n';
+  const shapeRefusal = 'run-log: --exact-test cannot count the tests of playwright: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug, or exactly cargo test or cargo +<toolchain> test, optionally --locked, optionally --manifest-path <path>, --package <name>, one of --lib, --bin <name> or --test <name>, then --, --exact, the test\'s path, which is also the title, and optionally --ignored last\n';
   const exact = ['--exact-test', PLAYWRIGHT_TITLE, 'playwright', '--'];
   const opening = ['npx', 'playwright', 'test', 'a.spec.ts'];
   /** @type {[string, string[], NodeJS.ProcessEnv, string][]} */
@@ -2509,7 +2509,7 @@ test("run-log --exact-test records a pgTAP run's named assertion from its standa
   const fake = fakeSpawn();
   const refused = runMain(dir, ['--exact-test', PGTAP_TITLE, 'pgtap', '--', ...PGTAP_COMMAND.slice(0, -1)], { spawnSync: fake.spawnSync, platform: 'linux' });
   assert.equal(refused.exitCode, 2, refused.stderr);
-  assert.equal(refused.stderr, `run-log: --exact-test cannot count the tests of ${PGTAP_WORDS[0]}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug, or exactly cargo test or cargo +<toolchain> test, optionally --locked, optionally --manifest-path <path>, one of --lib, --bin <name> or --test <name>, then --, --exact, the test's path, which is also the title, and optionally --ignored last\n`);
+  assert.equal(refused.stderr, `run-log: --exact-test cannot count the tests of ${PGTAP_WORDS[0]}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug, or exactly cargo test or cargo +<toolchain> test, optionally --locked, optionally --manifest-path <path>, --package <name>, one of --lib, --bin <name> or --test <name>, then --, --exact, the test's path, which is also the title, and optionally --ignored last\n`);
   assert.deepEqual(started(fake.calls), [], 'the refused command must not start');
   assert.equal(existsSync(join(dir, '.claude')), false, 'the refused command must write no receipt');
 
@@ -3955,7 +3955,7 @@ test('run-log --timeout ends an exact test past its limit with its whole process
 const cargoBlock = (...lines) => lines.map((line) => `${line}\n`).join('');
 const CARGO_TITLE = 'tests::adds_one';
 const CARGO_MANIFEST = 'src-tauri/Cargo.toml';
-const CARGO_COMMAND = ['cargo', '+1.98.1', 'test', '--locked', '--manifest-path', CARGO_MANIFEST, '--lib', '--', '--exact', CARGO_TITLE];
+const CARGO_COMMAND = ['cargo', '+1.98.1', 'test', '--locked', '--manifest-path', CARGO_MANIFEST, '--package', 'app', '--lib', '--', '--exact', CARGO_TITLE];
 const CARGO_PASSED_SUMMARY = 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s';
 const CARGO_NONE = cargoBlock('', 'running 0 tests', '', 'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s', '');
 const CARGO_PASS = cargoBlock('', 'running 1 test', 'test tests::adds_one ... ok', '', CARGO_PASSED_SUMMARY, '');
@@ -4026,11 +4026,13 @@ test("run-log --exact-test records a cargo test run's one named libtest test", (
     const [call] = r.calls.filter(({ file }) => file !== 'git');
     const options = /** @type {{ stdio?: unknown, maxBuffer?: unknown }} */ (call.options);
     assert.deepEqual({ stdio: options.stdio, maxBuffer: options.maxBuffer }, { stdio: ['inherit', 'pipe', 'inherit'], maxBuffer: 1048576 });
-    assert.equal(readFileSync(join(r.dir, '.claude', 'worklog', 'detached.md'), 'utf8').split('\n').some((line) => REASONS.test(line)), false, 'a cargo run writes no reasons line');
+    const worklog = readFileSync(join(r.dir, '.claude', 'worklog', 'detached.md'), 'utf8');
+    assert.equal(worklog.split('\n').some((line) => REASONS.test(line)), false, 'a cargo run writes no reasons line');
+    assert.equal(worklog.includes(CARGO_PANIC), false, `the captured output stays out of the worklog: ${worklog}`);
   }
   assert.ok(failed.stdout.split('\n').includes(CARGO_PANIC), failed.stdout);
 
-  const root = ['cargo', 'test'];
+  const root = ['cargo', 'test', '--package', 'app'];
   const named = ['--', '--exact', CARGO_TITLE];
   /** @type {[string, string[], string][]} */
   const alsoPasses = [
@@ -4062,8 +4064,8 @@ test('run-log --exact-test fails a cargo test selection that is not the named te
   /** @type {[string, string, string[]][]} */
   const cases = [
     ['no test', CARGO_NONE, [`run-log: exact test selection failed: "${CARGO_TITLE}" matched no executed test`]],
-    ['two passing blocks of a workspace-root manifest', CARGO_PASS + CARGO_PASS, unreadSeventh],
-    ['a passing block and an empty one of a workspace-root manifest', CARGO_PASS + CARGO_NONE, unreadSeventh],
+    ['two passing blocks', CARGO_PASS + CARGO_PASS, unreadSeventh],
+    ['a passing block and an empty one', CARGO_PASS + CARGO_NONE, unreadSeventh],
     ['the named test ignored', ignored, [`run-log: exact test selection failed: "${CARGO_TITLE}" was ignored`]],
   ];
   for (const [name, output, messages] of cases) {
@@ -4139,29 +4141,33 @@ test('ANTI-REGRESSION: cargo test output that is not one whole libtest run recor
 
 // new behaviour: a cargo command outside the one supported form is refused before it starts.
 test('run-log --exact-test refuses a cargo test command outside its supported form', (t) => {
-  const refusal = "run-log: --exact-test cannot count the tests of cargo: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug, or exactly cargo test or cargo +<toolchain> test, optionally --locked, optionally --manifest-path <path>, one of --lib, --bin <name> or --test <name>, then --, --exact, the test's path, which is also the title, and optionally --ignored last\n";
+  const refusal = "run-log: --exact-test cannot count the tests of cargo: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug, or exactly cargo test or cargo +<toolchain> test, optionally --locked, optionally --manifest-path <path>, --package <name>, one of --lib, --bin <name> or --test <name>, then --, --exact, the test's path, which is also the title, and optionally --ignored last\n";
   const named = ['--', '--exact', CARGO_TITLE];
-  const lib = ['cargo', 'test', '--lib', ...named];
+  const test = ['cargo', 'test', '--package', 'app'];
+  const lib = [...test, '--lib', ...named];
   /** @param {string} path */
-  const selecting = (path) => cargoArgs(['cargo', 'test', '--lib', '--', '--exact', path], path);
+  const selecting = (path) => cargoArgs([...test, '--lib', '--', '--exact', path], path);
   /** @type {[string, string[]][]} */
   const cases = [
-    ['a filter before --', cargoArgs(['cargo', 'test', '--lib', 'adds_one', ...named])],
-    ['no target selector', cargoArgs(['cargo', 'test', ...named])],
-    ['two selectors', cargoArgs(['cargo', 'test', '--lib', '--bin', 'app', ...named])],
-    ["--test '*'", cargoArgs(['cargo', 'test', '--test', '*', ...named])],
-    ['--bin with no name', cargoArgs(['cargo', 'test', '--bin', ...named])],
-    ['the manifest before --locked', cargoArgs(['cargo', 'test', '--manifest-path', CARGO_MANIFEST, '--locked', '--lib', ...named])],
-    ['--no-fail-fast', cargoArgs(['cargo', 'test', '--no-fail-fast', '--lib', ...named])],
-    ['--locked twice', cargoArgs(['cargo', 'test', '--locked', '--locked', '--lib', ...named])],
-    ['--manifest-path=<p>', cargoArgs(['cargo', 'test', `--manifest-path=${CARGO_MANIFEST}`, '--lib', ...named])],
+    ['a filter before --', cargoArgs([...test, '--lib', 'adds_one', ...named])],
+    ['no target selector', cargoArgs([...test, ...named])],
+    ['two selectors', cargoArgs([...test, '--lib', '--bin', 'app', ...named])],
+    ["--test '*'", cargoArgs([...test, '--test', '*', ...named])],
+    ['--bin with no name', cargoArgs([...test, '--bin', ...named])],
+    ['the manifest before --locked', cargoArgs(['cargo', 'test', '--manifest-path', CARGO_MANIFEST, '--locked', '--package', 'app', '--lib', ...named])],
+    ['--no-fail-fast', cargoArgs(['cargo', 'test', '--no-fail-fast', '--package', 'app', '--lib', ...named])],
+    ['--locked twice', cargoArgs(['cargo', 'test', '--locked', '--locked', '--package', 'app', '--lib', ...named])],
+    ['--manifest-path=<p>', cargoArgs(['cargo', 'test', `--manifest-path=${CARGO_MANIFEST}`, '--package', 'app', '--lib', ...named])],
     ['a word after --ignored', cargoArgs([...lib, '--ignored', 'extra'])],
     ['two paths', cargoArgs([...lib, 'tests::adds_two'])],
     ['a title other than the path', cargoArgs(lib, 'tests::adds_two')],
     ['a path starting with -', selecting('-x')],
     ['a documentation test', selecting('src/lib.rs - add_one (line 1)')],
-    ['a manifest that does not exist', cargoArgs(['cargo', 'test', '--manifest-path', 'missing/Cargo.toml', '--lib', ...named])],
+    ['a manifest that does not exist', cargoArgs(['cargo', 'test', '--manifest-path', 'missing/Cargo.toml', '--package', 'app', '--lib', ...named])],
     ['two titles', ['--exact-test', CARGO_TITLE, '--exact-test', 'tests::adds_two', 'cargo', '--', ...lib]],
+    ['no --package', cargoArgs(['cargo', 'test', '--lib', ...named])],
+    ["--package '*'", cargoArgs(['cargo', 'test', '--package', '*', '--lib', ...named])],
+    ['-p in place of --package', cargoArgs(['cargo', 'test', '-p', 'app', '--lib', ...named])],
   ];
   for (const [name, args] of cases) {
     const r = cargoLogRun(t, args);
@@ -4189,6 +4195,9 @@ test('parseReceipt reads a cargo test exact receipt only in the shapes run-log w
   /** @param {(string | number)[]} exact */
   const passWith = (exact) => line('exit 0', { ...passed, exact });
   const control = 'tests::a\u0001b';
+  const controlManifest = 'src-tauri/\u0001Cargo.toml';
+  /** @param {string} from @param {string} to */
+  const replacing = (from, to) => CARGO_COMMAND.map((word) => word === from ? to : word);
   /** @type {[string, string][]} */
   const cases = [
     ['the fail shape under exit 0', line('exit 0', failed)],
@@ -4204,19 +4213,24 @@ test('parseReceipt reads a cargo test exact receipt only in the shapes run-log w
     ['a command with no target selector', line('exit 0', passed, CARGO_COMMAND.filter((word) => word !== '--lib'))],
     ["a command with --test '*'", line('exit 0', passed, CARGO_COMMAND.flatMap((word) => word === '--lib' ? ['--test', '*'] : [word]))],
     ['a path holding a control character', line('exit 0', cargoPassed(CARGO_MANIFEST, control), [...CARGO_COMMAND.slice(0, -1), control])],
+    ['a command with no --package', line('exit 0', passed, CARGO_COMMAND.filter((word) => word !== '--package' && word !== 'app'))],
+    ['a toolchain holding a control character', line('exit 0', passed, replacing('+1.98.1', '+1.98.1\u0001'))],
+    ['a manifest path holding a control character', line('exit 0', cargoPassed(controlManifest), replacing(CARGO_MANIFEST, controlManifest))],
   ];
   for (const [name, text] of cases) assert.equal(parseReceipt(text), null, name);
 });
 
 // new behaviour: under --timeout, run-log reads a real child's standard output through its pipe and leaves its error
-// output where it goes.
+// output where it goes. Captured text near the byte bound still reaches a pipe whole, with the receipt after it.
 test('run-log --timeout records a cargo test run through its captured standard output', { skip: process.platform === 'win32' && 'the fake cargo on PATH is a shell script' }, (t) => {
   const dir = cargoDir(t);
   spawnSync('git', ['init', '-q', '-b', 'job/42'], { cwd: dir });
   writeFileSync(join(dir, '.gitignore'), '.claude/worklog/\n');
   const bin = join(dir, 'bin');
   mkdirSync(bin);
-  writeFileSync(join(bin, 'cargo.out'), CARGO_FAIL);
+  // About 900 KB, under the 1 MiB bound and far past what a pipe holds at once, ahead of the panic.
+  const captured = `${'x'.repeat(99)}\n`.repeat(9000);
+  writeFileSync(join(bin, 'cargo.out'), CARGO_FAIL.replace('captured\n', `captured\n${captured}`));
   const compiling = 'CARGO_STDERR_MARKER';
   writeFileSync(join(bin, 'cargo'), `#!/bin/sh\necho ${compiling} >&2\ncat ${JSON.stringify(join(bin, 'cargo.out'))}\nexit 101\n`, { mode: 0o755 });
   /** @type {NodeJS.ProcessEnv} */
@@ -4227,5 +4241,8 @@ test('run-log --timeout records a cargo test run through its captured standard o
   const receipt = readFileSync(join(dir, '.claude', 'worklog', 'job_42.md'), 'utf8').trimEnd().split('\n').findLast((line) => line.startsWith('- ')) ?? '';
   assert.equal(`\`${testsField(receipt).text}\``, encoded(cargoFailed(CARGO_MANIFEST)), receipt);
   assert.ok(r.stderr.split('\n').includes(compiling), r.stderr);
-  assert.ok(r.stdout.split('\n').includes(CARGO_PANIC), r.stdout);
+  const printed = r.stdout.split('\n');
+  const arrived = `${r.stdout.length} characters arrived`;
+  assert.ok(printed.includes(CARGO_PANIC), arrived);
+  assert.ok(printed.includes(receipt), arrived);
 });
