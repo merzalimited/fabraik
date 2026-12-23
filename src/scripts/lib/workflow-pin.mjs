@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { gitEnvironment } from './factory-sync.mjs';
 import { homeJobOf } from './home-project.mjs';
+import { nativeCodexLaunch } from './process-inspection.mjs';
+import { LOCAL_HERDR_TERMINAL, SEAT_ROLE_ENV } from './runtimes.mjs';
 
 /** @type {NodeJS.ProcessEnv | undefined} */
 let gitEnv;
@@ -28,6 +30,8 @@ const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const DELIVERY_LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
 // The marker naming what a workflow version's code supports; a version without it supports nothing it names.
 const CAPABILITIES = 'scripts/lib/workflow-capabilities.json';
+// The capability of a version whose own Codex hooks act on the root checkout when they run from its snapshot.
+const CODEX_HOOK_DISPATCH = 'codex-hook-dispatch';
 const PIN_MODULE = 'scripts/lib/workflow-pin.mjs';
 // The paths every open Claude job shares with the root checkout; of the settings file only its `hooks` value.
 const CLAUDE_SHARED_CONTRACTS = [SETTINGS, PIN_MODULE, DELIVERY_LANE_CONTRACT];
@@ -592,4 +596,77 @@ export function verifyJobPin({ env, cwd: at, drift, runtime = 'claude' }) {
     if (drifted.length > 0) throw new Error(`${root}: the integration checkout's ${drifted.join(', ')} differ from ${commit}`);
   }
   return { commit, root };
+}
+
+/**
+ * Herdr's live record of the terminal `address`, or undefined when it cannot be read. codex-hook-adapters.mjs keeps its
+ * own read, because this module is a shared contract and loads none of the guard's modules.
+ * @param {string | undefined} address
+ * @param {string} cwd
+ * @param {NodeJS.ProcessEnv} hcEnv
+ * @returns {{ argv?: unknown, labels?: Record<string, unknown> } | undefined}
+ */
+const liveTerminal = (address, cwd, hcEnv) => {
+  if (!address || !LOCAL_HERDR_TERMINAL.test(address)) return undefined;
+  const reply = spawnSync('hc', ['get', address, '--json'], {
+    cwd, env: hcEnv, encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  if (reply.error || reply.status !== 0) return undefined;
+  try {
+    const record = JSON.parse(reply.stdout);
+    return record?.address === address && record.state === 'live' ? record : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Whether a record whose launch nativeCodexLaunch cannot read is still a Codex job's, by its labels or its launch words.
+ * @param {unknown} argv
+ * @param {Record<string, unknown>} labels
+ * @returns {boolean}
+ */
+const looksLikeCodexJob = (argv, labels) => {
+  if (labels['fabraik.runtime'] === 'codex' && labels['fabraik.role'] === 'job') return true;
+  return Array.isArray(argv) && argv.includes('FABRAIK_COORDINATED_JOB=1')
+    && argv.some((word) => typeof word === 'string' && basename(word) === 'codex');
+};
+
+/**
+ * Returns the path of the calling Codex hook's copy in its job's verified workflow snapshot, for the hook to run in its
+ * own place, or undefined where the hook runs its own code: off Linux, from the snapshot itself, in a read-only seat, in
+ * a session that is no pinned Codex job, and for a version that cannot dispatch or never had the hook. Only Herdr's live
+ * record of the launch names the version; the environment and the labels can refuse it but never choose it. Throws an
+ * Error naming the cause when the version of a Codex job, or of a session carrying a job's mark, cannot be verified.
+ * Drift is not checked here: it stops publication, never the choice of hook.
+ * @param {string} moduleUrl the hook's own file URL, two directories below its checkout
+ * @param {{ env?: NodeJS.ProcessEnv }} [options]
+ * @returns {string | undefined}
+ */
+export function pinnedCodexHook(moduleUrl, { env = process.env } = {}) {
+  const { code, operating } = workflowRoots(moduleUrl);
+  if (process.platform !== 'linux' || code !== operating || env[SEAT_ROLE_ENV] !== undefined) return undefined;
+  const marked = env.FABRAIK_WORKFLOW_ROOT || undefined;
+  const record = liveTerminal(env.HC_TERMINAL_ID, operating, env);
+  if (record === undefined) {
+    if (env.FABRAIK_COORDINATED_JOB !== '1' && marked === undefined) return undefined;
+    throw new Error("Herdr's live record of this terminal could not be read");
+  }
+  const labels = record.labels ?? {};
+  const launch = nativeCodexLaunch(record.argv);
+  if (launch === undefined) {
+    if (looksLikeCodexJob(record.argv, labels)) throw new Error("Herdr's record of this job holds no readable launch");
+    return undefined;
+  }
+  const claim = launch.workflowRoot;
+  const commit = claim === undefined ? undefined : basename(claim);
+  const label = labels['fabraik.workflow'];
+  if (label !== undefined && label !== commit) throw new Error(`its fabraik.workflow label names ${label}, not its launch's ${commit ?? 'unpinned version'}`);
+  if (marked !== undefined && marked !== claim) throw new Error(`its environment names ${marked}, not its launch's ${claim ?? 'unpinned version'}`);
+  if (claim === undefined || commit === undefined) return undefined;
+  requireExactPin(claim, join(workflowStore(operating), commit));
+  if (!pinCapabilities({ cwd: operating, commit }).has(CODEX_HOOK_DISPATCH)) return undefined;
+  verifyJobPin({ env: { FABRAIK_WORKFLOW_ROOT: claim }, cwd: operating, drift: false, runtime: 'codex' });
+  const hook = join(claim, '.codex', 'hooks', basename(fileURLToPath(moduleUrl)));
+  return occupied(hook) ? hook : undefined;
 }

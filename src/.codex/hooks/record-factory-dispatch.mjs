@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Codex child dispatch recorder, registered for PostToolUse on the three native tools that hand a child an
-// assignment. It observes a send Codex already accepted: it never answers on stdout and always exits 0.
+// assignment. It observes a send Codex already accepted: it never answers on stdout and always exits 0. A Codex Herdr
+// job runs its pinned workflow version's copy of this file.
+import { pathToFileURL } from 'node:url';
+
 const OPERATIONS = new Map([
   ['collaborationspawn_agent', 'start'], ['collaborationfollowup_task', 'follow'], ['collaborationsend_message', 'follow'],
 ]);
@@ -19,7 +22,13 @@ function launchedChild(name, response) {
 }
 
 async function main() {
-  // Keep a missing or unusable archive module inside the recorder's fail-open boundary.
+  // Keep a missing or unusable pin or archive module inside the recorder's fail-open boundary.
+  const { pinnedCodexHook } = await import('../../scripts/lib/workflow-pin.mjs');
+  const pinned = pinnedCodexHook(import.meta.url);
+  if (pinned) {
+    await import(pathToFileURL(pinned).href);
+    return;
+  }
   const archive = await import('../../scripts/lib/child-dispatch-archive.mjs');
   const input = await archive.readDispatchEvent();
   const operation = input?.hook_event_name === 'PostToolUse' ? OPERATIONS.get(input.tool_name) : undefined;

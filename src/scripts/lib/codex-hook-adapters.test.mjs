@@ -71,7 +71,7 @@ const FIXTURE_ENV = {
   GIT_COMMITTER_EMAIL: 'codex-handoff-test@workflow.invalid',
 };
 // A job's own launch marks are never the fixture's: the handoff guard reads them to choose its worktree lookup.
-for (const name of ['PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO', 'FABRAIK_WORKFLOW_ROOT', 'HC_TERMINAL_ID']) delete FIXTURE_ENV[name];
+for (const name of ['PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO', 'FABRAIK_WORKFLOW_ROOT', 'FABRAIK_COORDINATED_JOB', 'HC_TERMINAL_ID']) delete FIXTURE_ENV[name];
 
 function git(dir, args) {
   const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: FIXTURE_ENV });
