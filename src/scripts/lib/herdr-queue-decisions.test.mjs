@@ -1176,6 +1176,14 @@ test("Handled today is one line under Running that counts today's asks, names ea
   await mixed.click(buttonOf(mixed.render(), handoff.key, 'Undo'));
   assertLine(mixed, 'Handled today (1), 2 from earlier', true);
 
+  // An ask stamped later today than the clock has no readable asking time, so it joins the "from earlier" group, leaving
+  // one of these two asked today.
+  const ahead = await scene([sent(1, '7', today), sent(2, '8', Date.parse(localTime(12, 18)))]);
+  assertLine(ahead, 'Handled today (1), 1 from earlier', false);
+  await pressHandled(ahead);
+  const [, later] = rowsOf(ahead.render()).map(flatText);
+  assert.ok(later.includes('ask time unreadable') && !later.includes('Asked '), `a time still to come says so: ${later}`);
+
   // A refused answer whose ask the next read holds as sent.
   const refusal = 'Allow once failed: queue: the ask was already answered';
   let asks = [waitingMenu(1, { ...PERMISSION_ASK, card: '7', askedAt: today }), sent(2, '8', today)];
@@ -1541,10 +1549,13 @@ test('an open retro is one Needs you card whose only control opens Decisions, an
   assert.deepEqual(opens(both.render()), [], 'and draws no card');
 
   const broken = retroItem({ key: keyOf(61), card: 61, version: versionOf(61), title: { toString: null } });
-  const mixed = await beside([broken, retro]);
+  // Its entry names no repository or card, so no card reference can name it.
+  const nameless = { category: 'digest', proposals: [] };
+  const mixed = await beside([broken, retro, nameless]);
   let tree;
   assert.doesNotThrow(() => { tree = mixed.render(); }, 'one unreadable retro does not stop the Inbox rendering');
   assert.equal(strings(tree).filter((line) => line.startsWith('a card 61 cannot be read: ')).length, 1, `it is one problem line: ${strings(tree).join(' | ')}`);
+  assert.equal(strings(tree).filter((line) => line.startsWith('A weekly retro cannot be read: ')).length, 1, `as is the one that names no card: ${strings(tree).join(' | ')}`);
   assert.equal(opens(tree).length, 1, 'the other retro still draws');
   assert.ok(buttonOf(tree, ask.key, 'Allow once'), "as does the ask's card");
 });
@@ -1553,18 +1564,27 @@ test('an open retro is one Needs you card whose only control opens Decisions, an
 test('the Inbox does not say nobody needs you while the saved queue has a problem', async () => {
   const agents = [herdrAgent('t1', 'working', 1), herdrAgent('t2', 'working', 2)];
   const unread = 'No session needs you. 2 running. Some projects were not read.';
+  const mockup = MOCKUP.graphite;
   const cases = [
     { why: 'a read problem', cache: { ...panelCache([]), problems: ['a: could not be read'] }, lines: [unread] },
     { why: 'a problem entry', cache: panelCache([queueItem('problem', 6, { problem: 'no board' })]), lines: [unread] },
-    { why: 'no problem', cache: panelCache([]), lines: ['Nobody needs you. 2 running.'] },
+    { why: 'no problem', cache: panelCache([]), lines: ['Nobody needs you. 2 running.'], dot: mockup.done },
     { why: 'an unreadable saved queue', cache: { format: 1 }, lines: ['Queue cache unreadable: it is not a format 2 queue cache'] },
+    { why: 'a queue still loading', loading: true, lines: ['Reading the queue'], dot: mockup.idle },
+    { why: 'no saved queue', cache: null, lines: ['No queue read yet'], dot: mockup.idle },
   ];
+  // A panel whose start-up work never runs has not loaded its saved queue.
+  const unloaded = async () => Object.assign(await loadPanel(menusPrint(() => ({ items: [], problems: [] }))), { agentList: agents });
   const observed = [];
-  for (const { why, cache } of cases) {
-    const drawn = strings((await inboxScene({ agents, cache })).render());
-    observed.push({ why, lines: drawn.filter((line) => line.includes('needs you.') || line.startsWith('Queue cache unreadable')) });
+  for (const { why, cache, loading, dot } of cases) {
+    const tree = Object.assign(loading ? await unloaded() : await inboxScene({ agents, cache }), GRAPHITE_SCENE).render();
+    const lines = strings(tree).filter((line) => line.includes('needs you.') || line.startsWith('Queue cache unreadable')
+      || line === 'Reading the queue' || line === 'No queue read yet');
+    // The header's dot is the one 7 round node of the Inbox.
+    const dots = [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'size') === 7);
+    observed.push({ why, lines, ...(dot ? { dot: dots.map((node) => lastCall(node, 'bg')).join() } : {}) });
   }
-  assert.deepEqual(observed, cases.map(({ why, lines }) => ({ why, lines })));
+  assert.deepEqual(observed, cases.map(({ why, lines, dot }) => ({ why, lines, ...(dot ? { dot } : {}) })));
 });
 
 // A Running row: the highest element around the session's Open that holds no other session's Open and not the section's heading.
@@ -1687,6 +1707,7 @@ test('a malformed job label reads Step not read, draws no bar and leaves the oth
     ['a card holding markup', bad({ 'fabraik.card': '<b>7</b>' }), '<b>'],
     ['a run start in the future', bad({ 'fabraik.runstart': startedAgo(-60) }), startedAgo(-60)],
     ['an impossible run start', bad({ 'fabraik.runstart': '2026-13-40T25:00:00Z' }), '2026-13-40'],
+    ['a run start on a day its month lacks', bad({ 'fabraik.runstart': '2026-02-30T00:00:00Z' }), '2026-02-30'],
     ['a delivery label that is not JSON', bad({ 'fabraik.delivery': '{"phase":' }), '{"phase"'],
     ['an unknown phase', bad({ 'fabraik.delivery': deliveryLabel('shipped') }), 'shipped'],
     ['a phase holding markup', bad({ 'fabraik.delivery': deliveryLabel('<b>merged</b>') }), '<b>'],
@@ -1697,6 +1718,7 @@ test('a malformed job label reads Step not read, draws no bar and leaves the oth
     const row = runningRowOf(tree, 't1');
     assert.ok(strings(row).includes('Step not read'), `${why}: the row says its step is not read: ${strings(row).join(' | ')}`);
     assert.deepEqual(stepOf(row), NO_STEP, `${why}: and draws no bar`);
+    if (hostile === '2026-02-30') assert.ok(!labelsIn(row).some((label) => label.startsWith('Running for')), `${why}: and names no duration`);
     assert.deepEqual(stepOf(runningRowOf(tree, 't2')), STEPS[2], `${why}: the row beside it draws its step`);
     const drawn = [...strings(tree), ...[...walk(tree)].flatMap(([node]) => [labelOf(node), tooltipOf(node)])].join('\n');
     assert.ok(!drawn.includes(hostile), `${why}: the label's text is drawn nowhere`);
@@ -1713,17 +1735,22 @@ test('a malformed job label reads Step not read, draws no bar and leaves the oth
   }
 });
 
-// existing behaviour (card #413): a card number alone names no project, so a session whose space is not open on this
-// computer takes no board's card, not even that of a board that records no folder.
+// new behaviour (card #413): a card number alone names no project, so a session whose space is not open on this
+// computer takes no board's card, not even that of a board that records no folder, and neither does a space here that
+// records none.
 test("a Running job whose space is not open here says its card title is not read and takes no other project's card", async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  const cache = { ...panelCache([]), boards: [floorBoard('a', { folder: undefined, cards: [floorCard(7, 'Ship the report', 'In progress')] })] };
-  /** @type {[string, object][]} */
+  const here = herdrSpace('space-1', '/repos/a', []);
+  // Each case's space, and the folder the one readable board records.
+  /** @type {[string, object, (string | null)?][]} */
   const cases = [
     ['no space here has its id', herdrSpace('space-9', '/repos/a', [])],
-    ["only another machine's space has its id", { ...herdrSpace('space-1', '/repos/a', []), machine: 'machine-b' }],
+    ["only another machine's space has its id", { ...here, machine: 'machine-b' }],
+    ['its space and a board both record a null folder', { ...here, folder: null }, null],
+    ['its space and a board both record no folder', { ...here, folder: undefined }],
   ];
-  for (const [why, space] of cases) {
+  for (const [why, space, folder] of cases) {
+    const cache = { ...panelCache([]), boards: [floorBoard('a', { folder, cards: [floorCard(7, 'Ship the report', 'In progress')] })] };
     const host = await jobScene({ terminals: [jobTerminal('t1', { 'fabraik.runstart': startedAgo(42) })] });
     host.setCache(cache);
     await host.panel.load();
@@ -2028,7 +2055,7 @@ test('the top bar counts waiting, running and merged today, and says not read fo
   assert.deepEqual([topCounts(partial)[2]?.text, mergedHead(partial)], ['merged today not read', []], 'neither counts an unread merge list');
 });
 
-// existing behaviour: while any project of the read cannot be read, the top bar never draws a partial merged today number.
+// new behaviour: while any project of the read cannot be read, the top bar never draws a partial merged today number.
 test('the top bar says merged today is not read while any project of the read cannot be read', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const mockup = MOCKUP.graphite;
@@ -2039,12 +2066,16 @@ test('the top bar says merged today is not read while any project of the read ca
     { why: 'an unreadable board', boards: [boardA, floorBoard('b', { unreadable: 'the board could not be read' })], count: notRead },
     { why: 'an entry that is not a project', boards: [boardA, {}], count: notRead },
     { why: 'no list of boards', boards: undefined, count: notRead },
+    { why: 'no board beside a read problem', boards: [], fields: { problems: ['a: could not be read'] }, count: notRead },
+    { why: 'an unread digest', boards: [boardA, floorBoard('b')], fields: { digestUnread: ['/repos/old'] }, count: notRead },
+    { why: "a board's own problem", boards: [boardA, floorBoard('b', { problems: ['its project roster could not be read: x'] })], count: notRead },
+    { why: 'one board twice', boards: [boardA, boardA], count: notRead },
   ];
   const observed = [];
-  for (const { why, boards } of cases) {
+  for (const { why, boards, fields } of cases) {
     const host = await loadPanel(OK, DECISIONS);
     Object.assign(host, GRAPHITE_SCENE);
-    host.setCache({ ...panelCache([]), boards });
+    host.setCache({ ...panelCache([]), boards, ...fields });
     await host.panel.load();
     const { text, role } = topCounts(host.render())[2] ?? {};
     observed.push({ why, count: [text, role] });
