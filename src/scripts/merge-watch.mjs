@@ -271,14 +271,15 @@ function routeHold(output, sentence) {
 // A pinned run's standing: `{ refusal }` with the cause its workflow version fails to verify for, or `{ cleanupOnly }`, true
 // for the one-argument cleanup; an unpinned run gets `{}`. That cleanup and a Codex job's queue status and withdrawal verify
 // with drift allowed. Herdr's record of the terminal tells the job's runtime, never CODEX_THREAD_ID alone, and where it does
-// not, every form but the cleanup is refused; the delivery decides again from that record and the job's binding.
+// not, no shared contract is compared, as whose apply is unknown, and every form but the cleanup is refused; the delivery
+// decides again from that record and the job's binding.
 function pinStanding(args) {
   if (process.env.FABRAIK_COORDINATED_JOB !== '1' || !process.env.FABRAIK_WORKFLOW_ROOT) return {};
   const cleanupOnly = watchDriftAllowed(args);
   try {
     const runtime = terminalJobRuntime({ env: process.env, cwd: process.cwd() });
     const driftAllowed = cleanupOnly || (runtime === 'codex' && queueRecoveryMode(deliveryForm(args)?.mode));
-    verifyJobPin({ env: process.env, cwd: process.cwd(), drift: !driftAllowed, runtime });
+    verifyJobPin({ env: process.env, cwd: process.cwd(), drift: !driftAllowed && runtime !== undefined, runtime });
     // Only after the pin verifies, so that a damaged pin keeps its own cause.
     if (runtime === undefined && !cleanupOnly) {
       return { refusal: "Herdr's live record of this terminal does not show whether the job runs Codex or Claude Code" };

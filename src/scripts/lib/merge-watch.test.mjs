@@ -3244,7 +3244,7 @@ function pinnedEntry(pin, args, { path, ...job }) {
 const REFUSED_AT_ENTRY = { status: 1, refusedAtEntry: true, namesTheDrift: true, endsInDelivery: false, ghCalls: [] };
 
 // new behaviour. Oracle: card #25's criterion that a Codex job may still withdraw after a contract changed, while every
-// other delivery form is refused at the entry. The Codex job's stand-in record holds only what tells its runtime, so the
+// other delivery form is refused at the entry. Each job's stand-in record holds only what tells its runtime, so the
 // delivery behind the entry refuses the withdrawal with its own sentence and calls no gh.
 // Recurring cost: one Git repository with a worktree and a snapshot, and four Node starts.
 test('ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job reach queue withdrawal and nothing else', {
@@ -3256,7 +3256,7 @@ test('ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job rea
   assert.deepEqual({
     'queue withdrawal': pinnedEntry(pin, WITHDRAW, { ...codex, path: SHARED_PIN }),
     // existing behaviour: only a Codex job's recovery forms pass the entry under drift.
-    "a Claude job's queue withdrawal": pinnedEntry(pin, WITHDRAW, { path: SHARED_PIN }),
+    "a Claude job's queue withdrawal": pinnedEntry(pin, WITHDRAW, { terminal: 'claude', path: SHARED_PIN }),
     'queue submit': pinnedEntry(pin, ['--queue-submit', '41', DELIVERED_HEAD], { ...codex, path: SHARED_PIN }),
     'readiness, only the Codex hooks changed': pinnedEntry(pin, ['--delivery-ready', '1'], { ...codex, path: CODEX_HOOKS }),
   }, {
