@@ -78,6 +78,12 @@ export const collectorDocument = (fields) => ({
 export const terminal = (address, report, folder) => ({ address, report, folder });
 export const terminalList = (list) => JSON.stringify(list);
 export const NO_TERMINALS = terminalList([]);
+// One coordinated job's terminal as Herdr's `terminals()` gives the panel, working on card 7 with the labels the coordinator
+// writes; `fields` are labels over them.
+export const jobTerminal = (address, fields = {}) => ({
+  address, labels: { 'fabraik.role': 'job', 'fabraik.card': '7', 'fabraik.runstart': '2026-11-01T08:00:00Z', ...fields },
+  report: { state: 'working', app: 'claude-code' }, program: CLAUDE_CODE, state: 'live',
+});
 
 export const PULLS_REPOSITORY = 'https://github.com/standin/settings';
 export const pullUrl = (number) => `${PULLS_REPOSITORY}/pull/${number}`;
@@ -222,6 +228,7 @@ export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === tru
 // live, as Herdr's gives the person's settings, such as `zoom`; none unless a test sets it. `theme()` gives `theme`, live,
 // or each role's own name unless a test sets it, and `themes()` gives `themes`, live, or no preset.
 // `timers` records each `cx.timer.every` as `{ ms, handler, cancelled, cancel }`, which a test runs through `host.cx`.
+// `window()` gives `windowValue`, live, a window that shows unless a test sets it.
 // `terminals()` gives `terminalList` and `knownAgents()` resolves `agentPrograms`, each an empty list unless a test sets it,
 // and each throws or rejects with it when it is an Error, as Herdr's do; `agents()` gives `agentList`, live, as Herdr's
 // does, and `setAgentOrder` records each order in `agentOrders`. `panes()`, `spaces()` and `machines()` give `paneList`,
@@ -336,6 +343,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     exec: async (/** @type {[string, string[], { timeout?: number }?]} */ ...call) => { calls.push(call); return typeof execResult === 'function' ? execResult(...call) : execResult; },
     appHome: () => '/herdr/home',
     props: () => props,
+    window: () => host.windowValue,
     settings: () => host.settingsValue,
     run: (name, args) => { runs.push([name, args]); return null; },
     openOverlay: (spec) => { host.overlays.push(spec); return `overlay-${host.overlays.length}`; },
@@ -453,6 +461,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     closedOverlays: [],
     sharedState: {},
     settingsValue: {},
+    windowValue: { visible: true },
     files: {},
     cacheGate: null,
     sets: [],
@@ -585,7 +594,7 @@ export const RETRO_DRAFT = { n: 1, repository: 'example-owner/a', title: 'Shorte
 export const RETRO_WRITE_UP = '## Proposals\n\n### Proposal 1 for example-owner/a\n\nSummary: Refusals are too long to read.';
 export const retroItem = (fields) => queueItem('suggested', 60, { reason: '1 proposal and 0 places I think you were wrong', writeUp: RETRO_WRITE_UP, proposals: [RETRO_DRAFT], ...fields });
 
-// Card #858, criterion 5: the queue reads its tracker only when opened or refreshed, so no view starts a timer. The panel
+// Card #858, criterion 5: the queue reads its tracker only when opened or refreshed, so no view reads on a timer and no overlay view starts one. The panel
 // reads only the waiting menus and runs no `refresh` or `report`; an overlay view runs one `refresh` as it starts, over a
 // saved read that is not young and clean, and one more at each press of its Refresh control.
 export const LIFECYCLE_VIEWS = [

@@ -13,7 +13,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   lastCall, declared, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   settingsScene, seatRead, control, press, collapsesIn, showRuntime, openSeat, FLOWGAUGE, choiceRead, choiceScene, optionsOf, ADD_MAIN, openEditor,
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
-  headerOf, topCounts, FLOOR, CLAUDE_CODE } from './herdr-queue-fixtures.mjs';
+  headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -323,7 +323,8 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
   assert.ok(!hasCard(tree, 5) && !hasCard(tree, 6), 'the other marks are kept');
 });
 
-test('no view starts a timer once it has started, and the panel runs no refresh or report', async () => {
+// new behaviour (card #413): the panel's "elapsed duration" needs one redraw a minute, which reads nothing.
+test('only the panel starts a timer, which redraws each minute while the window shows, reads nothing and ends with the panel', async () => {
   for (const view of LIFECYCLE_VIEWS) {
     const host = await loadPanel(OK, view.props, { lifecycle: true });
     host.setCache(panelCache([queueItem('merge', 5)]));
@@ -335,8 +336,23 @@ test('no view starts a timer once it has started, and the panel runs no refresh 
   const panel = await loadPanel(OK, {}, { lifecycle: true });
   panel.setCache(panelCache([queueItem('merge', 5)]));
   await panel.started();
-  assert.deepEqual(panel.timers, [], 'the panel starts no timer');
+  assert.deepEqual(panel.timers.map(({ ms, cancelled }) => [ms, cancelled]), [[60000, false]], 'the panel starts one timer, of a minute');
   assert.deepEqual(ran(panel), [queueCall('menus', '[]')], 'the panel runs only its read of the waiting menus as it starts');
+
+  const [timer] = panel.timers;
+  const redraws = () => {
+    const before = panel.notified;
+    timer.handler(panel.cx);
+    return panel.notified - before;
+  };
+  const shown = redraws();
+  panel.windowValue = { visible: false };
+  const hidden = redraws();
+  panel.windowValue = null;
+  assert.deepEqual([shown, hidden, redraws()], [1, 0, 0], 'a tick redraws only while the window shows');
+  assert.deepEqual([ran(panel), panel.runs], [[queueCall('menus', '[]')], []], 'and runs no command and no read');
+  await panel.panel.close();
+  assert.equal(timer.cancelled, true, 'closing the panel cancels the timer');
 });
 
 // new behaviour: Refresh is never off for a running read; a press while one runs queues one more in that view, which
@@ -957,8 +973,10 @@ const ICONED_CLAUDE_CODE = { ...CLAUDE_CODE, icon: 'icons/claude.svg' };
 
 test('a blocked session is a Needs you card on the next render, with its waiting menu, and leaves it once it works', async () => {
   const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: false });
-  const host = await inboxScene({ agents: [{ ...herdrAgent('t1', 'blocked', 1), program: ICONED_CLAUDE_CODE }, herdrAgent('t2', 'working', 2)],
-    printed: () => ({ items: [ask], problems: [] }) });
+  const host = await inboxScene({
+    agents: [{ ...herdrAgent('t1', 'blocked', 1), program: ICONED_CLAUDE_CODE }, { ...herdrAgent('t2', 'working', 2), program: ICONED_CLAUDE_CODE }],
+    printed: () => ({ items: [ask], problems: [] }),
+  });
   let tree = host.render();
   // The plan's Visual direction: the header's hero is the count, and the tool name is an anchor apart from the command.
   assert.ok(strings(tree).includes('1 need you'), `the header counts who needs you: ${strings(tree).join(' | ')}`);
@@ -971,16 +989,17 @@ test('a blocked session is a Needs you card on the next render, with its waiting
   assert.ok(['Bash', 'npm test'].every((line) => strings(card).includes(line)), 'the permission ask shows its tool and command');
   assert.equal(strings(card).filter((line) => /\bwhole\b/i.test(line)).length, 1, 'and one line says the call is not shown whole');
   assert.deepEqual(itemButtons(card, ask.key).map(controlName).sort(), ['Deny', sendName(7)], 'its answers are the menu\'s');
-  const runningRow = new Map(walk(tree)).get(nodeWithId(tree, 'fabraik-queue-go-t2'));
-  assert.ok(strings(tree).includes('Running') && ['project2, job 2', 'Claude Code'].every((line) => strings(runningRow).includes(line)),
-    `the working session is a Running line: ${strings(tree).join(' | ')}`);
+  const runningRow = runningRowOf(tree, 't2');
+  assert.ok(strings(tree).includes('Running') && strings(runningRow).includes('project2, job 2') && !strings(runningRow).includes('Claude Code'),
+    `the working session is a Running line that spells no runtime out: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(agentMarksIn(runningRow), [{ kind: 'image', path: 'icons/claude.svg', label: 'Claude Code' }], "the line marks its runtime by Herdr's icon");
   assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2'], "Herdr's next and previous agent follow the drawn order");
 
   host.agentList = [herdrAgent('t1', 'working', 1), herdrAgent('t2', 'working', 2)];
   tree = host.render();
   assert.deepEqual(itemButtons(tree, ask.key), [], 'no card once the session works');
   assert.ok(strings(tree).includes('Nobody needs you. 2 running.'), `the empty state counts the running sessions: ${strings(tree).join(' | ')}`);
-  assert.deepEqual(host.timers, [], 'the inbox starts no timer');
+  assert.deepEqual(host.timers.map(({ ms }) => ms), [60000], "the inbox's one timer is its minute redraw");
   assert.ok(commandsRun(host).every((command) => command === 'menus'), `the inbox runs only menus: ${commandsRun(host).join(' ')}`);
 });
 
@@ -1273,7 +1292,7 @@ test('each batch of changes under the ask folder reads the waiting menus once, a
   assert.deepEqual(commandsRun(host), ['menus', 'menus', 'menus'], 'the next batch, one more read');
   await host.panel.close();
   assert.ok(host.watches.filter((watch) => !watch.settled).length === 0 && host.watches.some((watch) => watch.cancelled), 'close cancels every open watch');
-  assert.deepEqual(host.timers, [], 'no timer stands in for a watch');
+  assert.deepEqual(host.timers.map(({ ms, cancelled }) => [ms, cancelled]), [[60000, true]], 'no timer but the minute redraw, cancelled too: none stands in for a watch');
 });
 
 test('an ask written while its session works is answerable once the session turns blocked, which reads the menus again', async () => {
@@ -1453,6 +1472,166 @@ test('the Inbox does not say nobody needs you while the saved queue has a proble
     observed.push({ why, lines: drawn.filter((line) => line.includes('needs you.') || line.startsWith('Queue cache unreadable')) });
   }
   assert.deepEqual(observed, cases.map(({ why, lines }) => ({ why, lines })));
+});
+
+// A Running row: the highest element around the session's Open that holds no other session's Open and not the section's heading.
+function runningRowOf(tree, address) {
+  const parents = new Map(walk(tree));
+  let node = nodeWithId(tree, `fabraik-queue-go-${address}`);
+  assert.ok(node, `the Open of ${address} is drawn`);
+  const alone = (found) => !strings(found).includes('Running')
+    && [...walk(found)].filter(([part]) => part.elementId?.startsWith('fabraik-queue-go-')).length === 1;
+  while (parents.get(node) && alone(parents.get(node))) node = parents.get(node);
+  return node;
+}
+const labelsIn = (node) => [...walk(node)].map(([found]) => labelOf(found)).filter(Boolean);
+const spinnersIn = (node) => nodesOf(node, 'svg').filter((icon) => icon.path === SPINNER);
+// What a row draws of its step: the step's accessible name, the native bar's value and the fill of each 4 high segment.
+const stepOf = (row) => ({
+  named: labelsIn(row).filter((label) => label.startsWith('Step ')),
+  value: nodesOf(row, 'progress').map((bar) => lastCall(bar, 'value')),
+  segments: [...walk(row)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 4 && node.kids.length === 0).map((node) => lastCall(node, 'bg')),
+});
+// Each step as card #413 names it, with its bar and its four segments from the plan's Visual direction: passed steps done
+// (`ansi2` on Herdr's own colours), the current one working, or accent at Merging, and later ones selected.
+const STEPS = {
+  1: { named: ['Step 1 of 4, Started'], value: [25], segments: ['working', 'selected', 'selected', 'selected'] },
+  2: { named: ['Step 2 of 4, Building'], value: [50], segments: ['ansi2', 'working', 'selected', 'selected'] },
+  3: { named: ['Step 3 of 4, Proof ready'], value: [75], segments: ['ansi2', 'ansi2', 'working', 'selected'] },
+  4: { named: ['Step 4 of 4, Merging'], value: [100], segments: ['ansi2', 'ansi2', 'ansi2', 'accent'] },
+};
+const NO_STEP = { named: [], value: [], segments: [] };
+const deliveryLabel = (phase) => JSON.stringify({ phase, repo: 'o/r', pr: 589 });
+// A run start as the coordinator writes it, `minutes` before the tests' clock.
+const startedAgo = (minutes) => new Date(NOON_12TH - minutes * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+// The saved queue with card 7 of board a in `column`.
+const jobCache = (column) => ({ ...panelCache([]), boards: [floorBoard('a', { cards: [floorCard(7, 'Ship the report', column)] })] });
+// The inbox over `count` working sessions, session n at `t<n>` in a space that opens board a's folder.
+async function jobScene({ terminals, column = 'In progress', count = 1 }) {
+  const sessions = Array.from({ length: count }, (_, index) => index + 1);
+  const host = await inboxScene({ agents: sessions.map((n) => ({ ...herdrAgent(`t${n}`, 'working', n), program: ICONED_CLAUDE_CODE })), cache: jobCache(column) });
+  host.spaceList = sessions.map((n) => herdrSpace(`space-${n}`, '/repos/a', []));
+  host.terminalList = terminals;
+  return host;
+}
+
+// new behaviour (card #413): "live amber spinner, thin 4-step GPUI Progress bar (Started -> Building -> Proof ready ->
+// Merging), and elapsed duration". The table pairs a board column with a delivery label by hand; the step is the furthest.
+test('a Running job row names its card and draws the furthest of its four steps with its duration', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  /** @type {[string, string | undefined, number, string][]} */
+  const cases = [
+    ['Ready', undefined, 1, 'Started'],
+    ['In progress', '', 2, 'Building'],
+    ['Awaiting push', undefined, 3, 'Proof ready'],
+    ['In review', '', 4, 'Merging'],
+    ['Ready', deliveryLabel('waiting'), 3, 'Proof ready'],
+    ['In progress', deliveryLabel('waiting'), 3, 'Proof ready'],
+    ['In progress', deliveryLabel('stopped'), 3, 'Proof ready'],
+    ['In progress', deliveryLabel('open'), 4, 'Merging'],
+    ['Awaiting push', deliveryLabel('merged'), 4, 'Merging'],
+    ['In review', deliveryLabel('waiting'), 4, 'Merging'],
+  ];
+  for (const [column, label, step, word] of cases) {
+    const why = `${column} with ${label || 'no delivery label'}`;
+    const fields = { 'fabraik.runstart': startedAgo(42), ...(label === undefined ? {} : { 'fabraik.delivery': label }) };
+    const row = runningRowOf((await jobScene({ column, terminals: [jobTerminal('t1', fields)] })).render(), 't1');
+    assert.deepEqual(stepOf(row), STEPS[step], `${why}: step ${step}`);
+    assert.ok([word, '#7', 'Ship the report', '42m'].every((line) => strings(row).includes(line)), `${why}: the word, card and duration show: ${strings(row).join(' | ')}`);
+    assert.ok(labelsIn(row).includes('Running for 42m'), `${why}: the duration is named`);
+    assert.deepEqual(spinnersIn(row).map((icon) => [lastCall(icon, 'spin'), lastCall(icon, 'text_color')]), [[900, 'working']], `${why}: one amber spinner turns`);
+    assert.deepEqual(agentMarksIn(row).map(({ label: name }) => name), ['Claude Code'], `${why}: and its runtime is marked`);
+  }
+
+  for (const [minutes, duration] of [[0.5, 'under 1m'], [192, '3h 12m']]) {
+    const row = runningRowOf((await jobScene({ terminals: [jobTerminal('t1', { 'fabraik.runstart': startedAgo(minutes) })] })).render(), 't1');
+    assert.ok(strings(row).includes(duration) && labelsIn(row).includes(`Running for ${duration}`), `${duration} is drawn and named: ${strings(row).join(' | ')}`);
+  }
+
+  const unlisted = runningRowOf((await jobScene({ terminals: [jobTerminal('t1', { 'fabraik.card': '99', 'fabraik.delivery': deliveryLabel('waiting') })] })).render(), 't1');
+  assert.deepEqual(stepOf(unlisted), STEPS[3], 'a card on no readable board still takes its step from its delivery label');
+  assert.ok(['#99', 'Card title not read'].every((line) => strings(unlisted).includes(line)), `and says its title is not read: ${strings(unlisted).join(' | ')}`);
+
+  const plain = runningRowOf((await jobScene({ terminals: [{ ...jobTerminal('t1'), labels: {} }] })).render(), 't1');
+  assert.equal(spinnersIn(plain).length, 1, 'a session that is no job has its spinner');
+  assert.deepEqual(agentMarksIn(plain).map(({ label }) => label), ['Claude Code'], 'and its runtime icon');
+  assert.ok(['project1', 'job 1', 'Open'].every((part) => textOf(plain).includes(part)), `and its space, tab and Open: ${textOf(plain)}`);
+  assert.deepEqual(stepOf(plain), NO_STEP, 'and no bar');
+  assert.ok(!['Ship the report', 'Card title not read', 'Step not read', '#'].some((part) => textOf(plain).includes(part))
+    && !labelsIn(plain).some((label) => label.startsWith('Running for')), `and no card or duration: ${textOf(plain)}`);
+});
+
+// new behaviour: the coordinator blanks the delivery label before it writes the next phase, so the step kept for the run
+// holds through a blank label, a broken one and a board that no longer gives one; a new run start is a new run.
+test('a Running row keeps its furthest step while its delivery label is blank, and a new run starts over', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await jobScene({ terminals: [] });
+  const draw = (fields) => {
+    host.terminalList = [jobTerminal('t1', fields)];
+    return stepOf(runningRowOf(host.render(), 't1'));
+  };
+  assert.deepEqual(draw({ 'fabraik.delivery': deliveryLabel('open') }), STEPS[4], 'an open pull request is Merging');
+  assert.deepEqual(draw({ 'fabraik.delivery': '' }), STEPS[4], 'a blank label keeps Merging while the column is still In progress');
+  assert.deepEqual(draw({ 'fabraik.delivery': '{"phase":' }), STEPS[4], 'as does a broken one in the same run');
+  host.setCache(panelCache([]));
+  await host.panel.load();
+  assert.deepEqual(draw({ 'fabraik.delivery': '' }), STEPS[4], 'and a read that gives neither a card nor a phase');
+  host.setCache(jobCache('In progress'));
+  await host.panel.load();
+  assert.deepEqual(draw({ 'fabraik.runstart': startedAgo(1), 'fabraik.delivery': '' }), STEPS[2], 'a new run at the same address starts at its own labels');
+});
+
+// new behaviour (card #413, hostile input): terminal labels are untrusted, so one that fails the plan's shape rules draws no
+// step, its text is drawn nowhere and the row beside it is unharmed.
+test('a malformed job label reads Step not read, draws no bar and leaves the other rows', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const bad = (fields) => jobTerminal('t1', fields);
+  /** @type {[string, object, string][]} */
+  const cases = [
+    ['labels that are not an object', { ...bad(), labels: 'fabraik.role=job' }, 'fabraik.role=job'],
+    ['card 0', bad({ 'fabraik.card': '0' }), '#0'],
+    ['a card holding a command', bad({ 'fabraik.card': '1; rm' }), '1; rm'],
+    ['a card holding markup', bad({ 'fabraik.card': '<b>7</b>' }), '<b>'],
+    ['a run start in the future', bad({ 'fabraik.runstart': startedAgo(-60) }), startedAgo(-60)],
+    ['an impossible run start', bad({ 'fabraik.runstart': '2026-13-40T25:00:00Z' }), '2026-13-40'],
+    ['a delivery label that is not JSON', bad({ 'fabraik.delivery': '{"phase":' }), '{"phase"'],
+    ['an unknown phase', bad({ 'fabraik.delivery': deliveryLabel('shipped') }), 'shipped'],
+    ['a phase holding markup', bad({ 'fabraik.delivery': deliveryLabel('<b>merged</b>') }), '<b>'],
+  ];
+  for (const [why, terminal, hostile] of cases) {
+    const host = await jobScene({ count: 2, terminals: [terminal, jobTerminal('t2')] });
+    const tree = host.render();
+    const row = runningRowOf(tree, 't1');
+    assert.ok(strings(row).includes('Step not read'), `${why}: the row says its step is not read: ${strings(row).join(' | ')}`);
+    assert.deepEqual(stepOf(row), NO_STEP, `${why}: and draws no bar`);
+    assert.deepEqual(stepOf(runningRowOf(tree, 't2')), STEPS[2], `${why}: the row beside it draws its step`);
+    const drawn = [...strings(tree), ...[...walk(tree)].flatMap(([node]) => [labelOf(node), tooltipOf(node)])].join('\n');
+    assert.ok(!drawn.includes(hostile), `${why}: the label's text is drawn nowhere`);
+  }
+
+  const host = await jobScene({ count: 2, terminals: new Error('no terminals') });
+  const tree = host.render();
+  assert.deepEqual(strings(tree).filter((line) => line.startsWith('Job steps not read')), ['Job steps not read: no terminals'], 'one line says why no step is drawn');
+  for (const address of ['t1', 't2']) {
+    const row = runningRowOf(tree, address);
+    assert.equal(spinnersIn(row).length, 1, `${address}: the row still draws`);
+    assert.deepEqual(stepOf(row), NO_STEP, `${address}: with no bar`);
+    assert.ok(!strings(row).includes('Step not read'), `${address}: and no line of its own`);
+  }
+});
+
+// existing behaviour (card #413): "strictly read-only". The session's ask is one the panel cannot answer.
+test('a Running row offers nothing but Open', async () => {
+  const ask = waitingMenu(1, { card: '7', toolName: 'request_user_input', questions: [{ id: 'colour', ...COLOUR_QUESTION }],
+    answerable: false, terminalPid: 100, terminalCreatedMs: 5 });
+  const host = await inboxScene({ agents: [{ ...herdrAgent('t1', 'working', 1), app: 'codex', program: CODEX }],
+    printed: () => ({ items: [ask], problems: [] }), cache: jobCache('In progress') });
+  host.spaceList = [herdrSpace('space-1', '/repos/a', [])];
+  host.terminalList = [{ ...jobTerminal('t1'), report: { app: 'codex', state: 'working' }, program: CODEX, pid: 100, created_ms: 5 }];
+  await host.task(() => host.render());
+  const controls = [...walk(runningRowOf(host.render(), 't1'))].map(([node]) => node)
+    .filter((node) => ['button', 'toggle', 'switch', 'input'].includes(node.kind) || node.click !== null);
+  assert.deepEqual(controls.map(controlName), ['Open'], "the row's one control is Open");
 });
 
 test('the ask folder is watched through the data folder until it exists, and a refused watch is a problem line', async () => {
