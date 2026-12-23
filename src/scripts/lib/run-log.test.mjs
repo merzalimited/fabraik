@@ -4098,6 +4098,9 @@ test('ANTI-REGRESSION: cargo test output that is not one whole libtest run recor
     ['(m) two passed in the summary', CARGO_PASS.replace('1 passed', '2 passed'), 0],
     ['(n) output cut before the summary', cargoBlock('', 'running 1 test', row, ''), 0],
     ['(o) a byte that is not UTF-8 in captured text', Buffer.concat([Buffer.from(CARGO_FAIL.slice(0, captured)), Buffer.from([0xff]), Buffer.from(CARGO_FAIL.slice(captured))]), 101],
+    ['(r) a failed block with no closing failures line', CARGO_FAIL.replace('\nfailures:\n    ', '\n    '), 101],
+    ["(s) another test's path in the closing list", CARGO_FAIL.replace('    tests::adds_one\n', '    tests::adds_two\n'), 101],
+    ['(t) no blank line before the failed summary', CARGO_FAIL.replace('\n\ntest result: ', '\ntest result: '), 101],
   ];
   for (const [name, output, status] of cases) {
     const r = cargoLogRun(t, cargoArgs(CARGO_COMMAND), output, status);
@@ -4191,6 +4194,7 @@ test('parseReceipt reads a cargo test exact receipt only in the shapes run-log w
     ['the fail shape under exit 0', line('exit 0', failed)],
     ['the fail shape under exit 1', line('exit 1', failed)],
     ['the pass shape under exit 101', line('exit 101', passed)],
+    ['the pass shape under exit 1', line('exit 1', passed)],
     ['another file', passWith(['Cargo.toml', CARGO_TITLE, CARGO_TITLE, 0])],
     ['another path', passWith([CARGO_MANIFEST, 'tests::adds_two', 'tests::adds_two', 0])],
     ['a name unlike the fullName', passWith([CARGO_MANIFEST, CARGO_TITLE, 'tests::adds_two', 0])],

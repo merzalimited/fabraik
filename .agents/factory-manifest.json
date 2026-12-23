@@ -1937,7 +1937,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "682ff6528bb03b682e30d87f11820384db9efbb3fe318575804460a1528c777f"
+      "sha256": "f2ec7f1aadb0d01750166b3908404d84646ce9af9293c379393c0c8682a7210e"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
