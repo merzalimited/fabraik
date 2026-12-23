@@ -17,8 +17,8 @@ import { treeSettings } from './runtimes.mjs';
 import { SCRIPTS, COMMAND, OFF_LINUX, settingsText, gitFor, ROOT, space, withCoordinator, SESSION, RUN_AT, KEPT_SESSION, KEPT_RUN, keptLabels,
   keptTerminal, pinGit, pinMark, WORKFLOW_CAPABILITIES, BOUND_CAPABILITIES, liveRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER,
   homeListing, writeHomeList, codexProcessProof, issue, JOB_PROMPT, jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, addKept,
-  launchesReplacement, unresumable, resumeFixture, resumeOptions, workflowLabels, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs,
-  nativeArgv, codex, codexJobFixture, WINDOWS_RUNNING, lockFolder, enrolledIssue, enrolledBoardPage } from './coordinator-fixtures.mjs';
+  launchesReplacement, unresumable, resumeFixture, resumeOptions, workflowLabels, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs, advanceMain,
+  nativeArgv, codex, pinnedProject, codexJobFixture, WINDOWS_RUNNING, lockFolder, enrolledIssue, enrolledBoardPage } from './coordinator-fixtures.mjs';
 
 // Card 5's job underway: its branch job/5 exists and its card is In progress, with no comment and no draft pull request.
 const CARD_5_UNDERWAY = {
@@ -926,24 +926,26 @@ test('1159 a model of the other runtime is refused before anything starts', asyn
 // new behaviour
 test('1159 a fresh Codex job runs on the named model and effort and labels it', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pin = pinnedProject(t);
   const choice = { model: 'gpt-6.1-terra', effort: 'xhigh', runtime: 'codex' };
-  const fresh = codexJobFixture();
+  const fresh = codexJobFixture(false, undefined, pin);
   fresh.launch('t14g', 't90', RUN_AT);
   assert.equal(await fresh.start({ jobChoice: choice }), 0, fresh.job.lines.join('\n'));
-  assert.deepEqual(fresh.job.runs(), [codexJobRunArgs('t90', RUN_AT, undefined, codexExecutable, choice)]);
+  assert.deepEqual(fresh.job.runs(), [codexJobRunArgs('t90', RUN_AT, undefined, codexExecutable, choice, pin)]);
   assert.ok(fresh.job.lines.includes("Card 5's Codex job session fabraik-job-5 is starting in tab job 5, requesting model gpt-6.1-terra at effort xhigh: hc get fabraik-job-5 --json shows it."), fresh.job.lines.join('\n'));
 });
 
 // new behaviour
 test('1159 a resumed Codex job relaunches on its recorded model and effort, not a named choice', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pin = pinnedProject(t);
   const recorded = { model: 'gpt-6.1-terra', effort: 'high' };
-  const resumed = codexJobFixture(true);
+  const resumed = codexJobFixture(true, undefined, pin);
   Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
   resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', recorded));
   resumed.launch('t14h', 't90', KEPT_RUN, undefined, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
   assert.equal(await resumed.start({ jobChoice: { model: 'gpt-6.2-sol', effort: 'low', runtime: 'codex' } }), 0, resumed.job.lines.join('\n'));
-  assert.deepEqual(resumed.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, codexExecutable, recorded)]);
+  assert.deepEqual(resumed.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, codexExecutable, recorded, pin)]);
   assert.ok(resumed.job.calls.some(([kind, address]) => kind === 'rm' && address === 't10'), 'the stopped predecessor is removed');
   assert.ok(resumed.job.lines.includes('Card 5 keeps the model and effort it started on; a named choice applies only to a job that starts fresh.'), resumed.job.lines.join('\n'));
 });
@@ -953,9 +955,10 @@ test('1159 a resumed Codex job relaunches on its recorded model and effort, not 
 // injected process proof, which passes or throws.
 test('307 resumes a Codex job whose replacement Herdr shows with no foreground on its proven process', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pin = pinnedProject(t);
   const recorded = { model: 'gpt-6.1-terra', effort: 'high' };
   const resume = async (proof, state) => {
-    const resumed = codexJobFixture(true);
+    const resumed = codexJobFixture(true, undefined, pin);
     Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
     resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', recorded));
     resumed.launch('t14h', 't90', KEPT_RUN, (receipt) => {
@@ -994,8 +997,9 @@ test('307 resumes a Codex job whose replacement Herdr shows with no foreground o
 // new behaviour
 test('307 keeps a Codex predecessor whose replacement\'s proven process changes before the predecessor is removed', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pin = pinnedProject(t);
   const recorded = { model: 'gpt-6.1-terra', effort: 'high' };
-  const resumed = codexJobFixture(true);
+  const resumed = codexJobFixture(true, undefined, pin);
   Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
   resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', recorded));
   resumed.launch('t14h', 't90', KEPT_RUN, undefined, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
@@ -1014,25 +1018,61 @@ test('307 keeps a Codex predecessor whose replacement\'s proven process changes 
     && said.includes('the Codex job process, launch file or thread writer lock changed; the previous record t10 was kept.'), said);
 });
 
+// new behaviour: a retained Codex job that records no workflow version resumes its own thread and run on the reviewed local main
+// and keeps that commit from then on; a replacement bound without a version, or at another reviewed commit, never replaces its
+// record. Oracle: the exact launch and the kept or removed record. Recurring cost: one repository and three starts in process.
+test('25 a retained version 1 Codex job resumes its thread as version 3 and refuses any other replacement', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, commit: other } = pinnedProject(t);
+  const commit = advanceMain(root, 'M2');
+  const resume = async (alter) => {
+    const { job, launch, start } = codexJobFixture(true, undefined, { root });
+    launch('t14h', 't90', KEPT_RUN, (receipt) => alter(receipt, job.details.t14h.labels));
+    const code = await start();
+    return { code, runs: job.runs(), removed: job.calls.some(([kind, address]) => kind === 'rm' && address === 't10'),
+      kept: job.lines.some((line) => line.startsWith("Card 5's Codex replacement t14h could not be confirmed: ") && line.endsWith('; the previous record t10 was kept.')),
+      told: job.lines.includes(`Card 5's Codex job had no recorded workflow version and now keeps ${commit}.`), said: job.lines.join('\n') };
+  };
+  const rows = {
+    adopted: await resume((receipt) => receipt),
+    unversioned: await resume(({ workflow: _workflow, ...receipt }, labels) => {
+      delete labels['fabraik.workflow'];
+      return { ...receipt, version: 1 };
+    }),
+    otherCommit: await resume((receipt, labels) => {
+      labels['fabraik.workflow'] = other;
+      return { ...receipt, version: 3, workflow: other };
+    }),
+  };
+  const runs = [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, undefined, undefined, { root, commit })];
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(rows).map(([row, { said: _said, told, ...seen }]) => [row, row === 'adopted' ? { ...seen, told } : seen])), {
+    adopted: { code: 0, runs, removed: true, kept: false, told: true },
+    unversioned: { code: 1, runs, removed: false, kept: true },
+    otherCommit: { code: 1, runs, removed: false, kept: true },
+  }, Object.entries(rows).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
+});
+
 // new behaviour
 test('1159 a labelled Codex job whose terminal Herdr restored as a shell resumes on its labels', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pin = pinnedProject(t);
   const recorded = { model: 'gpt-6.1-terra', effort: 'high' };
-  const resumed = codexJobFixture(true);
+  const resumed = codexJobFixture(true, undefined, pin);
   Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
   resumed.job.details.t10.argv = ['/bin/bash'];
   resumed.launch('t14h', 't90', KEPT_RUN, undefined, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
   assert.equal(await resumed.start(), 0, resumed.job.lines.join('\n'));
-  assert.deepEqual(resumed.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, codexExecutable, recorded)]);
+  assert.deepEqual(resumed.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, codexExecutable, recorded, pin)]);
   assert.ok(resumed.job.calls.some(([kind, address]) => kind === 'rm' && address === 't10'), 'the stopped predecessor is removed');
 });
 
 // new behaviour
 test('307 refuses to resume a restored Codex shell under another Codex home', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pin = pinnedProject(t);
   const labelled = '/accounts/a';
   const restored = async (codexHome) => {
-    const resumed = codexJobFixture(true);
+    const resumed = codexJobFixture(true, undefined, pin);
     resumed.job.details.t10.labels['fabraik.codexhome'] = labelled;
     resumed.job.details.t10.argv = ['/bin/bash'];
     resumed.launch('t14h', 't90', KEPT_RUN);
@@ -1049,10 +1089,10 @@ test('307 refuses to resume a restored Codex shell under another Codex home', as
 
   const same = await restored(labelled);
   assert.equal(same.code, 0, same.said);
-  assert.deepEqual(same.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION)
+  assert.deepEqual(same.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, undefined, undefined, pin)
     .map((word) => word.replace(CODEX_PREFLIGHT_FIXTURE.codexHome, labelled))], 'the resumed job runs and is labelled under its own home');
 
-  const fresh = codexJobFixture();
+  const fresh = codexJobFixture(false, undefined, pin);
   fresh.launch('t14g', 't90', RUN_AT);
   assert.equal(await fresh.start(), 0, fresh.job.lines.join('\n'));
   const [run] = fresh.job.runs();
@@ -1062,21 +1102,23 @@ test('307 refuses to resume a restored Codex shell under another Codex home', as
 // new behaviour
 test('1159 a resumed Codex job given a Claude Code model keeps its own model and effort', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pin = pinnedProject(t);
   const recorded = { model: 'gpt-6.1-terra', effort: 'high' };
-  const resumed = codexJobFixture(true);
+  const resumed = codexJobFixture(true, undefined, pin);
   Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
   resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', recorded));
   resumed.launch('t14h', 't90', KEPT_RUN, undefined, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
   assert.equal(await resumed.start({ jobChoice: { model: 'fable', effort: 'low', runtime: 'claude' } }), 0, resumed.job.lines.join('\n'));
-  assert.deepEqual(resumed.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, codexExecutable, recorded)]);
+  assert.deepEqual(resumed.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, codexExecutable, recorded, pin)]);
   assert.ok(resumed.job.lines.includes('Card 5 keeps the model and effort it started on; a named choice applies only to a job that starts fresh.'), resumed.job.lines.join('\n'));
 });
 
 // new behaviour
 test('307 refuses a Codex replacement that does not carry its Codex home label', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pin = pinnedProject(t);
   const { codexHome } = CODEX_PREFLIGHT_FIXTURE;
-  const resumed = codexJobFixture(true);
+  const resumed = codexJobFixture(true, undefined, pin);
   Object.assign(resumed.job.details.t10.labels, { 'fabraik.codexhome': codexHome, 'fabraik.model': 'gpt-6.1-terra', 'fabraik.effort': 'high' });
   resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', { model: 'gpt-6.1-terra', effort: 'high' }));
   resumed.launch('t14h', 't90', KEPT_RUN, undefined, { 'fabraik.model': 'gpt-6.1-terra', 'fabraik.effort': 'high', 'fabraik.codexhome': undefined });
@@ -1131,7 +1173,8 @@ test('307 a coordinator start reads a labelled Codex job with a malformed foregr
 // new behaviour
 test('1159 a Codex replacement without its predecessor\'s model and effort labels is refused and the predecessor kept', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const resumed = codexJobFixture(true);
+  const pin = pinnedProject(t);
+  const resumed = codexJobFixture(true, undefined, pin);
   Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': 'gpt-6.1-terra', 'fabraik.effort': 'high' });
   resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', { model: 'gpt-6.1-terra', effort: 'high' }));
   resumed.launch('t14h', 't90', KEPT_RUN);
@@ -1144,7 +1187,8 @@ test('1159 a Codex replacement without its predecessor\'s model and effort label
 // new behaviour
 test('1159 a Codex replacement whose effort label differs from its predecessor\'s is refused and the predecessor kept', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const resumed = codexJobFixture(true);
+  const pin = pinnedProject(t);
+  const resumed = codexJobFixture(true, undefined, pin);
   Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': 'gpt-6.1-terra', 'fabraik.effort': 'high' });
   resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', { model: 'gpt-6.1-terra', effort: 'high' }));
   resumed.launch('t14h', 't90', KEPT_RUN, undefined, { 'fabraik.model': 'gpt-6.1-terra', 'fabraik.effort': 'low' });
@@ -1322,10 +1366,11 @@ test('1159 a legacy resume with no recoverable model and effort says it resumes 
 // new behaviour
 test('1159 a resumed Codex job with no recorded model and effort given a named choice says Codex chooses them', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const resumed = codexJobFixture(true);
+  const pin = pinnedProject(t);
+  const resumed = codexJobFixture(true, undefined, pin);
   resumed.launch('t14h', 't90', KEPT_RUN);
   assert.equal(await resumed.start({ jobChoice: { model: 'gpt-6.2-sol', effort: 'low', runtime: 'codex' } }), 0, resumed.job.lines.join('\n'));
-  assert.deepEqual(resumed.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, codexExecutable)]);
+  assert.deepEqual(resumed.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, codexExecutable, undefined, pin)]);
   const said = resumed.job.lines.join('\n');
   assert.ok(said.includes("Card 5's Codex job has no recorded model and effort, so Codex chooses them as it resumes; a named choice applies only to a job that starts fresh."), said);
   assert.ok(!said.includes('keeps the model and effort it started on'), said);
