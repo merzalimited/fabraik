@@ -15,7 +15,7 @@ import { listCards } from './coordinator.mjs';
 import { classifyCard } from './closeout-cleanup.mjs';
 import { repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
 import { OFF_LINUX, OID, settingsText, gitFor, ROOT, space, RESET_SECONDS, SESSION, RUN_AT, committedRoot, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT,
-  keptLabels, pinGit, pinMark, liveRecord, agyRecord, codexProcessProof, argvFor, flagsOf, opened, issue, trackerFor, JOB_PROMPT, escaped,
+  keptLabels, pinGit, pinMark, WORKFLOW_CAPABILITIES, CODEX_CAPABILITIES, liveRecord, agyRecord, codexProcessProof, argvFor, flagsOf, opened, issue, trackerFor, JOB_PROMPT, escaped,
   jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, worktreeOf, addKept, launchesReplacement, unresumable, resumeFixture, resumeOptions,
   workflowLabels, coordinatorListing, listed, trackerWrites, assertStartReadsOnly, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs,
   nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING } from './coordinator-fixtures.mjs';
@@ -1751,14 +1751,14 @@ test('929 repairs a Codex stale claim only for its verified current parent', asy
   const moveReady = ['project', 'item-edit', '--id', 'PVTI_5', '--project-id', 'PVT_fixture',
     '--field-id', 'PVTSSF_status', '--single-select-option-id', 'opt-ready'];
   const staleClaim = ({ parent = 't90', items = history, ready = false, trackerChanged = false, herdrChanged = false,
-    afterLaunch = '', sourceAppears = false } = {}) => {
+    afterLaunch = '', sourceAppears = false, workflow = /** @type {string | undefined} */ (undefined) } = {}) => {
     let status = ready ? 'Ready' : 'In progress';
     let assignees = ready ? [] : ['owner'];
     let evidence = ready ? [earlierClaim] : [earlierClaim, claim];
     let itemId = 'PVTI_5';
     let commentReads = 0;
     const branches = [];
-    const { job, start, launch } = codexJobFixture(true, undefined, { root: project, branches, pages: () => {
+    const { job, start, launch } = codexJobFixture(true, undefined, { root: project, workflow, branches, pages: () => {
       job.calls.push(['<board>', status, itemId]);
       return [leanBoardPage([leanNode({ id: itemId, title: 'Card 5', status, content: { __typename: 'Issue', number: 5, assignees } })])];
     } });
@@ -1978,6 +1978,32 @@ test('929 repairs a Codex stale claim only for its verified current parent', asy
       assert.deepEqual(terminalWrites(job), [resumed, ['rm', 't10']]);
     });
   }
+
+  // new behaviour: a resume at a version whose capability marker cannot be read stops before the stale claim repair, whether
+  // the job recorded that version or takes it from local main; at a readable one the same setup repairs the claim. It runs last
+  // because it advances the project's main. Oracle: the tracker writes, launches and kept record. Recurring cost: four starts.
+  await t.test('25 a resume whose workflow version cannot be read leaves the stale claim alone', async () => {
+    const resumeAt = async (marker, recorded) => {
+      writeFileSync(join(project, WORKFLOW_CAPABILITIES), marker);
+      pinGit(project, 'add', WORKFLOW_CAPABILITIES);
+      const commit = advanceMain(project, `marker ${marker}, recorded ${recorded}`);
+      const { job, run, writes, original } = staleClaim(recorded ? { workflow: commit } : {});
+      const code = await run();
+      return { seen: { code, writes: writes(), terminals: terminalWrites(job).map(([kind]) => kind), kept: isDeepStrictEqual(job.details.t10, original),
+        named: job.lines.some((line) => line.includes(`${commit}:${WORKFLOW_CAPABILITIES}`)) }, said: job.lines.join('\n') };
+    };
+    const rows = {
+      readableAdopted: await resumeAt(CODEX_CAPABILITIES, false),
+      readableRecorded: await resumeAt(CODEX_CAPABILITIES, true),
+      malformedAdopted: await resumeAt('{"capabilities":', false),
+      malformedRecorded: await resumeAt('{"capabilities":', true),
+    };
+    const repaired = { code: 0, writes: [removeAssignee, moveReady], terminals: ['run', 'rm'], kept: false, named: false };
+    const refused = { code: 1, writes: [], terminals: [], kept: true, named: true };
+    assert.deepStrictEqual(Object.fromEntries(Object.entries(rows).map(([row, { seen }]) => [row, seen])), {
+      readableAdopted: repaired, readableRecorded: repaired, malformedAdopted: refused, malformedRecorded: refused,
+    }, Object.entries(rows).map(([row, { seen, said }]) => `${row}: ${JSON.stringify(seen)} ${said}`).join('\n'));
+  });
 });
 
 test('929 refuses a live holder in a registered sibling worktree', async (t) => {

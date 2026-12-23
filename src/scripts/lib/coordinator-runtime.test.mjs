@@ -1052,6 +1052,35 @@ test('25 a retained version 1 Codex job resumes its thread as version 3 and refu
   }, Object.entries(rows).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
 });
 
+// new behaviour: a retained Codex record bound without a workflow version that still carries a claim to one is refused and kept,
+// never adopted at local main. The launch mark row is existing behaviour: a launch the record's version never makes is refused.
+// Oracle: the launches, the kept or removed record and the printed cause. Recurring cost: one repository and three starts in process.
+test('25 a version 1 Codex record that carries a workflow claim is not resumed', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pin = pinnedProject(t);
+  const resume = async (claim) => {
+    const { job, launch, start } = codexJobFixture(true, undefined, { root: pin.root });
+    claim(job.details.t10);
+    launch('t14h', 't90', KEPT_RUN);
+    const code = await start();
+    return { code, runs: job.runs().length, removed: job.calls.some(([kind, address]) => kind === 'rm' && address === 't10'),
+      adopted: job.lines.some((line) => line.includes('had no recorded workflow version')), said: job.lines.join('\n') };
+  };
+  const rows = {
+    unclaimed: await resume(() => {}),
+    marked: await resume(({ argv }) => argv.splice(argv.indexOf('FABRAIK_COORDINATED_JOB=1') + 1, 0, pinMark(pin.root, pin.commit))),
+    labelled: await resume(({ labels }) => { labels['fabraik.workflow'] = pin.commit; }),
+  };
+  const refused = { code: 1, runs: 0, removed: false, adopted: false };
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(rows).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    unclaimed: { code: 0, runs: 1, removed: true, adopted: true },
+    marked: refused,
+    labelled: refused,
+  }, Object.entries(rows).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
+  assert.ok(rows.marked.said.includes('t10'), rows.marked.said);
+  assert.ok(rows.labelled.said.includes('t10') && rows.labelled.said.includes('workflow version'), rows.labelled.said);
+});
+
 // new behaviour
 test('1159 a labelled Codex job whose terminal Herdr restored as a shell resumes on its labels', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);

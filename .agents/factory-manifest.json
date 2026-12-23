@@ -1649,11 +1649,11 @@
     },
     {
       "path": "scripts/lib/coordinator-runtime.test.mjs",
-      "sha256": "afebec2c73587e93f82dd3a186a6f763e64f0e7de576a2ee46249921aa891534"
+      "sha256": "7a9f491062545e2cbfeb2cd88ef9bd5b8b3129faf2a17931a0674d616fffd7a5"
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "503e587248b7ededfd18dbee2672fa9c2b219a86cd36e511ff5cc141d1f32bbe"
+      "sha256": "d53d6f09a4af0400387c28a7bcf90ccb38ef783d67c4e8d9600bfd6ffba74689"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
