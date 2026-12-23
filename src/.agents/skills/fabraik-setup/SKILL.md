@@ -154,7 +154,7 @@ edits is not a reviewable proposal. Cover every starter section:
 | `docs/CODING-STANDARDS.md` | Naming, structure and local idioms, boundaries/errors, dead code/scope, design quality and test economics appropriate to this codebase, or the existing pointer authority |
 | `docs/TESTING-STRATEGY.md` | Evidence admissions proposed below, independent expectations and discrimination, actual suite commands and where they run, or the existing pointer authority |
 | `docs/DESIGN-SYSTEM.md` | For an interface: token locations/values, tolerated literals and reusable component patterns derived from real styles/components, or the existing pointer authority. Otherwise preserve the true no-interface page |
-| The documentation format pages | Each starter section, written to `docs/DOCUMENTATION-STANDARD.md` from the product sources: the architecture's goals, context, parts and interfaces, runtime scenarios, deployment and decisions; the tours' worked steps; the diagrams with their text equivalents. A section the sources cannot answer stays a named gap |
+| The documentation format pages | Each starter section, written to `docs/DOCUMENTATION-STANDARD.md` from the product sources: the architecture's goals, context, parts and interfaces, runtime scenarios, deployment and decisions; the tours' worked steps; the diagrams. An architecture section the sources cannot answer stays a named gap; a tour or diagram the project does not need is left out |
 
 For the customer-owned testing strategy, propose meaningful logged pre-implementation failure for reproducible
 bugs and consequential executable rules observable on a runnable baseline. Distinguish ordinary-feature flexibility,

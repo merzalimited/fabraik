@@ -129,10 +129,10 @@ export function starterGlossary() {
 }
 
 const DOCUMENTATION_INDEX_ROWS = [
-  '| [ARCHITECTURE.md](ARCHITECTURE.md) | explanation | How this project is built: its goals, context, parts, interfaces and decisions. |',
+  '| [ARCHITECTURE.md](ARCHITECTURE.md) | reference | How this project is built: its goals, context, parts, interfaces and decisions. |',
   '| [TOURS.md](TOURS.md) | explanation | Plain-language walks through what the project does, step by step. |',
-  '| [DIAGRAMS.md](DIAGRAMS.md) | explanation | The project\'s diagrams, each with its text equivalent. |',
-  '| [DOCUMENTATION-STANDARD.md](DOCUMENTATION-STANDARD.md) | instruction | How human-facing documentation is written and reviewed here. |',
+  '| [DIAGRAMS.md](DIAGRAMS.md) | reference | The project\'s diagrams, each with a short takeaway. |',
+  '| [DOCUMENTATION-STANDARD.md](DOCUMENTATION-STANDARD.md) | instruction | How documents are written and reviewed here, in three tiers. |',
 ];
 
 // The five packs in their fixed order, each with the work before which a session reads its page.
@@ -151,14 +151,14 @@ export function starterIndex(answers) {
     '',
     'One line per document, so a reader or agent can find the right one without opening several.',
     '',
-    'Kinds: **explanation** describes the system as built; **instruction** tells an agent what to do; **record**',
-    'captures a decision or measurement.',
+    '[The documentation standard](DOCUMENTATION-STANDARD.md#kinds-and-tiers) defines the four kinds:',
+    '**explanation**, **reference**, **instruction** and **record**.',
     '',
     '| Document | Kind | What it is |',
     '|---|---|---|',
     '| [AGENTS.md](../AGENTS.md) | instruction | The index every agent loads: the shared workflow section, then the product, constraints, seams and surfaces of this project. |',
     '| [.agents/REPOSITORY.md](../.agents/REPOSITORY.md) | instruction | The profile of this repository: its product, where its own facts live, its grounding authorities and its Conventions table. |',
-    '| [GLOSSARY.md](../GLOSSARY.md) | instruction | The terms this project uses with a fixed meaning. |',
+    '| [GLOSSARY.md](../GLOSSARY.md) | reference | The terms this project uses with a fixed meaning. |',
     '| [CODING-STANDARDS.md](CODING-STANDARDS.md) | instruction | How first-party code is written; whatever it holds, it keeps at least: edits limited to code being written or next touched, comments that keep the reason for a choice, and refusals narrowed to the harm they name. |',
     '| [TESTING-STRATEGY.md](TESTING-STRATEGY.md) | instruction | The evidence every claim needs; whatever it holds, it keeps at least: an evidence route per kind of claim with its Ceiling, what its observer does not prove, and no test-count or coverage target. |',
     `| [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) | instruction | ${designSystem} |`,
@@ -224,7 +224,7 @@ export function starterArchitecture() {
     ['Context', 'Starter: the people and outside systems this project exchanges data or control with, and what crosses each boundary.'],
     ['Parts and interfaces', 'Starter: the main parts, what each owns, and the significant interfaces between them with their inputs, outputs and failure states.'],
     ['Runtime scenarios', 'Starter: the one or two flows a reader most needs, step by step, each with its diagram on the diagram page.'],
-    ['Deployment', 'Starter: where the system runs and what is deployed where, or why that question does not apply.'],
+    ['Deployment', 'Starter: where the system runs and what is deployed where. Delete this section if nothing is deployed.'],
     ['Decisions, risks and gaps', 'Starter: the accepted decisions that shape the design, the known risks, and each question the sources cannot yet answer, with its consequence.'],
   ]);
 }
@@ -232,15 +232,15 @@ export function starterArchitecture() {
 export function starterTours() {
   return standardsPage('Tours', 'Each tour walks a newcomer through one thing the project does, in plain language, with each step tied to the source that does it, and is written to `docs/DOCUMENTATION-STANDARD.md`', [
     ['First tour', 'Starter: one task done with this project, from a known starting state to its outcome, each step naming the file or command that does it and what the reader sees; say whether the example is real or hypothetical.'],
-    ['More tours', 'Starter: one section per further tour, or "None yet".'],
+    ['More tours', 'Starter: one section per further tour, or delete this section.'],
   ]);
 }
 
 export function starterDiagrams() {
-  return standardsPage('Diagrams', 'Each diagram shows what prose alone obscures, is drawn as a Mermaid block the repository host renders, and has its text equivalent beneath it, written to `docs/DOCUMENTATION-STANDARD.md`', [
-    ['System context', 'Starter: the project, the people who use it and the outside systems it talks to, every relationship labelled, followed by one line per relationship.'],
-    ['Containers', 'Starter: the deployable parts and data stores, each relationship labelled with what crosses it, followed by one line per relationship, or "Not needed" with the reason.'],
-    ['Runtime sequence', 'Starter: the architecture page\'s main runtime scenario as a sequence diagram, followed by its messages in order.'],
+  return standardsPage('Diagrams', 'Each diagram shows what prose alone obscures, and is drawn as a Mermaid block the repository host renders, written to `docs/DOCUMENTATION-STANDARD.md`', [
+    ['System context', 'Starter: the project, the people who use it and the outside systems it talks to, every relationship labelled.'],
+    ['Containers', 'Starter: the deployable parts and data stores, each relationship labelled with what crosses it. Delete this section if the system context already shows them.'],
+    ['Runtime sequence', 'Starter: the architecture page\'s main runtime scenario as a sequence diagram.'],
   ]);
 }
 
