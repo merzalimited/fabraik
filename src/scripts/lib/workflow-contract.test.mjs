@@ -1023,12 +1023,13 @@ function observedDirectory(path) {
 // `rootFolder` names the launch checkout. With `homeLaunch`, it is a Home whose one coordinated entry, `fixture`, records
 // `boundRepository` and has its clone at projects/fixture: the job is launched at the Home root, pinned to the Home's
 // commit, works in the clone's worktree at worktrees/fixture/job-7 and its tab is in the clone's space; a Codex job
-// there holds a version 2 binding naming that clone, space, tab and pin. The hook's `judge` returns a refusal rather than
+// there holds a version 2 binding naming that clone, space, tab and pin. `pinned` pins a Codex job launched at a plain
+// checkout the same way, its version 3 binding naming the pin. The hook's `judge` returns a refusal rather than
 // failing on it, its `jobTab` is the tab the native roster lists the job in, its `jobRecord` is what the native read
 // of the job's terminal answers, its `payload` fields replace the callback's own, and its `extraEnv` is added to the
 // hook's environment; a hook whose `extraEnv` carries FABRAIK_SEAT_ROLE must never read the job's terminal.
-/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, rootFolder?: string }} [options] */
-function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false, rootFolder = 'repo' } = {}) {
+/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, pinned?: boolean, rootFolder?: string }} [options] */
+function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false, pinned = homeLaunch, rootFolder = 'repo' } = {}) {
   const { dir, git } = guardFixture(t, runtime, 'main', rootFolder);
   const root = realpathSync.native(join(dir, rootFolder));
   // Install the hook's optional dependency graph, including the witness module once it ships.
@@ -1113,14 +1114,14 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
   const runMarks = { PRE_APPROVED_RUN_SESSION: RUN_START, PRE_APPROVED_RUN_CARD: '7',
     ...(boundRepository === undefined ? {} : { PRE_APPROVED_RUN_REPO: boundRepository }), FABRAIK_COORDINATED_JOB: '1' };
   const pin = join(workflowStore(root), commit);
-  if (!codex || homeLaunch) {
+  if (!codex || pinned) {
     const log = t.mock.method(console, 'log', () => {});
     try {
       repairWorkflowSnapshot({ cwd: root, commit });
     } finally {
       log.mock.restore();
     }
-    // The Claude hook runs from the pin; a Codex job starts the Home's registered hooks, which dispatch to the pin.
+    // The Claude hook runs from the pin; a Codex job starts the root's registered hooks, which dispatch to the pin.
     if (!codex) assert.deepEqual(verifyJobPin({ env: { FABRAIK_WORKFLOW_ROOT: pin }, cwd: worktree, drift: true }), { root: pin, commit });
     Object.assign(runMarks, { FABRAIK_WORKFLOW_ROOT: pin });
   }
@@ -1133,9 +1134,9 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     : ['claude', '--permission-mode', 'auto', '--session-id', sessionId, '--', 'fixture job'];
   const labels = { 'fabraik.role': 'job', 'fabraik.card': '7', 'fabraik.runstart': RUN_START,
     'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7' };
-  Object.assign(labels, codex ? { 'fabraik.runtime': 'codex' }
+  Object.assign(labels, codex ? { 'fabraik.runtime': 'codex', ...(pinned && { 'fabraik.workflow': commit }) }
     : { 'fabraik.session': sessionId, 'fabraik.workflow': commit, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high' },
-    homeLaunch ? { 'fabraik.repository': boundRepository, ...(codex && { 'fabraik.workflow': commit }) } : {});
+    homeLaunch ? { 'fabraik.repository': boundRepository } : {});
   const terminal = {
     address: 't14g', state: 'live', keep: true, cwd: root,
     created_ms: codex ? Math.floor(statSync(binary).ctimeMs) : 1795090122648, parent: 't9y', pid: 2147483647,
@@ -1173,7 +1174,7 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     const fields = { version: 1, root, repositoryId: 'R_1', card: 7, runStart: RUN_START, terminalAddress: terminal.address,
       terminalCreatedMs: terminal.created_ms, parentAddress: terminal.parent, threadId: sessionId };
     writeFileSync(binding, JSON.stringify(homeLaunch ? { ...fields, version: 2, repositoryId: boundRepository, projectRoot: clone,
-      spaceId: 'sp1', tabId: 'tbjob7', workflow: commit } : fields), { mode: 0o600 });
+      spaceId: 'sp1', tabId: 'tbjob7', workflow: commit } : pinned ? { ...fields, version: 3, workflow: commit } : fields), { mode: 0o600 });
   }
 
   // Codex holds an exclusive flock on its thread writer lock, a single-link file unchanged since its birth.
@@ -1586,6 +1587,32 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
     assert.deepEqual(ghCalls().slice(calls), []);
     assert.equal(worktrees(), listed);
   });
+});
+
+// new behaviour, both rows. Oracle: card #25's rule that a pinned job's own version judges its calls, and card 929's that a
+// job whose labels are lost publishes nothing. The root's rules are a stub that admits every command, so only the
+// snapshot's guard can refuse. Recurring cost: one disposable plain fixture and one Home fixture, and one installed hook
+// start each, no network.
+test("ANTI-REGRESSION: 25 a pinned Codex job that lost its labels is refused its push from its own snapshot's guard", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, (t) => {
+  /** @type {Record<string, { status: number | null, refusal: string }>} */
+  const outcomes = {};
+  for (const [row, options] of /** @type {const} */ ([
+    ['standalone', { pinned: true }], ['Home', { homeLaunch: true, boundRepository: 'R_1' }],
+  ])) {
+    const { hook, record, terminal } = witnessHookFixture(t, 'codex', options);
+    writeFileSync(join(record.launchFolder, 'scripts/lib/unsafe-git.mjs'), `export const blockReason = () => '';
+export const CODEX_HERDR_UNAVAILABLE = 'root stub';
+export const READ_ONLY_SEAT = 'root stub';
+`);
+    const labels = Object.fromEntries(Object.entries(terminal.labels).filter(([name]) => !name.startsWith('fabraik.')));
+    const { status, stderr } = hook({ judge: true, jobRecord: { ...terminal, labels },
+      toolInput: { command: 'git push -u origin job/7', workdir: record.worktree.path } });
+    outcomes[row] = { status, refusal: /^Blocked: a Codex Herdr job binding is unavailable/.exec(stderr)?.[0] ?? stderr };
+  }
+  const refused = { status: 2, refusal: 'Blocked: a Codex Herdr job binding is unavailable' };
+  assert.deepEqual(outcomes, { standalone: refused, Home: refused });
 });
 
 // new behaviour. Oracle: Codex 0.177.4 runs a fresh child's hooks in its parent's turn folder, the Home, with the root's

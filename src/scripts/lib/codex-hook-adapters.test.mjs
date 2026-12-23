@@ -179,13 +179,14 @@ test('1127 verifies both installed runtimes before binding a Codex child', {
   mkdirSync(bin);
   const thread = '123e4567-e89b-42d3-a456-426614174000';
   const files = codexJobFiles(dir, thread);
+  const workflow = git(root, ['rev-parse', 'HEAD']).trim();
   const childArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const terminal = {
     address: 't14g', state: 'live', cwd: root, created_ms: files.created, parent: 't9y', pid: 2147483647,
-    argv: plainCodexLaunch(files),
+    argv: plainCodexLaunch(files, join(root, '.git', 'fabraik-workflow', workflow)),
     labels: {
       'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': '2026-11-04T12:00:00Z',
-      'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7',
+      'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7', 'fabraik.workflow': workflow,
     },
     foreground: { name: 'codex', argv: childArgv, pid: 2147483647, cwd: root },
   };
@@ -247,6 +248,7 @@ console.log(${JSON.stringify(JSON.stringify(reply))});
         const receipts = readdirSync(delivery).filter((name) => name.startsWith('bind-'));
         assert.equal(receipts.length, 1);
         const receipt = JSON.parse(readFileSync(join(delivery, receipts[0]), 'utf8'));
+        assert.deepEqual([receipt.version, receipt.workflow], [3, workflow]);
         assert.equal(receipt.threadId, thread);
         assert.equal(receipt.parentAddress, parent.address);
       }
@@ -267,13 +269,14 @@ test('1211 binds a Codex child under an Antigravity Coordinator only where the s
   mkdirSync(bin);
   const thread = '123e4567-e89b-42d3-a456-426614174000';
   const files = codexJobFiles(dir, thread);
+  const workflow = git(root, ['rev-parse', 'HEAD']).trim();
   const childArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const terminal = {
     address: 't14g', state: 'live', cwd: root, created_ms: files.created, parent: 't9y', pid: 2147483647,
-    argv: plainCodexLaunch(files),
+    argv: plainCodexLaunch(files, join(root, '.git', 'fabraik-workflow', workflow)),
     labels: {
       'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': '2026-11-04T12:00:00Z',
-      'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7',
+      'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7', 'fabraik.workflow': workflow,
     },
     foreground: { name: 'codex', argv: childArgv, pid: 2147483647, cwd: root },
   };
@@ -364,9 +367,9 @@ function codexJobFiles(dir, thread, codexHome = join(dir, 'codex')) {
   return { binary, codexHome, rollout, lockFile, command, created: Math.floor(lstatSync(binary).ctimeMs) };
 }
 
-// A plain job's native launch, as the Coordinator passes it to `/usr/bin/env`.
-const plainCodexLaunch = ({ codexHome, command }) => ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z',
-  'PRE_APPROVED_RUN_CARD=7', 'FABRAIK_COORDINATED_JOB=1', `CODEX_HOME=${codexHome}`, ...command];
+// A standalone job's native launch pinned at `workflowRoot`, as the Coordinator passes it to `/usr/bin/env`.
+const plainCodexLaunch = ({ codexHome, command }, workflowRoot) => ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z',
+  'PRE_APPROVED_RUN_CARD=7', 'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${workflowRoot}`, `CODEX_HOME=${codexHome}`, ...command];
 
 // The fake Codex process that runs a fixture's launch in its terminal.
 const codexProcessOf = (terminal, { command, lockFile, rollout, binary }, cwd) => ({
@@ -637,27 +640,96 @@ console.log(${JSON.stringify(JSON.stringify(terminal))});
   assertRefusedBind(elsewhere, 'a launch home other than CODEX_HOME');
 });
 
+const withoutMark = (terminal, mark) => {
+  terminal.argv = terminal.argv.filter((word) => !word.startsWith(`${mark}=`));
+};
+const withMark = (terminal, mark, value) => {
+  terminal.argv = terminal.argv.map((word) => (word.startsWith(`${mark}=`) ? `${mark}=${value}` : word));
+};
+// A standalone placement: the job's tab in the Home's own space, whose origin the Home repository answers.
+const inHomeSpace = ({ terminal, inventory, reads }) => {
+  const [homeSpace, product] = inventory.spaces;
+  homeSpace.tabs.push(...product.tabs.splice(0));
+  terminal.labels['fabraik.space'] = homeSpace.id;
+  terminal.labels['herdr.space'] = homeSpace.id;
+  reads.gh.push([['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', 'https://github.com/o/home.git'],
+    { id: 'R_home', nameWithOwner: 'o/home', defaultBranchRef: { name: 'main' } }]);
+};
+
+// The enrolled fixture's launch as the root's own job, a standalone one: no repository mark or label, its workflow root
+// mark and label kept.
+const standaloneJob = (fixture) => {
+  inHomeSpace(fixture);
+  withoutMark(fixture.terminal, 'PRE_APPROVED_RUN_REPO');
+  delete fixture.terminal.labels['fabraik.repository'];
+};
+
+// new behaviour. Oracle: card #25's version 3 record, the version 1 fields plus `workflow`, written out by hand.
+// Recurring cost: one disposable Git fixture and an in-process bind with its stand-in reads, no network.
+test('25 binds a standalone Codex job to its workflow version as version 3', LINUX_HERDR, async (t) => {
+  const { result, home, workflow, thread, terminal, bindingPath } = await enrolledCodexBind(t, standaloneJob);
+  assert.equal(result, '', result);
+  assert.deepEqual(JSON.parse(readFileSync(bindingPath, 'utf8')), {
+    version: 3, root: home, repositoryId: 'R_home', card: 7, runStart: '2026-11-04T12:00:00Z',
+    terminalAddress: 't14g', terminalCreatedMs: terminal.created_ms, parentAddress: 't9y', threadId: thread, workflow,
+  });
+});
+
+// The two rows with no launch mark are new behaviour; the others are existing behaviour. Each row changes the launch the
+// test above binds. Oracle: card #25's rule that the launch mark is the canonical store path of a full commit and the
+// label names that commit.
+// Recurring cost: per row, one disposable Git fixture and an in-process bind with its stand-in reads, no network.
+test('ANTI-REGRESSION: 25 refuses a standalone bind whose commit, label or launch mark is missing, malformed or different, writing no record', LINUX_HERDR, async (t) => {
+  const NO_VERSION = `${BIND_UNAVAILABLE}this Codex job has no recorded workflow version; resume it through the coordinator`;
+  const MARK = 'FABRAIK_WORKFLOW_ROOT';
+  const LABEL = 'fabraik.workflow';
+  /** @type {Record<string, { refusal: string, state: string[] }>} */
+  const outcomes = {};
+  /** @type {typeof outcomes} */
+  const expected = {};
+  for (const [row, refusal, change] of /** @type {[string, string, (fixture: EnrolledFixture) => void][]} */ ([
+    ['no launch mark', NO_VERSION, ({ terminal }) => {
+      withoutMark(terminal, MARK);
+    }],
+    ['no launch mark and no label', NO_VERSION, ({ terminal }) => {
+      withoutMark(terminal, MARK);
+      delete terminal.labels[LABEL];
+    }],
+    ['no label', BIND_UNAVAILABLE, ({ terminal }) => {
+      delete terminal.labels[LABEL];
+    }],
+    ['a label naming another full commit', BIND_UNAVAILABLE, ({ terminal }) => {
+      terminal.labels[LABEL] = '0123456789abcdef0123456789abcdef01234567';
+    }],
+    ['a label holding a shortened commit', BIND_UNAVAILABLE, ({ terminal }) => {
+      terminal.labels[LABEL] = terminal.labels[LABEL].slice(0, 12);
+    }],
+    // The label agrees with the mark, so only the full-commit rule refuses this row.
+    ['a launch mark and label holding a shortened commit', BIND_UNAVAILABLE, ({ home, terminal }) => {
+      terminal.labels[LABEL] = terminal.labels[LABEL].slice(0, 12);
+      withMark(terminal, MARK, join(home, '.git', 'fabraik-workflow', terminal.labels[LABEL]));
+    }],
+    ['a launch mark outside the canonical store', BIND_UNAVAILABLE, ({ home, terminal }) => {
+      withMark(terminal, MARK, join(home, 'fabraik-workflow', terminal.labels[LABEL]));
+    }],
+  ])) {
+    const { result, env } = await enrolledCodexBind(t, (fixture) => {
+      standaloneJob(fixture);
+      change(fixture);
+    });
+    const refused = refusal === BIND_UNAVAILABLE ? result.startsWith(refusal) : result === refusal;
+    outcomes[row] = { refusal: refused ? refusal : result, state: readdirSync(env.XDG_STATE_HOME) };
+    expected[row] = { refusal, state: [] };
+  }
+  assert.deepEqual(outcomes, expected);
+});
+
 // new behaviour
 test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, repository, launch scope or second Coordinator, writing no record', {
   skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
 }, async (t) => {
   const { codexBindingPath } = await import('./herdr-binding.mjs');
   const productSpace = (inventory) => inventory.spaces.find(({ id }) => id === 'spP');
-  const withoutMark = (terminal, mark) => {
-    terminal.argv = terminal.argv.filter((word) => !word.startsWith(`${mark}=`));
-  };
-  const withMark = (terminal, mark, value) => {
-    terminal.argv = terminal.argv.map((word) => (word.startsWith(`${mark}=`) ? `${mark}=${value}` : word));
-  };
-  // A plain version 1 placement: the job's tab in the Home's own space, whose origin the Home repository answers.
-  const inHomeSpace = ({ terminal, inventory, reads }) => {
-    const [homeSpace, product] = inventory.spaces;
-    homeSpace.tabs.push(...product.tabs.splice(0));
-    terminal.labels['fabraik.space'] = homeSpace.id;
-    terminal.labels['herdr.space'] = homeSpace.id;
-    reads.gh.push([['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', 'https://github.com/o/home.git'],
-      { id: 'R_home', nameWithOwner: 'o/home', defaultBranchRef: { name: 'main' } }]);
-  };
   for (const [row, change] of /** @type {[string, (fixture: EnrolledFixture) => void][]} */ ([
     ['parent is not the Home Coordinator', ({ terminal }) => {
       terminal.parent = 't8z';
