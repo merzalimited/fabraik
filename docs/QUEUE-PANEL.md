@@ -18,7 +18,11 @@ answer it. The remaining working sessions appear under
 Running, where a job shows its card, how far it has got and how long it has run. Every session there has an Open button that takes you to its space, tab and pane. A Needs you card shows
 its agent by icon, with the name as the tooltip, or by name where Herdr gives no icon. A blocked session with no queue menu
 reads "Answer in its tab". A native fallback opens the question in the original tab. The Inbox reads waiting menus with
-`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It reads the tracker only when you press Refresh, and never on a timer. Once a minute, while the window shows, it redraws, so the
+`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It reads the tracker when you press Refresh, and once by
+itself for each review question: a deliver question or a Show me first marker question. It does so for one that arrives,
+or is already waiting as the Inbox starts. Questions found together share one read, and those that arrive during a read
+get one queued follow-up. It does not read by itself twice for the same question; only Retry on its card reads again. An
+ordinary question starts no read, and nothing reads on a timer. Once a minute, while the window shows, it redraws, so the
 running times stay true, and reads nothing.
 
 A running job's bar has four steps: Started, Building, Proof ready and Merging. It shows the furthest one that the card's
@@ -52,14 +56,21 @@ left pane navigation to reach Agents. There, press Up or Down to select a delive
 activate it. Press Escape to return to the pane.
 
 A deliver menu offers its Yes only where the saved queue holds the decision card of the version its job asked about.
-Where it holds none or an older one, the menu offers "No, put aside" and the control "Read it in Decisions". That
+While the Inbox reads the queue for it, its card says "Reading the decision card", hides any earlier decision card and
+offers no Yes; "No, put aside" stays. The Inbox and Decisions both draw the card and screenshots from the one saved queue.
+
+Where the read fails or finds no card, the Inbox card names the cause. There, and where the saved card is of another
+version, the menu offers "No, put aside", "Retry" and "Read it in Decisions". Retry reads the queue again. The other
 control opens Decisions to make the read.
 
 A job whose card carries `show-me-first` waits on its question `I removed the marker`, with its draft pull request in
 In review or Awaiting push. Its Needs you card shows that card's saved decision card and screenshots, as a deliver
-ask's does, and Decisions lists it as a merge. Turning Show me first off for that card on the Board removes the marker
-and then answers that question, which wakes the job to finish its merge; the Board line says whether a question was
-answered. An In review merge with no waiting question offers no answer box and no Put aside; its card says to turn Show
+ask's does, and Decisions lists it as a merge. While the Inbox reads the queue for it, the card says "Reading the
+decision card" and shows no earlier one. Where the read fails, finds no card or finds one with proof missing, the card
+says why and adds "Retry" and "Read it in Decisions". Its own choices, "Park the card" among them, stay throughout.
+
+Turning Show me first off for that card on the Board removes the marker and then answers that question, which wakes the
+job to finish its merge; the Board line says whether a question was answered. An In review merge with no waiting question offers no answer box and no Put aside; its card says to turn Show
 me first off on the Board. A merge already queued is listed as missing proof, since Show me first does not stop it.
 
 For an approval question (deferring findings, accepting disclosed testing gaps or approving a settings change past Tier
@@ -80,7 +91,7 @@ shows no change made since its read, a move made in another view included, until
 still checks the card's live state before it writes. In those views Refresh stays pressable while a read runs, with
 "Reading" before the read time. A press then queues one more read in that view, however often it is pressed, which
 starts once the running read ends, and the view says "Reading, one more queued". Closing a view drops the read it
-queued, and a read it began still finishes and saves its result. A press of Refresh, Read it in Decisions, a card's
+queued, and a read it began still finishes and saves its result. A press of Refresh, Retry, Read it in Decisions, a card's
 sheet as it opens, a move or Show me first press on the Board, a waiting menu answer sent in a view and a picked
 retro proposal each take a read that begins after them. Other answers keep their receipt until the next read confirms
 it. After a failed read, the Refresh icon is drawn in the blocked colour beside its "Refresh failed:" line. The saved

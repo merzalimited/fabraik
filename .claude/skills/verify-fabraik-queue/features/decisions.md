@@ -29,9 +29,9 @@ name is written in its place.
 ## How to get to it (user POV)
 
 - The Decisions control in the Inbox header.
-- "Read it in Decisions" on a deliver menu or a Show me first marker question that holds no decision card. The marker
-  question's is driven on the Show me first scene below; a deliver menu's is unverified here, since the private core runs
-  no agent.
+- "Read it in Decisions" on a deliver menu or a Show me first marker question whose decision card the Inbox cannot show,
+  once no read runs. The marker question's is driven on the Show me first scene below; a deliver menu's is unverified
+  here, since the private core runs no agent.
 - "<n> more →" at the end of the Board's "Also waiting on you" strip, shown when more than three items from other
   projects wait on the owner and are not yet handled, waiting menus left out. The stand-in boards in
   [board.md](board.md) show the strip and reach Decisions through it.
@@ -139,17 +139,27 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     merge item. After, 951 is In review and, while the marker is on, has a merge item with `column` `In review`,
     `reason` `show-me-first`, a decision card and one screenshot. Card 952 sits in Awaiting push with `showFirst` true
     and a merge item with `reason` `show-me-first` and `visual` `none`. 951's `showFirst` reads a marker file.
+  - Its read waits while a hold file in the run folder exists. Remove that file as soon as the capture it serves is taken.
   - Its write `show-first --card=951 --state=<on|off>` writes the marker file, appends a line with a sequence number,
     the time in milliseconds and its arguments to a write log, and exits 0.
   - The saved ask's one question follows the marker form in
     [the owner-answer reference](../../../../src/.agents/skills/resume/references/owner-answer.md): "Card 951 is marked
     show-me-first. Did you remove the marker?", the header `Show me first`, and the options `I removed the marker` and
     `Park the card`.
-  - With the phase set to after, reach Decisions through the Inbox's "Read it in Decisions" as [inbox.md](inbox.md)
-    drives. The rail holds 951's merge and the menu "Show me first". Select the merge: its `show-me-first` reason, its
+  - With the phase at before, save the ask, under a new id and with the earlier ask folder removed where a step already
+    saved one. Once the Inbox's card shows no decision card, set the phase to after and press its "Read it in
+    Decisions". The rail holds 951's merge and the menu "Show me first". Select the merge: its `show-me-first` reason, its
     decision card and its screenshot show, and its footer reads "Answer this card at its waiting menu, where the job waits
     for your answer", with no Put aside. Capture as `<slice>-decisions-in-review-merge`. A missing merge item or a Put
     aside fails the proof.
+  - The menu's card in Decisions, loading, shown and failed. Once the read has ended, select "Show me first": the same
+    reason, decision card and screenshot show. Capture as `<slice>-decisions-marker-shown`. Make the hold file and press
+    Refresh: "Reading" stands before the read time and the card keeps them. Capture as
+    `<slice>-decisions-marker-loading`, then remove the file and wait for the read to end. Make the failed read as
+    [inbox.md](inbox.md)'s marker step does and press Refresh: a "Refresh failed: ..." line shows, the Refresh icon takes
+    the blocked colour and the card keeps them. Capture as `<slice>-decisions-marker-failed`, then restore the folder. In
+    the last two captures the "Reading" word and the failure line are what is observed, an exception to
+    [SKILL.md](../SKILL.md)'s rule to wait for a view's read.
 - In review merge with no menu (`decisions.in-review-no-menu`), on the Show me first scene with the phase after, the
   marker on and no saved ask: select 951's merge. Its reason, decision card and screenshot show, and its footer's one
   line reads "Turn Show me first off on the Board to let its job finish its merge.", with no answer box and no Put
