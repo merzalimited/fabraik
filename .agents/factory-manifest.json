@@ -2021,7 +2021,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "bf49841493f41b6619ff098dc825fa943284ed98a8ff4b958ed73ce14ed539a2"
+      "sha256": "f1b4484586cfaa52745b3e70c2bdb5458aa8dd0e3381fa8d263292261113d63f"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

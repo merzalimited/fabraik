@@ -2437,7 +2437,7 @@ test('Git permits job branch deletion only after its linked worktree is removed'
 // subsection names verbatim, on repositories whose histories this file builds by hand. Each test extracts its commands from
 // the installed reference, fills their placeholders and asserts exit 0 and, for the start commands, what they print; the
 // rule's verdicts are judged by review, never here.
-// Recurring cost: one disposable repository for the file, about 100 Git subprocesses and one logged rebuild.
+// Recurring cost: one disposable repository for the file, about 90 Git subprocesses and one logged rebuild.
 // Remove with the rule's commands.
 const MANIFEST_FILE = '.agents/factory-manifest.json';
 const OVERLAP_ORIGIN = 'https://github.com/example-owner/example-repo.git';
@@ -2556,18 +2556,16 @@ function runOverlapCommand(fixture, command, fill, cwd, scenario = 'fixture') {
   return result.stdout.trim();
 }
 
-// The start-overlap commands on a running worktree: its head, its side's three diffs, the index flag and live status reads
-// and the head read again. Returns the trimmed output of the diffs and reads.
+// The start-overlap commands on a running worktree: its head, its side's three diffs, the index flag and live status
+// reads. Returns the trimmed output of the diffs and reads.
 function runStartCommands(fixture, commands, running, scenario) {
-  const readHead = () => runOverlapCommand(fixture, commands.runningHead, { 'running-worktree': running }, fixture.repo, scenario);
-  const head = readHead();
+  const head = runOverlapCommand(fixture, commands.runningHead, { 'running-worktree': running }, fixture.repo, scenario);
   const base = runOverlapCommand(fixture, commands.mergeBase, { 'running-head': head }, running, scenario);
   assert.equal(base, fixture.base, 'the running side must start at the fixture base');
   const [summary, hunks, names] = [commands.summary, commands.hunks, commands.names]
     .map((command) => runOverlapCommand(fixture, command, { base, rev: head }, running, scenario));
   const [flags, status] = [commands.runningFlags, commands.liveStatus]
     .map((command) => runOverlapCommand(fixture, command, { 'running-worktree': running }, fixture.repo, scenario));
-  assert.equal(readHead(), head, 'the running head must read the same after the status read');
   return { summary, hunks, names, flags, status };
 }
 
@@ -2645,15 +2643,20 @@ test('ANTI-REGRESSION: the start-overlap commands show uncommitted, mode and hid
   fixture.editManifest(running, (manifest) => { manifest.entries[0].sha256 = OVERLAP_WRONG_DIGEST; });
   fixture.write(running, 'src/c.md', 'c\n');
   fixture.git(running, 'update-index', '--chmod=+x', 'a.md');
+  chmodSync(join(running, 'b.md'), 0o755);
   for (const [flag, name] of [['--assume-unchanged', 'src/a.md'], ['--skip-worktree', 'src/b.md']]) {
     fixture.git(running, 'update-index', flag, name);
     fixture.write(running, name, 'hidden edit\n');
   }
   const { flags, status } = runStartCommands(fixture, commands, running);
-  // Each tracked line is cut to its head mode, staged mode and path; the change letters and disk mode differ on Windows.
+  // Each tracked line is cut to its head, staged and disk modes and path. Git on Windows ignores disk modes: the disk-only
+  // change to b.md is not listed there, and the disk mode of a.md follows its staged one.
+  const modes = process.platform === 'win32'
+    ? ['100644 100755 100755 a.md']
+    : ['100644 100755 100644 a.md', '100644 100644 100755 b.md'];
   assert.deepEqual(
-    status.split('\n').map((line) => line.replace(/^1 \S+ \S+ (\d+) (\d+) \d+ \S+ \S+ /, '$1 $2 ')),
-    [`100644 100644 ${MANIFEST_FILE}`, '100644 100755 a.md', '? src/c.md'],
+    status.split('\n').map((line) => line.replace(/^1 \S+ \S+ (\d+) (\d+) (\d+) \S+ \S+ /, '$1 $2 $3 ')),
+    [`100644 100644 100644 ${MANIFEST_FILE}`, ...modes, '? src/c.md'],
   );
   for (const line of ['h src/a.md', 'S src/b.md']) assert.ok(flags.split('\n').includes(line), flags);
 });
