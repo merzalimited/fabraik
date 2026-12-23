@@ -1424,7 +1424,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "35231349b8b6144f9872ddd0f6f09e3585778b162ddc289674b3161eb89bf6d4",
+      "sha256": "a17e5d4e7ff207609cf1eec6f75ef9ad9bd5f8212f84229cba734eba4ddf1472",
       "executable": true
     },
     {
@@ -1681,7 +1681,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "6bf6801258d3d55db992454c7aebba778a88c5e9be95b76e718fdc9ca6560f53"
+      "sha256": "afc8ffbba978e09d6a7c2004485e23757d7ffdf5b0b900479ccff8dbd5f08f2c"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1757,7 +1757,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "3697b73ec0b466eb42b57097df6000d3bf5d20016f0a67b1cc36cbf491d3bd7c"
+      "sha256": "af3a77f9bb4959d8032d9e266dec1159f98ea01a06731a11037df974f0ef0af3"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",

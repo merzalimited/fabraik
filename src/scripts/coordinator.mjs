@@ -4,6 +4,7 @@
 //   node scripts/coordinator.mjs open --login <GitHub login> [--runtime <claude|codex|antigravity>]
 //   node scripts/coordinator.mjs open --runtime <claude|codex|antigravity>
 //   node scripts/coordinator.mjs check-enrollment --project <name>
+//   node scripts/coordinator.mjs check-worker --project <name> --machine <machine> --home <absolute Home folder on that machine>
 //   node scripts/coordinator.mjs cards [--project <name>] --login <GitHub login>
 //   node scripts/coordinator.mjs unfinished [--project <name>] --login <GitHub login>
 //   node scripts/coordinator.mjs start [--project <name>] <card> --login <GitHub login> [--runtime <claude|codex>] [--model <model> --effort <effort>]
@@ -18,6 +19,8 @@
 //   node scripts/coordinator.mjs sweep [--project <name>]
 //
 // `check-enrollment` reports prerequisites for a listed project in the home's integration checkout.
+// `check-worker`, run from the same checkout on Linux or macOS, prints one JSON line saying whether a connected machine is ready
+// for Claude Code jobs of a coordinated project: exit 0 ready, or 1 with the first check that failed. It only reads.
 // The other `--project <name>` commands select an enrolled project from that checkout.
 // `cards`, `unfinished` and `start` use that project's board under the home's own Coordinator. `start` refuses while the project's
 // own space runs a Coordinator, and refuses a Codex job. `sweep` checks the clone before reading its GitHub delivery evidence.
@@ -68,7 +71,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { configuredTracker } from './lib/board.mjs';
 import { classifyCard, runCommand } from './lib/closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath, MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
@@ -78,17 +81,18 @@ import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { proveCodexRecord } from './lib/process-inspection.mjs';
-import { checkEnrollment, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, pinCodexExecutable, queryCodexPackage, readMiseCodex, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
+import { checkEnrollment, checkWorker, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, pinCodexExecutable, queryCodexPackage, readMiseCodex, readReviewedHome, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { observeCodexBinding, readLiveCodexBinding } from './lib/herdr-binding.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
 import { leadFilePath, readCap } from './lib/settings-state.mjs';
 import { COORDINATOR_RUNTIMES, EFFORT_LEVELS, LOCAL_HERDR_TERMINAL, MODEL_NAME, readJobChoice, RUNTIMES } from './lib/runtimes.mjs';
 import { repositoryRoot } from './pre-approved-run.mjs';
 
-const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [--runtime <claude|codex|antigravity>] | open --runtime <claude|codex|antigravity> | check-enrollment --project <name> | cards [--project <name>] --login <GitHub login> | unfinished [--project <name>] --login <GitHub login> | start [--project <name>] <card> --login <GitHub login> [--runtime <claude|codex>] [--model <model> --effort <effort>] | follow-main [--project <name>] <local-oid> <fetched-oid> (0 advanced/current, 1 unavailable/unauthorized, 2 invalid usage, 7 verified hold) | bind-job | forward [--project <name>] [--retry] | forward-watch [--project <name>] --coordinator <address> --space <space id> | launch --runtime <claude|antigravity> --login <GitHub login> --model <model> --effort <effort> | launch --runtime codex --login <GitHub login> | launch-job [NAME=value...] <program> [argument...] | sweep [--project <name>] | wake';
+const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [--runtime <claude|codex|antigravity>] | open --runtime <claude|codex|antigravity> | check-enrollment --project <name> | check-worker --project <name> --machine <machine> --home <absolute Home folder on that machine> | cards [--project <name>] --login <GitHub login> | unfinished [--project <name>] --login <GitHub login> | start [--project <name>] <card> --login <GitHub login> [--runtime <claude|codex>] [--model <model> --effort <effort>] | follow-main [--project <name>] <local-oid> <fetched-oid> (0 advanced/current, 1 unavailable/unauthorized, 2 invalid usage, 7 verified hold) | bind-job | forward [--project <name>] [--retry] | forward-watch [--project <name>] --coordinator <address> --space <space id> | launch --runtime <claude|antigravity> --login <GitHub login> --model <model> --effort <effort> | launch --runtime codex --login <GitHub login> | launch-job [NAME=value...] <program> [argument...] | sweep [--project <name>] | wake';
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const CARD = /^[1-9]\d*$/;
 const SPACE = /^[A-Za-z0-9_-]+$/;
+const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // The subcommands a home runs for an enrolled project, which take `--project <name>` straight after the subcommand.
 const PROJECT_COMMANDS = ['start', 'cards', 'unfinished', 'forward', 'forward-watch', 'follow-main', 'sweep'];
 const CODEX_HOOK_CONFIG = '.codex/hooks.json';
@@ -293,14 +297,25 @@ function herdrLines(args) {
   };
 }
 
+// A folder below / on a Linux or macOS machine, written as Git prints it: absolute, normalized and with no trailing slash.
+const isWorkerHome = (path) => posix.isAbsolute(path) && posix.normalize(path) === path && !path.endsWith('/') && !/\p{Cc}/u.test(path);
+
 // The command, its operands and the enrolled project it names, or undefined for any other shape.
-/** @returns {{ command: 'check-enrollment', project: string } | (NonNullable<ReturnType<typeof parseOperands>> & { project?: string }) | undefined} */
+/** @returns {{ command: 'check-enrollment', project: string } | { command: 'check-worker', project: string, machine: string, workerHome: string } | (NonNullable<ReturnType<typeof parseOperands>> & { project?: string }) | undefined} */
 function parse(args) {
   const [command, ...words] = args;
   if (command === 'check-enrollment') {
     const [flag, project] = words;
     if (words.length === 2 && flag === '--project' && checkableProjectName(project)) {
       return { command, project };
+    }
+    return undefined;
+  }
+  if (command === 'check-worker') {
+    const [projectFlag, project, machineFlag, machine, homeFlag, workerHome] = words;
+    if (words.length === 6 && projectFlag === '--project' && checkableProjectName(project) && machineFlag === '--machine' && MACHINE.test(machine)
+      && homeFlag === '--home' && isWorkerHome(workerHome)) {
+      return { command, project, machine, workerHome };
     }
     return undefined;
   }
@@ -358,18 +373,21 @@ function parseOperands(command, rest) {
   return undefined;
 }
 
-function enrollmentProject(name) {
-  let home;
-  let git;
+// The Home integration root this process runs in, with a `git` runner carrying `variables`, or a throw naming `command`.
+/** @param {string} command @param {NodeJS.ProcessEnv} [variables] */
+function homeRoot(command, variables) {
   try {
-    git = defaultRunner(gitExecutable(), 'git.exe', { env: gitEnvironment(5_000) });
-    home = longRealpath(process.cwd());
+    const git = defaultRunner(gitExecutable(), 'git.exe', { env: { ...gitEnvironment(5_000), ...variables } });
+    const home = longRealpath(process.cwd());
     if (![repositoryRoot(git), workingHome(git)].every((path) => sameFolder(home, longRealpath(path), process.platform))) throw new Error();
+    return { home, git };
   } catch {
-    throw new Error('Run check-enrollment from the Home integration root.');
+    throw new Error(`Run ${command} from the Home integration root.`);
   }
-  return readEnrollmentProject({ home, name, git });
 }
+
+// Only `gh api` takes --hostname; the origin lookup names github.com in the origin it is given.
+const githubGh = (args) => runGh(args[0] === 'api' ? [...args, '--hostname', 'github.com'] : args, { ...process.env, GH_PROMPT_DISABLED: '1' });
 
 async function main(args) {
   const options = parse(args);
@@ -379,10 +397,13 @@ async function main(args) {
   }
   const print = (line) => console.log(line);
   if (options.command === 'check-enrollment') {
-    return checkEnrollment({ readProject: () => enrollmentProject(options.project), print,
-      // Only `gh api` takes --hostname; the origin lookup names github.com in the origin it is given.
-      gh: (args) => runGh(args[0] === 'api' ? [...args, '--hostname', 'github.com'] : args, { ...process.env, GH_PROMPT_DISABLED: '1' }),
+    return checkEnrollment({ readProject: () => readEnrollmentProject({ ...homeRoot('check-enrollment'), name: options.project }), print, gh: githubGh,
       herdrApp: herdrCommand('herdr-app', 5_000), hc: herdrCommand('hc', 5_000) });
+  }
+  if (options.command === 'check-worker') {
+    const { project, machine, workerHome } = options;
+    return checkWorker({ project, machine, workerHome, print, gh: githubGh, platform: process.platform, hc: (args) => runCommand('hc', args),
+      readHome: () => readReviewedHome({ ...homeRoot('check-worker', { GIT_NO_REPLACE_OBJECTS: '1' }), workerHome }) });
   }
   let jobChoice;
   if (options.command === 'start' && options.choice) {

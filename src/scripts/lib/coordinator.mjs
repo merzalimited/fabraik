@@ -20,8 +20,8 @@ import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
-import { deliveryOriginSlug, homeJobOf, launchableEntryAt, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
-import { ghExec } from './gh-exec.mjs';
+import { deliveryOriginSlug, homeJobOf, launchableEntryAt, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
+import { ghExec, readGitHubLogin } from './gh-exec.mjs';
 import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
 import { DELIVERY_PROCESS_EXITED, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
@@ -34,7 +34,7 @@ import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRep
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readyOnBoard } from './pre-approved-run.mjs';
-import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
+import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
 import { cardRef } from './tracker.mjs';
 import { checkoutAtVersion, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
@@ -359,13 +359,12 @@ export async function listCards({ print, ...tracker }) {
   return 0;
 }
 
-// The Home's own fetched main decides Herdr and the runtimes for every project it coordinates.
-/** @param {ReturnType<typeof import('./home-project.mjs').readEnrollmentProject>} project */
-function checkMainHerdrSetting(project) {
-  const { herdr, runtimes } = project.readPolicy();
-  if (!herdr) throw new Error("The herdr setting is false or absent on the Home's fetched main.");
+// The Home's own settings decide Herdr and the runtimes for every project it coordinates. `source` names where they were read.
+/** @param {{ herdr: boolean, runtimes: readonly string[] }} settings @param {string} source */
+function checkMainHerdrSetting({ herdr, runtimes }, source) {
+  if (!herdr) throw new Error(`The herdr setting is false or absent on ${source}.`);
   if (!runtimes.includes('claude')) {
-    throw new Error(`The runtimes setting on the Home's fetched main lists ${runtimes.join(', ')}. Home requires Claude Code.`);
+    throw new Error(`The runtimes setting on ${source} lists ${runtimes.join(', ')}. Home requires Claude Code.`);
   }
 }
 
@@ -485,7 +484,7 @@ export async function checkEnrollment({ readProject, gh, herdrApp, hc, print }) 
       timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 });
     if (probe.status !== 0 || !/\b\d+\.\d+\.\d+\b/.test(probe.stdout)) throw new Error('Could not read a version from claude --version.');
   });
-  check('Main Herdr setting', () => checkMainHerdrSetting(listed()));
+  check('Main Herdr setting', () => checkMainHerdrSetting(listed().readPolicy(), "the Home's fetched main"));
   check('Board schema', () => checkEnrollmentBoard(listed(), gh));
   let ignoredEntry = false;
   check('Card kinds', () => {
@@ -502,6 +501,151 @@ export async function checkEnrollment({ readProject, gh, herdrApp, hc, print }) 
   if (project) await enrollmentWarnings({ root: project.root, herdrApp, hc, print });
   else print('WARN Herdr warnings unavailable without a verified Home list entry.');
   return failed ? 1 : 0;
+}
+
+// What the reviewed commit of the Home at `home` says of a worker whose Home is at `workerHome`: the `commit`, its coordinated
+// `projects` with their worker paths, and its `settings`. Worker paths are compared as text, since this machine cannot resolve them.
+/** @param {{ git: (args: string[]) => string, home: string, workerHome: string }} options */
+export function readReviewedHome({ git, home, workerHome }) {
+  const commit = selectWorkflowVersion({ cwd: home });
+  const settings = treeEntry(git, commit, SETTINGS_PATH);
+  if (settings && !['100644', '100755'].includes(settings.mode)) throw new Error(`${commit}:${SETTINGS_PATH}: the settings are not a regular file`);
+  return {
+    commit,
+    projects: committedCoordinatedProjects(git, commit, workerHome, (path) => path),
+    settings: readSettingsHeader(settings && git(['cat-file', 'blob', settings.object]), SETTINGS_PATH),
+  };
+}
+
+/** @typedef {(args: string[]) => { status?: number | null, stdout?: string }} FinishedHerdrCommand */
+
+// The JSON one finished `hc` run printed. A parse error quotes its input, so the refusal is fixed text.
+/** @param {FinishedHerdrCommand} hc @param {string[]} args @param {string} what */
+function hcReply(hc, args, what) {
+  const { status, stdout } = hc(args);
+  if (status !== 0) throw new Error(`hc could not ${what}.`);
+  try {
+    return JSON.parse(/** @type {string} */ (stdout));
+  } catch {
+    throw new Error(`hc gave no JSON reply when asked to ${what}.`);
+  }
+}
+
+// Runs one read on `machine` and returns what it printed: `stdout` as text, and `stderr` as the base64 hc sent, which only tells
+// whether there was any. No refusal carries the worker's text.
+/** @param {FinishedHerdrCommand} hc @param {string} machine */
+const workerReader = (hc, machine) => (/** @type {string[]} */ words) => {
+  const tool = words[0];
+  const reply = hcReply(hc, ['exec', '--on', machine, '--json', '--timeout', '30', '--', ...words], `run ${tool} on the worker`);
+  if (reply?.timed_out !== false) throw new Error(`The worker's ${tool} command timed out.`);
+  if (reply.signal !== null) throw new Error(`A signal ended the worker's ${tool} command.`);
+  if (reply.code !== 0) throw new Error(`The worker's ${tool} command failed${Number.isInteger(reply.code) ? ` with exit code ${reply.code}` : ''}.`);
+  if (reply.truncated !== false) throw new Error(`The output of the worker's ${tool} command was cut short.`);
+  const stdout = Buffer.from(String(reply.stdout), 'base64');
+  // Decoding skips characters that are not base64, so only the same text encoded again proves it whole.
+  if (stdout.toString('base64') !== reply.stdout) throw new Error(`The output of the worker's ${tool} command is not valid base64.`);
+  return { stdout: stdout.toString('utf8'), stderr: reply.stderr };
+};
+
+// The tools a worker needs, each with the lowest version it may have where one is set.
+/** @type {[string, number[]?][]} */
+const WORKER_TOOLS = [['git', [2, 45, 0]], ['node', [26, 13, 1]], ['gh'], ['claude']];
+
+/** @param {ReturnType<typeof workerReader>} read @param {string} tool @param {number[]} [floor] */
+function checkWorkerTool(read, tool, floor) {
+  const version = /(\d+)\.(\d+)\.(\d+)/.exec(read([tool, '--version']).stdout)?.slice(1).map(Number);
+  if (!version) throw new Error(`Could not read a version from ${tool} --version on the worker.`);
+  if (!floor) return;
+  const differs = version.findIndex((part, index) => part !== floor[index]);
+  if (differs !== -1 && version[differs] < floor[differs]) {
+    throw new Error(`The worker has ${tool} ${version.join('.')}; it needs ${floor.join('.')} or later.`);
+  }
+}
+
+// Proves `folder` is the top of a clone with its own .git folder, and returns the lines Git printed for the further `names`.
+/** @param {(folder: string, args: string[]) => { stdout: string }} gitIn @param {string} folder @param {string[]} [names] */
+function checkWorkerClone(gitIn, folder, names = []) {
+  const [top, gitDir, common, ...rest] = gitIn(folder, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir', ...names])
+    .stdout.split('\n');
+  if (top !== folder) throw new Error(`${folder} on the worker is not the real top folder of a clone.`);
+  if (gitDir !== `${folder}/.git`) throw new Error(`${folder} on the worker does not use its own .git folder.`);
+  if (common !== `${folder}/.git`) throw new Error(`${folder} on the worker shares another repository's Git folder.`);
+  return rest;
+}
+
+const sameGitHubName = (name, other) => name.toLowerCase() === other.toLowerCase();
+
+// Whether `machine`, whose Home is at `workerHome`, can take a Claude Code job of `project`. It prints one JSON line and returns 0
+// when ready, else 1 with the first `check` that failed and its `cause`, which never holds the worker's text. `readHome` gives
+// readReviewedHome's result, and `gh` reads GitHub on this machine. Everything it runs on the worker is a read.
+/** @param {{ readHome: () => ReturnType<typeof readReviewedHome>, project: string, machine: string, workerHome: string, hc: FinishedHerdrCommand,
+ *   gh: (args: string[]) => string, print: (line: string) => void, platform: NodeJS.Platform }} options */
+export function checkWorker({ readHome, project, machine, workerHome, hc, gh, print, platform }) {
+  const subject = { machine, project, runtime: 'claude' };
+  const read = workerReader(hc, machine);
+  const gitIn = (folder, args) => read(['git', '-C', folder, '--no-lazy-fetch', '--no-optional-locks', ...args]);
+  let check = 'home';
+  try {
+    if (platform === 'win32') throw new Error('check-worker does not run on Windows.');
+    const { commit, projects, settings } = readHome();
+
+    check = 'entry';
+    const entry = projects.find(({ name }) => name === project);
+    if (!entry) throw new Error('The reviewed project list does not mark this project "coordinated": true.');
+    if (entry.repositoryId === undefined) throw new Error('The project\'s entry records no repositoryId.');
+    if (!portableProjectName(project)) throw new Error('The project\'s name cannot be a folder name on every machine.');
+    const clone = `${workerHome}/projects/${project}`;
+    if (entry.path !== clone) throw new Error(`The project's entry does not place its clone at ${clone}; record its path as projects/${project}.`);
+
+    check = 'settings';
+    checkMainHerdrSetting(settings, "the Home's reviewed commit");
+
+    check = 'machine';
+    const machines = hcReply(hc, ['machine', 'ls', '--json'], 'list its machines')?.machines;
+    if (!Array.isArray(machines)) throw new Error('hc gave no list of machines.');
+    const named = machines.filter((row) => row?.name === machine);
+    if (named.length !== 1) throw new Error(`hc lists ${named.length} machines named ${machine}; exactly one is needed.`);
+    if (named[0].state !== 'connected') throw new Error(`hc does not show ${machine} as connected.`);
+
+    for (const [tool, floor] of WORKER_TOOLS) {
+      check = tool;
+      checkWorkerTool(read, tool, floor);
+    }
+
+    check = 'checkout';
+    const [head, branch] = checkWorkerClone(gitIn, workerHome, ['HEAD^{commit}', '--symbolic-full-name', 'HEAD']);
+    if (head !== commit) throw new Error(`The worker's Home is not at the reviewed commit ${commit}.`);
+    if (branch !== 'refs/heads/main') throw new Error("The worker's Home is not on its main branch.");
+
+    check = 'clean';
+    const status = gitIn(workerHome, ['status', '--porcelain', '-z', '--untracked-files=normal']);
+    if (status.stdout !== '') throw new Error("The worker's Home has changes.");
+    if (status.stderr !== '') throw new Error("The worker's Home could not be read completely.");
+
+    check = 'clone';
+    checkWorkerClone(gitIn, clone);
+
+    check = 'repository';
+    const git = (args) => gitIn(clone, args).stdout;
+    const origin = readOrigin({ git });
+    if (!sameGitHubName(deliveryOriginSlug(origin), entry.repository)) throw new Error(`The worker's clone has another origin than ${entry.repository}.`);
+    const repository = originRepository({ git, exec: gh, origin });
+    if (!sameGitHubName(repository.nameWithOwner, entry.repository)) throw new Error(`GitHub gives the clone's origin another name than ${entry.repository}.`);
+    if (repository.id !== entry.repositoryId) throw new Error("GitHub gives the clone's origin another ID than the entry's repositoryId.");
+
+    check = 'account';
+    const localLogin = readGitHubLogin(gh);
+    if (localLogin === null) throw new Error('The GitHub account signed in on this machine could not be read.');
+    const workerLogin = readGitHubLogin((args) => read(['gh', ...args, '--hostname', 'github.com']).stdout);
+    if (workerLogin === null) throw new Error('The GitHub account signed in on the worker could not be read.');
+    if (!sameGitHubName(workerLogin, localLogin)) throw new Error('The worker is signed in to another GitHub account than this machine.');
+
+    print(JSON.stringify({ ...subject, ready: true, commit }));
+    return 0;
+  } catch (error) {
+    print(JSON.stringify({ ...subject, ready: false, check, cause: diagnosticDetail(reasonOf(error)) }));
+    return 1;
+  }
 }
 
 // A Coordinator can keep its native tab in another space. Its exact running record supplies the launch root.
@@ -3469,8 +3613,9 @@ function treeEntry(git, commit, path) {
 
 // The coordinated projects of the home list committed at `commit`, `[]` only where Git lists no `.agents` or no list in
 // it. `.agents` must be a folder and the list a regular file that passes the home list's whole validation. A
-// `projects/<name>` path resolves under the home at `home`.
-export function committedCoordinatedProjects(git, commit, home) {
+// `projects/<name>` path resolves under the home at `home`, and `realPathOf` is projectsFromListBytes' own.
+/** @param {(args: string[]) => string} git @param {string} commit @param {string} home @param {(path: string) => string} [realPathOf] */
+export function committedCoordinatedProjects(git, commit, home, realPathOf) {
   const refuse = (cause) => new Error(`${commit}:${HOME_PROJECT_LIST}: ${cause}`);
   const agents = treeEntry(git, commit, '.agents');
   if (agents === undefined) return [];
@@ -3478,7 +3623,7 @@ export function committedCoordinatedProjects(git, commit, home) {
   const list = treeEntry(git, commit, HOME_PROJECT_LIST);
   if (list === undefined) return [];
   if (!['100644', '100755'].includes(list.mode) || list.type !== 'blob') throw refuse('the list is not a regular file');
-  return projectsFromListBytes(git(['cat-file', 'blob', list.object]), refuse, home).filter((entry) => entry.coordinated === true);
+  return projectsFromListBytes(git(['cat-file', 'blob', list.object]), refuse, home, realPathOf).filter((entry) => entry.coordinated === true);
 }
 
 // The fields of a coordinated home list entry that place and identify its project, as checkEntry in home-project.mjs
