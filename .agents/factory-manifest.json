@@ -1609,7 +1609,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "1e5619346c8c87c80e78da9ea82850c51e8f7f2acfc366e1c3b4a29917dc008c"
+      "sha256": "ed8b8f8010d7338e3b10e6768c9921174e756a06dcec744515fcbc601254a075"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1741,7 +1741,7 @@
     },
     {
       "path": "scripts/lib/herdr-binding.mjs",
-      "sha256": "b6cc327068ca7132a489b35b50db3494045f19a930eb81caa51152eb1a27d3bb"
+      "sha256": "b81b56039a0842f4858153537721897979eb08449bff2e5ac7a67f797af6d123"
     },
     {
       "path": "scripts/lib/herdr-checkout.mjs",
