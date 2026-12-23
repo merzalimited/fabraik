@@ -79,7 +79,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/update-local-main.md",
-      "sha256": "0dd7e3d3e9614458d18d53e56e8e51122f1972e931eb848aef2d9998996d13a1"
+      "sha256": "71d46504717a552d6e33158cce0be58d45d4da3f56281dfe87652b9671c29d83"
     },
     {
       "path": ".agents/skills/codebase-design/DEEPENING.md",
@@ -427,7 +427,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "6ab037c57b06a1e68f7fa6992f11d569d6be8b3a0a7176165734af60934be3e3"
+      "sha256": "5320fb6d5c2b0435d5a3fc2a3507baaefd5fa617a1b045569f8808ba1fb71bc3"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -759,7 +759,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/update-local-main.md",
-      "sha256": "0dd7e3d3e9614458d18d53e56e8e51122f1972e931eb848aef2d9998996d13a1"
+      "sha256": "71d46504717a552d6e33158cce0be58d45d4da3f56281dfe87652b9671c29d83"
     },
     {
       "path": ".claude/skills/codebase-design/DEEPENING.md",
@@ -1107,7 +1107,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "6ab037c57b06a1e68f7fa6992f11d569d6be8b3a0a7176165734af60934be3e3"
+      "sha256": "5320fb6d5c2b0435d5a3fc2a3507baaefd5fa617a1b045569f8808ba1fb71bc3"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",

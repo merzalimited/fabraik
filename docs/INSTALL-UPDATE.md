@@ -117,6 +117,10 @@ Use this procedure when the update replaces or removes an installed `scripts/lib
 its steps 1, 3 and 4 when step 5 of [Run the update](#run-the-update) sends you here.
 Turning the Herdr add-on off removes that file.
 
+For a Home, do steps 1 to 4 for the Home and for each project its `home-projects.json` list marks
+`"coordinated": true`. Those projects' jobs run the Home's workflow, but each is listed in its own project's space, and
+a project's delivery records belong to that project.
+
 1. Pause the repository's Herdr coordinators from starting jobs and keep starts paused through the update.
    If you cross the Linux cap lock migration, follow the
    [machine-wide cap drain](releases/v0.15.3.md#compatibility-and-limits) as well.
