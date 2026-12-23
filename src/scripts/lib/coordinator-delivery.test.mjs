@@ -2984,9 +2984,10 @@ test('ANTI-REGRESSION: 25 a version 1 Codex delivery carrying a workflow claim i
 });
 
 // new behaviour. Oracle: card #25's rule that a pinned job whose shared contracts changed reserves and submits nothing, held
-// also where the change lands while the job waits: for the delivery lane, or for GitHub's required checks.
-// Recurring cost: three real Git repositories with a snapshot, four in-process jobs on the real lane and two in-process queue
-// commands, no network.
+// also where the change lands while the job waits: for the delivery lane, or for GitHub's required checks. Such a job is not
+// told its delivery is ready either, where the change lands while its readiness check waits for the reservation read.
+// Recurring cost: three real Git repositories with a snapshot, four in-process jobs on the real lane, two in-process
+// readiness checks and two in-process queue commands, no network.
 test('ANTI-REGRESSION: 25 a contract that changes while a pinned job waits stops its reservation and its queue submission', async (t) => {
   if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
   const CONTRACTS = { codex: 'scripts/lib/process-inspection.mjs', claude: 'scripts/lib/workflow-pin.mjs' };
@@ -3019,6 +3020,23 @@ test('ANTI-REGRESSION: 25 a contract that changes while a pinned job waits stops
     }
   };
 
+  // The contract of a pinned job of `runtime` changes during its readiness check's lease read, which then finds a reservation.
+  const readiness = async (runtime, card) => {
+    const contract = join(world.repository, CONTRACTS[runtime]);
+    const intact = readFileSync(contract);
+    const job = world.job(card, { codex: runtime === 'codex' });
+    const readDeliveryLease = async () => {
+      writeFileSync(contract, Buffer.concat([intact, Buffer.from('// moved on\n')]));
+      return {};
+    };
+    try {
+      const status = await job.go(READY, { ...world.pinned(job), readDeliveryLease }).result;
+      return { status, namesTheDrift: namesTheDrift(job.output.join('\n'), CONTRACTS[runtime]), saysReady: job.output.includes('Delivery ready.') };
+    } finally {
+      writeFileSync(contract, intact);
+    }
+  };
+
   const submission = async (runtime) => {
     const { command, unexpectedCalls, checks, repository } = queueDeliveryWorld(t, runtime === 'codex' ? { pinnedCodex: true } : { claude: true });
     // The world writes the reply out at the job's required-checks read, and that is when the contract changes.
@@ -3034,14 +3052,19 @@ test('ANTI-REGRESSION: 25 a contract that changes while a pinned job waits stops
 
   const unreserved = { status: 1, namesTheDrift: true, reserved: false };
   const unsubmitted = { status: 1, namesTheDrift: true, queue: ['read'] };
+  const unready = { status: 1, namesTheDrift: true, saysReady: false };
   assert.deepEqual({
     'a Codex reservation': await reservation('codex', 17),
     'a Claude Code reservation': await reservation('claude', 19),
+    'a Codex readiness check': await readiness('codex', 21),
+    'a Claude Code readiness check': await readiness('claude', 22),
     'a Codex submission': await submission('codex'),
     'a Claude Code submission': await submission('claude'),
   }, {
     'a Codex reservation': unreserved,
     'a Claude Code reservation': unreserved,
+    'a Codex readiness check': unready,
+    'a Claude Code readiness check': unready,
     'a Codex submission': unsubmitted,
     'a Claude Code submission': unsubmitted,
   });

@@ -3116,16 +3116,18 @@ const jobRecord = (root, runtime) => ({
 });
 
 // Runs the snapshot's merge watch with `args` in the job worktree over the scenario in `dir`, with the Codex thread `thread`
-// where one is given. With `terminal` the run is in a Herdr terminal whose record is that runtime's job record, or cannot be
-// read; a stand-in `hc` first on the PATH answers for it. Without one the run names no terminal.
-/** @typedef {{ thread?: string, terminal?: 'codex' | 'claude' | 'unreadable' }} PinnedJob */
+// where one is given. With `terminal` the run is in a Herdr terminal whose record is that runtime's job record, is `bare`,
+// naming no runtime, or cannot be read; a stand-in `hc` first on the PATH answers for it. Without one the run names no terminal.
+/** @typedef {{ thread?: string, terminal?: 'codex' | 'claude' | 'bare' | 'unreadable' }} PinnedJob */
 /** @param {{ root: string, worktree: string }} pin @param {string} dir @param {string[]} args @param {PinnedJob} [job] */
 const pinnedRun = (pin, dir, args, { thread = '', terminal } = {}) => {
   const bin = join(dir, 'bin');
   if (terminal) {
     const record = join(dir, 'terminal.json');
     mkdirSync(bin);
-    if (terminal !== 'unreadable') writeFileSync(record, JSON.stringify(jobRecord(pin.root, terminal)));
+    if (terminal !== 'unreadable') {
+      writeFileSync(record, JSON.stringify(terminal === 'bare' ? { ...jobRecord(pin.root, 'codex'), argv: ['/opt/codex'], labels: {} } : jobRecord(pin.root, terminal)));
+    }
     writeFileSync(join(bin, 'hc'), `#!/bin/sh\n[ "$*" = 'get ${PINNED_TERMINAL} --json' ] || exit 9\nexec cat '${record}'\n`, { mode: 0o755 });
   }
   return spawnSync(process.execPath, [join(pin.root, 'scripts/merge-watch.mjs'), ...args], {
@@ -3266,9 +3268,9 @@ test('ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job rea
 });
 
 // new behaviour. Oracle: card #25's rule that each job is held to its own runtime's shared contracts, the runtime being the one
-// Herdr records for its terminal: an inherited or missing CODEX_THREAD_ID changes no answer, and where that variable is set
-// and the record cannot be read, nothing runs.
-// Recurring cost: one Git repository with a worktree and a snapshot, and five Node starts.
+// Herdr records for its terminal: an inherited or missing CODEX_THREAD_ID changes no answer, and where the record does not
+// show the runtime, because it cannot be read or names none, nothing but the cleanup runs.
+// Recurring cost: one Git repository with a worktree and a snapshot, and seven Node starts.
 test("ANTI-REGRESSION: 25 the installed merge watch takes a job's runtime from Herdr's record, not from CODEX_THREAD_ID", {
   skip: withoutClaude || withoutHerdr || withoutStandInHc,
 }, (t) => {
@@ -3277,16 +3279,20 @@ test("ANTI-REGRESSION: 25 the installed merge watch takes a job's runtime from H
   const claude = { thread: CODEX_THREAD, terminal: 'claude' };
   assert.deepEqual({
     "a Claude Code job's draft wait, only its hooks changed": pinnedEntry(pin, DRAFT, { ...claude, path: CLAUDE_SETTINGS }),
-    "a Claude Code job's arming, only its hooks changed": pinnedEntry(pin, ARM, { ...claude, path: CLAUDE_SETTINGS }),
+    "a Claude Code job's arming, nothing changed": pinnedEntry(pin, ARM, claude),
     "a Claude Code job's queue withdrawal": pinnedEntry(pin, WITHDRAW, { ...claude, path: SHARED_PIN }),
     "a Codex job's draft wait without its thread, only the Codex hooks changed": pinnedEntry(pin, DRAFT, { terminal: 'codex', path: CODEX_HOOKS }),
     'a thread with an unreadable record, nothing changed': pinnedEntry(pin, DRAFT, { thread: CODEX_THREAD, terminal: 'unreadable' }),
+    'an unreadable record without a thread, only the Codex hooks changed': pinnedEntry(pin, DRAFT, { terminal: 'unreadable', path: CODEX_HOOKS }),
+    'a record that names no runtime, only the Codex hooks changed': pinnedEntry(pin, DRAFT, { thread: CODEX_THREAD, terminal: 'bare', path: CODEX_HOOKS }),
   }, {
     "a Claude Code job's draft wait, only its hooks changed": REFUSED_AT_ENTRY,
-    "a Claude Code job's arming, only its hooks changed": REFUSED_AT_ENTRY,
+    "a Claude Code job's arming, nothing changed": { status: 1, refusedAtEntry: false, namesTheDrift: false, endsInDelivery: true, ghCalls: [] },
     "a Claude Code job's queue withdrawal": REFUSED_AT_ENTRY,
     "a Codex job's draft wait without its thread, only the Codex hooks changed": REFUSED_AT_ENTRY,
     'a thread with an unreadable record, nothing changed': { ...REFUSED_AT_ENTRY, namesTheDrift: false },
+    'an unreadable record without a thread, only the Codex hooks changed': { ...REFUSED_AT_ENTRY, namesTheDrift: false },
+    'a record that names no runtime, only the Codex hooks changed': { ...REFUSED_AT_ENTRY, namesTheDrift: false },
   });
 });
 
