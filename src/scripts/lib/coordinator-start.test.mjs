@@ -845,6 +845,39 @@ test('ANTI-REGRESSION: on macOS a version-named Claude Code Coordinator cannot r
   assert.deepEqual(job.calls.filter(([kind]) => ['kill', 'run', 'rm', 'label', 'send'].includes(kind)), []);
 });
 
+// new behaviour: on macOS the process name is the version, so three signals must agree that it is Claude Code: Herdr's status
+// app, the process's own first argument and the name's shape. A start that lacks one, or finds a second Coordinator or another
+// parent, launches nothing.
+test("on macOS a version-named Claude Code Coordinator starts a fresh job only as the sole Coordinator with Claude Code's status and first argument", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const spaces = () => [space('spproject1', 'fabraik', [['tb1', '1']], null, root)];
+  const refusals = /** @type {[string, (job: ReturnType<typeof jobFixture>) => void, Record<string, unknown>][]} */ ([
+    ['the status app is codex', (job) => { job.details.t0.status = { app: 'codex', state: 'done' }; }, { platform: 'darwin' }],
+    ['the first argument is node', (job) => { job.details.t0.foreground.argv = ['/usr/local/bin/node', '--permission-mode', 'auto']; }, { platform: 'darwin' }],
+    ['the name is node', (job) => { job.details.t0.foreground.name = 'node'; }, { platform: 'darwin' }],
+    ['the platform is not macOS', () => {}, {}],
+    ['a second Coordinator runs', (job) => {
+      job.coordinatorAddresses.push('t8');
+      job.details.t8 = { ...job.details.t0, address: 't8' };
+    }, { platform: 'darwin' }],
+    ['the parent is not the Coordinator', () => {}, { platform: 'darwin', parent: 't9' }],
+  ]);
+  for (const [label, edit, options] of refusals) {
+    const job = jobFixture({ root, spaces: spaces(), pages: READY_BOARD() });
+    job.details.t0 = { ...job.details.t0, ...structuredClone(MAC_CLAUDE) };
+    edit(job);
+    assert.notEqual(await job.start(5, options), 0, `${label}: ${job.lines.join('\n')}`);
+    assert.match(job.lines.join('\n'), /is not the sole running Claude, Codex or Antigravity Coordinator/, label);
+    assert.deepEqual(job.runs(), [], label);
+  }
+
+  const accepted = jobFixture({ root, spaces: spaces(), pages: READY_BOARD() });
+  accepted.details.t0 = { ...accepted.details.t0, ...structuredClone(MAC_CLAUDE) };
+  assert.equal(await accepted.start(5, { platform: 'darwin' }), 0, accepted.lines.join('\n'));
+  assert.deepEqual(accepted.runs(), [jobRunArgs('fabraik-job-5', 5, 'tb-job-5', root)]);
+});
+
 // new behaviour
 test('1159 a resumed job relaunches on its recorded model and effort, not the settings or a named choice', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);

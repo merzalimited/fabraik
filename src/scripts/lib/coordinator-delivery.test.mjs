@@ -1473,6 +1473,49 @@ test("on macOS a Claude Code delivery reserves its lane under the account's Appl
   assert.equal(existsSync(join(bare, 'Library')), false, 'nothing is created');
 });
 
+// On macOS Herdr names a native Claude Code process after its version; the shell that started it is the terminal's own process.
+const MAC_CLAUDE = { argv: ['/bin/zsh', '-lic', 'claude'], status: { app: 'claude-code', state: 'done' },
+  foreground: { name: '2.1.356', argv: ['claude', '--permission-mode', 'auto'], pid: process.pid + 1 } };
+
+// new behaviour: on macOS the version-named process is Claude Code only where Herdr's status app, the process's first argument
+// and the name's shape agree, and only in the job's registered worktree; a delivery lacking one stops at the worktree check.
+test("on macOS Herdr delivery admits a version-named Claude Code job only with Claude Code's status and first argument in its worktree", { timeout: 60_000 }, async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const refusal = 'Delivery stopped: the native job does not match its registered physical worktree.';
+  const macJob = ({ status = MAC_CLAUDE.status, argv = MAC_CLAUDE.foreground.argv, inRoot = false } = {}) => {
+    const world = deliveryWorld(t);
+    const accountHome = join(world.scratch, 'account');
+    mkdirSync(join(accountHome, 'Library', 'Application Support'), { mode: 0o700, recursive: true });
+    const job = world.job(17);
+    Object.assign(job.terminal, { argv: MAC_CLAUDE.argv, status, foreground: { ...MAC_CLAUDE.foreground, argv, cwd: inRoot ? job.root : job.worktree } });
+    return { world, job, accountHome, darwin: { platform: 'darwin', accountHome, lockRoot: undefined } };
+  };
+  /** @type {[string, Parameters<typeof macJob>[0], boolean][]} */
+  const refusals = [
+    ['the status app is codex', { status: { app: 'codex', state: 'done' } }, true],
+    ['the first argument is node', { argv: ['node', '--permission-mode', 'auto'] }, true],
+    ['the foreground is in the integration root', { inRoot: true }, true],
+    ['the platform is not macOS', {}, false],
+  ];
+  for (const [label, change, onMac] of refusals) {
+    const { job, darwin: options } = macJob(change);
+    assert.equal(await job.run(['--delivery-pr', '17', OID], onMac ? options : {}), 1, `${label}: ${job.output.join('\n')}`);
+    assert.ok(job.output.join('\n').includes(refusal), `${label}: ${job.output.join('\n')}`);
+  }
+
+  const { world, job, accountHome, darwin } = macJob();
+  const readyPath = join(accountHome, 'Library', 'Application Support', 'fabraik-delivery', DELIVERY_LOCK_LEAF, 'ready.json');
+  const hold = job.go(HOLD, darwin);
+  try {
+    await world.observed(() => hold.done || existsSync(readyPath));
+    assert.equal(hold.done, false, job.output.join('\n'));
+    assert.ok(existsSync(readyPath), 'the lane is reserved under Application Support');
+  } finally {
+    job.stop();
+  }
+  assert.equal(await hold.result, 0, job.output.join('\n'));
+});
+
 // new behaviour: on macOS /private/tmp and /private/var/tmp are the physical spellings of the shared temporary folders;
 // the check is lexical, so the paths need not exist and the test creates nothing under /private.
 test('ANTI-REGRESSION: on macOS a merge-watch state folder under /private/tmp is refused', { timeout: 30_000 }, async (t) => {
