@@ -36,9 +36,10 @@ export function checkedJobCheckout(root, card, git) {
 
 export const DELIVERY_PROCESS_EXITED = 'FABRAIK_DELIVERY_PROCESS_EXITED';
 const DELIVERY_PROCESS_GONE = 'Delivery stopped: the delivery process is no longer live.';
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// The start time distinguishes a reused PID: Linux reads /proc, where a zombie cannot own a delivery, and Windows reads
-// Get-Process, whose empty answer means the process has gone.
+// The start time distinguishes a reused PID: Linux reads /proc, where a zombie cannot own a delivery, macOS reads ps, whose
+// failure means the process has gone, and Windows reads Get-Process, whose empty answer means the same.
 export function deliveryProcessStart(pid, platform = process.platform, exec = execFileSync) {
   if (platform === 'win32') {
     const start = String(exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-Process -Id $env:FABRAIK_DELIVERY_PID).StartTime.ToUniversalTime().Ticks'], {
@@ -46,6 +47,19 @@ export function deliveryProcessStart(pid, platform = process.platform, exec = ex
     })).trim();
     if (!/^\d+$/.test(start)) throw new Error(DELIVERY_PROCESS_GONE);
     return start;
+  }
+  if (platform === 'darwin') {
+    let output;
+    try {
+      output = exec('/bin/ps', ['-o', 'stat=,lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } });
+    } catch {
+      throw new Error(DELIVERY_PROCESS_GONE);
+    }
+    const match = /^\s*(\S+)\s+([A-Z][a-z]{2}) ([A-Z][a-z]{2})\s+(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})\s*$/.exec(output);
+    if (!match || !MONTHS.includes(match[3])) throw new Error(DELIVERY_PROCESS_GONE);
+    if (match[1].startsWith('Z')) throw Object.assign(new Error(DELIVERY_PROCESS_GONE), { code: DELIVERY_PROCESS_EXITED });
+    const [day, hour, minute, second, year] = match.slice(4).map(Number);
+    return String(Date.UTC(year, MONTHS.indexOf(match[3]), day, hour, minute, second) / 1000);
   }
   const line = readFileSync(`/proc/${pid}/stat`, 'utf8');
   const fields = line.slice(line.lastIndexOf(')') + 2).split(' ');

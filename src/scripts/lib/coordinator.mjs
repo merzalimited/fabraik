@@ -3873,9 +3873,9 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         return report(0, `Root advanced from ${localOid} to ${fetchedOid}.`);
       };
       if (!drain.localChanges().length) return advance();
-      // Only Linux and Windows keep a locked delivery lane, as withDeliveryReceiptForUpdate reads it; elsewhere the drain's
+      // Only Linux, macOS and Windows keep a locked delivery lane, as withDeliveryReceiptForUpdate reads it; elsewhere the drain's
       // lane hold is read again, with no lane created or locked.
-      if (platform !== 'linux' && platform !== 'win32') {
+      if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') {
         const laneHold = drain.laneHold();
         return laneHold ? hold(laneHold.reason) : advance();
       }
@@ -4697,7 +4697,9 @@ function checkedLaneDirectory(path, create, { accountHome, platform }) {
     try {
       mkdirSync(path, { mode: 0o700 });
     } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+      const { code } = /** @type {NodeJS.ErrnoException} */ (error);
+      if (code === 'ENOENT') throw deliveryError(`the delivery lane parent folder ${dirname(path)} does not exist.`);
+      if (code !== 'EEXIST') throw error;
     }
   }
   if (!entryAt(path)) return false;
@@ -4949,7 +4951,8 @@ function archiveDeliveryReceipt(context, prior, checkLocks) {
 function deliveryStorage(overrides) {
   const {
     platform = process.platform, accountHome = userInfo().homedir,
-    lockRoot = platform === 'win32' ? win32.join(accountHome, 'AppData', 'Local', 'fabraik-delivery') : `/tmp/fabraik-delivery-${userInfo().uid}`,
+    lockRoot = platform === 'win32' ? win32.join(accountHome, 'AppData', 'Local', 'fabraik-delivery')
+      : platform === 'darwin' ? join(accountHome, 'Library', 'Application Support', 'fabraik-delivery') : `/tmp/fabraik-delivery-${userInfo().uid}`,
     watchStateDir = defaultStateDir(), readProcessTable = () => platformProcessTable(platform),
     readProcessStart = (target) => deliveryProcessStart(target, platform), signalProcess = process.kill,
   } = overrides;
@@ -5057,7 +5060,7 @@ export async function withDeliveryReceiptForUpdate({ git, gh, log, state }, appl
     if (present) throw watcherRefusal();
   };
 
-  if (platform !== 'linux' && platform !== 'win32') {
+  if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') {
     requireNoReadiness();
     if (receipt()) {
       throw deliveryError('a delivery receipt still exists. Run the update on the original delivery host with its original account and state directory.');
@@ -5733,7 +5736,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
   let label;
   try {
     const windows = platform === 'win32';
-    if (platform !== 'linux' && !windows) throw deliveryError('coordinated delivery requires Linux.');
+    if (platform !== 'linux' && platform !== 'darwin' && !windows) throw deliveryError('coordinated delivery requires Linux.');
     const address = env.HC_TERMINAL_ID;
     if (!LOCAL_HERDR_TERMINAL.test(address ?? '')) throw deliveryError('HC_TERMINAL_ID must name the local Herdr job.');
     const terminal = () => readRecord(hc, address, 'verify the delivery job', (value) => value);
@@ -5741,8 +5744,8 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     const generation = deliveryGeneration(live);
     const labels = generation.labels;
     const codex = labels['fabraik.runtime'] === 'codex';
-    // Only a Claude Code job delivers on Windows.
-    if (codex && windows) throw deliveryError('coordinated delivery requires Linux.');
+    // Only a Claude Code job delivers on macOS and Windows.
+    if (codex && platform !== 'linux') throw deliveryError('coordinated delivery requires Linux.');
     const card = Number(labels['fabraik.card']);
     const runStart = labels['fabraik.runstart'];
     if (live?.state !== 'live' || generation.address !== address || !positiveNumber(generation.pid)

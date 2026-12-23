@@ -1482,7 +1482,7 @@ test('on macOS the delivery process start time is read through ps', () => {
     return `${output}\n`;
   };
   const read = (output) => deliveryProcessStart(4242, 'darwin', /** @type {typeof execFileSync} */ (/** @type {unknown} */ (fake(output))));
-  const gone = { message: 'Delivery stopped: the delivery process is no longer live.', code: undefined };
+  const gone = (error) => error instanceof Error && error.message === 'Delivery stopped: the delivery process is no longer live.' && /** @type {Error & { code?: unknown }} */ (error).code === undefined;
   // Oracle: date -u -d '2026-12-23 10:00:00' +%s and date -u -d '2026-01-05 03:04:05' +%s.
   for (const [output, epoch] of [['Ss   Wed Dec 23 10:00:00 2026', '1798020000'], ['S    Mon Jan  5 03:04:05 2026', '1767582245']]) {
     const start = read(output);
