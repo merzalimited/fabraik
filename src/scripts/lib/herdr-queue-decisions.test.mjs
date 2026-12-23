@@ -13,7 +13,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   lastCall, declared, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   settingsScene, seatRead, control, press, collapsesIn, showRuntime, openSeat, FLOWGAUGE, choiceRead, choiceScene, optionsOf, ADD_MAIN, openEditor,
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
-  headerOf, topCounts, FLOOR } from './herdr-queue-fixtures.mjs';
+  headerOf, topCounts, FLOOR, CLAUDE_CODE } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -342,8 +342,8 @@ test('no view starts a timer once it has started, and the panel runs no refresh 
 // new behaviour: Refresh is never off for a running read; a press while one runs queues one more in that view, which
 // begins only once the running read ends, and the header says so at once; a view closed first starts no queued read.
 // Expectations from card #327's narrowed criterion 1, "the Refresh button stays clickable while that view's read runs,
-// and a press queues one follow-up read in that view however often it is pressed", and the plan's Design; the panel part
-// is carried from card #858.
+// and a press queues one follow-up read in that view however often it is pressed", and the plan's Design; the panel draws
+// its own Refresh (card #413).
 test('Refresh stays on during a read, shows it at once, and any number of presses queue exactly one more read in that view, which a view closed first never starts', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   for (const view of LIFECYCLE_VIEWS) {
@@ -403,8 +403,8 @@ test('Refresh stays on during a read, shows it at once, and any number of presse
   const panel = await loadPanel(OK, {}, { lifecycle: true });
   panel.setCache(panelCache([queueItem('merge', 5)]));
   await panel.started();
-  assert.ok(!buttonsIn(panel.render()).some((button) => controlName(button) === 'Refresh' || iconPaths(button).includes(REFRESH_ICON)),
-    'the panel draws no Refresh control');
+  assert.equal(buttonsIn(panel.render()).filter((button) => iconPaths(button).includes(REFRESH_ICON)).length, 1,
+    'the panel draws one Refresh control');
 });
 
 // new behaviour: a view closed after its read ended, while it loads that read's result, starts no read it queued.
@@ -953,15 +953,21 @@ test('a deliver menu the hook could not record offers no yes and says why', asyn
 });
 
 const QUEUE_FOLDER = `${HOME}/fabraik-queue`;
+const ICONED_CLAUDE_CODE = { ...CLAUDE_CODE, icon: 'icons/claude.svg' };
 
 test('a blocked session is a Needs you card on the next render, with its waiting menu, and leaves it once it works', async () => {
   const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: false });
-  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+  const host = await inboxScene({ agents: [{ ...herdrAgent('t1', 'blocked', 1), program: ICONED_CLAUDE_CODE }, herdrAgent('t2', 'working', 2)],
+    printed: () => ({ items: [ask], problems: [] }) });
   let tree = host.render();
   // The plan's Visual direction: the header's hero is the count, and the tool name is an anchor apart from the command.
   assert.ok(strings(tree).includes('1 need you'), `the header counts who needs you: ${strings(tree).join(' | ')}`);
   const card = cardOf(tree, ask.key);
-  assert.ok(['Claude Code', 'project1, job 1'].every((line) => strings(card).includes(line)), `the card names its program, project and tab: ${strings(card).join(' | ')}`);
+  assert.ok(strings(card).includes('project1, job 1') && !strings(card).includes('Claude Code'),
+    `the card names its project and tab, and spells no runtime out: ${strings(card).join(' | ')}`);
+  assert.deepEqual(agentMarksIn(card), [{ kind: 'image', path: 'icons/claude.svg', label: 'Claude Code' }], "the card marks its runtime by Herdr's icon, labelled with its name");
+  const mark = markOf(card, 'icons/claude.svg');
+  assert.deepEqual([mark.sizes, mark.tooltip], [[13, 13], 'Claude Code'], "the icon is 13, its tooltip the runtime's name");
   assert.ok(['Bash', 'npm test'].every((line) => strings(card).includes(line)), 'the permission ask shows its tool and command');
   assert.equal(strings(card).filter((line) => /\bwhole\b/i.test(line)).length, 1, 'and one line says the call is not shown whole');
   assert.deepEqual(itemButtons(card, ask.key).map(controlName).sort(), ['Deny', sendName(7)], 'its answers are the menu\'s');
@@ -1294,10 +1300,11 @@ test('an ask written while its session works is answerable once the session turn
 test('waiting menus the queue cannot print are a problem line, and the blocked sessions still show', async () => {
   for (const [why, printed] of [['text that is not JSON', 'not json'], ['a document of another shape', { items: 'none', problems: [] }],
     ['an item that is no waiting menu', { items: [{ category: 'merge' }], problems: [] }]]) {
-    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => printed });
+    const host = await inboxScene({ agents: [{ ...herdrAgent('t1', 'blocked', 1), program: ICONED_CLAUDE_CODE }], printed: () => printed });
     const lines = strings(host.render());
     assert.equal(lines.filter((line) => line.startsWith('Waiting menus unread: ')).length, 1, `${why}: one problem line: ${lines.join(' | ')}`);
-    assert.ok(lines.includes('Claude Code') && lines.includes('Answer in its tab'), `${why}: the blocked session shows, with no answers`);
+    assert.ok(lines.includes('Answer in its tab') && !lines.includes('Claude Code'), `${why}: the blocked session shows, with no answers and no runtime word`);
+    assert.deepEqual(agentMarksIn(host.render()).map(({ label }) => label), ['Claude Code'], `${why}: and marks its runtime by icon`);
   }
   const failed = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], execResult: { code: 1, stdout: '', stderr: 'no home\n' } });
   assert.ok(strings(failed.render()).includes('Waiting menus unread: no home'), 'a failed run names its cause');
@@ -1342,6 +1349,110 @@ test('while Herdr reports a session the panel cannot read, the inbox claims neit
   assert.ok(lines.includes('Herdr reported 1 session this panel cannot read'), `the unreadable session is counted: ${lines.join(' | ')}`);
   assert.ok(!lines.some((line) => line.startsWith('Nobody needs you')), `no empty Needs you is claimed: ${lines.join(' | ')}`);
   assert.ok(!lines.some((line) => /(^|\s)0 (need you|running)\b/.test(line)), `no zero total is claimed: ${lines.join(' | ')}`);
+});
+
+// new behaviour (card #413): "Show 4 view icon buttons (Decisions, Floor, Board, Settings), Refresh, and × Esc in the
+// header". The icons, names and the Refresh states are the plan's; the close runs Herdr's `layout.hide` on the panel.
+test('the Side Panel header opens each view, refreshes the queue on a press and hides the panel by its x or Esc', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  let failing = false;
+  const menus = menusPrint(() => ({ items: [], problems: [] }));
+  const cache = { ...panelCache([queueItem('question', 7, { repository: '/repos/c' })]), boards: [floorBoard('b'), floorBoard('a')] };
+  const host = await inboxScene({ agents: [], cache,
+    execResult: (program, args) => (failing && args[1] === 'refresh' ? { code: 1, stdout: '', stderr: 'no network\n' } : menus(program, args)) });
+  assert.deepEqual(buttonsIn(host.render()).map((button) => labelOf(button) ?? nameOf(button)),
+    ['Decisions', 'Floor', 'Board', 'Settings', 'Refresh', 'Close Side Panel'], 'the header draws four view buttons, Refresh and the close control');
+  assert.ok(!strings(host.render()).some((line) => line.includes('Herdr Inbox')), 'the panel draws no Herdr Inbox text');
+
+  const icons = { Decisions: 'mods/fabraik-queue/inbox.svg', Floor: 'mods/workspace-chrome/layers.svg',
+    Board: 'mods/workspace-chrome/panel-left.svg', Settings: 'mods/workspace-chrome/settings.svg' };
+  for (const [name, icon] of Object.entries(icons)) {
+    const button = named(host.render(), name);
+    assert.deepEqual([button.elementId, iconPaths(button), nameOf(button)], [`fabraik-queue-open-${name.toLowerCase()}`, [icon], ''],
+      `${name} is its icon alone`);
+    assert.ok(tooltipOf(button), `${name} has a tooltip`);
+    await host.click(button);
+  }
+  const opened = [viewSpec('decisions', undefined), viewSpec('floor', undefined), viewSpec('board', '/repos/b'), viewSpec('settings', undefined)];
+  assert.deepEqual(host.overlays, opened, 'each opens its view, Board on the first project the saved queue lists');
+
+  await host.batch(QUEUE_FOLDER, [`${QUEUE_FOLDER}/queue.json`]);
+  for (const timer of host.timers) timer.handler(host.cx);
+  assert.equal(refreshesOf(host).length, 0, 'loading, a write of the saved queue and a timer run no read');
+  assert.ok(String(tooltipOf(refreshControl(host.render()))).includes('12:00'), 'the Refresh tooltip gives the last read time');
+  const press = host.click(refreshControl(host.render()));
+  assert.equal(labelOf(refreshControl(host.render())), 'Refresh, reading now', 'Refresh is named for the running read');
+  await press;
+  assert.equal(refreshesOf(host).length, 1, 'one press runs one read');
+  failing = true;
+  await host.click(refreshControl(host.render()));
+  assert.equal(refreshesOf(host).length, 2, 'and the next press one more');
+  assert.equal(labelOf(refreshControl(host.render())), 'Refresh, the last read failed', 'Refresh is named for the failed read');
+  assert.ok(strings(host.render()).includes('Refresh failed: no network'), `the list says why: ${strings(host.render()).join(' | ')}`);
+
+  const close = named(host.render(), 'Close Side Panel');
+  assert.deepEqual([iconPaths(close), nameOf(close)], [['mods/workspace-chrome/x.svg'], 'Esc'], 'the close control is the x icon and Esc');
+  const hide = ['layout.hide', { id: 'panel' }];
+  await host.click(close);
+  assert.deepEqual(host.runs, [hide], 'the x hides the panel');
+  await host.press('escape');
+  assert.deepEqual(host.runs, [hide, hide], 'Esc hides it too');
+  assert.deepEqual([host.overlays, host.closedOverlays], [opened, []], 'and neither opens or closes an overlay');
+
+  const unsaved = await inboxScene({ agents: [], cache: null });
+  const board = named(unsaved.render(), 'Board');
+  assert.ok(isDisabled(board), 'with no saved queue the Board button is drawn off');
+  await unsaved.click(board);
+  assert.deepEqual(unsaved.overlays, [], 'and takes no press');
+});
+
+// new behaviour (card #413): "single action per retro card, no duplicate Open buttons". The open retros come from the saved
+// queue; a title that is not text is a retro the panel cannot read.
+test('an open retro is one Needs you card whose only control opens Decisions, and a retro that cannot be read is one problem line', async () => {
+  const retro = retroItem({ title: 'Week 50 retro' });
+  const opens = (tree) => buttonsIn(tree).filter((button) => controlName(button) === 'Open in Decisions');
+  const alone = await inboxScene({ agents: [], cache: panelCache([retro]) });
+  assert.deepEqual(buttonsIn(nodeWithId(alone.render(), 'fabraik-queue-list')).map(controlName), ['Open in Decisions'], "the card's one control opens Decisions");
+  const lines = strings(alone.render());
+  assert.ok(['1 need you', 'Weekly retro', 'a', 'Week 50 retro'].every((line) => lines.includes(line)), `the card names its kind, project and title, and is counted: ${lines.join(' | ')}`);
+  assert.ok(!lines.some((line) => line.startsWith('Nobody needs you')), `no empty Needs you is claimed: ${lines.join(' | ')}`);
+  await alone.click(named(alone.render(), 'Open in Decisions'));
+  assert.deepEqual(alone.overlays, [viewSpec('decisions', undefined, { fresh: true })], 'Decisions opens with a fresh read');
+
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const beside = (items) => inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }), cache: panelCache(items) });
+  const both = await beside([retro]);
+  assert.ok(strings(both.render()).includes('2 need you'), 'the hero counts the ask and the retro');
+  assert.deepEqual(both.agentOrders.at(-1), ['t1'], "Herdr's agent order holds sessions only");
+  both.panel.mark(retro, 'Retro closed', true, both.cx);
+  assert.ok(strings(both.render()).includes('1 need you'), 'a handled retro is not counted');
+  assert.deepEqual(opens(both.render()), [], 'and draws no card');
+
+  const broken = retroItem({ key: keyOf(61), card: 61, version: versionOf(61), title: { toString: null } });
+  const mixed = await beside([broken, retro]);
+  let tree;
+  assert.doesNotThrow(() => { tree = mixed.render(); }, 'one unreadable retro does not stop the Inbox rendering');
+  assert.equal(strings(tree).filter((line) => line.startsWith('a card 61 cannot be read: ')).length, 1, `it is one problem line: ${strings(tree).join(' | ')}`);
+  assert.equal(opens(tree).length, 1, 'the other retro still draws');
+  assert.ok(buttonOf(tree, ask.key, 'Allow once'), "as does the ask's card");
+});
+
+// new behaviour (card #413): a value that cannot be computed fails loudly, so an unread project is never "nobody".
+test('the Inbox does not say nobody needs you while the saved queue has a problem', async () => {
+  const agents = [herdrAgent('t1', 'working', 1), herdrAgent('t2', 'working', 2)];
+  const unread = 'No session needs you. 2 running. Some projects were not read.';
+  const cases = [
+    { why: 'a read problem', cache: { ...panelCache([]), problems: ['a: could not be read'] }, lines: [unread] },
+    { why: 'a problem entry', cache: panelCache([queueItem('problem', 6, { problem: 'no board' })]), lines: [unread] },
+    { why: 'no problem', cache: panelCache([]), lines: ['Nobody needs you. 2 running.'] },
+    { why: 'an unreadable saved queue', cache: { format: 1 }, lines: ['Queue cache unreadable: it is not a format 2 queue cache'] },
+  ];
+  const observed = [];
+  for (const { why, cache } of cases) {
+    const drawn = strings((await inboxScene({ agents, cache })).render());
+    observed.push({ why, lines: drawn.filter((line) => line.includes('needs you.') || line.startsWith('Queue cache unreadable')) });
+  }
+  assert.deepEqual(observed, cases.map(({ why, lines }) => ({ why, lines })));
 });
 
 test('the ask folder is watched through the data folder until it exists, and a refused watch is a problem line', async () => {

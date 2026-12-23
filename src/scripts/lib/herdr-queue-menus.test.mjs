@@ -1609,5 +1609,5 @@ test("a Codex job's held marker question draws its card's merge title, decision 
   const card = cardOf(saved.render(), ask.key);
   assert.ok(strings(card).includes('Release the marker panel'), `the card is titled with its merge's title: ${strings(card).join(' | ')}`);
   assert.deepEqual(decisionCards(card), ['Ship the marker panel.'], "the card draws its merge's decision card");
-  assert.deepEqual(nodesOf(card, 'image').map((node) => node.path), ['/shots/marker.png'], "the card draws its merge's screenshot");
+  assert.deepEqual(nodesOf(card, 'image').map((node) => node.path), [CODEX.icon, '/shots/marker.png'], "the card draws its runtime's icon, then its merge's screenshot");
 });

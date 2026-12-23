@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pullDoc, called, isDisabled, loadPanel, flatText, walk, buttonsIn, labelOf, OK, HOME, panelCache, nameOf, strings, nodesOf, queueCall, ran,
-  named, nextTurn, refreshControl, readHeader, tabsOf, SPACE_COMMANDS, viewSpec, inRepository, DOCK_RULES, expandDockRow, floorBoard,
+  named, iconPaths, nextTurn, refreshControl, readHeader, tabsOf, SPACE_COMMANDS, viewSpec, inRepository, DOCK_RULES, expandDockRow, floorBoard,
   floorScene, SHEET_ID, nodeWithId, trackedFocused, titleOf, boardScene, moveCache, centreOf, IN_READY, handlerOf, dragOn, keyIn,
   settingsProject, settingsReadOf, readReply, settingsScene, CLAUDE_SEATS, CODEX_SEATS, SEAT_NAMES, seatProject, seatRead, controlsIn, spoken,
   control, isCurrent, press, collapsesIn, seatRows, runtimeControl, showRuntime, openSeat, FLOWGAUGE, FALLBACKS, choice, choiceProject, choiceRead,
@@ -12,8 +12,8 @@ import { pullDoc, called, isDisabled, loadPanel, flatText, walk, buttonsIn, labe
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
-// The panel's controls that open the Decisions view, the Floor and the Settings view over the window.
-const VIEW_BUTTONS = ['fabraik-queue-open-decisions', 'fabraik-queue-open-floor', 'fabraik-queue-open-settings'];
+// The panel's controls that open the Decisions view, the Floor, the Board and the Settings view over the window.
+const VIEW_BUTTONS = ['fabraik-queue-open-decisions', 'fabraik-queue-open-floor', 'fabraik-queue-open-board', 'fabraik-queue-open-settings'];
 
 const SETTINGS_OLDER = 'its Fabraik release has no settings reader; update it to read its settings here';
 
@@ -25,7 +25,9 @@ const problemLines = (tree) => linesOf(tree).filter((line) => line.startsWith('P
 // new behaviour
 test("the Inbox's Settings control and the Settings tab open the settings view in the one overlay", async () => {
   const inbox = await loadPanel(OK);
-  await inbox.click(named(inbox.render(), 'Settings'));
+  const settings = named(inbox.render(), 'Settings');
+  assert.deepEqual([iconPaths(settings), nameOf(settings)], [['mods/workspace-chrome/settings.svg'], ''], "the Inbox's Settings control is its icon alone, named Settings");
+  await inbox.click(settings);
   assert.deepEqual(inbox.overlays, [viewSpec('settings', undefined)], "the Inbox's Settings control opens the Settings view in the one keyed overlay");
   assert.deepEqual(inbox.runs.filter(([run]) => SPACE_COMMANDS.includes(run)), [], 'the control makes no space or tab');
 
@@ -2666,11 +2668,11 @@ test("an adopter's add-on pull request says its branch needs more work on its op
 test("the panel's Decisions and Floor controls and the Floor's Open board open one overlay over the window and make no space or tab", async () => {
   const panel = await loadPanel(OK);
   const controls = buttonsIn(panel.render()).filter((button) => VIEW_BUTTONS.includes(button.elementId));
-  assert.deepEqual(controls.map(nameOf), ['Decisions', 'Floor', 'Settings'], 'the panel draws a Decisions, a Floor and a Settings control');
-  // The plan's Visual direction makes both ghost controls: a 1 px outline in foreground plus the clear alpha "00" at rest.
+  assert.deepEqual(controls.map(labelOf), ['Decisions', 'Floor', 'Board', 'Settings'], 'the panel draws a Decisions, a Floor, a Board and a Settings control');
+  // The plan's Visual direction makes them ghost controls: a 1 px outline in foreground plus the clear alpha "00" at rest.
   for (const control of controls) {
-    assert.deepEqual([called(control, 'h').at(-1), called(control, 'border_1').length, called(control, 'border_color').at(-1)], [[24], 1, ['foreground00']],
-      `${nameOf(control)} is a ghost control 24 high`);
+    assert.deepEqual([called(control, 'h').at(-1), called(control, 'border_1').length, called(control, 'border_color').at(-1)], [[26], 1, ['foreground00']],
+      `${labelOf(control)} is a ghost control 26 high`);
   }
   await panel.click(named(panel.render(), 'Decisions'));
   await panel.click(named(panel.render(), 'Floor'));
