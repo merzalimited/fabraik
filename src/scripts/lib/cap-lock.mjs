@@ -84,17 +84,20 @@ function checkLockFolder(folder) {
   if (process.platform === 'darwin' && aclGrantsOthers(execFileSync('/bin/ls', ['-lde', folder], { encoding: 'utf8' }), userInfo().username, true)) {
     throw new Error(`${folder} has an access control list that lets another account change it`);
   }
+  const ancestor = changeableAncestor(folder);
+  if (ancestor) throw new Error(`${folder} has an ancestor ${ancestor} that another account can change`);
+}
+
+// The nearest ancestor of `folder` that another account can change, or undefined: one owned by neither root nor this account, or group- or
+// other-writable without the sticky bit, or on macOS carrying an access control list entry that lets another account change it.
+export function changeableAncestor(folder) {
   const uid = /** @type {() => number} */ (process.getuid)();
   for (let ancestor = dirname(folder); ; ancestor = dirname(ancestor)) {
     const { uid: owner, mode } = lstatSync(ancestor);
-    if ((owner !== 0 && owner !== uid) || ((mode & 0o022) !== 0 && (mode & 0o1000) === 0)) {
-      throw new Error(`${folder} has an ancestor ${ancestor} that another account can change`);
-    }
+    if ((owner !== 0 && owner !== uid) || ((mode & 0o022) !== 0 && (mode & 0o1000) === 0)) return ancestor;
     // On macOS an access control list can let another account change entries whatever the mode says.
-    if (process.platform === 'darwin' && aclGrantsOthers(execFileSync('/bin/ls', ['-lde', ancestor], { encoding: 'utf8' }), userInfo().username)) {
-      throw new Error(`${folder} has an ancestor ${ancestor} that another account can change`);
-    }
-    if (dirname(ancestor) === ancestor) return;
+    if (process.platform === 'darwin' && aclGrantsOthers(execFileSync('/bin/ls', ['-lde', ancestor], { encoding: 'utf8' }), userInfo().username)) return ancestor;
+    if (dirname(ancestor) === ancestor) return undefined;
   }
 }
 

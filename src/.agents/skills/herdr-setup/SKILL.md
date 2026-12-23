@@ -58,6 +58,8 @@ active after its first run, so a fresh login alone does not prove a fresh core. 
 already live, this skill gives no assurance about that core's environment: follow Herdr's documentation for that
 case, and leave `hc server restart` out of it, since whether a restart takes a new environment is not established.
 
+On macOS, follow [references/macos.md](references/macos.md) to start the core from a LaunchAgent.
+
 On any other system, follow Herdr's documentation for starting the core at login with a clean environment.
 
 ## 3. Install the queue panel
@@ -101,6 +103,9 @@ node <fabraik distribution>/scripts/fabraik.mjs herdr-setup [--target <dir>]
 node <fabraik distribution>/scripts/fabraik.mjs herdr-check [--target <dir>]
 ```
 
+On macOS, install the panel with step 3 and open the coordinator from the chooser, as [references/macos.md](references/macos.md)
+says; `herdr-setup` and `herdr-check` set up the coordinator on Linux and Windows.
+
 An agent may run both. `herdr-setup` reads everything first and refuses, changing nothing, where a read fails. It then
 adds the repository to the queue panel's list, keeping the repositories already listed, and opens the project's
 coordinator through `scripts/coordinator.mjs open`. On Linux it writes and enables one unit in a Home, as
@@ -122,7 +127,7 @@ not a failure. Its exit codes are 0 every step done, 1 a step not done, 2 usage 
 A project's coordinator runs cards in separate `job N` tabs. At the root checkout, with the Herdr add-on on in fetched
 `main` settings, run `node scripts/coordinator.mjs open --login <login>`. The
 [Coordinator reference](../resume/references/herdr-lead.md#coordinator) owns its cap, opens and recovery.
-Claude Code jobs support coordinated delivery on Linux and Windows. Codex jobs support it on Linux.
+Claude Code jobs support coordinated delivery on Linux, macOS and Windows. Codex jobs support it on Linux.
 The [Herdr job reference](../resume/references/herdr-job.md) owns the delivery routes.
 The coordinators’ shared cap on running jobs is held under a lock that works on Linux, macOS and Windows.
 On Windows it uses the user profile’s default permissions and refuses a state folder outside that profile.

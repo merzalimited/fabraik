@@ -24,7 +24,7 @@ export const COMMAND = join(SCRIPTS, 'coordinator.mjs');
 // Why a case that starts or delivers a job skips here, or undefined on Linux. The "cap lock: " cases run on every platform except
 // the symbolic-link test where file symlinks cannot be made, the folder-mode and file-mode tests on Windows, the profile test off
 // Windows, and the two tests that rename a held file on Windows.
-export const OFF_LINUX = process.platform === 'linux' ? undefined : `the coordinator starts and delivers jobs on Linux only, not ${process.platform}`;
+export const OFF_LINUX = process.platform === 'linux' ? undefined : `the coordinator fixtures run on Linux only, not ${process.platform}`;
 
 export const OID = 'a'.repeat(40);
 export const settingsText = (extra = {}) => JSON.stringify({ version: 1, herdr: true, waitForOwner: 'on-screen', ...extra });

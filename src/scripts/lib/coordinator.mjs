@@ -25,10 +25,10 @@ import { ghExec } from './gh-exec.mjs';
 import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
 import { DELIVERY_PROCESS_EXITED, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
-import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
+import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, foregroundProgram, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
   isIdleInteractiveShell, isLaunchCommand, listSpaces, localProjectSpaces, manySpaces, readCoordinatorTerminal, STATUS_GATED } from './herdr-roster.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
-import { checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
+import { aclGrantsOthers, changeableAncestor, checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
   readCardMarker, readCoordinator, readFetchedSettings, readOrigin, redact, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
@@ -2260,12 +2260,12 @@ function coordinatorSetting(git) {
 // The project space as listed now, its sole running Coordinator terminal and that terminal's runtime, or a throw where
 // terminal `parent` is not the one running Claude, Codex or Antigravity Coordinator in the space of `coordinatorRoot` (see
 // coordinatorTerminals) or the project space is not `space`.
-/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, space: string, parent: string, platform?: string }} options */
-async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, space, parent, platform = process.platform }) {
+/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, space: string, parent: string, platform?: string, freshClaudeStart?: boolean }} options */
+async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, space, parent, platform = process.platform, freshClaudeStart = false }) {
   const { space: currentSpace, terminals } = await coordinatorTerminals({ root, coordinatorRoot, herdrApp, hc, platform });
   const running = terminals.filter((terminal) => terminal.running);
   const [coordinator] = running;
-  const runtime = coordinator?.runtime ?? COORDINATOR_PROGRAMS.get(coordinator?.foregroundName);
+  const runtime = coordinator?.runtime ?? COORDINATOR_PROGRAMS.get(freshClaudeStart ? coordinator?.program : coordinator?.foregroundName);
   if (currentSpace?.id !== space || running.length !== 1 || ![...COORDINATOR_PROGRAMS.values()].includes(runtime)
     || coordinator.address !== parent) {
     throw new Error(`HC_TERMINAL_ID ${parent} is not the sole running Claude, Codex or Antigravity Coordinator in space ${space}`);
@@ -3873,9 +3873,9 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         return report(0, `Root advanced from ${localOid} to ${fetchedOid}.`);
       };
       if (!drain.localChanges().length) return advance();
-      // Only Linux and Windows keep a locked delivery lane, as withDeliveryReceiptForUpdate reads it; elsewhere the drain's
+      // Only Linux, macOS and Windows keep a locked delivery lane, as withDeliveryReceiptForUpdate reads it; elsewhere the drain's
       // lane hold is read again, with no lane created or locked.
-      if (platform !== 'linux' && platform !== 'win32') {
+      if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') {
         const laneHold = drain.laneHold();
         return laneHold ? hold(laneHold.reason) : advance();
       }
@@ -4086,7 +4086,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           return 1;
         }
       }
-      const { currentSpace, coordinator, runtime } = await soleCoordinator({ root, coordinatorRoot, herdrApp, hc, space: space.id, parent, platform });
+      const { currentSpace, coordinator, runtime } = await soleCoordinator({ root, coordinatorRoot, herdrApp, hc, space: space.id, parent, platform,
+        freshClaudeStart: !unfinished && earlierRecords.length === 0 && runtimeOverride !== 'codex' && jobChoice?.runtime !== 'codex' });
       if (coordinatorRoot === root && !coordinatorRuntimesOf(settings, settings.installed).includes(runtime)) {
         throw new Error(`the Coordinator runtime ${runtime} is not installed on fetched main`);
       }
@@ -4697,7 +4698,9 @@ function checkedLaneDirectory(path, create, { accountHome, platform }) {
     try {
       mkdirSync(path, { mode: 0o700 });
     } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+      const { code } = /** @type {NodeJS.ErrnoException} */ (error);
+      if (code === 'ENOENT') throw deliveryError(`the delivery lane parent folder ${dirname(path)} does not exist.`);
+      if (code !== 'EEXIST') throw error;
     }
   }
   if (!entryAt(path)) return false;
@@ -4708,11 +4711,17 @@ function checkedLaneDirectory(path, create, { accountHome, platform }) {
 
 function checkedStateDirectory(path, { accountHome, excluded, platform }) {
   const posix = platform !== 'win32';
-  if (!managedPath(path) || excluded.some((folder) => (posix ? beneath(path, folder) : insideFolder(path, folder)))) {
+  // macOS volumes are case-insensitive, so the excluded folders match in any spelling.
+  const fold = (value) => (platform === 'darwin' ? value.toLowerCase() : value);
+  const ancestorRefusal = 'the merge-watch state directory has an ancestor another account can change.';
+  if (!managedPath(path) || excluded.some((folder) => (posix ? beneath(fold(path), fold(folder)) : insideFolder(path, folder)))) {
     throw deliveryError('the merge-watch state path is within a writable job or temporary directory.');
   }
   if (entryAt(path)) {
     if (!isCanonicalLeadFolder(path, platform)) throw deliveryError('the merge-watch state directory must be physical, owned and private.');
+    // On macOS the folder's own access control list can let another account change the state records.
+    if (process.platform === 'darwin' && aclGrantsOthers(execFileSync('/bin/ls', ['-lde', path], { encoding: 'utf8' }), userInfo().username, true)) throw deliveryError('the merge-watch state directory must be physical, owned and private.');
+    if (platform === 'darwin' && changeableAncestor(path)) throw deliveryError(ancestorRefusal);
     if (!posix && !insideWindowsProfile(accountHome, path)) throw deliveryError('the merge-watch state directory must be inside the user profile on Windows.');
     return true;
   }
@@ -4723,6 +4732,10 @@ function checkedStateDirectory(path, { accountHome, excluded, platform }) {
   // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, self-check that the existing ancestor is its own physical path
   if (!ancestor.isDirectory() || (posix && (ancestor.uid !== deliveryUid() || (ancestor.mode & 0o022) !== 0)) || realpathSync(existing) !== existing) {
     throw deliveryError('the merge-watch state ancestor must be physical and owned by this account.');
+  }
+  // On macOS the nearest existing ancestor's own access control list and its ancestors must also keep other accounts out.
+  if (platform === 'darwin' && (changeableAncestor(existing) || (process.platform === 'darwin' && aclGrantsOthers(execFileSync('/bin/ls', ['-lde', existing], { encoding: 'utf8' }), userInfo().username, true)))) {
+    throw deliveryError(ancestorRefusal);
   }
   return false;
 }
@@ -4949,7 +4962,8 @@ function archiveDeliveryReceipt(context, prior, checkLocks) {
 function deliveryStorage(overrides) {
   const {
     platform = process.platform, accountHome = userInfo().homedir,
-    lockRoot = platform === 'win32' ? win32.join(accountHome, 'AppData', 'Local', 'fabraik-delivery') : `/tmp/fabraik-delivery-${userInfo().uid}`,
+    lockRoot = platform === 'win32' ? win32.join(accountHome, 'AppData', 'Local', 'fabraik-delivery')
+      : platform === 'darwin' ? join(accountHome, 'Library', 'Application Support', 'fabraik-delivery') : `/tmp/fabraik-delivery-${userInfo().uid}`,
     watchStateDir = defaultStateDir(), readProcessTable = () => platformProcessTable(platform),
     readProcessStart = (target) => deliveryProcessStart(target, platform), signalProcess = process.kill,
   } = overrides;
@@ -4966,6 +4980,8 @@ function deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresen
   }
   const excluded = [lockRoot, ...inventory.map(({ path }) => path)];
   if (excludeSystemTemp) excluded.push('/tmp', '/var/tmp', '/dev/shm');
+  // macOS resolves /tmp and /var/tmp to these, so a state path spelled through them is system temporary space too.
+  if (platform === 'darwin') excluded.push('/private/tmp', '/private/var/tmp');
   const state = { accountHome, excluded, platform };
   const joinPath = windows ? win32.join : join;
   const receiptFolder = joinPath(accountHome, '.local', 'state', 'fabraik-merge-watch');
@@ -5057,7 +5073,7 @@ export async function withDeliveryReceiptForUpdate({ git, gh, log, state }, appl
     if (present) throw watcherRefusal();
   };
 
-  if (platform !== 'linux' && platform !== 'win32') {
+  if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') {
     requireNoReadiness();
     if (receipt()) {
       throw deliveryError('a delivery receipt still exists. Run the update on the original delivery host with its original account and state directory.');
@@ -5733,7 +5749,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
   let label;
   try {
     const windows = platform === 'win32';
-    if (platform !== 'linux' && !windows) throw deliveryError('coordinated delivery requires Linux.');
+    if (platform !== 'linux' && platform !== 'darwin' && !windows) throw deliveryError('coordinated delivery requires Linux.');
     const address = env.HC_TERMINAL_ID;
     if (!LOCAL_HERDR_TERMINAL.test(address ?? '')) throw deliveryError('HC_TERMINAL_ID must name the local Herdr job.');
     const terminal = () => readRecord(hc, address, 'verify the delivery job', (value) => value);
@@ -5741,8 +5757,8 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     const generation = deliveryGeneration(live);
     const labels = generation.labels;
     const codex = labels['fabraik.runtime'] === 'codex';
-    // Only a Claude Code job delivers on Windows.
-    if (codex && windows) throw deliveryError('coordinated delivery requires Linux.');
+    // Only a Claude Code job delivers on macOS and Windows.
+    if (codex && platform !== 'linux') throw deliveryError('coordinated delivery requires Linux.');
     const card = Number(labels['fabraik.card']);
     const runStart = labels['fabraik.runstart'];
     if (live?.state !== 'live' || generation.address !== address || !positiveNumber(generation.pid)
@@ -5765,7 +5781,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, delivery gate check of the launch folder the coordinator set from Git's spelling
       || !managedPath(worktree) || worktree !== realpathSync(cwd)
       || inventory.filter((entry) => entry.path === worktree && entry.branch === `refs/heads/job/${card}`).length !== 1
-      // Herdr keeps cwd as the launch folder; on Linux only the live Claude foreground shows the worktree the job entered,
+      // Herdr keeps cwd as the launch folder; on Linux and macOS only the live Claude foreground shows the worktree the job entered,
       // and on Windows the delivery's process chain proves the job instead.
       // A home job's launch folder and Claude are its home's root, and its worktree is its enrolled entry's,
       // bound by its own native label alone, never by an environment mark.
@@ -5775,7 +5791,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
             || labels['fabraik.repository'] !== homeJob.entry.repositoryId
           : !sameLaunchFolder(generation.cwd, root, platform) && !sameLaunchFolder(generation.cwd, worktree, platform))
           || (windows ? !windowsJobClaude(readProcessTable(), pid, live.foreground?.pid)
-            : live.foreground?.name !== 'claude' || live.foreground.cwd !== (homeJob?.home ?? worktree)))) {
+            : foregroundProgram(live, platform) !== 'claude' || live.foreground.cwd !== (homeJob?.home ?? worktree)))) {
       throw deliveryError('the native job does not match its registered physical worktree.');
     }
 

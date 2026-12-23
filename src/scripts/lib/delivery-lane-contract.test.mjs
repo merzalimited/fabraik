@@ -3,16 +3,17 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { lockLeadFile } from './cap-lock.mjs';
+import { changeableAncestor, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { deliveryProcessStart, runDelivery } from './coordinator.mjs';
 import { coordinatedWatchIsLive } from './merge-watch.mjs';
+import { isCanonicalLeadFolder, readManagedRecordSnapshot } from './pre-approved-run.mjs';
 
 const REPOSITORY_ID = 'R_kgDO/fabraik-947';
 const REPOSITORY = 'example/one';
@@ -371,4 +372,135 @@ test('1108 delivery retires a record held by an exited unreaped Linux process', 
     const [code] = await closed;
     assert.equal(code, 0, 'the fixture parent reaps the child after the pipe closes');
   }
+});
+
+// existing behaviour: a lane path owned by another account is refused; process.getuid stands in for that account.
+function otherAccount(t) {
+  const uid = /** @type {() => number} */ (process.getuid)();
+  t.mock.method(process, 'getuid', () => uid + 1);
+  return () => t.mock.restoreAll();
+}
+
+test('the delivery lane refuses a lane folder that belongs to another account', (t) => {
+  if (typeof process.getuid !== 'function') return t.skip('requires POSIX owner IDs');
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-lane-owner-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  chmodSync(folder, 0o700);
+  const restore = otherAccount(t);
+  assert.equal(isCanonicalLeadFolder(folder), false, 'a folder of another account is not a lane folder');
+  restore();
+  assert.equal(isCanonicalLeadFolder(folder), true, 'the same folder is accepted for its own account');
+});
+
+test('the delivery lane refuses a reservation record that belongs to another account', (t) => {
+  if (typeof process.getuid !== 'function') return t.skip('requires POSIX owner IDs');
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-lane-owner-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const record = join(folder, 'ready.json');
+  writeFileSync(record, '{}', { mode: 0o600 });
+  chmodSync(record, 0o600);
+  const restore = otherAccount(t);
+  assert.throws(() => readManagedRecordSnapshot(record), /invalid private managed record/);
+  assert.throws(() => openLeadFile(record), /belongs to another user/);
+  restore();
+  assert.deepEqual(readManagedRecordSnapshot(record).value, {});
+  closeSync(openLeadFile(record));
+});
+
+// existing behaviour: a locked delivery.lock that comes to belong to another account fails its lock's check.
+test('the delivery lane refuses a lock file that belongs to another account', async (t) => {
+  if (typeof process.getuid !== 'function') return t.skip('requires POSIX owner IDs');
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-lane-lock-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  chmodSync(folder, 0o700);
+  const lock = await lockLeadFile(join(folder, 'delivery.lock'), { waitMs: 0 });
+  assert.ok(lock, 'the lock is taken');
+  t.after(() => lock.release());
+  assert.doesNotThrow(() => lock.check());
+  const restore = otherAccount(t);
+  assert.throws(() => lock.check(), /belongs to another user/);
+  restore();
+  assert.doesNotThrow(() => lock.check());
+});
+
+// existing behaviour: a folder above a state or lock folder that another account owns is one that account can change;
+// the observer is changeableAncestor's return value, with process.getuid standing in for that account.
+test('ANTI-REGRESSION: a folder above a state or lock folder that belongs to another account counts as changeable', (t) => {
+  if (typeof process.getuid !== 'function') return t.skip('requires POSIX owner IDs');
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-lane-ancestor-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  chmodSync(folder, 0o700);
+  const target = join(folder, 'state');
+  assert.equal(changeableAncestor(target), undefined, 'this account owns the private folder above the target');
+  const restore = otherAccount(t);
+  assert.equal(changeableAncestor(target), folder, 'another account does not own the private folder above the target');
+  restore();
+});
+
+// new behaviour: a macOS access control list can let another account change a state folder whose mode bits are private;
+// the observer is laneJob's hold, whose state folder check runs before any reservation.
+test('ANTI-REGRESSION: on macOS a state folder whose access control list lets another account change it is refused', async (t) => {
+  if (process.platform !== 'darwin') return t.skip('requires macOS access control lists');
+  const job = laneJob(t);
+  execFileSync('/bin/chmod', ['+a', 'group:everyone allow add_file,delete_child', job.watchStateDir]);
+  const refused = job.hold();
+  // Without the refusal the hold reserves the lane and waits; release it so the test fails instead of hanging.
+  if (await Promise.race([refused.held.then(() => true), refused.result.then(() => false)])) refused.release();
+  assert.equal(await refused.result, 1, refused.output.join('\n'));
+  assert.deepEqual(refused.output, ['Delivery stopped: the merge-watch state directory must be physical, owned and private.']);
+
+  execFileSync('/bin/chmod', ['-N', job.watchStateDir]);
+  const accepted = job.hold();
+  await Promise.race([accepted.held, accepted.result]);
+  assert.equal(existsSync(job.ready), true, accepted.output.join('\n'));
+  accepted.release();
+  assert.equal(await accepted.result, 0, accepted.output.join('\n'));
+});
+
+// new behaviour: a macOS access control list on a folder above the state folder can let another account replace it; the
+// observer is laneJob's hold, whose state folder check runs before any reservation.
+test('ANTI-REGRESSION: on macOS a state folder beneath a folder whose access control list lets another account change it is refused', async (t) => {
+  if (process.platform !== 'darwin') return t.skip('requires macOS access control lists');
+  const job = laneJob(t);
+  const parent = dirname(job.watchStateDir);
+  execFileSync('/bin/chmod', ['+a', 'group:everyone allow add_file,delete_child', parent]);
+  const refused = job.hold();
+  // Without the refusal the hold reserves the lane and waits; release it so the test fails instead of hanging.
+  if (await Promise.race([refused.held.then(() => true), refused.result.then(() => false)])) refused.release();
+  assert.equal(await refused.result, 1, refused.output.join('\n'));
+  assert.deepEqual(refused.output, ['Delivery stopped: the merge-watch state directory has an ancestor another account can change.']);
+
+  execFileSync('/bin/chmod', ['-N', parent]);
+  const accepted = job.hold();
+  await Promise.race([accepted.held, accepted.result]);
+  assert.equal(existsSync(job.ready), true, accepted.output.join('\n'));
+  accepted.release();
+  assert.equal(await accepted.result, 0, accepted.output.join('\n'));
+});
+
+// existing behaviour: the check runs before any reservation, so the hold's refusal is the observer.
+test('ANTI-REGRESSION: on macOS a missing state folder whose nearest existing folder\'s access control list lets another account change it is refused', async (t) => {
+  if (process.platform !== 'darwin') return t.skip('requires macOS access control lists');
+  const job = laneJob(t);
+  rmdirSync(job.watchStateDir);
+  const ancestor = dirname(job.watchStateDir);
+  const entries = {
+    'plain entry': 'group:everyone allow add_file,delete_child',
+    'inherit-only entry': 'group:everyone allow add_file,delete_child,file_inherit,directory_inherit,only_inherit',
+  };
+  for (const [label, entry] of Object.entries(entries)) {
+    execFileSync('/bin/chmod', ['+a', entry, ancestor]);
+    const refused = job.hold();
+    // Without the refusal the hold reserves the lane and waits; release it so the test fails instead of hanging.
+    if (await Promise.race([refused.held.then(() => true), refused.result.then(() => false)])) refused.release();
+    assert.equal(await refused.result, 1, `${label}: ${refused.output.join('\n')}`);
+    assert.deepEqual(refused.output, ['Delivery stopped: the merge-watch state directory has an ancestor another account can change.'], label);
+    execFileSync('/bin/chmod', ['-N', ancestor]);
+  }
+
+  const accepted = job.hold();
+  await Promise.race([accepted.held, accepted.result]);
+  assert.equal(existsSync(job.ready), true, accepted.output.join('\n'));
+  accepted.release();
+  assert.equal(await accepted.result, 0, accepted.output.join('\n'));
 });

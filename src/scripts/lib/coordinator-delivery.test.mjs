@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { main as mergeWatch } from '../merge-watch.mjs';
 import { deliveryProcessStart, runDelivery, sameLaunchFolder } from './coordinator.mjs';
 import * as coordinatorModule from './coordinator.mjs';
-import { checkedJobCheckout } from './herdr-checkout.mjs';
+import { DELIVERY_PROCESS_EXITED, checkedJobCheckout } from './herdr-checkout.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
 import { lockLeadFile } from './cap-lock.mjs';
@@ -1445,12 +1445,176 @@ test('on Windows the delivery process start time is read through PowerShell', ()
     args: ['-NoProfile', '-NonInteractive', '-Command', '(Get-Process -Id $env:FABRAIK_DELIVERY_PID).StartTime.ToUniversalTime().Ticks'] }]);
 });
 
-// existing behaviour: coordinated delivery runs on Linux and Windows only.
-test('delivery on macOS is still refused', { timeout: 30_000 }, async (t) => {
+// new behaviour: on macOS a Claude Code delivery reserves its lane under the account's Application Support folder, which the
+// delivery never creates, so a missing parent is refused by name.
+test("on macOS a Claude Code delivery reserves its lane under the account's Application Support folder", { timeout: 30_000 }, async (t) => {
   if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
-  const job = deliveryWorld(t).job(17);
+  const world = deliveryWorld(t);
+  const accountHome = join(world.scratch, 'account');
+  const support = join(accountHome, 'Library', 'Application Support');
+  mkdirSync(support, { mode: 0o700, recursive: true });
+  const job = world.job(17);
+  const readyPath = join(support, 'fabraik-delivery', DELIVERY_LOCK_LEAF, 'ready.json');
+  const hold = job.go(HOLD, { platform: 'darwin', accountHome, lockRoot: undefined });
+  try {
+    await world.observed(() => hold.done || existsSync(readyPath));
+    assert.equal(hold.done, false, job.output.join('\n'));
+    assert.ok(existsSync(readyPath), 'the lane is reserved under Application Support');
+  } finally {
+    job.stop();
+  }
+  assert.equal(await hold.result, 0, job.output.join('\n'));
+
+  const missing = deliveryWorld(t);
+  const bare = join(missing.scratch, 'account');
+  const refused = missing.job(17);
+  assert.equal(await refused.run(HOLD, { platform: 'darwin', accountHome: bare, lockRoot: undefined }), 1, refused.output.join('\n'));
+  assert.deepEqual(refused.output, [`Delivery stopped: the delivery lane parent folder ${join(bare, 'Library', 'Application Support')} does not exist.`]);
+  assert.equal(existsSync(join(bare, 'Library')), false, 'nothing is created');
+});
+
+// On macOS Herdr names a native Claude Code process after its version; the shell that started it is the terminal's own process.
+const MAC_CLAUDE = { argv: ['/bin/zsh', '-lic', 'claude'], status: { app: 'claude-code', state: 'done' },
+  foreground: { name: '2.1.356', argv: ['claude', '--permission-mode', 'auto'], pid: process.pid + 1 } };
+
+// new behaviour: on macOS the version-named process is Claude Code only where Herdr's status app, the process's first argument
+// and the name's shape agree, and only in the job's registered worktree; a delivery lacking one stops at the worktree check.
+test("on macOS Herdr delivery admits a version-named Claude Code job only with Claude Code's status and first argument in its worktree", { timeout: 60_000 }, async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const refusal = 'Delivery stopped: the native job does not match its registered physical worktree.';
+  const macJob = ({ status = MAC_CLAUDE.status, argv = MAC_CLAUDE.foreground.argv, inRoot = false } = {}) => {
+    const world = deliveryWorld(t);
+    const accountHome = join(world.scratch, 'account');
+    mkdirSync(join(accountHome, 'Library', 'Application Support'), { mode: 0o700, recursive: true });
+    const job = world.job(17);
+    Object.assign(job.terminal, { argv: MAC_CLAUDE.argv, status, foreground: { ...MAC_CLAUDE.foreground, argv, cwd: inRoot ? job.root : job.worktree } });
+    return { world, job, accountHome, darwin: { platform: 'darwin', accountHome, lockRoot: undefined } };
+  };
+  /** @type {[string, Parameters<typeof macJob>[0], boolean][]} */
+  const refusals = [
+    ['the status app is codex', { status: { app: 'codex', state: 'done' } }, true],
+    ['the first argument is node', { argv: ['node', '--permission-mode', 'auto'] }, true],
+    ['the foreground is in the integration root', { inRoot: true }, true],
+    ['the platform is not macOS', {}, false],
+  ];
+  for (const [label, change, onMac] of refusals) {
+    const { job, darwin: options } = macJob(change);
+    assert.equal(await job.run(['--delivery-pr', '17', OID], onMac ? options : {}), 1, `${label}: ${job.output.join('\n')}`);
+    assert.ok(job.output.join('\n').includes(refusal), `${label}: ${job.output.join('\n')}`);
+  }
+
+  const { world, job, accountHome, darwin } = macJob();
+  const readyPath = join(accountHome, 'Library', 'Application Support', 'fabraik-delivery', DELIVERY_LOCK_LEAF, 'ready.json');
+  const hold = job.go(HOLD, darwin);
+  try {
+    await world.observed(() => hold.done || existsSync(readyPath));
+    assert.equal(hold.done, false, job.output.join('\n'));
+    assert.ok(existsSync(readyPath), 'the lane is reserved under Application Support');
+  } finally {
+    job.stop();
+  }
+  assert.equal(await hold.result, 0, job.output.join('\n'));
+});
+
+// new behaviour: on macOS /private/tmp and /private/var/tmp are the physical spellings of the shared temporary folders;
+// the check is lexical, so the paths need not exist and the test creates nothing under /private.
+test('ANTI-REGRESSION: on macOS a merge-watch state folder under /private/tmp is refused', { timeout: 30_000 }, async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  for (const watchStateDir of ['/private/tmp/fabraik-merge-watch', '/private/var/tmp/fabraik-merge-watch']) {
+    const world = deliveryWorld(t);
+    const accountHome = join(world.scratch, 'account');
+    mkdirSync(join(accountHome, 'Library', 'Application Support'), { mode: 0o700, recursive: true });
+    const job = world.job(17);
+    assert.equal(await job.run(HOLD, { platform: 'darwin', accountHome, lockRoot: undefined, watchStateDir }), 1, job.output.join('\n'));
+    assert.deepEqual(job.output, ['Delivery stopped: the merge-watch state path is within a writable job or temporary directory.'], watchStateDir);
+  }
+});
+
+// new behaviour: on macOS a state folder is trusted only when every ancestor is closed to other accounts, as the cap lock's
+// folder is; the observer is the hold, whose state folder check runs before any reservation.
+test('ANTI-REGRESSION: on macOS a merge-watch state folder beneath a folder another account can change is refused', { timeout: 30_000 }, async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const refusal = ['Delivery stopped: the merge-watch state directory has an ancestor another account can change.'];
+  const setup = (parentMode, missing) => {
+    const world = deliveryWorld(t);
+    const accountHome = join(world.scratch, 'account');
+    mkdirSync(join(accountHome, 'Library', 'Application Support'), { mode: 0o700, recursive: true });
+    const parent = join(accountHome, 'xdg');
+    const owned = missing ? join(parent, 'state') : parent;
+    mkdirSync(missing ? owned : join(owned, 'fabraik-merge-watch'), { mode: 0o700, recursive: true });
+    chmodSync(parent, parentMode);
+    const watchStateDir = join(owned, 'fabraik-merge-watch');
+    return { world, job: world.job(17), options: { platform: 'darwin', accountHome, lockRoot: undefined, watchStateDir } };
+  };
+  for (const missing of [false, true]) {
+    const { world, job, options } = setup(0o777, missing);
+    const hold = job.go(HOLD, options);
+    // Without the refusal the hold reserves the lane and waits; stop it so the test fails instead of hanging.
+    await world.observed(() => hold.done || existsSync(join(options.accountHome, 'Library', 'Application Support', 'fabraik-delivery')));
+    job.stop();
+    assert.equal(await hold.result, 1, `${missing ? 'missing' : 'existing'} leaf: ${job.output.join('\n')}`);
+    assert.deepEqual(job.output, refusal, missing ? 'missing leaf' : 'existing leaf');
+  }
+
+  const { world, job, options } = setup(0o755, false);
+  const readyPath = join(options.accountHome, 'Library', 'Application Support', 'fabraik-delivery', DELIVERY_LOCK_LEAF, 'ready.json');
+  const hold = job.go(HOLD, options);
+  try {
+    await world.observed(() => hold.done || existsSync(readyPath));
+    assert.equal(hold.done, false, job.output.join('\n'));
+    assert.ok(existsSync(readyPath), 'a parent closed to other accounts is accepted');
+  } finally {
+    job.stop();
+  }
+  assert.equal(await hold.result, 0, job.output.join('\n'));
+});
+
+// new behaviour: macOS volumes are case-insensitive, so the shared temporary folders are excluded in any spelling; the check
+// is lexical and the test creates nothing under /private.
+test('ANTI-REGRESSION: on macOS a merge-watch state folder under the temporary folders spelled in other capitals is refused', { timeout: 30_000 }, async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  for (const watchStateDir of ['/private/TMP/fabraik-merge-watch', '/PRIVATE/var/Tmp/fabraik-merge-watch']) {
+    const world = deliveryWorld(t);
+    const accountHome = join(world.scratch, 'account');
+    mkdirSync(join(accountHome, 'Library', 'Application Support'), { mode: 0o700, recursive: true });
+    const job = world.job(17);
+    assert.equal(await job.run(HOLD, { platform: 'darwin', accountHome, lockRoot: undefined, watchStateDir }), 1, job.output.join('\n'));
+    assert.deepEqual(job.output, ['Delivery stopped: the merge-watch state path is within a writable job or temporary directory.'], watchStateDir);
+  }
+});
+
+// new behaviour: macOS has no /proc, so the delivery reads its own start time and state from ps, in the C locale and UTC.
+test('on macOS the delivery process start time is read through ps', () => {
+  const calls = [];
+  const fake = (output) => (file, args, options) => {
+    calls.push({ file, args, lang: options.env.LC_ALL, zone: options.env.TZ });
+    if (output instanceof Error) throw output;
+    return `${output}\n`;
+  };
+  const read = (output) => deliveryProcessStart(4242, 'darwin', /** @type {typeof execFileSync} */ (/** @type {unknown} */ (fake(output))));
+  const gone = (error) => error instanceof Error && error.message === 'Delivery stopped: the delivery process is no longer live.' && /** @type {Error & { code?: unknown }} */ (error).code === undefined;
+  // Oracle: date -u -d '2026-12-23 10:00:00' +%s and date -u -d '2026-01-05 03:04:05' +%s.
+  for (const [output, epoch] of [['Ss   Wed Dec 23 10:00:00 2026', '1798020000'], ['S    Mon Jan  5 03:04:05 2026', '1767582245']]) {
+    const start = read(output);
+    assert.equal(start, epoch, output);
+    assert.match(start, /^\d+$/);
+  }
+  assert.throws(() => read('Mon Jan  5 03:04:05 2026'), gone, 'a row with no state is incomplete');
+  assert.throws(() => read('Z    Mon Jan  5 03:04:05 2026'), { code: DELIVERY_PROCESS_EXITED }, 'a zombie has exited');
+  assert.throws(() => read(Object.assign(new Error('ps failed'), { status: 1 })), gone, 'ps finds no such process');
+  assert.equal(calls.length, 5);
+  for (const call of calls) assert.deepEqual(call, { file: '/bin/ps', args: ['-o', 'stat=,lstart=', '-p', '4242'], lang: 'C', zone: 'UTC' });
+});
+
+// existing behaviour: coordinated delivery on macOS stays refused for a Codex job.
+test('ANTI-REGRESSION: on macOS a Codex delivery is refused', { timeout: 30_000 }, async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = deliveryWorld(t);
+  const job = world.job(17, { codex: true });
   assert.equal(await job.run(HOLD, { platform: 'darwin' }), 1, job.output.join('\n'));
   assert.deepEqual(job.output, ['Delivery stopped: coordinated delivery requires Linux.']);
+  assert.deepEqual(readdirSync(world.lockRoot), [], 'no lane or reservation is created');
+  assert.equal(existsSync(world.durableDir), false);
 });
 
 test('ANTI-REGRESSION: Herdr readiness waits for the new attempt after a stopped delivery', async (t) => {

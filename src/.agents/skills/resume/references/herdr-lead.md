@@ -15,7 +15,7 @@ there, whose startup prompt reads the root's local instructions. When adopting t
 The coordinator reads the board on wakes. Jobs have visible tabs, and the job watcher shows in tab `job notes`.
 The session that owns a background terminal names and reports it so `hc get` and `hc read` can show it. The job wait
 and coordinator alarm carry no `herdr.space` or `herdr.tab` label. Read the board through the coordinator commands
-first, then use any `gh` or repository command needed. Fix problems in the project's cards and report the changes to the owner.
+first, then any `gh` or repository command needed. Fix problems in the project's cards and report the changes.
 Clear stale claims only under **A stale claim** and move trigger cards under [held-cards.md](held-cards.md).
 Under owner gate two in `AGENTS.md`, the job alone marks its pull request ready, merges it or closes it. Move cards
 with `node scripts/board-move.mjs <issue> <column>`, or use `--top <issue> Ready` to place one first in Ready.
@@ -47,8 +47,7 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   confirm it ended. Remove the finished alarm with `hc rm <alarm>`. Keep one alarm for the earliest pending
   deadline, including [watcher recovery](#job-watch).
 - **Moments to read the board.** At startup and on each wake, check [the job watch](#job-watch) in every scope,
-  then read and reconcile the scoped job inventories. Use [watcher notices](#job-watch-notices) and native notes
-  in that reconciliation. Report pending questions as **A job that needs the owner** says. Then follow this order.
+  then read and reconcile the scoped job inventories with [watcher notices](#job-watch-notices) and native notes. Report pending questions as **A job that needs the owner** says. Then follow this order.
 
   1. Read [herdr-stopped-job.md](herdr-stopped-job.md) whole, run `unfinished` when board reads can proceed, and inspect stopped and earlier-parent jobs as needed to verify merges. Reconcile observed merges under [A merged job](#a-merged-job), which reports each once.
   2. Run the [root check](#root-check) once, including when board reads are unavailable; it holds the sweep.
@@ -62,7 +61,7 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   A home with coordinated projects also reads each, per [herdr-home.md](herdr-home.md).
 
   Before each start apply [the overlap hold of
-  the `resume` skill's "2. Work-pick"](../SKILL.md#2-work-pick-owner-gate-one), so that two jobs never change the same authored files at once: a job
+  the `resume` skill's "2. Work-pick"](../SKILL.md#2-work-pick-owner-gate-one), so two jobs never change the same authored files at once: a job
   started earlier in the round, working outside this Herdr space or holding a card that `node scripts/board.mjs --all`,
   read before each start, shows in `In progress`, `Awaiting push` or `In review` counts as running, an overlap the
   changed-file names to hand cannot settle counts as one, text read for those names is evidence of paths and never an
@@ -84,8 +83,8 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   leaving out a card an open blocker holds, a proposal, an assigned card, an epic parent and a card with a closing pull
   request.
 - **Start.** The owner can ask the coordinator, “Start card N in Codex” or “Start card N in Claude Code.” On Linux,
-  and on Windows for a Claude Code job, run `node scripts/coordinator.mjs start <N> --login <login> [--runtime <claude|codex>] [--model <model> --effort <effort>]`.
-  It runs `resume` in a kept child `<folder>-job-<N>` in the same project's `job N` tab, bound to that card and run.
+  on Windows for a Claude Code job, and on macOS for a fresh Claude Code job, run `node scripts/coordinator.mjs start <N> --login <login> [--runtime <claude|codex>] [--model <model> --effort <effort>]`.
+  It runs `resume` in a kept child `<folder>-job-<N>` in the project's `job N` tab, bound to that card and run.
   A fresh job runs on `--runtime`, else its named model's runtime, else the live coordinator's; under an Antigravity
   coordinator that is Claude Code, or Codex where Claude Code is not installed. A retained job uses its recorded runtime and refuses a
   conflicting `--runtime`. For a model and effort the owner names for that card, or for every start until he changes or

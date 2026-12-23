@@ -157,7 +157,7 @@ it names say so.
 
 This holds for every session a coordinator started or took over and that has not ended, on every
 route and machine, including a run's card session, a native app chat and a coordinated job in a Herdr terminal.
-Claude Code jobs support coordinated delivery on Linux and Windows. Codex jobs support it on Linux.
+Claude Code jobs support coordinated delivery on Linux, macOS and Windows. Codex jobs support it on Linux.
 The [Herdr job reference](herdr-job.md) owns the delivery routes.
 The coordinators’ shared cap on running jobs is held under a lock that works on Linux, macOS and Windows.
 On Windows it uses the user profile’s default permissions and refuses a state folder outside that profile.
