@@ -507,6 +507,12 @@ export async function checkEnrollment({ readProject, gh, herdrApp, hc, print }) 
 // `projects` with their worker paths, and its `settings`. Worker paths are compared as text, since this machine cannot resolve them.
 /** @param {{ git: (args: string[]) => string, home: string, workerHome: string }} options */
 export function readReviewedHome({ git, home, workerHome }) {
+  // A Git older than 2.45 refuses the option and ignores GIT_NO_LAZY_FETCH, so it is refused before any read of a Home object.
+  try {
+    git(['--no-lazy-fetch', 'version']);
+  } catch {
+    throw new Error('Git 2.45 or later is needed on this machine, so that reading the Home fetches nothing.');
+  }
   const commit = selectWorkflowVersion({ cwd: home });
   const settings = treeEntry(git, commit, SETTINGS_PATH);
   if (settings && !['100644', '100755'].includes(settings.mode)) throw new Error(`${commit}:${SETTINGS_PATH}: the settings are not a regular file`);

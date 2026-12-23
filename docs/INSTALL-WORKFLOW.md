@@ -402,7 +402,7 @@ The checks run in this order and stop at the first failure:
 
 | `check` | What must hold |
 |---|---|
-| `home` | You are at the home root on Linux or macOS. Its local `main` is on the fetched `origin/main`, and the settings and project list committed there can be read |
+| `home` | You are at the home root on Linux or macOS, with Git 2.45 or later. Its local `main` is on the fetched `origin/main`, and the settings and project list committed there can be read |
 | `entry` | The committed list marks the project `"coordinated": true`, records its `repositoryId` and gives its path as `projects/<name>` |
 | `settings` | The committed settings turn Herdr on and include Claude Code |
 | `machine` | `hc machine ls` shows exactly one machine with that name, and it is connected |
