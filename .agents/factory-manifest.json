@@ -175,7 +175,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "c0ef13f3f10e8e7d00c7b8e376de052c352f8c2077015701e070339fe08b85b0"
+      "sha256": "3f794efbd7cb1131ae1559745fdb72e9e614e751d05496e9667cd41b221f3847"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -184,6 +184,10 @@
     {
       "path": ".agents/skills/herdr-setup/references/windows.md",
       "sha256": "515e52eaf87837063264a4c2034958bf98268c75e475ce55c1e2484e07ca54c4"
+    },
+    {
+      "path": ".agents/skills/herdr-setup/references/macos.md",
+      "sha256": "3a60e59c9b40e39fe1d8bbfcfea64a8e38e3665966d0c90b59c6944800f2fa5d"
     },
     {
       "path": ".agents/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -295,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "121966a6d1aba471c0a2a518d4599022342c6bc4d921d07687cb3525cf708d77"
+      "sha256": "417d6b3823e4887c7a4ff53df8a15b9b5b094ad1db3c9fc93adf568e9381d555"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -399,7 +403,7 @@
     },
     {
       "path": ".agents/skills/resume/references/runs.md",
-      "sha256": "3cd4112da92713a57ae8b8c3c8c38bdd88bf66091d92d989b102862728bfd580"
+      "sha256": "c788f7cce703253f2fcbd868a9f270544eb90f23220d28ffe774b4c75a41e55c"
     },
     {
       "path": ".agents/skills/resume/references/strict-construction.md",
@@ -851,7 +855,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "c0ef13f3f10e8e7d00c7b8e376de052c352f8c2077015701e070339fe08b85b0"
+      "sha256": "3f794efbd7cb1131ae1559745fdb72e9e614e751d05496e9667cd41b221f3847"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
@@ -860,6 +864,10 @@
     {
       "path": ".claude/skills/herdr-setup/references/windows.md",
       "sha256": "515e52eaf87837063264a4c2034958bf98268c75e475ce55c1e2484e07ca54c4"
+    },
+    {
+      "path": ".claude/skills/herdr-setup/references/macos.md",
+      "sha256": "3a60e59c9b40e39fe1d8bbfcfea64a8e38e3665966d0c90b59c6944800f2fa5d"
     },
     {
       "path": ".claude/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -971,7 +979,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "121966a6d1aba471c0a2a518d4599022342c6bc4d921d07687cb3525cf708d77"
+      "sha256": "417d6b3823e4887c7a4ff53df8a15b9b5b094ad1db3c9fc93adf568e9381d555"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1075,7 +1083,7 @@
     },
     {
       "path": ".claude/skills/resume/references/runs.md",
-      "sha256": "3cd4112da92713a57ae8b8c3c8c38bdd88bf66091d92d989b102862728bfd580"
+      "sha256": "c788f7cce703253f2fcbd868a9f270544eb90f23220d28ffe774b4c75a41e55c"
     },
     {
       "path": ".claude/skills/resume/references/strict-construction.md",

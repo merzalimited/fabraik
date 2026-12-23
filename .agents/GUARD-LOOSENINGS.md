@@ -96,3 +96,4 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L69](guard-loosenings/git-delivery.md#l69) | `git-delivery` | Unprompted `gh pr ready` and `gh pr merge` allow-list entries | Predates public history (60def4f) | unsafe-git.test.mjs |
 | [L70](guard-loosenings/gates.md#l70) | `gates` | Script-suite baseline carry on pull request routes | #550 | job-evidence.test.mjs, review-pair.test.mjs |
 | [L71](guard-loosenings/gates.md#l71) | `gates` | Starter workflow fast path for `inert` changes | #377 | ci-gate.test.mjs |
+| [L72](guard-loosenings/git-delivery.md#l72) | `git-delivery` | macOS delivery lane and version-named Claude Code identity for a fresh start and delivery | #33 | coordinator-delivery.test.mjs, coordinator-start.test.mjs, coordinator-forward.test.mjs, delivery-lane-contract.test.mjs |

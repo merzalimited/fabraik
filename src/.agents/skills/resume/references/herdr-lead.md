@@ -84,7 +84,7 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   leaving out a card an open blocker holds, a proposal, an assigned card, an epic parent and a card with a closing pull
   request.
 - **Start.** The owner can ask the coordinator, “Start card N in Codex” or “Start card N in Claude Code.” On Linux,
-  and on Windows for a Claude Code job, run `node scripts/coordinator.mjs start <N> --login <login> [--runtime <claude|codex>] [--model <model> --effort <effort>]`.
+  on Windows for a Claude Code job, and on macOS for a fresh Claude Code job, run `node scripts/coordinator.mjs start <N> --login <login> [--runtime <claude|codex>] [--model <model> --effort <effort>]`.
   It runs `resume` in a kept child `<folder>-job-<N>` in the same project's `job N` tab, bound to that card and run.
   A fresh job runs on `--runtime`, else its named model's runtime, else the live coordinator's; under an Antigravity
   coordinator that is Claude Code, or Codex where Claude Code is not installed. A retained job uses its recorded runtime and refuses a

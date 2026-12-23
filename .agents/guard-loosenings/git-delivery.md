@@ -241,3 +241,26 @@ Guard test:
 
 - `ANTI-REGRESSION: an --admin merge is refused in every session` in `scripts/lib/unsafe-git.test.mjs` (pin the refusals that remain)
 - `ANTI-REGRESSION: a run or Herdr job marks ready and merges nothing while its card carries show-me-first` in `scripts/lib/unsafe-git.test.mjs` (pin the refusals that remain)
+
+## L72
+
+PR / Card: #33
+
+On card #33, the owner approved coordinated delivery on macOS for a Claude Code job, with the lane under the account's
+Application Support folder and the same ownership and access-control refusals as Linux. Codex stays refused on
+macOS. Where Herdr names the Claude Code process after its version, the sole-Coordinator check accepts it only for
+a fresh Claude Code start with no job records, and the pre-delivery check accepts it in its registered worktree,
+each only when the first argument's base name is `claude` and Herdr's status app is `claude-code`. Every other
+reader of the Coordinator identity keeps the exact process name `claude`.
+
+Guard test:
+
+- `the delivery lane refuses a lane folder that belongs to another account` in `scripts/lib/delivery-lane-contract.test.mjs`
+- `the delivery lane refuses a reservation record that belongs to another account` in `scripts/lib/delivery-lane-contract.test.mjs`
+- `ANTI-REGRESSION: on macOS a Codex delivery is refused` in `scripts/lib/coordinator-delivery.test.mjs`
+- `ANTI-REGRESSION: on macOS a merge-watch state folder under /private/tmp is refused` in `scripts/lib/coordinator-delivery.test.mjs`
+- `ANTI-REGRESSION: on macOS a state folder whose access control list lets another account change it is refused` in `scripts/lib/delivery-lane-contract.test.mjs`
+- `on macOS a version-named Claude Code Coordinator starts a fresh job only as the sole Coordinator with Claude Code's status and first argument` in `scripts/lib/coordinator-start.test.mjs`
+- `on macOS Herdr delivery admits a version-named Claude Code job only with Claude Code's status and first argument in its worktree` in `scripts/lib/coordinator-delivery.test.mjs`
+- `ANTI-REGRESSION: on macOS a version-named Claude Code Coordinator cannot resume a retained job` in `scripts/lib/coordinator-start.test.mjs`
+- `ANTI-REGRESSION: on macOS a version-named Claude Code Coordinator cannot remove a predecessor's note forwarder` in `scripts/lib/coordinator-forward.test.mjs`
