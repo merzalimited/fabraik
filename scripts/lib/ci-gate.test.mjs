@@ -2707,6 +2707,7 @@ test("ANTI-REGRESSION: the starter's inert fast path runs main's installed lane 
   const logoHead = commitOn(base, { 'docs/logo.png': image });
   const spoof = mergeOnto(base, commitOn(base, { 'scripts/lib/lane/classify.mjs': spoofedClassifier(), 'docs/logo.png': image }));
   const widenedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': widened, 'scripts/notes.md': '# Notes\n' }));
+  const malformedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': '{ not json\n' }));
   const movedMain = commitOn(base, { 'docs/Logo.png': image });
   const collision = mergeOnto(movedMain, logoHead);
   const tightenedMain = commitOn(base, { '.agents/lane-policy.json': tightened });
@@ -2727,6 +2728,7 @@ test("ANTI-REGRESSION: the starter's inert fast path runs main's installed lane 
     ['inert pull request', { main: base, tested: inertMerge, ...pullRequest }, null],
     ['a spoofed classifier', { main: base, tested: spoof, ...pullRequest }, NOT_INERT_VERDICT],
     ['a widened policy', { main: base, tested: widenedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a malformed policy in the tested commit', { main: base, tested: malformedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
     ['main advanced after the tested merge was built', { main: advancedMain, tested: inertMerge, ...pullRequest }, 'main moved after the tested merge was built'],
     ['main advanced and tightened its policy after the tested commit was built', { main: tightenedMain, tested: inertMerge, ...pullRequest }, 'main moved after the tested merge was built'],
     ['a collision with a divergent main', { main: movedMain, tested: collision, ...pullRequest }, NOT_INERT_VERDICT],
