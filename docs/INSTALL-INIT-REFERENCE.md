@@ -471,7 +471,7 @@ absent, in their rows.
 | `docs/packs/<name>.md` | Written only for each pack the answers select, from the distribution's template for that pack | Customer-owned and never overwritten; a link or a file in the path refuses with nothing written |
 | docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md | Starter pages | Kept, with a notice |
 | `package.json` | Written with the `lint`, `lint:docs`, `prepare`, `test` and `test:scripts` scripts, the Node version, and `eslint`, `@eslint/js` and `globals` | Init adds each missing script, version and package and leaves the rest as it is. It adds a missing `@eslint/js` at the version of the kept `eslint`, and keeps a value that differs, with a notice. |
-| `.github/workflows/tests.yml` | The starter workflow, which reports the check named `test` | Kept, with a notice |
+| `.github/workflows/tests.yml` | The starter workflow, which reports the check named `test`; for a ready pull request to `main` that the lane engine on `main` judges route `inert`, `npm run lint:docs` replaces lint and the script tests | Kept, with a notice |
 | `.gitignore` | Written with the ignore block of the workflow | Init adds the block at the end, once |
 | `.gitattributes` | The one line `* text=auto eol=lf` | Kept, with a notice |
 | `.codex/config.toml` | With Codex selected, written with the two root settings in [Codex compaction configuration](#codex-compaction-configuration) | Owner-controlled. Init and named-release update apply only the bounded merge in that section. Claude-only runs neither inspect nor alter it |
