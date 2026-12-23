@@ -412,6 +412,8 @@ test('ANTI-REGRESSION: on macOS a state folder whose access control list lets an
   const job = laneJob(t);
   execFileSync('/bin/chmod', ['+a', 'group:everyone allow add_file,delete_child', job.watchStateDir]);
   const refused = job.hold();
+  // Without the refusal the hold reserves the lane and waits; release it so the test fails instead of hanging.
+  if (await Promise.race([refused.held.then(() => true), refused.result.then(() => false)])) refused.release();
   assert.equal(await refused.result, 1, refused.output.join('\n'));
   assert.deepEqual(refused.output, ['Delivery stopped: the merge-watch state directory must be physical, owned and private.']);
 
