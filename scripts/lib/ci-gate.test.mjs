@@ -1689,6 +1689,7 @@ if (shape === 'sign-off') verdict.lane = 'sign-off';
 if (shape === 'null-policy') verdict.binding.policy = null;
 if (shape === 'policy-not-hash') verdict.binding.policy = 'policy';
 if (shape === 'kind-code') verdict.kinds = ['code'];
+if (shape === 'empty-kinds') verdict.kinds = [];
 process.stdout.write(shape === 'not-json' ? 'not json\\n' : JSON.stringify(verdict) + '\\n');
 if (shape === 'exit-1') process.exitCode = 1;
 `;
@@ -2712,6 +2713,9 @@ test("ANTI-REGRESSION: the starter's inert fast path runs main's installed lane 
   // The module makes a src/ engine unpack and run, so only the choice of engine path can refuse its inert verdict.
   const sourceOnlyMain = commitOn(noEngine, { 'src/scripts/lane.mjs': STUB_ENGINE, 'src/scripts/lib/stub.mjs': 'export {};\n' });
   const sourceOnlyMerge = mergeOnto(sourceOnlyMain, commitOn(sourceOnlyMain, { 'docs/logo.png': image }));
+  // With no scripts/lib on main, the archive's pathspec fails while the engine file itself exists.
+  const noLibMain = commitOn(noEngine, { 'scripts/lane.mjs': STUB_ENGINE });
+  const noLibMerge = mergeOnto(noLibMain, commitOn(noLibMain, { 'docs/logo.png': image }));
   const stubMain = commitOn(base, { 'scripts/lane.mjs': STUB_ENGINE });
   const stubMerge = mergeOnto(stubMain, commitOn(stubMain, { 'docs/logo.png': image }));
 
@@ -2737,8 +2741,10 @@ test("ANTI-REGRESSION: the starter's inert fast path runs main's installed lane 
     ['a stub binding a null policy', stub('null-policy'), NOT_INERT_VERDICT],
     ['a stub binding a policy that is not a hash', stub('policy-not-hash'), NOT_INERT_VERDICT],
     ['a stub reporting kind code', stub('kind-code'), NOT_INERT_VERDICT],
+    ['a stub reporting no kinds', stub('empty-kinds'), NOT_INERT_VERDICT],
     ['a stub exiting 1', stub('exit-1'), 'the lane engine failed'],
     ['a stub printing no JSON', stub('not-json'), 'the verdict could not be read'],
+    ['an engine on main with no scripts/lib to unpack', { main: noLibMain, tested: noLibMerge, ...pullRequest }, 'the lane engine could not be unpacked from main'],
   ];
   for (const [label, round, reason] of cases) {
     const result = fixture.lane(round);
