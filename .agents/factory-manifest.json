@@ -1969,7 +1969,7 @@
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
-      "sha256": "09eb3bf9af69e72cdcb1df1ba00c59b3b086c1e18faf42c5ed0fc005bf6e60f1"
+      "sha256": "3625ae496960acb08d7ab9dbe9d1e022cb7ba943d867c0d540ba7c883e585450"
     },
     {
       "path": "scripts/lib/settings-save.mjs",
@@ -2013,7 +2013,7 @@
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
-      "sha256": "5b74b0777a5197c78daf062dbeadf7394f6a3665225a6b9a87d3115915a36419"
+      "sha256": "fc4a963fcddca4c4a4a18deb9edcc6c5403ad022c885df221e3de1245c933afc"
     },
     {
       "path": "scripts/lib/workflow-capabilities.json",
@@ -2021,7 +2021,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "f1b4484586cfaa52745b3e70c2bdb5458aa8dd0e3381fa8d263292261113d63f"
+      "sha256": "645e708eba1d97f93aeff0cda8262e34ce47585e87516eeda5f8ace90eb0c084"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

@@ -22,12 +22,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { posixShell } from './posix-shell.mjs';
 import { presentRuntimes } from './runtimes.mjs';
+import { repairWorkflowSnapshot } from './workflow-pin.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const PRESENT = presentRuntimes(ROOT);
@@ -87,6 +88,9 @@ function initRootRepo(scratch) {
   return repo;
 }
 
+// The runner may itself be a Herdr job; without its terminal and marks no hook dispatches unless a test asks for it.
+const INHERITED = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'HC_TERMINAL_ID' && !name.startsWith('FABRAIK_')));
+
 // The hook reads its event JSON from stdin; `{}` is a first (non-recursive) Stop event.
 function runHook(hook, cwd, projectDir, { input = '{}', env = {} } = {}) {
   assert.ok(hook.launcher, NO_SHELL);
@@ -94,7 +98,7 @@ function runHook(hook, cwd, projectDir, { input = '{}', env = {} } = {}) {
     cwd,
     encoding: 'utf8',
     input,
-    env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir, FAKE_ESLINT_STATUS: '0', ...env },
+    env: { ...INHERITED, CLAUDE_PROJECT_DIR: projectDir, FAKE_ESLINT_STATUS: '0', ...env },
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
@@ -614,5 +618,56 @@ test('Stop gate: a hook pinned at a sixty-four-character commit anchors the home
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /hook-checkout-gate-word/);
     assert.doesNotMatch(result.stderr, /project-gate-word/);
+  });
+});
+
+// new behaviour. Oracle: the pinned commit's Stop script prints the input it reads and exits 2; the root holds the real
+// one. Cost: one repository, one snapshot and two hook starts, no network; a stand-in `hc` answers for Herdr.
+test('25 a pinned Codex Stop gate receives the original input and stops blocking after one forced continuation', {
+  skip: without('codex') || (process.platform !== 'linux' && 'Codex jobs are pinned on Linux only'),
+}, (t) => {
+  withScratchRoot((scratch) => {
+    const root = initRootRepo(scratch);
+    const script = join(root, CODEX_HOOK.path);
+    mkdirSync(dirname(script), { recursive: true });
+    writeFileSync(script, 'cat\nexit 2\n');
+    writeFileSync(join(root, 'scripts/lib/workflow-capabilities.json'), '{"capabilities":["codex-hook-dispatch"]}');
+    git(root, ['add', '-A']);
+    git(root, ['-c', 'user.email=test@test.dev', '-c', 'user.name=Test', 'commit', '-q', '-m', 'pinned']);
+    const commit = git(root, ['rev-parse', 'HEAD']).stdout.trim();
+    const pin = join(root, '.git', 'fabraik-workflow', commit);
+    const log = t.mock.method(console, 'log', () => {});
+    try {
+      repairWorkflowSnapshot({ cwd: root, commit });
+    } finally {
+      log.mock.restore();
+    }
+    try {
+      copyFileSync(join(ROOT, CODEX_HOOK.path), script);
+      cpSync(join(ROOT, 'scripts/lib'), join(root, 'scripts/lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+
+      const bin = join(scratch, 'bin');
+      const calls = join(bin, 'hc-calls');
+      mkdirSync(bin);
+      writeFileSync(join(bin, 'hc-reply'), JSON.stringify({
+        address: 't14g', state: 'live', cwd: root,
+        labels: { 'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.workflow': commit },
+        argv: ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z', 'PRE_APPROVED_RUN_CARD=7', 'FABRAIK_COORDINATED_JOB=1',
+          `FABRAIK_WORKFLOW_ROOT=${pin}`, 'codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'fixture job'],
+      }));
+      writeFileSync(join(bin, 'hc'), `#!/bin/sh\necho "$*" >> '${calls}'\ncat '${bin}/hc-reply'\n`, { mode: 0o755 });
+      const env = { PATH: `${bin}${delimiter}${process.env.PATH}`, HC_TERMINAL_ID: 't14g', FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: pin };
+      const stop = (input) => runHook({ launcher: SHELL, script }, root, root, { input, env });
+
+      // Text a shell or printf would alter if the hook did not pass it through untouched.
+      const input = '{"stop_hook_active":false,"last_assistant_message":"100%s of $HOME \\\\n \'done\'"}';
+      assert.deepEqual({ first: stop(input), continued: stop(input.replace('false', 'true')) }, {
+        first: { status: 2, stdout: input, stderr: '' },
+        continued: { status: 0, stdout: '', stderr: '' },
+      });
+      assert.equal(readFileSync(calls, 'utf8'), 'get t14g --json\n', 'only the first stop asks Herdr');
+    } finally {
+      spawnSync('chmod', ['-R', 'u+w', pin]); // a snapshot is read-only
+    }
   });
 });
