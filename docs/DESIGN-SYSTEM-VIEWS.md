@@ -33,7 +33,8 @@ for the left part, the names are cut short and the icons and pills keep their si
 | Settings | Herdr's `settings.svg` | The drafts not saved, in `working`, only in the open Settings view |
 
 A count pill is 18 high and at least 18 wide, 6 at its sides and of 9 radius, its count in monospace 11 semibold in its
-role's text shade on its chip tint. A zero count and a count not read draw no pill.
+role's text shade on its chip tint. The tint stands on an opaque `surface` ground of the same radius, so the count keeps
+4.5:1 on the current and hovered button. A zero count and a count not read draw no pill.
 
 The middle part holds three counts at 12, the same in every view: waiting, running and merged today. Each is a 7 round dot,
 a `foreground` semibold monospace number and a `muted` word, 5 apart. A `dim` middle dot stands between the counts, 8 from
@@ -80,7 +81,7 @@ too where the saved queue recorded it. The header adds no motion.
 
 | Role | Use |
 |---|---|
-| `surface` | View background; the rail's, a dock row's at rest, the detail pane's, the digest strip's and the close control's background |
+| `surface` | View background; the rail's, a dock row's at rest, the detail pane's, the digest strip's and the close control's background; the count pill's ground |
 | `canvas` | The close control's keycap's background |
 | `foreground` | Text, including every problem line, which its label leads, a chip's label on Herdr's own colours, a selected rail row's kind chip label, a dock alert, the current view button, the numbers of the three counts and, on Herdr's own colours, a selected rail row's meta line and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row |
 | `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name where Herdr gives no icon, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the close control's icon and keycap at rest, a view button's icon and name at rest and the words of the three counts; the outline of a selected rail row and of the current view button; an answer box's outline at rest; a Coordinator done's dot; a digest line's time |

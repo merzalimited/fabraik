@@ -603,10 +603,12 @@ const coordinatorPill = (t, coordinator) => (coordinator.role === undefined ? co
   : roleChip(t, t[coordinator.role], `Coordinator ${coordinator.word}`, true).h(24).px(9).rounded(12).text_size(10.5));
 
 // A view button's count in the text shade of `role` on its tint, outlined in that tint where `outlined`: a round pill,
-// where `countChip` is square and has no shaded form without an outline.
-const countPill = (t, role, count, outlined = false) => div().flex_none().h(18).min_w(18).px(6).rounded(9).flex().items_center().justify_center()
-  .font_family(monoFace()).text_size(11).font_semibold().text_color(ink(t, role)).bg(tint(t, role))
-  .when(outlined, (el) => el.border_1().border_color(tint(t, role))).child(String(count));
+// where `countChip` is square and has no shaded form without an outline. The tint is translucent and stands on `surface`:
+// without that ground the count falls under 4.5:1 on the current or hovered button.
+const countPill = (t, role, count, outlined = false) => div().flex_none().rounded(9).bg(t.surface)
+  .child(div().h(18).min_w(18).px(6).rounded(9).flex().items_center().justify_center()
+    .font_family(monoFace()).text_size(11).font_semibold().text_color(ink(t, role)).bg(tint(t, role))
+    .when(outlined, (el) => el.border_1().border_color(tint(t, role))).child(String(count)));
 
 // The row under the top bar of the Board and Settings that says what the view shows.
 const slimRow = (t, parts) => h_flex().flex_none().h(34).px(12).gap(10).items_center().bg(t.surface).border_b(1).border_color(t.border)
