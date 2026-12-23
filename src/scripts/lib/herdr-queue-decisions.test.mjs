@@ -1815,7 +1815,7 @@ test('a deliver ask in the inbox offers Yes only where the saved queue holds the
   ];
   for (const { why, cache, line } of cases) {
     const host = await inboxScene({ agents, printed, cache });
-    assert.deepEqual(choices(host), ['No, put aside', READ_IN_DECISIONS], `${why}: the decline and Read it in Decisions, no Yes`);
+    assert.deepEqual(choices(host), ['No, put aside', READ_IN_DECISIONS, 'Retry'], `${why}: the decline, Retry and Read it in Decisions, no Yes`);
     assert.deepEqual(nodesOf(cardOf(host.render(), deliver.key), 'input'), [], `${why}: no chat field`);
     if (line) assert.equal(strings(host.render()).filter(line).length, 1, `${why}: one line says why`);
     await host.click(buttonOf(host.render(), deliver.key, READ_IN_DECISIONS));
@@ -1827,7 +1827,7 @@ test('a deliver ask in the inbox offers Yes only where the saved queue holds the
   await host.batch(QUEUE_FOLDER, [`${QUEUE_FOLDER}/queue.json`]);
   assert.deepEqual(choices(host), ['No, put aside', sendName(5), 'Yes, deliver'], 'a saved card of the asked version, read at its batch, offers Yes and the chat field');
   assert.equal(nodesOf(cardOf(host.render(), deliver.key), 'input').length, 1, 'one chat field');
-  assert.deepEqual(commandsRun(host), ['menus'], 'reading the saved queue runs no command');
+  assert.deepEqual(commandsRun(host), ['menus', 'refresh'], 'the ask runs one refresh, and reading the saved queue runs no command');
 });
 
 test('the saved queue folder is watched again before each load of it, so a write during that load reaches the deliver menus', async () => {

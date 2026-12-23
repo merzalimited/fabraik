@@ -1461,7 +1461,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
-      "sha256": "1cc23899f98d9416af673c76204f19d90884a86d9320a3d8aae8d483e517dd7f"
+      "sha256": "bb038146b55c868313273ec2f14c108e9a79d5e00a2c3d5627b7794111169e58"
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
@@ -1473,7 +1473,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-menus.test.mjs",
-      "sha256": "8cfd9e857d1bd3da752ea7db1d42f085869104b0e17abafb88560793171ba42e"
+      "sha256": "838bd0073bd86ebdde37a0c59361096c2a49d5abe3930177dde66c2b491587bb"
     },
     {
       "path": "scripts/lib/herdr-queue-merges.test.mjs",
