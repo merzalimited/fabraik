@@ -13,6 +13,15 @@ export const COORDINATOR_TAB = 'Coordinator';
 export const COORDINATOR_PROGRAMS = new Map([['claude', 'claude'], ['codex', 'codex'], ['agy', 'antigravity']]);
 // The coordinator runtimes reached only at a Herdr status showing they can take a typed line.
 export const STATUS_GATED = new Set(['codex', 'antigravity']);
+// On macOS Herdr names a native Claude Code process after its versioned binary; it is Claude Code only where Herdr's
+// status and the process's own first argument also say so.
+const VERSION_NAME = /^\d+\.\d+\.\d+$/;
+/** @param {any} record any because the record is Herdr's parsed JSON terminal record. @param {string} [platform] */
+export const foregroundProgram = (record, platform = process.platform) => {
+  const { name, argv } = record.foreground ?? {};
+  return platform === 'darwin' && typeof name === 'string' && VERSION_NAME.test(name) && record.status?.app === 'claude-code'
+    && Array.isArray(argv) && typeof argv[0] === 'string' && posixPath.basename(argv[0]) === 'claude' ? 'claude' : name;
+};
 
 // The spaces `herdr-app ls` lists, or throws when it fails or lists them in a shape this does not read.
 export async function listSpaces(herdrApp) {
@@ -83,7 +92,7 @@ export function interpretCoordinatorTerminal(address, record, platform = process
   }
   const launched = platform === 'win32' && state.running && isPowerShellWrapper(record.argv) ? record.foreground.argv[record.foreground.argv.indexOf('--runtime') + 1] : undefined;
   // A live coordinator program runs even as the terminal's own process, as a directly started agy is.
-  return { address, state: record.state, foregroundName, pid: record.pid, createdMs: record.created_ms,
+  return { address, state: record.state, foregroundName, program: foregroundProgram(record, platform), pid: record.pid, createdMs: record.created_ms,
     ...(launched && { runtime: launched }), ...state, ...(record.state === 'live' && COORDINATOR_PROGRAMS.has(foregroundName) && { running: true }) };
 }
 
@@ -113,7 +122,8 @@ export function coordinatorTabAddresses(tab) {
 }
 
 // The project space, the Coordinator tab of the coordinator's space (undefined where there is none) and the tab's terminals, each
-// `{ address, state, running, foregroundName, status, pid, createdMs }` as `hc get` reads it, or throws, naming the cause, when
+// `{ address, state, running, foregroundName, program, status, pid, createdMs }` as `hc get` reads it, `program` being the Claude Code name a
+// version-named macOS process proves, read only by a fresh Claude Code start, or throws, naming the cause, when
 // either space is ambiguous, the coordinator's space holds more than one Coordinator tab, a tab or terminal identity is ambiguous,
 // or a record cannot prove that the terminal is running or stopped on `platform`. The coordinator's space is the one whose
 // folder is `coordinatorRoot`: the project's own unless a home coordinates the project at `root`, whose space still holds its tabs.

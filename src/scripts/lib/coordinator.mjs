@@ -25,7 +25,7 @@ import { ghExec } from './gh-exec.mjs';
 import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
 import { DELIVERY_PROCESS_EXITED, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
-import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
+import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, foregroundProgram, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
   isIdleInteractiveShell, isLaunchCommand, listSpaces, localProjectSpaces, manySpaces, readCoordinatorTerminal, STATUS_GATED } from './herdr-roster.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
 import { aclGrantsOthers, checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
@@ -2260,12 +2260,12 @@ function coordinatorSetting(git) {
 // The project space as listed now, its sole running Coordinator terminal and that terminal's runtime, or a throw where
 // terminal `parent` is not the one running Claude, Codex or Antigravity Coordinator in the space of `coordinatorRoot` (see
 // coordinatorTerminals) or the project space is not `space`.
-/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, space: string, parent: string, platform?: string }} options */
-async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, space, parent, platform = process.platform }) {
+/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, space: string, parent: string, platform?: string, freshClaudeStart?: boolean }} options */
+async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, space, parent, platform = process.platform, freshClaudeStart = false }) {
   const { space: currentSpace, terminals } = await coordinatorTerminals({ root, coordinatorRoot, herdrApp, hc, platform });
   const running = terminals.filter((terminal) => terminal.running);
   const [coordinator] = running;
-  const runtime = coordinator?.runtime ?? COORDINATOR_PROGRAMS.get(coordinator?.foregroundName);
+  const runtime = coordinator?.runtime ?? COORDINATOR_PROGRAMS.get(freshClaudeStart ? coordinator?.program : coordinator?.foregroundName);
   if (currentSpace?.id !== space || running.length !== 1 || ![...COORDINATOR_PROGRAMS.values()].includes(runtime)
     || coordinator.address !== parent) {
     throw new Error(`HC_TERMINAL_ID ${parent} is not the sole running Claude, Codex or Antigravity Coordinator in space ${space}`);
@@ -4086,7 +4086,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           return 1;
         }
       }
-      const { currentSpace, coordinator, runtime } = await soleCoordinator({ root, coordinatorRoot, herdrApp, hc, space: space.id, parent, platform });
+      const { currentSpace, coordinator, runtime } = await soleCoordinator({ root, coordinatorRoot, herdrApp, hc, space: space.id, parent, platform,
+        freshClaudeStart: !unfinished && earlierRecords.length === 0 && runtimeOverride !== 'codex' && jobChoice?.runtime !== 'codex' });
       if (coordinatorRoot === root && !coordinatorRuntimesOf(settings, settings.installed).includes(runtime)) {
         throw new Error(`the Coordinator runtime ${runtime} is not installed on fetched main`);
       }
@@ -5772,7 +5773,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, delivery gate check of the launch folder the coordinator set from Git's spelling
       || !managedPath(worktree) || worktree !== realpathSync(cwd)
       || inventory.filter((entry) => entry.path === worktree && entry.branch === `refs/heads/job/${card}`).length !== 1
-      // Herdr keeps cwd as the launch folder; on Linux only the live Claude foreground shows the worktree the job entered,
+      // Herdr keeps cwd as the launch folder; on Linux and macOS only the live Claude foreground shows the worktree the job entered,
       // and on Windows the delivery's process chain proves the job instead.
       // A home job's launch folder and Claude are its home's root, and its worktree is its enrolled entry's,
       // bound by its own native label alone, never by an environment mark.
@@ -5782,7 +5783,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
             || labels['fabraik.repository'] !== homeJob.entry.repositoryId
           : !sameLaunchFolder(generation.cwd, root, platform) && !sameLaunchFolder(generation.cwd, worktree, platform))
           || (windows ? !windowsJobClaude(readProcessTable(), pid, live.foreground?.pid)
-            : live.foreground?.name !== 'claude' || live.foreground.cwd !== (homeJob?.home ?? worktree)))) {
+            : foregroundProgram(live, platform) !== 'claude' || live.foreground.cwd !== (homeJob?.home ?? worktree)))) {
       throw deliveryError('the native job does not match its registered physical worktree.');
     }
 
